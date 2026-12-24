@@ -168,7 +168,9 @@ counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result.
 Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
+produce `indet`. A program with a test that fails as written produces
+`failed-test`. A test that fails only after the edit (the last literal is
+often what a test expects) does not, as long as both runs agree. These
 programs are excluded from the timing comparison. Separate untimed
 evaluations count trampoline steps on the prepared inputs.
 
@@ -262,6 +264,12 @@ The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
 copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
 `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
+
+So the base may be given a program it cannot read, for instance one in syntax
+that the PR adds. It then evaluates whatever it recovers, which may stop early
+or go wrong. Both harnesses record each program's number of static errors, and
+where the base has more than the head, its result is shown as `static-errors`
+and not compared.
 
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
