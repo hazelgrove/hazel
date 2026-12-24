@@ -278,6 +278,20 @@ let wide =
        line(~until=Hidden_types, name, program, Errors(errors))
      );
 
+/* The type of the member is known where the module is checked: the error is to
+   say that an Int is expected, at `true`. */
+let hidden_member =
+  line(
+    ~until=Hidden_types,
+    "a member of the wrong type, at a type that the signature hides",
+    "module B : { type M; let y : M } = { type M = (Int, Int); let y = (true, 2) } in 1",
+    Unread([
+      "Broken expression",
+      "Expecting type () but got inconsistent type (y=(Bool, Int))",
+      "Variable y is not bound",
+    ]),
+  );
+
 /* A signature S, what is taken of a module of it, and modules given S. */
 type at_signature = {
   signature: string,
@@ -326,6 +340,32 @@ let at_signatures = [
         "a value of the wrong type for a module",
         "true",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+    ],
+  },
+  {
+    /* The error of a function is at its body. */
+
+    signature: "{ let f : Int -> Int }",
+    shown: "(f=Int -> Int)",
+    takes: ".f(1)",
+    modules: [
+      (None, "right", "{ let f = fun m -> m + 1 }", Runs("2")),
+      (
+        None,
+        "a function with a body of the wrong type",
+        "{ let f = fun m -> \"x\" }",
+        Errors([
+          "\"x\": Expecting type Int but got inconsistent type String",
+        ]),
+      ),
+      (
+        None,
+        "a function by its parameters, with a body of the wrong type",
+        "{ let f(m) = \"x\" }",
+        Errors([
+          "\"x\": Expecting type Int but got inconsistent type String",
+        ]),
       ),
     ],
   },
@@ -847,6 +887,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ wide
+  @ [hidden_member]
   @ checked_at
   @ one_value
   @ module_for_a_value
