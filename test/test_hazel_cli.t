@@ -128,6 +128,12 @@ A type error:
   hazel: p.hz:1:15: error: Expecting type Int but got inconsistent type Bool
   [1]
 
+An error in a quoted derivation term:
+
+  $ run test 'let j = of_prop A B end in test true end'
+  hazel: p.hz:1:19: error: Multiple holes in term
+  [1]
+
 The reason is one line even when its message quotes the program over two.
 
   $ run test '"a\nb"'
