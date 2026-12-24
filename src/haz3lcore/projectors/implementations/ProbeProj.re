@@ -1021,6 +1021,7 @@ let value_view =
       | Inline(None, (seg, _)) => [view_seg(~text_only=false, seg)]
       | Block(Outline(outline, _)) => [
           ValueOutlineView.mk(
+            ~read_only=ctx.read_only,
             ~tabbable=ctx.indicated,
             ~on_key=select,
             ~on_fold=(key, b) => local(SetFold(key, b)),

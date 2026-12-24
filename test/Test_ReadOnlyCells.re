@@ -726,6 +726,88 @@ module Probes = {
       [".nav-bar", ".drawer-edge"],
     );
 
+  let eval_cell = (code: string) =>
+    CellEditor.Update.calculate(
+      ~settings=settings.core,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fun.id,
+      CellEditor.Model.mk(editor_at_end(code)),
+    );
+
+  /* A folding drawer (records, multiline string) draws no fold buttons or
+     carets in a read-only cell, while keeping its printed text. */
+  let draws_no_fold_controls = () => {
+    let record = i =>
+      Printf.sprintf(
+        "(name=\"bed%d\", water=%d, sun=true, tags=[\"herb\", \"annual\"], yield=(kg=%d, grade=\"A\"))",
+        i,
+        i,
+        i,
+      );
+    let folding =
+      eval_cell(
+        "^^probe_drawer(["
+        ++ String.concat(~sep=", ", List.init(8, ~f=record))
+        ++ "])",
+      );
+    let multiline =
+      eval_cell(
+        {|^^probe_drawer([string_unescaped("first\nsecond"), string_unescaped("third\nfourth")])|},
+      );
+    let labeled_multiline =
+      eval_cell(
+        {|^^probe_drawer((msg=string_unescaped("first\nsecond"), n=1))|},
+      );
+    List.iter(
+      ~f=
+        ((label, c)) => {
+          ProjectorView.ViewCache.clear();
+          let ed = view(~mode=Editable, ~did=ignore, c);
+          ProjectorView.ViewCache.clear();
+          let ro = view(~mode=ReadOnly, ~did=ignore, c);
+          List.iter(
+            ~f=
+              selector => {
+                check(
+                  bool,
+                  label ++ ": " ++ selector ++ " in editable",
+                  true,
+                  List.length(H.select(ed, ~selector)) > 0,
+                );
+                check(
+                  int,
+                  label ++ ": " ++ selector ++ " in read-only",
+                  0,
+                  List.length(H.select(ro, ~selector)),
+                );
+              },
+            [".fold-head", ".fold-caret"],
+          );
+          check(
+            bool,
+            label ++ ": read-only still renders outline text",
+            true,
+            !List.is_empty(H.select(ro, ~selector=".fold-outline .token")),
+          );
+        },
+      [
+        ("folded records", folding),
+        ("multiline leaves", multiline),
+        ("labeled multiline leaf", labeled_multiline),
+      ],
+    );
+    ProjectorView.ViewCache.clear();
+    let ro_labeled = view(~mode=ReadOnly, ~did=ignore, labeled_multiline);
+    check(
+      bool,
+      "labeled multiline leaf keeps its field label in read-only",
+      true,
+      String.is_substring(H.to_string_html(ro_labeled), ~substring="msg"),
+    );
+  };
+
   let copies = () => {
     let copied = ref([]);
     let navigator = Js_of_ocaml.Js.Unsafe.(get(global, "navigator"));
@@ -878,6 +960,11 @@ module Probes = {
       "a read-only cell's probes have no controls",
       `Quick,
       draws_no_controls,
+    ),
+    test_case(
+      "a read-only cell's open drawer draws no fold controls",
+      `Quick,
+      draws_no_fold_controls,
     ),
     test_case("a read-only cell's sample can be copied", `Quick, copies),
     test_case(
