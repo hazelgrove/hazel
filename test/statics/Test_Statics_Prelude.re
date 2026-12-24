@@ -216,7 +216,16 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
     Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
-      | _ => acc
+      | InfoPat(_)
+      | InfoExp(_)
+      | InfoTyp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
       }
     );
   let of_module = x =>
