@@ -268,7 +268,11 @@ let type_string = (s: string): Zipper.t =>
      piece-level diff needed to attribute.
    And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
    are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`. */
+   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
+   - 25: `(`, and `e le` on the next line: completion closes the `(` at once
+     and reads `e` as an operator (so it did before 2888).
+   - 1: `?:l e?|?+?` loses `|`, as `type t = l e?|? in 1` did before 2888,
+     which reads the `?` after the `|` as a type here too. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
