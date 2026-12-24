@@ -251,7 +251,9 @@ module Law = {
             List.fold_right(entries, ~init=typ(Sum([])), ~f=(entry, rest) =>
               typ(Arrow(typ(Sum([entry])), rest))
             )
-          /* Only sums are compared loosely. */
+          /* Any other form, a new one too, is for `Equality` to compare. If it
+             overlooks something there that prints, `Printed.equal` does not,
+             and the law fails. */
           | _ => t
           };
         },
