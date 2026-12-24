@@ -739,10 +739,9 @@ let test_qualified_type_label_highlight_parameterized =
 /* Regression: hovering on the `T` part of a qualified type access
    `M.T` must highlight the corresponding `type T = …` declaration
    inside the module. The `T` is a label (it isn't a tvar reference in
-   the outer ctx — the binding lives inside the module's exports).
-   The fix records the alias's tile id on the synthesized `Label` in
-   the module's exports tuple, and `var_highlight_ids` walks up to
-   the parent `ProdProjection` to recover it. */
+   the outer ctx — the binding lives inside the module). The module's
+   signature keeps the id of the alias's binder, and `var_highlight_ids`
+   walks up to the parent `ProdProjection` to find it. */
 let test_qualified_type_label_highlight =
   test_case(
     "Type: qualified-access label highlights inside-module declaration",

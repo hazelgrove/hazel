@@ -36,6 +36,39 @@ let rec target_subterm_ids =
     };
   | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ }, _ })) =>
     target_subterm_ids(IdTagged.rep_id(def), info_map)
+  | Some(InfoMod({ user_term: item, _ })) =>
+    switch (Mod.def(item)) {
+    | Some(Exp(def)) =>
+      switch (item.term) {
+      | ModLet(pat, _) =>
+        /* As a `let`: the def, and the args pattern of the function sugar. */
+        let def_targets =
+          target_subterm_ids(
+            ~drill_let=false,
+            IdTagged.rep_id(def),
+            info_map,
+          );
+        switch (Pat.function_sugar(pat)) {
+        | Some((_f_name, args, _ret_ty)) =>
+          def_targets @ List.map(~f=Pat.rep_id, args)
+        | None => def_targets
+        };
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ModType(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | ModRenamed(_)
+      | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
+      }
+    | Some(
+        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
+        Any(_),
+      )
+    | None => []
+    }
 
   | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
     switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {

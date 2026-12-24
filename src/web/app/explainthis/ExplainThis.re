@@ -902,21 +902,28 @@ let decide =
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
-    switch (user_term.term) {
-    | Label(name) => get_message(LabelTerm.labels(name))
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ExplicitNonlabel => Prose(Cls.show(cls))
+    switch (user_term.term, cls) {
+    | (Label(name), Exp(ModuleMember)) =>
+      get_message(LabelTerm.module_member(name, ~what="member"))
+    | (Label(name), Typ(ModuleMember)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(TypeMember),
+        ),
+      )
+    | (Label(name), Typ(ModuleRef)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(SubModule),
+        ),
+      )
+    | (Label(name), _) => get_message(LabelTerm.labels(name))
+    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+      Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ cls: Mod(ModLet), _ })) =>
-    message_single(ModLetDecl.single)
-  | Some(InfoExp({ cls: Mod(ModType), _ })) =>
-    message_single(ModTypeDecl.single)
-  | Some(InfoExp({ cls: Mod(ModuleMod), _ })) =>
-    message_single(ModuleKeywordDecl.single)
-  | Some(InfoExp({ cls: Mod(_), _ })) => Prose("Module item")
-  | Some(InfoExp({ user_term: term, _ })) =>
+  | Some(InfoExp({ user_term: term, cls, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -1135,13 +1142,20 @@ let decide =
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
-      | Dot(tup, lab) =>
-        get_message(
-          DotExp.dot_exp(
-            ~lab_id=Label.rep_id(lab),
-            ~tup_id=Exp.rep_id(tup),
-          ),
-        )
+      | Dot(left, lab) =>
+        Cls.equal(cls, Exp(ModuleProjection))
+          ? get_message(
+              DotExp.module_dot_exp(
+                ~member_id=Label.rep_id(lab),
+                ~module_id=Exp.rep_id(left),
+              ),
+            )
+          : get_message(
+              DotExp.dot_exp(
+                ~lab_id=Label.rep_id(lab),
+                ~tup_id=Exp.rep_id(left),
+              ),
+            )
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
@@ -1549,7 +1563,12 @@ let decide =
       | Match(scrut, _rules) =>
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) => get_message(TerminalExp.ctr(v))
+      | Constructor(v, _) =>
+        /* A capitalized name statics resolved to a variable (a module
+           bound by `module M = …`) is a variable, not a constructor. */
+        Cls.equal(cls, Exp(Var))
+          ? get_message(TerminalExp.var_exps(v))
+          : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
@@ -1655,7 +1674,7 @@ let decide =
       // Shouldn't be hit?
       NoDoc
     }
-  | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
+  | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
@@ -1787,6 +1806,8 @@ let decide =
       }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
+      get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) =>
       get_message(
         TerminalTyp.var(
@@ -1794,10 +1815,13 @@ let decide =
           TyVar.written(v),
         ),
       )
-    /* Nobody writes one: it is in closed signatures only. */
-    | TypeMember(_) => NoDoc
+    | TypeMember({ path: [name], _ }) =>
+      get_message(TerminalTyp.var(~is_variable=false, name))
+    | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
+    | ProdProjection(_) when Cls.equal(cls, Typ(ModuleProjection)) =>
+      get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
