@@ -749,6 +749,8 @@ and run_scheduled_slice = model => {
 
 let handle_request = (~on_evaluate, ~post, req: Active.request) =>
   switch (Active.decode_request(req)) {
+  /* `exn` is extensible; any decoding failure lacks a trustworthy request_id,
+   * so every exception must be reported as DecodeError. */
   | exception exn =>
     post(ServerMessage.DecodeError(decode_error("request", exn)))
   | ClientMessage.Evaluate(request) => on_evaluate(request)
