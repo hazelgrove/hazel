@@ -83,17 +83,11 @@ module Map = {
       };
     let* carrier =
       switch (parent_ci_of(m, Info.id_of(info))) {
-      | Some(
-          InfoTyp({
-            user_term: { term: ProdProjection(carrier, _), _ },
-            _,
-          }),
-        ) =>
+      | Some(InfoTyp({ ty: { term: ProdProjection(carrier, _), _ }, _ })) =>
         Some(carrier)
       /* A label beside no projection, as in `(x=Int)`, declares itself. */
       | _ => None
       };
-    let carrier = Typ.resolve_vars(ctx, carrier);
     let* id =
       switch (Typ.path_sig(ctx, carrier)) {
       | Some(items) =>

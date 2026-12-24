@@ -4550,6 +4550,21 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_misfit_ascription_with_open_signature_does_not_crash =
+  Alcotest.test_case(
+    "Misfit ascription with a signature in a rec or type-application callee does not raise OpenSignature",
+    `Quick,
+    () => {
+    List.iter(
+      [
+        "let x : (rec Y -> Bool) = (1 : rec X -> { type T = Int }.T) in x",
+        "type F(a) = (a, a) in let x : F(Bool) = (1 : ({ type G(a) = (a, a) }.G)(Int)) in x",
+      ],
+      ~f=prog =>
+      Alcotest.(check(bool))(prog, true, List.length(marks_of(prog)) > 0)
+    )
+  });
+
 let test_meet_refining_submodule_does_not_tighten_sibling_path =
   Alcotest.test_case(
     "Meeting two signatures when a sub-module is refined does not tighten later I.T references",
@@ -5020,6 +5035,7 @@ let tests = (
     test_module_param_base_typ_not_bound,
     test_module_items_sharing_an_id,
     test_meet_refining_submodule_does_not_tighten_sibling_path,
+    test_misfit_ascription_with_open_signature_does_not_crash,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
