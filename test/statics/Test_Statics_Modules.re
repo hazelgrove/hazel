@@ -4992,6 +4992,21 @@ let test_proof_of_inner_type_shadows_outer_module =
     },
   );
 
+let test_sig_param_type_does_not_shadow_module_path =
+  Alcotest.test_case(
+    "A parameterized type member in a signature does not shadow a module of the same name as a path root",
+    `Quick,
+    () =>
+    Alcotest.(check(list(string)))(
+      "no errors",
+      [],
+      marks_of(
+        {|type S = { module M : { type T = Int }; type M(a) = { type T = a }; let x : M.T } in 1|},
+      )
+      |> List.map(~f=Language.Mark.Variants.to_name),
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   closed_output_tests
@@ -5358,6 +5373,7 @@ let tests = (
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_proof_of_inner_type_shadows_outer_module,
+    test_sig_param_type_does_not_shadow_module_path,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

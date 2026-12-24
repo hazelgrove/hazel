@@ -2048,8 +2048,15 @@ and resolve_vars_in_items = (ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
            ...item,
            term: SigType(tp', def),
          };
-         /* What each is, for the paths that may start at it (is_path_root). */
-         (bound_as(Singleton(def)), item);
+         /* What each is, for the paths that may start at it (is_path_root): a
+            parameterized type is a type function and has no members of its own. */
+         let kind =
+           switch (TPat.alias_head(tp)) {
+           | Some((_, _, [_, ..._])) => Ctx.Abstract
+           | Some((_, _, []))
+           | None => Ctx.Singleton(def)
+           };
+         (bound_as(kind), item);
        | SigLet(_)
        | SigModule(_)
        | Invalid(_)
