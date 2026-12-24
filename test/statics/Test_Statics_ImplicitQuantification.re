@@ -2155,6 +2155,10 @@ let y : O.I.T = ? in y|},
               "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
               ["e.g. id@<Int>"],
             ),
+            (
+              "module M = { let id : a -> a = fun x -> x } in M.id(1)",
+              ["e.g. M.id@<Int>"],
+            ),
             /* for the parentheses and for what is in them */
             (
               "(typfun a -> fun (x : a) -> x)(1)",

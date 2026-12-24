@@ -936,12 +936,19 @@ let example_instantiation =
     /* Only a `poly` takes type arguments. */
     | _ => None
     };
-  let name =
+  let rec path = (e: Exp.t): option(string) =>
     switch (e.term) {
-    | Var(name) => name
+    | Var(name)
+    /* A module's name, too, is read as a constructor. */
+    | Constructor(name, _) => Some(name)
+    | Dot(e, { term: Label(label), _ }) =>
+      Option.map(path(e), ~f=e =>
+        e ++ "." ++ Token.quote_label_when_necessary(label)
+      )
     /* Too long to repeat. */
-    | _ => "e"
+    | _ => None
     };
+  let name = Option.value(path(e), ~default="e");
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Poly(_) => None
   /* Any other type is one that an instance can have. */
