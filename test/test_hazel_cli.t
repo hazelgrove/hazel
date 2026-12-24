@@ -116,6 +116,12 @@ An unterminated comment would hide the tests after it.
   hazel: p.hz:1:21: error: Incomplete: missing #
   [1]
 
+So would an unterminated string.
+
+  $ run test 'test true end; "note; test false end\n'
+  hazel: p.hz:1:16: error: Incomplete: missing "
+  [1]
+
 A type error:
 
   $ run test 'let x : Int = true in test 1 == 1 end'
