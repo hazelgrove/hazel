@@ -4,6 +4,8 @@ module VisibleRows: {
     first: int,
     last: int,
   };
+  /* Whether the page keeps a range under these settings. */
+  let tracked: Settings.Model.t => bool;
   let compute:
     (
       ~scroll_top: float,
@@ -61,8 +63,7 @@ module Model: {
     export_submission: (~filename: string) => unit,
     export_persistent: unit => unit,
   };
-  let init:
-    (~settings: Settings.Model.t=?, ~font_metrics: FontMetrics.t=?, unit) => t;
+  let init: (~settings: Settings.Model.t=?, unit) => t;
   let load: unit => t;
   let save: t => unit;
 };
