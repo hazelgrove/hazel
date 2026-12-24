@@ -45,13 +45,10 @@ module IdTag: {
   let rep_id: t => Util.Id.t;
   [@deriving eq]
   type annotation_entry = {
-    called: list(called),
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
   };
   let annotation_entry_of: t => annotation_entry;
-  /* The same type, written the same and called the same, whatever its ids. */
-  let equal_with_names: (Grammar.typ_t(t), Grammar.typ_t(t)) => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -83,9 +80,6 @@ let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
-let with_annotation_trace:
-  (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
-  bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);

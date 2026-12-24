@@ -1854,14 +1854,16 @@ let lexeme_edit_test =
       let (r1, _, incr1) = eval_incr(exp1);
       let exp2 = replace_lexeme("@@", "@@@", exp1);
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
-      let has_lex = (l, e: Exp.t) =>
-        List.mem(
-          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
-            x.lexeme
-          ),
-          Some(l),
-          ~equal=Option.equal(String.equal),
-        );
+      let has_lex = (l, e: Exp.t) => {
+        let has = ref(false);
+        let f_exp = (continue, e: Exp.t) => {
+          has :=
+            has^ || Option.equal(String.equal, e.annotation.lexeme, Some(l));
+          continue(e);
+        };
+        let _ = Exp.map_term(~f_exp, e);
+        has^;
+      };
       check(bool, "first result carries @@", true, has_lex("@@", r1));
       check(bool, "second result carries @@@", true, has_lex("@@@", r2));
       check(bool, "second result not stale @@", false, has_lex("@@", r2));

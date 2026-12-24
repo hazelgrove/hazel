@@ -528,6 +528,16 @@ let shown_tests = [
     "module A = { type T = Bool; type Tree(a) = + L + N(a, Tree(a)); let x : Tree(T) = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
     "A.Tree(A.T)",
   ),
+  shows(
+    "The argument of a name that discards it, out of the scope of its module",
+    "type Tag(a) = Int in let (a : ?, it) = (module M = { type T = Bool } in let p : ({ let x : Int }, Tag(M.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(Bool)",
+  ),
+  shows(
+    "The argument of a name that discards it, a type of a module by its second name",
+    "type Tag(a) = Int in module A = { type T = Bool } in let (a : ?, it) = (module B = A in let p : ({ let x : Int }, Tag(B.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(A.T)",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
@@ -575,6 +585,16 @@ let result_tests = [
     "A builtin type inside a type function that binds its name",
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
     "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
+  ),
+  results(
+    "A builtin type inside a module value that shadows its name",
+    "type T = Option(Int) in { type Option(a) = Bool; let f = fun (x : T) -> x }",
+    "{ type Option = abs a -> Bool; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+  ),
+  results(
+    "A builtin type inside a module value that shadows its name with a plain type",
+    "type T = Option(Int) in { type Option = Int; let f = fun (x : T) -> x }",
+    "{ type Option = Int; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
   ),
 ];
 

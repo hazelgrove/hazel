@@ -142,32 +142,16 @@ module IdTag = {
      debris) are omitted so comparison stays id-insensitive, matching
      structural equality; aligned structure guarantees a mask cannot move
      between nodes, and the per-node mask list is compared in order.
-     Of a type also the names it was written by: `Age` and `Size` are shown,
-     though both are `Int`. */
-  let rec equal_names = (a: list(called), b: list(called)): bool =>
-    phys_equal(a, b)
-    || List.equal(
-         (a, b) =>
-           equal_with_names(a.name, b.name)
-           && List.equal(equal_with_names, a.args, b.args),
-         a,
-         b,
-       )
-  and equal_with_names = (a: Grammar.typ_t(t), b: Grammar.typ_t(t)): bool =>
-    phys_equal(a, b)
-    || Grammar.equal_typ_t((a, b) => equal_names(a.called, b.called), a, b);
-
+     Not in it are the names a type was written by, though they are shown:
+     these have types in them (Equality.same_annotations compares both). */
   [@deriving eq]
   type annotation_entry = {
-    [@equal equal_names]
-    called: list(called),
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
   };
 
   let annotation_entry_of = (ann: t): annotation_entry => {
-    called: ann.called,
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
@@ -319,18 +303,6 @@ type annotation_entry = IdTag.annotation_entry;
 
 let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
-
-/* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
-let with_annotation_trace =
-    (
-      ~trace: 'a => list(annotation_entry),
-      ~eq: ('a, 'a) => bool,
-      a: 'a,
-      b: 'a,
-    )
-    : bool =>
-  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({
