@@ -1,4 +1,9 @@
 include (module type of Grading);
+let int_input:
+  (~id: string, ~value: int, ~on_focus: Virtual_dom.Vdom.Effect.t(unit)) =>
+  Virtual_dom.Vdom.Node.t;
+let int_of_box:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.inputElement) => option(int);
 module TestValidationReport: {
   type t = {
     test_results: option(Language.TestResults.t),

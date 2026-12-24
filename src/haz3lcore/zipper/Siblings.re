@@ -36,8 +36,8 @@ let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
-  let (_, l, _) = Segment.shape_affix(Left, pre, s);
-  let (_, r, _) = Segment.shape_affix(Right, suf, s);
+  let l = Segment.shape_affix(Left, pre, s);
+  let r = Segment.shape_affix(Right, suf, s);
   (l, r);
 };
 
