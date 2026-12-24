@@ -2110,11 +2110,11 @@ let is_syn_switch = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let rec is_ana_atom = (ty: t) =>
-  switch (ty |> term_of) {
+let rec is_ana_atom = (ctx: Ctx.t, ty: t) =>
+  switch (weak_head_normalize(ctx, ty) |> term_of) {
   | TupLabel(_, x)
   | Parens(x)
-  | Projector(_, x) => is_ana_atom(x)
+  | Projector(_, x) => is_ana_atom(ctx, x)
   | Atom(a) => Some(a)
   | DrvQuoteTy(_)
   | Unknown(_)

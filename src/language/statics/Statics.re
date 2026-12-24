@@ -540,7 +540,11 @@ and uexp_to_info_map =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -799,47 +803,44 @@ and uexp_to_info_map =
       );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
-      /* The class that decides this negation's kind, given its operand. Every
-         negation in a chain is of one kind, decided by the operand at the
-         chain's end: a class that decides a negation's kind is also the class
-         of its result, and one that doesn't (Bool, Nat, `?`) leaves the
-         whole chain to the use mode. So only that operand is checked here
-         (with a discarded result): checking each negation's own operand would
-         double the work at every level. */
-      let rec deciding_cls = (e: Exp.t): option(Atom.cls) =>
-        switch (e.term) {
-        | Parens(e)
-        | Projector(_, e)
-        | UnOp(Int(_) | Nat(_) | Float(_) | SInt(_), e) => deciding_cls(e)
-        | UnOp(Bool(_), _) => Some(Bool)
-        /* Checking any term gives its class; the cases above only save that
-           work. So this is right for every other form, new ones included. An
-           ascription's class is its annotation's, whatever it ascribes. */
-        | _ =>
-          let (peek, _, _) = go(~ana=syn, e, m);
-          Typ.is_ana_atom(peek.elab_syn_ty);
-        };
-      /* Re-kind numeric negation by the ana class, else by the operand's
-         class, so `-1.5` is float negation. Only under an ambient mode:
-         use_mode None means the term is already elaborated, and re-deciding
-         the op there would read a class it was not elaborated with. Boolean
-         negation is never re-kinded, so it doesn't peek at its operand. */
-      let op =
+      /* A numeric negation takes its kind from ana, else from its operand, so
+         `-1.5` is float negation. Only under an ambient mode: use_mode None
+         means the term is already elaborated, and its kind decided. An operand
+         that decides is checked for it, and that check is kept, not repeated:
+         repeating it would double the work at every level of nesting. The
+         operand `!e` is a Bool whatever `e` is, so it need not be checked. */
+      let (op, operand) =
         switch (ctx.use_mode, op) {
         | (None, _)
-        | (_, Bool(_)) => op
+        | (_, Bool(_)) => (op, None)
         | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
-          switch (Typ.is_ana_atom(ana)) {
-          | Some(Int | Nat | Float | SInt) as ana_cls =>
-            Operators.replace_un_op_cls(op, ana_cls, None)
-          | Some(Bool | String)
-          | None => Operators.replace_un_op_cls(op, None, deciding_cls(e))
+          switch (Typ.is_ana_atom(ctx, ana), Exp.strip_wrappers(e).term) {
+          | (Some(Int | Nat | Float | SInt) as ana_cls, _) => (
+              Operators.replace_un_op_cls(op, ana_cls, None),
+              None,
+            )
+          | (Some(Bool | String) | None, UnOp(Bool(_), _)) => (op, None)
+          /* checking any other operand tells its class */
+          | (Some(Bool | String) | None, _) =>
+            let (e_info, _, _) as operand = go(~ana=syn, e, m);
+            (
+              Operators.replace_un_op_cls(
+                op,
+                None,
+                Typ.is_ana_atom(ctx, e_info.elab_syn_ty),
+              ),
+              Some(operand),
+            );
           }
         };
       let op_semantics = Operators.semantics_of_un_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
-        let (e, e_elab, m) = go(~ana=syn, e, m);
+        let (e, e_elab, m) =
+          switch (operand) {
+          | Some(operand) => operand
+          | None => go(~ana=syn, e, m)
+          };
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -851,7 +852,17 @@ and uexp_to_info_map =
       | Defined(ty_in, ty_out, _) =>
         let ty_in = Atom(Atom.cls_of_kind(ty_in)) |> Typ.temp;
         let ty_out = Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp;
-        let (e, e_elab, m) = go(~ana=ty_in, e, m);
+        /* An operand of another type is checked against the one it should
+           have, which puts the error or the expectation where it belongs,
+           deep in a `case` say. So operands of unknown type are still checked
+           twice at every level they are nested. */
+        let (e, e_elab, m) =
+          switch (operand) {
+          | Some((e_info, _, _) as operand)
+              when Typ.equal_up_to_aliases(ctx, e_info.elab_syn_ty, ty_in) => operand
+          | Some(_)
+          | None => go(~ana=ty_in, e, m)
+          };
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=ty_out,
@@ -2047,7 +2058,9 @@ and uexp_to_info_map =
               List.map(~f=Info.exp_probe_targets, args_infos),
             );
           let ty_in' =
-            List.zip_exn(ty_ins, args)
+            /* The slots left open are the deferrals of the elaboration, where
+               a stray `_` is a hole: it is given, not asked for. */
+            List.zip_exn(ty_ins, args_elabs)
             |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
             |> List.map(~f=fst)
             |> (
@@ -3338,7 +3351,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
