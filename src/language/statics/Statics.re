@@ -3881,23 +3881,27 @@ and uexp_to_info_map =
       /* [kept_items] are the members that the signature leaves the module, and
          [syn_items] those with what is marked in one, or not known of one, as
          the signature has it. */
-      let (have_items, kept_items, syn_items, marks, fits_without_marked) =
+      let (kept_items, syn_items, marks, fits_without_marked) =
         switch (ana_items) {
-        | None => (have_items, have_items, have_items, [], false)
+        | None => (have_items, have_items, [], false)
         | Some(ana_items) =>
+          /* Nothing else can use the other members of a module that is written
+             out here. */
+          let listed_items =
+            ModuleHelpers.without_extra_members(~ana_items, have_items);
           /* A hole among the items may bind the missing members: assume
              them. */
-          let (have_items, missing_marks) =
-            switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
-            | [] => (have_items, [])
+          let (assumed_items, missing_marks) =
+            switch (ModuleHelpers.missing_items(~ana_items, listed_items)) {
+            | [] => (listed_items, [])
             | missing when ModuleHelpers.has_hole_binder(items) => (
-                have_items @ missing,
+                listed_items @ missing,
                 [],
               )
             | missing =>
               let ms = Sig.members(missing);
               (
-                have_items,
+                listed_items,
                 [
                   Mark.ModuleMissingMembers(
                     Sig.value_names(ms) @ Sig.type_names(ms),
@@ -3905,29 +3909,23 @@ and uexp_to_info_map =
                 ],
               );
             };
-          /* Nothing else can use the other members of a module that is written
-             out here. */
-          let kept_items =
-            ModuleHelpers.without_extra_members(~ana_items, have_items);
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected,
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
-              kept_items,
+              assumed_items,
             );
           /* The module with the missing members as the signature declares
              them. */
           let with_missing =
             sealed @ ModuleHelpers.missing_items(~ana_items, sealed);
-          (
-            have_items,
-            kept_items,
-            sealed,
-            missing_marks,
-            fits(as_sig(with_missing)),
-          );
+          /* A cast that leaves out members leaves out the holes too, so it is to
+             the members assumed as well. */
+          let kept_items =
+            phys_equal(listed_items, have_items) ? have_items : assumed_items;
+          (kept_items, sealed, missing_marks, fits(as_sig(with_missing)));
         };
       let elab = Module(c.items) |> rewrap;
       let kept_ty = as_sig(kept_items);
