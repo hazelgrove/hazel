@@ -61,8 +61,11 @@ let without_extra_members:
   (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
    `module M : S = m`. This is the type [ty] of the module without them, and
-   without those of the modules in it, if it then fits the signature [ana]. */
-let at_written_signature: (Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+   without those of the modules in it, if it then fits the signature [ana].
+   With [~unfold_rec:false], recursive types are not unfolded at the outer
+   level either, matching how modules inside a signature are checked. */
+let at_written_signature:
+  (~unfold_rec: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
 
 /* Use the expected type for disagreements already reported on an item. */
 let sealed:

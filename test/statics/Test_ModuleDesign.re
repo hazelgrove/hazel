@@ -697,6 +697,11 @@ let wide_modules = {
         "f: Expecting type { let h:Int; let x:Int } -> Int but got inconsistent type { let x:Int } -> Int",
       ]),
     ),
+    (
+      "a recursive signature inside a signature",
+      "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
+      Errors(["W: Expecting type S but got inconsistent type W"]),
+    ),
   ]
   |> List.map(~f=((name, program, expected)) =>
        line("a signature at a wider module, " ++ name, program, expected)

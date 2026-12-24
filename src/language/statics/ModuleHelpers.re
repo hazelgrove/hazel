@@ -478,7 +478,7 @@ let without_extra_members =
   };
 
 let at_written_signature =
-    (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+    (~unfold_rec=true, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
   /* Inside, a recursive type is not unfolded, so this ends. */
   let rec go = (~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
@@ -519,7 +519,8 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept = go(~sig_of=Typ.head_sig(ctx), ana, ty);
+  let kept =
+    go(~sig_of=unfold_rec ? Typ.head_sig(ctx) : sig_inside, ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 

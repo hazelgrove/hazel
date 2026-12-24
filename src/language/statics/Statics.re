@@ -95,6 +95,7 @@ type let_binding = {
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
   is_rec: bool,
+  checked_against_ana: bool,
 };
 
 /* A binding completed once its scope is analyzed: see `let_finish`. */
@@ -644,13 +645,20 @@ and uexp_to_info_map =
     let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
     let p_syn_ty = Typ.leave_scope(~inner=p_syn.ctx, ~outer=ctx, p_syn.ty);
     /* A module in one at a written signature may itself be ascribed one with more
-       members. It has those in the body around it, which leaves them out. */
+       members. It has those in the body around it, which leaves them out. Only
+       when the outer signature's coercion inside the module will actually drop
+       them (not through a recursive type). */
     let ana_pat =
       Option.filter(ana_pat, ~f=expected =>
         !(is_ascribed && around_is_written)
         || Typ.is_consistent(ctx, expected, p_syn_ty)
         || Option.is_none(
-             ModuleHelpers.at_written_signature(ctx, ~ana=expected, p_syn_ty),
+             ModuleHelpers.at_written_signature(
+               ~unfold_rec=false,
+               ctx,
+               ~ana=expected,
+               p_syn_ty,
+             ),
            )
       );
     let def_ana =
@@ -917,6 +925,7 @@ and uexp_to_info_map =
         ty_p,
         ctx_scope: p_scope.ctx,
         is_rec,
+        checked_against_ana: Option.is_some(ana_pat),
       },
       m,
     );
@@ -3495,6 +3504,7 @@ and uexp_to_info_map =
             List.map(~f=Mod.label(item), e.names)
           );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let checked = b.checked_against_ana ? checked : [];
         let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
