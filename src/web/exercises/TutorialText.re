@@ -240,7 +240,7 @@ let id_string = (i: int): string =>
 let parses: ref(int) = ref(0);
 
 /* Fast-first text->zipper (FastParse, then the recovering parser); a
-   total parse failure loads an empty buffer rather than failing boot. */
+   total parse failure loads an empty buffer rather than failing. */
 let zipper_of =
     (~label: string, ~rel: string, text: string): Haz3lcore.Zipper.t => {
   incr(parses);
