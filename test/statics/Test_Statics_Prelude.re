@@ -228,8 +228,91 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+/* The types statics gives a term that name a type variable its context does
+   not bind. Statics resolves every name in a type that enters it to the binding
+   it means, and calls one that nothing binds unknown: a name left over is read
+   as unknown, so nothing that is checked against it is an error. */
+let unresolved_types = (map: Statics.Map.t): list(string) => {
+  /* The type that a module's name is bound to besides is known by its written
+     name, and leaves its scope in the type of a `let`'s body. */
+  let values =
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
+      | _ => acc
+      }
+    );
+  let of_module = x =>
+    Option.is_none(TyVar.site(x))
+    && List.mem(values, TyVar.written(x), ~equal=String.equal);
+  let unresolved = (ctx, ty) => {
+    let free = Typ.free_vars(ty);
+    !List.exists(free, ~f=of_module)
+    && (
+      List.exists(free, ~f=x => Option.is_none(Ctx.lookup_tvar(ctx, x)))
+      || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+    );
+  };
+  Id.Map.fold(
+    map,
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, acc) => {
+      let of_types = (ctx, tys) =>
+        List.filter(tys, ~f=((_, ty)) => unresolved(ctx, ty))
+        |> List.map(~f=((role, ty)) =>
+             Cls.show(Info.cls_of(info))
+             ++ ", "
+             ++ role
+             ++ ": "
+             ++ Typ.show(ty)
+           );
+      switch (info) {
+      | InfoExp({ ctx, ana, syn_ty, elab_syn_ty, _ }) =>
+        of_types(
+          ctx,
+          [("ana", ana), ("syn_ty", syn_ty), ("elab_syn_ty", elab_syn_ty)],
+        )
+        @ acc
+      | InfoPat({ ctx, ana, syn_ty, ty, _ }) =>
+        of_types(ctx, [("ana", ana), ("syn_ty", syn_ty), ("ty", ty)])
+        @ acc
+      | InfoTyp({
+          ctx,
+          user_term: { term: Var(x), _ } as ty,
+          expects: TypeExpected | AnyKindExpected,
+          marks: [],
+          _,
+        })
+          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          "a name with no error: " ++ Typ.show(ty),
+          ...acc,
+        ]
+      | InfoTyp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => acc
+      };
+    },
+  );
+};
+
+let statics = term => {
+  let m =
+    fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+  switch (unresolved_types(m)) {
+  | [] => m
+  | unresolved =>
+    Alcotest.fail(
+      "Types that statics did not resolve:
+"
+      ++ String.concat(~sep="
+", unresolved),
+    )
+  };
+};
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */

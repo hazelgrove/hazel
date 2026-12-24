@@ -62,7 +62,7 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   | Asc(inner, typ) =>
     IdTagged.fast_copy(
       MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+      Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
   | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
@@ -307,7 +307,8 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) =>
+      Pat.fresh(Asc(pat, Typ.forget_tokens(expected_type)))
     | None => pat
     }
   | Ap(_) =>
@@ -318,7 +319,9 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+        |> Option.map(~f=expected_type =>
+             Pat.fresh(Asc(p, Typ.forget_tokens(expected_type)))
+           )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)

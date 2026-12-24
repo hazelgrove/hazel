@@ -169,9 +169,8 @@ let bind_tvar:
 
 /* ctx extended with [tp] bound as [name], a binder that is already named: by
    bind_tvar in this ctx, or by resolve_vars, which names it, and the types in
-   its scope, apart from ctx. What still calls it as the term does is the
-   expression of a ProofOf type, which resolve_vars leaves: there it has its
-   written name. */
+   its scope, apart from ctx. What of the program is in its scope and not yet
+   resolved, as the body of a type alias, calls it by its written name. */
 let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
@@ -198,9 +197,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]); a signature's type members keep their names, which
-   are its labels. A name ctx does not bind is left as
-   written. The expression of a ProofOf type is resolved when statics
-   checks it. */
+   are its labels. A name ctx does not bind is left as written, as is one that
+   the expression of a ProofOf type binds itself. */
 let resolve_vars: (Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */

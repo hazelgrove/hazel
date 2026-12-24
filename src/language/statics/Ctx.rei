@@ -60,8 +60,7 @@ let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
 /* The type variable that [x], a name in the term being read, refers to: the
    innermost whose binder has that name in the term, under the name statics
-   gave it. A name as written is also that of a binder named by its site. None
-   when no binder in scope has it. */
+   gave it. None when no binder in scope has it. */
 let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;

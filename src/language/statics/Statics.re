@@ -2670,7 +2670,7 @@ and uexp_to_info_map =
         go_pat(
           ~is_synswitch=false,
           ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
+          ~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))),
           p,
           m,
         );
@@ -2741,7 +2741,7 @@ and uexp_to_info_map =
       let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
+        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         ~co_ctx=CoCtx.empty,
         m,
@@ -3173,9 +3173,18 @@ and uexp_to_info_map =
           )
         | _ => m
         };
+      /* The definition again, as it is without the labels a `let` gives it. */
       let def_ana =
         switch (pat.term) {
-        | Asc(_, typ) => typ
+        | Asc(_, typ) =>
+          let (_, ty, _) =
+            utyp_to_ty_and_info_map(
+              ~ctx,
+              ~ancestors=ancestors_inclusive,
+              typ,
+              m,
+            );
+          ty;
         | _ => syn
         };
       let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
@@ -5590,6 +5599,8 @@ and mpat_to_info_map =
 };
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  /* A type from outside names bindings as a program would. */
+  let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).

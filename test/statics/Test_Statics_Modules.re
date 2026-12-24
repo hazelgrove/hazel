@@ -1144,15 +1144,48 @@ let test_module_sig_rechecked_unresolved =
     {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
   );
 
-/* The signature's [T] is the outer one, Int, but it is read in the
-   module's scope, where the module's own [T], Bool, captures it: false
-   errors. Part 1 reports only the item the signature does not declare
-   (fixed by #2493 / Modules II part 1). */
+/* The signature's [T] is the outer one, Int, also where a member is checked,
+   in the scope of the module's own [T], Bool. */
 let test_sig_annotation_not_captured_by_module_item =
-  skip_known_bug(
-    ~fixed_errors=1,
+  reports_errors(
+    0,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
+let test_module_sig_by_name_checked =
+  reports_errors(
+    1,
+    "A module's definition is checked at a signature given by its name",
+    {|type S = { let x : Int } in module M : S = { let x = true } in M.x + 1|},
+  );
+
+let test_module_sig_of_variable_checked =
+  reports_errors(
+    1,
+    "A module that is a variable is checked at a signature that names a type",
+    {|type T = Int in let m = { let x = true } in module M : { let x : T } = m in M.x + 1|},
+  );
+
+let test_module_sig_not_captured_by_own_type =
+  reports_errors(
+    0,
+    "A module's signature does not name the module's own type",
+    {|type T = Int in module M : { let x : T } = { type T = Bool; let x = 1 } in M.x + 1|},
+  );
+
+let test_module_sig_checked_beside_own_type =
+  reports_errors(
+    1,
+    "A module's member is checked at the type its signature names, not at the module's own",
+    {|type T = Int in module M : { let x : T } = { type T = Bool; let x = true } in M.x + 1|},
+  );
+
+let test_let_sig_unbound_type_reported_once =
+  reports_errors(
+    1,
+    "An unbound type in a module's signature is reported once",
+    {|let m : { let x : T } = { let x = 1 } in m|},
   );
 
 let test_module_param_base_typ_not_bound =
@@ -1322,6 +1355,11 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_module_sig_by_name_checked,
+    test_module_sig_of_variable_checked,
+    test_module_sig_not_captured_by_own_type,
+    test_module_sig_checked_beside_own_type,
+    test_let_sig_unbound_type_reported_once,
     test_module_param_base_typ_not_bound,
   ],
 );

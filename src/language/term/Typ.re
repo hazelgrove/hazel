@@ -967,7 +967,7 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
-        | ProofOf(_) => ty
+        | ProofOf(e) => ProofOf(resolve_vars_in_exp(ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Atom(_)
         | DrvQuoteTy(_)
@@ -991,105 +991,141 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
     ty,
   );
 }
+/* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
+   leave to what the declaration is part of. */
+and resolve_vars_in_decl =
+    (ctx: Ctx.t, tp: TPat.t, def: t): (Ctx.t, TPat.t, t) => {
+  let (head, params) =
+    switch (TPat.unwrap_parens(tp).term) {
+    | Param(head, params) => (head, params)
+    | Var(_)
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (tp, [])
+    };
+  let ctx =
+    keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
+  let (def_ctx, params) =
+    List.fold_map(params, ~init=ctx, ~f=(ctx, p) =>
+      bind_tpat_abstract(ctx, p)
+    );
+  let rec with_params = (tp: TPat.t): TPat.t =>
+    switch (tp.term) {
+    | Parens(inner) => {
+        ...tp,
+        term: Parens(with_params(inner)),
+      }
+    | Param(head, _) => {
+        ...tp,
+        term: Param(head, params),
+      }
+    | Var(_)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => tp
+    };
+  (ctx, with_params(tp), resolve_vars(def_ctx, def));
+}
+/* ctx where the names [tp] binds stay as they are written. */
+and keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: name,
+          id: TPat.rep_id(TPat.unwrap_parens(b)),
+          kind: Abstract,
+          typ_kind: TypKind.of_param_count(arity),
+        },
+      )
+    | None => ctx
+    }
+  )
 and resolve_vars_in_sig =
     (ctx: Ctx.t, items: list(TermBase.Sig.t)): list(TermBase.Sig.t) =>
-  switch (items) {
-  | [] => []
-  | [item, ...items] =>
-    let (ctx, item) =
-      switch (item.term) {
-      | SigType(tp, ty) =>
-        switch (TPat.unwrap_parens(tp).term) {
-        | Param(head, params) =>
-          let ctx =
-            switch (TPat.head_name_of(head)) {
-            | Some(name) =>
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  in_term: name,
-                  id: TPat.rep_id(TPat.unwrap_parens(head)),
-                  kind: Abstract,
-                  typ_kind: TypKind.of_param_count(List.length(params)),
-                },
-              )
-            | None => ctx
-            };
-          let (rhs_ctx, rev_params) =
-            List.fold_left(
-              params,
-              ~init=(ctx, []),
-              ~f=((ctx, acc), p) => {
-                let (ctx, p) = bind_tpat_abstract(ctx, p);
-                (ctx, [p, ...acc]);
-              },
-            );
-          let rec map_param = (tp: TPat.t): TPat.t =>
-            switch (tp.term) {
-            | Parens(inner) => {
-                ...tp,
-                term: Parens(map_param(inner)),
-              }
-            | Param(head, _) => {
-                ...tp,
-                term: Param(head, List.rev(rev_params)),
-              }
-            | Var(_)
-            | Tuple(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => tp
-            };
-          (
-            ctx,
-            {
-              ...item,
-              term: SigType(map_param(tp), resolve_vars(rhs_ctx, ty)),
-            }: TermBase.Sig.t,
-          );
-        | Var(_)
-        | Tuple(_)
-        | Parens(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) =>
-          let ctx =
-            switch (TPat.tyvar_of_utpat(tp)) {
-            | Some(name) =>
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  in_term: name,
-                  id: TPat.rep_id(TPat.unwrap_parens(tp)),
-                  kind: Abstract,
-                  typ_kind: TypKind.Type,
-                },
-              )
-            | None => ctx
-            };
-          (
-            ctx,
-            {
-              ...item,
-              term: SigType(tp, resolve_vars(ctx, ty)),
-            }: TermBase.Sig.t,
-          );
-        }
+  List.fold_map(
+    items,
+    ~init=ctx,
+    ~f=(ctx, item) => {
+      let (term, rewrap) = IdTagged.unwrap(item);
+      switch (term) {
+      | SigType(tp, def) =>
+        let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
+        (ctx, (SigType(tp, def): TermBase.Sig.term) |> rewrap);
       | SigLet(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
+            ~f_exp=resolve_exp(ctx),
             ~f_typ=(_, ty) => resolve_vars(ctx, ty),
             item,
           ),
         )
       };
-    [item, ...resolve_vars_in_sig(ctx, items)];
+    },
+  )
+  |> snd
+/* resolve_vars in the types of an expression that is part of a type. A name
+   that the expression binds itself is left to statics, which names it when it
+   checks the expression. */
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+  TermBase.Exp.map_term(
+    ~f_exp=resolve_exp(ctx),
+    ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+    exp,
+  )
+and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  let (term, rewrap) = IdTagged.unwrap(exp);
+  switch (term) {
+  | TypFun(tp, body, name) =>
+    (
+      TypFun(tp, resolve_vars_in_exp(keep_written(ctx, tp), body), name): TermBase.Exp.term
+    )
+    |> rewrap
+  | TyAlias(tp, def, body) =>
+    let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
+    (TyAlias(tp, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
+    |> rewrap;
+  | Module(items) =>
+    let (_, items) =
+      List.fold_map(
+        items,
+        ~init=ctx,
+        ~f=(ctx, item) => {
+          let (term, rewrap) = IdTagged.unwrap(item);
+          switch (term) {
+          | ModType(tp, def) =>
+            let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
+            (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
+          | ModLet(_)
+          | ModExp(_)
+          | ModuleMod(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => (
+              ctx,
+              TermBase.Mod.map_term(
+                ~f_exp=resolve_exp(ctx),
+                ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+                item,
+              ),
+            )
+          };
+        },
+      );
+    (Module(items): TermBase.Exp.term) |> rewrap;
+  /* The three forms above are the ones that declare type variables. */
+  | _ => continue(exp)
   };
+};
 
 type shown_var = {
   written: string,

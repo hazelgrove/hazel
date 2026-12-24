@@ -208,21 +208,12 @@ let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.id);
 
-/* Whether [x], a name in the term being read, is that of [v]'s binder there. In
-   a term that elaboration made, the expression of a proof type still calls a
-   binder that was named by its site what the user wrote. */
-let refers_in_term = (x: TyVar.t, v: tvar_entry): bool =>
-  TyVar.equal(v.in_term, x)
-  || Option.is_some(TyVar.as_written(x))
-  && Option.is_some(TyVar.site(v.in_term))
-  && String.equal(TyVar.written(v.in_term), TyVar.written(x));
-
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | TVarEntry(v) when refers_in_term(x, v) => Some(v.name)
+      | TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v.name)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
