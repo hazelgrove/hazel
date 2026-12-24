@@ -1172,6 +1172,78 @@ let explicit_nonlabel_value_tests = [
         show_exp(final),
       );
       check(int, "finished", 0, List.length(steps2));
+      /* Unfinished partial applications keep _= until callee, args, and labels are finished. */
+      check(
+        string,
+        "partial application with label hole keeps _=",
+        "(1, _=^^fold((fun (x, y):((?, ?)) -> x + y))(?=1, _))",
+        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?=1, _))"),
+      );
+      check(
+        string,
+        "partial application with empty hole keeps _=",
+        "(1, _=^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
+      );
+      check(
+        string,
+        "partial application with stuck cast keeps _=",
+        "(1, _=^^fold((fun (x, y):((?, ?)) -> x + y))(2:Bool, _))",
+        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(2 : Bool, _))"),
+      );
+      check(
+        string,
+        "partial application with hole callee keeps _=",
+        "(1, _=?(1, _))",
+        eval_shown("(1, _=(?(1, _)))"),
+      );
+      check(
+        string,
+        "ascribed partial application with hole keeps _=",
+        "(1, _=^^fold((fun (a=x:((Int)), b=y:((Int))):((a=Int, b=Int)) -> x + y))(a=?, b=_):(b=Int) -> Int)",
+        eval_shown(
+          "let f = fun (a=x : Int, b=y : Int) -> x + y in (1, _=f(a=?, _))",
+        ),
+      );
+      check(
+        string,
+        "finished partial application drops _=",
+        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(2, _))",
+        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(2, _))"),
+      );
+      let z_def =
+        Haz3lcore.Parser.to_zipper(
+          ~root=Exp,
+          "(1, _=(fun (x, y) -> x + y)(1 + 1, _))",
+        )
+        |> Option.value_exn;
+      let term_def =
+        Haz3lcore.MakeTerm.from_zip_for_sem(z_def, ~root=Exp).term;
+      let (_, elab_def) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term_def);
+      let (before_def, steps_def) = auto_steps(elab_def);
+      check(
+        string,
+        "stepper keeps _= before partial application argument steps",
+        "(1, _=^^fold((fun (x, y):((?, ?)) -> x + y))(1 + 1, _))",
+        show_exp(before_def),
+      );
+      check(
+        int,
+        "one available step on partial app arg",
+        1,
+        List.length(steps_def),
+      );
+      let after_def =
+        EvaluatorStep.take_step(List.hd_exn(steps_def)) |> Option.value_exn;
+      let (final_def, steps_def2) = auto_steps(after_def);
+      check(
+        string,
+        "stepper drops _= once partial application finishes",
+        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(2, _))",
+        show_exp(final_def),
+      );
+      check(int, "partial app finished", 0, List.length(steps_def2));
     },
   ),
   test_case(

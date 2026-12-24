@@ -207,6 +207,7 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
+  | Closure(_, d) => is_finished(d)
   /* `_=` is dropped from a tuple of two or more entries (below). */
   | Tuple(es)
       when
@@ -216,6 +217,19 @@ let rec is_finished = (d: DHExp.t): bool =>
     false
   /* It has yet to become a list. */
   | Cons(_) => false
+  /* A partial application's callee and given arguments run before it is
+     finished, and a label hole leaves it waiting. */
+  | DeferredAp(fn, args) =>
+    !List.exists(args, ~f=TupleEntry.label_unknown)
+    && is_finished(fn)
+    && List.for_all(
+         args,
+         ~f=e => {
+           let v = TupleEntry.value(e);
+           Exp.is_deferral(v) || is_finished(v);
+         },
+       )
+  | Asc(d, { term: Arrow(_), _ }) when is_function(d) => is_finished(d)
   /* any other form */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
