@@ -136,26 +136,13 @@ module M: Projector = {
      offside's own double-click toggle must not fire a third time. Stopping
      click keeps the toggle from reaching ancestors' click handlers; whether
      the caret moves is decided by pointerdown handlers, which this does not
-     touch. */
+     touch. The glyph has no tabindex, role, or key handler so clicking it
+     leaves Space and Enter editing the code instead of flipping the probe. */
   let mode_view = (~local, glyph, description) =>
     div(
       ~attrs=[
         Attr.classes(["mode"]),
         Attr.title(description),
-        Attr.create("role", "button"),
-        Attr.create("aria-label", description),
-        Attr.tabindex(0),
-        /* Enter and Space operate a button; stop them reaching the editor's
-           key handling, which would otherwise insert a space. */
-        Attr.on_keydown_js_of_ocaml(evt =>
-          switch (Key.mk(KeyDown, evt).key) {
-          | D("Enter" | " ") =>
-            Js_of_ocaml.Dom.preventDefault(evt);
-            Effect.Many([local(ToggleDisplay), Effect.Stop_propagation]);
-          | D(_)
-          | U(_) => Effect.Ignore
-          }
-        ),
         Attr.on_click_js_of_ocaml(_ =>
           Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
         ),

@@ -8,19 +8,19 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 
 /* Render the probe over `let x : Int = 1 in x` (whose `1` has an expected
-   type), and click its mode glyph. Returns the actions the probe sent to
-   itself, and whether the click was stopped. */
-let click_glyph = (~double=false, ~key=?, ()): (list(string), bool) => {
+   type) and return its mode glyph element and recorded local actions. */
+let render_glyph = (): (H.t, ref(list(string))) => {
   let map = statics(parse_exp("let x : Int = 1 in x"));
   let one =
     info_where(
       map,
       fun
       | Atom(Int(_)) => true
+      /* Only an integer literal matches `1`; every other expression form,
+         present or future, is not an integer literal. */
       | _ => false,
     );
   let sent = ref([]);
-  let stopped = ref(false);
   let info: Haz3lcore.ProjectorBase.info = {
     id: Info.id_of(InfoExp(one)),
     syntax: [],
@@ -59,6 +59,12 @@ let click_glyph = (~double=false, ~key=?, ()): (list(string), bool) => {
       core_settings: CoreSettings.on,
     });
   let offside = Option.value_exn(view.offside) |> H.unsafe_convert_exn;
+  (H.select_first_exn(offside, ~selector=".mode"), sent);
+};
+
+let click_glyph = (~double=false, ()): (list(string), bool) => {
+  let (glyph, sent) = render_glyph();
+  let stopped = ref(false);
   let fields = [
     (
       "stopPropagation",
@@ -67,35 +73,29 @@ let click_glyph = (~double=false, ~key=?, ()): (list(string), bool) => {
       ),
     ),
   ];
-  let glyph = H.select_first_exn(offside, ~selector=".mode");
-  switch (key) {
-  | Some(k) =>
-    let key_fields = [
-      (
-        "preventDefault",
-        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ())),
-      ),
-      ("key", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
-      ("code", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
-      ("ctrlKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
-      ("shiftKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
-      ("altKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
-      ("metaKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
-    ];
-    H.trigger(
-      glyph,
-      ~event_name="onkeydown",
-      ~extra_fields=fields @ key_fields,
-    );
-  | None =>
-    if (double) {
-      H.trigger(glyph, ~event_name="ondblclick", ~extra_fields=fields);
-    } else {
-      H.User_actions.click_on(glyph, ~extra_event_fields=fields);
-    }
+  if (double) {
+    H.trigger(glyph, ~event_name="ondblclick", ~extra_fields=fields);
+  } else {
+    H.User_actions.click_on(glyph, ~extra_event_fields=fields);
   };
   (sent^, stopped^);
 };
+
+let attribute = (node: H.t, name: string): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, ~equal=String.equal, name)
+  | Text(_)
+  | Widget => None
+  };
+
+let has_handler = (node: H.t, name: string): bool =>
+  switch (node) {
+  | Element({ handlers, _ }) =>
+    List.Assoc.mem(handlers, ~equal=String.equal, name)
+  | Text(_)
+  | Widget => false
+  };
 
 let tests = (
   "TypeProjToggle",
@@ -119,23 +119,29 @@ let tests = (
       },
     ),
     test_case(
-      "Enter and Space on the focused glyph toggle the reading", `Quick, () =>
-      List.iter(
-        ["Enter", " "],
-        ~f=k => {
-          let (sent, stopped) = click_glyph(~key=k, ());
-          check(list(string), "actions sent", ["ToggleDisplay"], sent);
-          check(bool, "key stops at the glyph", true, stopped);
-        },
-      )
-    ),
-    test_case(
-      "other keys on the glyph do nothing",
+      "the mode glyph is not focusable and does not intercept keys",
       `Quick,
       () => {
-        let (sent, stopped) = click_glyph(~key="a", ());
-        check(list(string), "actions sent", [], sent);
-        check(bool, "key not stopped", false, stopped);
+        let (glyph, _sent) = render_glyph();
+        check(
+          option(string),
+          "no tabindex",
+          None,
+          attribute(glyph, "tabindex"),
+        );
+        check(option(string), "no role", None, attribute(glyph, "role"));
+        check(
+          option(string),
+          "no aria-label",
+          None,
+          attribute(glyph, "aria-label"),
+        );
+        check(
+          bool,
+          "no keydown handler",
+          false,
+          has_handler(glyph, "onkeydown"),
+        );
       },
     ),
   ],
