@@ -930,6 +930,54 @@ let test_failed_item_streams = (): test_case(_) =>
     },
   );
 
+/* An uncaught exception escaping a slice must not leave slice_already_scheduled
+ * stuck true and wedge all subsequent requests. */
+let test_slice_exception_recovers = (): test_case(_) =>
+  test_case(
+    "worker schedules the next request after an exception in a slice",
+    `Quick,
+    () =>
+    Loop.with_worker((~send, ~take_posted) => {
+      open Js_of_ocaml;
+      let req1: WorkerServer.Request.t = {
+        request_id: 1,
+        batch: [request(Test_Evaluator_Prelude.parse_exp("1 + 2"))],
+      };
+      let req2: WorkerServer.Request.t = {
+        request_id: 2,
+        batch: [request(Test_Evaluator_Prelude.parse_exp("3 + 4"))],
+      };
+      send(req1);
+      ignore(take_posted());
+      let orig_post = Js.Unsafe.get(Js.Unsafe.global, "postMessage");
+      Js.Unsafe.set(
+        Js.Unsafe.global,
+        "postMessage",
+        Js.Unsafe.inject(Js.wrap_callback(_ => failwith("boom"))),
+      );
+      let threw =
+        try(
+          {
+            Loop.run_slice();
+            false;
+          }
+        ) {
+        | _ => true
+        };
+      Js.Unsafe.set(Js.Unsafe.global, "postMessage", orig_post);
+      check(bool, "first slice threw", true, threw);
+      send(req2);
+      ignore(Loop.drain());
+      let shown = List.filter_map(take_posted(), ~f=show_message);
+      check(
+        list(string),
+        "second request completes",
+        ["ack 2", "plan 2", "result 2: 7"],
+        shown,
+      );
+    })
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -955,6 +1003,7 @@ let tests = [
       test_streams_when_due(),
       test_finished_item_streams_with_the_next(),
       test_failed_item_streams(),
+      test_slice_exception_recovers(),
     ],
   ),
   (

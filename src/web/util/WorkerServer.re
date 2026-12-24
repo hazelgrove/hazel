@@ -664,7 +664,21 @@ let install_message_handler = () => {
     };
   };
   channel##.port1##.onmessage :=
-    Js.wrap_callback(_ => commit(run_scheduled_slice(model^)));
+    Js.wrap_callback(_ => {
+      /* Clear slice_already_scheduled before running the slice so an uncaught
+       * exception cannot leave the worker permanently unable to schedule
+       * subsequent requests. */
+      let current = {
+        ...model^,
+        slice_already_scheduled: false,
+      };
+      model :=
+        {
+          ...current,
+          runtime: Idle,
+        };
+      commit(run_scheduled_slice(current));
+    });
 
   let on_request = (req: Active.request): unit => {
     let ClientMessage.Evaluate(request) = Active.decode_request(req);
