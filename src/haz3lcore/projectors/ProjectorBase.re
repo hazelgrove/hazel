@@ -33,9 +33,13 @@ type external_action =
 type utility = {
   /* Convert a segment to a term */
   seg_to_term: Base.segment => option(Any.t),
-  /* Convert a term to a segment */
-  term_to_seg: (~inline: bool, Any.t) => Base.segment,
-  /* Convert a type to a segment, reporting the ids of the tokens that
+  /* Convert an expression to a segment */
+  exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
+  /* Convert a type to a segment, in the form every type is shown in (see
+   * TypToSegment). There is no converter for terms of any sort, as it would
+   * show a type in another form than the cursor inspector does. */
+  typ_to_seg: (~inline: bool, Typ.t) => Base.segment,
+  /* The same for a type, reporting the ids of the tokens that
    * [against] does not account for -- for a projector that colours the parts
    * of a type some other type did not supply. The two come together because
    * the ids name nodes preparing adds, and describe that one segment. */
@@ -221,9 +225,9 @@ module type Projector = {
    *
    * Some projectors (e.g. TableProj) require syntactic features
    * that only exist after elaboration — for example, auto-labels
-   * inserted by `LabeledTuple.rearrange` during type-directed
+   * inserted by `Typ.align_entries` during type-directed
    * elaboration. Without elaboration, a list of unlabeled tuples
-   * like `[("Alice", 12)]` has no `TupLabel` nodes, so the
+   * like `[("Alice", 12)]` has no labeled entries, so the
    * projector can't determine column headers.
    *
    * When this flag is true:

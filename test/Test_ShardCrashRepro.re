@@ -275,7 +275,7 @@ let tests = {
  * keystrokes did not crash (Patrick, 01:53), but calculate reassembles
  * the SOURCE regardless of probes — so the corrupt segment cannot be the
  * source; it must be a probe-sample VALUE (rendered via
- * ProjectorInfo.utility.term_to_seg -> PrettySegment.prettify, which
+ * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify, which
  * ends in Segment.reassemble — the "Exception during Calculate").
  * Samples are captured mid-eval (values NOT freshened) and incremental
  * adoption can replay prev-run fragments; an id-preserving edit that
@@ -600,7 +600,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
 
 /* ── Drawer-path variants (EXACT app display pipeline) ──────────────────
  * DrawerHeight.sample_rows (ProbeProj.re) is the code that actually runs
- * during Calculate: term_to_seg(~inline=false) on strip_ascriptions'd
+ * during Calculate: exp_to_seg(~inline=false) on strip_ascriptions'd
  * sample values, PrettySegment.prettify at the drawer width, then
  * Measured.of_segment. The cases above only exercised the INLINE form.
  * New ingredient: RECURSION. A recursive call stuck on a free variable
@@ -751,7 +751,7 @@ let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
    * [0,1,2,0,1,2,...] signature. The SAME term object twice = shared ids. */
   let t = parse_exp("if 1 == 2 then 3 else 4");
-  Language.Exp.fresh(Tuple([t, t]));
+  Language.Exp.fresh(Tuple([Unlabeled(t), Unlabeled(t)]));
 };
 
 let dup_display_case = (msg: string) => {

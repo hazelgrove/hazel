@@ -58,6 +58,30 @@ let introduction_test = (before: string, expected: string) => {
   check(option(string), "Introduce", Some(expected), serialized);
 };
 
+/* The type pattern with the caret right after what Introduce asks to put it
+   after: a binder left to name, or else the body. */
+let introduced_caret = (ty: Typ.t): option(string) =>
+  Haz3lcore.Introduce.IntroduceExp.introduce(ty)
+  |> Option.map(~f=((e: Exp.t, id, _)) =>
+       switch (e.term) {
+       | TypFun(tp, body, _) =>
+         Id.equal(IdTagged.rep_id(body), id)
+           ? "body"
+           : (
+             switch (
+               List.findi(TPat.binders_of(tp), ~f=(_, b) =>
+                 Id.equal(IdTagged.rep_id(b), id)
+               )
+             ) {
+             | Some((i, _)) => "binder " ++ Int.to_string(i)
+             | None => "elsewhere"
+             }
+           )
+       /* The types asked about are all `poly` types. */
+       | _ => fail("Introduce on a poly type writes a typfun")
+       }
+     );
+
 let introduce_expression = (x: Typ.t): option(Exp.t) =>
   Haz3lcore.Introduce.IntroduceExp.introduce(
     Typ.weak_head_normalize(
@@ -144,9 +168,9 @@ let tests =
             check(
               option(exp),
               "Singleton",
-              Some(Exp.(tuple([tup_label(label("l"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("l", empty_hole())]))),
               introduce_expression(
-                Typ.(prod([tup_label(label("l"), int())])),
+                Typ.(prod_entries([labeled("l", int())])),
               ),
             );
             check(
@@ -154,17 +178,17 @@ let tests =
               "Multiple",
               Some(
                 Exp.(
-                  tuple([
-                    tup_label(label("l"), empty_hole()),
-                    tup_label(label("l2"), empty_hole()),
+                  tuple_entries([
+                    labeled("l", empty_hole()),
+                    labeled("l2", empty_hole()),
                   ])
                 ),
               ),
               introduce_expression(
                 Typ.(
-                  prod([
-                    tup_label(label("l"), int()),
-                    tup_label(label("l2"), string()),
+                  prod_entries([
+                    labeled("l", int()),
+                    labeled("l2", string()),
                   ])
                 ),
               ),
@@ -187,10 +211,34 @@ let tests =
           check(
             option(exp),
             "Function",
-            Some(Exp.(typ_fun(TPat.empty_hole(), empty_hole(), None))),
+            Some(Exp.(typ_fun(TPat.var("a"), empty_hole(), None))),
             introduce_expression(Typ.(poly(TPat.var("a"), var("a")))),
           )
         }),
+        test_case(
+          "The caret after a type function's first hole",
+          `Quick,
+          () => {
+            check(
+              option(string),
+              "all binders named",
+              Some("body"),
+              introduced_caret(
+                Typ.(poly(TPat.(tuple([var("a"), var("b")])), var("a"))),
+              ),
+            );
+            check(
+              option(string),
+              "the second binder unnamed",
+              Some("binder 1"),
+              introduced_caret(
+                Typ.(
+                  poly(TPat.(tuple([var("a"), empty_hole()])), var("a"))
+                ),
+              ),
+            );
+          },
+        ),
         test_case("String", `Quick, () => {
           check(
             option(exp),
@@ -213,15 +261,12 @@ let tests =
           () => {
             let duplicate_prod =
               Typ.(
-                prod([
-                  tup_label(label("a"), int()),
-                  tup_label(label("a"), string()),
-                ])
+                prod_entries([labeled("a", int()), labeled("a", string())])
               );
             check(
               option(exp),
               "Duplicate labels should introduce single label",
-              Some(Exp.(tuple([tup_label(label("a"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
               introduce_expression(duplicate_prod),
             );
           },
@@ -273,6 +318,29 @@ let tests =
           },
         ),
         test_case(
+          "Type function",
+          `Quick,
+          () => {
+            introduction_test(
+              "let f : poly a -> a -> a = ? in f",
+              "let f : poly a -> a -> a = typfun a -> ? in f",
+            );
+            introduction_test(
+              "let f : poly a, b -> (a, b) -> a = ? in f",
+              "let f : poly a, b -> (a, b) -> a = typfun a, b -> ? in f",
+            );
+            introduction_test(
+              "let f : poly (a, b) -> (a, b) -> a = ? in f",
+              "let f : poly (a, b) -> (a, b) -> a = typfun a, b -> ? in f",
+            );
+            /* A binder named like a type variable in scope */
+            introduction_test(
+              "type a = Int in let f : poly a, b -> a = ? in f",
+              "type a = Int in let f : poly a, b -> a = typfun a, b -> ? in f",
+            );
+          },
+        ),
+        test_case(
           "Recursive type",
           `Quick,
           () => {
@@ -317,6 +385,12 @@ let tests =
             );
           },
         ),
+        test_case("Labeled tuple pattern", `Quick, () => {
+          introduction_test(
+            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+          )
+        }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) -> Int = fun (?) -> 1 in x",
