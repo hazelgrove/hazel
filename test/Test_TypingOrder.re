@@ -2917,6 +2917,11 @@ let typed_last = [
   /* A bracket's last half does not hide the form around it. */
   ["", "test f(", "1) end"],
   ["", "if a ", "then a else 1"],
+  /* Typed into a delimiter, whose form gets a later one instead. */
+  ["let x = 1 i", "(", "n )= 1 in 2"],
+  ["let x=1 i", "(", "n )=1 in"],
+  ["let x = 1 i", "[", "n ]= 1 in 2"],
+  ["if a the", "(", "n ) then b else c"],
   /* A tuple's label is one by the `=` after it, or the dot before it. */
   ["(a ", "=", " 1)"],
   ["(1, `a-b` ", "=", " 1)"],
