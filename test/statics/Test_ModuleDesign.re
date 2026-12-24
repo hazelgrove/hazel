@@ -1254,6 +1254,53 @@ let faults_are_errors =
     },
   );
 
+/* A function that calls itself is analyzed more than once, at first for its type
+   alone (only_type in Statics). */
+let in_a_recursive_function =
+  QCheck.Test.make(
+    ~name=
+      "A module in a recursive function has the type and errors it has alone",
+    ~count=60,
+    QCheck.make(
+      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+      ~print=(((members, order), (_, program))) =>
+      program(signature_text(members), "", module_text(~order, [], members))
+    ),
+    (((members, order), (_, program))) => {
+      let alone =
+        program(
+          signature_text(members),
+          "",
+          module_text(~order, [], members),
+        );
+      let inside =
+        "let k = fun n : Int -> if n < 1 then ("
+        ++ alone
+        ++ ") else k(n - 1) in k(1)";
+      let type_and_errors = program => {
+        let exp = read(program);
+        let ty =
+          Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+          |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
+          |> on_one_line
+          |> without_tags;
+        [
+          ty,
+          ...List.sort(errors_by_term(program), ~compare=String.compare),
+        ];
+      };
+      let expected = type_and_errors(alone);
+      let found = type_and_errors(inside);
+      List.equal(String.equal, expected, found)
+      || QCheck.Test.fail_report(
+           String.concat(
+             ~sep="\n",
+             ["alone:"] @ expected @ ["in a recursive function:"] @ found,
+           ),
+         );
+    },
+  );
+
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -1263,7 +1310,7 @@ let tests = (
   @ one_value
   @ module_for_a_value
   @ List.map(
-      [named_signature, faults_are_errors],
+      [named_signature, faults_are_errors, in_a_recursive_function],
       ~f=QCheck_alcotest.to_alcotest(~speed_level=`Quick),
     ),
 );
