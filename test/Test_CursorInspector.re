@@ -1363,6 +1363,22 @@ let tests = (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")"],
             ),
+            (
+              "let (a=f) : (a = ?) = fun (n : Int) -> if n == 0 then 0 else f(n - 1) in f(2)",
+              [
+                "Int",
+                "->",
+                "Int",
+                "?",
+                "(",
+                "a",
+                "=",
+                "Int",
+                "->",
+                "Int",
+                ")",
+              ],
+            ),
           ],
           ~f=((code, expected)) => {
             let program = parse_exp(code);
