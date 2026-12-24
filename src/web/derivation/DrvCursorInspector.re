@@ -26,6 +26,7 @@ let drv_view = (~globals, status: DrvInfo.t) => {
           show_unknown_as_hole: false,
           use_literal_lexemes: false,
           hole_tiles: false,
+          cut_types: true,
           project_tables: false,
         },
     );

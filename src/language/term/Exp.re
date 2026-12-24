@@ -1072,3 +1072,149 @@ let free_vars = (e: t): list(Var.t) => {
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
+
+/* Written out by form, as map_term leaves out a constructor's type, a closure's
+   environment and a derivation's terms. */
+let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, node) => {
+    note(node.annotation);
+    continue(node);
+  };
+  /* A sum's constructors are walked as types of their own tags. */
+  let f_typ = TypWalk.once(f);
+  /* The `=` of a labeled entry, which is no node. */
+  let f_eq = tag => {
+    note(tag);
+    tag;
+  };
+  let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
+  let rec f_exp = (continue, e: t): t => {
+    switch (e.term) {
+    | Constructor(_, Some(Some(ty))) => typ(ty)
+    | Closure(env, _) => Environment.fold(((_, e), ()) => exp(e), (), env)
+    | DrvQuote(d, _) => drv(d)
+    | Constructor(_, None | Some(None))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | LivelitName(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => ()
+    };
+    f(continue, e);
+  }
+  and f_pat = (continue, p: Pat.t): Pat.t => {
+    switch (p.term) {
+    | Constructor(_, Some(Some(ty))) => typ(ty)
+    | Constructor(_, None | Some(None))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => ()
+    };
+    f(continue, p);
+  }
+  and f_any = (continue, any: TermBase.Any.t): TermBase.Any.t => {
+    switch (any) {
+    | Drv(d) => drv(d)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => ()
+    };
+    continue(any);
+  }
+  and exp = e =>
+    ignore(
+      map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ~f_label=f,
+        ~f_eq,
+        ~f_any,
+        e,
+      ),
+    )
+  and typ = ty =>
+    ignore(
+      Typ.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ~f_label=f,
+        ~f_eq,
+        ~f_any,
+        ty,
+      ),
+    );
+  exp(e);
+};

@@ -282,6 +282,26 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* [ty] as it is shown to somebody, in an error message, the inspector, a probe or
+   a result: with `…` in place of what lies deep in it, if it is far longer
+   written out than what is held of it. A type is held as a graph, and one that
+   uses itself at a larger argument, `type Nest(T) = + End(T) + More(Nest((T, T)))`,
+   has an argument of d objects after d steps that written out is 2^d parts. A
+   type that was written is about as long as what is held of it, and so is shown
+   whole, however long. Types shown together, [among], are cut at one level.
+
+   Never for a type that goes into a program: with `…` in it, that is another
+   program. See ExpToSegment.Settings.cut_types. */
+let cut_to_show: (~among: list(t)=?, t) => t;
+
+/* The `…`. What is copied has `?` for it: see CutTypes. */
+let cut_mark: TyVar.t;
+
+/* Two types cut at one level, if either is to be cut, so that what is found to
+   differ between them does, and is not just cut in one of them. A difference
+   below that level is not found. */
+let cut_to_compare: (t, t) => (t, t);
+
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
    use is read as written where it occurs, under ctx and the binders of the
@@ -290,7 +310,7 @@ type shown_var = {
    shadows. A binder is not tagged. A signature's type member is taken to
    scope over the whole signature. Of the names nothing binds that share a
    written name, all but the one written as is are tagged. The types are
-   taken as displayed (apply_written_abs), and each node then gets ids of
+   taken as displayed (apply_written_abs, cut_to_show), and each node then gets ids of
    its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
@@ -575,7 +595,8 @@ let is_arrow_like: t => bool;
 let pretty_print_tvar: TPat.t => string;
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
-   Type variables print apart (see written_apart_by). */
+   Type variables print apart (see written_apart_by). For showing to somebody,
+   as a type can be cut in it (cut_to_show). */
 let pretty_print: t => string;
 /* The same for a name given to something: `…` for a type that is long. */
 let pretty_print_short: t => string;

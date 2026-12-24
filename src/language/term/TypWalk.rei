@@ -22,16 +22,19 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms, Equality.annotation_trace.
+     TermBase's holds_other_terms (also what FloatLitBits asks first),
+     Equality.annotation_trace.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, resolve_vars (once under each binder, as it names
      binders apart from those around them), TyDiForms.normalize_unknowns.
    - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
+     A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
-     (what each pair became), and by a table of
+     (what each pair became), the types of a program in Statics
+     (resolved_utyp_to_info_map), and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
@@ -51,7 +54,9 @@
      show_vars_in, written_apart (which passes over a type that names no
      variable), pretty_print, resolve_vars's signatures,
      Abbreviate, TypToSegment and ExpToSegment, the types of a program in
-     Statics. For a name given to something at run time
+     Statics. What is shown to somebody is cut first (Typ.cut_to_show), and what
+     goes into a program is as it was written. For a name given to something at
+     run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;

@@ -287,6 +287,7 @@ module Make =
           show_unknown_as_hole: true,
           use_literal_lexemes: true,
           hole_tiles: false,
+          cut_types: false,
         },
         term,
         already_parenthesized(z),

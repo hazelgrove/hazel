@@ -13,10 +13,13 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  cut_types: true,
   project_tables: false,
 };
 
 let segmentize =
   ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, _);
 
-let print = exp => Printer.of_segment(~holes="?", segmentize(exp));
+/* What a program printed can be put into another. */
+let print = exp =>
+  Printer.of_segment(~holes="?", CutTypes.to_copy(segmentize(exp)));

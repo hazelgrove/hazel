@@ -26,6 +26,7 @@ module Settings: {
     show_unknown_as_hole: bool,
     use_literal_lexemes: bool,
     hole_tiles: bool,
+    cut_types: bool,
   };
   let of_core:
     (

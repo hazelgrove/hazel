@@ -527,6 +527,32 @@ let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
 let parts = TypWalk.parts;
+
+/* What is under any Parens and Projector layers. */
+let rec past_parens = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => past_parens(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | TypTuple(_)
+  | Prod(_)
+  | Sum(_) => ty
+  };
 let somewhere = TypWalk.somewhere;
 let free_vars = TypWalk.free_vars;
 
@@ -2340,13 +2366,156 @@ let rec apply_written_abs = (ty: t): t =>
     ty,
   );
 
+/* How many parts of a type are shown, and how many times longer than what is
+   held of it a type may be written out before it is cut to that. */
+let max_shown = 200;
+let max_unfolding = 4;
+
+/* A multi-argument list `TypTuple` is part of its enclosing `TypParamAp`,
+   not a type of its own: cutting it to a single `…` changes the arity. */
+let is_arg_bundle = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypTuple(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_) => false
+  };
+
+/* How many levels of [ty] to show, if it is to be cut. Parens and
+   multi-argument bundles are neither a level nor a part, so that a type is cut
+   the same with parens and without, and a multi-argument application keeps its
+   arity. */
+let shown_levels = (ty: t): option(int) => {
+  let rec parts = ty =>
+    List.concat_map(
+      TypWalk.parts(ty),
+      ~f=child => {
+        let child = past_parens(child);
+        is_arg_bundle(child) ? parts(child) : [child];
+      },
+    );
+  let ty = past_parens(ty);
+  let is_within = limit => {
+    let written = ref(0);
+    let rec go = ty => {
+      incr(written);
+      written^ <= limit && List.for_all(parts(ty), ~f=go);
+    };
+    go(ty);
+  };
+  let objects = () => {
+    let seen = ObjectTable.create();
+    let count = ref(0);
+    let rec go = ty =>
+      ObjectTable.find_or_add(
+        seen,
+        ty,
+        () => {
+          incr(count);
+          List.iter(parts(ty), ~f=go);
+        },
+      );
+    go(ty);
+    count^;
+  };
+  if (is_within(max_shown) || is_within(max_unfolding * objects())) {
+    None;
+  } else {
+    /* Ends, as there are more than [max_shown] parts. */
+    let rec levels = (n, written, level: list(t)) => {
+      let written = written + List.length(level);
+      written > max_shown
+        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=parts));
+    };
+    /* At least the form of the type itself. */
+    Some(max(1, levels(0, 0, [ty])));
+  };
+};
+
+let cut_mark = TyVar.of_written("…");
+
+/* [ty] with [cut_mark] for what is made of parts below that many levels. */
+let rec cut_below = (levels: int, ty: t): t => {
+  let bare = past_parens(ty);
+  if (is_arg_bundle(bare)) {
+    TypWalk.map_parts(cut_below(levels), ty);
+  } else if (List.is_empty(parts(bare))) {
+    ty;
+  } else if (levels <= 0) {
+    Var(cut_mark) |> temp;
+  } else {
+    let is_level = phys_equal(bare, ty);
+    TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
+  };
+};
+
+let fewest_levels = (tys: list(t)): option(int) =>
+  List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
+
+let cut_outer = (~among: list(t)=[], ty: t): t =>
+  switch (shown_levels(ty)) {
+  | None => ty
+  | Some(levels) =>
+    let levels =
+      Option.value_map(
+        fewest_levels(among),
+        ~default=levels,
+        ~f=min(levels),
+      );
+    cut_below(levels, ty);
+  };
+
+/* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
+   parts/cut_below; cut them too once the outer type itself is small. */
+let cut_nested_terms = (ty: t): t =>
+  TermBase.holds_other_terms(ty)
+    ? map_term(
+        ~f_typ=
+          (continue, t) => {
+            let t = phys_equal(t, ty) ? t : cut_outer(t);
+            TermBase.holds_other_terms(t) ? continue(t) : t;
+          },
+        ty,
+      )
+    : ty;
+
+let cut_to_show = (~among: list(t)=[], ty: t): t =>
+  cut_outer(~among, ty) |> cut_nested_terms;
+
+let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
+  switch (fewest_levels([ty1, ty2])) {
+  | None => (cut_nested_terms(ty1), cut_nested_terms(ty2))
+  | Some(levels) => (
+      cut_nested_terms(cut_below(levels, ty1)),
+      cut_nested_terms(cut_below(levels, ty2)),
+    )
+  };
+
 /* Applied first, as applying can put a variable under a binder that shadows
    it, and repeats nodes, each copy of which is to have ids of its own. */
 let show_vars_in =
     (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+  let among = List.map(tys, ~f=apply_written_abs);
   let show =
-    show_vars_in_applied(~ctx?, List.map(tys, ~f=apply_written_abs));
-  ty => show(apply_written_abs(ty));
+    show_vars_in_applied(~ctx?, List.map(among, ~f=cut_to_show(~among)));
+  ty => show(cut_to_show(~among, apply_written_abs(ty)));
 };
 
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
@@ -5409,7 +5578,10 @@ and meet_terms =
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
-      let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
+      /* Below a growing call only: before the first one no limit can run out. Not
+         [spend]: it goes through no more than the arguments counted there. */
+      let size = ty => growing > 0 ? size_up_to(max_growing_work, ty) : 0;
+      let+ sm = ConstructorMap.meet(~size, equal, part, sm1, sm2);
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
@@ -6123,7 +6295,8 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Unlabeled(t) => print_written(t)
   };
 
-let pretty_print = (ty: t): string => print_written(written_apart(ty));
+let pretty_print = (ty: t): string =>
+  print_written(written_apart(cut_to_show(ty)));
 
 /* Written out at every place that holds it, a type of a few objects can be a text
    without end. */
@@ -6216,6 +6389,43 @@ let rec diff =
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
     };
+  /* Whether [ty] can stand for a type made of parts: a compound type, an
+     abstract type variable, an unknown, or an alias that expands to one. */
+  let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
+    let ty = past_parens(ty);
+    switch (term_of(ty)) {
+    | Unknown(_) => true
+    | Var(name) =>
+      if (List.mem(seen, name, ~equal=TyVar.equal)) {
+        true;
+      } else {
+        switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
+        | Some({ term: Unknown(Hole(Invalid(_))), _ })
+        | None => true
+        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
+        };
+      }
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | ProofOf(_)
+    | Sig(_) => false
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Prod(_)
+    | Sum(_) => !List.is_empty(parts(ty))
+    };
+  };
   switch (term_of(ty), term_of(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
@@ -6244,6 +6454,13 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+  /* What is cut is made of parts. Whether it differs from a compound type, an
+     abstract type variable, or an alias for one is not known; an atom or other
+     partless type definitely differs. */
+  | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty') ? [] : get_ids()
+  | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty) ? [] : get_ids()
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>
