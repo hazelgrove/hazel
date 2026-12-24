@@ -1694,13 +1694,22 @@ module IDs = {
 
 let to_string = Base.segment_to_string;
 
-/* only with its `in`: an unfinished `let x =` runs on into what follows */
+/* only with its `in`: an unfinished `let x =` runs on into what follows. And
+   only an `in` that something follows: the word by itself is an operand */
 let is_in_tile = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
     Tile.ends_with_in(t)
     && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
-  | _ => false
+    && (
+      switch (Tile.shapes(t)) {
+      | (_, Concave(_)) => true
+      | (_, Convex) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 /* top-level item slices: each ends with an `…in` tile or top-level `;`
    (the rest is the tail). Per-item completion's unit

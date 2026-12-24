@@ -1986,14 +1986,16 @@ let rec complete_segment =
           ~only_tile: option(Id.t)=None,
           ~follows: option(follows)=None,
           ~line: option(int)=None,
+          ~cut=false,
           sort: Sort.t,
           seg: Segment.t,
         )
         : completion_result => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   /* a member level started mid-line counts its first line at [line] (past
-     a `{`, the member level); any other level by its own indentation */
-  let line = at_members(sort) ? line : None;
+     a `{`, the member level), and so does the rest of a level [cut] before
+     it; any other level by its own indentation */
+  let line = at_members(sort) || cut ? line : None;
   let partitioned = partition_segment(~use_indent_heuristic, ~line, seg);
   let ends = member_ends(~line, ~sort, ~follows, seg, partitioned);
   /* [follows]: [seg] is a prefix of its level, cut where a member ends;
@@ -2538,6 +2540,7 @@ and complete_segment_deep =
       ~only_tile: option(Id.t)=None,
       ~follows: option(follows)=None,
       ~line: option(int)=None,
+      ~cut=false,
       ~sort,
       seg: Segment.t,
     )
@@ -2603,6 +2606,7 @@ and complete_segment_deep =
       ~only_tile,
       ~follows,
       ~line,
+      ~cut,
       sort,
       seg_with_completed_children,
     );
@@ -2992,7 +2996,7 @@ let same_pieces = (a: Segment.t, b: Segment.t): bool =>
        b,
      );
 
-/* [remolded], memoized like items (only items after an open tile ask).
+/* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
    so the layers keyed on pieces (MakeTerm's member memo) still hit */
 let remold_cache: Swept.t((Sort.t, Id.t), (Segment.t, option(Segment.t))) =
@@ -3015,15 +3019,6 @@ let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
       r;
     };
   };
-
-let leaves_open = (block: Segment.t): bool =>
-  List.exists(
-    ~f=
-      fun
-      | Piece.Tile(t) => !Tile.has_end(Direction.Right, t)
-      | _ => false,
-    block,
-  );
 
 /* the cache entry at [item] may be a widened block: when the next units
    match it piece for piece, take the block, so a stable one hits the memo */
@@ -3149,6 +3144,35 @@ let closes_member = (seg: Segment.t): bool => {
   go(List.rev(seg));
 };
 
+/* a member that is a let chain is cut after each `in`. Where the last lacks
+   its body, the next unit starts another member, which the slot does not hold
+   (open_slots): such a unit ends its member, so it carries what follows it */
+let followed = (units: list(unit_)): list(unit_) => {
+  let ends_open = (seg: Segment.t) =>
+    switch (
+      List.find(List.rev(seg), ~f=p =>
+        !Piece.is_secondary(p) && !Piece.is_grout(p)
+      )
+    ) {
+    | Some(p) => Segment.is_in_tile(p)
+    | None => false
+    };
+  let rec go = (acc, units: list(unit_)) =>
+    switch (units) {
+    | [] => List.rev(acc)
+    | [(seg, None), ...rest] when ends_open(seg) =>
+      let follows =
+        List.find_map(rest, ~f=((next, _)) => MemberLines.lead(next));
+      /* it is the last slot that needs to know what follows */
+      let ends =
+        List.length(open_slots(~follows, seg))
+        > List.length(open_slots(seg));
+      go([(seg, ends ? follows : None), ...acc], rest);
+    | [unit, ...rest] => go([unit, ...acc], rest)
+    };
+  go([], units);
+};
+
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
   switch (Segment.incomplete_tiles_deep(item)) {
@@ -3165,7 +3189,8 @@ let rec complete_item_uncached =
     | Some(r) => r
     | None =>
       incr(items_completed);
-      let result = complete_segment_deep(~line, ~sort, ~follows, item);
+      let result =
+        complete_segment_deep(~line, ~cut=true, ~sort, ~follows, item);
       {
         ...result,
         insertions:
@@ -3255,9 +3280,9 @@ and complete_members =
 
 /* a level's slices completed one by one. Edge grout is cut debris only at
    a cut: the level's own ends keep theirs (a missing body at the end of
-   the program is real). [opened]: an earlier block left a tile open on
-   the right. [line]: the level of the level's first line, when it starts
-   mid-line */
+   the program is real). [opened]: an earlier block had an unfinished form at
+   this level, which can give what follows another sort. [line]: the level of
+   the level's first line, when it starts mid-line */
 and complete_slices =
     (~line=None, ~sort, items: list(Segment.t)): list(completion_result) => {
   let units =
@@ -3275,6 +3300,7 @@ and complete_slices =
         |> fst
         |> List.rev
       : List.map(~f=item => (item, None), items);
+  let units = at_members(sort) ? followed(units) : units;
   /* a closer without its opener completes with the units the opener can
      go before: a spilled one's with the level up to it */
   let units =
@@ -3312,11 +3338,15 @@ and complete_slices =
     | [unit, ...rest] =>
       let ((block, follows), rest) = cached_block(~sort, unit, rest);
       let r = complete_item(~line, ~sort, ~follows, block);
-      /* only a complete item comes back without records */
+      /* a complete item comes back as it is, one completed as completion
+         read it alone */
       let r =
         switch (
-          opened && List.is_empty(r.shard_records)
-            ? remolded_item(~sort, block) : None
+          opened
+            ? List.is_empty(r.shard_records)
+                ? remolded_item(~sort, block)
+                : remolded(~sort, r.completed_seg)
+            : None
         ) {
         | Some(completed_seg) => {
             ...r,
@@ -3359,7 +3389,7 @@ and complete_slices =
           );
         } else {
           let opened =
-            opened || !List.is_empty(r.shard_records) && leaves_open(block);
+            opened || !List.is_empty(Segment.incomplete_tiles(block));
           [
             r,
             ...go(

@@ -2478,15 +2478,13 @@ let of_semantic_source =
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=16,
     ((seg: Segment.t, sort: Sort.t)) => {
-      let result = CanonicalCompletion.complete_segment_deep(~sort, seg);
-      let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      let (completed, masks) = semantic_segment(~root=sort, seg);
       (
         Sort.equal(sort, Mod)
-          ? go_mod_root_impl(~masks, result.completed_seg)
-          : go_impl(~masks, result.completed_seg),
+          ? go_mod_root_impl(~masks, completed) : go_impl(~masks, completed),
         {
           source: seg,
-          completed: result.completed_seg,
+          completed,
         },
       );
     },

@@ -2,56 +2,92 @@ open Alcotest;
 open Haz3lcore;
 open Poly;
 
-let rec without_space = (seg: Segment.t): Segment.t =>
-  List.filter_map(
-    seg,
-    ~f=
-      fun
-      | Piece.Secondary(_) => None
-      | Tile(t) =>
-        Some(
-          Piece.Tile({
-            ...t,
-            children: List.map(~f=without_space, t.children),
-          }),
-        )
-      | (Grout(_) | Projector(_)) as p => Some(p),
+let show_records = (rs: list(CanonicalCompletion.shard_record), seg): string => {
+  let label = id => {
+    let rec find = (seg: Segment.t) =>
+      List.find_map(seg, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          Id.equal(t.id, id)
+            ? Some(String.concat(~sep="_", Tile.label(t)))
+            : List.find_map(t.children, ~f=find)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
+        }
+      );
+    Option.value(find(seg), ~default="a tile not there");
+  };
+  String.concat(
+    ~sep=", ",
+    List.map(rs, ~f=r =>
+      label(r.tile_id)
+      ++ " had "
+      ++ String.concat(
+           ~sep=" ",
+           List.map(~f=string_of_int, r.original_shards),
+         )
+      ++ (List.is_empty(r.prefixes) ? "" : " and a part")
+    ),
+  );
+};
+
+/* what the program is read as after a completion */
+let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
+  let masks = CanonicalCompletion.masks_of_records(r.shard_records);
+  (
+    Sort.equal(root, Mod)
+      ? MakeTerm.go_mod_root_impl(~masks, r.completed_seg)
+      : MakeTerm.go_impl(~masks, r.completed_seg)
+  ).
+    term;
+};
+
+/* an added `;` was no part of the program, and has an id made from the piece
+   its member starts with, which the two find in another place */
+let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
+  List.is_empty(r.original_shards)
+  && (
+    switch (Segment.find_ctx(seg, r.tile_id)) {
+    | Some((_, _, p)) => Piece.is_semi(p)
+    | None => false
+    }
   );
 
-/* the completion kept per item against the whole segment's. Design leaves
-   open: the ids of the grout each run mints. Not compared: on which side of
-   a space or line break a restored word goes, which can differ, and which
-   the term doesn't show */
+/* the completion kept per item against the whole segment's: the terms read
+   after them, and which shards of which tiles were there. Left open, as the
+   term shows neither: the ids of the grout each run mints, and on which side
+   of a space or line break a restored word goes */
 let completion = (~root: Sort.t, source: Segment.t): list(string) => {
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
   let text = Printer.of_segment(~holes="?", ~concave_holes="~");
-  (
-    Segment.equiv_mod_grout(
-      without_space(whole.completed_seg),
-      without_space(items.completed_seg),
-    )
+  let differ = why => [
+    why
+    ++ ", whole:\n"
+    ++ text(whole.completed_seg)
+    ++ "\nper item:\n"
+    ++ text(items.completed_seg),
+  ];
+  if (!
+        Language.Equality.(syntactic.exp)(
+          term(~root, whole),
+          term(~root, items),
+        )) {
+    differ("read otherwise");
+  } else {
+    let records = (r: CanonicalCompletion.completion_result) =>
+      List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
+      |> Test_CompletionItems.records_sorted;
+    records(whole) == records(items)
       ? []
-      : [
-        (
-          Segment.equiv_mod_grout(
-            ~mold_sorts=false,
-            without_space(whole.completed_seg),
-            without_space(items.completed_seg),
-          )
-            ? "sorts only, " : ""
-        )
-        ++ "whole:\n"
-        ++ text(whole.completed_seg)
-        ++ "\nper item:\n"
-        ++ text(items.completed_seg),
-      ]
-  )
-  @ (
-    Test_CompletionItems.records_sorted(whole.shard_records)
-    == Test_CompletionItems.records_sorted(items.shard_records)
-      ? [] : ["shard records"]
-  );
+      : differ(
+          "shard records "
+          ++ show_records(records(whole), whole.completed_seg)
+          ++ " / "
+          ++ show_records(records(items), items.completed_seg),
+        );
+  };
 };
 
 /* ---- the law, on programs with a delimiter or two deleted ---- */
@@ -295,6 +331,256 @@ let law = (~speed_level, ~count) =>
     ),
   );
 
+/* what is kept from the keys before against what is computed from nothing:
+   the same program under fresh ids, which no cache has seen */
+let rec under_fresh_ids = (seg: Segment.t): Segment.t => {
+  let fresh = Util.Id.derive(~salt="cold");
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Piece.Tile({
+        ...t,
+        id: fresh(t.id),
+        children: List.map(~f=under_fresh_ids, t.children),
+      })
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: fresh(g.id),
+      })
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: fresh(w.id),
+      })
+    | Projector(_) => fail("a program with a projector")
+    }
+  );
+};
+let kept = (~root: Sort.t, source: Segment.t): list(string) => {
+  let read = seg => {
+    let r = CanonicalCompletion.complete_items(~sort=root, seg);
+    (
+      Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg),
+      List.map(r.shard_records, ~f=r =>
+        (r.original_shards, List.length(r.prefixes))
+      ),
+      List.map(r.insertions, ~f=i =>
+        (i.side, List.map(i.delimiters, ~f=d => d.text))
+      ),
+    );
+  };
+  let warm = read(source);
+  let (cold_text, _, _) as cold = read(under_fresh_ids(source));
+  warm == cold
+    ? []
+    : [
+      {
+        let (warm_text, _, _) = warm;
+        "kept, not from nothing:\n"
+        ++ warm_text
+        ++ "\nfrom nothing:\n"
+        ++ cold_text;
+      },
+    ];
+};
+
+/* ---- the law, after each key of an editing session ---- */
+
+module Session = {
+  type step = {
+    at: Util.Point.t,
+    keys: list(Action.t),
+    what: string,
+  };
+
+  let words = [
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    ";",
+    "\n",
+    " ",
+    "1",
+    " + ",
+    "let ",
+    "let c = ",
+    " in ",
+    "module N = {",
+    "test ",
+    " end",
+    "type T = ",
+    "fun x -> ",
+  ];
+
+  let act = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
+    switch (
+      Perform.go(
+        ~settings=Test_Editing.default_settings,
+        ~statics=CachedStatics.empty,
+        ~syntax=CachedSyntax.init(z),
+        ~root,
+        a,
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    /* a key with no effect there */
+    | Error(_) => z
+    };
+
+  /* somewhere in the program: keys typed or taken away */
+  let step = (r, z: Zipper.t): step => {
+    let lines =
+      String.split(
+        Printer.of_segment(~holes="?", MakeTerm.semantic_source(z)),
+        ~on='\n',
+      );
+    let row = Broken.int(r, List.length(lines));
+    let at: Util.Point.t = {
+      row,
+      col: Broken.int(r, 1 + String.length(List.nth_exn(lines, row))),
+    };
+    switch (Broken.int(r, 3)) {
+    | 0 =>
+      let n = 1 + Broken.int(r, 4);
+      {
+        at,
+        keys: List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+        what: Printf.sprintf("delete %d", n),
+      };
+    | _ =>
+      let word = Broken.pick(r, words);
+      {
+        at,
+        keys:
+          List.map(String.to_list(word), ~f=c =>
+            Action.Insert(String.of_char(c))
+          ),
+        what: "type \"" ++ word ++ "\"",
+      };
+    };
+  };
+
+  let show = (z: Zipper.t): string =>
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      MakeTerm.semantic_source(z),
+    );
+
+  /* the first difference [differs] finds after a key, with how it came about */
+  let run =
+      (
+        ~differs: (~root: Sort.t, Segment.t) => list(string),
+        ~root: Sort.t,
+        ~steps: int,
+        seed: int,
+      )
+      : option(string) => {
+    let r = Stdlib.Random.State.make([|seed|]);
+    let z =
+      Zipper.unzip(
+        CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root))),
+      );
+    let rec go = (n, z) =>
+      if (n == 0) {
+        None;
+      } else {
+        let step = step(r, z);
+        let rec keys = (z', ks) =>
+          switch (ks) {
+          | [] => go(n - 1, z')
+          | [k, ...ks] =>
+            switch (act(~root, z', k)) {
+            /* a key the editor cannot take in a badly broken program, which
+               it could not before either: the session ends */
+            | exception (Assert_failure(_) | Invalid_argument(_)) => None
+            | z' =>
+              switch (differs(~root, MakeTerm.semantic_source(z'))) {
+              | [] => keys(z', ks)
+              | diffs =>
+                Some(
+                  Printf.sprintf(
+                    "%s at %d:%d of\n%s\ngives\n%s\n%s",
+                    step.what,
+                    step.at.row,
+                    step.at.col,
+                    show(z),
+                    show(z'),
+                    String.concat(~sep="\n", diffs),
+                  ),
+                )
+              }
+            }
+          };
+        keys(act(~root, z, Move(Point(step.at, None))), step.keys);
+      };
+    go(steps, z);
+  };
+};
+
+/* a stray `in`, and a form without its `=` that lacks one: the two may give the
+   `in` to different forms */
+let rec claimed_in = (seg: Segment.t): bool => {
+  let binds = ["let", "type", "module", "theorem"];
+  let tiles =
+    List.filter_map(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => Some(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => None
+      }
+    );
+  List.exists(tiles, ~f=t =>
+    t.shards == [0]
+    && List.mem(binds, Tile.token(t, 0), ~equal=String.equal)
+  )
+  && List.exists(tiles, ~f=t =>
+       Tile.ends_with_in(t) && !Tile.has_end(Left, t)
+     )
+  || List.exists(tiles, ~f=t => List.exists(t.children, ~f=claimed_in));
+};
+
+let as_whole = (~root, seg) =>
+  open_module(seg) || claimed_in(seg) ? [] : completion(~root, seg);
+
+let session_law = (~speed_level, ~count, ~differs, ~steps, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.(pair(bool, int_bound(0xffffff))),
+      ((mod_root, seed)) =>
+      switch (Session.run(~differs, ~root=mod_root ? Mod : Exp, ~steps, seed)) {
+      | None => true
+      | Some(why) => QCheck.Test.fail_report(why)
+      }
+    ),
+  );
+/* in a program with several broken places the whole reading of one depends on
+   the others, which are other items: so one edit of a finished program */
+let one_edit_law =
+  session_law(
+    ~differs=as_whole,
+    ~steps=1,
+    "completion by items is completion, after each key of an edit",
+  );
+let kept_law =
+  session_law(
+    ~differs=kept,
+    ~steps=5,
+    "what completion keeps is what it computes from nothing",
+  );
+
 /* the smallest of each kind, and where the opener goes */
 let openers: list((string, Sort.t, string, string)) = [
   ("over a `;`", Exp, "1;\n2)", "(1;\n2)"),
@@ -383,13 +669,48 @@ let member_two_case =
     )
   );
 
+/* where a level must not be cut, or not without what follows the cut: each
+   program, the token deleted from it, and what completion makes of the rest */
+let cuts =
+  Broken.[
+    (
+      "a `let` without its body before a member",
+      Sort.Mod,
+      word("let a = let y = 2 in let z = y in ")
+      @ delim("z")
+      @ word(";\nlet b = 1;"),
+      "let a = let y = 2 in let z = y in ?;\nlet b = 1;?",
+    ),
+    (
+      "a bracket before a `let`, its body on the next line",
+      Exp,
+      word("let y = 1 in fun x -> (let x = x in\n 2") @ delim(")"),
+      "let y = 1 in fun x -> (let x = x in\n 2)",
+    ),
+    (
+      "a bracket before a member's `let`",
+      Mod,
+      word("1;\n  (let x = 1 in x") @ delim(")") @ word(";\nlet b = 2;"),
+      "1;\n  (let x = 1 in x);\nlet b = 2;?",
+    ),
+  ];
+let cut_case = ((name, root, tokens, want)) =>
+  test_case("a cut: " ++ name, `Quick, () =>
+    completes(~root, Broken.deleted(~root, tokens, [1]), want)
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
   @ List.map(~f=member_case, member_openers)
+  @ List.map(~f=cut_case, cuts)
   @ [
     member_two_case,
     law(~speed_level=`Quick, ~count=100),
     law(~speed_level=`Slow, ~count=2000),
+    one_edit_law(~speed_level=`Quick, ~count=150),
+    one_edit_law(~speed_level=`Slow, ~count=3000),
+    kept_law(~speed_level=`Quick, ~count=60),
+    kept_law(~speed_level=`Slow, ~count=1500),
   ],
 );

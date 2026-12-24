@@ -49,12 +49,15 @@ let has_open_slot:
 type trailing_site =
   | TrailWitness(int)
   | TrailJunction(int);
+/* [cut]: the segment is the rest of a level, from the middle of a line on
+   that is at [line] */
 let complete_segment_deep:
   (
     ~use_indent_heuristic: bool=?,
     ~only_tile: option(Util.Id.t)=?,
     ~follows: option(MemberLines.follows)=?,
     ~line: option(int)=?,
+    ~cut: bool=?,
     ~sort: Sort.t,
     Segment.t
   ) =>

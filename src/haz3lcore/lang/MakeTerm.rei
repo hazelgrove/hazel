@@ -50,6 +50,13 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* a program whose root is a module's members, parsed at that sort */
+let go_mod_root_impl:
+  (
+    ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
+    Segment.t
+  ) =>
+  t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,
