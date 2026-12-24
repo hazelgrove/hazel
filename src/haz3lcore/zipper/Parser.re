@@ -504,6 +504,21 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   && !boundary_merges(clipboard, z);
 };
 
+/* Drop grout from the trailing whitespace/grout trim of a segment so that
+   [remold_regrout(Left)] places any hole the text ends on to the right of
+   the caret even when the zipper had no hole there before. */
+let strip_trailing_grout = (seg: Segment.t): Segment.t => {
+  let rec go = (trail, rev_seg) =>
+    switch (rev_seg) {
+    | [Piece.Grout(_), ...rest] => go(trail, rest)
+    | [Piece.Secondary(_) as p, ...rest] => go([p, ...trail], rest)
+    | []
+    | [Piece.Tile(_) | Piece.Projector(_), ..._] =>
+      List.rev_append(rev_seg, trail)
+    };
+  go([], List.rev(seg));
+};
+
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let+ seg = to_segment(clipboard, ~root);
   /* In an open form, keep the caret before a hole that the text ends on, as
@@ -512,7 +527,7 @@ let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => 
     List.is_empty(Zipper.local_missing_shards(z))
       ? Zipper.insert_segment(z, seg, ~root)
       : z
-        |> Zipper.replace_selection(Right, seg)
+        |> Zipper.replace_selection(Right, strip_trailing_grout(seg))
         |> Zipper.unselect
         |> Zipper.remold_regrout(Left, ~root);
   Zipper.rescan_reassemble(Left, z, ~root);

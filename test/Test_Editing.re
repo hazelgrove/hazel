@@ -7609,6 +7609,11 @@ let long_segment_tests = {
             ("[¦", "# [# ]", ""),
             ("[¦", "\"hello", "x\""),
             ("[¦", "# comment", "x#"),
+            ("[0¦", ", 1, 2,", ""),
+            ("[0 ¦", ", 1, 2, ", ""),
+            ("let xs = [0¦", ", 1, 2,", ""),
+            ("¦]", "1, 2,", ""),
+            ("let x = 1 ¦", ", 2,", ""),
           ],
           ~f=((context, text, after)) => {
             let z = parse_with_caret(context);
