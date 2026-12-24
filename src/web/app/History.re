@@ -4,10 +4,10 @@ open Util;
 let capped_undo_stack_size = 250;
 
 /* An undo entry is a whole page model (its state) plus the focus to
-   restore. Restoring one rebuilds the state's syntax (marked stale) and
-   statics (missing), so entries drop them. The newest few keep their
-   evaluation results, so undoing recent edits doesn't re-evaluate; older
-   entries drop those too. */
+   restore. Restoring one rebuilds the state's syntax (marked stale), so
+   entries drop it. The newest few keep their statics and evaluation results,
+   so undoing recent edits neither checks nor evaluates the program before it
+   shows; older entries drop those too. */
 let entries_with_results = 8;
 
 let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
@@ -19,7 +19,7 @@ let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
     ...c.editor,
-    statics: Haz3lcore.CachedStatics.empty,
+    statics: drop_results ? Haz3lcore.CachedStatics.empty : c.editor.statics,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
   result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
@@ -27,7 +27,7 @@ let slim_cell =
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
    Restoring an entry runs calculate on the active slide/exercise, which
-   rebuilds stale syntax and empty statics from the zippers; non-current
+   rebuilds stale syntax and missing statics from the zippers; non-current
    slides/exercises keep the placeholder until switched to, when their
    switch action triggers calculate (and, for dormant scratchpads,
    Persist.hydrate_current). */
@@ -85,7 +85,8 @@ module Model = {
 
 /* Push an entry onto an undo or redo stack. Pushing shifts every older entry
    down one place, so the one that lands at index entries_with_results drops
-   its results; entries further down already have. The stack is then capped. */
+   its statics and results; entries further down already have. The stack is
+   then capped. */
 let push_entry =
     (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry)))
     : list(Updated.t(Model.entry)) =>
@@ -177,6 +178,9 @@ module Update = {
         );
       {
         ...x,
+        /* Whatever the step was: the statics an entry keeps may be behind its
+           text, and an edit is what has them computed again. */
+        is_edit: true,
         model:
           Model.{
             current,

@@ -1,6 +1,7 @@
 /* The most steps on a stack. */
 let capped_undo_stack_size: int;
-/* How many of the newest entries on each stack keep evaluation results. */
+/* How many of the newest entries on each stack keep statics and evaluation
+   results. */
 let entries_with_results: int;
 let slim_editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t;
 let slim_cell: (~drop_results: bool, CellEditor.Model.t) => CellEditor.Model.t;

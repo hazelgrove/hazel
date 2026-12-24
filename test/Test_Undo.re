@@ -1519,6 +1519,62 @@ let tests = (
       },
     ),
     test_case(
+      "undo within a burst of typing shows the statics of then at once",
+      `Quick,
+      () => {
+        let calculate =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+          );
+        let statics = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).statics;
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        let m0 = calculate(mk_model());
+        let m1 = calculate(apply(m0, insert("1")));
+        let m2 = calculate(apply(m1, insert("2")));
+        let undone = calculate(apply(m2, undo));
+        check(
+          bool,
+          "not computed again",
+          true,
+          phys_equal(statics(undone).info_map, statics(m1).info_map),
+        );
+        let old = edits(m2, History.entries_with_results + 1);
+        check(
+          bool,
+          "dropped with the results",
+          true,
+          phys_equal(
+            Page.Update.get_editor(List.last_exn(old.undo_stack).model.state).
+              statics,
+            Haz3lcore.CachedStatics.empty,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo is an edit whatever it undoes, so statics are brought up to date",
+      `Quick,
+      () => {
+        let update = action =>
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            ~now=0.,
+            action,
+          );
+        let m1 = apply(mk_model(), insert("1"));
+        let pinned = update(pin, m1);
+        check(bool, "a pin is no edit", false, pinned.is_edit);
+        let undone = update(undo, pinned.model);
+        check(bool, "undoing it is", true, undone.is_edit);
+        check(bool, "and redoing", true, update(redo, undone.model).is_edit);
+      },
+    ),
+    test_case(
       "a new edit clears the redo stack",
       `Quick,
       () => {
