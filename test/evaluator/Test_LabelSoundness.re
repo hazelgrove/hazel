@@ -57,6 +57,7 @@
      with different labels. A type does not say which hole of the program it has.
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
+     The other entries are judged as they are beside a known label.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value. */
 open Alcotest;
@@ -2156,26 +2157,55 @@ let program_with_hole: Gen.t(string) = {
 
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have the same hole, by a name for it. Most of
-   the values do not have the label, so that only their types say it. */
+   labels is a hole, or both types have the same hole, by a name for it, and may
+   differ in the entry beside it: in how it says that it has no label, or in what
+   is known of it. Most of the values do not have the label, so that only their
+   types say it. */
 let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
-  let* (hole, from, to_) =
+  let one_entry =
     pick([
-      ("a=", "(?=Int)", "(" ++ name ++ "Int)"),
-      ("a=", "(" ++ name ++ "Int)", "(?=Int)"),
-      ("?=", "H", "H"),
+      ("a=", "(?=Int)", "(" ++ name ++ "Int)", "1"),
+      ("a=", "(" ++ name ++ "Int)", "(?=Int)", "1"),
+      ("?=", "H", "H", "1"),
     ]);
+  let beside_a_hole = {
+    let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
+    let* e = entry;
+    let* e' = entry;
+    let* last = pick(["Bool", "?"]);
+    let with_entry = e => Printf.sprintf("(H ... (%s, %s))", e, last);
+    Gen.return(("?=", with_entry(e), with_entry(e'), "(1, 2, true)"));
+  };
+  let* (hole, from, to_, payload) =
+    Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
+  let s = "S(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
       pick([
-        (ty => "O(" ++ ty ++ ")", ["N", "S(1)"], "N"),
-        (ty => "E(Int, " ++ ty ++ ")", ["L(1)", "R(1)", "Z"], "L(_)"),
+        (ty => "O(" ++ ty ++ ")", ["N", s], "N"),
+        (
+          ty => "E(Int, " ++ ty ++ ")",
+          ["L(1)", "R(" ++ payload ++ ")", "Z"],
+          "L(_)",
+        ),
         (ty => "E(" ++ ty ++ ", Int)", ["R(1)", "Z"], "Z"),
-        (ty => "M(" ++ ty ++ ")", ["Nil", "C((1, Nil))"], "Nil"),
+        (
+          ty => "M(" ++ ty ++ ")",
+          ["Nil", "C((" ++ payload ++ ", Nil))"],
+          "Nil",
+        ),
         (ty => "O(M(" ++ ty ++ "))", ["N", "S(Nil)"], "N"),
-        (ty => "(O(" ++ ty ++ "), Int)", ["(N, 1)", "(S(1), 1)"], "(N, _)"),
-        (ty => "[O(" ++ ty ++ ")]", ["[N]", "[]", "[N, S(1)]"], "[N]"),
+        (
+          ty => "(O(" ++ ty ++ "), Int)",
+          ["(N, 1)", "(" ++ s ++ ", 1)"],
+          "(N, _)",
+        ),
+        (
+          ty => "[O(" ++ ty ++ ")]",
+          ["[N]", "[]", "[N, " ++ s ++ "]"],
+          "[N]",
+        ),
       ]);
     let* v = pick(values);
     let* v' = pick(values);
@@ -3365,6 +3395,42 @@ let tests = (
       "type H = (?=Int) in "
       ++ sums
       ++ "let x : E(H, ?) = Z in let y : E(H, Int) = (x : ?) in y",
+    ),
+    /* One hole in both types agrees with itself, and the entries beside it are
+       judged as they are without it. */
+    gives(
+      "N",
+      sums
+      ++ "type H = (?=Int) in let x : O(H ... (_=Int, Bool)) = N in let y : O(H ... (Int, Bool)) = x in y",
+    ),
+    gives(
+      "true",
+      sums
+      ++ "type H = (?=Int) in let x : O(H ... (_=Int, Bool)) = N in let y : O(H ... (Int, Bool)) = N in x == y",
+    ),
+    gives(
+      "N",
+      sums ++ "let x : O((?=Int, ?)) = N in let y : O((?=Int, Int)) = x in y",
+    ),
+    test_case("Two casts that wait for one hole are one cast", `Quick, () =>
+      switch (
+        result(
+          "type H = (?=Int) in let f = fun (x : H ... (_=Int, Bool)) -> (x : (H ... (Int, Bool))) in f((a=1, 2, true) : ?)",
+        )
+      ) {
+      | None => fail("the program has marks")
+      | Some(v) =>
+        switch (v.term) {
+        | Asc({ term: Tuple(_), _ }, _) => ()
+        /* a value, or a cast on another */
+        | _ => fail(show(v))
+        }
+      }
+    ),
+    waits(
+      "It waits where the hole could be the label of the entry beside it",
+      sums
+      ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
     /* The exception to filling */
     gives(
