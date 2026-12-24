@@ -5,14 +5,15 @@ let reusable_entry =
       ~prev: EvaluatorState.incr_eval,
       ~eval_info: EvalInfo.t,
       ~reuse_map: IncrEval.reuse_map,
+      ~ascribed: option(Typ.t),
       d: DHExp.t,
     )
     : option(IncrEval.entry(EvaluatorState.t)) =>
   IncrEval.reuse_check(
-    ~call_stack=CallStack.empty,
     ~prev,
     ~reuse_map,
     ~eval_info,
+    ~ascribed,
     ~id=DHExp.rep_id(d),
   );
 
@@ -58,11 +59,12 @@ let rec reuse_pass_for =
           ~prev: EvaluatorState.incr_eval,
           ~eval_info: EvalInfo.t,
           ~reuse_map: IncrEval.reuse_map,
+          ~ascribed: option(Typ.t)=None,
           d: DHExp.t,
         )
         : IncrEval.t(EvaluatorState.t) => {
   let id = DHExp.rep_id(d);
-  switch (reusable_entry(~prev, ~eval_info, ~reuse_map, d)) {
+  switch (reusable_entry(~prev, ~eval_info, ~reuse_map, ~ascribed, d)) {
   | Some(entry) => IncrEval.add_entry(id, entry, IncrEval.empty)
   | None =>
     let (req_stream, rule) =
@@ -77,7 +79,8 @@ let rec reuse_pass_for =
         d,
       );
     switch (rule) {
-    | Step({ expr, side_effects, is_value: false, _ }) =>
+    | Step({ expr, side_effects, kind, is_value: false })
+        when stays_in_place(kind) =>
       let reuse_map =
         update_reuse_map_after_effects(
           ~rhs_reused=source_id => Id.Map.mem(req_stream.entries, source_id),
@@ -86,9 +89,15 @@ let rec reuse_pass_for =
         );
       IncrEval.add_stream(
         req_stream,
-        reuse_pass_for(~prev, ~eval_info, ~reuse_map, expr),
+        reuse_pass_for(
+          ~prev,
+          ~eval_info,
+          ~reuse_map,
+          ~ascribed=pushed_ascription(kind, d),
+          expr,
+        ),
       );
-    | Step({ is_value: true, _ })
+    | Step(_)
     | Constructor
     | Value
     | Indet => req_stream
