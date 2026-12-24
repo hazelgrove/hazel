@@ -170,7 +170,25 @@ module Update = {
     && (
       switch (a) {
       | Buffer(Clear | Set(LLM(_))) => false
-      | _ => true
+      | Buffer(Accept | Set(TyDi))
+      | Reparse
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect(_)
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_, _)
+      | ToggleLineComment
+      | Structural(_) => true
       }
     )
     && can_offer_tydi(z);
