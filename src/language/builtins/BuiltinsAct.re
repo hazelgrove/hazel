@@ -316,7 +316,8 @@ let ctr = (name: string, arg: DHExp.t): DHExp.t =>
   Fresh.Exp.ap(Forward, Fresh.Exp.constructor(name, None), arg);
 let sum_of = (d: DHExp.t): option((string, DHExp.t)) =>
   switch (DHExp.term_of(peel(d))) {
-  | Ap(_, {term: Constructor(name, _), _}, arg) => Some((name, peel(arg)))
+  | Ap(_, { term: Constructor(name, _), _ }, arg) =>
+    Some((name, peel(arg)))
   | _ => None
   };
 let parts = (d: DHExp.t): list(DHExp.t) =>
@@ -820,8 +821,10 @@ let poly_vars: list((string, list(string))) = [
 ];
 let quantify = (entry: Ctx.entry): Ctx.entry =>
   switch (entry) {
-  | Ctx.VarEntry({name, typ, _} as e) =>
-    switch (List.Assoc.find(poly_vars, TyVar.written(name), ~equal=String.equal)) {
+  | Ctx.VarEntry({ name, typ, _ } as e) =>
+    switch (
+      List.Assoc.find(poly_vars, TyVar.written(name), ~equal=String.equal)
+    ) {
     | Some(xs) =>
       Ctx.VarEntry({
         ...e,

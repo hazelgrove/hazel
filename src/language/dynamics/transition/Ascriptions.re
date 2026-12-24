@@ -618,7 +618,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
        %Cell, %Get, %Bind, ...) under Cell(T) or Act(T): the parameter is erased here, so it passes a cast
        between consistent ones as it is, but only under its own kind of
        Named type (internal_fits): a cell under Act(T) is stuck, a cast error */
-    | (Ap(Forward, {term: Constructor(c, _), _}, _), Named(name, _))
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named(name, _))
     | (Constructor(c, _), Named(name, _))
         when String.is_prefix(c, ~prefix="%") =>
       internal_fits(c, name) ? Some(e) : None

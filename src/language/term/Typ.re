@@ -444,7 +444,8 @@ let rec free_vars =
         ? [] : [v]
     | (
         _,
-        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Named(_) | Arrow(_) | Sum(_) |
+        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Named(_) | Arrow(_) |
+        Sum(_) |
         Prod(_) |
         ExplicitNonlabel |
         Label(_) |
@@ -2133,7 +2134,8 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
              )
           |> Option.value(~default)
         | Some(
-            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+            Arrow(_) |
             Sum(_) |
             ExplicitNonlabel |
             Label(_) |
@@ -2320,7 +2322,8 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       | Some(Prod(tys)) =>
         project_type(tys, l) |> Option.map(~f=head_type(~rec_counter, ctx))
       | Some(
-          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+          Arrow(_) |
           Sum(_) |
           ExplicitNonlabel |
           Label(_) |
@@ -2342,7 +2345,8 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
         _,
         {
           term:
-            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+            Arrow(_) |
             Sum(_) |
             Prod(_) |
             ExplicitNonlabel |
@@ -2482,7 +2486,8 @@ let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
   | Some(Sig(s)) => Some(ClosedSig.of_items(resolved_items(s)))
   | Some(
-      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+      Arrow(_) |
       Sum(_) |
       Prod(_) |
       ExplicitNonlabel |
@@ -2506,7 +2511,8 @@ let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
   switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
   | Some(Prod(tys)) => Some(tys)
   | Some(
-      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+      Arrow(_) |
       Sum(_) |
       ExplicitNonlabel |
       Label(_) |
@@ -2588,7 +2594,8 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t) => {
               Unknown(Internal) |> rewrap;
             | (ProdProjection(_), None | Some(_))
             | (
-                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+                Named(_) |
                 Arrow(_) |
                 Sum(_) |
                 Prod(_) |
@@ -2610,7 +2617,8 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t) => {
             };
           | (ProdProjection(_), None | Some(_))
           | (
-              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+              Arrow(_) |
               Sum(_) |
               Prod(_) |
               ExplicitNonlabel |
@@ -2975,7 +2983,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       /* Atoms, Unknowns, Labels: compared again now that their heads are
          alias-resolved. */
       | (
-          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) | Arrow(_) |
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+          Arrow(_) |
           Sum(_) |
           Prod(_) |
           ExplicitNonlabel |

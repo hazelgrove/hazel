@@ -6756,7 +6756,7 @@ let defs_exclude_bodies_test = (text: string, expected: string) =>
     () => {
       let z =
         Zipper.unzip(Option.value_exn(FastParse.of_text(~root=Exp, text)));
-      let MakeTerm.{term, term_data, _} =
+      let MakeTerm.{ term, term_data, _ } =
         MakeTerm.from_zip_for_sem(z, ~root=Exp);
       let selected =
         Select.term(

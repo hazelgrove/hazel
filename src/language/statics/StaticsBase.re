@@ -373,7 +373,8 @@ let rec refined_where_consistent =
        - Rec gets here only where it repeats a pair in `seen`. */
     | (
         Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
-        List(_) | Named(_) |
+        List(_) |
+        Named(_) |
         Sum(_) |
         ExplicitNonlabel |
         Label(_) |
@@ -558,7 +559,8 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   /* Two forms that differ conflict as a whole. */
   | (
       Tuple(_) | ListLit(_) | Cons(_),
-      Prod(_) | List(_) | Named(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
+      Prod(_) | List(_) | Named(_) | TupLabel(_) | Arrow(_) | Atom(_) |
+      DrvQuoteTy(_) |
       Var(_) |
       Sum(_) |
       ExplicitNonlabel |
@@ -844,7 +846,8 @@ let rec misfit_part =
          projections/extensions, projectors, signatures, and proof types, are
          marked whole. Type application should be added with #2254. */
       | (
-          List(_) | Named(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) | Rec(_) |
+          List(_) | Named(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) |
+          Rec(_) |
           Poly(_) |
           Unknown(_) |
           Atom(_) |

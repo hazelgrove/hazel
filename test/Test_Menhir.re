@@ -302,7 +302,7 @@ let named_type_conversion =
     "Named to the menhir AST and back",
     `Quick,
     () => {
-      let module G =
+      module G =
         Language.Grammar.Factory({
           type t = bool;
           let default_value = () => false;

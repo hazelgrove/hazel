@@ -6608,7 +6608,10 @@ and resolved_utyp_to_info_map =
      Typ.parameterized */
   | Named(name, ts) =>
     let (ts, m) = map_m(go, ts, m);
-    add(~ty=Named(name, List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap, m);
+    add(
+      ~ty=Named(name, List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
+      m,
+    );
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);

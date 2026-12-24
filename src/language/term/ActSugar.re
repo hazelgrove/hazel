@@ -25,7 +25,7 @@ let act_names = ["get", "set", "pure", "bind", "each", "fields"];
 let rec is_action = (m: Exp.t): bool =>
   switch (Exp.term_of(m)) {
   | Parens(m) => is_action(m)
-  | Ap(_, {term: Var(x) | BuiltinFun(x), _}, _) =>
+  | Ap(_, { term: Var(x) | BuiltinFun(x), _ }, _) =>
     List.mem(act_names, x, ~equal=String.equal)
   | _ => false
   };
@@ -53,7 +53,11 @@ let assign = (c: Exp.t, v: Exp.t): Exp.term =>
 /* cell(a, i), as the syntax builds it */
 let cell_parts = (c: Exp.t): option((Exp.t, Exp.t)) =>
   switch (Exp.term_of(c)) {
-  | Ap(Forward, {term: BuiltinFun("cell"), _}, {term: Tuple([a, i]), _}) =>
+  | Ap(
+      Forward,
+      { term: BuiltinFun("cell"), _ },
+      { term: Tuple([a, i]), _ },
+    ) =>
     Some((a, i))
   | _ => None
   };
@@ -61,7 +65,7 @@ let cell_parts = (c: Exp.t): option((Exp.t, Exp.t)) =>
 /* a[i] read: its cell, which a[i] := v writes */
 let cell_of_index = (r: Exp.t): option(Exp.t) =>
   switch (Exp.term_of(r)) {
-  | Ap(Forward, {term: BuiltinFun("get"), _}, c) =>
+  | Ap(Forward, { term: BuiltinFun("get"), _ }, c) =>
     Option.map(cell_parts(c), ~f=_ => c)
   | _ => None
   };
@@ -78,26 +82,27 @@ let view = (e: Exp.t): option(view) =>
   switch (Exp.term_of(e)) {
   | Ap(
       Forward,
-      {term: BuiltinFun("bind"), _},
-      {term: Tuple([m, {term: Fun(p, body, None, _), _}]), _},
+      { term: BuiltinFun("bind"), _ },
+      { term: Tuple([m, { term: Fun(p, body, None, _), _ }]), _ },
     ) =>
     Some(LetBind(p, m, body))
   | Ap(
       Reverse,
-      {term: BuiltinFun("bind"), _},
+      { term: BuiltinFun("bind"), _ },
       {
-        term: Tuple([m, {term: Fun({term: Wild, _}, body, None, _), _}]),
+        term:
+          Tuple([m, { term: Fun({ term: Wild, _ }, body, None, _), _ }]),
         _,
       },
     )
       when is_action(m) =>
     Some(SeqBind(m, body))
-  | Ap(Forward, {term: BuiltinFun("get"), _}, c) =>
+  | Ap(Forward, { term: BuiltinFun("get"), _ }, c) =>
     switch (cell_parts(c)) {
     | Some((a, i)) => Some(Index(a, i))
     | None => None
     }
-  | Ap(Forward, {term: BuiltinFun("set"), _}, {term: Tuple([c, v]), _}) =>
+  | Ap(Forward, { term: BuiltinFun("set"), _ }, { term: Tuple([c, v]), _ }) =>
     switch (cell_parts(c)) {
     | Some((a, i)) => Some(AssignIndex(c, a, i, v))
     | None => Option.is_some(cell_of_index(c)) ? None : Some(Assign(c, v))
@@ -126,7 +131,7 @@ let map_parts =
   };
   let map_cell = (c: Exp.t): Exp.t =>
     switch (Exp.term_of(c)) {
-    | Ap(Forward, f, {term: Tuple([a, i]), _} as args) =>
+    | Ap(Forward, f, { term: Tuple([a, i]), _ } as args) =>
       re(
         c,
         Ap(
@@ -138,7 +143,7 @@ let map_parts =
     | _ => c
     };
   switch (view(e), term) {
-  | (Some(LetBind(_)), Ap(d, f, {term: Tuple([m, fun_]), _} as args)) =>
+  | (Some(LetBind(_)), Ap(d, f, { term: Tuple([m, fun_]), _ } as args)) =>
     switch (Exp.term_of(fun_)) {
     | Fun(p, body, t, n) =>
       rewrap(
@@ -156,7 +161,7 @@ let map_parts =
       )
     | _ => e
     }
-  | (Some(SeqBind(_)), Ap(d, f, {term: Tuple([m, fun_]), _} as args)) =>
+  | (Some(SeqBind(_)), Ap(d, f, { term: Tuple([m, fun_]), _ } as args)) =>
     switch (Exp.term_of(fun_)) {
     | Fun(p, body, t, n) =>
       rewrap(
@@ -175,9 +180,9 @@ let map_parts =
     | _ => e
     }
   | (Some(Index(_)), Ap(d, f, c)) => rewrap(Ap(d, f, map_cell(c)))
-  | (Some(AssignIndex(_)), Ap(d, f, {term: Tuple([c, v]), _} as args)) =>
+  | (Some(AssignIndex(_)), Ap(d, f, { term: Tuple([c, v]), _ } as args)) =>
     rewrap(Ap(d, f, re(args, Tuple([map_cell(c), exp(AssignRight, v)]))))
-  | (Some(Assign(_)), Ap(d, f, {term: Tuple([c, v]), _} as args)) =>
+  | (Some(Assign(_)), Ap(d, f, { term: Tuple([c, v]), _ } as args)) =>
     rewrap(
       Ap(
         d,

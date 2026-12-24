@@ -443,7 +443,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
      the ap tile's id first, then the name's, and the name's leading secondary with the ap's trailing) */
   | {
       term: Named(ctr, [u]),
-      annotation: {ids: [id_ap, ...ids_ctr], secondary, _},
+      annotation: { ids: [id_ap, ...ids_ctr], secondary, _ },
     } =>
     Variant(
       ctr,
@@ -459,7 +459,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
      Back to a variant whose payload is that tuple, as on dev */
   | {
       term: Named(ctr, [_, _, ..._] as ts),
-      annotation: {ids: [id_ap, id_ctr, ...ids_tuple], secondary, _},
+      annotation: { ids: [id_ap, id_ctr, ...ids_tuple], secondary, _ },
     } =>
     Variant(
       ctr,
@@ -1642,12 +1642,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])
         when
           switch (l) {
-          | Typ({term: Var(name), _}) =>
+          | Typ({ term: Var(name), _ }) =>
             Option.is_some(Typ.parameterized_arity(TyVar.written(name)))
           | _ => false
           } =>
       switch (l, arg.term) {
-      | (Typ({term: Var(name), annotation: {ids: name_ids, _}}), Prod(ts))
+      | (
+          Typ({ term: Var(name), annotation: { ids: name_ids, _ } }),
+          Prod(ts),
+        )
           when
             Option.value(
               ~default=1,
@@ -1661,7 +1664,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
                ) =>
         adopted_ids := name_ids @ IdTagged.ids(arg) @ adopted_ids^;
         (Named(TyVar.written(name), ts), name_ids @ IdTagged.ids(arg));
-      | (Typ({term: Var(name), annotation: {ids: name_ids, _}}), _) =>
+      | (Typ({ term: Var(name), annotation: { ids: name_ids, _ } }), _) =>
         adopted_ids := name_ids @ adopted_ids^;
         (Named(TyVar.written(name), [arg]), name_ids);
       | _ => ret(hole(tm))
