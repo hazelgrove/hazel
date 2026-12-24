@@ -173,6 +173,29 @@ class PerfWorkEditor(unittest.TestCase):
             # a chain five times as long: counts follow the program's size
             self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
 
+    def test_static_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ok.hz").write_text("let x = 2 + 3 in x + 41")
+            (Path(tmp) / "static.hz").write_text("let x : NoSuchType = 1 in x")
+            subprocess.run(
+                ["node", "--stack-size=8192", str(WORK_HARNESS),
+                 "--out", "work.json", "."],
+                cwd=tmp, check=True, capture_output=True)
+            results = {
+                Path(p["program"]).name: p
+                for p in json.loads((Path(tmp) / "work.json").read_text())["programs"]
+            }
+            self.assertEqual(results["ok.hz"]["status"], "ok")
+            self.assertEqual(results["ok.hz"]["static_errors"], 0)
+            self.assertGreater(results["static.hz"]["static_errors"], 0)
+            subprocess.run(
+                ["node", "--stack-size=8192", str(WORK_HARNESS),
+                 "--step-limit", "1", "--out", "over.json", "ok.hz"],
+                cwd=tmp, check=True, capture_output=True)
+            over, = json.loads((Path(tmp) / "over.json").read_text())["programs"]
+            self.assertEqual(over["status"], "over-limit")
+            self.assertEqual(over["static_errors"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
