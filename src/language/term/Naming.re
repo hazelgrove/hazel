@@ -363,19 +363,83 @@ let rec called =
     fuel <= 0 || Typ.fast_equal(definition, ty) || Typ.is_unknown(definition)
       ? ty : called(~fuel=fuel - 1, ~scopes, ~definitions, ctx, definition);
   };
+  let lookup_scope = (at: int, root: Grammar.member_root): option(declared) =>
+    List.nth(scopes, at)
+    |> Option.bind(~f=({ declared, _ }) =>
+         List.find(declared, ~f=declared =>
+           Grammar.equal_member_root(declared.root, root)
+         )
+       );
+  /* The type [labels] lead to from [typ], which is read at [scopes[at]],
+     returned as read at the innermost scope (`scopes[0]`). Stepping through
+     a nested signature shifts its outer member references down by one so
+     their [up] stays relative to [scopes[at]]. */
+  let rec member_definition =
+          (~fuel, ~at: int, typ: Typ.t, labels: list(string)): Typ.t =>
+    switch (Typ.term_of(typ), labels) {
+    | (_, []) => Typ.further_in(~by=at, typ)
+    | (Parens(inner) | Projector(_, inner), _) =>
+      member_definition(~fuel, ~at, inner, labels)
+    | (TypeMember({ up: u, root, path }), _) when fuel > 0 =>
+      switch (lookup_scope(at + u, root)) {
+      | Some({ typ, _ }) =>
+        member_definition(~fuel=fuel - 1, ~at=at + u, typ, path @ labels)
+      | None => Typ.further_in(~by=at, Typ.project(typ, labels))
+      }
+    | (Sig(Closed(items)), [label, ...rest]) when fuel > 0 =>
+      let members = Typ.sig_members(Closed(items));
+      let next =
+        switch (
+          rest,
+          Sig.find_value(members, label),
+          Sig.find_type_def(members, label),
+        ) {
+        | ([], _, t) => t
+        | ([_, ..._], Some(v), Some(t)) =>
+          let is_sig =
+            switch (Typ.term_of(v)) {
+            | Sig(_)
+            | TypeMember(_) => true
+            /* Any other form is a module only if ctx resolves it to a signature. */
+            | _ => Option.is_some(Typ.head_sig(ctx, v))
+            };
+          is_sig ? Some(v) : Some(t);
+        | ([_, ..._], Some(v), None) => Some(v)
+        | ([_, ..._], None, t) => t
+        };
+      switch (next) {
+      | Some(next) =>
+        member_definition(
+          ~fuel=fuel - 1,
+          ~at,
+          Typ.further_in(~by=-1, next),
+          rest,
+        )
+      | None => Unknown(Internal) |> Typ.temp
+      };
+    /* Any other form is either an alias from ctx (unfolded once) or a tuple
+       type whose projection is read in ctx at [at]. */
+    | (_, [_, ..._]) when fuel > 0 =>
+      let head = Typ.weak_head_normalize(ctx, typ);
+      !Typ.fast_equal(head, typ)
+        ? member_definition(~fuel=fuel - 1, ~at, head, labels)
+        : Typ.further_in(
+            ~by=at,
+            Typ.path_definition(ctx, Typ.project(typ, labels)),
+          );
+    /* Out of fuel. */
+    | (_, [_, ..._]) =>
+      Typ.further_in(
+        ~by=at,
+        Typ.path_definition(ctx, Typ.project(typ, labels)),
+      )
+    };
   /* A reference to a member of a signature around the type: by the name it is
      declared with, unless a member of one further in has that name, and then as
      it is defined, which is read where it is declared. */
   let member =
       ({ up, root, path: labels } as member: Grammar.member_ref): Typ.t =>
-    switch (
-      List.nth(scopes, up)
-      |> Option.bind(~f=({ declared, _ }) =>
-           List.find(declared, ~f=declared =>
-             Grammar.equal_member_root(declared.root, root)
-           )
-         )
-    ) {
+    switch (lookup_scope(up, root)) {
     | Some({ var, typ, _ }) =>
       let hidden =
         List.exists(List.take(scopes, up), ~f=({ declared, _ }) =>
@@ -385,15 +449,8 @@ let rec called =
         );
       if (hidden && fuel > 0) {
         let definition =
-          List.is_empty(labels)
-            ? typ : Typ.path_definition(ctx, Typ.project(typ, labels));
-        called(
-          ~fuel=fuel - 1,
-          ~scopes,
-          ~definitions,
-          ctx,
-          Typ.further_in(~by=up, definition),
-        );
+          member_definition(~fuel=fuel - 1, ~at=up, typ, labels);
+        called(~fuel=fuel - 1, ~scopes, ~definitions, ctx, definition);
       } else {
         Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels))
         |> Option.value(~default=Typ.member_as_written(member));

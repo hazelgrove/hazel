@@ -446,6 +446,21 @@ let shown_tests = [
     | _ => Alcotest.fail("not a poly type")
     };
   }),
+  shows(
+    "A hidden nested module path resolves relative to its own signature",
+    "module it = { type A = String; module P = { type A = Int; module M = { type T = A }; module Inner = { let x : M.T = 1; module M = { type T = Bool } } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ type T = A }; module Inner:{ let x:A; module M:{ type T = Bool } } } }",
+  ),
+  shows(
+    "A hidden doubly-nested module path does not mis-index into an inner A",
+    "module it = { type A = String; module P = { type A = Int; module M = { module N = { type T = A } }; module Inner = { type A = Bool; let x : M.N.T = 1; module M = { module N = { type T = Bool } } } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ module N:{ type T = A } }; module Inner:{ type A = Bool; let x:Int; module M:{ module N:{ type T = Bool } } } } }",
+  ),
+  shows(
+    "A hidden module path through a sibling signature alias resolves",
+    "module it = { type S = { type T = Int }; module M : S = { type T = Int }; module Inner = { let x : M.T = 1; module M = { type T = Bool } } } in it",
+    "{ type S = { type T = Int }; module M:S; module Inner:{ let x:Int; module M:{ type T = Bool } } }",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
