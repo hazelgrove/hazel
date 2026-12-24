@@ -392,7 +392,9 @@ module Update = {
        * that do rerun. */
       | (NewValue(ProgramResult.ResultFail(_)), _) => IncrEval.empty
       | (NewValue(ProgramResult.ResultOk(_)), Some(_))
-      | (NewValue(ProgramResult.ResultPending(_)), _)
+      | (NewValue(ProgramResult.ResultPending(_)), _) => predicted_reuse
+      /* No new request or result since the last calculate, so the stored
+       * plan (set otherwise only by UpdateStreamingEval) is current. */
       | (OldValue(_), _) => predicted_reuse
       };
 
