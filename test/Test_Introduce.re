@@ -51,7 +51,9 @@ let introduction_test = (before: string, expected: string) => {
         Builtins.ctx_init(Some(Operators.default_mode)),
         exp,
       );
-    let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+    let+ introduced =
+      Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+    let zip = Settle.go(~was=zip, introduced, ~root=Exp);
     Printer.of_zipper(~holes="?", zip);
   };
 
@@ -144,9 +146,9 @@ let tests =
             check(
               option(exp),
               "Singleton",
-              Some(Exp.(tuple([tup_label(label("l"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("l", empty_hole())]))),
               introduce_expression(
-                Typ.(prod([tup_label(label("l"), int())])),
+                Typ.(prod_entries([labeled("l", int())])),
               ),
             );
             check(
@@ -154,17 +156,17 @@ let tests =
               "Multiple",
               Some(
                 Exp.(
-                  tuple([
-                    tup_label(label("l"), empty_hole()),
-                    tup_label(label("l2"), empty_hole()),
+                  tuple_entries([
+                    labeled("l", empty_hole()),
+                    labeled("l2", empty_hole()),
                   ])
                 ),
               ),
               introduce_expression(
                 Typ.(
-                  prod([
-                    tup_label(label("l"), int()),
-                    tup_label(label("l2"), string()),
+                  prod_entries([
+                    labeled("l", int()),
+                    labeled("l2", string()),
                   ])
                 ),
               ),
@@ -213,15 +215,12 @@ let tests =
           () => {
             let duplicate_prod =
               Typ.(
-                prod([
-                  tup_label(label("a"), int()),
-                  tup_label(label("a"), string()),
-                ])
+                prod_entries([labeled("a", int()), labeled("a", string())])
               );
             check(
               option(exp),
               "Duplicate labels should introduce single label",
-              Some(Exp.(tuple([tup_label(label("a"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
               introduce_expression(duplicate_prod),
             );
           },
@@ -317,6 +316,12 @@ let tests =
             );
           },
         ),
+        test_case("Labeled tuple pattern", `Quick, () => {
+          introduction_test(
+            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+          )
+        }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) -> Int = fun (?) -> 1 in x",

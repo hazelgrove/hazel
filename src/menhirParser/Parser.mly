@@ -1,6 +1,24 @@
 %{
 open AST
 
+let exp_label = function
+  | LabelName l -> Label l
+  | NonLabel -> ExplicitNonlabel
+  | LabelHole -> EmptyHole
+  | IllSortedLabel t -> InvalidExp t
+
+let pat_label = function
+  | LabelName l -> LabelPat l
+  | NonLabel -> ExplicitNonlabelPat
+  | LabelHole -> EmptyHolePat
+  | IllSortedLabel t -> InvalidPat t
+
+let typ_label = function
+  | LabelName l -> LabelType l
+  | NonLabel -> ExplicitNonlabelType
+  | LabelHole -> UnknownType(EmptyHole)
+  | IllSortedLabel t -> InvalidTyp t
+
 (* GIVING UP. The parser reads a text as the editor does, or it gives up and
    the editor's own parser takes over, which is only slower. Some texts the
    editor reads as something the AST cannot say, or as the grammar could say
@@ -91,19 +109,20 @@ let left_typ t =
 (* Types around a `⧖`, likewise. *)
 let hole_typ t1 t2 = BinHoleTyp (left_typ t1, left_typ t2)
 
-let is_projection = function
-  | ProdProjection (_, _) -> true
-  | ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
-  | NatType | VoidType | SumTyp _ | UnknownType _ | TupleType _ | ArrayType _
-  | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _ | InvalidTyp _
-  | PolyType (_, _) | RecType (_, _) | ProofOfType _ | LabelType _
-  | ExplicitNonlabelType | TupLabelType (_, _) | IndicationTyp _
-  | ProdExtension (_, _) | Sig _ -> false
-
-(* An arrow. The editor's `.` is looser: `A -> B.c` is `(A -> B).c` there. *)
-let arrow t1 t2 =
-  if is_projection t1 || is_projection t2 then give_up ();
-  ArrowType (left_typ t1, t2)
+(* A type after `.`. The editor reads `A . proof_of 1 end` and
+   `A . Unknown Internal` as projecting the first word (`proof_of` or
+   `Unknown`), not the whole multi-token type operand. *)
+let rec typ_proj_rhs = function
+  | ProofOfType _ | UnknownType Internal -> give_up ()
+  | IndicationTyp t ->
+      ignore (typ_proj_rhs t : typ);
+      IndicationTyp t
+  | ( ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
+    | NatType | VoidType | SumTyp _ | UnknownType EmptyHole | TupleType _
+    | ArrayType _ | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _
+    | InvalidTyp _ | PolyType (_, _) | RecType (_, _) | LabelType _
+    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _)
+    | ProdExtension (_, _) | Sig _ ) as t -> t
 
 (* A sum with no leading `+`. *)
 let sum_of head rest =
@@ -188,17 +207,19 @@ let after_asc e =
   | Ascription _ -> give_up ()
   | BodyAfterIn | InvalidOperand | OtherExp -> e
 
-(* An expression before an argument or `-`: likewise, as `-` may become `->`:
-   `x : A(1)`, `x : A - 1`. An invalid token and what follows it are one operand
-   or two to the editor, by where they stand. *)
-let before_arg e =
+(* An expression before `-`. An invalid token and what follows it are one
+   operand or two to the editor, by where they stand. *)
+let before_minus e =
   match exp_end e with
   | InvalidOperand -> give_up ()
-  | Ascription _ | BodyAfterIn | OtherExp -> after_asc e
+  | Ascription _ | BodyAfterIn | OtherExp -> left_exp e
+
+(* An expression before an argument: as before `-` and a type argument. *)
+let before_arg e = after_asc (before_minus e)
 
 let bin_exp e1 op e2 =
   match op with
-  | IntOp Minus -> BinExp (before_arg e1, op, e2)
+  | IntOp Minus -> BinExp (before_minus e1, op, e2)
   | IntOp
       ( Plus | Times | Power | Divide | LessThan | LessThanOrEqual
       | GreaterThan | GreaterThanOrEqual )
@@ -235,7 +256,7 @@ let rec has_open_asc e =
 
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
    follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
-   mold it as an expression again. *)
+   mold Menhir's reading, an expression, so again. *)
 let hole_exp ~at_start e1 e2 =
   if has_open_asc e1 && ((not at_start) || goes_on_with_typ e2) then give_up ()
   else BinHole (e1, e2)
@@ -543,15 +564,21 @@ binExp:
     | INTERNAL { TypVar("Internal") }
 
 label:
-    | l = IDENT { l }
-    | l = QUOTED_LABEL { l }
+    | l = IDENT { LabelName l }
+    | l = QUOTED_LABEL { LabelName l }
+    | WILD { NonLabel }
+    | QUESTION { LabelHole }
     (* Ill-sorted labels appear in error-demo slides: (1="hello") *)
-    | i = INT { Bigint.to_string(i) }
+    | i = INT {
+        let literal = Bigint.to_string i in
+        (* The editor keeps the spelling, such as `007`. *)
+        if $endofs(i) - $startofs(i) <> String.length literal then give_up ();
+        IllSortedLabel literal
+      }
 
 tupTypeEntry:
     | t = typ {t}
-    | l = label; SINGLE_EQUAL; t = typ { TupLabelType(LabelType(l), t) }
-    | WILD; SINGLE_EQUAL; t = typ { TupLabelType(ExplicitNonlabelType, t) }
+    | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -564,24 +591,11 @@ tupTypeEntry:
     | i = CONSTRUCTOR_IDENT; t = labeledSingletonTyp { Variant(i, Some(t)) }
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN;  { Variant(i, Some(t)) }
 
-(* Head of a no-lead sum: constructor forms, applied or not, and the atomic
-   types MakeTerm also accepts there (`? + A`, `` `a` + b ``), classified by
-   sumterm_of_typ. The printer emits these bare whenever the sum carries
-   a single id, as evaluator-built and generated sums do. Compound heads
-   (arrows, sums) are left out: a no-lead head never needs one, since the
-   printer parenthesizes them. *)
-noLeadSumHead:
-    | c = CONSTRUCTOR_IDENT { Variant(c, None) }
-    | v = appliedVariant { v }
-    | c = IDENT { Variant(c, None) }
-    | t = typAtom { sumterm_of_typ t }
-
 (* A labeled one-field tuple type, `(l=t)` or `(_=t)`. Every position that
    reads a parenthesized type reads this too; a constructor's argument takes
    it bare. *)
 %inline labeledSingletonTyp:
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { TupleType([TupLabelType(LabelType(l), t)]) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { TupleType([TupLabelType(ExplicitNonlabelType, t)]) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { TupleType([TupLabelType(typ_label(l), t)]) }
 
 (* A list type. Its brackets enclose the element as parens do, so what
    parens read bare, brackets do too: a comma makes the element a tuple type
@@ -590,8 +604,7 @@ noLeadSumHead:
 %inline listTyp:
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_SQUARE_BRACKET; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_SQUARE_BRACKET { ArrayType(TupleType(hd :: types)) }
-    | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(LabelType(l), t)])) }
-    | OPEN_SQUARE_BRACKET; WILD; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(ExplicitNonlabelType, t)])) }
+    | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(typ_label(l), t)])) }
 
 (* Atomic types: the same as a type, as the head of a sum with no leading plus,
    and in a fun parameter's ascription (ascTyp). *)
@@ -631,17 +644,25 @@ typ_no_hole:
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
 
+(* A field of a type. The editor's `.` is the tightest type operator:
+   `A -> B.c` is `A -> (B.c)`. *)
+typ_proj:
+    | t = typ_operand { t }
+    | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
     | POLY; a = tpat; DASH_ARROW; t = body { PolyType(a, t) } %prec BINDER_BODY
     | REC; c = tpat; DASH_ARROW; t = body { RecType(c, t) } %prec BINDER_BODY
 
-(* The later entries of a no-lead sum. `+` is tighter than `->`, `...` and `.`,
-   so an entry holds none of them bare: `A + B -> C` is `(A + B) -> C`. A
-   binder's body takes in every `+` after it, so a binder is the last entry. *)
-%inline noLeadSumTerm:
+(* The entries of a no-lead sum: constructor forms, applied or not, and the
+   other types MakeTerm accepts there (`? + A`, `` `a` + b ``), classified by
+   sumterm_of_typ. `+` is tighter than `->` and `...`, so an entry holds neither
+   of them bare: `A + B -> C` is `(A + B) -> C`. A binder's body takes in every
+   `+` after it, so a binder is the last entry. *)
+noLeadSumTerm:
     | v = appliedVariant { v }
-    | t = typ_operand { sumterm_of_typ t }
+    | t = typ_proj { sumterm_of_typ t }
 
 noLeadSumRest:
     | v = noLeadSumTerm { [v] }
@@ -652,10 +673,9 @@ noLeadSumRest:
    recursive positions stay in the same variant, and `outer` is the variant's
    whole type, `...` and holes included, which a binder's body takes. *)
 %inline typ_core(self, outer):
-    | t = typ_operand { t }
+    | t = typ_proj { t } %prec TYP_END
     | t = binderTyp(outer) { t }
-    | t1 = self; DASH_ARROW; t2 = self { arrow t1 t2 }
-    | t1 = self; DOT; t2 = self { ProdProjection(left_typ t1, t2) }
+    | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
 
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
@@ -663,10 +683,9 @@ typ_inner:
        entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
     | PLUS; v = appliedVariant { SumTyp([v]) }
     | PLUS; t = typ_no_hole { led_by_plus t }
-    (* Sums without the leading plus: `Nil + Cons(Int, T)`. The head is its own
-       nonterminal, restricted to constructor forms and atoms, so LR tells it
+    (* Sums without the leading plus: `Nil + Cons(Int, T)`. LR tells the head
        from a plain typ on the PLUS lookahead. *)
-    | h = noLeadSumHead; PLUS; rest = noLeadSumRest { sum_of h rest }
+    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest }
 
 (* An expression ascription's type: typ without a top-level sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
@@ -688,8 +707,7 @@ exp_asc_typ_inner:
 
 tupPatEntry:
     | p = pat {p}
-    | l = label; SINGLE_EQUAL; p = pat { TupLabelPat(LabelPat(l), p) }
-    | WILD; SINGLE_EQUAL; p = pat { TupLabelPat(ExplicitNonlabelPat, p) }
+    | l = label; SINGLE_EQUAL; p = pat { TupLabelPat(pat_label(l), p) }
 
 nonAscriptingPat:
     | OPEN_TRIPLE_CURLY; p = pat; CLOSE_TRIPLE_CURLY { IndicationPat(p) }
@@ -697,8 +715,7 @@ nonAscriptingPat:
        including fun params and ap heads/args, passes through. *)
     | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(LabelPat(l), p)])) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(ExplicitNonlabelPat, p)])) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(pat_label(l), p)])) }
     | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
     |  P_PAT; s = STRING { InvalidPat(s) }
     | s = INVALID { InvalidPat(s) }
@@ -732,8 +749,7 @@ appliedPat:
        as for expressions. *)
     | f = appliedPat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
-    | f = appliedPat; OPEN_PAREN; l = label; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(LabelPat(l), a)])) }
-    | f = appliedPat; OPEN_PAREN; WILD; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(ExplicitNonlabelPat, a)])) }
+    | f = appliedPat; OPEN_PAREN; l = label; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), a)])) }
 
 (* One fun parameter, optionally ascribed. The ascription binds to the
    ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
@@ -741,7 +757,7 @@ appliedPat:
 funAscElem:
     | p = funHoleChain; { p }
     (* Labeled parameter: fun label=l, value=v -> ... *)
-    | l = label; SINGLE_EQUAL; p = funHoleChain; { TupLabelPat(LabelPat(l), p) }
+    | l = label; SINGLE_EQUAL; p = funHoleChain; { TupLabelPat(pat_label(l), p) }
 
 (* Concave grout between parameters (`fun x ⧖ y -> e`): looser than
    cons, as in `pat`, and left-nested like the other sorts' chains. A
@@ -769,7 +785,7 @@ funConsPat:
 funPat:
     | p = funHoleChain; { p }
     (* A lone labeled parameter is a one-field tuple: `fun a=x -> e` *)
-    | l = label; SINGLE_EQUAL; p = funHoleChain; { TuplePat([TupLabelPat(LabelPat(l), p)]) }
+    | l = label; SINGLE_EQUAL; p = funHoleChain; { TuplePat([TupLabelPat(pat_label(l), p)]) }
     (* Multi-parameter sugar: fun a, b -> e binds a tuple pattern *)
     | p = funAscElem; COMMA; ps = separated_nonempty_list(COMMA, funAscElem);
       { TuplePat(p :: ps) }
@@ -796,7 +812,8 @@ patOnlyAtom:
 rul:
     | TURNSTILE; p = pat; EQUAL_ARROW; e = exp; { (p, e) }
     (* Bare tuple rule pattern: | Var(x), Var(y) => ... *)
-    | TURNSTILE; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); EQUAL_ARROW; e = exp; { (TuplePat(p1 :: ps), e) }
+    | TURNSTILE; p1 = tupPatEntry; COMMA; ps = separated_nonempty_list(COMMA, tupPatEntry); EQUAL_ARROW; e = exp; { (TuplePat(p1 :: ps), e) }
+    | TURNSTILE; l = label; SINGLE_EQUAL; p = pat; EQUAL_ARROW; e = exp; { (TuplePat([TupLabelPat(pat_label(l), p)]), e) }
 
 case:
     | CASE; e = exp; l = list(rul); END; { CaseExp(e, l) }
@@ -848,8 +865,7 @@ unExp:
 
 tupExpEntry:
     | e = exp {e}
-    | l = label; SINGLE_EQUAL; e = exp {TupLabel(Label(l), e)}
-    | WILD; SINGLE_EQUAL; e = exp {TupLabel(ExplicitNonlabel, e)}
+    | l = label; SINGLE_EQUAL; e = exp {TupLabel(exp_label(l), e)}
 
 exp:
     | b = binExp { b }
@@ -870,8 +886,7 @@ exp:
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }
     | OPEN_PAREN; e = tupExpEntry; COMMA; l = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ParenExp(TupleExp(entries (e :: l))) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(Label(l), e)])) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(ExplicitNonlabel, e)])) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(exp_label(l), e)])) }
     | UNIT { TupleExp([]) }
     | c = case { c }
     | OPEN_SQUARE_BRACKET; e = separated_list(COMMA, exp); CLOSE_SQUARE_BRACKET { ListExp(entries e) }
@@ -879,8 +894,7 @@ exp:
     | f = exp; OPEN_PAREN; a = tupExpEntry; COMMA; tl = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ApExp(before_arg f, TupleExp(entries (a :: tl))) }
     | e1 = exp; PIPELINE; e2 = exp { PipelineExp(left_exp e1, e2) }
     | f = exp; UNIT { ApExp(before_arg f, TupleExp([])) }
-    | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(before_arg f, TupleExp([TupLabel(Label(l), e)])) }
-    | f = exp; OPEN_PAREN; WILD; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(before_arg f, TupleExp([TupLabel(ExplicitNonlabel, e)])) }
+    | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(before_arg f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP

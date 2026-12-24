@@ -53,7 +53,7 @@ let remold_tests =
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Drv(Exp)],
+    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
   );
 
 let concave = Nib.Shape.(concave(), concave());
@@ -72,6 +72,31 @@ let tests = (
         Segment.remold(_, Sort.Exp),
       ),
     ),
+    safe(
+      "remold labels, and a child with none",
+      on_each(
+        [
+          lazy(repeat(() => [tile(["."]), tile(["a"])])),
+          lazy(
+            repeat(() =>
+              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+            )
+          ),
+          lazy([
+            Piece.mk_tile(
+              Form.classify_label(Exp, ["(", ")"]),
+              [Lazy.force(words)],
+            ),
+          ]),
+          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
+        ],
+        seg => {
+          ignore(Segment.remold(seg, Sort.Typ));
+          ignore(Segment.remold(seg, Sort.Pat));
+          Segment.remold(seg, Sort.Exp);
+        },
+      ),
+    ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
       "reassemble and rescan",
@@ -82,6 +107,32 @@ let tests = (
           Segment.rescan(seg);
         },
       ),
+    ),
+    safe("put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], Lazy.force(unfinished)),
+          ancestors: [],
+        }),
+      )
+    ),
+    safe("rescan unfinished forms", on_each([unfinished], Segment.rescan)),
+    Alcotest.test_case(
+      "a form takes each delimiter once",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let own =
+          Tile.split_shards(Id.mk(), form, sort, [0, 1])
+          |> List.map(~f=Tile.to_piece);
+        let seg = own @ [tile(["in"]), tile(["in"])];
+        let taken =
+          List.count(Segment.rescan(seg), ~f=p =>
+            Id.equal(Piece.id(p), Piece.id(List.hd_exn(own)))
+          );
+        Alcotest.(check(int))("its delimiters", 3, taken);
+      },
     ),
     safe(
       "siblings",

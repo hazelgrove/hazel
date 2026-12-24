@@ -173,6 +173,17 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   slow, so compare with other tests rather than the clock. Full tests run
   everything.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` checks that code typed or pasted in any order reads like
+  the same text read whole. The orders in which it does not are its
+  `known_exceptions`, each with its smallest examples; one that starts to pass
+  fails its test, to be taken off the list. It also edits broken programs, by
+  typing an opening delimiter, by Backspace and Delete, by wrapping, deleting,
+  typing over, pasting over (also nothing) or copying a selection of any
+  characters, by folding it and deleting beside the projector or unfolding it,
+  and by accepting a completion or a suggestion of the assistant's. After each
+  key it checks that the text is
+  right, that there is a term, that every tile has the mold of its place, and,
+  where no form is broken, that it reads like its text read whole.
 
 ## Performance Budgets
 
@@ -197,6 +208,12 @@ It holds steps and nodes for:
 It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
+
+It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
+typing in an unfinished form and while closing one, which must not grow with the
+code around it, and while the caret moves, which remolds none. And it counts the
+pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
+many unfinished forms, which must grow with their number and not its square.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
@@ -258,5 +275,5 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
-- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (Fast checks) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
-  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
+  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.

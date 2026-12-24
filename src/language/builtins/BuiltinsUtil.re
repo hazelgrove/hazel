@@ -79,6 +79,18 @@ let form_of_builtin:
    the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
+  let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    ids:
+      List.map(
+        ~f=
+          _ => {
+            incr(count);
+            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
+          },
+        ann.ids,
+      ),
+  };
   let f
       :
           'a.
@@ -88,23 +100,19 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
       (continue, term) =>
     {
       ...term,
-      annotation: {
-        ...term.annotation,
-        ids:
-          List.map(
-            ~f=
-              _ => {
-                incr(count);
-                Id.mk_str(
-                  "builtin " ++ name ++ " " ++ string_of_int(count^),
-                );
-              },
-            term.annotation.ids,
-          ),
-      },
+      annotation: stable(term.annotation),
     }
     |> continue;
-  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, imp);
+  Exp.map_term(
+    ~f_exp=f,
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_label=f,
+    ~f_eq=stable,
+    imp,
+  );
 };
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
@@ -184,8 +192,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
       name,
       arg:
         Prod([
-          Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh,
-          Atom(k2 |> Atom.cls_of_kind) |> Typ.fresh,
+          Unlabeled(Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh),
+          Unlabeled(Atom(k2 |> Atom.cls_of_kind) |> Typ.fresh),
         ]),
       ret: Atom(k3 |> Atom.cls_of_kind),
       imp:

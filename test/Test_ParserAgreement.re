@@ -54,21 +54,13 @@ let tokens_of = (text: string): list(string) => {
    and the same segment: only what loads counts there.
    - `⧖` in a type annotation, a module or a signature. The marker is read so
      that saved programs load fast, and loading molds what is around it.
-   - `^^fold(x)`, whose trigger Menhir's term drops and FastParse puts back.
-   - A number as a label, `(1="hello")`, which some slides show as an error. */
+   - `^^fold(x)`, whose trigger Menhir's term drops and FastParse puts back. */
 let only_loading_counts = (text: string): bool => {
   let tokens = tokens_of(text);
   let has = token => List.mem(tokens, token, ~equal=String.equal);
-  let rec has_number_label = tokens =>
-    switch (tokens) {
-    | [number, "=", ..._] when Char.is_digit(number.[0]) => true
-    | [_, ...tokens] => has_number_label(tokens)
-    | [] => false
-    };
   has(Token.concave_hole_marker)
   && (has(":") || has("{"))
-  || List.exists(tokens, ~f=Token.is_projector_invoke)
-  || has_number_label(tokens);
+  || List.exists(tokens, ~f=Token.is_projector_invoke);
 };
 
 type verdict =
@@ -133,7 +125,7 @@ let strays =
     [
       "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
       "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
-      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" `l` ^x ^^fold(",
+      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
       "let in type module theorem use fun fix forall poly rec typfun if then",
       "else case end test hint eval proof_of proof_object undefined",
     ],
@@ -180,28 +172,28 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
+  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
-    chain(
-      ~operands=
-        "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | [ Int ] | ( A ) | Void",
-      ~operators="-> | ... | . | + | + | ⧖",
-    );
+    chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
+  /* What parentheses hold: entries, labeled or not. */
+  let typ_entries =
+    chain(~operands=typ_operands, ~operators="= | = | , | , | -> | . | +");
   let pat = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | x : "
+        "x | y | A | 1 | 007 | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
-      ~operators=":: | :: | ⧖ | =",
+      ~operators=":: | :: | ⧖ | = | = | ,",
     );
   };
   let exp = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | x : A | x : "
+        "x | y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
-      ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | =",
+      ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
   let places = [
@@ -215,12 +207,20 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (typ, "{ type t =", "}"),
     (typ, "type s = { type t =", "} in 1"),
     (typ, "type t = [", "] in 1"),
+    (typ_entries, "type t = (", ") in 1"),
+    (typ_entries, "type t = [", "] in 1"),
+    (typ_entries, "type t = A (", ") + B in 1"),
+    (typ_entries, "x : (", ")"),
+    (typ_entries, "fun x : (", ") -> 1"),
     (pat, "let", "= 1 in 2"),
     (pat, "fun", "-> 1"),
     (pat, "fix", "-> 1"),
     (pat, "forall", "-> 1"),
     (pat, "fun x ,", "-> 1"),
     (pat, "case 1 |", "=> 1 end"),
+    (pat, "case 1 | A (", ") => 1 end"),
+    (pat, "let (", ") = 1 in 2"),
+    (pat, "fun (", ") -> 1"),
     (pat, "{ let", "= 1 }"),
     (pat, "type t = { let", "} in 1"),
     (pat, "type t = { let y ; let", "} in 1"),
@@ -405,10 +405,93 @@ let found = [
     ],
   ),
   ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
+  (
+    "derivation keywords",
+    [
+      "of_prop",
+      "(of_prop = 1)",
+      "x . of_prop",
+      "type t = (of_alfa_exp = Int) in 1",
+      "type t = A . of_alfa_typ in 1",
+      "let (of_ctx = x) = 1 in x",
+      "fun of_jdmt = x -> x",
+      "case 1 | of_alfa_pat = x => x end",
+      "f(of_alfa_tpat = 1)",
+    ],
+  ),
+  (
+    "multi-token type operand after a dot",
+    [
+      "type t = A . proof_of 1 end in 1",
+      "type t = (A . proof_of 1 end) in 1",
+      "x : A . proof_of 1 end",
+      "type t = A . Unknown Internal in 1",
+      "x : A . Unknown Internal",
+    ],
+  ),
+  (
+    "quoted label across a line break",
+    [
+      "(`a\nb` = 1)",
+      "(`a\rb` = 1)",
+      "`a\nb`",
+      "x . `a\nb`",
+      "type t = (`a\nb` = Int) in 1",
+    ],
+  ),
+  (
+    "a string across a line break, or with a quote in it",
+    [
+      "\"a\nb\"",
+      "\"a\rb\"",
+      "let s = \"a\nb\" in test false end",
+      "test true end; \"a; test false end\n\"; test true end",
+      "case 1 | \"a\nb\" => 1 end",
+      {|"a\"b"|},
+    ],
+  ),
+  (
+    "a number as a label, by its spelling",
+    [
+      "(007 = 1)",
+      "(1, 007 = 1)",
+      "x . 007",
+      "x . 1.00",
+      "x . 1.",
+      "x.007",
+      "x . # c # 007",
+      "x . (007)",
+      "x . (1.)",
+      "type t = (007 = Int) in 1",
+      "type t = A . 007 in 1",
+      "type t = + A(007 = Int) in 1",
+      "let (007 = x) = 1 in x",
+      "let A(007 = x) = 1 in x",
+      "fun 007 = x -> x",
+      "case 1 | 007 = x => x end",
+      "f(007 = 1)",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a string with a backslash, which is a character like any other",
+    [{|"a\nb"|}, {|"a\"|}, {|"\\"|}, {|let s = "a\nb" in s ++ "\"|}],
+  ),
+  (
+    "a number that is no label, or one spelled as it is printed",
+    [
+      "(7 = 1)",
+      "x . 7",
+      "x . 1.5",
+      "007",
+      "1.00 + 1.",
+      "let 007 = 1 in 2",
+      "case 1 | 007 => 1 end",
+    ],
+  ),
   (
     "`...` after an ascription, and after an arrow",
     [
@@ -440,6 +523,71 @@ let agree = [
   (
     "tokens that need no gap",
     ["f(-1)", "x-1", "a::b", "f@<A>(x)", "[1,2]", "!x&&y", "a.b.c", "x: A"],
+  ),
+  (
+    "a name after `⧖` and an ascription, at the start of a program",
+    ["1 : Int ⧖ y", "x : ^o^ ⧖ C"],
+  ),
+  (
+    "a labeled entry in every sort, with every kind of label",
+    [
+      "(a=1, `a-b`=2, _=3, ?=4, 1=5)",
+      "(a=1)",
+      "(_=1)",
+      "(?=1)",
+      "(1=2)",
+      "f(a=1)",
+      "f(?=1, _=2)",
+      "f(a=_)",
+      "f(1, a=_)",
+      "let x = a=1, 2 in x",
+      "let (a=x, `a-b`=y, _=z, ?=w) = 1 in x",
+      "let (1=x) = 1 in x",
+      "fun a=x -> x",
+      "fun _=x, ?=y -> x",
+      "case 1 | a=x => x | _=x, y => x | A(?=x) => x end",
+      "type t = (a=Int, `a-b`=Int, _=Int, ?=Int, 1=Int) in 1",
+      "type t = [a=Int] in 1",
+      "type t = + A(a=Int) + B(_=Int) in 1",
+      "type t = A(?=Int) + B in 1",
+      "x : (a=Int)",
+      "fun x : (a=Int) -> x",
+    ],
+  ),
+  (
+    "a projection, of every kind of label",
+    [
+      "x.a",
+      "x.`a-b`",
+      "x.A",
+      "x.Int",
+      "x.?",
+      "x.1",
+      "f(x).a",
+      "x.a(y)",
+      "x.^b",
+      "x.()",
+      "x.[]",
+      "x.{}",
+    ],
+  ),
+  (
+    "a projection in a type, tighter than every other operator",
+    [
+      "type t = A.b in 1",
+      "type t = A.b.c in 1",
+      "type t = A.b -> C in 1",
+      "type t = A -> B.c in 1",
+      "type t = A ... B.c in 1",
+      "type t = A + B.c in 1",
+      "type t = A.b + C in 1",
+      "type t = + A.b in 1",
+      "type t = A.() in 1",
+      "type t = A.{} in 1",
+      "type t = + A + B.c + D in 1",
+      "x : A.b",
+      "x : A -> B.c",
+    ],
   ),
 ];
 

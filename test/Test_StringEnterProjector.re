@@ -4,7 +4,9 @@ open Haz3lcore;
 let parse = Test_Editing.parse_with_caret;
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  let (projected, id, offset) =
+    ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  (Settle.go(~was=z, projected, ~root=Exp), id, offset);
 };
 let content = z =>
   switch (Zipper.generalized_neighbor(Right, z)) {
@@ -59,7 +61,8 @@ let join_roundtrip = (name, source) =>
                 position,
                 direction,
               )
-              |> Option.value_exn;
+              |> Option.value_exn
+              |> Settle.go(~was=projected, ~root=Exp);
             check(
               string,
               "source and caret restored",

@@ -38,16 +38,16 @@ type expansion =
   | LT; /* Leading and trailing: Used for parethesis-like things */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type expansions = list((Token.t, (Label.t, Direction.t)));
+type expansions = list((Token.t, (FormLabel.t, Direction.t)));
 
 /* Sort-aware expansions include the form's sort for filtering */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type sorted_expansions = list((Token.t, Sort.t, Label.t, Direction.t));
+type sorted_expansions = list((Token.t, Sort.t, FormLabel.t, Direction.t));
 
 /* A label, a mold, and expansion behavior together determine a form. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type def = {
-  label: Label.t,
+  label: FormLabel.t,
   mold: Mold.t,
   expansion,
 };
@@ -161,17 +161,17 @@ let rows_of: family => list(row) =
       mk_infix(MPat, ~l=MPat, ~r=Typ, P.asc),
     ]
   | TupleLabeled => [
-      mk_infix(Exp, P.lab),
-      mk_infix(Pat, P.lab),
-      mk_infix(Typ, P.lab),
+      mk_infix(Exp, ~l=Label, P.lab),
+      mk_infix(Pat, ~l=Label, P.lab),
+      mk_infix(Typ, ~l=Label, P.lab),
     ]
   | Dot => [
-      mk_infix(Exp, P.dot),
-      mk_infix(Typ, P.dot),
+      mk_infix(Exp, ~r=Label, P.dot),
+      mk_infix(Typ, ~r=Label, P.type_dot),
       /* deliberately duplicated Typ row: `.` is offered twice as a
        * remold candidate at Typ (two historically distinct forms
        * whose molds coincide) */
-      mk_infix(Typ, P.dot),
+      mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
   | TupleExtension => [mk_infix(Exp, P.plus), mk_infix(Typ, P.ap)]
@@ -451,6 +451,10 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Pat, []),
   Mold.mk_bin(Precedence.concave_grout, Typ, []),
   Mold.mk_bin(Precedence.concave_grout, TPat, []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Exp), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Pat), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
@@ -494,11 +498,11 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -510,10 +514,16 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_concave_hole_marker,
       infix_delimiter_prefix_molds,
     )
-  | LLMHole => (Token.is_llm_hole, [op(Exp), op(Pat), op(Typ), op(TPat)])
-  | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp))])
+  | LLMHole => (
+      Token.is_llm_hole,
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
+    )
+  | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
   | String => (Token.is_string, [op(Exp), op(Pat)])
-  | QuotedLabel => (Token.is_quoted_label, [op(Exp), op(Pat), op(Typ)])
+  | QuotedLabel => (
+      Token.is_quoted_label,
+      [op(Exp), op(Pat), op(Typ), op(Label)],
+    )
   | IntLit => (
       Token.is_int,
       [op(Exp), op(Pat), op(Drv(Exp)), op(Drv(Typ))],
@@ -533,11 +543,11 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
-  | ExplicitNonlabel => (Token.is_wild, [op(Typ)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
   | TyVarP => (Token.is_typ_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
+  | LabelName => (Token.is_label_name, [op(Label)])
   | Type => (Token.is_base_typ, [op(Typ)])
   | DrvVar => (
       Token.is_typ_var,
@@ -594,11 +604,22 @@ module Expansion = {
     )
     |> List.concat;
 
+  /* Those of a token, in order. Every token typed or pasted asks. */
+  let expansions_of: Token.t => sorted_expansions = {
+    /* Hashtbl.of_alist_multi prepends per key, so reverse first to keep order. */
+    let tbl =
+      List.rev(sorted_expansions)
+      |> List.map(~f=((tok, _, _, _) as expansion) => (tok, expansion))
+      |> Hashtbl.of_alist_multi((module String));
+    t => Hashtbl.find_multi(tbl, t);
+  };
+
   /* Try to get expansion for a token in a specific sort context.
      Returns None if no expansion exists for this sort. */
-  let try_get = (sort: Sort.t, t: Token.t): option((Label.t, Direction.t)) => {
-    sorted_expansions
-    |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort)
+  let try_get =
+      (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) => {
+    expansions_of(t)
+    |> List.find(~f=((_, s, _, _)) => s == sort)
     |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
   };
 
@@ -607,27 +628,80 @@ module Expansion = {
      Exception: Rul context is permissive - falls back to any expansion.
      This is because Rul (case rules) contains Exp/Pat operands but has no
      direct forms for things like parens. Other sorts remain strict. */
-  let get = (sort: Sort.t, t: Token.t): (Label.t, Direction.t) => {
-    let matching =
-      sorted_expansions
-      |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort);
-    switch (matching) {
-    | Some((_, _, lbl, dir)) => (lbl, dir)
+  let get = (sort: Sort.t, t: Token.t): (FormLabel.t, Direction.t) => {
+    switch (try_get(sort, t)) {
+    | Some(expansion) => expansion
     | None =>
       switch (sort) {
       | Rul =>
         /* Rul context: fall back to any expansion since rules contain
            Exp/Pat operands but have no direct operand forms. */
-        let any_match =
-          sorted_expansions
-          |> List.find(~f=((tok, _, _, _)) => String.equal(tok, t));
-        switch (any_match) {
+        switch (List.hd(expansions_of(t))) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
         | None => ([t], Right)
-        };
+        }
       | _ => ([t], Right)
       }
     };
+  };
+
+  /* Where a token is typed. */
+  type place = {
+    /* What the tile before it goes on with */
+    local: Sort.t,
+    /* What it is all inside of */
+    parent: Sort.t,
+    /* Whether there is a `case` for a `|` to be a rule of */
+    in_case: Lazy.t(bool),
+  };
+
+  /* The sort that decides: the first that expands the token of the local one,
+     the parent's, and Exp. As in remolding, what has no form in its place is
+     the expression it would be on its own: bare expressions are module items,
+     and read as expressions between the braces of a signature and the brackets
+     of a type too, closed already or not.
+     Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
+     or SigSeq over CellJoin). */
+  let effective_sort = ({ local, parent, _ }: place, t: Token.t): Sort.t =>
+    if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
+      parent;
+    } else {
+      [local, parent, Exp]
+      |> List.find(~f=sort => Option.is_some(try_get(sort, t)))
+      |> Option.value(~default=parent);
+    };
+
+  /* The label of the form that a typed token opens, or is by itself, its sort,
+     and the direction to expand it in: rightwards for leading delimiters,
+     leftwards for trailing ones. Typing asks it (Insert), and so does paste of
+     what was parsed otherwise (FastParse.as_typed). */
+  let typed = (place: place, t: Token.t): (Sort.t, FormLabel.t, Direction.t) => {
+    let sort = effective_sort(place, t);
+    let (label, d) =
+      switch (t) {
+      | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
+        /* Special case for constructing string/label literals. */
+        ([t ++ t], Direction.Left)
+      | "|" when Lazy.force(place.in_case) =>
+        /* SPECIAL CASE: Case rule delimiter.
+           Inside a case, always expand | to Rule form regardless of local sort.
+
+           Why this is needed: The Rule form's left nib is Exp (it expects an
+           expression). But rule bodies can have type ascriptions like
+           `expr : Type`, which means Relatives.sort returns Typ even though
+           semantically we have an expression. Sort-specific expansion would
+           fail to find | for Typ.
+
+           This bypasses `get` entirely for | inside case expressions, forcing
+           the Rule form label. A more principled fix might register | for
+           multiple sorts (Exp, Typ, etc.). */
+        (label_of(Compound(Rule)), Left)
+      | "|" =>
+        /* Outside case: | has no meaning, don't expand */
+        ([t], Left)
+      | _ => get(sort, t)
+      };
+    (sort, label, d);
   };
 
   /* Whether the token is a leading delimiter in any sort. Asked on every
@@ -636,7 +710,7 @@ module Expansion = {
   let is_leading: Token.t => bool = {
     let tbl =
       expansions
-      |> List.filter_map(~f=((t, (_, d): (Label.t, Direction.t))) =>
+      |> List.filter_map(~f=((t, (_, d): (FormLabel.t, Direction.t))) =>
            switch (d) {
            | Left => Some(t)
            | Right => None
@@ -689,8 +763,8 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */
-let compound_defs: Label.t => list((family, Mold.t)) = {
-  let tbl: Hashtbl.t(Label.t, list((family, Mold.t))) =
+let compound_defs: FormLabel.t => list((family, Mold.t)) = {
+  let tbl: Hashtbl.t(FormLabel.t, list((family, Mold.t))) =
     Hashtbl.Poly.create(~size=256, ());
   List.iter(
     ~f=
@@ -711,6 +785,15 @@ let compound_defs: Label.t => list((family, Mold.t)) = {
   label => Option.value(Hashtbl.find(tbl, label), ~default=[]);
 };
 
+/* Whether there is a compound form with this label where the sort is wanted. A
+ * module's member can be an expression. */
+let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
+  List.exists(compound_defs(label), ~f=((_, mold)) =>
+    Sort.equal(mold.out, sort)
+    || Sort.equal(mold.out, Exp)
+    && Sort.equal(sort, Mod)
+  );
+
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix
  * backups go LAST: a symbolic prefix like `-` is also a real operator
@@ -718,7 +801,7 @@ let compound_defs: Label.t => list((family, Mold.t)) = {
  * atomic classes stay ahead of compounds — they are forms in their own
  * right, and e.g. `()` must keep classifying as the empty-tuple operand
  * rather than as postfix ApEmpty. */
-let base_candidates = (label: Label.t): list((t, Mold.t)) => {
+let base_candidates = (label: FormLabel.t): list((t, Mold.t)) => {
   let compounds =
     compound_defs(label) |> List.map(~f=((fam, m)) => (Compound(fam), m));
   switch (label) {
@@ -737,7 +820,7 @@ let base_candidates = (label: Label.t): list((t, Mold.t)) => {
 };
 
 /* Every defined mold of a label, in candidate order */
-let base_molds = (label: Label.t): list(Mold.t) =>
+let base_molds = (label: FormLabel.t): list(Mold.t) =>
   base_candidates(label) |> List.map(~f=snd);
 
 /* Rows, labels, and (family, out-sort) molds are built once at
@@ -760,7 +843,7 @@ let defs_tbl: Hashtbl.t(family, list(def)) = {
 };
 let defs_of = (fam: family): list(def) => Hashtbl.find_exn(defs_tbl, fam);
 
-let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
+let unmolded_mold = (label: FormLabel.t, sort: Sort.t): Mold.t =>
   switch (label) {
   | [t]
       when Token.is_potential_operator(t) && !Token.is_potential_operand(t) =>
@@ -903,7 +986,7 @@ let mold_of = (f: t, sort: Sort.t): Mold.t =>
  * at that sort: var-shaped prefixes lose to the Var class, symbolic
  * prefixes like `-` to their operator forms); no fit => the first
  * compound (or Tok) with stored sort Any. */
-let classify_label = (sort: Sort.t, label: Label.t): (t, Sort.t) => {
+let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
   let fits = ((_, m): (t, Mold.t)): bool => m.out == sort;
   switch (List.find(~f=fits, base_candidates(label))) {
   | Some((id, _)) => (id, sort)
@@ -941,7 +1024,8 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | _ => classify_label(sort, Token.tuple_lbl)
   };
 
-let remold_candidates = (label: Label.t, sort: Sort.t): list((t, Sort.t)) =>
+let remold_candidates =
+    (label: FormLabel.t, sort: Sort.t): list((t, Sort.t)) =>
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
