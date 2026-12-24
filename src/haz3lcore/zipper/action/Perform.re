@@ -583,20 +583,27 @@ let rec go_unguarded =
       | Up => cur.row <= 0
       | Down => cur.row >= Measured.last_row(measured)
       };
-    if (!leaving) {
-      /* Empty map: refractor_rows is keyed by main-frame ids, and the
-         drawer rows it reserves are laid out in the main frame, so
-         nothing it names is in this splice-local measured map. */
+    /* Empty map: refractor_rows is keyed by main-frame ids, and the
+       drawer rows it reserves are laid out in the main frame, so
+       nothing it names is in a splice-local measured map. */
+    let vertical_in = (measured, z) =>
       Move.vertical(
         ~measured,
         ~refractor_rows=Id.Map.empty,
         ~col_target=col,
         d,
         z,
-      )
-      |> return(Cant_move);
-    } else {
+      );
+    /* There may be no way on before the last row: beside a projector of
+       several rows, with nothing below it. */
+    switch (leaving ? None : vertical_in(measured, z)) {
+    | Some(z) => Ok(z)
+    | None =>
       let exit_d: Util.Direction.t = d == Up ? Left : Right;
+      let around =
+        List.filter_map(z.relatives.ancestors, ~f=((a, _)) =>
+          Option.map(Ancestor.is_splice(a), ~f=s => s.id)
+        );
       /* the way out is from the splice's edge, also when the caret is in a
          form or a token there */
       let z = d == Up ? Move.to_start(z) : Move.to_end(z);
@@ -607,6 +614,10 @@ let rec go_unguarded =
         | Some(next_id) =>
           switch (CachedSyntax.splice_opt(next_id, syntax)) {
           | None => Ok(z)
+          | Some(next) when List.mem(around, next_id, ~equal=Id.equal) =>
+            /* Exited the projector into the splice that holds it: on from
+             * the projector's edge, as in the main frame below. */
+            Ok(vertical_in(next.measured, z) |> Option.value(~default=z))
           | Some(next) =>
             let row = d == Down ? 0 : Measured.last_row(next.measured);
             Move.to_point(
