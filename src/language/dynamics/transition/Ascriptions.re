@@ -370,43 +370,42 @@ let holds_list: Typ.t => bool =
     }
   );
 
-/* Whether a cast to `last` after a cast to `first` gives a list an element
-   type that one cast to their meet would not. A list's element type is what
-   its elements were last cast to, so it does where `last` has a list of less:
-   `([] : [Int]) : [?]` is a list of `?`, and `[] : [Int]` is not. A `?` leaves
-   a list as it is. A function's argument goes through the casts the other way
-   round. The two types are consistent. Where the answer is not plain it is
-   yes: casts taken one by one are always right. */
-let overrides = {
-  let compare = (first: Typ.t, last: Typ.t): bool => {
-    /* The pairs looked at so far. Each is looked at once: had one answered yes,
-       that would be the answer, and at a pair on the way here, through an
-       unrolling, the two types only repeat. */
+/* Whether [at] holds of a pair of consistent types `(first, second)` or of any
+   aligned pair of parts within them (contravariant in function arguments),
+   guarded by [relevant]. Each pair of hashes is visited once so recursive
+   unrollings terminate. Where the shape is not plain (e.g. a recursive family
+   at its arguments), returns true conservatively. */
+let exists_in_consistent =
+    (
+      ~relevant: (~first: Typ.t, ~second: Typ.t) => bool,
+      ~at: (~first: Typ.t, ~second: Typ.t) => bool,
+    )
+    : ((~first: Typ.t, ~second: Typ.t) => bool) => {
+  let compare = (first: Typ.t, second: Typ.t): bool => {
     let seen = Hashtbl.Poly.create();
-    let rec go = (~first: Typ.t, ~last: Typ.t): bool =>
-      (holds_list(first) || holds_list(last))
+    let rec go = (~first: Typ.t, ~second: Typ.t): bool =>
+      relevant(~first, ~second)
       && (
-        switch (TypHash.hash(first), TypHash.hash(last)) {
+        switch (TypHash.hash(first), TypHash.hash(second)) {
         | (Some(h1), Some(h2)) =>
           !Poly.equal(h1, h2)
           && (
             switch (Hashtbl.add(seen, ~key=(h1, h2), ~data=())) {
             | `Duplicate => false
-            | `Ok => in_parts(~first, ~last)
+            | `Ok => at(~first, ~second) || in_parts(~first, ~second)
             }
           )
         | (None, _)
-        | (_, None) => !Typ.fast_equal(first, last)
+        | (_, None) => !Typ.fast_equal(first, second)
         }
       )
-    and in_parts = (~first, ~last) =>
-      switch (Typ.term_of(first), Typ.term_of(last)) {
+    and in_parts = (~first, ~second) =>
+      switch (Typ.term_of(first), Typ.term_of(second)) {
       | (Unknown(_), _)
       | (_, Unknown(_)) => false
-      | (List(a), List(b)) =>
-        !Typ.is_more_precise(Ctx.empty, b, a) || go(~first=a, ~last=b)
+      | (List(a), List(b)) => go(~first=a, ~second=b)
       | (Arrow(a1, r1), Arrow(a2, r2)) =>
-        go(~first=a2, ~last=a1) || go(~first=r1, ~last=r2)
+        go(~first=a2, ~second=a1) || go(~first=r1, ~second=r2)
       | (Prod(tys1), Prod(tys2)) =>
         switch (
           TupleEntry.line_up_all(
@@ -415,19 +414,22 @@ let overrides = {
           )
         ) {
         | Fit(_) =>
-          List.exists2_exn(tys1, tys2, ~f=(first, last) =>
-            go(~first=TupleEntry.value(first), ~last=TupleEntry.value(last))
+          List.exists2_exn(tys1, tys2, ~f=(first, second) =>
+            go(
+              ~first=TupleEntry.value(first),
+              ~second=TupleEntry.value(second),
+            )
           )
         | MayFit(_)
         | Misfit => true
         }
-      | (Poly(_, first), Poly(_, last)) => go(~first, ~last)
+      | (Poly(_, first), Poly(_, second)) => go(~first, ~second)
       | (Sum(m1), Sum(m2)) =>
         List.exists(m1, ~f=entry =>
           switch (entry) {
           | ConstructorMap.Variant(name, _, Some(first)) =>
             switch (ConstructorMap.get_entry(name, m2)) {
-            | Some(Some(last)) => go(~first, ~last)
+            | Some(Some(second)) => go(~first, ~second)
             | Some(None)
             | None => false
             }
@@ -438,25 +440,55 @@ let overrides = {
       /* Consistent, so a recursive type's unrolling has the other's form. */
       | (Rec(_), _)
       | (_, Rec(_)) =>
-        switch (unroll(first), unroll(last)) {
-        | (Some(first), Some(last)) => go(~first, ~last)
+        switch (unroll(first), unroll(second)) {
+        | (Some(first), Some(second)) => go(~first, ~second)
         | (None, _)
         | (_, None) => true
         }
       /* Not plain, such as a recursive family at its arguments. */
       | _ => true
       };
-    go(~first, ~last);
+    go(~first, ~second);
   };
   let remembered = by_hashes(compare);
-  (~first: Typ.t, ~last: Typ.t) => remembered(first, last);
+  (~first: Typ.t, ~second: Typ.t) =>
+    relevant(~first, ~second) && remembered(first, second);
 };
 
-/* Whether a value that a cast to `first` has left as it is, as none is lifted at
-   a recursive type, would be lifted by one to `met`, which stands for that cast
-   and the next. */
-let lifts_after_all = (~first: Typ.t, met: Typ.t): bool =>
-  is_recursive(first) && is_lifted_at(met);
+/* Whether a cast to `last` after a cast to `first` gives a list an element
+   type that one cast to their meet would not. A list's element type is what
+   its elements were last cast to, so it does where `last` has a list of less:
+   `([] : [Int]) : [?]` is a list of `?`, and `[] : [Int]` is not. A `?` leaves
+   a list as it is. A function's argument goes through the casts the other way
+   round. The two types are consistent. Where the answer is not plain it is
+   yes: casts taken one by one are always right. */
+let overrides = {
+  let check =
+    exists_in_consistent(
+      ~relevant=
+        (~first, ~second) => holds_list(first) || holds_list(second),
+      ~at=
+        (~first, ~second) =>
+          switch (Typ.term_of(first), Typ.term_of(second)) {
+          | (List(a), List(b)) => !Typ.is_more_precise(Ctx.empty, b, a)
+          /* Only a list's element type can be overridden here. */
+          | _ => false
+          },
+    );
+  (~first: Typ.t, ~last: Typ.t) => check(~first, ~second=last);
+};
+
+/* Whether a value, or a part of one, that a cast to `first` has left as it is,
+   as none is lifted at a recursive type, would be lifted if merged with `last`
+   (or vice versa in contravariant function-argument positions). */
+let lifts_after_all = {
+  let check =
+    exists_in_consistent(
+      ~relevant=(~first, ~second) => may_lift(first) || may_lift(second),
+      ~at=(~first, ~second) => is_recursive(first) && is_lifted_at(second),
+    );
+  (~first: Typ.t, ~last: Typ.t) => check(~first, ~second=last);
+};
 
 /* The one type that a cast to `first` and then one to `last` are a cast to, or
    None if they have to stay two: where they do not meet for good, where the
@@ -466,7 +498,7 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   /* A self-loop meets nothing. */
   let* _ = unroll(first);
   let* met = meet_for_good(last, first);
-  lifts_after_all(~first, met) || overrides(~first, ~last)
+  lifts_after_all(~first, ~last) || overrides(~first, ~last)
     ? None : Some(met);
 };
 
@@ -479,6 +511,7 @@ let leaves_as_is = {
     by_hashes((from, ty) =>
       Option.is_some(meet_for_good(from, ty))
       && Typ.is_more_precise(Ctx.empty, from, ty)
+      && !lifts_after_all(~first=from, ~last=ty)
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
@@ -697,7 +730,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
           switch (meet_for_good(t, t')) {
-          | Some(met) when lifts_after_all(~first=t', met) =>
+          | Some(_) when lifts_after_all(~first=t', ~last=t) =>
             cast_on(t, e) |> Option.map(~f=recur)
           | Some(met) => merged(met)
           | None => back_to(t, e')
