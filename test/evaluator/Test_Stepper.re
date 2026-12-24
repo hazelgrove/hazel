@@ -375,7 +375,7 @@ mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
       "Stepper: a signature's recursive member under an implicit typfun",
       {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
   { let two = fun x -> Cons(x, Cons(x, Nil)) } in
-(m@<Int>).two(4)|},
+m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
