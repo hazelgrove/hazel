@@ -2226,29 +2226,53 @@ let show_vars_in_applied =
     String.equal(TyVar.written(x), TyVar.written(y));
   /* The names in the types that nothing binds. */
   let unbound = List.concat_map(tys, ~f=ty => free_vars(ty));
-  /* The binding x's written name means where ctx is in scope: a value's
-     name is read as a path's root, the newest type or value of that name. */
-  let meant = (ctx: Ctx.t, x) => {
-    let roots_path = Option.is_some(Ctx.lookup_var_named(ctx, x));
-    List.find_map(
-      ctx.entries,
-      ~f=
-        fun
-        | Ctx.TVarEntry({ name, _ }) when same_written(name, x) =>
-          Some(name)
-        | VarEntry({ name, _ }) when roots_path && same_written(name, x) =>
-          Some(name)
-        | TVarEntry(_)
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | LivelitEntry(_) => None,
-    );
+  /* The binding x's written name means where ctx is in scope: as a path's
+     root, the later of the newest type and newest value of that name that
+     leads on (matching Ctx.lookup_root_in_term); otherwise the newest type. */
+  let meant = (~as_root: bool, ctx: Ctx.t, x) => {
+    let type_ =
+      fun
+      | Ctx.TVarEntry({ name, _ }) as entry when same_written(name, x) =>
+        Some((name, entry))
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None;
+    let value =
+      fun
+      | Ctx.VarEntry({ name, _ }) as entry when same_written(name, x) =>
+        Some((name, entry))
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None;
+    if (!as_root) {
+      List.find_map(ctx.entries, ~f=type_) |> Option.map(~f=fst);
+    } else {
+      let of_either = entry =>
+        switch (type_(entry)) {
+        | Some((name, entry)) => Some((name, entry, value))
+        | None =>
+          value(entry)
+          |> Option.map(~f=((name, entry)) => (name, entry, type_))
+        };
+      switch (List.find_map(ctx.entries, ~f=of_either)) {
+      | None => None
+      | Some((name, entry, _)) when is_path_root(ctx, entry) => Some(name)
+      | Some((name, _, of_other)) =>
+        switch (List.find_map(ctx.entries, ~f=of_other)) {
+        | Some((other, entry)) when is_path_root(ctx, entry) => Some(other)
+        | Some(_)
+        | None => Some(name)
+        }
+      };
+    };
   };
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
      means itself. */
-  let reads_as_itself = (ctx, x) =>
-    switch (meant(ctx, x)) {
+  let reads_as_itself = (~as_root, ctx, x) =>
+    switch (meant(~as_root, ctx, x)) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -2282,14 +2306,15 @@ let show_vars_in_applied =
     List.concat(List.rev(found^));
   };
   /* The type variables of [ty], read where ctx is in scope. */
-  let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
+  let rec occurrences =
+          (~as_root=false, ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
     | Var(var) => [
         {
           node: rep_id(ty),
           var,
           bound_at: binder_id(ctx, var),
-          shadowed: !reads_as_itself(ctx, var),
+          shadowed: !reads_as_itself(~as_root, ctx, var),
         },
       ]
     /* Only inside its signature is a reference to a sibling one. */
@@ -2304,9 +2329,9 @@ let show_vars_in_applied =
     | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
-    | Projector(_, ty)
-    | List(ty)
-    | ProdProjection(ty, _) => occurrences(ctx, ty)
+    | Projector(_, ty) => occurrences(~as_root, ctx, ty)
+    | List(ty) => occurrences(ctx, ty)
+    | ProdProjection(ty, _) => occurrences(~as_root=true, ctx, ty)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
     | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)

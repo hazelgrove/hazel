@@ -679,6 +679,20 @@ let tests = [
           ],
         )
       ),
+      test_case(
+        "path root tag reflects module-vs-type path resolution",
+        `Quick,
+        () => {
+          reports(
+            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type M" ++ tag ++ "\\.T",
+          );
+          check_has(
+            "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
+            "Expecting type Bool but got inconsistent type M.T",
+          );
+        },
+      ),
     ],
   ),
 ];
