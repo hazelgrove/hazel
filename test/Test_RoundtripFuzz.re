@@ -50,7 +50,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
 
 /* What breaks "one form, one piece" in a program: pieces that share an id,
    and tiles whose shards are not in order or not distinct. */
-let split_forms = (z: Zipper.t): list(string) => {
+let split_forms_of_segment = (seg: Segment.t): list(string) => {
   let show = (p: Piece.t) =>
     switch (p) {
     | Tile(t) => String.concat(~sep=" ", Tile.effective_label(t))
@@ -67,7 +67,7 @@ let split_forms = (z: Zipper.t): list(string) => {
       | Projector(_) => [p]
       }
     );
-  let all = pieces(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let all = pieces(seg);
   let shared =
     List.map(all, ~f=p => (Piece.id(p), p))
     |> Id.Map.of_alist_multi
@@ -86,6 +86,8 @@ let split_forms = (z: Zipper.t): list(string) => {
     |> List.map(~f=show);
   shared @ disordered;
 };
+let split_forms = (z: Zipper.t): list(string) =>
+  split_forms_of_segment(Zipper.unselect_and_zip(~erase_buffer=true, z));
 
 /* The tokens of a program from left to right, each with what it is: one by
    itself, or a delimiter of a form that has all of them, or of one that has
@@ -1064,6 +1066,60 @@ let split_form_regressions = {
         ~program="x+",
         ~edits=[backspace, Undo, insert("]")],
         ~expected="x+?]¦",
+      ),
+      /* The `+` is back after the undo, and completion makes the body of the
+         `let`. Without `edit`, which completes the program after each step. */
+      Alcotest.test_case(
+        "completion after undoing a deletion",
+        `Quick,
+        () => {
+          let z = type_string("let a = x+");
+          ignore(apply(z, Destruct(Local(Left, ByChar))): Zipper.t);
+          let completed =
+            CanonicalCompletion.complete_segment_deep(
+              ~sort=Sort.Exp,
+              Zipper.unselect_and_zip(~erase_buffer=true, z),
+            ).
+              completed_seg;
+          Alcotest.(check(list(string)))(
+            "pieces that share an id",
+            [],
+            split_forms_of_segment(completed),
+          );
+        },
+      ),
+      /* The unfinished `let` between them keeps them from being matched again,
+         so they have to keep one id. */
+      Alcotest.test_case(
+        "paren over two delimiters of a form, selected by character",
+        `Quick,
+        () => {
+          let typed =
+            List.map(Token.to_list("if a then let x = 1 else c"), ~f=c =>
+              Act(Insert(c))
+            );
+          let ed =
+            List.fold_left(
+              typed
+              @ [start, ...right(5)]
+              @ select(Right, 19)
+              @ [insert("(")],
+              ~init=open_editor(Zipper.init()),
+              ~f=edit,
+            );
+          Alcotest.(check(string))(
+            "text",
+            "if a (?§then let x = 1 else¦?)~ c",
+            Test_Editing.printer(ed.z),
+          );
+          Alcotest.(check(list(list(int))))(
+            "delimiters of each piece",
+            [[0], [1, 2]],
+            Zipper.unselect_and_zip(~erase_buffer=true, ed.z)
+            |> Test_Editing.find_tiles_by_label(["if", "then", "else"])
+            |> List.map(~f=(t: Tile.t) => t.shards),
+          );
+        },
       ),
       split_form_case(
         "empty paste over a selection with loose brackets",

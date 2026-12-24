@@ -520,7 +520,9 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * terms, leading to infinite recursion in the elaborator. Asks what was
    * there before `outside` came together: the counterpart can be anywhere
    * after, such as beside a new `(` `)` around the caret, or have another
-   * token in place of the shard selected. */
+   * token in place of the shard selected.
+   * A selection by characters has the shards of a form apart
+   * (Selection.push_raw): together, they get one new id. */
   let outer_ids =
     (
       Siblings.zip(z.relatives.siblings)
@@ -541,7 +543,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
             id: Id.mk(),
           })
         | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
-      content,
+      Segment.reassemble(content),
     );
   {
     ...z,
