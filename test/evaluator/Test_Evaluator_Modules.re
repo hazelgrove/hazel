@@ -752,6 +752,10 @@ let test_hole_items_through_unknown =
           "({ let x = 1 }, { let x = 1; ? }:{ ? }:{ let x:Int })",
           {|let p : ({ let x : Int }, ?) = ({ let x = 1; ? }, { let x = 1; ? }) in (p : ({ let x : Int }, { let x : Int }))|},
         ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let r = ((a={ let x = 1; ? }) ... ((b=2) : ?)) in (r.a : { let x : Int }).x|},
+        ),
       ],
       ~f=((expected, program)) =>
       check_results(~expected, program)
