@@ -9,6 +9,7 @@ module Model: {
     tydi_pending: bool,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
+  let refresh_ids: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Language.Sort.t,

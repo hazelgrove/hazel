@@ -37,6 +37,10 @@ module Model = {
     tydi_pending: false,
   };
 
+  /* A copy whose pieces have fresh ids; see Zipper.refresh_ids. */
+  let refresh_ids = (model: t): t =>
+    mk(Zipper.refresh_ids(model.state.zipper), ~root=model.root);
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Sort.t,
