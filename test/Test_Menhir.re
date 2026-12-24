@@ -815,6 +815,28 @@ let tests =
         "Deferred middle type argument",
         "type T = Triple(_, Int, _) in 1",
       ),
+      /* The editor reads a second argument there, which is a hole. */
+      menhir_parse_error_test(
+        "A comma after the only type argument",
+        "type J = Id(_,) in 1",
+      ),
+      menhir_parse_error_test(
+        "A comma after the only type argument of an ascription",
+        "fun x : Id(Int,) -> x",
+      ),
+      menhir_parse_error_test("A comma after the only element", "(1,)"),
+      menhir_parse_error_test(
+        "A comma after the only element of a pattern",
+        "fun (x,) -> x",
+      ),
+      menhir_parse_error_test(
+        "A comma after the only element of a type",
+        "fun x : (Int,) -> x",
+      ),
+      menhir_parse_error_test(
+        "A comma after the only argument of a constructor",
+        "type T = +C(Int,) in 1",
+      ),
       menhir_maketerm_equivalent_test(
         "Deferred type argument applied inline",
         "let r : Result(String, _)(Int) = ? in r",

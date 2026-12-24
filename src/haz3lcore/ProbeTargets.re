@@ -41,7 +41,7 @@ let rec target_subterm_ids =
       let def_targets =
         target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
-      switch (Pat.function_sugar(pat)) {
+      switch (SugaredLet.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
         def_targets @ List.map(args, ~f=Pat.rep_id)
       | None => def_targets
@@ -61,7 +61,7 @@ let rec target_subterm_ids =
             IdTagged.rep_id(def),
             info_map,
           );
-        switch (Pat.function_sugar(pat)) {
+        switch (SugaredLet.detect(pat)) {
         | Some((_f_name, args, _ret_ty)) =>
           def_targets @ List.map(~f=Pat.rep_id, args)
         | None => def_targets

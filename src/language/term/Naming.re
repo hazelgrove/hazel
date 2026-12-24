@@ -6,12 +6,26 @@ let applied = ({ name, args }: IdTagged.IdTag.called): Typ.t =>
     TypParamAp(fn, arg) |> Typ.temp
   );
 
-let is_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
-  Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x));
+/* Whether the written name of [x] means it where ctx is in scope: as a type's,
+   or as the start of a path. */
+let is_readable = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): bool =>
+  Option.exists(Typ.read_in(~as_root, ctx, x), ~f=TyVar.equal(x));
+
+/* The same for a free variable of a type: a value is one only as the start of a
+   path. */
+let is_free_var_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
+  is_readable(
+    ~as_root=Option.is_some(Ctx.lookup_var_named(ctx, x)),
+    ctx,
+    x,
+  );
 
 /* Whether the path [name] (`T`, `M.T`) can be read where ctx is in scope. */
 let can_read = (ctx: Ctx.t, name: Typ.t): bool =>
-  Option.exists(Typ.long_path_root(name), ~f=is_readable(ctx));
+  Option.exists(
+    Typ.long_path_root(name),
+    ~f=is_readable(~as_root=Option.is_none(Typ.var_of(name)), ctx),
+  );
 
 /* Whether [name] is a variable no binding was found for. */
 let is_as_written = (name: Typ.t): bool =>
@@ -89,10 +103,10 @@ let definitions_in =
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when is_readable(ctx, name) => [
+          when is_readable(~as_root=false, ctx, name) => [
           (Var(name) |> Typ.temp, def),
         ]
-      | VarEntry({ name, typ, _ }) when is_readable(ctx, name) =>
+      | VarEntry({ name, typ, _ }) when is_readable(~as_root=true, ctx, name) =>
         members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
       | TVarEntry(_)
       | VarEntry(_)
@@ -207,7 +221,9 @@ let declared_by = (items: list(Sig.t)): list(declared) =>
            }
          | (Val(label, typ), _) => {
              root: ValueRoot(label),
-             var: None,
+             var:
+               Typ.declared_value(item)
+               |> Option.map(~f=((name, id)) => TyVar.at(name, Binder(id))),
              typ,
            }
          }
@@ -252,7 +268,12 @@ let rec called =
           args:
             List.map(
               args,
-              ~f=nameable_arg(~can_stay=is_readable(ctx), ctx, ~of_=ty),
+              ~f=
+                nameable_arg(
+                  ~can_stay=is_free_var_readable(ctx),
+                  ctx,
+                  ~of_=ty,
+                ),
             ),
         };
         same_type(ctx, applied(by), ty)
@@ -348,8 +369,8 @@ let rec called =
             f_binder: Typ.bind_shown,
             f_decl: (ctx, tp, def) => {
               let (head, params) = Typ.head_and_params(tp);
-              let ctx = Typ.bind_shown(ctx, head);
-              let inside = List.fold(params, ~init=ctx, ~f=Typ.bind_shown);
+              let (inside, ctx) =
+                Typ.bind_shown_alias(ctx, head, ~params, def);
               (ctx, tp, called_in(inside, def));
             },
           },
@@ -368,11 +389,12 @@ let rec called =
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>
-      /* Where the function is written out here, what it is at the argument. */
       /* What nothing binds here can have its name for the reader already. */
-      let can_stay = x => is_readable(ctx, x) || !Typ.is_bound(ctx, x);
+      let can_stay = x =>
+        is_free_var_readable(ctx, x) || !Typ.is_bound(ctx, x);
       let arg = nameable_arg(~can_stay, ctx, ~of_=ty, arg);
       let (fn', arg') = (go(fn), go(arg));
+      /* Where the function is written out here, what it is at the argument. */
       let reduct =
         fuel > 0 && !is_abs(fn) && is_abs(fn') ? Typ.beta(fn', arg') : None;
       switch (reduct) {
@@ -380,7 +402,7 @@ let rec called =
         called(~fuel=fuel - 1, ~scopes, ~definitions, ctx, reduct)
       | None => TypParamAp(fn', arg') |> rewrap
       };
-    | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
+    | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
     | Prod(tys) => Prod(List.map(~f=TupleEntry.map_type(go), tys)) |> rewrap
     | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
     | Sig(s) =>
@@ -390,11 +412,9 @@ let rec called =
       let ctx =
         List.fold(items, ~init=ctx, ~f=(ctx, item) =>
           switch (item.term) {
-          | SigType(tp, _) =>
-            TPat.alias_head(tp)
-            |> Option.value_map(~default=ctx, ~f=((_, head, _)) =>
-                 Typ.bind_shown(ctx, head)
-               )
+          | SigType(tp, def) =>
+            let (head, params) = Typ.head_and_params(tp);
+            snd(Typ.bind_shown_alias(ctx, head, ~params, def));
           | SigLet(_)
           | SigModule(_)
           | Invalid(_)
@@ -417,12 +437,11 @@ let rec called =
           ~init=ctx,
           ~f=(ctx, item) => {
             let after =
-              switch (Sig.member_of_item(item)) {
-              | Some(Val(name, typ)) =>
-                Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(item), ~typ, ())
-                |> fst
-              | Some(TypeManifest(_))
-              | None => ctx
+              switch (Sig.member_of_item(item), Typ.declared_value(item)) {
+              | (Some(Val(_, typ)), Some((name, id))) =>
+                fst(Typ.bind_var(ctx, ~name, ~id, ~typ, ()))
+              | (Some(Val(_)), None)
+              | (Some(TypeManifest(_)) | None, _) => ctx
               };
             let definitions = definitions_of(scopes, ctx);
             let called = called(~fuel, ~scopes, ~definitions, ctx);

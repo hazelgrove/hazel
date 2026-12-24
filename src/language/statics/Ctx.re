@@ -229,43 +229,40 @@ let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
     |> Option.map(~f=(v: tvar_entry) => v.name)
   );
 
-/* What [x] may be as the root of a path: the newest type and the newest value of
-   the name, the later one first, unless only the other is one that [leads] on. */
-let lookup_root_in_term =
-    (~leads: entry => bool, ctx: t, x: TyVar.t): option(TyVar.t) => {
+/* What the root of a path may be, a name written as [written]: the newest type and
+   the newest value of the name ([is_type] and [is_value] say which those are), the
+   later one first, unless only the other is one that [leads] on. */
+let lookup_root =
+    (
+      ~leads: entry => bool,
+      ~is_type: tvar_entry => bool,
+      ~is_value: TyVar.t => bool,
+      ctx: t,
+      written: string,
+    )
+    : option(TyVar.t) => {
   let type_ =
     fun
-    | TVarEntry(v) as entry when TyVar.equal(v.in_term, x) =>
-      Some((v.name, entry))
+    | TVarEntry(v) as entry when is_type(v) => Some((v.name, entry))
     | VarEntry(_)
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
   let value =
     fun
-    | VarEntry({ name, _ }) as entry
-        when
-          switch (TyVar.as_written(x)) {
-          | Some(written) => String.equal(TyVar.written(name), written)
-          | None => TyVar.equal(name, x)
-          } =>
+    | VarEntry({ name, _ }) as entry when is_value(name) =>
       Some((name, entry))
     | VarEntry(_)
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
   let first = entry =>
-    lookup_first(
-      ctx,
-      ~entry,
-      ~index=ix => {
-        let written = TyVar.written(x);
-        /* The index does not say which of a type and a value came first, but
-           most names are neither. */
-        Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
-          ? List.find_map(ix.tail, ~f=entry) : None;
-      },
-    );
+    lookup_first(ctx, ~entry, ~index=ix => {
+      /* The index does not say which of a type and a value came first, but
+         most names are neither. */
+      Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
+        ? List.find_map(ix.tail, ~f=entry) : None
+    });
   let of_either = entry =>
     switch (type_(entry)) {
     | Some((name, entry)) => Some((name, entry, value))
@@ -283,6 +280,32 @@ let lookup_root_in_term =
     | None => Some(name)
     }
   };
+};
+
+let lookup_root_in_term = (~leads, ctx: t, x: TyVar.t): option(TyVar.t) =>
+  lookup_root(
+    ~leads,
+    ~is_type=v => TyVar.equal(v.in_term, x),
+    ~is_value=
+      name =>
+        switch (TyVar.as_written(x)) {
+        | Some(written) => String.equal(TyVar.written(name), written)
+        | None => TyVar.equal(name, x)
+        },
+    ctx,
+    TyVar.written(x),
+  );
+
+let lookup_root_as_written =
+    (~leads, ctx: t, written: string): option(TyVar.t) => {
+  let is_written = name => String.equal(TyVar.written(name), written);
+  lookup_root(
+    ~leads,
+    ~is_type=v => is_written(v.name),
+    ~is_value=is_written,
+    ctx,
+    written,
+  );
 };
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>

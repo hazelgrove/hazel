@@ -514,7 +514,7 @@ let function_sugar_param_anchors =
         | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            Pat.function_sugar(pat)
+            SugaredLet.detect(pat)
             |> Option.map(~f=((_, args, _)) =>
                  List.map(args, ~f=Pat.rep_id)
                );

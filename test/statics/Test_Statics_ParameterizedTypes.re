@@ -611,7 +611,12 @@ let x : Either(Int) = A(3) in x
              );
         };
         let checks = src =>
-          check(int, src, 0, List.length(static_errors(src)));
+          check(
+            int,
+            src,
+            0,
+            List.length(errors(statics_unchecked(parse_menhir_exp(src)))),
+          );
         checks(program(~params="", ~args="", ~at=""));
         checks(program(~params="(k)", ~args="(k)", ~at="(Int)"));
       },

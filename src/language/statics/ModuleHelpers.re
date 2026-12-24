@@ -473,7 +473,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         switch (item.term) {
         | EmptyHole
         | MultiHole(_) => true
-        | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
+        | ModLet(pat, _) => Pat.has_hole_binder(SugaredLet.binder(pat))
         | ModRenamed(_, pat, _) => Pat.has_hole_binder(pat)
         | ModuleMod(mp, _) => MPat.has_hole(mp)
         | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
@@ -528,7 +528,7 @@ let value_binding = (items: list(Mod.t), x: Var.t): option(Id.t) => {
     |> Option.map(~f=({ id, _ }: Binding.t) => id);
   List.find_map(List.rev(items), ~f=(item: Mod.t) =>
     switch (item.term) {
-    | ModLet(p, _) => in_pat(x, Pat.binder(p))
+    | ModLet(p, _) => in_pat(x, SugaredLet.binder(p))
     | ModRenamed(labels, p, _) =>
       List.Assoc.find(labels, x, ~equal=String.equal)
       |> Option.bind(~f=bound => in_pat(bound, p))

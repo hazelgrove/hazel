@@ -630,26 +630,268 @@ let test_casts_through_unknown =
           "{ let y = true; let x = 1 }",
           {|(({ let x = 1; let z = 3; let y = true } : ?) : { let y : Bool; let x : Int })|},
         ),
-        /* A hole item may be what is missing, but not another type. */
+        /* Its own definition and the signature's together: a cast says less of a
+           value and makes it forget nothing. */
         (
-          "{ let x = 1; let y = ?:Int }",
+          "{ type T = Int; let x = 1 }",
+          {|({ type T = Int; let x = 1 } : { type T = ?; let x : Int })|},
+        ),
+        (
+          "{ type T = Int }:{ type T = Bool }",
+          {|let m : { type T = ? } = { type T = Int } in ((m : ?) : { type T = Bool })|},
+        ),
+        (
+          "{ type T = (Int, Bool) }",
+          {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
+        ),
+        /* Another label, or another member, could be what the hole is. */
+        (
+          "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
+          {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
+        ),
+        (
+          "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
+          {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
+        ),
+        /* A member keeps its cast, as an entry does. */
+        ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* A hole item can be an item of any name and type. A module that goes through `?`
+   takes that with it: a cast to a signature, and a selection, wait as long as an
+   item in a hole's place would give another result. */
+let test_hole_items_through_unknown =
+  test_case(
+    "What a hole item could bind again waits, where the module went through ?",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|(({ let x = 1; ? } : ?) : { let x : Int })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|(({ let x = 1; ? } : ?) : { let x : Int }).x|},
+        ),
+        (
+          "{ type T = Int; ? }:{ ? }:{ type T = Int }",
+          {|(({ type T = Int; ? } : ?) : { type T = Int })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int; let y:Int }",
           {|(({ let x = 1; ? } : ?) : { let x : Int; let y : Int })|},
         ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : ? = { let x = 1; ? } in m.x|},
+        ),
+        /* An item after all the holes is the one of its name. */
+        ("{ let x = 1 }", {|(({ ?; let x = 1 } : ?) : { let x : Int })|}),
+        ("1", {|let m : ? = { ?; let x = 1 } in m.x|}),
+        (
+          "{ let y = 2; ?; let x = 1 }:{ ? }:{ let x:Int; let y:Int }",
+          {|(({ let y = 2; ?; let x = 1 } : ?) : { let x : Int; let y : Int })|},
+        ),
+        /* Where nothing goes through `?`, statics has said what the members are. */
         (
           "{ let x = 1; let y = ?:Int }",
           {|({ let x = 1; ? } : { let x : Int; let y : Int })|},
         ),
+        ("1", {|let m : { let x : Int } = { let x = 1; ? } in m.x|}),
         (
-          "{ type T = Int; let x = 1 }",
-          {|(({ let x = 1; ? } : ?) : { type T = Int; let x : Int })|},
+          "1",
+          {|let n = { let x = 1; ? } in let m : { let x : Int } = n in m.x|},
+        ),
+        /* A signature with a hole item says it of the members it declares, and
+           the others wait. */
+        (
+          "1",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.x|},
         ),
         (
-          "{ type T = Int; ? }:{ type T = Bool; let x:Int }",
-          {|(({ type T = Int; ? } : ?) : { type T = Bool; let x : Int })|},
+          "({ let y = 2; ?; let x = 1 }:{ ? }).y",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.y|},
         ),
         (
-          "{ let x = 1; let y = ?:Int; ? }",
-          {|(({ let x = 1; ? } : ?) : { let x : Int; let y : Int; ? })|},
+          "{ let x = 1 }",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in (m : { let x : Int })|},
+        ),
+        /* What is after the last hole is known, whatever is before it. */
+        (
+          "(2, 3)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m.z, m.a)|},
+        ),
+        (
+          "{ let z = 2 }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m : { let z : Int })|},
+        ),
+        (
+          "{ type U = Int }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
+        ),
+        (
+          "({ let y = 1; ?; let z = 2; ?; let a = 3; let w = 4 }:{ ? }, 4)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
+        ),
+        /* However the module comes to the `?`: by its name, as an argument, as a
+           result, in a list, in a tuple. */
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let n = { let x = 1; ? } in let m : { let x : Int } = (n : ?) in m.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let f = fun m -> m.x in f({ let x = 1; ? })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let f = fun (a, m) -> m.x in f(1, { let x = 1; ? })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|let f : ? = fun u -> { let x = 1; ? } in (f(1) : { let x : Int })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|let g = fun u -> { let x = 1; ? } in let f : ? = g in (f(1) : { let x : Int })|},
+        ),
+        (
+          "[{ let x = 1; ? }:{ ? }:{ let x:Int }]",
+          {|let l : [?] = [{ let x = 1; ? }] in (l : [{ let x : Int }])|},
+        ),
+        (
+          "({ let x = 1 }, { let x = 1; ? }:{ ? }:{ let x:Int })",
+          {|let p : ({ let x : Int }, ?) = ({ let x = 1; ? }, { let x = 1; ? }) in (p : ({ let x : Int }, { let x : Int }))|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let r = ((a={ let x = 1; ? }) ... ((b=2) : ?)) in (r.a : { let x : Int }).x|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* As the argument of a constructor a module goes through what it goes through
+   elsewhere, whether the sum's type has a hole or not. */
+let test_modules_in_sums =
+  test_case(
+    "A module in a sum goes through ? and hole items as one outside does",
+    `Quick,
+    () => {
+      let types = {|type S = + A({ let x : Int }) + B(?) in type H = + A({ let x : Int; ? }) + B(Int) in type U = + A(?) + B(Int) in type Y = + A({ let y : Int }) + B(Int) in |};
+      let x = {| | A(m) => m.x | B(_) => 0 end|};
+      List.iter(
+        [
+          /* Statics knows the module, whatever else in the sum is `?`. */
+          (
+            "1",
+            {|let m : S = A({ let x = 1; ? }) in let n : S = m in case n|} ++ x,
+          ),
+          (
+            "1",
+            {|let m : S = A({ let x = 1 }) in let n : ? = m in let k : S = n in case k|}
+            ++ x,
+          ),
+          /* A signature with a hole item. */
+          ("A({ let x = 1 })", {|(A({ let x = 1 }) : H)|}),
+          ("A({ let x = 1 })", {|((A({ let x = 1; let y = 2 }) : H) : S)|}),
+          /* A hole item that went through `?`. */
+          (
+            "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+            {|let n : ? = (A({ let x = 1; ? }) : U) in case (n : S)|} ++ x,
+          ),
+          (
+            "1",
+            {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ x,
+          ),
+          /* A `?` in another variant does not mark an unaffected module. */
+          (
+            "1",
+            {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
+            ++ x,
+          ),
+          /* A `?` in another tuple component under `poly` does not mark the module. */
+          (
+            "1",
+            {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
+          ),
+          (
+            "1",
+            {|type L = + N + C({ let x : Int; ? }, L) + D(Int) in type L2 = + N + C({ let x : Int; ? }, L2) + D(?) in let l : L = C({ let x = 1; ? }, N) in let l2 : L2 = l in case l2 | C(m, _) => m.x | _ => 0 end|},
+          ),
+          /* No module of the other type. */
+          (
+            "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
+            {|((A({ let x = 1 }) : S) : ?) : Y|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, types ++ program)
+      );
+    },
+  );
+
+/* Statics casts what goes through `?` in every program, and a constructor and a
+   function keep a cast that says something. One of these says nothing. */
+let test_functions_of_modules_through_unknown =
+  test_case(
+    "A constructor or function of modules is itself after it went through ?",
+    `Quick,
+    () => {
+      let start = {|type S = + A({ let x : Int }) + B(Int) in type P(a) = + C(a, { let x : Int }) + D in let f = fun (m : { let x : Int }, n : Int) -> m in let id = fun x -> x in |};
+      List.iter(
+        [
+          ("A", {|id(A)|}),
+          ("A", {|(id(A) : { let x : Int } -> S)|}),
+          ("A({ let x = 1 })", {|id(A)({ let x = 1 })|}),
+          (
+            "A({ let x = 1 })",
+            {|(id(A) : { let x : Int } -> S)({ let x = 1 })|},
+          ),
+          ("[A, A]", {|id([A, A])|}),
+          ("{ let c = A }", {|id({ let c = A })|}),
+          ("C", {|id(C)|}),
+          ("C", {|id(C@<Int>)|}),
+          ("1", {|id(f(_, 1))({ let x = 1 }).x|}),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, start ++ program)
+      );
+    },
+  );
+
+/* The items that ran before the one a module is stuck on, and those after the last
+   one that runs, mention the names that are in scope where they are. */
+let test_names_in_items_that_do_not_run =
+  test_case(
+    "Items that do not run have the values of the names in their scope",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|let y = 1 in { type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end }",
+          {|let x = 1 in { 0; type T = proof_of x == 1 end }|},
+        ),
+        (
+          "{ let x = 2; type T = proof_of 2 == 1 end }",
+          {|let x = 1 in { let x = 2; 0; type T = proof_of x == 1 end }|},
         ),
       ],
       ~f=((expected, program)) =>
@@ -983,6 +1225,10 @@ let tests = (
     test_member_before_stuck_item,
     test_hole_item_stays,
     test_casts_through_unknown,
+    test_hole_items_through_unknown,
+    test_modules_in_sums,
+    test_functions_of_modules_through_unknown,
+    test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {

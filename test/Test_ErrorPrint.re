@@ -266,6 +266,15 @@ let tests = [
           ++ ", T)))$",
         )
       ),
+      test_case(
+        "a binding is tagged also in a sum's entry that is no constructor",
+        `Quick,
+        () =>
+        reports(
+          "typfun T -> fun (x : (+ [T] + N)) -> typfun T -> fun (y : T) -> (x : Int)",
+          "inconsistent type \\+ \\[T" ++ tag ++ "\\] \\+ N$",
+        )
+      ),
       /* The instances of a polymorphic type share the ids of its
          annotation, and only an instance whose argument mentions its
          binder's name has that binder renamed apart. */
@@ -680,6 +689,38 @@ let tests = [
             "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
           ],
         )
+      ),
+      test_case(
+        "a path is shown only where its root is read as it was",
+        `Quick,
+        () => {
+          reports(
+            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type Int",
+          );
+          check_has(
+            "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
+            "Expecting type Bool but got inconsistent type M.T",
+          );
+          check_has(
+            "type m = { type T = Int } in let v : m.T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
+            "{ type R = (a=Int); let m:R; let y:m.T }",
+          );
+        },
+      ),
+      test_case(
+        "a type of a module that one in the signature hides is written out",
+        `Quick,
+        () => {
+          reports(
+            "module M = { type T = Int } in let v : M.T = 1 in let bad : Int = { module M = { type T = Bool }; let y = v } in bad",
+            "{ module M:{ type T = Bool }; let y:Int }",
+          );
+          reports(
+            "module Outer = { module M = { type T = Int }; let v : M.T = 1; module Inner = { module M = { type T = Bool }; let y = v } } in let bad : Int = Outer in bad",
+            "module Inner:{ module M:{ type T = Bool }; let y:Int }",
+          );
+        },
       ),
     ],
   ),

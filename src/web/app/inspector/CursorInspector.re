@@ -1818,7 +1818,6 @@ let sig_view =
 let mpat_view = (~globals, ~ctx, cls: Cls.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
   | None => div_ok([text(Cls.show(cls))])
-  | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
   | Some(ModuleExtraMembers(names)) =>
     div_err(
       parts_view(
@@ -1826,8 +1825,58 @@ let mpat_view = (~globals, ~ctx, cls: Cls.t, marks: list(Mark.t)) =>
         Haz3lcore.ErrorPrint.module_extra_members_parts(names),
       ),
     )
-  /* The only other mark statics puts on a module's name. */
-  | Some(_) => div_err([text("Invalid module name")])
+  /* Not marks statics puts on a module's name. */
+  | Some(
+      BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
+      Free(_) |
+      IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      ModuleMissingMembers(_) |
+      ModuleMemberNotFound(_) |
+      ModuleMemberIsType(_) |
+      SigDuplicateMember(_) |
+      SigLetNotAName |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      ModuleTypeMemberMismatch(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypFreeTypeVariable(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      ModuleTypeMemberNotFound(_) |
+      TypWantModule(_) |
+      TypFreePathRoot(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      ExpectedStringLiteral |
+      DuplicateLabel(_) |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid module name")])
   };
 
 let view_of_info = (~globals, ci): list(Node.t) => {

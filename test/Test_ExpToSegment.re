@@ -963,6 +963,31 @@ let tests = (
         ),
       )
     }),
+    /* Normalizing writes out what the name in `+ (S) + C` stands for. */
+    test_case(
+      "A sum's entry that is a sum has parentheses",
+      `Quick,
+      () => {
+        let variant = c =>
+          ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, None);
+        IdTagged.FreshGrammar.Typ.(
+          check(
+            Alcotest.string,
+            "a sum in a sum",
+            "+ (+ A + B) + C",
+            print_seg(
+              TypToSegment.typ_to_segment(
+                ~settings=exp_to_segment_settings,
+                sum([
+                  BadEntry(sum([variant("A"), variant("B")])),
+                  variant("C"),
+                ]),
+              ),
+            ),
+          )
+        );
+      },
+    ),
     test_case("Void type round-trips through MakeTerm", `Quick, () => {
       type_equivalent_to_make_term("Void")
     }),

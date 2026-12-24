@@ -214,17 +214,32 @@ let extract_entry =
   | Unlabeled(_) => None
   };
 
+/* Close any open signatures inside a row before running Ascriptions, which
+ * reads closed signatures only. */
+let close_open_sigs = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_typ=
+      (continue, ty) =>
+        Typ.has_open_sig(ty) ? TypeDecl.close(Ctx.empty, ty) : continue(ty),
+    e,
+  );
+
 /* Peel Parens and push outer Asc wrappers into the tuple so labeled
  * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
-let rec normalize_row = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner) => normalize_row(inner)
-  | Asc(_, _) =>
-    let stepped = Ascriptions.transition_multiple(e);
-    phys_equal(stepped, e) ? e : normalize_row(stepped);
-  | _ => e
-  };
+ * how it adds ascriptions to list rows. The rows are as written, and evaluation
+ * reads closed signatures only. */
+let normalize_row = (e: Exp.t): Exp.t => {
+  let rec go = (~closed, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Parens(inner) => go(~closed, inner)
+    | Asc(_, _) =>
+      let e = closed ? e : close_open_sigs(e);
+      let stepped = Ascriptions.transition_multiple(e);
+      phys_equal(stepped, e) ? e : go(~closed=true, stepped);
+    | _ => e
+    };
+  go(~closed=false, e);
+};
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {

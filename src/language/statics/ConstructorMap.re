@@ -94,9 +94,9 @@ let free_variables = (f, m) =>
     m,
     ~f=
       fun
-      | Variant(_, _, Some(value)) => f(value)
-      | Variant(_, _, None)
-      | BadEntry(_) => [],
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
   );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
@@ -206,12 +206,8 @@ let match_synswitch =
   inter' @ left;
 };
 
-/* As [equal], but bad entries are compared by [written]: a bad entry is a
-   sort error, so a caller that reads arguments as types compares it as
-   written instead. */
-let equal_with_written =
-    (~written: ('a, 'a) => bool, eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(written), m1, m2)) {
+let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
+  switch (venn_regions(same_constructor(eq), m1, m2)) {
   | (inter, [], []) =>
     List.for_all(
       ~f=
@@ -220,7 +216,7 @@ let equal_with_written =
           | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
             eq(value1, value2)
           | (Variant(_, _, None), Variant(_, _, None)) => true
-          | (BadEntry(x), BadEntry(y)) => written(x, y)
+          | (BadEntry(x), BadEntry(y)) => eq(x, y)
           | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
           | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
           | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
@@ -230,19 +226,6 @@ let equal_with_written =
     )
   | _ => false
   };
-};
-
-let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) =>
-  equal_with_written(~written=eq, eq, m1, m2);
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {

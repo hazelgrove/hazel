@@ -396,6 +396,16 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ("a meet", (a, b) => ignore(Typ.meet(bound, a, b))),
   ("precision", (a, b) => ignore(Typ.is_more_precise(bound, a, b))),
   (
+    "what of a module goes through ?",
+    (a, b) => {
+      let hole = Exp.fresh(EmptyHole);
+      ignore(StaticsBase.at_unknown(bound, ~ana=b, hole, a));
+      /* With a module at the bottom, and where `?` is one level down. */
+      let in_module = Typ.subst(Typ.any_module, binder, a);
+      ignore(StaticsBase.at_unknown(bound, ~ana=b, hole, in_module));
+    },
+  ),
+  (
     "equality of expressions",
     (a, b) => {
       let exp = ty => Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh;
@@ -618,6 +628,29 @@ let programs = [
     "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int; "
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
+  ),
+  /* The module is all that is known of `R`, and goes through `?` with it. */
+  program("a program with modules in tuples that go through ?", n =>
+    "type R0 = { let x : Int } in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+       )
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in 1",
+         n,
+         n,
+       )
+  ),
+  program("a program with modules in functions that go through ?", n =>
+    "type R0 = { let x : Int } in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type R%d = R%d -> R%d", i, before, before)
+       )
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in 1",
+         n,
+         n,
+       )
   ),
   program("a program that compares", n =>
     pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)

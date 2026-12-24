@@ -94,6 +94,35 @@ let parse_table_tests = {
       },
     ),
     test_case(
+      "parse_table: rows cast to a signature, or to a tuple type with one",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((program, headers)) =>
+            check(
+              option(list(option(string))),
+              program,
+              headers,
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.bind(~f=TableCore.parse_table)
+              |> Option.map(~f=fst),
+            ),
+        [
+          ("[{ let a = 1 } : { let a : Int }]", None),
+          ("[({ let a = 1 } : { let a : Int }) : ?]", None),
+          (
+            "[(a={ let x = 1 } : { let x : Int }, b=2) : (a=?, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+          (
+            "[(a={ let x = 1 }, b=2) : (a={ let x : Int }, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+        ],
+      )
+    ),
+    test_case(
       "parse_table: non-list returns None",
       `Quick,
       () => {

@@ -61,7 +61,7 @@ let temp: term => t = term => {
    `module` item's name. */
 let binder = (item: t): option(TermBase.Pat.t) =>
   switch (item.term) {
-  | ModLet(p, _) => Some(Pat.binder(p))
+  | ModLet(p, _) => Some(SugaredLet.binder(p))
   | ModRenamed(_, p, _) => Some(p)
   | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
   | ModVal(_, _)
@@ -322,19 +322,19 @@ let value_bindings =
     }
   );
 
-/* The bindings of two module values paired by name: None unless both are
+/* The bindings of two module values paired by name, with the name: None unless both are
    values binding the same names, and neither has a hole item, which could bind
    others. */
 let paired_bindings =
     (items1: list(t), items2: list(t))
-    : option(list((TermBase.Exp.t, TermBase.Exp.t))) =>
+    : option(list((Var.t, (TermBase.Exp.t, TermBase.Exp.t)))) =>
   switch (value_bindings(items1), value_bindings(items2)) {
   | _ when has_hole_item(items1) || has_hole_item(items2) => None
   | (Some(b1), Some(b2)) when List.length(b1) == List.length(b2) =>
     b1
     |> List.map(~f=((x, v1)) =>
          Util.ListUtil.assoc_opt_by(String.equal, x, b2)
-         |> Option.map(~f=v2 => (v1, v2))
+         |> Option.map(~f=v2 => (x, (v1, v2)))
        )
     |> Option.all
   | (Some(_) | None, Some(_) | None) => None
@@ -373,6 +373,15 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
         evaluated,
       );
 };
+
+/* The same of a module that went through `?`, where a hole item can be an item
+   of any name: a member that an item after all of those binds. */
+let member_through_unknown =
+    (items: list(t), name: Var.t): option(TermBase.Exp.t) =>
+  List.rev(items)
+  |> List.take_while(~f=item => !is_hole_item(item))
+  |> List.rev
+  |> member(_, name);
 
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */

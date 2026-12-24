@@ -723,6 +723,31 @@ let test_signature_hole_declares_extra_members =
     {|let m : { let x : Int; ? } = { let x = 1; let y = 2 } in m|},
   );
 
+/* Such an entry is an error, and its type is read like any other in the sum. */
+let test_type_member_in_an_entry_that_is_no_constructor =
+  Alcotest.test_case(
+    "A type member, in a sum's entry that is no constructor, is what it stands for",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        source => {
+          let exp = parse_exp(source);
+          Alcotest.check(
+            Alcotest.option(testable_typ),
+            source,
+            Some(parse_typ("+ [Int] + B")),
+            synthesized_type(~normalize=true, statics(exp), exp),
+          );
+        },
+      [
+        {|let m : { type T = Int; let a : + [T] + B } = { type T = Int; let a : + [T] + B = B } in m.a|},
+        {|module M = { type T = Int; let a : + [T] + B = B } in M.a|},
+        {|module M = { type T = Int } in let b : + [M.T] + B = B in b|},
+      ],
+    )
+  );
+
 let test_signature_hole_member_is_unknown =
   Alcotest.test_case(
     "A member a hole item in the signature could declare is unknown",
@@ -4459,6 +4484,13 @@ let test_sig_last_item_checked =
     {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
   );
 
+let test_name_twice_in_pattern =
+  reports_errors(
+    2,
+    "A name bound twice by one pattern is an error at each, and nowhere else",
+    {|let m = { let (x, x) = (1, 2); let y = 1 } in m.y|},
+  );
+
 /* A module's name is bound as a value only, never as a type alias too, so
    it takes over no type of its name, and a type naming one module is not
    read against another. */
@@ -4964,6 +4996,71 @@ let test_name_twice_in_sig =
     )
   );
 
+/* A path starts at the newest type or value of its name, unless only the other is
+   one that a path may go on from. Which it is says the type's definition, where it
+   is defined. */
+let test_path_root_by_definition =
+  Alcotest.test_case(
+    "A path starts at the type or the module that a path may go on from",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        /* In an expression of a type. */
+        (
+          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M.T) == true end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type M = Int in (1 : M.T) == 1 end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M.T) == true end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type A = Int in type M = A in type A = { type T = Bool } in (1 : M.T) == 1 end in 1|},
+          [],
+        ),
+        /* In a signature. */
+        (
+          {|type S = { module M : { type T = Int }; type M(a) = { type T = a }; let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        (
+          {|type S = { module M : { type T = Int }; type M = + Nil + Cons(M); let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        (
+          {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m.T } in fun (s : S) -> s.x + 1|},
+          [],
+        ),
+        /* In a program. */
+        (
+          {|module M = { type T = Int } in type M(a) = { type T = a } in let x : M.T = 1 in x|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
+          [],
+        ),
+        /* No other M is there, and the path goes on from none. */
+        ({|type S = { type M = M; let x : M.T } in 1|}, ["TypWantProduct"]),
+      ],
+      ~f=((program, marks)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        marks,
+        marks_of(program) |> List.map(~f=Language.Mark.Variants.to_name),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   closed_output_tests
@@ -5054,6 +5151,7 @@ let tests = (
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
+    test_type_member_in_an_entry_that_is_no_constructor,
     test_signature_hole_member_is_unknown,
     test_signature_hole_type_member_in_path,
     test_error_missing_member_of_recursive_signature,
@@ -5300,6 +5398,7 @@ let tests = (
     test_sig_shadowed_module_item_not_checked,
     test_sig_shadowed_let_item_not_checked,
     test_sig_last_item_checked,
+    test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
     test_sig_unbound_not_captured_by_later_member,
@@ -5329,6 +5428,7 @@ let tests = (
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
+    test_path_root_by_definition,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
