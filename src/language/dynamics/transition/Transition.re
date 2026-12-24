@@ -1558,6 +1558,13 @@ module Transition = (EV: EV_MODE) => {
                 |> String.concat(~sep=", "),
               );
             if (is_last) {
+              let suffix =
+                switch (mode, suffix) {
+                | (`Substitution, [_, ..._]) =>
+                  Substitution.in_mod_items(env'', suffix)
+                | (`Environment, _)
+                | (`Substitution, []) => suffix
+                };
               Step({
                 expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,

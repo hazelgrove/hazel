@@ -216,6 +216,26 @@ let tests = (
         check(exp, "z sees the value x was bound to", expected, result);
       },
     ),
+    /* A type item's definition can mention values inside proof_of. */
+    test_case(
+      "a module type item's definition is substituted",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("n", Exp.int(1))]);
+        let mod_with = e =>
+          Exp.module_([
+            Mod.mod_type(TPat.var("P"), Typ.proof_of(e)),
+            Mod.mod_let(Pat.var("x"), e),
+          ]);
+        let result = Substitution.in_exp(env, mod_with(Exp.var("n")));
+        check(
+          exp,
+          "n -> 1 inside ModType proof_of",
+          mod_with(Exp.int(1)),
+          result,
+        );
+      },
+    ),
     /* A signature's item types are types like any other: an expression a
        member's type mentions is substituted. */
     test_case(
