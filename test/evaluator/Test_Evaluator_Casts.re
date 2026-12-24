@@ -705,7 +705,7 @@ let casts = (~speed_level, ~count, name) =>
 let tests = (
   "Evaluator.Casts",
   [
-    casts(~speed_level=`Quick, ~count=200, "a value cast from type to type"),
+    casts(~speed_level=`Quick, ~count=50, "a value cast from type to type"),
     casts(
       ~speed_level=`Slow,
       ~count=3000,

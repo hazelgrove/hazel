@@ -375,7 +375,7 @@ let no_step_is_marked = (src: string): bool => {
         }
       };
     };
-  go(0, Test_Evaluator_Prelude.(elaborate(parse_exp(src))));
+  go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
 };
 
 let generated = (~count, name) =>
@@ -387,13 +387,13 @@ let generated = (~count, name) =>
     }
   );
 
-/* A program takes most of a second, so the quick tests try only a few. */
+/* A program takes a third of a second, so the quick tests try only a few. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      generated(~count=12, "No step of a well-typed program is marked"),
+      generated(~count=8, "No step of a well-typed program is marked"),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,

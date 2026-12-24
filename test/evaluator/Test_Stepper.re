@@ -35,7 +35,7 @@ let step_to_value =
       }
     };
   };
-  go(step_limit, elaborate(parse_exp(src)));
+  go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
 /* A program with an error can get stuck, and then does so at the same term
@@ -583,7 +583,7 @@ m.two@<Int>(4)|},
             | [] => ()
             };
           ignore(
-            step_through(~on_state, elaborate(parse_exp(src))): Exp.t,
+            step_through(~on_state, elaborate(AtOnce.exp(src))): Exp.t,
           );
           check(
             list(string),
