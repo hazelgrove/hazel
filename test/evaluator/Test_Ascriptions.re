@@ -487,6 +487,28 @@ let y : S2 = (c : ?) in
 let d : T = case y | C(x) => D(x) end in
 ((d : ?) : T)|},
   ),
+  cast_case(
+    "a nullary constructor keeps its own variants across an open sum cast",
+    ~expect="N:(C(a=(rec R -> (a=R -> Int)) -> Int) + M)",
+    {|type R = (a = R -> Int) in
+type S1 = + C(R) + N in
+type S2 = + C((a = R -> Int)) + ? in
+type S3 = + C((a = R -> Int)) + M in
+let n : S1 = N in
+let y : S2 = (n : ?) in
+let z : S3 = (y : ?) in
+z|},
+  ),
+  cast_case(
+    "a nullary constructor keeps a function variant for equality",
+    ~expect="N == N",
+    {|type R = (a = + Nil + Cons(R)) in
+type S1 = + C(R) + D(Int -> Int) + N in
+type S2 = + C((a = + Nil + Cons(R))) + D(?) + N in
+let n : S1 = N in
+let y : S2 = (n : ?) in
+y == y|},
+  ),
   /* Each unrolling makes a new instance: overrides unrolled them without end. */
   cast_case(
     "a constructor between recursive types, one of a growing argument",

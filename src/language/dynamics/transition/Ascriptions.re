@@ -498,17 +498,21 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
    Whether types meet, and the meet but for how a `?` in it came about, ignore an
    Unknown's provenance, as the hash does. The type of a refinement has the ids of
    the first pair, which are temporary ones. */
-let refinement: (Typ.t, Typ.t) => option(refinement) =
+let refinement_of = (~may_lift_arg: bool) =>
   by_hashes((ty_con, ty) => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
-    if (lifts_after_all(~first=ty_con, ~last=ty)) {
+    if (may_lift_arg && lifts_after_all(~first=ty_con, ~last=ty)) {
       To(ty);
     } else {
       says_all(ty_con, ty) ? Same : To(met);
     };
   });
+let refinement: (Typ.t, Typ.t) => option(refinement) =
+  refinement_of(~may_lift_arg=true);
+let nullary_refinement: (Typ.t, Typ.t) => option(refinement) =
+  refinement_of(~may_lift_arg=false);
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
@@ -950,9 +954,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          constructor does not. It is the constructor's own, or says more. */
       | Some(Arrow(_) | Poly(_)) => None
       /* A constructor without an argument is a value of the sum: it has what the
-         two types say from here on. */
+         two types say from here on, and never lifts an argument. */
       | _ =>
-        let+ refinement = refinement(ty_con, t);
+        let+ refinement = nullary_refinement(ty_con, t);
         switch (refinement) {
         | Same => e
         | To(ty) =>
