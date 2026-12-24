@@ -3460,7 +3460,7 @@ and uexp_to_info_map =
                           ModuleTypeMemberMismatch({
                             name: label,
                             expected,
-                            actual: def,
+                            actual: a.def_info.ty,
                           }),
                           ...a.def_info.marks,
                         ],

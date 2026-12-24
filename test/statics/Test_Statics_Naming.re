@@ -425,6 +425,11 @@ let shown_tests = [
     "type T = Int in type U = T in type F = poly T -> (T, U) in let it : F = ? in type F = Int in type U = Int in it",
     "poly T -> (T, Int)",
   ),
+  shows(
+    "A hidden variable in an argument that the type does not depend on",
+    "type Tag(a) = Int in type R(a) = [a] in typfun c -> let it : (Tag([c]), R(Int)) = ? in typfun c -> it",
+    "(Tag([?]), R(Int))",
+  ),
   test("An argument that nothing here names", () => {
     /* `c` is gone; `Tag` does not depend on it, and `R` does. */
     let (ctx, ty) =
@@ -538,9 +543,13 @@ let rec gen_type = (~fuel, names, rs): string => {
 };
 
 /* A binding, and the names after it. A type's own name is not used in its
-   definition, where it would mean the type itself. */
-let gen_binding = (names, rs): (string, names) =>
-  switch (below(3, rs)) {
+   definition, where it would mean the type itself. [abstract]: also a variable
+   that stands for no type. */
+let gen_binding = (~abstract, names, rs): (string, names) =>
+  switch (below(abstract ? 4 : 3, rs)) {
+  | 3 =>
+    let x = pick(["T", "U"], rs);
+    (sprintf("typfun %s -> ", x), bind(x, ~types=[x], names));
   | 0 =>
     let x = pick(["T", "U", "V"], rs);
     (
@@ -592,24 +601,23 @@ let source_of = ({ before, written, after }) =>
   ++ after
   ++ "it";
 
+let gen_bindings = (~abstract=false, n, names, rs) =>
+  List.fold(
+    List.init(n, ~f=Fn.id),
+    ~init=("", names),
+    ~f=((bindings, names), _) => {
+      let (binding, names) = gen_binding(~abstract, names, rs);
+      (bindings ++ binding, names);
+    },
+  );
+let no_names = {
+  types: [],
+  families: [],
+};
+
 let gen_program = rs => {
-  let bindings = (n, names) =>
-    List.fold(
-      List.init(n, ~f=Fn.id),
-      ~init=("", names),
-      ~f=((bindings, names), _) => {
-        let (binding, names) = gen_binding(names, rs);
-        (bindings ++ binding, names);
-      },
-    );
-  let (before, names) =
-    bindings(
-      1 + below(5, rs),
-      {
-        types: [],
-        families: [],
-      },
-    );
+  let bindings = (n, names) => gen_bindings(n, names, rs);
+  let (before, names) = bindings(1 + below(5, rs), no_names);
   {
     before,
     written: List.init(2, ~f=_ => gen_type(~fuel=2, names, rs)),
@@ -741,7 +749,240 @@ let laws = [
   ),
 ];
 
+/* ==================== Messages ==================== */
+
+/* Values at types, more bindings over them, and then an error of each kind
+   whose message shows types. */
+let gen_errors = (rs): string => {
+  let bindings = gen_bindings(~abstract=true);
+  let (before, names) = bindings(1 + below(4, rs), no_names, rs);
+  let ty = names => gen_type(~fuel=2, names, rs);
+  let (a, b) = (ty(names), ty(names));
+  let (after, names) = bindings(below(4, rs), names, rs);
+  let member = names => {
+    let t = ty(bind("T", names));
+    let r = ty(bind("R", bind("T", ~types=["T"], names)));
+    sprintf("{ type T = %s; type R = %s }", t, r);
+  };
+  before
+  ++ sprintf("let v : (%s) = ? in let f : (%s) -> (%s) = ? in ", a, a, b)
+  ++ after
+  ++ String.concat(
+       ~sep=", ",
+       [
+         sprintf("((v : (%s))", ty(names)),
+         sprintf("(if true then v else (? : (%s)))", ty(names)),
+         "f()",
+         "(f == f)",
+         "(? : v.T)",
+         sprintf(
+           "(module Q : %s = %s in 1))",
+           member(names),
+           member(names),
+         ),
+       ],
+     );
+};
+
+/* What [text] has between the literal parts of [form], a type for each `%`.
+   None if it has another form. */
+let between = (form: string, text: string): option(list(string)) => {
+  let rec go = (parts, text) =>
+    switch (parts) {
+    | [] => String.is_empty(text) ? Some([]) : None
+    | [last] when String.is_empty(last) => Some([text])
+    | [part, ...parts] =>
+      String.substr_index(text, ~pattern=part)
+      |> Option.bind(~f=i =>
+           go(parts, String.drop_prefix(text, i + String.length(part)))
+           |> Option.map(~f=found => [String.prefix(text, i), ...found])
+         )
+    };
+  switch (String.split(form, ~on='%')) {
+  | [] => None
+  | [first, ...parts] =>
+    String.chop_prefix(text, ~prefix=first)
+    |> Option.bind(~f=text => go(parts, text))
+  };
+};
+
+/* The types the message of [mark] shows as [text], each with what it is; None
+   if this one shows none. */
+let types_said =
+    (mark: Mark.t, text: string): option((string, list((string, Typ.t)))) => {
+  let said = (form, tys) =>
+    between(form, text)
+    |> Option.map(~f=found => (form, List.zip_exn(found, tys)));
+  switch (mark) {
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    said("Expecting type % but got inconsistent type %", [ana, syn])
+  | NoMeet(_, tys) =>
+    /* Read as one tuple type, as a type can have a comma in it. */
+    let form = "Expecting branches to have consistent types but got types: %";
+    let tuple: Typ.t =
+      Prod(List.map(Typ.of_source(tys), ~f=ty => Grammar.Unlabeled(ty)))
+      |> Typ.temp;
+    between(form, text)
+    |> Option.map(~f=found =>
+         (form, List.map(found, ~f=ty => ("(" ++ ty ++ ")", tuple)))
+       );
+  | BadTrivAp(ty) =>
+    said("Function argument type \"%\" inconsistent with ()", [ty])
+  | CompareFun({ ty, found }) =>
+    switch (
+      said(
+        "Values of type % cannot be compared: the function type % has no equality",
+        [ty, found.ty],
+      )
+    ) {
+    | Some(said) => Some(said)
+    | None =>
+      said(
+        "Values of type % cannot be compared: functions have no equality",
+        [ty],
+      )
+    }
+  | TypWantModule({ typ, _ }) =>
+    said("v is a value of type %, not a module", [typ])
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
+    said(
+      "Type member " ++ name ++ " is defined as % but its signature declares %",
+      [actual, expected],
+    )
+  /* No other of these programs' errors shows a type. */
+  | _ => None
+  };
+};
+
+/* The names in [shown] with a tag, which tells them from the name as it is
+   read here. */
+let tagged = (shown: string): list(string) => {
+  let is_name = c => Char.is_alphanum(c) || Char.equal(c, '_');
+  String.to_list(shown)
+  |> List.fold(~init=("", []), ~f=((word, found), c) =>
+       is_name(c)
+         ? (word ++ Char.to_string(c), found)
+         : (
+           "",
+           Char.equal(c, '~') || Char.equal(c, '\'')
+             ? [word, ...found] : found,
+         )
+     )
+  |> snd;
+};
+
+/* Whether a signature in [ty] has a type member [name]. */
+let has_type_member = (ty: Typ.t, name: string): bool => {
+  let found = ref(false);
+  let _: Typ.t =
+    Typ.map_term(
+      ~f_sig=
+        (continue, item) => {
+          switch (Sig.member_of_item(item)) {
+          | Some(TypeManifest(label, _)) when String.equal(label, name) =>
+            found := true
+          | Some(TypeManifest(_) | Val(_))
+          | None => ()
+          };
+          continue(item);
+        },
+      ty,
+    );
+  found^;
+};
+
+/* A tag is for a variable that stands for no type, where another has its
+   name, at the error or in [ty] itself: there is no other way to write it. */
+let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
+  let ty = Typ.normalize(ctx, ty);
+  List.exists(Typ.free_vars(ty), ~f=x =>
+    String.equal(TyVar.written(x), name)
+    && (
+      !Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x))
+      || has_type_member(ty, name)
+    )
+    && (
+      switch (Ctx.lookup_tvar(ctx, x)) {
+      | Some(Abstract)
+      | None => true
+      | Some(Singleton(_)) => false
+      }
+    )
+  );
+};
+
+let read_back = {
+  let seen = Hash_set.create((module String));
+  let (name, speed, run) =
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      QCheck.Test.make(
+        ~name="a type in a message, read where the error is, is that type",
+        ~count=120,
+        QCheck.make(~print=Fn.id, gen_errors),
+        source => {
+          let (infos, _) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(source),
+            );
+          Id.Map.for_all(infos, ~f=(info: Info.t) =>
+            List.for_all(
+              Info.marks_of(info),
+              ~f=mark => {
+                let text =
+                  Haz3lcore.ErrorPrint.string_of_marks(info, [mark])
+                  |> one_line;
+                switch (types_said(mark, text)) {
+                | None => true
+                | Some((form, types)) =>
+                  Hash_set.add(seen, form);
+                  let ctx = Info.ctx_of(info);
+                  List.for_all(types, ~f=((shown, ty)) =>
+                    switch (tagged(shown)) {
+                    | [] =>
+                      Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+                      || QCheck.Test.fail_reportf(
+                           "%s\nshows %s\nwhich is %s\nnot %s",
+                           text,
+                           shown,
+                           Typ.pretty_print(
+                             Typ.normalize(ctx, read(ctx, shown)),
+                           ),
+                           Typ.pretty_print(Typ.normalize(ctx, ty)),
+                         )
+                    | [_, ..._] as names =>
+                      List.for_all(names, ~f=needs_tag(ctx, ty))
+                      || QCheck.Test.fail_reportf(
+                           "%s\nhas a needless tag",
+                           text,
+                         )
+                    }
+                  );
+                };
+              },
+            )
+          );
+        },
+      ),
+    );
+  (
+    name,
+    speed,
+    () => {
+      run();
+      /* Else it says nothing of the message that was not there. */
+      Alcotest.(check(int))(
+        "kinds of message seen",
+        7,
+        Hash_set.length(seen),
+      );
+    },
+  );
+};
+
 let tests = (
   "Statics.Naming",
-  kept_tests @ unseen_tests @ shown_tests @ result_tests @ laws,
+  kept_tests @ unseen_tests @ shown_tests @ result_tests @ laws @ [read_back],
 );

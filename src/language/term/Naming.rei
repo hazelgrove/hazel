@@ -15,8 +15,8 @@
      `type T = A.T`
    - what it is defined as, the names in it as they are there.
    A variable that stands for no type has only its name: Typ.show_vars_in tags
-   it where another has that name. An argument a type does not depend on, that
-   nothing there names, is `?`.
+   it where another has that name. In an argument that a type does not depend
+   on, a variable that cannot be read there is `?`.
 
    Every place that shows a type shows it through this function:
    - messages: ErrorPrint.Print

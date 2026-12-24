@@ -132,13 +132,26 @@ let other_names =
     }
   );
 
-/* [arg] without the variables nothing binds here, unless the type it is an
-   argument of has them as well. */
-let nameable_arg = (ctx: Ctx.t, ~of_: Typ.t, arg: Typ.t): Typ.t => {
-  let lost = List.filter(Typ.free_vars(arg), ~f=x => !Typ.is_bound(ctx, x));
-  List.for_all(lost, ~f=List.mem(Typ.free_vars(of_), ~equal=TyVar.equal))
-    ? arg : Typ.unbound_to_unknown(ctx, arg);
-};
+/* [arg] without the variables that cannot be read here and stand for no type,
+   unless the type it is an argument of has them as well. */
+let nameable_arg =
+    (~can_stay: TyVar.t => bool, ctx: Ctx.t, ~of_: Typ.t, arg: Typ.t): Typ.t =>
+  if (List.for_all(Typ.free_vars(arg), ~f=can_stay)) {
+    arg;
+  } else {
+    let needed = Typ.free_vars(Typ.normalize(ctx, of_));
+    /* Written out, it still has its names. */
+    let arg = Typ.normalize(ctx, arg);
+    List.fold(Typ.free_vars(arg), ~init=arg, ~f=(arg, x) =>
+      can_stay(x) || List.mem(needed, x, ~equal=TyVar.equal)
+        ? arg
+        : Typ.subst(
+            Unknown(Internal) |> Typ.temp,
+            Var(x) |> TPat.fresh,
+            arg,
+          )
+    );
+  };
 
 /* Whether [ty] is a type function as written: `abs a -> …`. */
 let rec is_abs = (ty: Typ.t): bool =>
@@ -236,7 +249,11 @@ let rec called =
       if (can_read(ctx, name)) {
         let by = {
           ...called,
-          args: List.map(args, ~f=nameable_arg(ctx, ~of_=ty)),
+          args:
+            List.map(
+              args,
+              ~f=nameable_arg(~can_stay=is_readable(ctx), ctx, ~of_=ty),
+            ),
         };
         same_type(ctx, applied(by), ty)
           ? Some(
@@ -352,6 +369,9 @@ let rec called =
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>
       /* Where the function is written out here, what it is at the argument. */
+      /* What nothing binds here can have its name for the reader already. */
+      let can_stay = x => is_readable(ctx, x) || !Typ.is_bound(ctx, x);
+      let arg = nameable_arg(~can_stay, ctx, ~of_=ty, arg);
       let (fn', arg') = (go(fn), go(arg));
       let reduct =
         fuel > 0 && !is_abs(fn) && is_abs(fn') ? Typ.beta(fn', arg') : None;

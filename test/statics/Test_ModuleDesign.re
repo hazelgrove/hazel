@@ -384,6 +384,105 @@ let paths =
        ]
      );
 
+/* What a type is called in a message: a name that can be written there and
+   means that type, or else the type written out. */
+let names_for_showing =
+  [
+    (
+      "two names of one type",
+      "type Age = Int in\ntype Size = Int in\nlet a : Age = 1 in\nlet s : Size = 2 in\n(a : Bool, s : Bool)",
+      Errors([
+        "a: Expecting type Bool but got inconsistent type Age",
+        "s: Expecting type Bool but got inconsistent type Size",
+      ]),
+    ),
+    (
+      "a name that means another type by now",
+      "type Age = Int in\nlet a : Age = 1 in\ntype Age = Bool in\n(a : Age)",
+      Errors(["a: Expecting type Age but got inconsistent type Int"]),
+    ),
+    (
+      "another name for it",
+      "type T = Int in\ntype U = T in\nlet x : T = 1 in\ntype T = Bool in\n(x : Bool)",
+      Errors(["x: Expecting type Bool but got inconsistent type U"]),
+    ),
+    (
+      "a module of the same name",
+      "module M = { type T = Int; let x : T = 1 } in\nlet y = M.x in\nmodule M = { type T = Bool } in\n(y : M.T)",
+      Errors(["y: Expecting type M.T but got inconsistent type Int"]),
+    ),
+    (
+      "the same type in a module that is left",
+      "module A = { type T = Int; let x : T = 1 } in\nmodule P = { type T = A.T } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type P.T"]),
+    ),
+    (
+      "a family of a module",
+      "module M = { type Tree(a) = + L + N(a, Tree(a)); let leaf : Tree(Int) = L } in\n(M.leaf : Bool)",
+      Errors([
+        "M.leaf: Expecting type Bool but got inconsistent type M.Tree(Int)",
+      ]),
+    ),
+    (
+      "a parameter's type, inside the function",
+      "fun (m : { type T = Int; let x : T }) -> (m.x : Bool)",
+      Errors(["m.x: Expecting type Bool but got inconsistent type m.T"]),
+    ),
+    (
+      "two parameters' types",
+      "fun (m : { type T = Int; let x : T }) -> fun (n : { type T = Bool }) -> (m.x : n.T)",
+      Errors(["m.x: Expecting type n.T but got inconsistent type m.T"]),
+    ),
+    (
+      "a parameter's type, outside the function",
+      "let f = fun (m : { type T = Int; let x : T }) -> m.x in\nlet y = f({ type T = Int; let x = 1 }) in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+    ),
+    (
+      "a type that is gone",
+      "let x = (type T = (Int, Int) in ((1, 2) : T)) in\n(x : Bool)",
+      Errors(["x: Expecting type Bool but got inconsistent type (Int, Int)"]),
+    ),
+    (
+      "a type of a module that is gone",
+      "let x = (module M = { type T = Int; let x : T = 1 } in M.x) in\n(x : Bool)",
+      Errors(["x: Expecting type Bool but got inconsistent type Int"]),
+    ),
+    (
+      "a signature with a member of an outer type's name",
+      "type T = Bool in\nlet m : { type U = T; type T = Int; let y : U } = { type U = Bool; type T = Int; let y = true } in\n(m : Bool)",
+      Errors([
+        "m: Expecting type Bool but got inconsistent type { type U = Bool; type T = Int; let y:U }",
+      ]),
+    ),
+    (
+      "an argument that means another type by now",
+      "type Tag(a) = Int in\ntype T = Bool in\nlet x : Tag(T) = 1 in\ntype T = Int in\n(x : Bool)",
+      Errors(["x: Expecting type Bool but got inconsistent type Tag(Bool)"]),
+    ),
+    (
+      "a variable that stands for no type, hidden by another",
+      "typfun a -> fun (x : a) -> typfun a -> (x : a)",
+      Errors(["x: Expecting type a but got inconsistent type a~"]),
+    ),
+    (
+      "a definition that differs from the signature's",
+      "type T = Bool in\nmodule M : { type U = Int } = { type T = String; type U = T } in\n1",
+      Errors([
+        "T: Module has members its signature does not declare: T",
+        "T: Type member U is defined as T but its signature declares Int",
+      ]),
+    ),
+    (
+      "a result, whose types have no name outside",
+      "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
+      Runs("fun (x:((Option(Int)))):(Option(Int)) -> (x:Option(Int))"),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("shown, " ++ name, program, expected)
+     );
+
 let wide =
   [
     (
@@ -1667,6 +1766,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ paths
+  @ names_for_showing
   @ wide
   @ [hidden_member]
   @ checked_at
