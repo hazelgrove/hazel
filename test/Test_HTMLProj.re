@@ -305,7 +305,12 @@ let key_table: list((string, bool, bool, bool, bool)) = [
 let key_tests =
   List.map(key_table, ~f=((name, ctrl, meta, text_field, stays)) =>
     test_case(name, `Quick, () =>
-      check(bool, "stays in the box", stays, key_stopped(~ctrl, ~meta, ~text_field))
+      check(
+        bool,
+        "stays in the box",
+        stays,
+        key_stopped(~ctrl, ~meta, ~text_field),
+      )
     )
   );
 

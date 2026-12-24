@@ -107,10 +107,7 @@ module M: Projector = {
         };
       View.mk(
         Node.div(
-          ~attrs=[
-            Attr.classes(["html-proj-wrapper"]),
-            HazelDOM.keep_keys,
-          ],
+          ~attrs=[Attr.classes(["html-proj-wrapper"]), HazelDOM.keep_keys],
           [HazelDOM.render({ HazelDOM.inject: inject }, html)],
         ),
       );
