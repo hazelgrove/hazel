@@ -4,7 +4,7 @@
 ; (docs/performance.md). One stanza, as they share helpers.
 
 (executables
- (names haz3ltest perf_budgets)
+ (names haz3ltest perf_budgets reuse_compare)
  (flags
   (:standard -open Core))
  (libraries
@@ -103,7 +103,11 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest perf_budgets))))
+   (run
+    %{exe:../scripts/check_test_linkage.exe}
+    haz3ltest
+    perf_budgets
+    reuse_compare))))
 
 (alias
  (name test-linkage)
