@@ -222,7 +222,7 @@ def over(times, limit, known, slack):
     needs."""
     def allowed(name):
         return slack * (known[name][0] * KNOWN_SLACK if name in known else limit)
-    return ({n: s for n, s in times.items() if s > allowed(n)},
+    return ({n: (s, allowed(n)) for n, s in times.items() if s > allowed(n)},
             [n for n in known if times.get(n, 0) < STALE_SHARE * limit])
 
 
@@ -239,18 +239,20 @@ def limits(args):
             ("module", module_times(data["build"]["steps"]), MODULE_LIMIT_S, KNOWN_MODULES, 1,
              "Split a large list of tests into several values.")):
         slow, stale = over(times, limit, known, slack)
-        for name, seconds in slow.items():
+        for name, (seconds, allowed) in slow.items():
             failed = True
             doing = "running" if what == "test" else "compiling"
             speed = " at the speed of GitHub's faster machines" if what == "test" and own_rate else ""
+            keep = (f"raise the seconds of its entry in KNOWN_{what.upper()}S in bench/test_times.py" if name in known
+                    else f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason")
             print(f"::error title=One {what} is too slow::{name}: {doing} it takes "
-                  f"{seconds:.1f} s of processor time{speed}, over the limit of {slack * limit} s. {todo} If it has to stay, "
-                  f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason.")
+                  f"{seconds:.1f} s of processor time{speed}, over the limit of {allowed:g} s. {todo} If it has to stay, "
+                  f"{keep}.")
         for name in stale if times else []:
             print(f"::warning title=Stale exception::{name} no longer needs its entry in "
                   f"KNOWN_{what.upper()}S in bench/test_times.py: remove it.")
     if not failed:
-        print(f"No test is over {TEST_LIMIT_S} s, no module over {MODULE_LIMIT_S} s.")
+        print("No test and no module is over its limit.")
     return int(failed)
 
 

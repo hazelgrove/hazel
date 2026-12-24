@@ -120,8 +120,10 @@ class Limits(unittest.TestCase):
     def test_exceptions(self):
         known = {"S › a": (12, "why")}
         self.assertEqual(self.run_limits({"S › a": 17}, known=known), (
-            0, "No test is over 10 s, no module over 30 s.\n"))
-        self.assertEqual(self.run_limits({"S › a": 19}, known=known)[0], 1)
+            0, "No test and no module is over its limit.\n"))
+        code, text = self.run_limits({"S › a": 19}, known=known)
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "over the limit of 18 s.*raise the seconds of its entry")
         # the slack for an unknown speed makes no entry stale
         self.assertNotIn("::warning", self.run_limits({"S › a": 5}, known=known, rate=None)[1])
         for tests in ({"S › a": 2}, {"S › b": 2}):
