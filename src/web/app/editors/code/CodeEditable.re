@@ -328,7 +328,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )

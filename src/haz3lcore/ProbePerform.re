@@ -7,14 +7,16 @@ open ProbeTargets;
  * on it, whether the user or Auto Probe put it there. A probe is drawn on its
  * term's last row, and a row has one. On another row of such a term, the probe
  * of the term that the caret is at. */
-let caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
+let caret_line =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t)
+    : option(Id.t) => {
   let row = Zipper.Caret.point(syntax.measured, z).row;
   let is_on_row = id =>
     TermData.extreme_measures(id, syntax.term_data, syntax.measured)
     |> Option.exists(~f=((_, end_pt: Point.t)) => end_pt.row == row);
   Option.first_some(
     List.find(SampleFocusPerform.probes(z), ~f=is_on_row),
-    Indicated.index(z)
+    indicated(~info_map, z)
     |> Option.filter(~f=id => SampleFocusPerform.has_probe(id, z)),
   );
 };
@@ -22,9 +24,15 @@ let caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
 /* The order in which an automatic request tries lines: the caret's, then the
  * others from the top. */
 let request_order =
-    (~syntax: CachedSyntax.t, z: Zipper.t, ids: list(Id.t)): list(Id.t) => {
+    (
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+      ids: list(Id.t),
+    )
+    : list(Id.t) => {
   let sorted = sort_ids_lexically(~syntax, ids);
-  switch (caret_line(~syntax, z)) {
+  switch (caret_line(~syntax, ~info_map, z)) {
   | Some(id) when List.mem(ids, id, ~equal=Id.equal) => [
       id,
       ...List.filter(~f=id' => !Id.equal(id, id'), sorted),
@@ -79,28 +87,30 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
-/* A saved program can have a probe on a labeled entry: put it on the value. */
-let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
-  List.fold_left(
-    ~f=
-      (z, (id, entry)) => {
-        let value_id = ProbeTargets.entry_to_value(id, info_map);
-        Id.equal(id, value_id)
-          ? z
-          : Zipper.update_manuals(
-              manuals =>
-                List.Assoc.add(
-                  List.Assoc.remove(manuals, id, ~equal=Id.equal),
-                  value_id,
-                  entry,
-                  ~equal=Id.equal,
-                ),
-              z,
-            );
+/* A saved program can have a probe on a labeled entry, and an edit can make an
+ * entry of a probed expression: put it on the value, with its state, unless
+ * the value has one of its own. The focus and a request that waits go along. A
+ * pin is a call, by the ids of applications, so it needs no change. */
+let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
+  let to_value = id => entry_to_value(id, info_map);
+  let is_on_entry = ((id, _)) => !Id.equal(id, to_value(id));
+  let move = manuals =>
+    List.fold_left(
+      manuals,
+      ~init=[],
+      ~f=(moved, (id, entry)) => {
+        let has = List.Assoc.mem(_, to_value(id), ~equal=Id.equal);
+        is_on_entry((id, entry)) && (has(manuals) || has(moved))
+          ? moved : [(to_value(id), entry), ...moved];
       },
-    ~init=z,
-    z.refractors.manuals,
-  );
+    )
+    |> List.rev;
+  (
+    List.exists(z.refractors.manuals, ~f=is_on_entry)
+      ? Zipper.update_manuals(move, z) : z
+  )
+  |> SampleFocusPerform.move_probes(~f=to_value);
+};
 
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
@@ -356,6 +366,7 @@ let changing_probes =
 let new_lines_join_request =
     (
       ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
       ~before: Id.Map.t(Refractors.entry),
       z: Zipper.t,
     )
@@ -370,7 +381,7 @@ let new_lines_join_request =
     | [_, ..._] =>
       SampleFocusPerform.set_pending_probe(
         ~kind=Fill_gap,
-        request_order(~syntax, z, new_ids),
+        request_order(~syntax, ~info_map, z, new_ids),
         z,
       )
     };
@@ -416,7 +427,7 @@ let add_multi =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
     let ids =
       switch (kind) {
-      | Fill_gap => request_order(~syntax, z, ephemeral_ids)
+      | Fill_gap => request_order(~syntax, ~info_map, z, ephemeral_ids)
       | Explicit
       | If_lost => sort_ids_lexically(~syntax, ephemeral_ids)
       };

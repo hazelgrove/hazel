@@ -15,6 +15,10 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t =>
   | None => id
   };
 
+/* The term at the caret, as probes see it */
+let indicated = (~info_map: Statics.Map.t, z: Zipper.t): option(Id.t) =>
+  Indicated.index(z) |> Option.map(~f=id => entry_to_value(id, info_map));
+
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);

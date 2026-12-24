@@ -1,5 +1,7 @@
 /* The probed line that the caret is on, probed by hand or by Auto Probe. */
-let caret_line: (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
+let caret_line:
+  (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
+  option(Language.Id.t);
 let maybe_reset_cursor: Zipper.t => Zipper.t;
 /* Applies a change of the probes that the user makes, or an edit that puts two
    on one line, and ends the pin if that removes the probe of the pinned call.
@@ -46,6 +48,7 @@ let add_ids_from_multi_term:
 let new_lines_join_request:
   (
     ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
     ~before: Language.Id.Map.t(Refractors.entry),
     Zipper.t
   ) =>

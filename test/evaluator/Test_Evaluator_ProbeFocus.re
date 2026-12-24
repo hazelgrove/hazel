@@ -541,7 +541,7 @@ module Live = {
       },
     );
 
-  let load = (~probe_all as all=false, code: string): t => {
+  let load = (~autoprobe_mode=?, ~probe_all as all=false, code: string): t => {
     probe_all := all;
     /* another test may have left them: no timer fires while tests run */
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
@@ -552,6 +552,7 @@ module Live = {
       | None => fail("Failed to parse: " ++ code)
       };
     calculate(
+      ~autoprobe_mode?,
       ~is_edited=true,
       {
         queued: ref([]),
@@ -559,7 +560,7 @@ module Live = {
           Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z)),
       },
     )
-    |> finish;
+    |> finish(~autoprobe_mode?);
   };
 
   let point = (row, col): Util.Point.t => {
@@ -641,7 +642,13 @@ module Live = {
   let press_p = t => {
     let ed = editor(t);
     let id =
-      switch (Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z)) {
+      switch (
+        Haz3lcore.ProbePerform.caret_line(
+          ~syntax=ed.syntax,
+          ~info_map=ed.info_map,
+          ed.z,
+        )
+      ) {
       | Some(id) => id
       | None => fail("no probe at the caret")
       };
@@ -760,6 +767,54 @@ let resolves_on_rerun = (~queued, probe_id, cell) => {
       |> Option.value(~default=[]),
     ),
   );
+};
+
+/* Probes on a labeled entry go to its value; rows: 0 x, 1 the record */
+module Entry = {
+  let off = Haz3lcore.AutoProbe.Off;
+  let act = Live.act(~autoprobe_mode=off);
+  let finish = Live.finish(~autoprobe_mode=off);
+  let manual = (t: Live.t): Id.t =>
+    switch (Haz3lcore.SampleFocusPerform.probes(cell_zipper(t.cell))) {
+    | [id] => id
+    | ids => fail(sprintf("expected one probe, found %d", List.length(ids)))
+    };
+  let line_of = (t: Live.t, id): Shown.line => {
+    let ed = Live.editor(t);
+    line(ed, ed.z, id);
+  };
+  let showing = (t: Live.t): string => {
+    let { samples, index, _ }: Shown.line = line_of(t, manual(t));
+    switch (index) {
+    | Some(i) =>
+      Test_Evaluator_Probes.format_sample_value(
+        List.nth_exn(samples, i).value,
+      )
+    | None => "none of " ++ string_of_int(List.length(samples))
+    };
+  };
+  let load = Live.load(~autoprobe_mode=off);
+  /* `(p==x, ..)` with a probe on the comparison, whose k-th sample was clicked */
+  let compared = {|let f = fun x ->
+  (^^probe(p==g(x)), 2)
+in
+(f(1), f(3))|};
+  let program = "let g = fun y -> y * 10 in let p = 10 in\n" ++ compared;
+  let click = (k, t) => {
+    let id = manual(t);
+    let sample = List.nth_exn(samples_of(Live.editor(t), id), k);
+    act(
+      Project(SampleFocus(Capture(Sample.capture_of_sample(sample)))),
+      t,
+    );
+  };
+  let sample = (k, t) =>
+    List.nth_exn(samples_of(Live.editor(t), manual(t)), k);
+  /* delete the second `=`, so that `p` is a label */
+  let to_entry = t =>
+    t
+    |> act(Move(Point(Live.point(2, 6), None)))
+    |> act(Destruct(Local(Left, ByChar)));
 };
 
 let tests = (
@@ -2672,7 +2727,11 @@ classify(5)|},
               ed.z,
             )
             |> Option.value_exn;
-          Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, z);
+          Haz3lcore.ProbePerform.caret_line(
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
+            z,
+          );
         };
         List.iter(
           [(2, 0), (2, 4), (2, 8), (4, 1), (4, 4), (5, 3), (0, 2)],
@@ -4090,6 +4149,121 @@ p(1)|},
         );
         let t = Live.press_p(t);
         check(bool, "unpinned", true, Option.is_none(Live.focus(t).pinned));
+      },
+    ),
+    test_case(
+      "A saved probe on a labeled entry shows the entry's value",
+      `Quick,
+      () => {
+        let t = Entry.load("let x = 1 in (^^probe(p=[x + 1]), q=2)");
+        check(string, "its value", "[2]", Entry.showing(t));
+      },
+    ),
+    test_case(
+      "The focus goes along when an edit makes an entry of the probed line",
+      `Quick,
+      () => {
+        let before = Entry.load(Entry.program) |> Entry.click(1);
+        check(string, "compared", "false", Entry.showing(before));
+        let t = Entry.to_entry(before) |> Entry.finish;
+        check(
+          bool,
+          "the probe moved",
+          false,
+          Id.equal(Entry.manual(before), Entry.manual(t)),
+        );
+        check(
+          focus_testable,
+          "the same call, and the line of the value",
+          {
+            ...Live.focus(before),
+            probe: Some(Entry.manual(t)),
+          },
+          Live.focus(t),
+        );
+        check(string, "its value there", "30", Entry.showing(t));
+      },
+    ),
+    test_case(
+      "A pin stays when an edit makes an entry of the probed line",
+      `Quick,
+      () => {
+        let before = Entry.load(Entry.program) |> Entry.click(1);
+        let call = enclosing_call(Entry.sample(1, before));
+        let before =
+          before |> Entry.act(Project(SampleFocus(TogglePin(call))));
+        let t = Entry.to_entry(before);
+        let is_pinned = t =>
+          Option.equal(
+            List.equal(Id.equal),
+            Live.focus(t).pinned,
+            Some(call),
+          );
+        check(bool, "pinned", true, is_pinned(t));
+        let t = Entry.finish(t);
+        check(bool, "after the run", true, is_pinned(t));
+        check(
+          bool,
+          "on the value's line",
+          true,
+          Entry.line_of(t, Entry.manual(t)).has_focus,
+        );
+        check(string, "the pinned call's", "30", Entry.showing(t));
+        /* the field's value is a call: pin that one */
+        let inner = call_of(Entry.sample(1, t));
+        let t = t |> Entry.act(Probe(Pin(inner)));
+        check(string, "the call of the value", "30", Entry.showing(t));
+      },
+    ),
+    test_case(
+      "A request goes along when an edit makes an entry of the probed line",
+      `Quick,
+      () => {
+        let t = Entry.load(Entry.program) |> Entry.click(1);
+        let t =
+          Live.focus_probe(~autoprobe_mode=Entry.off, Entry.manual(t), t);
+        let id = Entry.manual(t);
+        let z =
+          Haz3lcore.SampleFocusPerform.reset(cell_zipper(t.cell))
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe([id]);
+        let value = Id.mk();
+        let z =
+          Haz3lcore.SampleFocusPerform.move_probes(
+            ~f=id' => Id.equal(id, id') ? value : id',
+            z,
+          );
+        check(
+          bool,
+          "on the value",
+          true,
+          Option.exists(z.refractors.pending_probe_cursor, ~f=({ ids, _ }) =>
+            List.equal(Id.equal, ids, [value])
+          ),
+        );
+      },
+    ),
+    test_case(
+      "The caret at a field's = is on the line of its value",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let r = (\n  p = string_of_int(\n    2\n  ),\n  q = 4\n) in\nr",
+          );
+        let on = (row, col) => {
+          let ed = Live.editor(Live.caret_to(row, col, t));
+          Haz3lcore.ProbePerform.caret_line(
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
+            ed.z,
+          );
+        };
+        let probe = row => Some(probe_on_row(Live.editor(t), row));
+        let same = (msg, a, b) =>
+          check(bool, msg, true, Option.equal(Id.equal, a, b));
+        same("a field on one row", probe(4), on(4, 4));
+        same("the = of a field whose value ends below", probe(3), on(1, 4));
+        Live.shows(t, [(3, "\"2\""), (4, "4")]);
       },
     ),
   ],
