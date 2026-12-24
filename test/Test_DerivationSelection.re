@@ -42,6 +42,7 @@ let premise_of_goal = DerivationExercise.Trees(2, Children(0, Value));
 let selects_an_editor = (pos, m: DerivationExerciseMode.Model.t) =>
   Option.is_some(
     DerivationExerciseMode.Selection.get_cursor_info(
+      ~settings=Settings.Model.init,
       ~inject=_ => Ui_effect.Ignore,
       ~selection=InCell(pos, MainEditor),
       m,

@@ -75,7 +75,12 @@ module Selection: {
     | Lemmas(CellEditor.Selection.t)
     | Theorem(CellEditor.Selection.t);
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option((Update.t, t));
 };

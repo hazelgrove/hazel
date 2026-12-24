@@ -56,7 +56,12 @@ module Selection: {
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

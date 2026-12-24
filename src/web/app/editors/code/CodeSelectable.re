@@ -53,7 +53,7 @@ module Update = {
     | DebugConsole(_)
     | TAB => None;
 
-  /* The context-menu rows offered in a cell restricted to these actions.
+  /* What a cell restricted to these actions takes, and so offers.
      Paste is a command of its own, whose action is only known once the
      clipboard has been read, and it edits. */
   let takes_command: ContextMenu.command => bool =
@@ -76,14 +76,8 @@ module Selection = {
           | None => Ui_effect.Ignore
           },
       ~selection,
+      ~takes=Update.takes_command,
       model,
-    )
-    |> (
-      ci =>
-        Cursor.{
-          ...ci,
-          editor_read_only: true,
-        }
     )
     |> Cursor.map_opt(Update.convert_action);
 };
@@ -112,6 +106,6 @@ module View = {
   let view = (~edit_mode) =>
     CodeEditable.View.view(
       ~edit_mode=wrap_edit_mode(edit_mode),
-      ~menu_takes=Update.takes_command,
+      ~takes=Update.takes_command,
     );
 };

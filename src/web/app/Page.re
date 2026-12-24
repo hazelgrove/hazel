@@ -257,6 +257,7 @@ module Update = {
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
+          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -405,6 +406,7 @@ module Update = {
     | ActiveEditor(action) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
+          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -584,6 +586,7 @@ module Update = {
       let cursor_info =
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
+            ~settings=model.globals.settings,
             ~inject=_ => Ui_effect.Ignore,
             ~selection=model.selection,
             editors,
@@ -647,6 +650,7 @@ module Selection = {
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     Editors.Selection.get_cursor_info(
+      ~settings=model.globals.settings,
       ~inject=a => inject(Editors(a)),
       ~selection,
       model.editors,

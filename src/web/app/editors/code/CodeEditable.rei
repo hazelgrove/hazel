@@ -33,12 +33,25 @@ module Selection: {
   type t = unit;
   let is_command_palette_open: unit => bool;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: unit, Model.t) =>
+    (
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: unit,
+      ~takes: ContextMenu.command => bool=?,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
-  let focus_indicated_probe: Model.t => option(Update.t);
-  let focus_probe_on_row: Model.t => option(Update.t);
+  let focus_indicated_probe:
+    (~takes: ContextMenu.command => bool=?, Model.t) => option(Update.t);
+  let focus_probe_on_row:
+    (~takes: ContextMenu.command => bool=?, Model.t) => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (
+      ~selection: unit,
+      ~takes: ContextMenu.command => bool=?,
+      Model.t,
+      Util.Key.t
+    ) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */
@@ -148,7 +161,7 @@ module View: {
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
-      ~menu_takes: ContextMenu.command => bool=?,
+      ~takes: ContextMenu.command => bool=?,
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,

@@ -185,7 +185,7 @@ let menu =
     (~mode: CellEditor.Update.mode, cell: CellEditor.Model.t)
     : list(Util.Menu.item(ContextMenu.command)) =>
   ContextMenu.get_all_items(
-    ~takes=CellEditor.Update.menu_takes(mode),
+    ~takes=CellEditor.Update.takes(mode),
     ~info_map=cell.editor.statics.info_map,
     ~elaborated=cell.editor.statics.elaborated,
     cell.editor.editor.state.zipper,
@@ -411,7 +411,7 @@ let enter_after = (model: CodeExerciseMode.Model.t, downs) => {
   let listener = (model: CodeExerciseMode.Model.t, state, name) =>
     ignore(
       ContextMenu.WithContext.handle_listener_key(
-        ~takes=CellEditor.Update.menu_takes(student_prelude_mode),
+        ~takes=CellEditor.Update.takes(student_prelude_mode),
         ~info_map=model.cells.prelude.editor.statics.info_map,
         ~elaborated=model.cells.prelude.editor.statics.elaborated,
         ~zipper=model.cells.prelude.editor.editor.state.zipper,
@@ -530,6 +530,337 @@ let test_answers = () => {
       },
     [("read-only", CellEditor.Update.ReadOnly), ("prove-only", ProveOnly)],
   );
+};
+
+/* Probes in a read-only cell show their samples, let you copy one, and take
+   nothing else: nothing that changes the cell, nor the settings that every
+   probe on the page shares. */
+module Probes = {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Probe = Haz3lcore.ProbeProj;
+  let js = Js_of_ocaml.Js.Unsafe.inject;
+
+  /* A cell of two probes, one of them with an open drawer, evaluated. (On a
+     line of their own: an edit leaves one probe to a line.) */
+  let cell = () =>
+    CellEditor.Update.calculate(
+      ~settings=settings.core,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fun.id,
+      CellEditor.Model.mk(
+        editor_at_end(
+          "let f = fun x -> ^^probe(x + 1) in\n^^probe_drawer([f(2), 3])",
+        ),
+      ),
+    );
+
+  let view = (~mode, ~locked=false, ~did: list(string) => unit, cell): H.t =>
+    CellEditor.View.view(
+      ~globals=Globals.Model.init(~settings, ()),
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=
+        a => {
+          switch (a) {
+          /* making the cell's caret point here is a matter of the page's
+             focus, which the cell itself ignores */
+          | MainEditor(Perform(Project(Focus(_)))) => ()
+          | a => did([CellEditor.Update.show(a)])
+          };
+          Ui_effect.Ignore;
+        },
+      ~selected=Some(MainEditor),
+      ~mode,
+      ~locked,
+      cell,
+    )
+    |> H.unsafe_convert_exn;
+
+  /* What the page has beside the cells. */
+  let shared = () => (
+    Probe.Settings.s^,
+    Probe.Settings.version^,
+    Hashtbl.length(Probe.SampleLength.lengths),
+  );
+
+  let event = (~shift=false, ~meta=false, ~key="", name) => {
+    let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
+    let flag = b => js(Js_of_ocaml.Js.bool(b));
+    (
+      name,
+      [
+        ("key", js(Js_of_ocaml.Js.string(key))),
+        ("code", js(Js_of_ocaml.Js.string(""))),
+        ("shiftKey", flag(shift)),
+        ("metaKey", flag(meta)),
+        ("ctrlKey", flag(false)),
+        ("altKey", flag(false)),
+        ("button", js(0)),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
+    );
+  };
+
+  /* These act on the elements with this selector that take them. */
+  let gestures = [
+    ("double click", ".value", event("ondblclick")),
+    ("click", ".value", event("onpointerdown")),
+    ("Cmd+click", ".value", event(~meta=true, "onpointerdown")),
+    ("/", ".live-offside", event(~key="/", "onkeydown")),
+    ("Space", ".live-offside", event(~key=" ", "onkeydown")),
+    ("p", ".live-offside", event(~key="p", "onkeydown")),
+    ("Cmd+E", ".live-offside", event(~meta=true, ~key="e", "onkeydown")),
+    (
+      "Escape",
+      ".live-offside.drawer-mode",
+      event(~key="Escape", "onkeydown"),
+    ),
+    (
+      "Shift+Escape",
+      ".live-offside",
+      event(~shift=true, ~key="Escape", "onkeydown"),
+    ),
+    (
+      "Shift+Right",
+      ".live-offside",
+      event(~shift=true, ~key="ArrowRight", "onkeydown"),
+    ),
+    (
+      "Cmd+Down",
+      ".live-offside:not(.drawer-mode)",
+      event(~meta=true, ~key="ArrowDown", "onkeydown"),
+    ),
+  ];
+
+  let handles = (node: H.t, event_name) =>
+    switch (node) {
+    | Element({ handlers, _ }) =>
+      List.Assoc.mem(handlers, ~equal=String.equal, event_name)
+    | Text(_)
+    | Widget => false
+    };
+
+  /* The gestures that did something. */
+  let working = (~mode, ~locked=?, ()): list(string) => {
+    let cell = cell();
+    let sticky = Probe.Settings.on_sticky_toggle^;
+    let settings_before = Probe.Settings.s^;
+    let done_ = ref([]);
+    let did = what => done_ := what @ done_^;
+    Probe.Settings.on_sticky_toggle :=
+      (
+        () => {
+          did(["sticky"]);
+          Ui_effect.Ignore;
+        }
+      );
+    let restore = () => {
+      Probe.Settings.on_sticky_toggle := sticky;
+      Probe.Settings.s := settings_before;
+      Probe.SampleLength.reset();
+      ProjectorView.ViewCache.clear();
+    };
+    Fun.protect(~finally=restore, () =>
+      List.filter_map(
+        ~f=
+          ((name, selector, (event_name, extra_fields))) => {
+            ProjectorView.ViewCache.clear();
+            let cell = view(~mode, ~locked?, ~did, cell);
+            check(
+              bool,
+              "samples are shown",
+              false,
+              List.is_empty(H.select(cell, ~selector=".value")),
+            );
+            /* building the view may build effects, which haven't run */
+            done_ := [];
+            let before = shared();
+            H.select(cell, ~selector)
+            |> List.filter(~f=handles(_, event_name))
+            |> List.iter(~f=H.trigger(~event_name, ~extra_fields));
+            List.is_empty(done_^) && Poly.equal(before, shared())
+              ? None : Some(name);
+          },
+        gestures,
+      )
+    );
+  };
+
+  let strings = Alcotest.(list(string));
+  let nothing_works = () => {
+    check(strings, "read-only", [], working(~mode=ReadOnly, ()));
+    check(strings, "prove-only", [], working(~mode=ProveOnly, ()));
+    check(strings, "locked", [], working(~mode=Editable, ~locked=true, ()));
+  };
+  /* The same gestures, where the cell can be edited: they do reach it. */
+  let all_work = () =>
+    check(
+      strings,
+      "editable",
+      List.map(~f=((name, _, _)) => name, gestures),
+      working(~mode=Editable, ()),
+    );
+
+  /* Nothing is drawn that would do nothing. */
+  let count = (~mode, selector) =>
+    H.select(view(~mode, ~did=ignore, cell()), ~selector) |> List.length;
+  let draws_no_controls = () =>
+    List.iter(
+      ~f=
+        selector => {
+          check(
+            bool,
+            selector ++ " in an editable cell",
+            true,
+            count(~mode=Editable, selector) > 0,
+          );
+          check(
+            int,
+            selector ++ " in a read-only cell",
+            0,
+            count(~mode=ReadOnly, selector),
+          );
+        },
+      [".nav-bar", ".drawer-edge"],
+    );
+
+  let copies = () => {
+    let copied = ref([]);
+    let navigator = Js_of_ocaml.Js.Unsafe.(get(global, "navigator"));
+    let before = Js_of_ocaml.Js.Unsafe.get(navigator, "clipboard");
+    let set = x => Js_of_ocaml.Js.Unsafe.set(navigator, "clipboard", x);
+    set(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        (
+          "writeText",
+          js(
+            Js_of_ocaml.Js.wrap_callback(text =>
+              copied := [Js_of_ocaml.Js.to_string(text), ...copied^]
+            ),
+          ),
+        ),
+      |]),
+    );
+    Fun.protect(
+      ~finally=() => set(before),
+      () => {
+        let (event_name, extra_fields) =
+          event(~meta=true, ~key="c", "onkeydown");
+        view(~mode=ReadOnly, ~did=ignore, cell())
+        |> H.select_first_exn(~selector=".live-offside:not(.drawer-mode)")
+        |> H.trigger(~event_name, ~extra_fields);
+      },
+    );
+    check(strings, "the sample's value", ["3"], copied^);
+  };
+
+  /* An arrow key would enter this one, which a read-only cell doesn't take:
+     the caret moves past it instead of staying where it is. */
+  let passes_projector = () => {
+    let cell = CellEditor.Model.mk(editor_at_end("^^text(\"a\")"));
+    let left = (~mode) =>
+      switch (
+        CodeEditable.Selection.handle_key_event(
+          ~selection=(),
+          ~takes=CellEditor.Update.takes(mode),
+          cell.editor,
+          key("ArrowLeft"),
+        )
+      ) {
+      | Some(Perform(Project(Focus(_)))) => "enters"
+      | Some(Perform(Move(_))) => "passes"
+      | _ => "neither"
+      };
+    check(string, "editable", "enters", left(~mode=Editable));
+    check(string, "read-only", "passes", left(~mode=ReadOnly));
+  };
+
+  let tests = [
+    test_case("the caret passes a projector", `Quick, passes_projector),
+    test_case(
+      "a read-only cell's probes take nothing",
+      `Quick,
+      nothing_works,
+    ),
+    test_case("an editable cell's probes take it all", `Quick, all_work),
+    test_case(
+      "a read-only cell's probes have no controls",
+      `Quick,
+      draws_no_controls,
+    ),
+    test_case("a read-only cell's sample can be copied", `Quick, copies),
+  ];
+};
+
+/* What the command palette and the inspector are told of the cell. */
+module CursorInfo = {
+  let of_prelude = (~instructor_mode) =>
+    CodeExerciseMode.Selection.get_cursor_info(
+      ~settings={
+        ...settings,
+        instructor_mode,
+      },
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Cell(Prelude, MainEditor),
+      code_exercise(),
+    );
+  let of_theorem = (~instructor_mode) =>
+    TheoremExerciseMode.Selection.get_cursor_info(
+      ~settings={
+        ...settings,
+        instructor_mode,
+      },
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Theorem(MainEditor),
+      TheoremExerciseMode.Model.of_spec(
+        TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+      ),
+    );
+  let labels = (cursor: Cursor.cursor(_)) =>
+    List.map(
+      ~f=(a: ContextualAction.t) => a.label,
+      cursor.contextual_actions,
+    );
+
+  let check_cursor = (name, ~student, ~instructor) => {
+    let said = (cursor: Cursor.cursor(_)) => (
+      cursor.editor_read_only,
+      Option.is_some(cursor.editor_action(Introduce)),
+      Option.is_some(cursor.editor_action(Move(End))),
+    );
+    let told = Alcotest.(triple(bool, bool, bool));
+    check(told, name ++ ": student", (true, false, true), said(student));
+    check(
+      told,
+      name ++ ": instructor",
+      (false, true, true),
+      said(instructor),
+    );
+    /* moves and selections: three and seven */
+    check(int, name ++ ": student", 10, List.length(labels(student)));
+    check(int, name ++ ": instructor", 20, List.length(labels(instructor)));
+  };
+
+  let tests = [
+    test_case(
+      "the palette and inspector know a read-only cell",
+      `Quick,
+      () => {
+        check_cursor(
+          "prelude",
+          ~student=of_prelude(~instructor_mode=false),
+          ~instructor=of_prelude(~instructor_mode=true),
+        );
+        check_cursor(
+          "theorem",
+          ~student=of_theorem(~instructor_mode=false),
+          ~instructor=of_theorem(~instructor_mode=true),
+        );
+      },
+    ),
+  ];
 };
 
 let tests = (
@@ -700,5 +1031,7 @@ let tests = (
           prelude,
       )
     ),
-  ],
+  ]
+  @ Probes.tests
+  @ CursorInfo.tests,
 );

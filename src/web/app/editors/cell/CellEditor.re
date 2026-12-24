@@ -97,17 +97,14 @@ module Update = {
       }
     };
 
-  /* The context-menu rows a cell offers: those it would take. */
-  let menu_takes = (mode, command: ContextMenu.command): bool =>
+  /* What a cell takes on its main editor: its menu, keys, probes and
+     projectors, the palette and the inspector offer nothing else. */
+  let takes = (mode, command: ContextMenu.command): bool =>
     switch (mode) {
     | Editable => true
     | ReadOnly
     | ProveOnly => CodeSelectable.Update.takes_command(command)
     };
-
-  /* Whether samples can be stepped through, and drawers opened */
-  let takes_probe_actions = (mode): bool =>
-    menu_takes(mode, Perform(Project(SampleFocus(Reset))));
 
   /* A cell that is not [Editable] takes only selection actions (see
      CodeSelectable) on its main editor. What a cell does not take is quietly
@@ -285,7 +282,13 @@ module Selection = {
     | Result(EvalResult.Selection.t);
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        /* the one [Update.update] is given for this cell */
+        ~mode=Update.Editable,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | MainEditor =>
@@ -293,6 +296,7 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(MainEditor(a)),
           ~selection=(),
+          ~takes=Update.takes(mode),
           model.editor,
         );
       Update.MainEditor(ci);
@@ -384,7 +388,7 @@ module View = {
                 take_focus: _ => Ui_effect.Ignore,
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
-        ~menu_takes=Update.menu_takes(mode),
+        ~takes=Update.takes(mode),
         ~overlays=overlays(model.editor.editor),
         ~lines,
         ~cull,
@@ -395,15 +399,7 @@ module View = {
         model.editor,
       );
     div(
-      ~attrs=[
-        Attr.classes(
-          ["cell", locked ? "locked" : "unlocked"]
-          @ (
-            locked || !Update.takes_probe_actions(mode)
-              ? ["fixed-probes"] : []
-          ),
-        ),
-      ],
+      ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],
       Option.to_list(caption)
       @ [
         /* The code scrolls sideways in this box (cell.css), so a long line

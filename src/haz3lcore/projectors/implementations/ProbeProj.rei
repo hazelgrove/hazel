@@ -95,6 +95,7 @@ type probe_ctx = {
   active_renderer_id: option(string),
   auto_rich_ready: bool,
   editor_active: bool,
+  read_only: bool,
   /* the parent editor's caret is on this probe's term */
   indicated: bool,
   p_info: ProjectorBase.info,

@@ -1252,11 +1252,6 @@ body.sample-resizing * {
   opacity: 0% !important;
 }
 
-/* A cell that is read-only takes neither (CellEditor), so it draws none. */
-.cell.fixed-probes .live-offside .nav-bar {
-  display: none;
-}
-
 /* Indicator explaining why no samples are shown */
 .empty-status {
   cursor: pointer;

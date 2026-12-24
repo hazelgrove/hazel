@@ -261,7 +261,12 @@ module Selection = {
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | Cell(pos, s) =>
@@ -271,6 +276,11 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(Editor(pos, a)),
             ~selection=s,
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=settings.instructor_mode,
+                pos,
+              ),
             cell_editor,
           );
         Update.Editor(pos, a);

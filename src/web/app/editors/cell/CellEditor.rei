@@ -26,7 +26,7 @@ module Update: {
     | Editable
     | ReadOnly
     | ProveOnly;
-  let menu_takes: (mode, ContextMenu.command) => bool;
+  let takes: (mode, ContextMenu.command) => bool;
   let update:
     (~settings: Settings.t, ~mode: mode=?, t, Model.t) => Updated.t(Model.t);
   /* The run that the result's dynamics come from; Unsettled also while an
@@ -51,7 +51,12 @@ module Selection: {
     | MainEditor
     | Result(EvalResult.Selection.t);
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      ~mode: Update.mode=?,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option((Update.t, t));
 };

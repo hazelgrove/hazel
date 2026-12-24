@@ -89,6 +89,7 @@ module Selection: {
   type t = TutorialMode.Selection.t;
   let get_cursor_info:
     (
+      ~settings: Settings.t,
       ~inject: Update.t => Ui_effect.t(unit),
       ~selection: TutorialMode.Selection.t,
       Model.t

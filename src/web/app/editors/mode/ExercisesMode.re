@@ -530,7 +530,12 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     let current = List.nth_exn(model.exercises, model.current);
     let cursor =
@@ -538,6 +543,7 @@ module Selection = {
       | (Code(e), Code(selection)) =>
         let+ ci =
           CodeExerciseMode.Selection.get_cursor_info(
+            ~settings,
             ~inject=a => inject(Exercise(a)),
             ~selection,
             e,
@@ -547,6 +553,7 @@ module Selection = {
       | (Derivation(e), Derivation(selection)) =>
         let+ ci =
           DerivationExerciseMode.Selection.get_cursor_info(
+            ~settings,
             ~inject=a => inject(Derivation(a)),
             ~selection,
             e,
@@ -556,6 +563,7 @@ module Selection = {
       | (Theorem(e), TheoremExercise(selection)) =>
         let+ ci =
           TheoremExerciseMode.Selection.get_cursor_info(
+            ~settings,
             ~inject=a => inject(TheoremExercise(a)),
             ~selection,
             e,

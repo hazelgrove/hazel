@@ -366,7 +366,12 @@ module Selection = {
     | Theorem(CellEditor.Selection.t);
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection: t,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => Cursor.empty
@@ -375,6 +380,8 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Prelude(a)),
           ~selection=s,
+          ~mode=
+            Update.prelude_mode(~instructor_mode=settings.instructor_mode),
           model.cells.prelude,
         );
       Update.Prelude(a);
@@ -391,6 +398,8 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Theorem(a)),
           ~selection=s,
+          ~mode=
+            Update.theorem_mode(~instructor_mode=settings.instructor_mode),
           model.cells.theorem,
         );
       Update.Theorem(a);

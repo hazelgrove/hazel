@@ -300,6 +300,7 @@ let tests = (
               selected: false,
               error: false,
               warning: false,
+              read_only: false,
             },
             core_settings: Language.CoreSettings.on,
           }).

@@ -8,6 +8,10 @@ type command =
   | Perform(Haz3lcore.Action.t)
   | PasteFromClipboard;
 
+/* Whether an editor that takes these commands takes no edits: every one that
+   does takes a paste. */
+let is_read_only: (~takes: command => bool) => bool;
+
 /* The rows, with a divider between sections. */
 let get_all_items:
   (

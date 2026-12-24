@@ -452,7 +452,13 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~scratch_mode=false,
+        ~selection: t,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => empty
@@ -464,6 +470,13 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(Editor(pos, a)),
             ~selection=s,
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=settings.instructor_mode,
+                ~scratch_mode,
+                pos,
+                model,
+              ),
             cell_editor,
           );
         Update.Editor(pos, a);

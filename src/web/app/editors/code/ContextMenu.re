@@ -70,6 +70,9 @@ type command =
   | Perform(Action.t)
   | PasteFromClipboard;
 
+let is_read_only = (~takes: command => bool): bool =>
+  !takes(PasteFromClipboard);
+
 let action_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, action) =>
   Menu.action_item(
     ~decoration=?shortcut,
