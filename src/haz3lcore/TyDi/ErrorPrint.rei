@@ -20,6 +20,8 @@ let free_path_root_parts: string => list(part);
 let want_module_parts: (string, Language.Typ.t) => list(part);
 let want_product_parts: Language.Typ.t => list(part);
 let module_member_is_type_parts: string => list(part);
+/* Why a type is not shown by a name that the reader may look for. */
+let names_disagree_parts: Language.Naming.names_for => list(part);
 let compare_fun_parts: Language.Mark.compare_fun => list(part);
 module Print: {
   let seg: (~holes: string, Segment.t) => string;

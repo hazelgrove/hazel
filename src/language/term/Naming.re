@@ -1,11 +1,5 @@
 open Core;
 
-/* A name and its arguments, as a type. */
-let applied = ({ name, args }: IdTagged.IdTag.called): Typ.t =>
-  List.fold(args, ~init=name, ~f=(fn, arg) =>
-    TypParamAp(fn, arg) |> Typ.temp
-  );
-
 /* Whether the written name of [x] means it where ctx is in scope: as a type's,
    or as the start of a path. */
 let is_readable = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): bool =>
@@ -34,23 +28,6 @@ let is_as_written = (name: Typ.t): bool =>
 
 let same_type = (ctx: Ctx.t, a: Typ.t, b: Typ.t): bool =>
   Typ.equal_up_to_aliases(ctx, a, b);
-
-/* What [ty] is written as, if that is a name, or one applied to arguments. */
-let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
-  let rec go = (~args, ty: Typ.t): option(IdTagged.IdTag.called) =>
-    switch (Typ.name_of(ty), Typ.term_of(ty)) {
-    | (Some(name), _) =>
-      Some({
-        name,
-        args,
-      })
-    | (None, TypParamAp(fn, arg)) => go(~args=[arg, ...args], fn)
-    | (None, Parens(ty) | Projector(_, ty)) => go(~args, ty)
-    /* Any other type is written out. */
-    | (None, _) => None
-    };
-  go(~args=[], ty);
-};
 
 /* How many modules deep a type member is looked for. */
 let depth_of_members = 3;
@@ -166,7 +143,7 @@ let other_names =
   let canonical = Typ.canonical_path(ctx, name);
   List.map(through_other_names(ctx, name), ~f=name => called(name, args))
   @ List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
-      switch (written_name(def)) {
+      switch (Typ.written_name(def)) {
       | Some({ name: name', args: args' })
           when Typ.fast_equal(canonical, Typ.canonical_path(ctx, name')) =>
         switch (args') {
@@ -294,9 +271,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
               )
             ),
         };
-        same_type(ctx, applied(by), ty)
+        same_type(ctx, Typ.applied(by), ty)
           ? Some(
-              applied({
+              Typ.applied({
                 name,
                 args: List.map(by.args, ~f=go),
               }),
@@ -395,7 +372,8 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       |> called(~fuel=fuel - 1, ~definitions, scope);
     };
   };
-  switch (written_name(ty)) {
+  let shown =
+    switch (Typ.written_name(ty)) {
   /* A name as written means what it reads as. */
   | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>
     /* It can be all that is left of another name, as `a` is of `F(a)` where
@@ -407,6 +385,25 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   | Some(itself) =>
     otherwise(~itself=[itself], ~written_out=() => defined(itself))
   | None => otherwise(~itself=[], ~written_out=structure)
+  };
+  switch (IdTagged.names(ty)) {
+  | Unnamed
+  | Named(_) => shown
+  /* Those that a reader here can look for the type by, as they read here. */
+  | Disagree({ among, _ }) =>
+    let readable = name =>
+      Option.first_some(
+        by_name([name]),
+        by_name(other_names(definitions, ctx, name)),
+      )
+      |> Option.bind(~f=Typ.written_name);
+    IdTagged.with_names(
+      Disagree({
+        among: List.filter_map(among, ~f=readable),
+        shared: [],
+      }),
+      shown,
+    );
   };
 }
 /* A member is a name like any other while its signature is gone through: a
@@ -564,6 +561,45 @@ let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>
 /* Applied first, as that can put an argument under a binder of a name in it. */
 let called_applied = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   called_here(ctx, Typ.apply_written_abs(ty));
+
+type names_for = {
+  names: list(Typ.t),
+  part: option(Typ.t),
+};
+
+let disagreements = (ctx: Ctx.t, ty: Typ.t): list(names_for) =>
+  if (!Typ.names_disagree(ty)) {
+    [];
+  } else {
+    let shown = called_applied(ctx, ty);
+    let found = ref([]);
+    TypWalk.each(
+      part =>
+        switch (IdTagged.names(part)) {
+        | Disagree({ among: [_, _, ..._] as among, _ }) =>
+          let names = List.map(among, ~f=Typ.applied);
+          if (!List.exists(found^, ~f=other =>
+                List.equal(Typ.fast_equal, other.names, names)
+              )) {
+            let part = phys_equal(part, shown) ? None : Some(part);
+            found :=
+              [
+                {
+                  names,
+                  part,
+                },
+                ...found^,
+              ];
+          };
+        /* One name alone says nothing of why it is not shown. */
+        | Disagree({ among: [] | [_], _ })
+        | Unnamed
+        | Named(_) => ()
+        },
+      shown,
+    );
+    List.rev(found^);
+  };
 
 let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   let called_here = called_applied(ctx);

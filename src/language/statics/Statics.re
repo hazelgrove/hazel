@@ -1430,11 +1430,19 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. It keeps its names: an alias of a large
+         against the element-level ana. It is called what the tail calls it too
+         (Typ.shared_names), and stays a name if that is one: an alias of a large
          sum expanded here would be expanded once per cons cell. Only a cast on
          a tail of another type expands it (cast_unless_equal), and the tails
          of a long list have the element type already. */
-      let inner_elab_syn_ty = Typ.all_ids_temp(hd.elab_syn_ty);
+      let inner_elab_syn_ty =
+        Typ.shared_names(
+          ctx,
+          ~of_=hd.elab_syn_ty,
+          hd.elab_syn_ty,
+          MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty),
+        )
+        |> Typ.all_ids_temp;
       let elab_term =
         Cons(
           hd_elab,
@@ -4636,9 +4644,16 @@ and upat_to_info_map =
         refines
           ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
           : info.constraint_;
+      let elem_ty =
+        Typ.shared_names(
+          ctx,
+          ~of_=hd.ty,
+          hd.ty,
+          MatchedTyp.list_tolerant(ctx, tl.ty),
+        );
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
-        ~rule_ty=List(hd.ty) |> Typ.temp,
+        ~rule_ty=List(elem_ty) |> Typ.temp,
         ~syn_ty=
           List(
             meet_syn_types(

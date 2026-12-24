@@ -22,7 +22,21 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    called: list(called),
+    names,
+  }
+  /* What a type is called: nothing; the names it was written by, the outermost
+     first; or, where types of different names met (Typ.shared_names), what is
+     left of them. */
+  and names =
+    | Unnamed
+    | Named(list(called))
+    | Disagree(disagreement)
+  /* [among]: the names that disagree, none of which stands for another.
+     [shared]: those that all of these stand for, if there are any, as `T` for
+     `type U = T` and `type V = T`. */
+  and disagreement = {
+    among: list(called),
+    shared: list(called),
   }
   /* A name a type was written by, and the arguments given to it. */
   and called = {
@@ -45,11 +59,13 @@ module IdTag: {
   let rep_id: t => Util.Id.t;
   [@deriving eq]
   type annotation_entry = {
-    called: list(called),
+    names,
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
   };
   let annotation_entry_of: t => annotation_entry;
+  /* Whether two are the same, by whether two names are. */
+  let names_equal_by: ((called, called) => bool, names, names) => bool;
   /* The same type, written the same and called the same, whatever its ids. */
   let equal_with_names: (Grammar.typ_t(t), Grammar.typ_t(t)) => bool;
 };
@@ -78,8 +94,21 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+let names: t('a) => IdTag.names;
+let with_names: (IdTag.names, t('a)) => t('a);
+/* The names a type can be called by: none of those that disagree. */
 let called: t('a) => list(IdTag.called);
-let with_called: (list(IdTag.called), t('a)) => t('a);
+let called_of: IdTag.names => list(IdTag.called);
+let named: list(IdTag.called) => IdTag.names;
+
+/* What a type is called that is [outer] first of all, and then [inner]. */
+let named_within: (~outer: IdTag.names, IdTag.names) => IdTag.names;
+/* [names] with [f] of the arguments of each, those that disagree among them. */
+let map_args:
+  (Grammar.typ_t(IdTag.t) => Grammar.typ_t(IdTag.t), IdTag.names) =>
+  IdTag.names;
+/* The arguments of all the names of a type, those that disagree among them. */
+let args_of_names: t('a) => list(Grammar.typ_t(IdTag.t));
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;

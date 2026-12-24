@@ -122,13 +122,13 @@ let kept_tests = [
     let c = TPat.fresh(Var(TyVar.of_written("c")));
     let d = TyVar.of_written("d");
     let tagged = (x: TyVar.t): Typ.t =>
-      IdTagged.with_called(
-        [
+      IdTagged.with_names(
+        Named([
           {
             name: Var(TyVar.of_written("Tag")) |> Typ.temp,
             args: [Var(x) |> Typ.temp],
           },
-        ],
+        ]),
         Atom(Int) |> Typ.temp,
       );
     let under: Typ.t =

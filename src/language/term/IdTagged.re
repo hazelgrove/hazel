@@ -48,7 +48,7 @@ module IdTag = {
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
        literal spellings are gated at display instead
        (ExpToSegment.Settings.use_literal_lexemes).
-     A type's names (called) are of the last kind: they say what the type is
+     A type's names (names) are of the last kind: they say what the type is
      called wherever a copy of it goes, and the ids in them name no node.
      Cache/recompute gates comparing terms must not use annotation-blind
      equality — see Equality.with_annotations and each sort's
@@ -66,10 +66,20 @@ module IdTag = {
     lexeme: option(string),
     /* The names a type was written by, before they were written out, for
        showing it (Naming); the outermost first, `U` before `T` in
-       `type U = T`. Empty for any other term. No part of what the type is:
+       `type U = T`. Unnamed for any other term. No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
-    called: list(called),
+    names,
+  }
+  and names =
+    | Unnamed
+    | Named(list(called))
+    /* Remembered on the type, as types meet two at a time: `Point` beside
+       `Vector` has no name, and so has that beside another `Point`. */
+    | Disagree(disagreement)
+  and disagreement = {
+    among: list(called),
+    shared: list(called),
   }
   /* A name (`T`, `M.T`), which says by the binding it refers to where it is
      from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
@@ -87,7 +97,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    names: Unnamed,
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -97,7 +107,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    names: Unnamed,
   };
 
   /* Replace an invalid temp id with a fresh id, preserving secondary */
@@ -113,7 +123,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    names: Unnamed,
   };
 
   /* Create annotation with specific ids and secondary.
@@ -130,10 +140,24 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    called: [],
+    names: Unnamed,
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
+
+  let names_equal_by =
+      (same: (called, called) => bool, a: names, b: names): bool =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Unnamed, Unnamed) => true
+      | (Named(a), Named(b)) => List.equal(same, a, b)
+      | (Disagree(a), Disagree(b)) =>
+        List.equal(same, a.among, b.among)
+        && List.equal(same, a.shared, b.shared)
+      | (Unnamed | Named(_) | Disagree(_), _) => false
+      }
+    );
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
@@ -144,30 +168,29 @@ module IdTag = {
      between nodes, and the per-node mask list is compared in order.
      Of a type also the names it was written by: `Age` and `Size` are shown,
      though both are `Int`. */
-  let rec equal_names = (a: list(called), b: list(called)): bool =>
-    phys_equal(a, b)
-    || List.equal(
-         (a, b) =>
-           equal_with_names(a.name, b.name)
-           && List.equal(equal_with_names, a.args, b.args),
-         a,
-         b,
-       )
+  let rec equal_names = (a: names, b: names): bool =>
+    names_equal_by(
+      (a, b) =>
+        equal_with_names(a.name, b.name)
+        && List.equal(equal_with_names, a.args, b.args),
+      a,
+      b,
+    )
   and equal_with_names = (a: Grammar.typ_t(t), b: Grammar.typ_t(t)): bool =>
     phys_equal(a, b)
-    || Grammar.equal_typ_t((a, b) => equal_names(a.called, b.called), a, b);
+    || Grammar.equal_typ_t((a, b) => equal_names(a.names, b.names), a, b);
 
   [@deriving eq]
   type annotation_entry = {
     [@equal equal_names]
-    called: list(called),
+    names,
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
   };
 
   let annotation_entry_of = (ann: t): annotation_entry => {
-    called: ann.called,
+    names: ann.names,
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
@@ -290,7 +313,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
-      called: annotation.called,
+      names: annotation.names,
     },
   };
 };
@@ -303,15 +326,74 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
-let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
-let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
+let names = (x: t('a)): IdTag.names => x.annotation.names;
+let with_names = (names: IdTag.names, x: t('a)): t('a) => {
   incr(built);
   {
     ...x,
     annotation: {
       ...x.annotation,
-      called,
+      names,
     },
+  };
+};
+let called_of = (names: IdTag.names): list(IdTag.called) =>
+  switch (names) {
+  | Unnamed => []
+  | Named(called)
+  | Disagree({ shared: called, _ }) => called
+  };
+let called = (x: t('a)): list(IdTag.called) =>
+  called_of(x.annotation.names);
+let named = (called: list(IdTag.called)): IdTag.names =>
+  switch (called) {
+  | [] => Unnamed
+  | [_, ..._] => Named(called)
+  };
+
+let named_within = (~outer: IdTag.names, inner: IdTag.names): IdTag.names =>
+  switch (outer, inner) {
+  | (Unnamed, names)
+  | (names, Unnamed) => names
+  /* It has a name again since the others disagreed. */
+  | (Named(outer), Named(inner) | Disagree({ shared: inner, _ })) =>
+    Named(outer @ inner)
+  | (
+      Disagree({ among, shared }),
+      Named(inner) | Disagree({ shared: inner, _ }),
+    ) =>
+    Disagree({
+      among,
+      shared: shared @ inner,
+    })
+  };
+
+let map_args = (f, names: IdTag.names): IdTag.names => {
+  let each =
+    List.map(~f=({ name, args }: IdTag.called) =>
+      (
+        {
+          name,
+          args: List.map(args, ~f),
+        }: IdTag.called
+      )
+    );
+  switch (names) {
+  | Unnamed => Unnamed
+  | Named(called) => Named(each(called))
+  | Disagree({ among, shared }) =>
+    Disagree({
+      among: each(among),
+      shared: each(shared),
+    })
+  };
+};
+let args_of_names = (x: t('a)) => {
+  let args = List.concat_map(~f=({ args, _ }: IdTag.called) => args);
+  switch (x.annotation.names) {
+  | Unnamed => []
+  | Named(called) => args(called)
+  | Disagree({ among, shared }) => args(among) @ args(shared)
   };
 };
 

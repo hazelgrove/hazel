@@ -400,6 +400,20 @@ let warn_or_ok_view =
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => ok_div(ok)
   };
+/* Why the types [tys], shown before this, are not shown by a name, where two
+   names for one type came together. */
+let names_disagree_view = (~view_type, ~ctx, tys: list(Typ.t)): list(Node.t) =>
+  List.concat_map(tys, ~f=Naming.disagreements(ctx))
+  |> List.concat_map(~f=names =>
+       [
+         text("; "),
+         ...parts_view(
+              ~view_type,
+              Haz3lcore.ErrorPrint.names_disagree_parts(names),
+            ),
+       ]
+     );
+
 let common_ok_view =
     (
       ~globals,
@@ -413,6 +427,7 @@ let common_ok_view =
       ok: Message.ok_common,
     ) => {
   let view_type = view_type(~globals, ~ctx);
+  let names_disagree = names_disagree_view(~view_type, ~ctx);
   (
     switch (cls, ok) {
     | (Exp(MultiHole) | Pat(MultiHole), _) => [
@@ -533,7 +548,20 @@ let common_ok_view =
     | None => []
     | Some(l) => [text(" for label "), label_view(l)]
     }
-  );
+  )
+  @ names_disagree(
+      switch (cls, ok) {
+      /* No type is shown. */
+      | (Exp(MultiHole | EmptyHole) | Pat(MultiHole | EmptyHole), Syn(_))
+      | (Exp(MultiHole) | Pat(MultiHole), Ana(_)) => []
+      | (_, Syn(ty)) => [ty]
+      | (_, Ana(Consistent({ ana, syn, _ }))) =>
+        Equality.semantic.typ(ana, syn) && !is_binder(cls)
+          ? [syn] : [ana]
+      | (_, Ana(Inconsistent({ ana, syn }))) => [syn, ana]
+      | (_, Ana(InternallyInconsistent({ ana, _ }))) => [ana]
+      },
+    );
 };
 
 let underdetermined_typ_view =

@@ -32,6 +32,16 @@ let called_here: (Ctx.t, Typ.t) => Typ.t;
    written. */
 let called_applied: (Ctx.t, Typ.t) => Typ.t;
 
+/* Names that disagree about [ty] or a part of it, where different names for one
+   type came together (Typ.shared_names): two or more of them, as they are read
+   where [ctx] is in scope, and the part, unless it is all of [ty]. Only of what
+   is written out where [ty] is shown there: a part inside a name says nothing. */
+type names_for = {
+  names: list(Typ.t),
+  part: option(Typ.t),
+};
+let disagreements: (Ctx.t, Typ.t) => list(names_for);
+
 /* [exp], evaluated or elaborated, with each type in it as it is called where
    [ctx], and the type variables bound around it, are in scope. A type as
    written in [exp] stays so. */

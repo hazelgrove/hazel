@@ -666,11 +666,7 @@ let to_lvs_statics =
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
       let joined_typ =
-        Util.OptUtil.fold_left_opt(
-          (acc, t) => Typ.meet(ctx, acc, t),
-          val_typs,
-          unknown,
-        )
+        Typ.meet_all(~empty=unknown, ctx, val_typs)
         |> Option.value(~default=unknown);
 
       add(

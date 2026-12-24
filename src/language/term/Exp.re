@@ -692,7 +692,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     ...IdTagged.IdTag.mk_internal([Id.mk()]),
     lexeme: tag.lexeme,
-    called: tag.called,
+    names: tag.names,
   };
   let f
       :

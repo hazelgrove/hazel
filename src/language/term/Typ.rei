@@ -262,6 +262,12 @@ let is_bound: (Ctx.t, TyVar.t) => bool;
 /* What a type was written by before it was written out (IdTagged.called): an
    application of a type with names is that of each name. */
 let names_of: t => list(IdTagged.IdTag.called);
+/* Whether names of [ty] or of a part of it disagree (IdTagged.IdTag.names). */
+let names_disagree: t => bool;
+/* What [ty] is written as, if that is a name, or one applied to arguments. */
+let written_name: t => option(IdTagged.IdTag.called);
+/* A name and its arguments, as a type. */
+let applied: IdTagged.IdTag.called => t;
 
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
@@ -745,6 +751,21 @@ let synswitch_to_internal: t => t;
    Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;
 
+/* [ty] as [a] and [b] together call it, whichever is written first: [ty] is
+   their meet, or one of the two. In each place where both have a type
+   - one name stays, also if one of the two is written by another name for it:
+     `U` beside `T` is `U` where `type U = T`, and `N.T` is `M.T` where
+     `module N = M`
+   - a name beside none stays
+   - of two names of which neither stands for the other, what both stand for
+     stays: another name, or what the type is written out. That they disagreed
+     is remembered (IdTagged.IdTag.names), so that a third type does not
+     bring one of them back.
+   So a type's name depends neither on the order of what comes together nor on
+   what is put together first. Names are all it changes. */
+let shared_names: (Ctx.t, ~of_: t, t, t) => t;
+
+/* The meet of all, by the names they share (shared_names). */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;

@@ -185,6 +185,24 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
+let names_disagree_parts =
+    ({ names, part }: Naming.names_for): list(part) => {
+  let count = List.length(names);
+  List.concat_mapi(names, ~f=(i, name) =>
+    [
+      ...i == 0 ? [] : [Text(i == count - 1 ? " and " : ", ")],
+      Type(name),
+    ]
+  )
+  @ [Text(count == 2 ? " are two names for " : " are names for ")]
+  @ (
+    switch (part) {
+    | None => [Text("this type")]
+    | Some(ty) => [Type(ty)]
+    }
+  );
+};
+
 let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
   [Text("Values of type "), Type(ty), Text(" cannot be compared: ")]
   @ (

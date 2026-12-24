@@ -63,7 +63,7 @@ let all_ids_temp = {
       term: exp.term,
       annotation: {
         ...IdTagged.IdTag.temp(),
-        called: IdTagged.called(exp),
+        names: IdTagged.names(exp),
       },
     }
     |> continue;
@@ -598,45 +598,63 @@ let somewhere = TypWalk.somewhere;
 let free_vars = TypWalk.free_vars;
 let mentioned_vars = TypWalk.mentioned_vars;
 
-/* [ty], called [names] first of all, and then what it was called already. */
-let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
+/* [ty], called what [names] says first of all, and then what it was called
+   already. */
+let named_first = (names: IdTagged.IdTag.names, ty: t): t =>
   switch (names) {
-  | [] => ty
-  | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
+  | Unnamed => ty
+  | Named(_)
+  | Disagree(_) =>
+    IdTagged.with_names(
+      IdTagged.named_within(~outer=names, IdTagged.names(ty)),
+      ty,
+    )
   };
 
-let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
-  switch (IdTagged.called(ty), term_of(ty)) {
-  | ([], TypParamAp(fn, arg)) =>
+/* What [ty] is called: an application of a type with names is so by each. */
+let rec all_names_of = (ty: t): IdTagged.IdTag.names =>
+  switch (IdTagged.names(ty), term_of(ty)) {
+  | (Unnamed, TypParamAp(fn, arg)) =>
     List.map(names_of(fn), ~f=({ args, _ } as called) =>
       {
         ...called,
         args: args @ [arg],
       }
     )
+    |> IdTagged.named
   /* No other form is made of what a name stands for in part. */
   | (names, _) => names
-  };
+  }
+and names_of = (ty: t): list(IdTagged.IdTag.called) =>
+  IdTagged.called_of(all_names_of(ty));
 
 /* [ty] with [f] of the arguments of the names it was written by. */
 let map_names = (~f: t => t, ty: t): t =>
-  switch (IdTagged.called(ty)) {
-  | [] => ty
-  | [_, ..._] as names =>
-    IdTagged.with_called(
-      List.map(names, ~f=({ args, _ } as called) =>
-        {
-          ...called,
-          args: List.map(args, ~f),
-        }
-      ),
-      ty,
-    )
+  switch (IdTagged.names(ty)) {
+  | Unnamed => ty
+  | (Named(_) | Disagree(_)) as names =>
+    IdTagged.with_names(IdTagged.map_args(f, names), ty)
+  };
+
+let is_unnamed = (ty: t): bool =>
+  switch (IdTagged.names(ty)) {
+  | Unnamed => true
+  | Named(_)
+  | Disagree(_) => false
   };
 
 /* Whether [ty] or a part of it was written by a name. */
 let has_names: t => bool =
-  somewhere(ty => !List.is_empty(IdTagged.called(ty)));
+  somewhere(ty => !is_unnamed(ty));
+
+let names_disagree: t => bool =
+  somewhere(ty =>
+    switch (IdTagged.names(ty)) {
+    | Disagree(_) => true
+    | Unnamed
+    | Named(_) => false
+    }
+  );
 
 /* [ty] without the names that it and its parts were written by. */
 let nameless = (ty: t): t =>
@@ -645,8 +663,7 @@ let nameless = (ty: t): t =>
         ~f_typ=
           TypWalk.once((continue, ty) =>
             continue(
-              List.is_empty(IdTagged.called(ty))
-                ? ty : IdTagged.with_called([], ty),
+              is_unnamed(ty) ? ty : IdTagged.with_names(Unnamed, ty),
             )
           ),
         ty,
@@ -902,15 +919,17 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     let visits = TypWalk.visits();
     let rec go = (ty: t): t =>
       TypWalk.visit(visits, ty, () =>
-        switch (IdTagged.called(ty)) {
-        | [] => within(ty)
-        | [_, ..._]
+        switch (IdTagged.names(ty)) {
+        | Unnamed => within(ty)
+        | Named(_)
+        | Disagree(_)
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-        | [_, ..._] =>
+        | Named(_)
+        | Disagree(_) =>
           let ty = map_names(~f=go, ty);
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
-            also_called(IdTagged.called(ty), s)
+            named_first(IdTagged.names(ty), s)
           | _ => within(ty)
           };
         }
@@ -3222,7 +3241,7 @@ and apply_written_abs_in = (ty: t): t =>
             beta(fn, arg)
             |> Option.value_map(
                  ~default=TypParamAp(fn, arg) |> rewrap,
-                 ~f=also_called(names_of(ty)),
+                 ~f=named_first(all_names_of(ty)),
                );
           }
         /* An entry that takes no label shows none taken once reduced (map_entry,
@@ -3444,11 +3463,11 @@ type normal_forms = {
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
   applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
-  /* A normal form with each list of names it was given, so that this is one
+  /* A normal form with all the names it was given at once, so that this is one
      object too.
 
      VALID for good: it depends on the two alone. */
-  named: ObjectTable.t(t, list((list(IdTagged.IdTag.called), t))),
+  named: ObjectTable.t(t, list((IdTagged.IdTag.names, t))),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -3480,7 +3499,7 @@ let same_names = (a: t, b: t): bool => {
     || Option.exists(ObjectTable.find(same_as, a), ~f=phys_equal(b))
     || {
       let same =
-        List.equal(
+        IdTagged.IdTag.names_equal_by(
           (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
             fast_equal(a.name, b.name)
             && List.equal(
@@ -3488,8 +3507,8 @@ let same_names = (a: t, b: t): bool => {
                  a.args,
                  b.args,
                ),
-          IdTagged.called(a),
-          IdTagged.called(b),
+          IdTagged.names(a),
+          IdTagged.names(b),
         )
         && List.equal(go, parts(a), parts(b));
       if (same) {
@@ -3506,12 +3525,13 @@ let forms_for = (~forms: normal_forms, ~apply: bool, ty: t) =>
 
 /* [normal], a normal form, called [names] too. */
 let normal_called =
-    (~forms, ~apply, names: list(IdTagged.IdTag.called), normal: t): t =>
+    (~forms, ~apply, names: IdTagged.IdTag.names, normal: t): t =>
   switch (names) {
-  | [] => normal
-  | [_, ..._] =>
+  | Unnamed => normal
+  | Named(_)
+  | Disagree(_) =>
     let same_names =
-      List.equal((a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+      IdTagged.IdTag.names_equal_by((a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
         fast_equal(a.name, b.name) && List.equal(phys_equal, a.args, b.args)
       );
     let known =
@@ -3519,7 +3539,7 @@ let normal_called =
     switch (List.Assoc.find(known, names, ~equal=same_names)) {
     | Some(named) => named
     | None =>
-      let named = also_called(names, normal);
+      let named = named_first(names, normal);
       ObjectTable.set(forms.named, normal, [(names, named), ...known]);
       ObjectTable.set(forms_for(~forms, ~apply, named), named, named);
       named;
@@ -3752,8 +3772,8 @@ let rec weak_head_normalize =
       let head = go(definition);
       switch (term_of(head), name_of(ty)) {
       /* Unfolded, it has itself in it, which goes by this name then. */
-      | (Rec(_), Some(name)) when List.is_empty(IdTagged.called(head)) =>
-        also_called(called_by(ctx, name), head)
+      | (Rec(_), Some(name)) when is_unnamed(head) =>
+        named_first(IdTagged.named(called_by(ctx, name)), head)
       /* Any other type is only what it is defined as. */
       | _ => head
       };
@@ -4211,7 +4231,15 @@ and normalize_term =
   /* What [ty] stands for, called what [ty] is, and [ty] itself if it is a
      name. */
   let named = (~by=[], normal) =>
-    normal_called(~forms, ~apply, IdTagged.called(ty) @ by, normal);
+    normal_called(
+      ~forms,
+      ~apply,
+      IdTagged.named_within(
+        ~outer=IdTagged.names(ty),
+        IdTagged.named(by),
+      ),
+      normal,
+    );
   let by_itself = () =>
     name_of(ty) |> Option.value_map(~default=[], ~f=called_by(ctx));
   switch (term) {
@@ -4260,7 +4288,8 @@ and normalize_term =
           ...called,
           args: args @ [t2],
         }
-      );
+      )
+      |> IdTagged.named;
     let give = () =>
       beta(t1, t2)
       |> Option.map(~f=ty =>
@@ -4279,7 +4308,7 @@ and normalize_term =
     | None =>
       let normal = TypParamAp(t1, t2) |> rewrap;
       /* What has names already has these among them, if it had them first. */
-      List.is_empty(IdTagged.called(ty))
+      is_unnamed(ty)
         ? normal_called(~forms, ~apply, applied, normal) : normal;
     };
   | Arrow(t1, t2) =>
@@ -7076,13 +7105,6 @@ and match_within = (~filled, t1, t2) => {
 let match_synswitch = (t1: t, t2: t): t =>
   match_with(~filled=TypWalk.visits(), t1, t2);
 
-let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
-  List.fold_left(
-    ~f=(acc, ty) => Option.bind(acc, ~f=meet(ctx, ty)),
-    ~init=Some(empty),
-    ts,
-  );
-
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
@@ -7829,3 +7851,520 @@ let rec diff =
   | (Sig(_), _) => get_ids()
   };
 };
+
+/* ==================== Names where types meet ==================== */
+
+let applied = ({ name, args }: IdTagged.IdTag.called): t =>
+  List.fold(args, ~init=name, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+
+let written_name = (ty: t): option(IdTagged.IdTag.called) => {
+  let rec go = (~args, ty: t): option(IdTagged.IdTag.called) =>
+    switch (name_of(ty), term_of(ty)) {
+    | (Some(name), _) =>
+      Some({
+        name,
+        args,
+      })
+    | (None, TypParamAp(fn, arg)) => go(~args=[arg, ...args], fn)
+    | (None, Parens(ty) | Projector(_, ty)) => go(~args, ty)
+    /* Any other type is written out. */
+    | (None, _) => None
+    };
+  go(~args=[], ty);
+};
+
+/* What the name [name] is defined as, one step, with the names in that; None
+   if it stands for nothing else. */
+let definition_of_name = (ctx: Ctx.t, name: t): option(t) =>
+  switch (var_of(name), term_of(name)) {
+  | (Some(x), _) => Ctx.lookup_alias(ctx, x)
+  /* As its module's signature has it: `M.T` for `M.U` where `type U = T`. */
+  | (None, ProdProjection(path, { term: Label(label), _ })) =>
+    path_type(ctx, path)
+    |> Option.bind(~f=head_sig(ctx))
+    |> Option.bind(~f=signature =>
+         sig_members(~self=path, signature)
+         |> List.find_map(~f=(member: Sig.member) =>
+              switch (member) {
+              | TypeManifest(l, def) when String.equal(l, label) => Some(def)
+              | TypeManifest(_)
+              | Val(_) => None
+              }
+            )
+       )
+  /* No other form is a name (name_of). */
+  | (None, _) => None
+  };
+
+/* The names that [ty] has, each defined as the next: `U`, `T` where
+   `type U = T`. Those it was written by come before the one it has. */
+let rec chain_of =
+        (~fuel=100, ctx: Ctx.t, ty: t): list(IdTagged.IdTag.called) =>
+  switch (written_name(ty)) {
+  | None => names_of(ty)
+  | Some({ name, args } as itself) =>
+    let definition =
+      fuel <= 0
+        ? None
+        : definition_of_name(ctx, name)
+          |> Option.map(~f=definition =>
+               List.fold(args, ~init=definition, ~f=(fn, arg) =>
+                 beta(fn, arg)
+                 |> Option.value(~default=TypParamAp(fn, arg) |> temp)
+               )
+             );
+    IdTagged.called(ty)
+    @ [itself]
+    @ Option.value_map(
+        definition,
+        ~default=[],
+        ~f=chain_of(~fuel=fuel - 1, ctx),
+      );
+  };
+
+/* Whether a name is anywhere in [ty], or [ty] was written by one. */
+let mentions_name: t => bool =
+  somewhere(ty =>
+    !is_unnamed(ty)
+    || (
+      switch (term_of(ty)) {
+      | Var(_)
+      | ProdProjection(_) => true
+      /* No other form is a name (name_of). */
+      | _ => false
+      }
+    )
+  );
+
+/* What [find] gives for the first element that it gives something for, and the
+   elements before and after that. */
+let split_at = (xs: list('a), ~find: 'a => option('b)) => {
+  let rec go = (before, xs) =>
+    switch (xs) {
+    | [] => None
+    | [x, ...after] =>
+      switch (find(x)) {
+      | Some(found) => Some((List.rev(before), found, after))
+      | None => go([x, ...before], after)
+      }
+    };
+  go([], xs);
+};
+
+/* Whether two types are written alike and called alike, all through. */
+let same_as_called = (a: t, b: t): bool =>
+  phys_equal(a, b) || Equality.syntactic.typ(a, b) && same_names(a, b);
+
+/* Whether two names are one, at arguments that fit each other. */
+let is_same_name =
+    (ctx: Ctx.t, a: IdTagged.IdTag.called, b: IdTagged.IdTag.called): bool =>
+  fast_equal(canonical_path(ctx, a.name), canonical_path(ctx, b.name))
+  && (
+    switch (List.for_all2(a.args, b.args, ~f=is_consistent(ctx))) {
+    | Ok(fit) => fit
+    | Unequal_lengths => false
+    }
+  );
+
+/* Those of [names] that no other of them stands for, in an order of their
+   own, as none of them comes first. */
+let disagreeing =
+    (ctx: Ctx.t, names: list(IdTagged.IdTag.called))
+    : list(IdTagged.IdTag.called) => {
+  let names =
+    List.fold(names, ~init=[], ~f=(found, name) =>
+      List.exists(found, ~f=is_same_name(ctx, name))
+        ? found : [name, ...found]
+    );
+  let stands_for = (name, other) =>
+    List.exists(
+      List.drop(chain_of(ctx, applied(other)), 1),
+      ~f=is_same_name(ctx, name),
+    );
+  List.filter(names, ~f=name => !List.exists(names, ~f=stands_for(name)))
+  |> List.map(~f=name => (pretty_print(applied(name)), name))
+  |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b))
+  |> List.map(~f=snd);
+};
+
+/* Two types side by side, and what they are together, of which [names] are to be
+   found: [same_a] says that the first is that, and not less. */
+type together = {
+  ty: t,
+  a: t,
+  b: t,
+  same_a: bool,
+  same_b: bool,
+};
+
+let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
+  /* A pair is gone through once; under a binder, once more if it has the
+     binder's name in it. */
+  let rec shared =
+          (~visits: TypWalk.visits(list((t, t))), ctx, whole: together): t => {
+    let { ty, a, b, _ } = whole;
+    if (!mentions_name(a) && !mentions_name(b)) {
+      ty;
+    } else {
+      TypWalk.visit_pair(
+        visits,
+        a,
+        b,
+        () => {
+          let is_ty = (same, x) =>
+            same || phys_equal(x, ty) || equal_up_to_aliases(ctx, x, ty);
+          let same_a = is_ty(whole.same_a, a);
+          let same_b = is_ty(whole.same_b, b);
+          if (same_a && (!mentions_name(b) || same_as_called(a, b))) {
+            a;
+          } else if (same_b && !mentions_name(a)) {
+            b;
+          } else {
+            named_together(
+              ~visits,
+              ctx,
+              {
+                ...whole,
+                same_a,
+                same_b,
+              },
+            );
+          };
+        },
+      );
+    };
+  }
+  and named_together = (~visits, ctx, { ty, a, b, same_a, same_b }) => {
+    /* One name of [a] and [b], at the arguments of both. */
+    let same_name =
+        (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called)
+        : option(IdTagged.IdTag.called) =>
+      is_same_name(ctx, a, b)
+        ? Some({
+            /* By the first name of its module, if two are written. */
+            name:
+              fast_equal(a.name, b.name)
+                ? a.name : canonical_path(ctx, a.name),
+            args:
+              List.map2_exn(a.args, b.args, ~f=(a, b) =>
+                shared(
+                  ~visits,
+                  ctx,
+                  {
+                    ty:
+                      Bool.equal(same_a, same_b)
+                        ? meet(ctx, a, b) |> Option.value(~default=a)
+                        : same_a ? a : b,
+                    a,
+                    b,
+                    same_a: false,
+                    same_b: false,
+                  },
+                )
+              ),
+          })
+        : None;
+    let names = (~same, x: t): IdTagged.IdTag.names => {
+      /* A name of a type that says less than [ty] is none of [ty]'s, but for
+         one that can be at other arguments: `Either(Int, ?)`. */
+      let of_ty =
+        List.filter(~f=({ args, _ }: IdTagged.IdTag.called) =>
+          same || !List.is_empty(args)
+        );
+      let chain = of_ty(chain_of(ctx, x));
+      switch (IdTagged.names(x)) {
+      | Unnamed
+      | Named(_) => IdTagged.named(chain)
+      | Disagree({ among, _ }) =>
+        switch (of_ty(among)) {
+        | []
+        | [_] => IdTagged.named(chain)
+        | among =>
+          Disagree({
+            among,
+            shared: chain,
+          })
+        }
+      };
+    };
+    let disagree = (among, of_a, of_b): IdTagged.IdTag.names =>
+      Disagree({
+        among: disagreeing(ctx, among),
+        shared:
+          List.filter_map(of_a, ~f=a => List.find_map(of_b, ~f=same_name(a))),
+      });
+    let names: IdTagged.IdTag.names =
+      switch (names(~same=same_a, a), names(~same=same_b, b)) {
+      | (Unnamed, names)
+      | (names, Unnamed) => names
+      | (Named(of_a), Named(of_b)) =>
+        /* All the names of the one, from which its own leads to the other's. */
+        let through = (names, ~find) =>
+          split_at(names, ~find)
+          |> Option.map(~f=((before, name, after)) =>
+               IdTagged.IdTag.Named(before @ [name, ...after])
+             );
+        let first = List.take(_, 1);
+        let from_a =
+          through(of_b, ~find=b => List.find_map(first(of_a), ~f=same_name(_, b)));
+        switch (from_a) {
+        | Some(names) => names
+        | None =>
+          through(of_a, ~find=a => List.find_map(first(of_b), ~f=same_name(a)))
+          |> Option.value_or_thunk(~default=() =>
+               disagree(first(of_a) @ first(of_b), of_a, of_b)
+             )
+        };
+      | (Named(of_a), Disagree({ among, shared })) =>
+        disagree(List.take(of_a, 1) @ among, of_a, shared)
+      | (Disagree({ among, shared }), Named(of_b)) =>
+        disagree(among @ List.take(of_b, 1), shared, of_b)
+      | (Disagree(of_a), Disagree(of_b)) =>
+        disagree(of_a.among @ of_b.among, of_a.shared, of_b.shared)
+      };
+    let head = x => weak_head_normalize(ctx, x);
+    let (head_a, head_b) = (head(a), head(b));
+    let written_out =
+      phys_equal(term_of(head_a), term_of(head_b))
+        ? head_a
+        : parts_together(
+            ~visits,
+            ctx,
+            {
+              ty: head(ty),
+              a: head_a,
+              b: head_b,
+              same_a,
+              same_b,
+            },
+          );
+    let plain = IdTagged.with_names(Unnamed);
+    /* By the name alone, which is smaller than what it is defined as, if that
+       is called the same in all its parts. */
+    let by_name = (name: IdTagged.IdTag.called): option(t) => {
+      let named = applied(name);
+      Option.some_if(
+        equal_up_to_aliases(ctx, named, ty)
+        && same_as_called(plain(head(named)), plain(written_out)),
+        named,
+      );
+    };
+    let written_out = names => IdTagged.with_names(names, written_out);
+    switch (names) {
+    | Unnamed => written_out(Unnamed)
+    | Named(called) =>
+      List.hd(called)
+      |> Option.bind(~f=by_name)
+      |> Option.value_or_thunk(~default=() => written_out(names))
+    | Disagree({ among, shared }) =>
+      switch (List.hd(shared) |> Option.bind(~f=by_name)) {
+      | Some(named) =>
+        IdTagged.with_names(
+          Disagree({
+            among,
+            shared: [],
+          }),
+          named,
+        )
+      | None => written_out(names)
+      }
+    };
+  }
+  /* [ty] with its parts as those of [a] and [b] together call them. All three
+     are their own heads. */
+  and parts_together = (~visits, ctx, { ty, a, b, same_a, same_b }): t => {
+    let (term, rewrap) = unwrap(ty);
+    /* A part of [ty], from the two that it is made of; `?` for one that is
+       not there. */
+    let part = (~visits=visits, ~ctx=ctx, ty, a, b) => {
+      let or_unknown =
+        Option.value_or_thunk(~default=() => Unknown(Internal) |> temp);
+      shared(
+        ~visits,
+        ctx,
+        {
+          ty,
+          a: or_unknown(a),
+          b: or_unknown(b),
+          same_a: same_a && Option.is_some(a),
+          same_b: same_b && Option.is_some(b),
+        },
+      );
+    };
+    let label_of = (item: Sig.t): option(string) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(Val(label, _) | TypeManifest(label, _)) => Some(label)
+      | None => None
+      };
+    let is_alike = x => Poly.equal(cls_of_term(term_of(x)), cls_of_term(term));
+    switch (term) {
+    /* The parts are in one order in both. */
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | TypTuple(_)
+    | TypParamAp(_)
+    | ProdExtension(_) =>
+      let parts_of = x => is_alike(x) ? parts(x) : [];
+      let (parts_a, parts_b) = (ref(parts_of(a)), ref(parts_of(b)));
+      let next = parts =>
+        switch (parts^) {
+        | [] => None
+        | [part, ...rest] =>
+          parts := rest;
+          Some(part);
+        };
+      TypWalk.map_parts(ty => part(ty, next(parts_a), next(parts_b)), ty);
+    | Sum(variants) =>
+      let argument = (ctr, x) =>
+        switch (term_of(x)) {
+        | Sum(others) => ConstructorMap.get_entry(ctr, others) |> Option.join
+        /* `?`, or the same type rolled up. */
+        | _ => None
+        };
+      Sum(
+        List.map(variants, ~f=(variant: ConstructorMap.variant(t)) =>
+          switch (variant) {
+          | Variant(ctr, ann, Some(ty)) =>
+            ConstructorMap.Variant(
+              ctr,
+              ann,
+              Some(part(ty, argument(ctr, a), argument(ctr, b))),
+            )
+          | Variant(_, _, None)
+          | BadEntry(_) => variant
+          }
+        ),
+      )
+      |> rewrap;
+    | Rec(tp, body)
+    | Poly(tp, body)
+    | TypAbs(tp, body) =>
+      let under = (x: t) =>
+        switch (term_of(x)) {
+        | Rec(tp, body)
+        | Poly(tp, body)
+        | TypAbs(tp, body) when is_alike(x) => Some((tp, body))
+        /* `?`, or the same type unrolled. */
+        | _ => None
+        };
+      switch (under(a), under(b)) {
+      | (Some(under_a), Some(under_b)) =>
+        /* The name of the variable is no more decided by the order. */
+        let written = ((tp, _)) =>
+          List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+        let is_first =
+          List.compare(String.compare, written(under_a), written(under_b))
+          <= 0;
+        let bind = ((other, other_body), (tp, body)) =>
+          shared_binders(ctx, other, other_body, tp, body);
+        let bound =
+          is_first
+            ? bind(under_b, under_a)
+              |> Option.map(~f=((tp, b, a)) => (tp, a, b))
+            : bind(under_a, under_b);
+        switch (bound) {
+        | Some((shared_tp, a, b)) =>
+          let xs = TPat.tyvars_of(shared_tp);
+          let own = TPat.binders_of(tp);
+          if (List.length(xs) == List.length(own)) {
+            /* Apart from what is free in either, and so in [ty]. */
+            let body =
+              subst_many(
+                List.map(xs, ~f=x => Var(x) |> temp),
+                own,
+                body,
+              );
+            let body =
+              part(
+                ~visits=TypWalk.under(xs, visits),
+                ~ctx=bind_apart(ctx, shared_tp),
+                body,
+                Some(a),
+                Some(b),
+              );
+            let term: term =
+              switch (term) {
+              | Rec(_) => Rec(shared_tp, body)
+              | Poly(_) => Poly(shared_tp, body)
+              /* The one form that is left here. */
+              | _ => TypAbs(shared_tp, body)
+              };
+            term |> rewrap;
+          } else {
+            ty;
+          };
+        | None => ty
+        };
+      | (Some(_) | None, _) => ty
+      };
+    | Sig(Closed(items)) =>
+      let declared = (item, x) =>
+        switch (term_of(x)) {
+        | Sig(Closed(others)) =>
+          ClosedSig.items(others)
+          |> List.find(~f=other =>
+               Bool.equal(Sig.declares_type(item), Sig.declares_type(other))
+               && Option.equal(String.equal, label_of(item), label_of(other))
+             )
+          |> Option.bind(~f=Sig.typ_of_item)
+        /* `?` */
+        | _ => None
+        };
+      Sig(
+        Closed(
+          ClosedSig.map(
+            item =>
+              Option.is_none(label_of(item))
+                ? item
+                : Sig.map_typ(
+                    ty => part(ty, declared(item, a), declared(item, b)),
+                    item,
+                  ),
+            items,
+          ),
+        ),
+      )
+      |> rewrap;
+    /* These have no part that could be called something else: a path is one
+       name, and one from a type variable is what it is. */
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Deferral
+    | Label(_)
+    | TypeMember(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    /* Types meet once their signatures are closed. */
+    | Sig(Open(_))
+    /* No head is one. */
+    | Parens(_)
+    | Projector(_) => ty
+    };
+  };
+  shared(
+    ~visits=TypWalk.visits(),
+    ctx,
+    {
+      ty,
+      a,
+      b,
+      same_a: false,
+      same_b: false,
+    },
+  );
+};
+
+let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
+  List.fold_left(
+    ~f=
+      (acc, ty) => {
+        let* acc = acc;
+        let+ met = meet(ctx, ty, acc);
+        shared_names(ctx, ~of_=met, ty, acc);
+      },
+    ~init=Some(empty),
+    ts,
+  );
