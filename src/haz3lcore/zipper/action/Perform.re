@@ -895,8 +895,16 @@ let settle =
   | Paste(_) =>
     /* Paste is a rare bulk edit that can leave incomplete delimiter forms
        anywhere in the pasted region, so it gets the thorough (full-relatives)
-       reassociation guard rather than the cheap caret-local one. */
-    Settle.go(~was, ~reassociate=Reassociate.go_thorough(~root), z, ~root)
+       reassociation guard rather than the cheap caret-local one.
+       What is pasted stands before the caret now, and is settled in itself,
+       whichever way it was read. */
+    Settle.go(
+      ~was,
+      ~settled=fst(z.relatives.siblings),
+      ~reassociate=Reassociate.go_thorough(~root),
+      z,
+      ~root,
+    )
     |> trigger
   | _ =>
     /* New holes go where text will come next. That is after the caret, but

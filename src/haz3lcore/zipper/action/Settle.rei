@@ -7,10 +7,12 @@
 
 /* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
  * side of the caret. Free if no code changed. `reassociate` is what else the
- * edit wants once it is settled (Reassociate). */
+ * edit wants once it is settled (Reassociate). `settled` are new pieces whose
+ * children are settled already. */
 let go:
   (
     ~was: Zipper.t,
+    ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
     ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
