@@ -44,6 +44,11 @@ Two things run before that pipeline can:
   runs at startup only for a slide the user has changed.
 - **An inline script in `index.html`** replays the cached theme from
   `localStorage` before first paint, so the loading screen is already themed.
+  It does so only for a cache written beside the same
+  `--hazel-theme-table`, the digest of the generated colors: after an update
+  that changes them, the old ones are not shown, and a changed slide is
+  evaluated again. A change to the color code that moves none of the committed
+  slide's light colors keeps the digest, and so the cache.
 
 ## Who owns what
 

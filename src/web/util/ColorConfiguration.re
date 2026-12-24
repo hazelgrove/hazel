@@ -541,8 +541,33 @@ let vars_of_theme_css = (css: string): list((string, string)) =>
           )
      );
 
-let committed_vars: Lazy.t(list((string, string))) =
+/* The file also carries a digest of its colors. A cached theme says which
+   digest it was computed beside (ConfigurationMode.theme_key), and one from
+   beside another is out of date: a change to how colors are computed moves
+   the committed ones too, and the test above then has the file rewritten.
+   The head script in index.html reads it under the same name. */
+let table_stamp_property = "hazel-theme-table";
+
+let table: Lazy.t(list((string, string))) =
   lazy(vars_of_theme_css([%blob "../www/style/theme-generated.css"]));
+
+let table_stamp: Lazy.t(string) =
+  lazy(
+    List.Assoc.find_exn(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
+
+let committed_vars: Lazy.t(list((string, string))) =
+  lazy(
+    List.Assoc.remove(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
 
 let is_committed = (slide: Haz3lcore.PersistentZipper.t): bool =>
   String.equal(slide.backup_text, source.backup_text);

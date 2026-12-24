@@ -562,6 +562,7 @@ let render_theme_css = (): string => {
     )
     |> List.map(~f=((n, v)) => Printf.sprintf("  --%s: %s;\n", n, v))
     |> String.concat;
+  let stamp = Stdlib.Digest.to_hex(Stdlib.Digest.string(decls));
   {|/* GENERATED FILE -- DO NOT EDIT.
 
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
@@ -578,9 +579,13 @@ let render_theme_css = (): string => {
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
-   See src/web/www/style/README.md for the whole dataflow. */
+   See src/web/www/style/README.md for the whole dataflow.
+
+   The first property is no color but a digest of the ones below. A cached
+   theme from beside another digest is out of date. */
 :root {
 |}
+  ++ Printf.sprintf("  --%s: %s;\n", CC.table_stamp_property, stamp)
   ++ decls
   ++ "}\n";
 };

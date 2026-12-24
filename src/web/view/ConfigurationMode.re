@@ -240,25 +240,22 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
   | None => ColorConfiguration.source
   };
 
-/* Keyed on the slide TEXT, plus the contract's variable names.
+/* Keyed on the committed table's stamp and the slide TEXT.
+
+   The stamp changes with the contract's variable names and with the code that
+   computes colors, as far as that moves a committed color, so a cache written
+   by an older build is not taken for this one's. It comes first: the head
+   script in index.html compares it before painting anything.
 
    Text rather than the persisted slot, so a slot holding the built-in text
    as `Some(..)` (e.g. one stored by an older build) keys the same as an
    untouched `None`: both paint the same colors, and since a stale key only
-   means "recompute", keying the slot would just miss the cache. The contract
-   goes in so a build that adds a variable does not serve a cache that never
-   defines it. */
+   means "recompute", keying the slot would just miss the cache. */
 let theme_key = (persistent: Model.persistent): string =>
   Printf.sprintf(
-    "%d:%d",
+    "%s:%d",
+    Lazy.force(ColorConfiguration.table_stamp),
     Hashtbl.hash(colors_source(persistent).backup_text),
-    /* Joined into one string on purpose: `Hashtbl.hash` samples only the
-       first few nodes of a list, so a name added at the end of the
-       contract would not change the hash. */
-    /* The OUTPUT contract, not the slide's field names: a field can be
-       re-pointed at different properties without its name changing, and the
-       cache has to notice. */
-    Hashtbl.hash(String.concat(~sep=",", ColorConfiguration.all_targets)),
   );
 
 let apply_colors = (vars: list((string, string))): unit =>
@@ -317,10 +314,10 @@ let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
   let key = theme_key(persistent);
   let source = colors_source(persistent);
+  let cached = read_theme_cache();
   let vars =
-    switch (read_theme_cache()) {
-    /* Not for the committed slide: its table is as quick to read, and the key
-       cannot tell that a new build computes other colors from the same text. */
+    switch (cached) {
+    /* Not for the committed slide, whose table is as quick to read. */
     | Some((cached_key, vars))
         when
           !ColorConfiguration.is_committed(source)
@@ -329,7 +326,13 @@ let apply_theme_at_startup = (): unit => {
     | Some(_)
     | None => ColorConfiguration.theme_of_slide(source)
     };
-  paint_theme(~key, vars);
+  switch (vars, cached) {
+  /* The slide is no theme. The cache may be from another build, which the
+     head script does not paint: old colors are still the user's, so paint
+     them here, and leave the cache as it is. */
+  | ([], Some((_, last))) => apply_colors(last)
+  | _ => paint_theme(~key, vars)
+  };
 };
 
 /* Applied on every successful evaluation of a config slide.

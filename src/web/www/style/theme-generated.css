@@ -14,8 +14,12 @@
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
-   See src/web/www/style/README.md for the whole dataflow. */
+   See src/web/www/style/README.md for the whole dataflow.
+
+   The first property is no color but a digest of the ones below. A cached
+   theme from beside another digest is out of date. */
 :root {
+  --hazel-theme-table: 914e952248cfbf1fa62cc4bba1f7afef;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);

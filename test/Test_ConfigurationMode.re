@@ -155,6 +155,18 @@ let edited_key_differs = () =>
       ),
   );
 
+/* A theme cached by another build must not pass for this one's: the key
+   starts with the committed table's stamp, where the head script looks. */
+let key_starts_with_the_table_stamp = () =>
+  check(
+    string,
+    "the key's first part is the table's stamp",
+    Lazy.force(Web.ColorConfiguration.table_stamp),
+    CM.theme_key(CM.StoreConfig.default())
+    |> String.split(~on=':')
+    |> List.hd_exn,
+  );
+
 /* The inline <head> script in index.html parses this format too, so the
    values that actually occur — parens, commas, spaces, percent, hash — have
    to survive it. Newline is the delimiter precisely because no CSS color
@@ -328,6 +340,11 @@ let tests = [
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
+      test_case(
+        "the key starts with the table's stamp",
+        `Quick,
+        key_starts_with_the_table_stamp,
+      ),
       test_case(
         "startup theme is complete",
         `Quick,
