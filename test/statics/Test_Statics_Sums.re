@@ -604,6 +604,90 @@ end
       {|type t = +A(Int) in let f : (a=(Int -> (+A(Int, Int)))) = A(1, _) in 1|},
       Some(int()),
     ),
+    /* Lifting nested constructor applications or patterns under singleton
+       labels does not run the synthesis pre-pass, so work is linear in depth
+       rather than exponential and errors inside arguments are not duplicated
+       from a discarded pre-pass. */
+    Alcotest.test_case(
+      "nested constructor applications under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let body =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let x : (a=t) = " ++ body ++ " in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "nested constructor patterns under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let pat =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let f : (a=t) -> Int = fun "
+              ++ pat
+              ++ " -> 1 in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "lifted constructor application does not leak errors from a discarded synthesis pass",
+      `Quick,
+      () => {
+        let lifted =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : (a=(+A(Int))) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        let plain =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : +A(Int) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        Alcotest.check(
+          Alcotest.int,
+          "same error count with and without outer singleton label",
+          List.length(plain),
+          List.length(lifted),
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(

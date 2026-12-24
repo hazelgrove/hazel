@@ -3036,14 +3036,15 @@ and uexp_to_info_map =
     | Some((_, ([], _)))
     | None => default_case()
     };
+  | Some((_, l1, ana_ty))
+      when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
+    autolabel_singleton_tuple(uexp, ana_ty, l1, m)
   | Some((ana_entry, l1, ana_ty)) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
-    | _ when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
-      autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     | Entries([entry])
         when
           Typ.may_line_up(ana_entry, entry)
@@ -4000,15 +4001,15 @@ and upat_to_info_map =
         | Some(([], _))
         | None => default_case()
         }
+      | None when LabeledTupleStaticsHelpers.is_constructed_pat(upat) =>
+        let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
+        (info, elab, m);
       | None =>
         // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
         // So for performance reasons we'll just do it here.
         let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
-        | _ when LabeledTupleStaticsHelpers.is_constructed_pat(upat) =>
-          let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
-          (info, elab, m);
         | Entries([entry])
             when
               Typ.may_line_up(ana_entry, entry)
