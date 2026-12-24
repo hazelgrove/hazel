@@ -422,7 +422,7 @@ let active_panel_of = (page: Page.Model.t) =>
   );
 
 let find_lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
+  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
     String.equal(s.title, title)
   );
 
