@@ -4,8 +4,8 @@ open Grammar;
 
 type livelit_name = string;
 
-/* HTML values (BuiltinsADT.HTML) for the built-in livelits to draw
-   with. HazelDOM renders them. */
+/* Values of type HTML (BuiltinsADT.HTML), for the built-in livelits to
+   draw with. */
 module HtmlValue = {
   open IdTagged.FreshGrammar.Exp;
   let ctr = (name: string, arg: DHExp.t): DHExp.t =>
@@ -120,7 +120,7 @@ module Slider: BuiltinLivelit = {
     };
   };
 
-  /* Drawn as an HTML value, which HazelDOM renders: the range input,
+  /* Drawn as a value of type HTML: the range input,
      whose handler makes the SetModel action. */
   let view = (model: model_t, _send_action) => Html(HtmlValue.range(model));
 
@@ -225,7 +225,7 @@ module Emotion: BuiltinLivelit = {
       horizontal: 20,
     };
 
-  /* Drawn as an HTML value, which HazelDOM renders: an SVG face whose
+  /* Drawn as a value of type HTML: an SVG face whose
      mouth follows the model, above the range input. */
   let view = (model: model_t, _send_action) => {
     /* Clamped to the slider's range: the model can be any integer, and the

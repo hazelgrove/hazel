@@ -51,10 +51,9 @@ module type BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t);
   let update: (action_t, model_t) => model_t;
 
-  // View/rendering function: Vdom(node) for virtual DOM made in OCaml, or
-  // Html(value) for an HTML value (BuiltinsADT.HTML) that HazelDOM renders.
-  // An HTML value's handlers make actions (action_exp); Slider and Emotion
-  // draw this way.
+  // View: Vdom(node) for virtual DOM made in OCaml, or Html(value) for a
+  // value of type HTML (BuiltinsADT.HTML), drawn by HazelDOM, whose handlers
+  // make actions. Slider and Emotion draw this way.
   let view: (model_t, action_t => Ui_effect.t(unit)) => view;
 
   // Size specification

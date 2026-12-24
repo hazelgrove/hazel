@@ -25,14 +25,8 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
-module Event: {
-  let field: (string, Typ.t) => Typ.t;
-  let key: Typ.t;
-  let mouse: Typ.t;
-};
+/* The allowed elements and attributes of what a livelit draws. */
 module HTML: {
-  let elem_body: unit => Typ.t;
-  let attrs_only: unit => Typ.t;
   let t: Typ.t;
   let attr: Typ.t;
 };

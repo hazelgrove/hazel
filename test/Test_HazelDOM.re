@@ -7,6 +7,7 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* What a livelit draws, as a value: small programs, what they mean, and
    what HazelDOM draws for them. */
 
+/* The constructor names of HTML.t (a rec of a sum) or HTML.attr (a sum). */
 let variant_names = (ty: Typ.t): list(string) => {
   let of_sum = sm =>
     List.filter_map(
@@ -14,15 +15,18 @@ let variant_names = (ty: Typ.t): list(string) => {
       ~f=
         fun
         | ConstructorMap.Variant(c, _, _) => Some(c)
-        | _ => None,
+        | BadEntry(_) => None,
     );
   switch (Typ.term_of(ty)) {
   | Sum(sm) => of_sum(sm)
   | Rec(_, body) =>
     switch (Typ.term_of(body)) {
     | Sum(sm) => of_sum(sm)
+    /* Not a rec of a sum, so not HTML.t: the test then fails. */
     | _ => []
     }
+  /* Neither a sum nor a rec, so neither type read here: the test then
+     fails. */
   | _ => []
   };
 };
@@ -175,7 +179,10 @@ let render_table: list((string, string)) = [
     "span[data-k=v,style=color: red;top: 0]",
   ),
   /* Not an HTML value: drawn as a marked hole. */
-  ("1", "span[class=hazel-dom-error]('?')"),
+  (
+    "1",
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
 ];
 
 let render_tests =
@@ -231,6 +238,36 @@ let html_view = (name: string, model: DHExp.t): DHExp.t =>
 
 let int_exp = (n: int): DHExp.t => IdTagged.FreshGrammar.Exp.int(n);
 
+/* Draws `html`, fires an event at it, and returns the msgs sent and
+   whether the event's propagation was stopped. */
+let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
+  let sent = ref([]);
+  let stopped = ref(false);
+  let node =
+    HazelDOM.render(
+      {
+        HazelDOM.inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      },
+      html,
+    )
+    |> H.unsafe_convert_exn;
+  act(
+    node,
+    [
+      (
+        "stopPropagation",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+        ),
+      ),
+    ],
+  );
+  (List.rev(sent^), stopped^);
+};
+
 /* The built-in livelits that draw with HazelDOM. */
 let livelit_tests = [
   test_case(
@@ -275,36 +312,47 @@ let livelit_tests = [
     },
   ),
   test_case(
-    "the slider's input sets its model",
+    "the slider's input sets its model, and the event bubbles",
     `Quick,
     () => {
-      let slider = builtin("slider");
-      let handler =
-        switch (MvuShape.of_constructor(html_view("slider", int_exp(42)))) {
-        | Some(("Input", attrs)) =>
-          List.find_map(
-            Option.value(MvuShape.of_list(attrs), ~default=[]), ~f=attr =>
-            switch (MvuShape.of_constructor(attr)) {
-            | Some(("OnInput", h)) => Some(h)
-            | _ => None
-            }
-          )
-        | _ => None
-        };
-      switch (handler) {
-      | None => fail("no OnInput handler")
-      | Some(h) =>
-        switch (HazelDOM.msg_of(h, IdTagged.FreshGrammar.Exp.string("7"))) {
-        | Ok(action) =>
-          check(
-            Test_Evaluator_Prelude.dhexp_typ,
-            "new model",
-            int_exp(7),
-            slider.update(action, int_exp(42)),
-          )
-        | Error(err) => fail(err)
-        }
+      let (sent, stopped) =
+        fire(html_view("slider", int_exp(42)), (node, extra) =>
+          H.User_actions.input_text(node, ~text="7", ~extra_event_fields=extra)
+        );
+      switch (sent) {
+      | [action] =>
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "new model",
+          int_exp(7),
+          builtin("slider").update(action, int_exp(42)),
+        )
+      /* none, or more than one */
+      | _ => fail("expected one action")
       };
+      /* Stopping it broke undo after a drag: the editor listens above. */
+      check(bool, "propagation stopped", false, stopped);
+    },
+  ),
+  test_case(
+    "a click sends its msg, and the event bubbles",
+    `Quick,
+    () => {
+      let (sent, stopped) =
+        fire(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Button([OnClick(7)], [Text("go")])|},
+          ),
+          (node, extra) =>
+          H.User_actions.click_on(node, ~extra_event_fields=extra)
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "msgs",
+        [int_exp(7)],
+        sent,
+      );
+      check(bool, "propagation stopped", false, stopped);
     },
   ),
 ];

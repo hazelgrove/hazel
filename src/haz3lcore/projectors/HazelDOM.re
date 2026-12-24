@@ -1,29 +1,83 @@
 /* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
 [@alert "-deprecated"];
 
+open Util;
+open OptUtil.Syntax;
 open Virtual_dom.Vdom;
 open Language;
 open IdTagged.FreshGrammar;
-open MvuShape;
 
-/* Renders an HTML value (BuiltinsADT.HTML) to the page. Only the
-   constructors below are drawn: an element or attribute the renderer
-   does not know draws as an error, never as raw markup. Event handlers
-   are values; firing one makes a msg, which goes to `inject`, and what
-   the host does with it is up to the host. From livelits-mvp-core2's
+/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. Only the
+   constructors in the tables below are drawn; anything else draws as a
+   marked hole, never as raw markup, so the sum types are the whole list
+   of what a livelit may put on the page. From livelits-mvp-core2's
    HazelDOM.re, without its splices and its app (State/Syntax) commits. */
 
 type t = {inject: DHExp.t => Ui_effect.t(unit)};
 
+/* A value's parts, read with Unboxing. An indet part (a hole, say) is no
+   more drawable than a part of the wrong form. */
+let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) =>
+  switch (Unboxing.unbox(request, DHExp.strip_value_wrappers(d))) {
+  | Matches(x) => Some(x)
+  | IndetMatch
+  | DoesNotMatch => None
+  };
+
+let str = d => unbox(Atom(String), d);
+let pair = d => {
+  let* parts = unbox(Tuple(2), d);
+  switch (parts) {
+  | [k, v] =>
+    let+ k = str(k)
+    and+ v = str(v);
+    (k, v);
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+let each = (read, d) => {
+  let* items = unbox(ListLit, d);
+  Option.all(List.map(items, ~f=read));
+};
+
+/* Which constructor a value is, and its argument. Unboxing can only be
+   asked whether a value is a constructor already named; drawing has to
+   learn the name, to look it up in the tables below. */
+let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
+  switch (DHExp.strip_value_wrappers(d).term) {
+  | Constructor(name, _) => Some((name, None))
+  | Ap(_, fn, arg) =>
+    switch (DHExp.strip_value_wrappers(fn).term) {
+    | Constructor(name, _) => Some((name, Some(arg)))
+    /* Any other function applied is not a constructor value. */
+    | _ => None
+    }
+  /* Only a constructor, alone or applied, is a constructor value; every
+     other form of term, including any added later, is not one. */
+  | _ => None
+  };
+
 /* The msg a payload event makes: the handler applied to the payload. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
-  safe_evaluate(Exp.ap(Forward, handler, payload));
+  try(
+    Ok(
+      fst(
+        Evaluator.evaluate(
+          ~env=Builtins.env_init,
+          Exp.ap(Forward, handler, payload),
+        ),
+      ),
+    )
+  ) {
+  | exn => Error(Exn.to_string(exn))
+  };
 
 /* The event still bubbles, as dev's built-in livelit views let it: the
    editor listens above, and stopping it here broke undo after a drag. */
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* A handler that errs dispatches nothing: never send garbage. */
+/* A handler that raises dispatches nothing. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   switch (msg_of(handler, payload)) {
   | Ok(msg) => dispatch(dom, msg)
@@ -41,6 +95,10 @@ let js_bool = (evt, name: string): bool =>
 let js_str = (evt, name: string): string =>
   Js_of_ocaml.Js.to_string(js_get(evt, name));
 
+/* Labeled, as BuiltinsADT.Event declares the payloads. */
+let field = (name: string, v: DHExp.t): DHExp.t =>
+  Exp.tup_label(Exp.label(name), v);
+
 let mods = evt => [
   field("ctrl", Exp.bool(js_bool(evt, "ctrlKey"))),
   field("shift", Exp.bool(js_bool(evt, "shiftKey"))),
@@ -48,7 +106,6 @@ let mods = evt => [
   field("meta", Exp.bool(js_bool(evt, "metaKey"))),
 ];
 
-/* A MouseEvent value (BuiltinsADT.Event.mouse). */
 let mouse_event = (evt): DHExp.t =>
   Exp.tuple([
     field("x", Exp.float(js_num(evt, "clientX"))),
@@ -57,7 +114,6 @@ let mouse_event = (evt): DHExp.t =>
     ...mods(evt),
   ]);
 
-/* A KeyEvent value (BuiltinsADT.Event.key). */
 let key_event = (evt): DHExp.t =>
   Exp.tuple([
     field("key", Exp.string(js_str(evt, "key"))),
@@ -99,218 +155,223 @@ let on_key = (dom, handler, evt) =>
 let on_text = (dom, handler, _evt, text: string) =>
   on_payload(dom, "input", handler, Exp.string(text));
 
-/* Attributes whose argument is a string, by constructor. */
-let string_attrs: list((string, string => Attr.t)) = [
-  ("Id", s => Attr.id(s)),
-  ("Class", s => Attr.class_(s)),
-  ("Placeholder", s => Attr.placeholder(s)),
+/* How an attribute's argument is read and drawn. */
+type attr =
+  | Str(string => Attr.t)
+  /* present when true, absent when false */
+  | Flag(Attr.t)
+  /* an Int, drawn as the named attribute */
+  | Num(string)
+  | Strs(list(string) => Attr.t)
+  | Pair(((string, string)) => Attr.t)
+  | Pairs(list((string, string)) => Attr.t)
+  /* (name, present) */
+  | NamedFlag
+  /* the argument is the handler */
+  | Handler((t, DHExp.t) => Attr.t);
+
+let attrs: list((string, attr)) = [
+  ("Id", Str(s => Attr.id(s))),
+  ("Class", Str(s => Attr.class_(s))),
+  ("Classes", Strs(ss => Attr.classes(ss))),
+  ("Disabled", Flag(Attr.disabled)),
+  ("Placeholder", Str(s => Attr.placeholder(s))),
   /* The property, not the attribute: once someone has typed into an
      input, the browser stops showing the attribute, so an update made by
      the attribute cannot reset the field. */
-  ("Value", s => Attr.string_property("value", s)),
-  ("Href", s => Attr.href(s)),
-  ("Src", s => Attr.create("src", s)),
-  ("Title", s => Attr.title(s)),
-  ("Target", s => Attr.create("target", s)),
-  ("Type", s => Attr.type_(s)),
-  ("Name", s => Attr.name(s)),
-  ("Min", s => Attr.create("min", s)),
-  ("Max", s => Attr.create("max", s)),
-  ("Step", s => Attr.create("step", s)),
-  ("Pattern", s => Attr.create("pattern", s)),
-  ("Width", s => Attr.create("width", s)),
-  ("Height", s => Attr.create("height", s)),
-];
-
-/* Boolean attributes: present when true, absent when false. */
-let bool_attrs: list((string, Attr.t)) = [
-  ("Disabled", Attr.disabled),
-  ("Checked", Attr.checked),
-  ("Selected", Attr.create("selected", "selected")),
-  ("ReadOnly", Attr.create("readonly", "readonly")),
-  ("Required", Attr.create("required", "required")),
-  ("AutoFocus", Attr.autofocus(true)),
-];
-
-let int_attrs: list((string, string)) = [
-  ("MaxLength", "maxlength"),
-  ("ColSpan", "colspan"),
-  ("RowSpan", "rowspan"),
-];
-
-/* Events, by constructor, given the handler. */
-let event_attrs: list((string, (t, DHExp.t) => Attr.t)) = [
+  ("Value", Str(s => Attr.string_property("value", s))),
+  ("Checked", Flag(Attr.checked)),
+  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
+  ("Required", Flag(Attr.create("required", "required"))),
+  ("AutoFocus", Flag(Attr.autofocus(true))),
+  ("Href", Str(s => Attr.href(s))),
+  ("Src", Str(s => Attr.create("src", s))),
+  ("Title", Str(s => Attr.title(s))),
+  ("Target", Str(s => Attr.create("target", s))),
+  ("Type", Str(s => Attr.type_(s))),
+  ("Name", Str(s => Attr.name(s))),
+  ("Min", Str(s => Attr.create("min", s))),
+  ("Max", Str(s => Attr.create("max", s))),
+  ("Step", Str(s => Attr.create("step", s))),
+  ("MaxLength", Num("maxlength")),
+  ("Pattern", Str(s => Attr.create("pattern", s))),
+  ("Width", Str(s => Attr.create("width", s))),
+  ("Height", Str(s => Attr.create("height", s))),
+  ("ColSpan", Num("colspan")),
+  ("RowSpan", Num("rowspan")),
+  (
+    "Style",
+    Pairs(
+      kvs =>
+        List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+        |> String.concat(~sep=";")
+        |> Attr.create("style"),
+    ),
+  ),
+  ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
   /* No payload: the handler IS the msg. */
-  ("OnClick", (dom, h) => Attr.on_click(_ => dispatch(dom, h))),
+  ("OnClick", Handler((dom, h) => Attr.on_click(_ => dispatch(dom, h)))),
   (
     "OnDoubleClick",
-    (dom, h) => Attr.on_double_click(_ => dispatch(dom, h)),
+    Handler((dom, h) => Attr.on_double_click(_ => dispatch(dom, h))),
   ),
-  ("OnMouseEnter", (dom, h) => Attr.on_mouseenter(_ => dispatch(dom, h))),
-  ("OnMouseLeave", (dom, h) => Attr.on_mouseleave(_ => dispatch(dom, h))),
-  ("OnFocus", (dom, h) => Attr.on_focus(_ => dispatch(dom, h))),
-  ("OnBlur", (dom, h) => Attr.on_blur(_ => dispatch(dom, h))),
+  (
+    "OnMouseEnter",
+    Handler((dom, h) => Attr.on_mouseenter(_ => dispatch(dom, h))),
+  ),
+  (
+    "OnMouseLeave",
+    Handler((dom, h) => Attr.on_mouseleave(_ => dispatch(dom, h))),
+  ),
+  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => dispatch(dom, h)))),
+  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => dispatch(dom, h)))),
   /* Not the browser's own submit, which reloads the page. */
   (
     "OnSubmit",
-    (dom, h) =>
-      Attr.on_submit(_ =>
-        Effect.Many([Effect.Prevent_default, dispatch(dom, h)])
-      ),
+    Handler(
+      (dom, h) =>
+        Attr.on_submit(_ =>
+          Effect.Many([Effect.Prevent_default, dispatch(dom, h)])
+        ),
+    ),
   ),
-  ("OnMouseDown", (dom, h) => Attr.on_mousedown(on_mouse(dom, h))),
-  ("OnMouseUp", (dom, h) => Attr.on_mouseup(on_mouse(dom, h))),
-  ("OnMouseMove", (dom, h) => Attr.on_mousemove(on_mouse(dom, h))),
-  ("OnClickAt", (dom, h) => Attr.on_click(on_mouse_at(dom, h))),
-  ("OnMouseDownAt", (dom, h) => Attr.on_mousedown(on_mouse_at(dom, h))),
-  ("OnMouseMoveAt", (dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
-  ("OnMouseUpAt", (dom, h) => Attr.on_mouseup(on_mouse_at(dom, h))),
-  ("OnKeyDown", (dom, h) => Attr.on_keydown(on_key(dom, h))),
-  ("OnKeyUp", (dom, h) => Attr.on_keyup(on_key(dom, h))),
-  ("OnInput", (dom, h) => Attr.on_input(on_text(dom, h))),
-  ("OnChange", (dom, h) => Attr.on_change(on_text(dom, h))),
+  ("OnMouseDown", Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h)))),
+  ("OnMouseUp", Handler((dom, h) => Attr.on_mouseup(on_mouse(dom, h)))),
+  ("OnMouseMove", Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h)))),
+  ("OnClickAt", Handler((dom, h) => Attr.on_click(on_mouse_at(dom, h)))),
+  (
+    "OnMouseDownAt",
+    Handler((dom, h) => Attr.on_mousedown(on_mouse_at(dom, h))),
+  ),
+  (
+    "OnMouseMoveAt",
+    Handler((dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
+  ),
+  ("OnMouseUpAt", Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h)))),
+  ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
+  ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
+  ("OnInput", Handler((dom, h) => Attr.on_input(on_text(dom, h)))),
+  ("OnChange", Handler((dom, h) => Attr.on_change(on_text(dom, h)))),
+  ("Create", Pair(((k, v)) => Attr.create(k, v))),
+  ("BoolAttr", NamedFlag),
 ];
 
+let attr_names: list(string) = List.map(~f=fst, attrs);
+
+/* Over constructor names, an open set: a name not in the table is not
+   one HazelDOM draws. */
 let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
-let render_attr = (dom: t, d: DHExp.t): Attr.t => {
-  let err = () => {
-    prerr_endline(
-      "HazelDOM: not an attribute: "
-      ++ (
-        switch (of_constructor(d)) {
-        | Some((name, _)) => name
-        | None => "<not a constructor>"
-        }
-      ),
-    );
-    Attr.empty;
-  };
-  switch (of_constructor(d)) {
-  | None => err()
-  | Some((name, arg)) =>
-    switch (
-      lookup(string_attrs, name),
-      lookup(bool_attrs, name),
-      lookup(int_attrs, name),
-      lookup(event_attrs, name),
-    ) {
-    | (Some(mk), _, _, _) =>
-      switch (of_string(arg)) {
-      | Some(s) => mk(s)
-      | None => err()
-      }
-    | (_, Some(attr), _, _) =>
-      switch (of_bool(arg)) {
-      | Some(true) => attr
-      | Some(false) => Attr.empty
-      | None => err()
-      }
-    | (_, _, Some(html_name), _) =>
-      switch (of_int(arg)) {
-      | Some(n) => Attr.create(html_name, string_of_int(n))
-      | None => err()
-      }
-    | (_, _, _, Some(mk)) => mk(dom, arg)
-    | (None, None, None, None) =>
-      switch (name) {
-      | "Classes" =>
-        switch (of_string_list(arg)) {
-        | Some(ss) => Attr.classes(ss)
-        | None => err()
-        }
-      | "Style" =>
-        switch (of_list(arg)) {
-        | Some(styles) =>
-          styles
-          |> List.filter_map(~f=of_pair)
-          |> List.map(~f=((k, v)) => k ++ ": " ++ v)
-          |> String.concat(~sep=";")
-          |> Attr.create("style")
-        | None => err()
-        }
-      | "Data" =>
-        switch (of_pair(arg)) {
-        | Some((k, v)) => Attr.create("data-" ++ k, v)
-        | None => err()
-        }
-      | "Create" =>
-        switch (of_pair(arg)) {
-        | Some((k, v)) => Attr.create(k, v)
-        | None => err()
-        }
-      | "BoolAttr" =>
-        switch (of_string_bool_pair(arg)) {
-        | Some((k, true)) => Attr.create(k, k)
-        | Some((_, false)) => Attr.empty
-        | None => err()
-        }
-      | _ => err()
-      }
-    }
+let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
+  let* (name, arg) = constructor_of(d);
+  let* arg = arg;
+  let* kind = lookup(attrs, name);
+  switch (kind) {
+  | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Flag(attr) =>
+    let+ b = unbox(Atom(Bool), arg);
+    b ? attr : Attr.empty;
+  | Num(html_name) =>
+    let+ n = unbox(Atom(Int), arg);
+    Attr.create(html_name, Bigint.to_string(n));
+  | Strs(mk) => Option.map(each(str, arg), ~f=mk)
+  | Pair(mk) => Option.map(pair(arg), ~f=mk)
+  | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
+  | NamedFlag =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [k, b] =>
+      let+ k = str(k)
+      and+ b = unbox(Atom(Bool), b);
+      b ? Attr.create(k, k) : Attr.empty;
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
+    };
+  | Handler(mk) => Some(mk(dom, arg))
   };
 };
 
-/* The attributes rendered by a case of their own above. */
-let other_attrs = ["Classes", "Style", "Data", "Create", "BoolAttr"];
+/* An attribute HazelDOM does not draw is left off, and logged. */
+let render_attr = (dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(dom, d)) {
+  | Some(attr) => attr
+  | None =>
+    prerr_endline(
+      "HazelDOM: not an attribute: "
+      ++ Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
+    );
+    Attr.empty;
+  };
 
-let attr_names: list(string) =
-  List.map(~f=fst, string_attrs)
-  @ List.map(~f=fst, bool_attrs)
-  @ List.map(~f=fst, int_attrs)
-  @ List.map(~f=fst, event_attrs)
-  @ other_attrs;
+/* How an element's argument is read and drawn. */
+type elem =
+  /* (attrs, children) */
+  | Parent((list(Attr.t), list(Node.t)) => Node.t)
+  /* attrs */
+  | Leaf(list(Attr.t) => Node.t)
+  /* (attrs, text) */
+  | Labeled((list(Attr.t), string) => Node.t)
+  /* text */
+  | Text
+  /* no argument */
+  | Break
+  /* (tag, attrs, children) */
+  | Custom;
 
-/* Elements of (attrs, children), by constructor. */
-let parent_elems: list((string, (list(Attr.t), list(Node.t)) => Node.t)) = [
-  ("Div", (attrs, kids) => Node.div(~attrs, kids)),
-  ("Span", (attrs, kids) => Node.span(~attrs, kids)),
-  ("P", (attrs, kids) => Node.p(~attrs, kids)),
-  ("Pre", (attrs, kids) => Node.pre(~attrs, kids)),
-  ("Code", (attrs, kids) => Node.code(~attrs, kids)),
-  ("Blockquote", (attrs, kids) => Node.blockquote(~attrs, kids)),
-  ("H1", (attrs, kids) => Node.h1(~attrs, kids)),
-  ("H2", (attrs, kids) => Node.h2(~attrs, kids)),
-  ("H3", (attrs, kids) => Node.h3(~attrs, kids)),
-  ("H4", (attrs, kids) => Node.h4(~attrs, kids)),
-  ("H5", (attrs, kids) => Node.h5(~attrs, kids)),
-  ("H6", (attrs, kids) => Node.h6(~attrs, kids)),
-  ("Ul", (attrs, kids) => Node.ul(~attrs, kids)),
-  ("Ol", (attrs, kids) => Node.ol(~attrs, kids)),
-  ("Li", (attrs, kids) => Node.li(~attrs, kids)),
-  ("Form", (attrs, kids) => Node.create("form", ~attrs, kids)),
-  ("Label", (attrs, kids) => Node.label(~attrs, kids)),
-  ("Button", (attrs, kids) => Node.button(~attrs, kids)),
-  ("Select", (attrs, kids) => Node.select(~attrs, kids)),
-  ("Anchor", (attrs, kids) => Node.a(~attrs, kids)),
-  ("Table", (attrs, kids) => Node.table(~attrs, kids)),
-  ("Thead", (attrs, kids) => Node.thead(~attrs, kids)),
-  ("Tbody", (attrs, kids) => Node.tbody(~attrs, kids)),
-  ("Tr", (attrs, kids) => Node.tr(~attrs, kids)),
-  ("Th", (attrs, kids) => Node.th(~attrs, kids)),
-  ("Td", (attrs, kids) => Node.td(~attrs, kids)),
-  ("Header", (attrs, kids) => Node.create("header", ~attrs, kids)),
-  ("Footer", (attrs, kids) => Node.create("footer", ~attrs, kids)),
-  ("Nav", (attrs, kids) => Node.create("nav", ~attrs, kids)),
-  ("Main", (attrs, kids) => Node.create("main", ~attrs, kids)),
-  ("Section", (attrs, kids) => Node.create("section", ~attrs, kids)),
-  ("Article", (attrs, kids) => Node.create("article", ~attrs, kids)),
-  ("Aside", (attrs, kids) => Node.create("aside", ~attrs, kids)),
+let elements: list((string, elem)) = [
+  ("Text", Text),
+  ("Div", Parent((attrs, kids) => Node.div(~attrs, kids))),
+  ("Span", Parent((attrs, kids) => Node.span(~attrs, kids))),
+  ("P", Parent((attrs, kids) => Node.p(~attrs, kids))),
+  ("Pre", Parent((attrs, kids) => Node.pre(~attrs, kids))),
+  ("Code", Parent((attrs, kids) => Node.code(~attrs, kids))),
+  ("Blockquote", Parent((attrs, kids) => Node.blockquote(~attrs, kids))),
+  ("H1", Parent((attrs, kids) => Node.h1(~attrs, kids))),
+  ("H2", Parent((attrs, kids) => Node.h2(~attrs, kids))),
+  ("H3", Parent((attrs, kids) => Node.h3(~attrs, kids))),
+  ("H4", Parent((attrs, kids) => Node.h4(~attrs, kids))),
+  ("H5", Parent((attrs, kids) => Node.h5(~attrs, kids))),
+  ("H6", Parent((attrs, kids) => Node.h6(~attrs, kids))),
+  ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
+  ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
+  ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
+  ("Form", Parent((attrs, kids) => Node.create("form", ~attrs, kids))),
+  ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
+  ("Input", Leaf(attrs => Node.input(~attrs, ()))),
+  (
+    "TextArea",
+    /* The property, as for Value. */
+    Labeled(
+      (attrs, s) =>
+        Node.textarea(~attrs=attrs @ [Attr.string_property("value", s)], []),
+    ),
+  ),
+  ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
+  ("Select", Parent((attrs, kids) => Node.select(~attrs, kids))),
+  ("Option", Labeled((attrs, s) => Node.option(~attrs, [Node.text(s)]))),
+  ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
+  ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
+  ("Table", Parent((attrs, kids) => Node.table(~attrs, kids))),
+  ("Thead", Parent((attrs, kids) => Node.thead(~attrs, kids))),
+  ("Tbody", Parent((attrs, kids) => Node.tbody(~attrs, kids))),
+  ("Tr", Parent((attrs, kids) => Node.tr(~attrs, kids))),
+  ("Th", Parent((attrs, kids) => Node.th(~attrs, kids))),
+  ("Td", Parent((attrs, kids) => Node.td(~attrs, kids))),
+  ("Header", Parent((attrs, kids) => Node.create("header", ~attrs, kids))),
+  ("Footer", Parent((attrs, kids) => Node.create("footer", ~attrs, kids))),
+  ("Nav", Parent((attrs, kids) => Node.create("nav", ~attrs, kids))),
+  ("Main", Parent((attrs, kids) => Node.create("main", ~attrs, kids))),
+  ("Section", Parent((attrs, kids) => Node.create("section", ~attrs, kids))),
+  ("Article", Parent((attrs, kids) => Node.create("article", ~attrs, kids))),
+  ("Aside", Parent((attrs, kids) => Node.create("aside", ~attrs, kids))),
+  ("Br", Break),
+  ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),
+  ("Node", Custom),
 ];
 
-/* Elements of attrs alone. */
-let leaf_elems: list((string, list(Attr.t) => Node.t)) = [
-  ("Input", attrs => Node.input(~attrs, ())),
-  ("Img", attrs => Node.create("img", ~attrs, [])),
-  ("Hr", attrs => Node.create("hr", ~attrs, [])),
-];
-
-/* Elements rendered by a case of their own below. */
-let other_elems = ["Text", "Br", "TextArea", "Option", "Node"];
-
-let element_names: list(string) =
-  List.map(~f=fst, parent_elems) @ List.map(~f=fst, leaf_elems) @ other_elems;
+let element_names: list(string) = List.map(~f=fst, elements);
 
 /* Tags Node(tag, attrs, children) makes in the SVG namespace, where
    createElement would make an inert element that draws nothing. Names
@@ -345,73 +406,66 @@ let svg_tags = [
   "title",
 ];
 
-let is_svg_tag = (tag: string): bool =>
-  List.mem(svg_tags, tag, ~equal=String.equal);
-
-/* What draws where a node is not well formed: a hole, marked, rather
-   than the term, which would swamp the widget. */
+/* Where a node is not a value of type HTML: a marked hole, rather than
+   the term, which would swamp the widget. */
 let error_node = (): Node.t =>
-  Node.span(~attrs=[Attr.classes(["hazel-dom-error"])], [Node.text("?")]);
+  Node.span(
+    ~attrs=[
+      Attr.classes(["hazel-dom-error"]),
+      Attr.title("Expected a value of type HTML"),
+    ],
+    [Node.text("?")],
+  );
 
-let rec render = (dom: t, d: DHExp.t): Node.t => {
-  let attrs = d =>
-    switch (of_list(d)) {
-    | Some(items) => Some(List.map(items, ~f=render_attr(dom)))
-    | None => None
+let rec read_elem = (dom: t, d: DHExp.t): option(Node.t) => {
+  let attrs_of = d =>
+    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_attr(dom)));
+  let kids_of = d =>
+    Option.map(unbox(ListLit, d), ~f=List.map(~f=render(dom)));
+  let* (name, arg) = constructor_of(d);
+  let* kind = lookup(elements, name);
+  switch (kind, arg) {
+  | (Text, Some(arg)) => Option.map(str(arg), ~f=s => Node.text(s))
+  | (Break, None) => Some(Node.br())
+  | (Leaf(mk), Some(arg)) => Option.map(attrs_of(arg), ~f=mk)
+  | (Parent(mk), Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, k] =>
+      let+ a = attrs_of(a)
+      and+ k = kids_of(k);
+      mk(a, k);
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
     };
-  let kids = d =>
-    switch (of_list(d)) {
-    | Some(items) => Some(List.map(items, ~f=render(dom)))
-    | None => None
+  | (Labeled(mk), Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, s] =>
+      let+ a = attrs_of(a)
+      and+ s = str(s);
+      mk(a, s);
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
     };
-  switch (of_constructor(d)) {
-  | None => error_node()
-  | Some((name, arg)) =>
-    switch (lookup(parent_elems, name), lookup(leaf_elems, name)) {
-    | (Some(mk), _) =>
-      switch (of_tuple(arg)) {
-      | Some([a, k]) =>
-        switch (attrs(a), kids(k)) {
-        | (Some(a), Some(k)) => mk(a, k)
-        | _ => error_node()
-        }
-      | _ => error_node()
-      }
-    | (_, Some(mk)) =>
-      switch (attrs(arg)) {
-      | Some(a) => mk(a)
-      | None => error_node()
-      }
-    | (None, None) =>
-      switch (name, of_tuple(arg)) {
-      | ("Text", _) =>
-        switch (of_string(arg)) {
-        | Some(s) => Node.text(s)
-        | None => error_node()
-        }
-      | ("Br", _) => Node.br()
-      | ("TextArea", Some([a, s])) =>
-        switch (attrs(a), of_string(s)) {
-        | (Some(a), Some(s)) =>
-          /* The property, as for Value. */
-          Node.textarea(~attrs=a @ [Attr.string_property("value", s)], [])
-        | _ => error_node()
-        }
-      | ("Option", Some([a, s])) =>
-        switch (attrs(a), of_string(s)) {
-        | (Some(a), Some(s)) => Node.option(~attrs=a, [Node.text(s)])
-        | _ => error_node()
-        }
-      | ("Node", Some([tag, a, k])) =>
-        switch (of_string(tag), attrs(a), kids(k)) {
-        | (Some(tag), Some(a), Some(k)) =>
-          is_svg_tag(tag)
-            ? Node.create_svg(tag, ~attrs=a, k)
-            : Node.create(tag, ~attrs=a, k)
-        | _ => error_node()
-        }
-      | _ => error_node()
-      }
-    }
+  | (Custom, Some(arg)) =>
+    let* parts = unbox(Tuple(3), arg);
+    switch (parts) {
+    | [tag, a, k] =>
+      let+ tag = str(tag)
+      and+ a = attrs_of(a)
+      and+ k = kids_of(k);
+      List.mem(svg_tags, tag, ~equal=String.equal)
+        ? Node.create_svg(tag, ~attrs=a, k) : Node.create(tag, ~attrs=a, k);
+    /* Tuple(3) unboxes only to three parts. */
+    | _ => None
+    };
+  | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
+  | (Break, Some(_)) => None
   };
-};
+}
+and render = (dom: t, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, d)) {
+  | Some(node) => node
+  | None => error_node()
+  };
