@@ -2662,8 +2662,26 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
     };
   /* A hole discards whatever it is applied to (beta). */
   | Unknown(_) => arg
-  /* Nothing else has a binder that an argument could be missing from. */
-  | _ => normalize_arg(arg)
+  | TypAbs(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => normalize_arg(arg)
   };
 }
 /* What the application of [t1], a normal form, to [t2], one but for what [t1]
