@@ -110,6 +110,8 @@ let probe_leaves_keys = () => {
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
   is("Ctrl+Space", left, press(~ctrl=true, probe, " "));
+  is("/ toggles sticky samples", taken, press(probe, "/"));
+  is("Ctrl+/ does not", left, press(~ctrl=true, probe, "/"));
   is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
 };
 
@@ -186,6 +188,31 @@ let page_hears_keys = () => {
   is("Ctrl+P", "p", Globals(Set(AutoprobeMode)));
 };
 
+/* The Probe action may remove the probe that has the focus, which would leave
+   the keyboard with no one. */
+let toggling_a_probe_focuses_the_editor = () => {
+  let toggle = z => {
+    FocusEffect.scheduled := None;
+    let z = Test_Editing.perform(z, [Probe(ToggleManual)]);
+    check(
+      bool,
+      "focus goes to the editor",
+      true,
+      switch (FocusEffect.scheduled^) {
+      | Some(Editor) => true
+      | Some(Cell | Probe(_) | TextArea(_) | EditorIfMissing(_) | Stay(_))
+      | None => false
+      },
+    );
+    FocusEffect.scheduled := None;
+    z;
+  };
+  let z = toggle(Test_FormatShortcuts.parse("1"));
+  check(int, "probe added", 1, List.length(z.refractors.manuals));
+  let z = toggle(z);
+  check(int, "probe removed", 0, List.length(z.refractors.manuals));
+};
+
 /* A palette with every action on the key [overrides] and the defaults give */
 let palette = (~overrides=[], ()): Test_PaletteHotkeys.palette => {
   let palette = Test_PaletteHotkeys.mk_palette();
@@ -235,6 +262,11 @@ let tests = [
         "the page hears keys pressed in a probe",
         `Quick,
         page_hears_keys,
+      ),
+      test_case(
+        "toggling a probe focuses the editor",
+        `Quick,
+        toggling_a_probe_focuses_the_editor,
       ),
       test_case(
         "the palette runs what makes sense in a probe",
