@@ -21,9 +21,9 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   initial_step_count: int,
-  theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
+  theorems: JoinList.t((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
-  probes: Sample.Map.t,
+  probes: Sample.Log.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
    * `probes` at SpanClose — see ObsTrace.fold_step, the only minting
@@ -35,9 +35,9 @@ type t = {
    * IS how `probes` gets populated. The retained list exists for
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
-   * merged by append, cleared by clear_transient. Prepend order
-   * (newest first), like every other accumulator here. */
-  obs_trace: list(ObsTrace.event),
+   * merged by append, cleared by clear_transient. In order, like every
+   * other accumulator here. */
+  obs_trace: JoinList.t(ObsTrace.event),
   step_count: int,
   incr_eval,
 }
@@ -62,11 +62,11 @@ type effect =
 let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
-  probes: Sample.Map.empty,
+  probes: Sample.Log.empty,
   obs_opens: [],
-  obs_trace: [],
+  obs_trace: JoinList.empty,
   step_count: 0,
-  theorems: [],
+  theorems: JoinList.empty,
   incr_eval: IncrEval.empty,
 };
 
@@ -85,36 +85,30 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
 };
 
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
- * don't line up (base.step_count vs ext.initial_step_count). */
+ * don't line up (base.step_count vs ext.initial_step_count).
+ *
+ * [PERF] The evaluator appends at every level of a program, and `ext` holds
+ * nearly everything. So each part is joined from its smaller side, as in
+ * IncrEval.add_stream; `@` or a fold over `ext` would make the time of a
+ * program grow with the square of its length. Only a shift goes through all of
+ * `ext`, which what is evaluated in the run at hand does not need. */
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
     delta == 0
       ? ext.probes
-      : Id.Map.map(ext.probes, ~f=List.map(~f=shift_sample(delta)));
-  /* From the smaller side, as in IncrEval.add_stream: the evaluator appends
-     at every level of a program, and `ext` holds nearly everything. */
-  let probes =
-    Id.Map.merge_skewed(
-      base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
-      samples @ existing
-    );
-  let obs_trace =
-    switch (ext.obs_trace) {
-    | [] => base.obs_trace
-    | ext_events => ext_events @ base.obs_trace
-    };
+      : Sample.Log.map_samples(~f=shift_sample(delta), ext.probes);
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
-    probes,
+    probes: Sample.Log.append(base.probes, ext_probes),
     tests: TestMap.append(base.tests, ext.tests),
-    theorems: ext.theorems @ base.theorems,
+    theorems: JoinList.append(base.theorems, ext.theorems),
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
      * carry through. */
     obs_opens: base.obs_opens,
-    obs_trace,
+    obs_trace: JoinList.append(base.obs_trace, ext.obs_trace),
   };
 };
 
@@ -128,7 +122,7 @@ let rebase = (ext: t): t => append(empty, ext);
 let clear_transient = (state: t): t => {
   ...state,
   obs_opens: [],
-  obs_trace: [],
+  obs_trace: JoinList.empty,
 };
 
 /* Record an observation event AND advance the trace fold: this is the
@@ -146,7 +140,7 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
     );
   {
     ...state,
-    obs_trace: [ev, ...state.obs_trace],
+    obs_trace: JoinList.add_last(state.obs_trace, ev),
     probes: folded.probes,
     obs_opens: folded.opens,
   };
@@ -154,9 +148,9 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 
 let get_tests = ({ tests, _ }) => tests;
 
-let get_probes = ({ probes, _ }) => probes;
+let get_probes = ({ probes, _ }) => Sample.Log.to_map(probes);
 
-let get_theorems = ({ theorems, _ }) => theorems;
+let get_theorems = ({ theorems, _ }) => JoinList.to_list_rev(theorems);
 
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
@@ -192,7 +186,7 @@ let update =
   let add_theorem = ({ theorems, _ } as es, id, name, env, goal) => {
     {
       ...es,
-      theorems: theorems |> List.append([(id, name, env, goal)]),
+      theorems: JoinList.add_last(theorems, (id, name, env, goal)),
     };
   };
 

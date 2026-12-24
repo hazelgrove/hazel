@@ -131,6 +131,14 @@ let nested_recursive = (n: int): string => {
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
+/* let loop = fun m -> if m < 1 then 0 else loop(m - 1) in
+   let y0 = 1000 in let y1 = 1001 in ... loop(8n)
+   With everything probed, what the loop records passes through every `let`. */
+let lets_around_loop = (n: int): string =>
+  "let loop = fun m -> if m < 1 then 0 else loop(m - 1) in\n"
+  ++ repeat(n, i => Printf.sprintf("let y%d = %s in\n", i, lit(i)))
+  ++ Printf.sprintf("loop(%d)", 8 * n);
+
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 let all: list(t) = [
@@ -168,6 +176,15 @@ let all: list(t) = [
     name: "probed let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    probed: true,
+  },
+  {
+    /* In "probed let chain" each probe has one sample, and at sizes that take
+       seconds, joining what was recorded is still little beside the rest. */
+    name: "lets around a probed loop",
+    text: lets_around_loop,
+    edit_after: middle_lit,
     largest: 64,
     probed: true,
   },

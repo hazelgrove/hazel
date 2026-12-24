@@ -24,7 +24,7 @@ let eval_both = (code: string): (Sample.Map.t, Sample.Map.t) => {
       elaborated,
     );
   let inline = EvaluatorState.get_probes(state);
-  let folded = ObsTrace.assemble(List.rev(state.obs_trace));
+  let folded = ObsTrace.assemble(Util.JoinList.to_list(state.obs_trace));
   (inline, folded);
 };
 

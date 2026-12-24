@@ -154,7 +154,7 @@ let mk =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 
-/* Two orderings: RAW (newest-first; `extend` builds, `lookup`/`fold` reverse
+/* Two orderings: RAW (newest-first, from `Log`; `lookup`/`fold` reverse
  * on read) and FINALIZED (`finalize` converts once for display). */
 module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -169,15 +169,24 @@ module Map = {
       f(id, List.rev(samples), acc)
     );
 
-  let extend = (id, report, map: t) =>
-    Id.Map.change(map, id, ~f=opt =>
-      switch (opt) {
-      | Some(a) => Some([report, ...a])
-      | None => Some([report])
-      }
-    );
-
   let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
+};
+
+/* The samples as they are recorded. The evaluator joins two of these at every
+   level of a program, so joining has to cost what the smaller one holds. */
+module Log = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type of_probe = {
+    /* In order */
+    samples: JoinList.t(sample),
+    /* Whether one of them has an empty call stack */
+    outside_calls: bool,
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = Id.Map.t(of_probe);
+
+  let empty: t = Id.Map.empty;
 
   /* Ascription dominance: a non-empty call_stack sample is dominated by
    * an existing empty call_stack sample for the same syntax_id. Guards
@@ -187,15 +196,49 @@ module Map = {
    * by span suppression in Evaluator.eval_3). Shared by the inline
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
-  let dominated = (sample: sample, map: t): bool =>
-    Option.exists(Id.Map.find(map, sample.syntax_id), ~f=existing =>
-      List.exists(
-        ~f=
-          (s: sample) =>
-            !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
-        existing,
-      )
+  let add = (sample: sample, log: t): t => {
+    let outside_calls = List.is_empty(sample.call_stack);
+    switch (Id.Map.find(log, sample.syntax_id)) {
+    | Some({ outside_calls: true, _ }) when !outside_calls => log
+    | existing =>
+      let { samples, outside_calls: before } =
+        Option.value(
+          existing,
+          ~default={
+            samples: JoinList.empty,
+            outside_calls: false,
+          },
+        );
+      Id.Map.set(
+        log,
+        ~key=sample.syntax_id,
+        ~data={
+          samples: JoinList.add_last(samples, sample),
+          outside_calls: outside_calls || before,
+        },
+      );
+    };
+  };
+
+  let append = (first: t, last: t): t =>
+    Id.Map.merge_skewed(first, last, ~combine=(~key as _, first, last) =>
+      {
+        samples: JoinList.append(first.samples, last.samples),
+        outside_calls: first.outside_calls || last.outside_calls,
+      }
     );
+
+  let map_samples = (~f: sample => sample, log: t): t =>
+    Id.Map.map(log, ~f=of_probe =>
+      {
+        ...of_probe,
+        samples: JoinList.map(of_probe.samples, ~f),
+      }
+    );
+
+  /* RAW, as Map has them */
+  let to_map = (log: t): Map.t =>
+    Id.Map.map(log, ~f=({ samples, _ }) => JoinList.to_list_rev(samples));
 };
 
 /* Display mode for probe samples */

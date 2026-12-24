@@ -82,6 +82,7 @@ let suites =
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
+      Test_JoinList.tests,
       Test_Id.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,

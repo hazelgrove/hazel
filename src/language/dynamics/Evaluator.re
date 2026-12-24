@@ -348,7 +348,7 @@ let rec evaluate =
      * span-opening evaluation mints on close: full step range, post-cast
      * value, enter-data attached to the open span by the trace fold.
      * (The different-stack flavor of this smear is still handled
-     * heuristically by ascription dominance in Sample.Map.dominated,
+     * heuristically by ascription dominance in Sample.Log.add,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
     switch (Id.Map.find(eval_info.targets, expr_id)) {

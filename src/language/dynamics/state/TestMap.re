@@ -37,13 +37,13 @@ module Places = Map.Make_tree(Int);
 /* The evaluator joins two of these at every level of a program, so joining
    has to cost what the smaller one holds. Hence a place for each test, not a
    list: whichever side is larger keeps its places, and the other's tests go
-   in before the first or after the last of them. Fdeque for the same reason:
-   the instances of a test that both sides ran are joined from either end. */
+   in before the first or after the last of them. JoinList for the same reason:
+   both sides can have run a test many times. */
 type t = {
   /* The tests in order. The numbers mean nothing but their order. */
   order: Places.t(Id.t),
   /* Of each test, its place in `order`, and its instances in order. */
-  tests: Id.Map.t((int, Fdeque.t(instance_report))),
+  tests: Id.Map.t((int, JoinList.t(instance_report))),
 };
 
 let empty: t = {
@@ -52,13 +52,6 @@ let empty: t = {
 };
 
 let count = ({ order, _ }: t): int => Places.length(order);
-
-let join_instances = (first, last) =>
-  Fdeque.length(first) <= Fdeque.length(last)
-    ? List.fold_right(Fdeque.to_list(first), ~init=last, ~f=(report, last) =>
-        Fdeque.enqueue_front(last, report)
-      )
-    : Fdeque.fold(last, ~init=first, ~f=Fdeque.enqueue_back);
 
 let put = (id: Id.t, place: int, instances, { order, tests }: t): t => {
   order: Places.set(order, ~key=place, ~data=id),
@@ -77,7 +70,7 @@ let add_last = (id: Id.t, instances, { order, tests } as map: t): t => {
     put(
       id,
       next,
-      join_instances(earlier, instances),
+      JoinList.append(earlier, instances),
       {
         order: Places.remove(order, at),
         tests,
@@ -96,11 +89,11 @@ let add_first = (id: Id.t, instances, { order, tests } as map: t): t =>
         first - 1
       );
     put(id, previous, instances, map);
-  | Some((at, later)) => put(id, at, join_instances(instances, later), map)
+  | Some((at, later)) => put(id, at, JoinList.append(instances, later), map)
   };
 
 let extend = ((id, report): (Id.t, instance_report), map: t): t =>
-  add_last(id, Fdeque.singleton(report), map);
+  add_last(id, JoinList.of_list([report]), map);
 
 let append = (first: t, last: t): t => {
   let instances = (map, id) => snd(Id.Map.find_exn(map.tests, id));
@@ -119,13 +112,13 @@ let to_list = ({ order, tests }: t): list(report) =>
     Places.data(order),
     ~f=id => {
       let (_, instances) = Id.Map.find_exn(tests, id);
-      (id, Fdeque.to_list(instances));
+      (id, JoinList.to_list(instances));
     },
   );
 
 let of_list = (reports: list(report)): t =>
   List.fold(reports, ~init=empty, ~f=(map, (id, instances)) =>
-    add_last(id, Fdeque.of_list(instances), map)
+    add_last(id, JoinList.of_list(instances), map)
   );
 
 /* Shown and serialized as the list. */

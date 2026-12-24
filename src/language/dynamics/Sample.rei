@@ -67,9 +67,20 @@ module Map: {
   let empty: Util.Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Util.Id.Map.t(list('a))) => option(list('a));
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
-  let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
   let finalize: t => t;
-  let dominated: (sample, t) => bool;
+};
+module Log: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t;
+  let empty: t;
+  /* Records a sample, unless one of the same probe outside of all calls
+     stands for it. */
+  let add: (sample, t) => t;
+  /* append(first, last) takes time proportional to the smaller of the two (up
+     to a logarithm). */
+  let append: (t, t) => t;
+  let map_samples: (~f: sample => sample, t) => t;
+  let to_map: t => Map.t;
 };
 module Window: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
