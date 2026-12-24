@@ -5,8 +5,7 @@ open Poly;
 /* Ratchet: every .hz program in the repo must take the FastParse zip
    path (parse + verbatim token zip). A bail here means some construct
    agents/users write falls back to the quadratic typing parser — fix
-   FastParse or the printer rather than tolerating it. Skips silently
-   when the corpus is unreachable (sandboxed dune runtest). */
+   FastParse or the printer rather than tolerating it. */
 /* Empty as of 2026-08-08: every .hz in the repo takes the fast path.
    A new entry here means a construct regressed off it — fix the
    grammar/printer rather than ledgering, unless the file is a
@@ -203,6 +202,7 @@ let tests = (
           fst(worst),
           snd(worst),
         );
+        check(bool, "the corpus was found", true, !List.is_empty(files));
         check(int, "corpus files that bailed", 0, bail);
       },
     ),
