@@ -131,6 +131,9 @@ If you are working with an anonymous type, e.g. a tuple or list type, you can lo
 [%derive.show: [Exp.t]]([e1, e2, e3])
 ```
 
+### Inspecting Elements
+A right click on code opens Hazel's own menu. Hold Ctrl to get the browser's menu instead, with "Inspect" in it: Ctrl + click or Ctrl + right click. In Chrome on a Mac, Cmd + Option + C also lets you pick an element to inspect.
+
 ### Source Maps
 Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanzas present in the `dune` files for each top-level directory.
 
