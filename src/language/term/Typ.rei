@@ -347,7 +347,9 @@ let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 
-let is_ana_atom: t => option(Atom.cls);
+/* The class of the atomic type that `ty`, a type of `ctx`, is, whether
+   written as itself or by an alias. */
+let is_ana_atom: (Ctx.t, t) => option(Atom.cls);
 
 let is_syn_plus: t => bool;
 

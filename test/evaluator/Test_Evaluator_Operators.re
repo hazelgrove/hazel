@@ -3,9 +3,40 @@ open Test_Evaluator_Prelude;
 open Language.IdTagged.FreshGrammar;
 open Exp;
 
-/* A negated literal takes the kind of negation its type asks for. */
-module NegationKinds = {
+/* A literal and a negation take the kind their type asks for, when the program
+   is written, and keep it. */
+module NumberKinds = {
+  let runs = (name, expected, program) =>
+    test_case(name, `Quick, () =>
+      check(dhexp_typ, program, expected, parse_and_evaluate(program))
+    );
+
   let tests = [
+    runs(
+      "A literal where an alias of Float is expected is a float",
+      float(5.),
+      "type F = Float in let x : F = 5 in x",
+    ),
+    runs(
+      "A literal pattern where an alias of Float is expected is a float",
+      Exp.int(1),
+      "type F = Float in let x : F = 5 in case x | 5 => 1 | _ => 2 end",
+    ),
+    runs(
+      "A negation where an alias of Float is expected is float negation",
+      float(-5.),
+      "type F = Float in let x : F = - 5 in x",
+    ),
+    runs(
+      "Negating a variable of an alias of Float is float negation",
+      float(-1.5),
+      "type F = Float in let x : F = 1.5 in - x",
+    ),
+    runs(
+      "Negating an ascription to an alias of an alias is float negation",
+      float(-1.5),
+      "type F = Float in type G = F in - (1.5 : G)",
+    ),
     test_case("Negating a float literal is float negation", `Quick, () =>
       check(dhexp_typ, "-1.5", Exp.float(-1.5), parse_and_evaluate("-1.5"))
     ),
@@ -125,5 +156,5 @@ let tests = (
       },
     ),
   ]
-  @ NegationKinds.tests,
+  @ NumberKinds.tests,
 );

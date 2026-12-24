@@ -534,7 +534,11 @@ and uexp_to_info_map =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -811,7 +815,7 @@ and uexp_to_info_map =
            ascription's class is its annotation's, whatever it ascribes. */
         | _ =>
           let (peek, _, _) = go(~ana=syn, e, m);
-          Typ.is_ana_atom(peek.elab_syn_ty);
+          Typ.is_ana_atom(ctx, peek.elab_syn_ty);
         };
       /* Re-kind numeric negation by the ana class, else by the operand's
          class, so `-1.5` is float negation. Only under an ambient mode:
@@ -823,7 +827,7 @@ and uexp_to_info_map =
         | (None, _)
         | (_, Bool(_)) => op
         | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
-          switch (Typ.is_ana_atom(ana)) {
+          switch (Typ.is_ana_atom(ctx, ana)) {
           | Some(Int | Nat | Float | SInt) as ana_cls =>
             Operators.replace_un_op_cls(op, ana_cls, None)
           | Some(Bool | String)
@@ -3332,7 +3336,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
