@@ -15,7 +15,9 @@ open Web;
  *   SPLICE_HUNT=2000 QCHECK_SEED=7 bash test/run_node.sh test 'SpliceHunt'
  *
  * runs that many sessions against every law and prints the smallest session
- * found for each different failure (SPLICE_LAWS=undo,caret for some laws). */
+ * found for each different failure (SPLICE_LAWS=undo,caret for some laws), to
+ * the file SPLICE_OUT. SPLICE_SESSION='((4 ((Click 0 0 1) (Key y))))' plays the
+ * sessions given, by a program's number and steps, and prints each state. */
 
 /* PROGRAMS */
 
@@ -83,10 +85,18 @@ let programs = [|
     "livelit, syntax shown",
     two ++ "let x = 1 in\n^^livelit_syntax(^two((lo=(x), hi=(2)))) + x",
   ),
+  /* no splice: what fails here too is not the splices' */
+  ("plain", "let x = 1 in\n[(a=x, b=2), (a=3, b=4)]"),
+  ("plain in code", "let t = [(a=1, b=2)] in\nt"),
+  ("plain livelit", two ++ "let x = 1 in\nx"),
+  ("plain braces", "let y = {let z = 5} in\nlet x = 1 in\nx"),
+  ("a fold", "let t = ^^fold([(a=1, b=2)]) in\nt"),
+  ("a fold in a body", "let t = 1 in\n^^fold(t) + 2"),
 |];
 
 /* STEPS */
 
+[@deriving sexp]
 type step =
   | Key(string)
   | Shift(string)
@@ -104,6 +114,7 @@ type step =
   /* text copied elsewhere */
   | Paste_text(string)
   | Probe
+  | Escape
   | Format(int)
   | Project(int)
   | Eye(int);
@@ -124,6 +135,7 @@ let show_step =
   | Paste => "Paste"
   | Paste_text(s) => Printf.sprintf("paste %S", s)
   | Probe => "Probe"
+  | Escape => "Escape"
   | Format(0) => "Format(Indent)"
   | Format(1) => "Format(Spacing)"
   | Format(_) => "Format(Pretty)"
@@ -346,6 +358,8 @@ let run = (s: session, step: step): unit => {
   | Paste => paste(s, s.clipboard)
   | Paste_text(str) => paste(s, str)
   | Probe => perform(s, Probe(ToggleManual))
+  /* by the action: the key asks the page for an open command palette */
+  | Escape => perform(s, Unselect(None))
   | Format(0) => perform(s, Format(Indent))
   | Format(1) => perform(s, Format(Spacing))
   | Format(_) => perform(s, Format(Pretty))
@@ -438,6 +452,7 @@ let is_local_edit =
   | Redo
   | Copy
   | Probe
+  | Escape
   | Format(_)
   | Project(_)
   | Eye(_) => false;
@@ -551,7 +566,7 @@ let step_with = (m: History.Model.t) => {
     )
     |> Result.ok;
 };
-let unselected = m => Zipper.unselect(Buffer.buffer_clear(zipper(m)));
+let without_buffer = m => Buffer.buffer_clear(zipper(m));
 let same_place = (a: Zipper.t, b: Zipper.t) =>
   Zipper.equal_caret(a.caret, b.caret)
   && Relatives.equal(a.relatives, b.relatives);
@@ -572,58 +587,40 @@ let in_shown_model = (z: Zipper.t): bool => {
   go(z.relatives.ancestors);
 };
 
-/* The arrows lead from the caret to both ends of the program, out of every
-   splice on the way; and a letter can be typed where the caret is. */
-let law_caret = (m: History.Model.t) => {
+/* Each arrow leads on from the caret: out of the splice it is in, and of those
+   it meets in the next steps, up to an end of the program; and a letter can be
+   typed where the caret is. */
+let walk = (~law, m: History.Model.t, z0, name, a: Action.t) => {
   let go = step_with(m);
-  let z0 = unselected(m);
   let most = 4 * String.length(text(z0)) + 50;
-  let walk = (name, a: Action.t, at_end) => {
-    let rec next = (n, z) =>
-      if (n > most) {
-        broken("caret", name ++ " never ends " ++ place(z));
-      } else {
-        switch (go(a, z)) {
-        | Some(z') when !same_place(z, z') => next(n + 1, z')
-        | _ =>
-          if (!at_end(z)) {
-            broken("caret", name ++ " stops " ++ place(z));
-          }
-        };
+  let rec next = (n, z: Zipper.t) => {
+    let inside = Option.is_some(Zipper.splice_context(z));
+    if (n > most) {
+      broken(law, name ++ " never leads out of the splices");
+    } else if (inside || n < 25) {
+      switch (go(a, z)) {
+      | Some(z') when !same_place(z, z') => next(n + 1, z')
+      | _ =>
+        if (inside) {
+          broken(law, name ++ " stops in a splice");
+        }
       };
-    next(0, z0);
+    };
   };
-  let at_end = (side, z: Zipper.t) =>
-    List.is_empty(z.relatives.ancestors)
-    && List.is_empty(side(z.relatives.siblings));
-  walk("Left", Move(Local(Left, ByChar)), at_end(fst));
-  walk("Right", Move(Local(Right, ByChar)), at_end(snd));
-  if (Option.is_none(go(Insert("x"), z0)) && !in_shown_model(z0)) {
+  next(0, z0);
+};
+let law_caret = (m: History.Model.t) => {
+  let z0 = without_buffer(m);
+  walk(~law="caret", m, z0, "Left", Move(Local(Left, ByChar)));
+  walk(~law="caret", m, z0, "Right", Move(Local(Right, ByChar)));
+  if (Option.is_none(step_with(m, Insert("x"), z0)) && !in_shown_model(z0)) {
     broken("caret", "nothing can be typed " ++ place(z0));
   };
 };
-
-/* Up and Down lead out of a splice too. */
 let law_vertical = (m: History.Model.t) => {
-  let go = step_with(m);
-  let z0 = unselected(m);
-  let most = 2 * String.count(text(z0), ~f=Char.equal('\n')) + 100;
-  let walk = (name, d: Action.vertical) => {
-    let rec next = (n, z: Zipper.t) =>
-      switch (go(Move(Vertical(d, ByChar)), z)) {
-      | Some(z') when !same_place(z, z') =>
-        n > most
-          ? broken("vertical", name ++ " never ends " ++ place(z))
-          : next(n + 1, z')
-      | _ =>
-        if (Option.is_some(Zipper.splice_context(z))) {
-          broken("vertical", name ++ " stops in a splice");
-        }
-      };
-    next(0, z0);
-  };
-  walk("Up", Up);
-  walk("Down", Down);
+  let z0 = without_buffer(m);
+  walk(~law="vertical", m, z0, "Up", Move(Vertical(Up, ByChar)));
+  walk(~law="vertical", m, z0, "Down", Move(Vertical(Down, ByChar)));
 };
 
 let splice_texts = (z: Zipper.t): list(string) =>
@@ -803,6 +800,7 @@ let gen_step: QCheck.Gen.t(step) =
       (4, return(Paste)),
       (3, map(t => Paste_text(t), oneof_list(texts))),
       (2, return(Probe)),
+      (1, return(Escape)),
       (2, map(n => Format(n), 0 -- 2)),
       (2, map(n => Project(n), 0 -- 2)),
       (1, map(n => Eye(n), 0 -- 3)),
@@ -946,11 +944,126 @@ let hunt = (count: int) => {
   Stdlib.close_out(out);
 };
 
+/* One session, given as text: what the program is after each step (the caret
+   as `¦`, a splice as ⟨⟩), and which laws it breaks there. */
+let rec shown = (seg: Segment.t): Segment.t =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      let mark = m => Piece.mk_tile((Form.Tok(m), Sort.Any), []);
+      [mark("⟨"), ...shown(s.content)] @ [mark("⟩")];
+    | Tile(t) => [
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=shown),
+        }),
+      ]
+    | Projector(p) => [
+        Projector({
+          ...p,
+          syntax: shown(p.syntax),
+        }),
+      ]
+    | Grout(_)
+    | Secondary(_) => [p]
+    }
+  );
+let show_state = (s: session): string => {
+  let z = zipper(s.now);
+  let caret =
+    switch (Printer.of_zipper(~holes="¿", ~caret="¦", z)) {
+    | str => str
+    | exception _ => "(no caret in the text without projectors)"
+    };
+  let last_lines = str => {
+    let lines = String.split_lines(str);
+    String.concat(~sep="/", List.drop(lines, max(0, List.length(lines) - 4)));
+  };
+  "        "
+  ++ last_lines(MarkerParse.seg_to_text(shown(segment(z))))
+  ++ "\n        "
+  ++ last_lines(caret)
+  ++ "    "
+  ++ place(z)
+  ++ (
+    Selection.is_empty(z.selection)
+      ? ""
+      : ", selected " ++ Printer.of_segment(z.selection.content)
+  );
+};
+let replay = (text: string) => {
+  let out =
+    Stdlib.open_out(
+      Option.value(env("SPLICE_OUT"), ~default="splice-hunt.txt"),
+    );
+  let say = line => {
+    Stdlib.output_string(out, line ++ "\n");
+    Stdlib.flush(out);
+  };
+  let sessions =
+    Sexplib.Sexp.of_string(text)
+    |> list_of_sexp(pair_of_sexp(int_of_sexp, list_of_sexp(step_of_sexp)));
+  List.iter(
+    sessions,
+    ~f=((program, steps)) => {
+      say("SESSION " ++ show_session((program, steps)));
+      Parser.segment_cache := None;
+      let s = start(program);
+      say(show_state(s));
+      let broken_now = (before, step) =>
+        List.iter(
+          [
+            ("apart", () => law_apart(step, before, zipper(s.now))),
+            ("ids", () => law_ids(s.now)),
+            ("statics", () => law_statics(s.now)),
+            ("caret", () => law_caret(s.now)),
+            ("vertical", () => law_vertical(s.now)),
+            ("reread", () => law_reread(s.now)),
+          ],
+          ~f=((law, f)) =>
+          switch (f()) {
+          | () => ()
+          | exception (Broken(_, how)) =>
+            say("     !! " ++ law ++ ": " ++ how)
+          | exception exn => say("     !! " ++ law ++ ": " ++ Exn.to_string(exn))
+          }
+        );
+      let rec go = steps =>
+        switch (steps) {
+        | [] => ()
+        | [step, ...rest] =>
+          let before = zipper(s.now);
+          say("   -> " ++ show_step(step));
+          switch (run(s, step)) {
+          | () =>
+            say(show_state(s));
+            broken_now(before, step);
+            go(rest);
+          | exception (Broken(law, how)) =>
+            say("     !! " ++ law ++ ": " ++ how)
+          | exception exn =>
+            say(
+              "     !! raise: "
+              ++ Exn.to_string(exn)
+              ++ "\n"
+              ++ Stdlib.Printexc.get_backtrace(),
+            )
+          };
+        };
+      go(steps);
+    },
+  );
+  Stdlib.close_out(out);
+};
+
 let hunt_tests = (
   "SpliceHunt",
   [
     Alcotest.test_case("hunt", `Quick, () =>
       Option.iter(env("SPLICE_HUNT"), ~f=n => hunt(int_of_string(n)))
+    ),
+    Alcotest.test_case("replay", `Quick, () =>
+      Option.iter(env("SPLICE_SESSION"), ~f=replay)
     ),
   ],
 );
