@@ -323,7 +323,7 @@ let aliases: list(((string, string), list(string))) = [
   (("palette", "textarea-margin"), ["textarea-v-stripe"]),
   (("palette", "textarea-rule"), ["textarea-h-stripe"]),
   (("palette", "textarea-rule-selected"), ["textarea-h-strip-selected"]),
-  (("editor", "string"), ["token-string-lit", "token-incomplete"]),
+  (("palette", "string"), ["token-string-lit"]),
   (("editor", "comment"), ["token-comment"]),
   (("editor", "selection"), ["shard-selected"]),
   (
@@ -336,7 +336,7 @@ let aliases: list(((string, string), list(string))) = [
   ),
   (
     ("palette", "attention-4"),
-    ["border-warning", "surface-warning", "text-warning"],
+    ["border-warning", "surface-warning", "text-warning", "token-incomplete"],
   ),
   (("palette", "doc-1"), ["surface-highlight-a", "text-doc-1"]),
   (("palette", "doc-2"), ["surface-highlight-b", "text-doc-2"]),
