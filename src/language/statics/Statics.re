@@ -3649,23 +3649,15 @@ and upat_to_info_map =
           custom_statics: None,
         });
 
-      List.exists(~f=l => String.equal(name, l), duplicate_bindings)
-        ? {
-          add(
-            ~rule_ty=unknown,
-            ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
-        }
-        : add(
-            ~rule_ty=unknown,
-            ~marks=[],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
+      add(
+        ~rule_ty=unknown,
+        ~marks=
+          List.mem(duplicate_bindings, name, ~equal=String.equal)
+            ? [Mark.DuplicateVar(name, unknown)] : [],
+        ~ctx=Ctx.extend(ctx, entry),
+        ~constraint_=Coverage.Constraint.Truth,
+        m,
+      );
 
     | Tuple(ps) =>
       let expected_labels =
