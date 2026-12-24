@@ -1152,7 +1152,7 @@ module View = {
           Language.Shown.of_run(
             current_editor.editor.state.zipper.refractors.sample_focus,
             /* the samples that it was last drawn with */
-            current_editor.editor.syntax.shape_dyn_map,
+            current_editor.editor.syntax.sources.dynamics,
           ),
         ~info_map=current_editor.statics.info_map,
       );

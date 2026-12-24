@@ -28,11 +28,15 @@ let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
   | m => m
   };
 
+let parsed: Util.PhysMemo.t(Exp.t, option(value)) = Util.PhysMemo.create();
+
 let parse = (_sort: Sort.t, exp: Exp.t): option(value) =>
-  switch (CardSyntax.any_to_state(Exp(exp))) {
-  | Some((Exp, c)) => Some(c)
-  | _ => None
-  };
+  Util.PhysMemo.find_or_add(parsed, exp, ~compute=() =>
+    switch (CardSyntax.any_to_state(Exp(exp))) {
+    | Some((Exp, c)) => Some(c)
+    | _ => None
+    }
+  );
 
 let init = (_: value) => { mode: Show };
 let empty = { mode: Show };
