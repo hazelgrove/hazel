@@ -86,6 +86,14 @@ the tests that were reported, and are followed by the number of such shards.
   fails too, unless it asked for `--help` or a list. One shard of a split run
   may start none; the run then fails only if no shard ran a test.
 
+Dune caches a `dune build @test-quick`, `@runtest` or `@test-perf` that passed,
+and answers the next one from the cache, without a word, unless a file or a
+setting that changes the result differs (`test/dune` lists the settings). The
+JUnit report is restored with it: `junit_tests.xml` from `runtest`,
+`junit_tests_quick.xml` from `test-quick`, both in `_build/default/test/`. The
+number of processes is not such a setting, so add `--force` to see a cached run
+happen, for example with `HAZEL_TEST_SHARDS=1`.
+
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one
 having run nor break if one has. Coverage can differ by a few points between

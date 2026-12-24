@@ -281,19 +281,26 @@ test('under dune, logs are kept outside the build context', () => {
 
 // Dune reuses a rule's last success unless a dependency changed, and it takes
 // an (env_var) to make a variable one.
-test('dune reruns the suite when a setting that selects tests changes', () => {
+test('dune reruns the suite when a setting that changes its result does', () => {
   const rules = fs.readFileSync(path.join(__dirname, 'dune'), 'utf8')
     .split(/^(?=\()/m)
     .filter((stanza) => stanza.includes('%{dep:run_node.sh}'));
   // runtest, test-quick and test-perf, whose one process has no shards.
   assert.equal(rules.length, 3);
   for (const rule of rules) {
-    const shards = rule.includes('(alias test-perf)')
-      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_SHARDS'];
-    for (const name of [...shards, 'ALCOTEST_QUICK_TESTS', 'ALCOTEST_TAGS']) {
+    const suite = rule.includes('(alias test-perf)')
+      ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
+        'QCHECK_LONG_FACTOR'];
+    const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
+      'ALCOTEST_TAGS', 'ALCOTEST_BAIL'];
+    for (const name of names) {
       assert.ok(rule.includes(`(env_var ${name})`),
         `${rule}does not declare ${name}`);
     }
+    assert.ok(rule.includes('%{bin:node}'), `${rule}does not depend on node`);
+    // The number of shards changes no result, and as a dependency would keep
+    // machines that differ in it from sharing one.
+    assert.ok(!rule.includes('(env_var HAZEL_TEST_SHARDS)'), rule);
   }
 });
 

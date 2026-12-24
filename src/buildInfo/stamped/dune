@@ -1,0 +1,13 @@
+(library
+ (name buildInfoStamped)
+ (implements buildInfo))
+
+(rule
+ (targets BuildInfo.ml)
+ (deps
+  (universe)
+  (:script ../../../scripts/build-info.sh))
+ (action
+  (with-stdout-to
+   %{targets}
+   (run bash %{script}))))

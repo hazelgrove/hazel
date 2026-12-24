@@ -1,0 +1,10 @@
+; The commit, branch and pull request a build came from. A virtual library, so
+; that the CLI and the tests can link fixed values (fixed/) and not be rebuilt,
+; or the tests rerun, on each commit. The web app gets the real ones (stamped/)
+; by naming neither.
+
+(library
+ (name buildInfo)
+ (wrapped false)
+ (virtual_modules BuildInfo)
+ (default_implementation buildInfoStamped))

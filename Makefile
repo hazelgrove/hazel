@@ -178,10 +178,8 @@ ci-check:
 # per-push `ci-test-quick` run's job, and instrumenting only makes a multi-hour
 # run slower.
 #
-# --force because the runtest alias is otherwise cached, and dune does not track
-# QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
-# settings that select tests), so an env-only change would be a no-op against a
-# cached result.
+# --force so that the suite runs even if dune has cached a result for this seed
+# and factor.
 ci-extended:
 	QCHECK_LONG=1 dune runtest --force
 
