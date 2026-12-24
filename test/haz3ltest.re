@@ -220,7 +220,11 @@ let suites =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
+    @ [
+      Test_CodeColors.tests,
+      Test_ExplainThis.tests,
+      Test_RefractorShift.tests,
+    ],
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 

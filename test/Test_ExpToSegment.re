@@ -1562,6 +1562,24 @@ end|}),
       {|ModuleExp: nested module keyword|},
       {|module M = { module N = { let x = 1 } } in M|},
     ),
+    roundtrip_test({|ModuleExp: hole binder|}, {|module ? = 1 in 2|}),
+    roundtrip_test({|ModuleExp: LLM hole binder|}, {|module ?? = 1 in 2|}),
+    test_case("ModuleExp: an empty binder prints as grout", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "module \xc2\xbf = 1 in 2",
+        Printer.of_segment(
+          ~holes="\xc2\xbf",
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            IdTagged.FreshGrammar.(
+              Exp.(module_exp(MPat.empty_hole(), int(1), int(2)))
+            ),
+          ),
+        ),
+      )
+    ),
     /* Module: with module keyword item */
     roundtrip_test(
       {|Module: module keyword item|},

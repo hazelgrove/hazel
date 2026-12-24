@@ -18,6 +18,41 @@ let typ_label = function
   | NonLabel -> ExplicitNonlabelType
   | LabelHole -> UnknownType(EmptyHole)
   | IllSortedLabel t -> InvalidTyp t
+
+(* Whether a type contains an unparenthesized form looser than `:` in the
+   editor (leading `+`, bare `+` sums, `poly`, `abs`, `rec`, or `⧖`) at its edge
+   before a second `:` in mpat. Checking the left side too rejects forms like
+   `+A -> Int : Bool`, where MakeTerm and Menhir disagree. *)
+let rec open_for_colon = function
+  | PolyType (_, _)
+  | TypAbsType (_, _)
+  | RecType (_, _)
+  | SumTyp _
+  | BinHoleTyp (_, _) -> true
+  | ArrowType (t1, t2)
+  | ProdExtension (t1, t2)
+  | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | TypParamAp (t, _) -> open_for_colon t
+  | TypTuple _
+  | ParenTyp _
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | UnknownType _
+  | TupleType _
+  | ArrayType _
+  | TypVar _
+  | InvalidTyp _
+  | ProofOfType _
+  | LabelType _
+  | ExplicitNonlabelType
+  | TupLabelType (_, _)
+  | IndicationTyp _
+  | Sig _ -> false
 %}
 
 
@@ -276,6 +311,33 @@ expIdent:
     | POLY { "poly" }
     | REC { "rec" }
 
+(* The keywords the lexer makes of the base types' names, `Unknown` and
+   `Internal`. As in the editor, each is an ordinary name where an
+   expression, pattern or module binder stands. *)
+%inline baseTypName:
+    | INT_TYPE { "Int" }
+    | SINT_TYPE { "SInt" }
+    | NAT_TYPE { "Nat" }
+    | FLOAT_TYPE { "Float" }
+    | BOOL_TYPE { "Bool" }
+    | STRING_TYPE { "String" }
+    | VOID_TYPE { "Void" }
+    | UNKNOWN { "Unknown" }
+    | INTERNAL { "Internal" }
+
+(* The same keywords as types. The editor has no base type called `Unknown`
+   or `Internal`, so alone each is a type variable. *)
+%inline baseTyp:
+    | INT_TYPE { IntType }
+    | SINT_TYPE { SIntType }
+    | NAT_TYPE { NatType }
+    | FLOAT_TYPE { FloatType }
+    | BOOL_TYPE { BoolType }
+    | STRING_TYPE { StringType }
+    | VOID_TYPE { VoidType }
+    | UNKNOWN { TypVar("Unknown") }
+    | INTERNAL { TypVar("Internal") }
+
 label:
     | l = IDENT { LabelName l }
     | l = QUOTED_LABEL { LabelName l }
@@ -320,13 +382,7 @@ typ:
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
+    | t = baseTyp { t }
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
@@ -390,12 +446,7 @@ nonAscriptingPat:
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
-    | INT_TYPE { ConstructorPat("Int", None) }
-    | SINT_TYPE { ConstructorPat("SInt", None) }
-    | NAT_TYPE { ConstructorPat("Nat", None) }
-    | FLOAT_TYPE { ConstructorPat("Float", None) }
-    | BOOL_TYPE { ConstructorPat("Bool", None) }
-    | STRING_TYPE { ConstructorPat("String", None) }
+    | n = baseTypName { ConstructorPat(n, None) }
     | p = expIdent { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
@@ -435,7 +486,7 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 55 shift/reduce states and 2 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
@@ -444,7 +495,7 @@ funAscAtom:
       grammar), so all three stay parameter-level. After `FUN UNIT`,
       COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
       parity.
-   2. 52 s/r states on UNIT after a complete exp or pat: `()` could be
+   2. 49 s/r states on UNIT after a complete exp or pat: `()` could be
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
       `pat ⧖ pat` productions add one each.
@@ -506,12 +557,7 @@ ascTyp:
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
+    | t = baseTyp { t }
     | UNIT { TupleType([]) }
     | QUESTION { UnknownType(EmptyHole) }
     | t = tupleType { t }
@@ -584,12 +630,7 @@ exp:
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
-    | INT_TYPE { Constructor("Int", None) }
-    | SINT_TYPE { Constructor("SInt", None) }
-    | NAT_TYPE { Constructor("Nat", None) }
-    | FLOAT_TYPE { Constructor("Float", None) }
-    | BOOL_TYPE { Constructor("Bool", None) }
-    | STRING_TYPE { Constructor("String", None) }
+    | n = baseTypName { Constructor(n, None) }
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
@@ -615,10 +656,7 @@ exp:
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
-    | MODULE; i = expIdent; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(i), e1, e2) } %prec LET_EXP
-    | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(c), e1, e2) } %prec LET_EXP
-    | MODULE; i = expIdent; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(i), t), e1, e2) } %prec LET_EXP
-    | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(c), t), e1, e2) } %prec LET_EXP
+    | MODULE; mp = mpat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(mp, e1, e2) } %prec LET_EXP
     | i = ifExp { i }
     | TRUE { Atom (Bool true) }
     | f = funExp {f}
@@ -661,16 +699,35 @@ exp:
 modItemExp:
     | e = exp { e } %prec MOD_ITEM_EXP
 
+(* A module binder, MakeTerm's MPat sort: a name of either case (base-type
+   keywords included), a hole, or an ascription. MakeTerm reads `_` there as
+   an invalid token. *)
+mpat:
+    | i = expIdent { VarMPat(i) }
+    | c = CONSTRUCTOR_IDENT { VarMPat(c) }
+    | n = baseTypName { VarMPat(n) }
+    | QUESTION { EmptyHoleMPat }
+    | WILD { InvalidMPat("_") }
+    /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
+       MakeTerm. Reject a second `:` after a type with an unparenthesized
+       form looser than `:` in the editor. */
+    | mp = mpat; COLON; t = typ {
+        match mp with
+        | AscMPat(_, t1) when open_for_colon t1 ->
+            raise Stdlib.Parsing.Parse_error
+        | AscMPat _
+        | VarMPat _
+        | InvalidMPat _
+        | EmptyHoleMPat -> AscMPat(mp, t)
+      }
+
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
     (* Bare tuples, as at an expression let *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(p, e) }
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
-    | MODULE; i = expIdent; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(i), e) }
-    | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(c), e) }
-    | MODULE; i = expIdent; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(i), t), e) }
-    | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(c), t), e) }
+    | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
     | e = modItemExp { ModItemExp(e) }
 
