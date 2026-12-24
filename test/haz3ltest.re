@@ -21,14 +21,46 @@ let shard =
 /* Whether any case was started. */
 let ran_a_case = ref(false);
 
-let note_run = ((name, speed, run)) => (
+/* The processor time each case that ran took, latest first, for
+   bench/test_times.py: Alcotest's report has no times. Processor time, as
+   the shards and whatever else the machine does would stretch any other. */
+let times = ref([]);
+
+let cpu_seconds = () => {
+  open Js_of_ocaml.Js;
+  let usage =
+    Unsafe.meth_call(Unsafe.pure_js_expr("process"), "cpuUsage", [||]);
+  let field = name => float_of_number(Unsafe.get(usage, name));
+  (field("user") +. field("system")) /. 1e6;
+};
+
+let note_run = (title, (name, speed, run)) => (
   name,
   speed,
   () => {
     ran_a_case := true;
-    run();
+    let before = cpu_seconds();
+    Exn.protect(~f=run, ~finally=() =>
+      times := [(title, name, cpu_seconds() -. before), ...times^]
+    );
   },
 );
+
+/* One line per case: its suite, its name and the seconds, separated by tabs. */
+let write_times = file => {
+  let plain = String.map(~f=c => Char.is_whitespace(c) ? ' ' : c);
+  Stdlib.Out_channel.with_open_text(file, out =>
+    List.iter(List.rev(times^), ~f=((title, name, seconds)) =>
+      Stdlib.Printf.fprintf(
+        out,
+        "%s\t%s\t%.4f\n",
+        plain(title),
+        plain(name),
+        seconds,
+      )
+    )
+  );
+};
 
 /* How to rerun each case that failed in this shard, latest first. */
 let reruns = ref([]);
@@ -209,7 +241,9 @@ let suites =
       Test_RefractorShift.tests,
     ],
   )
-  |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
+  |> List.map(~f=((title, cases)) =>
+       (title, List.map(cases, ~f=note_run(title)))
+     );
 
 let run_suites = () => {
   /* run_and_report always runs Alcotest with and_exit=false so it can produce a
@@ -217,15 +251,15 @@ let run_suites = () => {
      function exit with the test status rather than raise Test_error. */
   let (suite, exit_with_test_status) =
     run_and_report(~and_exit=true, ~argv=Stdlib.Sys.argv, name, suites);
-  Junit.to_file(
-    Junit.make([suite]),
+  let report =
     /* Empty counts as unset, as in run_node.sh. */
     switch (Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH")) {
     | None
     | Some("") => "junit_tests.xml"
     | Some(path) => path
-    },
-  );
+    };
+  Junit.to_file(Junit.make([suite]), report);
+  write_times(Stdlib.Filename.remove_extension(report) ++ ".times");
   if (!List.is_empty(reruns^)) {
     Stdlib.print_endline(
       "\nThe numbers above count this shard's cases only. To rerun a failure:",
