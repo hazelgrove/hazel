@@ -14,6 +14,12 @@
      on the type only.
    - [visits]: any other recursion, also under binders ([under]).
 
+   What makes a new object of a part that it has nothing to change in takes that
+   from whoever goes through the type next. So the reading of a signature's items
+   on their own (Typ.resolved_items) goes through all of them as one, keeps what
+   refers to nothing outside it as it is (Typ.furthest_ref), and is done once for
+   each signature.
+
    A map of expressions leaves their types alone if it is given nothing for them
    (TermBase.Typ.map_term).
 

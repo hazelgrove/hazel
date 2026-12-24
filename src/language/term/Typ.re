@@ -846,50 +846,57 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
+    /* What refers to nothing out there stays the object it is: a signature
+       that many hold would else be another one in each. */
     let rec go = ty =>
-      if (!has_member_ref(ty)) {
+      if (furthest_ref(ty) < up) {
         ty;
       } else {
         map_term(
           ~f_typ=
             (continue, ty) =>
-              TypWalk.visit(
-                visits,
-                ty,
-                () => {
-                  let ty = map_names(~f=go, ty);
-                  let (term, rewrap) = unwrap(ty);
-                  switch (term) {
-                  | TypeMember(member) =>
-                    member.up >= up ? f(~out=member.up - up, member, ty) : ty
-                  | Sig(Closed(items)) =>
-                    let inside = at_depth(~up=up + 1);
-                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                    |> rewrap;
-                  | ProofOf(_) => ty
-                  | Sig(Open(_))
-                  | Unknown(_)
-                  | Atom(_)
-                  | DrvQuoteTy(_)
-                  | Deferral
-                  | Label(_)
-                  | Var(_)
-                  | Parens(_)
-                  | Projector(_)
-                  | List(_)
-                  | Arrow(_)
-                  | Sum(_)
-                  | Prod(_)
-                  | Rec(_)
-                  | Poly(_)
-                  | TypAbs(_)
-                  | TypParamAp(_)
-                  | TypTuple(_)
-                  | ProdProjection(_)
-                  | ProdExtension(_) => continue(ty)
-                  };
-                },
-              ),
+              furthest_ref(ty) < up
+                ? ty
+                : TypWalk.visit(
+                    visits,
+                    ty,
+                    () => {
+                      let ty = map_names(~f=go, ty);
+                      let (term, rewrap) = unwrap(ty);
+                      switch (term) {
+                      | TypeMember(member) =>
+                        member.up >= up
+                          ? f(~out=member.up - up, member, ty) : ty
+                      | Sig(Closed(items)) =>
+                        let inside = at_depth(~up=up + 1);
+                        Sig(
+                          Closed(ClosedSig.map(Sig.map_typ(inside), items)),
+                        )
+                        |> rewrap;
+                      | ProofOf(_) => ty
+                      | Sig(Open(_))
+                      | Unknown(_)
+                      | Atom(_)
+                      | DrvQuoteTy(_)
+                      | Deferral
+                      | Label(_)
+                      | Var(_)
+                      | Parens(_)
+                      | Projector(_)
+                      | List(_)
+                      | Arrow(_)
+                      | Sum(_)
+                      | Prod(_)
+                      | Rec(_)
+                      | Poly(_)
+                      | TypAbs(_)
+                      | TypParamAp(_)
+                      | TypTuple(_)
+                      | ProdProjection(_)
+                      | ProdExtension(_) => continue(ty)
+                      };
+                    },
+                  ),
           ty,
         );
       };
@@ -1229,45 +1236,61 @@ let rec members_seen = (ty: t): members_seen =>
    (`this.T`, `this.I.T`) is replaced by what it refers to, the member's
    definition or, given the module path [self] the signature is read through, the
    member of that path (`self.T`, `self.I.T`). */
-let resolved_items =
-    (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
-    : list(Sig.t) => {
+let resolved_items:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.t) = {
+  /* Found once for each signature that is read on its own, so that what is in it
+     is the same objects each time.
+     VALID for good: it depends on the signature alone. */
+  let table = ObjectTable.create();
   let rec go = (~self: option(t), s): list(Sig.t) => {
     let items = ClosedSig.items(Sig.closed(s));
     /* A path from outside finds the later members too, and the one whose type
        it is in. */
     let all = Sig.members(items);
-    let (_, rev) =
-      List.fold_left(
-        ~f=
-          ((members, acc), item: Sig.t) => {
-            let item =
-              Sig.map_typ(
-                map_member_refs(~f=(member, _) =>
-                  switch (self) {
-                  | Some(self) when !hidden_in_path(all, member) =>
-                    let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
-                    project(self, [name, ...path]);
-                  /* A path to nothing is unknown, as any is. */
-                  | Some(_)
-                  | None =>
-                    member_of(members, member)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
-                  }
-                ),
-                item,
-              );
-            let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
-              };
-            (members, [item, ...acc]);
-          },
-        ~init=([], []),
-        items,
-      );
-    List.rev(rev);
+    /* One way through the types of all the items, as they can share what is in
+       them. It starts anew at a member that was referred to before it was
+       declared, or twice declared: what refers to it is another type from
+       there on. */
+    let asked = ref([]);
+    let through = (members: ref(list(Sig.member))) =>
+      map_member_refs(~f=(member, _) => {
+        if (!List.mem(asked^, member.root, ~equal=Grammar.equal_member_root)) {
+          asked := [member.root, ...asked^];
+        };
+        switch (self) {
+        | Some(self) when !hidden_in_path(all, member) =>
+          let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
+          project(self, [name, ...path]);
+        /* A path to nothing is unknown, as any is. */
+        | Some(_)
+        | None =>
+          member_of(members^, member)
+          |> Option.value(~default=Unknown(Internal) |> temp)
+        };
+      });
+    let members = ref([]);
+    let read = ref(through(members));
+    List.map(
+      items,
+      ~f=item => {
+        let item = Sig.map_typ(read^, item);
+        switch (Sig.member_of_item(item)) {
+        | Some(member) =>
+          members := [member, ...members^];
+          let root: Grammar.member_root =
+            switch (member) {
+            | Val(name, _) => ValueRoot(name)
+            | TypeManifest(name, _) => TypeRoot(name)
+            };
+          if (List.mem(asked^, root, ~equal=Grammar.equal_member_root)) {
+            asked := [];
+            read := through(members);
+          };
+        | None => ()
+        };
+        item;
+      },
+    );
   }
   /* Whether `self.M.T` may lead elsewhere than to the `T` of the type `M`: a
      label on the way is a module's if there is one (project_named). */
@@ -1298,7 +1321,10 @@ let resolved_items =
       switch (members_seen(ty), path) {
       | (_, []) => Some(ty)
       | (Signature(Closed(_) as s), [name, ...rest]) =>
-        let members = Sig.members(go(~self=None, s));
+        let members =
+          Sig.members(
+            ObjectTable.find_or_add(table, s, () => go(~self=None, s)),
+          );
         let type_ = Sig.find_type_def(members, name);
         switch (rest, Sig.find_value(members, name), type_) {
         | ([], _, _)
@@ -1317,7 +1343,11 @@ let resolved_items =
       };
     Option.value(through, ~default=project(ty, path));
   };
-  go(~self, s);
+  (~self=?, s) =>
+    switch (self) {
+    | Some(_) => go(~self, s)
+    | None => ObjectTable.find_or_add(table, s, () => go(~self=None, s))
+    };
 };
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>

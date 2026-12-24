@@ -139,6 +139,33 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.x", n - 1);
 
+/* type S0 = { type T = Int; let x : T } in
+   type S1 = { type T = Int; let x : T; let a : S0; let b : S0 } in ...
+   let m : S{n-1} = ? in let u : ? = m in
+   type O = + N + C(S{n-1}) in let o : O = N in let c = o == o in
+   [1000, 1001, ...]
+   Each signature declares a type, and two members share the one below, which
+   is 2^n places of the last. What goes through a type takes it once (TypWalk).
+   The module goes through `?`, and a value whose type has the signature is
+   compared, which asks whether there is a function in it. The list is there for the stages that go into no type. */
+let shared_signatures = (n: int): string =>
+  repeat(n, i =>
+    i == 0
+      ? "type S0 = { type T = Int; let x : T } in\n"
+      : Printf.sprintf(
+          "type S%d = { type T = Int; let x : T; let a : S%d; let b : S%d } in\n",
+          i,
+          i - 1,
+          i - 1,
+        )
+  )
+  ++ Printf.sprintf(
+       "let m : S%d = ? in\nlet u : ? = m in\ntype O = + N + C(S%d) in\nlet o : O = N in\nlet c = o == o in [%s]",
+       n - 1,
+       n - 1,
+       String.concat(", ", List.init(n, lit)),
+     );
+
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
    text. */
@@ -343,6 +370,12 @@ let all: list(t) = [
   {
     name: "module chain",
     text: module_chain,
+    edit_after: middle_lit,
+    largest: 32,
+  },
+  {
+    name: "shared signatures",
+    text: shared_signatures,
     edit_after: middle_lit,
     largest: 32,
   },

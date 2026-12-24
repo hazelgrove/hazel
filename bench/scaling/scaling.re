@@ -187,6 +187,10 @@ let known: list(exception_) = {
        fits as 2.6 to 2.7, too much for 2. */
     hold(3., Statics, ["type chain"]),
     hold(2., Edit, ["type chain"]),
+    /* A module that goes through `?` is cast once for each level that modules
+       are in each other, the innermost first (StaticsBase.at_unknown), and each
+       cast is at the whole type. */
+    hold(2., Statics, ["shared signatures"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

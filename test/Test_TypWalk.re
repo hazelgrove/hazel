@@ -134,6 +134,27 @@ let signatures_of_two = (n: int, leaf: Typ.t): Typ.t => {
     );
   ty;
 };
+/* Each mentions the type of the one around it too, so to read that one is to
+   make this one anew, but once for its two members. */
+let signatures_of_outer_type = (n: int, leaf: Typ.t): Typ.t => {
+  let inner =
+    List.fold(
+      List.init(n, ~f=Fn.id),
+      ~init=leaf,
+      ~f=(ty, _) => {
+        let both =
+          t(
+            Prod([
+              Unlabeled(own_type()),
+              Unlabeled(own_type(~up=1, ())),
+              Unlabeled(ty),
+            ]),
+          );
+        of_type(both, both);
+      },
+    );
+  of_type(inner, own_type());
+};
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -587,6 +608,9 @@ let shapes = [
   ("doubled", doubled),
   ("labeled", labeled),
   ("signatures", signature),
+  ("signatures of a type", signature_of_type),
+  ("signatures of the two before", signatures_of_two),
+  ("signatures of a type further out", signatures_of_outer_type),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
@@ -627,6 +651,16 @@ let pairs = n =>
   "type R0 = Int in "
   ++ chain(n, (i, before) =>
        Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+     );
+let signatures = n =>
+  "type S0 = { type T = Int; let x : T } in "
+  ++ chain(n, (i, before) =>
+       Printf.sprintf(
+         "type S%d = { type T = Int; let x : T; let a : S%d; let b : S%d }",
+         i,
+         before,
+         before,
+       )
      );
 let applied = (i, before) =>
   Printf.sprintf("type R%d = F(R%d, R%d)", i, before, before);
@@ -730,6 +764,22 @@ let programs = [
     ++ Printf.sprintf(
          "let x : R%d = ? in let y : ? = x in let z : R%d = y in 1",
          n,
+         n,
+       )
+  ),
+  /* Each signature declares a type, and two members share the one below. */
+  program("a program with signatures of a type that go through ?", n =>
+    signatures(n)
+    ++ Printf.sprintf(
+         "let x : S%d = ? in let y : ? = x in let z : S%d = y in 1",
+         n,
+         n,
+       )
+  ),
+  program("a program that compares what can hold modules of a type", n =>
+    signatures(n)
+    ++ Printf.sprintf(
+         "type O = + N + C(S%d) in let x : O = N in let y = x == x in 1",
          n,
        )
   ),
