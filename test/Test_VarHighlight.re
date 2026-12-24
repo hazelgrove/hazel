@@ -1267,6 +1267,40 @@ let test_value_member_highlight = {
         ~name="i",
         "module M = { module i = { let x = 1 } } in M.i.x",
       );
+      /* Shadowed type member in a module resolves to its last binding. */
+      let shadowed =
+        statics(
+          parse_exp(
+            "module M = { type T = Int; type T = Bool; let y : T = true } in let z : M.T = true in z",
+          ),
+        );
+      let last_t_binder =
+        Id.Map.fold(
+          nodes(shadowed), ~init=None, ~f=(~key as _, ~data as info, acc) =>
+          switch (info) {
+          | Info.InfoMod({
+              user_term: { term: ModType(tp, { term: Atom(Bool), _ }), _ },
+              _,
+            }) =>
+            Some(TPat.rep_id(tp))
+          /* Only the second `type T = Bool` declaration is the target. */
+          | _ => acc
+          }
+        )
+        |> Option.value_exn;
+      let mt_label = label(shadowed, "T");
+      let mt_parent =
+        Info.parent_id_of(mt_label)
+        |> Option.value_exn
+        |> Id.Map.find_exn(shadowed);
+      List.iter([mt_label, mt_parent], ~f=info =>
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "shadowed module type member goes to last binding",
+          Some(last_t_binder),
+          Statics.Map.binding_site_of(shadowed, info),
+        )
+      );
     },
   );
 };
@@ -1482,6 +1516,38 @@ let value_projection = {
       check_site(false, "let xs : [?] = [] in xs.a");
       check_site(false, "let x : Int..a = 1 in x");
       check_site(false, "(fun x -> x).a");
+      check_site(false, "[[(a = 1)]].a");
+      check_site(false, "type S = A in A.a");
+      check_site(false, "typfun A -> fun x : A -> x.a");
+      check_site(false, "(typfun A -> 1).a");
+      check_site(false, "let x : `a` = `a` in x.a");
+      check_site(~count=2, false, "typfun A -> fun x : A..b -> x.a");
+      check_site(false, "typfun A -> fun x : A ... (b = Int) -> x.a");
+      check_site(false, "let x : rec T -> T = ? in x.a");
+      /* A MultiHole label under Dot has no binding site. */
+      let mh =
+        IdTagged.FreshGrammar.(
+          Label.multi_hole([Exp(Exp.int(1)), Exp(Exp.int(2))])
+        );
+      let dot_mh =
+        IdTagged.FreshGrammar.(
+          Exp.dot(
+            Exp.tuple_entries([TupleEntry.labeled("a", Exp.int(1))]),
+            mh,
+          )
+        );
+      let m = statics(dot_mh);
+      let mh_site =
+        Option.bind(
+          Statics.Map.lookup(Label.rep_id(mh), m),
+          ~f=Statics.Map.binding_site_of(m),
+        );
+      check(
+        option(testable(Id.pp, Id.equal)),
+        "multihole label in Dot",
+        None,
+        mh_site,
+      );
       check_site(
         ~count=2,
         true,
