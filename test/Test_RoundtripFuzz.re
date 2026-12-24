@@ -48,9 +48,9 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
   };
 };
 
-/* What breaks "one form, one piece" in a program: pieces that share an id,
+/* What breaks "one form, one piece" in a segment: pieces that share an id,
    and tiles whose shards are not in order or not distinct. */
-let split_forms = (z: Zipper.t): list(string) => {
+let split_forms_of_segment = (seg: Segment.t): list(string) => {
   let show = (p: Piece.t) =>
     switch (p) {
     | Tile(t) => String.concat(~sep=" ", Tile.effective_label(t))
@@ -67,7 +67,7 @@ let split_forms = (z: Zipper.t): list(string) => {
       | Projector(_) => [p]
       }
     );
-  let all = pieces(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let all = pieces(seg);
   let shared =
     List.map(all, ~f=p => (Piece.id(p), p))
     |> Id.Map.of_alist_multi
@@ -86,6 +86,9 @@ let split_forms = (z: Zipper.t): list(string) => {
     |> List.map(~f=show);
   shared @ disordered;
 };
+
+let split_forms = (z: Zipper.t): list(string) =>
+  split_forms_of_segment(Zipper.unselect_and_zip(~erase_buffer=true, z));
 
 /* The tokens of a program from left to right, each with what it is: one by
    itself, or a delimiter of a form that has all of them, or of one that has
@@ -1074,6 +1077,27 @@ let split_form_regressions = {
         ~program="x+",
         ~edits=[backspace, Undo, insert("]")],
         ~expected="x+?]¦",
+      ),
+      Alcotest.test_case(
+        "completion after undoing a deletion does not reuse the deleted piece's id",
+        `Quick,
+        () => {
+          let z0 = type_string("let a = x+");
+          ignore(apply(z0, Destruct(Local(Left, ByChar))): Zipper.t);
+          /* Undo restores z0 without running Perform.go; completion must not
+             mint the missing body grout with the cached id of `+`. */
+          let completed =
+            CanonicalCompletion.complete_segment_deep(
+              ~sort=Sort.Exp,
+              Zipper.unselect_and_zip(~erase_buffer=true, z0),
+            ).
+              completed_seg;
+          Alcotest.(check(list(string)))(
+            "no duplicate ids in completed segment",
+            [],
+            split_forms_of_segment(completed),
+          );
+        },
       ),
       split_form_case(
         "empty paste over a selection with loose brackets",

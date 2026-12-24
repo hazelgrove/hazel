@@ -922,22 +922,29 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  /* An id that Destruct.capture kept for a grout is good for the edit that
-     deleted its piece. Left over for a later one, it could name two pieces:
-     undo may have brought that piece back. */
+  /* An id that Destruct.capture kept for a grout is good only for the edit
+     that deleted its piece. Clear it on exit too so it cannot leak into
+     completion or regrouting after undo has brought that piece back. */
   Grout.cache_id(None);
-  let (a, z) = resolve(~settings, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
-  act(
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
+  Fun.protect(
+    ~finally=() => Grout.cache_id(None),
+    () => {
+      let (a, z) = resolve(~settings, a, state.zipper);
+      let reformat = reformat(~settings, a, z);
+      act(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper: z,
+        },
+      )
+      |> Result.map(~f=z' =>
+           settle(~statics, ~was=z, ~root, a, z') |> reformat
+         );
     },
-  )
-  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
+  );
 };
