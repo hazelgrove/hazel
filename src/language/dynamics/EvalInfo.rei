@@ -1,7 +1,12 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type pin_witness = {
+  pinned: list(Util.Id.t),
+  present: list(Util.Id.t),
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll(option(list(Util.Id.t)))
-  | ProbeTargets(SubexpProbeTargets.t, option(list(Util.Id.t)));
+  | ProbeAll(option(pin_witness))
+  | ProbeTargets(SubexpProbeTargets.t, option(pin_witness));
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {

@@ -1,20 +1,32 @@
 open Util;
 
+/* With the pinned call and its distinct ids present in the program, so
+ * replacing an inner call site with a fresh id invalidates both its enclosing
+ * definition and any outer cached call (e.g. an inline lambda in `map`). */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type pin_witness = {
+  pinned: list(Id.t),
+  present: list(Id.t),
+};
+
+let equal_pin_witness = (a: pin_witness, b: pin_witness): bool =>
+  List.equal(Id.equal, a.pinned, b.pinned)
+  && List.equal(Id.equal, a.present, b.present);
+
 /* Witness for incremental-eval cache invalidation when probing changes.
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  /* with the pinned call, if it is made within the subexpression */
-  | ProbeAll(option(list(Id.t)))
-  | ProbeTargets(SubexpProbeTargets.t, option(list(Id.t)));
+  | ProbeAll(option(pin_witness))
+  | ProbeTargets(SubexpProbeTargets.t, option(pin_witness));
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
   | (ProbeAll(pin_a), ProbeAll(pin_b)) =>
-    Option.equal(List.equal(Id.equal), pin_a, pin_b)
+    Option.equal(equal_pin_witness, pin_a, pin_b)
   | (ProbeTargets(a, pin_a), ProbeTargets(b, pin_b)) =>
     SubexpProbeTargets.equal(a, b)
-    && Option.equal(List.equal(Id.equal), pin_a, pin_b)
+    && Option.equal(equal_pin_witness, pin_a, pin_b)
   | (ProbeAll(_), ProbeTargets(_))
   | (ProbeTargets(_), ProbeAll(_)) => false
   };
@@ -77,20 +89,41 @@ let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool => {
   };
 };
 
-/* The application that the top level makes to come to the pinned call, and what
- * it is in. */
+/* The applications that make up the pinned call, and what they are in:
+ * outermost for the cached call itself, and any inner ones so that replacing
+ * an inner call with a fresh id invalidates its enclosing definition too. */
 let around_pinned =
     (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
-    : Id.Map.t(unit) =>
-  Option.bind(pinned, ~f=List.last)
-  |> Option.bind(~f=id =>
-       Id.Map.find(info_map, id)
-       |> Option.map(~f=info => [id, ...Info.ancestors_of(info)])
-     )
-  |> Option.value(~default=[])
-  |> List.fold_left(~init=Id.Map.empty, ~f=(ids, id) =>
-       Id.Map.set(ids, ~key=id, ~data=())
-     );
+    : (Id.Map.t(unit), option(pin_witness)) =>
+  switch (pinned) {
+  | None => (Id.Map.empty, None)
+  | Some(call) =>
+    let (around, present_rev) =
+      List.fold_left(
+        call, ~init=(Id.Map.empty, []), ~f=((ids, present), id) =>
+        if (List.mem(present, id, ~equal=Id.equal)) {
+          (ids, present);
+        } else {
+          switch (Id.Map.find(info_map, id)) {
+          | None => (ids, present)
+          | Some(info) =>
+            let ids =
+              List.fold_left(
+                [id, ...Info.ancestors_of(info)], ~init=ids, ~f=(ids, id) =>
+                Id.Map.set(ids, ~key=id, ~data=())
+              );
+            (ids, [id, ...present]);
+          };
+        }
+      );
+    (
+      around,
+      Some({
+        pinned: call,
+        present: List.rev(present_rev),
+      }),
+    );
+  };
 
 let of_info_map =
     (
@@ -100,13 +133,13 @@ let of_info_map =
       info_map: StaticsBase.Map.t,
     )
     : t => {
-  let around_pinned = around_pinned(pinned, info_map);
+  let (around_pinned, witness) = around_pinned(pinned, info_map);
   {
     statics:
       Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
         switch (info) {
         | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-          let pinned_here = Id.Map.mem(around_pinned, id) ? pinned : None;
+          let pinned_here = Id.Map.mem(around_pinned, id) ? witness : None;
           Some({
             elab_term,
             co_ctx,

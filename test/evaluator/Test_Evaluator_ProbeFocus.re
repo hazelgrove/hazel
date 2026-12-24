@@ -3187,6 +3187,36 @@ classify(5)|},
       },
     ),
     test_case(
+      "Replacing an inner call site of a nested or map pin ends the pin",
+      `Quick,
+      () => {
+        /* 1. Nested call inside a separate helper: probe on row 5 is on `1 + h(x)` */
+        let code = "let h(z) =\nlet c = z + 1 in\nc * 2\nin\nlet f(x) =\nlet a = 1 + h(x) in\na * 3\nin\nlet g(y) =\nlet b = y + 10 in\nb * 4\nin\nlet r = f(5) in\nlet s = g(1) in\nr + s";
+        let t = At_caret.in_f(~row=1, code);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let in_f =
+          t |> At_caret.pin(call) |> At_caret.move(5, 5) |> At_caret.finish;
+        At_caret.has_pin("in f", Some(call), in_f);
+        let retyped =
+          in_f
+          |> At_caret.retype(~row=5, ~from=12, ~until=16, "h(x)")
+          |> At_caret.finish;
+        At_caret.has_pin("h(x) typed anew ends pin", None, retyped);
+        /* 2. Inner call inside an inline lambda passed to map */
+        let code_map = "let double(x) =\nx * 2\nin\nlet r = map([1, 2], fun n ->\n1 + double(n)\n) in\nr";
+        let t = At_caret.in_f(~row=1, code_map);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let in_r =
+          t |> At_caret.pin(call) |> At_caret.move(4, 5) |> At_caret.finish;
+        At_caret.has_pin("in map lambda", Some(call), in_r);
+        let retyped =
+          in_r
+          |> At_caret.retype(~row=4, ~from=4, ~until=13, "double(n)")
+          |> At_caret.finish;
+        At_caret.has_pin("double(n) typed anew ends pin", None, retyped);
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {
