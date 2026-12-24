@@ -1450,6 +1450,38 @@ let tests = (
         /* A definition that is no function is not recursive. */
         same(true, "fun f -> let f = f in f", "fun g -> let f = g in f");
         same(false, "fun f -> let f = f in f", "fun g -> let f = f in f");
+        /* Nor is one bound by a pattern that is not a variable or a tuple
+           of them. */
+        List.iter(
+          ["[f]", "((f, h), k)"],
+          ~f=p => {
+            let def = f =>
+              " = "
+              ++ (
+                String.equal(p, "[f]")
+                  ? "fun x -> " ++ f ++ "(x)"
+                  : "(fun x -> " ++ f ++ "(x), fun x -> x, fun x -> x)"
+              );
+            List.iter(
+              [
+                f => "let " ++ p ++ def(f) ++ " in 0",
+                f => "{let " ++ p ++ def(f) ++ "}",
+              ],
+              ~f=program => {
+                same(
+                  true,
+                  "fun f -> " ++ program("f"),
+                  "fun g -> " ++ program("g"),
+                );
+                same(
+                  false,
+                  "fun f -> " ++ program("f"),
+                  "fun g -> " ++ program("f"),
+                );
+              },
+            );
+          },
+        );
       },
     ),
     test_case(

@@ -65,3 +65,75 @@ let detect = (pat: Pat.t) => {
   match_inner_binder(inner_pat)
   |> Option.map(~f=((fn, args)) => (fn, args, ret_ty));
 };
+
+let rec is_var = (pat: Pat.t): option(Var.t) => {
+  switch (pat.term) {
+  | Parens(pat)
+  | Projector(_, pat)
+  | TupLabel(_, pat)
+  | Asc(pat, _) => is_var(pat)
+  | Var(v) => Some(v)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_, _)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Constructor(_)
+  | Ap(_) => None
+  };
+};
+
+let rec is_tuple_of_vars = (pat: Pat.t) =>
+  Option.is_some(is_var(pat))
+  || (
+    switch (pat.term) {
+    | Parens(pat)
+    | Projector(_, pat)
+    | Asc(pat, _)
+    | TupLabel(_, pat) => is_tuple_of_vars(pat)
+    | Tuple(pats) =>
+      pats |> List.for_all(~f=x => x |> is_var |> Option.is_some)
+    | Label(_)
+    | ExplicitNonlabel
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_, _)
+    | Var(_)
+    | Constructor(_)
+    | Ap(_) => false
+    }
+  );
+
+let rec get_num_of_vars = (pat: Pat.t) =>
+  switch (is_var(pat)) {
+  | Some(_) => Some(1)
+  | None =>
+    switch (pat.term) {
+    | Parens(pat)
+    | Projector(_, pat)
+    | Asc(pat, _)
+    | TupLabel(_, pat) => get_num_of_vars(pat)
+    | Tuple(pats) => is_tuple_of_vars(pat) ? Some(List.length(pats)) : None
+    | Label(_)
+    | ExplicitNonlabel
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_, _)
+    | Var(_)
+    | Constructor(_)
+    | Ap(_) => None
+    }
+  };

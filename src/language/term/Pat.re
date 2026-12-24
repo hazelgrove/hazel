@@ -133,52 +133,7 @@ let show_cls: cls => string =
   | ApFunc => "Function definition"
   | Asc => "Annotation";
 
-let rec is_var = (pat: t): option(Var.t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat)
-  | TupLabel(_, pat)
-  | Asc(pat, _) => is_var(pat)
-  | Var(v) => Some(v)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Cons(_, _)
-  | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Constructor(_)
-  | Ap(_) => None
-  };
-};
-
-let rec is_tuple_of_vars = (pat: t) =>
-  Option.is_some(is_var(pat))
-  || (
-    switch (pat.term) {
-    | Parens(pat)
-    | Projector(_, pat)
-    | Asc(pat, _)
-    | TupLabel(_, pat) => is_tuple_of_vars(pat)
-    | Tuple(pats) =>
-      pats |> List.for_all(~f=x => x |> is_var |> Option.is_some)
-    | Label(_)
-    | ExplicitNonlabel
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Cons(_, _)
-    | Var(_)
-    | Constructor(_)
-    | Ap(_) => false
-    }
-  );
+let is_var = FunctionPat.is_var;
 
 let rec get_var = (pat: t) => {
   switch (pat.term) {
@@ -202,30 +157,7 @@ let rec get_var = (pat: t) => {
   };
 };
 
-let rec get_num_of_vars = (pat: t) =>
-  switch (is_var(pat)) {
-  | Some(_) => Some(1)
-  | None =>
-    switch (pat.term) {
-    | Parens(pat)
-    | Projector(_, pat)
-    | Asc(pat, _)
-    | TupLabel(_, pat) => get_num_of_vars(pat)
-    | Tuple(pats) => is_tuple_of_vars(pat) ? Some(List.length(pats)) : None
-    | Label(_)
-    | ExplicitNonlabel
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Cons(_, _)
-    | Var(_)
-    | Constructor(_)
-    | Ap(_) => None
-    }
-  };
+let get_num_of_vars = FunctionPat.get_num_of_vars;
 
 let rec match_tup_label: t => option((LabeledTuple.label, t)) = p =>
   switch (p.term) {

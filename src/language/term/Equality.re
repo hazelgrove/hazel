@@ -195,26 +195,25 @@ and is_function = (settings, e: Exp.t): bool =>
   | Other => false
   };
 
-/* The variables in scope in the definitions [e1] and [e2] of [bound]. They
-   can call themselves if each is one function for each name (see
+/* The variables in scope in two definitions, which bind [bound]. They can
+   call themselves if each is as many functions as its pattern names (see
    [is_recursive] in Statics). */
 let alphas_in_defs =
     (
       settings,
       ~bound: Alphas.t(string),
       alphas_exp: Alphas.t(string),
-      e1: Exp.t,
-      e2: Exp.t,
+      def1: (Pat.t, Exp.t),
+      def2: (Pat.t, Exp.t),
     )
     : Alphas.t(string) => {
-  let binds_functions = def =>
-    switch (def_shape(settings, def)) {
-    | Functions(n) => n > 0 && n == List.length(bound)
-    | Module(_)
-    | Name(_)
-    | Other => false
+  let is_recursive = ((p, e)) =>
+    switch (FunctionPat.get_num_of_vars(p), def_shape(settings, e)) {
+    | (Some(num_vars), Functions(n)) => n > 0 && n == num_vars
+    | (None, _)
+    | (_, Module(_) | Name(_) | Other) => false
     };
-  binds_functions(e1) && binds_functions(e2)
+  is_recursive(def1) && is_recursive(def2)
     ? Alphas.combine(bound, alphas_exp) : alphas_exp;
 };
 
@@ -405,7 +404,13 @@ let equality =
         switch (pat'(p1, p2)) {
         | Some(alphas_exp') =>
           exp(
-            alphas_in_defs(settings, ~bound=alphas_exp', alphas_exp, e1, e3),
+            alphas_in_defs(
+              settings,
+              ~bound=alphas_exp',
+              alphas_exp,
+              (p1, e1),
+              (p2, e3),
+            ),
             alphas_typ,
             e1,
             e3,
@@ -768,7 +773,13 @@ let equality =
         pat_names_equal(alphas_exp, alphas_typ, p1, p2)
         |> Option.filter(~f=bound =>
              exp(
-               alphas_in_defs(settings, ~bound, alphas_exp, e1, e2),
+               alphas_in_defs(
+                 settings,
+                 ~bound,
+                 alphas_exp,
+                 (p1, e1),
+                 (p2, e2),
+               ),
                alphas_typ,
                e1,
                e2,
