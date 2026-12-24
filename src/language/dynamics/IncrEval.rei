@@ -85,7 +85,7 @@ let update_maps_after_binding:
    anything else, such as an argument. Evaluator (`in_place`) and ReusePass
    keep to that: elsewhere no entry is recorded or reused, and the reuse map
    is not kept up. And the term that is checked at an id is the one evaluated
-   there, with the names that one reads: EvalInfo takes both from the
+   there, with the names that one depends on: EvalInfo takes both from the
    elaborated program. */
 let reuse_check:
   (

@@ -2808,9 +2808,62 @@ let test_typfun_rename_invalidates_reuse = () => {
   );
 };
 
+/* A variable that nothing binds is not in the reuse map. An expression that
+ * reads it is reused while it stays unbound, and not once something binds it. */
+let test_unbound_variable_reuse = () => {
+  let renamed = (~from, ~to_, exp) =>
+    Exp.map_term(
+      ~f_pat=
+        (continue, p) =>
+          switch (p.term) {
+          | Var(x) when String.equal(x, from) => {
+              ...p,
+              term: Var(to_),
+            }
+          /* Only this name is changed, whatever other forms there are. */
+          | _ => continue(p)
+          },
+      exp,
+    );
+  let exp = parse_exp("let z = 2 in let x = y + 1 in let k = 55 in (x, k)");
+  let sum_id = ref(None);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | BinOp(_) => sum_id := Some(Exp.rep_id(e))
+          /* The program has one sum, whatever other forms there are. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    );
+  let sum_id = Option.value_exn(sum_id^);
+  let (_, _, prev) = eval_incr(exp);
+  let check_edit = (msg, ~reused, edited) => {
+    let (fresh, _, _) = eval_incr(edited);
+    let (incremental, _, _, plan) = eval_incr_with_plan(~prev, edited);
+    check(dhexp_typ, msg ++ ": result", fresh, incremental);
+    check(bool, msg ++ ": reused", reused, directly_reused(sum_id, plan));
+  };
+  check_edit(
+    "still unbound",
+    ~reused=true,
+    replace_int_lit(~from=55, ~to_=77, exp),
+  );
+  check_edit("now bound", ~reused=false, renamed(~from="z", ~to_="y", exp));
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "An unbound variable is reused until something binds it",
+      `Quick,
+      test_unbound_variable_reuse,
+    ),
     test_case(
       "Renaming a type function updates its name in incremental eval",
       `Quick,
