@@ -468,6 +468,91 @@ let random_ctxs =
     },
   );
 
+/* --- Ctx.added_bindings: what was put in front of a ctx --- */
+
+let var = (name): Ctx.entry =>
+  VarEntry({
+    name,
+    id: Id.mk(),
+    typ: Typ.fresh_atom(Int),
+    custom_statics: None,
+  });
+
+let check_added = (what, expected, ~after, ~before) =>
+  check(
+    list(string),
+    what,
+    expected,
+    List.map(Ctx.added_bindings(after, before).entries, ~f=entry_name),
+  );
+
+let added_bindings_tests = [
+  test_case(
+    "added_bindings: an extended ctx",
+    `Quick,
+    () => {
+      let before = Builtins.ctx_init(Some(Int));
+      let (x, y) = (var("x"), var("y"));
+      let after = extend_all(before, [x, y]);
+      check(
+        bool,
+        "the very entries, newest first",
+        true,
+        List.equal(
+          phys_equal,
+          Ctx.added_bindings(after, before).entries,
+          [y, x],
+        ),
+      );
+      check_added("nothing added", [], ~after=before, ~before);
+    },
+  ),
+  /* Rebuilt, a ctx shares no list with the one it extended. */
+  test_case(
+    "added_bindings: a rebuilt ctx",
+    `Quick,
+    () => {
+      let before = Builtins.ctx_init(Some(Int));
+      let after = extend_all(before, [var("x"), var("y")]);
+      let check_rebuilt = (what, rebuilt: Ctx.t) => {
+        check(
+          bool,
+          what ++ ": shares no list",
+          false,
+          phys_equal(List.drop(rebuilt.entries, 2), before.entries),
+        );
+        check_added(what, ["y", "x"], ~after=rebuilt, ~before);
+      };
+      check_rebuilt(
+        "of_entries",
+        Ctx.of_entries(List.map(after.entries, ~f=Fn.id)),
+      );
+      let ty = Typ.fresh_atom(Float);
+      check_rebuilt(
+        "retype",
+        Ctx.retype(after, ~init=(), ~f=((), _) => ((), Some(ty))),
+      );
+    },
+  ),
+  test_case(
+    "added_bindings: the arguments swapped",
+    `Quick,
+    () => {
+      let before = Builtins.ctx_init(Some(Int));
+      let after = extend_all(before, [var("x"), var("y")]);
+      check_added("nothing", [], ~after=before, ~before=after);
+    },
+  ),
+  test_case("added_bindings: from the empty ctx", `Quick, () =>
+    check_added(
+      "both",
+      ["y", "x"],
+      ~after=extend_all(Ctx.empty, [var("x"), var("y")]),
+      ~before=Ctx.empty,
+    )
+  ),
+];
+
 /* ~40 ctxs per program, spread across it: every name in each is looked
    up three ways, so all of a slide's thousands would be slow. */
 let sample = ctxs => {
@@ -514,5 +599,6 @@ let tests = (
         ),
       )
     ),
-  ],
+  ]
+  @ added_bindings_tests,
 );
