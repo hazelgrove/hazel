@@ -3568,6 +3568,27 @@ let operator_hole_operand_tests = {
         String.concat(List.init(50, ~f=_ => "a -> ")) ++ "x",
         Fn.apply_n_times(~n=50, arrow(evar("a")), evar("x")),
       ),
+      test_case(
+        "many holes nested on the right print in linear time",
+        `Quick,
+        () => {
+          let deep =
+            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
+          let start = Stdlib.Sys.time();
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              deep,
+            );
+          /* a tenth of a second, where quadratic time is 40 */
+          check(
+            bool,
+            "seconds",
+            true,
+            Float.(Stdlib.Sys.time() -. start < 10.),
+          );
+        },
+      ),
       prints_with_hole_as(
         "holes nested on the left",
         String.make(49, '(')

@@ -322,26 +322,17 @@ let atom_lexeme =
    beside it competes with for the operand between them. None where nothing is
    open: at an atom or a delimiter, before a prefix (`fun x -> …`) and after a
    postfix (`f(…)`). */
-type sides = {
-  left: option(Precedence.t),
-  right: option(Precedence.t),
-};
-let closed = {
-  left: None,
-  right: None,
-};
-let infix = p => {
-  left: Some(p),
-  right: Some(p),
-};
-let prefix = p => {
-  left: None,
-  right: Some(p),
-};
-let postfix = p => {
-  left: Some(p),
-  right: None,
-};
+type sides = Direction.t => option(Precedence.t);
+let closed: sides = _ => None;
+let infix = (p): sides => _ => Some(p);
+let prefix = (p): sides =>
+  fun
+  | Left => None
+  | Right => Some(p);
+let postfix = (p): sides =>
+  fun
+  | Left => Some(p)
+  | Right => None;
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
@@ -488,36 +479,38 @@ let rec sides = (piece: Any.t): sides =>
   }
 
 /* Its type has parens where it needs them, but see holds_terms. */
-and asc_sides = (t: Typ.t): sides => {
-  left: Some(Precedence.asc),
-  right: looser(Some(Precedence.asc), sides(Typ(t)).right),
-}
+and asc_sides = (t: Typ.t): sides =>
+  fun
+  | Left => Some(Precedence.asc)
+  | Right => looser(Some(Precedence.asc), sides(Typ(t), Right))
 
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
    before. */
-and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
+and hole_sides =
+    (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)): sides => {
   let own = Some(hole_precedence(sort, ann, pieces));
-  switch (op_lexeme(ann), pieces) {
-  | (_, []) => closed
-  | (None, [piece]) => sides(piece)
-  | (Some(_), [piece]) => {
-      left: None,
-      right: looser(own, sides(piece).right),
-    }
-  | (_, [first, ...rest]) => {
-      left: looser(own, sides(first).left),
-      right:
-        is_hole_application(ann, pieces)
-          ? None : looser(own, sides(List.last_exn(rest)).right),
-    }
-  };
+  /* A side is worked out when it is asked for: with the outer one of each
+     nested hole, a chain of them would take quadratic time. */
+  side =>
+    switch (op_lexeme(ann), pieces, side) {
+    | (_, [], _) => None
+    | (None, [piece], _) => sides(piece, side)
+    | (Some(_), [_], Left) => None
+    | (_, [first, ..._], Left) => looser(own, sides(first, Left))
+    | (_, _, Right) when is_hole_application(ann, pieces) => None
+    | (_, [_, ..._], Right) =>
+      looser(own, sides(List.last_exn(pieces), Right))
+    };
 };
 
 /* The loosest operator open on either side. */
 let external_precedence = (piece: Any.t): Precedence.t => {
-  let { left, right } = sides(piece);
-  Option.value(looser(left, right), ~default=Precedence.max);
+  let open_at = sides(piece);
+  Option.value(
+    looser(open_at(Left), open_at(Right)),
+    ~default=Precedence.max,
+  );
 };
 /* As an operand every sum takes parens: Menhir reads none bare. So does a
    binder in a tuple, for whoever reads it: `((poly t -> t), Int)`. */
@@ -922,9 +915,9 @@ let paren_juxtaposed =
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
   let operand = (i, piece) => {
-    let { left, right } = sides(piece);
-    (!after_operator(i) || reads_bare(Right, left))
-    && (i == last || reads_bare(Left, right))
+    let open_at = sides(piece);
+    (!after_operator(i) || reads_bare(Right, open_at(Left)))
+    && (i == last || reads_bare(Left, open_at(Right)))
       ? piece : enclose(piece);
   };
   let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
