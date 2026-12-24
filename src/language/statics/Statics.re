@@ -3203,9 +3203,10 @@ and uexp_to_info_map =
          Pass ~ana to expand so it can add sig type annotations to patterns.
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
-         ana. A member too many, or of another type than its pattern says, has
-         its error at its name. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression).
+         ana. A member too many, or whose own pattern gives it another type, has
+         its error at its name. Using ~ana here would double-count type
+         inconsistencies (once on the expansion's inner tuple, once on the
+         Module expression).
          A signature's members are looked for through its name. */
       let signature = MatchedTyp.head(ctx, ana);
       let lowered = ModuleHelpers.lower(~ctx, ~ana=signature, items);
