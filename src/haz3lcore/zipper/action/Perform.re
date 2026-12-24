@@ -437,12 +437,10 @@ let rec go =
     };
   | Cut =>
     /* System clipboard handling is done in Page.view handlers.
-       Deletion can COMPLETE a tile (removing junk between split
-       shards lets reassembly merge them), so the completion trigger
-       applies; ordinary un-settling deletions leave it silent. */
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Destruct.go(Local(Left, ByChar), z, ~root)
-    )
+       Deletion can complete a tile (completion trigger) or remove a
+       leading delimiter (lost-delimiter restore), matching Destruct. */
+    Destruct.go(Local(Left, ByChar), z, ~root)
+    |> Option.map(~f=after_edit(~edit=Deletion, ~before=z))
     |> return(Cant_destruct)
   | Copy =>
     /* System clipboard handling itself is done in Page.view handlers.

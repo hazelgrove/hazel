@@ -1999,6 +1999,20 @@ let pending_delimiter_tests = [
       );
     },
   ),
+  test_case(
+    "Cut reopens a paren at continuation level",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), string_to_ltr_actions("(\n1\n)"));
+      check(string, "closed", "(\n  1\n)¦", printer(z));
+      check(
+        string,
+        "reopened by Cut",
+        "(\n  1\n  ¦",
+        perform(z, [Select(Resize(Local(Left, ByChar))), Cut]) |> printer,
+      );
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
