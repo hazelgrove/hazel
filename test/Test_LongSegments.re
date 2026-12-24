@@ -96,6 +96,32 @@ let tests = (
         },
       ),
     ),
+    safe("put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], unfinished),
+          ancestors: [],
+        }),
+      )
+    ),
+    safe("rescan unfinished forms", on_each([unfinished], Segment.rescan)),
+    Alcotest.test_case(
+      "a form takes each delimiter once",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let own =
+          Tile.split_shards(Id.mk(), form, sort, [0, 1])
+          |> List.map(~f=Tile.to_piece);
+        let seg = own @ [tile(["in"]), tile(["in"])];
+        let taken =
+          List.count(Segment.rescan(seg), ~f=p =>
+            Id.equal(Piece.id(p), Piece.id(List.hd_exn(own)))
+          );
+        Alcotest.(check(int))("its delimiters", 3, taken);
+      },
+    ),
     safe(
       "siblings",
       on_each(

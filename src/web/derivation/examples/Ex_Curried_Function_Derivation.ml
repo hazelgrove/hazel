@@ -14,8 +14,8 @@ let exercise : DerivationExercise.spec =
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
-             7d130000-0000-4000-894f-7eb1f01610a1)(shape \
-             Convex))))))(ancestors())))(caret \
+             7d130000-0000-4000-894f-7eb1f01610a1)(shape Convex)(spaces \
+             0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
              -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
@@ -90,7 +90,7 @@ let exercise : DerivationExercise.spec =
              \")))))))))(Secondary((id \
              7a130000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \")))))))))(Grout((id 7c130000-0000-4000-894f-7eb1f01610a1)(shape \
-             Convex))))))(ancestors())))(caret \
+             Convex)(spaces 0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
              -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =

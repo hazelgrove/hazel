@@ -199,7 +199,7 @@ let exercise : Exercise.t =
                 62120000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 65120000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id fe110000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
@@ -222,8 +222,8 @@ let exercise : Exercise.t =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
-                fb110000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                fb110000-0000-4000-894f-7eb1f01610a1)(shape Convex)(spaces \
+                0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
@@ -279,7 +279,7 @@ let exercise : Exercise.t =
                 f7110000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 fa110000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id f9110000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =

@@ -183,7 +183,7 @@ let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   check(label_testable, "label: " ++ name, label, Form.label_of(id));
   /* TokInfix is a backup mold, so it is classified only where the token
      has no form of its own at the sort. Var-shaped delimiter prefixes
-     never reach it (Var/TyVar/TyVarP cover all four IDP sorts), but the
+     never reach it (Var/TyVar/TyVarP cover all the IDP sorts), but the
      symbolic prefixes `-` and `=` have operator forms at only some
      sorts, so e.g. `-` at Typ does classify as TokInfix. */
   check(
@@ -335,7 +335,20 @@ let check_remold = (sort: Sort.t, label: FormLabel.t): unit => {
     switch (label) {
     | [t] =>
       Form.is_infix_delimiter_op_prefix(t)
-      && List.mem([Sort.Exp, Pat, Typ, TPat], sort, ~equal=Sort.equal)
+      && List.mem(
+           [
+             Sort.Exp,
+             Pat,
+             Typ,
+             TPat,
+             Drv(Exp),
+             Drv(Pat),
+             Drv(Typ),
+             Drv(TPat),
+           ],
+           sort,
+           ~equal=Sort.equal,
+         )
     | _ => false
     };
   let tok_infix =

@@ -76,7 +76,7 @@ let exercise : Exercise.t =
                 91100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 92100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 70100000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
@@ -210,7 +210,7 @@ let exercise : Exercise.t =
                 6d100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 6e100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 2b100000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
@@ -264,8 +264,8 @@ let exercise : Exercise.t =
                     18100000-0000-4000-894f-7eb1f01610a1)(form(Compound \
                     CellJoin))))(Secondary((id \
                     29100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
-                    19100000-0000-4000-894f-7eb1f01610a1)(shape \
-                    Convex))))))(ancestors())))(caret \
+                    19100000-0000-4000-894f-7eb1f01610a1)(shape Convex)(spaces \
+                    0))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                  backup_text =
@@ -310,12 +310,12 @@ let exercise : Exercise.t =
                 n))(sort Pat)))(Secondary((id \
                 11100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \")))))))))(Grout((id \
-                04100000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex)))(Secondary((id \
+                04100000-0000-4000-894f-7eb1f01610a1)(shape Convex)(spaces \
+                0)))(Secondary((id \
                 15100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 16100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 02100000-0000-4000-894f-7eb1f01610a1)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
@@ -373,7 +373,7 @@ let exercise : Exercise.t =
                       9f0f0000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                       \"))))(Grout((id \
                       8a0f0000-0000-4000-894f-7eb1f01610a1)(shape \
-                      Convex))))))(ancestors())))(caret \
+                      Convex)(spaces 0))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
@@ -431,7 +431,7 @@ let exercise : Exercise.t =
                       b60f0000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                       \"))))(Grout((id \
                       a10f0000-0000-4000-894f-7eb1f01610a1)(shape \
-                      Convex))))))(ancestors())))(caret \
+                      Convex)(spaces 0))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
@@ -588,7 +588,7 @@ let exercise : Exercise.t =
                       \")))))))))(Secondary((id \
                       00100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
                       b80f0000-0000-4000-894f-7eb1f01610a1)(shape \
-                      Convex))))))(ancestors())))(caret \
+                      Convex)(spaces 0))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =

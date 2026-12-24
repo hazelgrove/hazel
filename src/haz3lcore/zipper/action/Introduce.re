@@ -238,8 +238,7 @@ module Make =
 
   let add_segment_to_zipper = (move_left, id, seg, z) => {
     z
-    |> Zipper.replace_selection(Left, seg, _)
-    |> Zipper.directional_unselect(Left, _)
+    |> Zipper.replace_selected(Left, seg)
     |> move_right_until_id(id, _)
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
