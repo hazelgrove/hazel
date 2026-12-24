@@ -112,6 +112,7 @@ module NegationChains = {
   let depth = 40;
   let chain = (negation: string): string =>
     String.concat(List.init(depth, ~f=_ => negation));
+  let closed = chain;
 
   let deep = [
     (
@@ -127,6 +128,21 @@ module NegationChains = {
       depth,
     ),
     (chain("- ") ++ "1.5", List.init(depth, ~f=_ => float), 0),
+    (
+      chain("- (case ") ++ "1.5" ++ closed(" | x => x end)"),
+      List.init(depth, ~f=_ => float),
+      0,
+    ),
+    (
+      chain("- (let x = ") ++ "1.5" ++ closed(" in x)"),
+      List.init(depth, ~f=_ => float),
+      0,
+    ),
+    (
+      chain("- (if true then ") ++ "1.5" ++ closed(" else 2.)"),
+      List.init(depth, ~f=_ => float),
+      0,
+    ),
   ];
 
   let check_all = programs =>
