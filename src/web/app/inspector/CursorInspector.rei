@@ -44,6 +44,8 @@ let tpat_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let label_info_view: Language.Info.label => Virtual_dom.Vdom.Node.t;
+
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
