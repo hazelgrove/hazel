@@ -445,6 +445,209 @@ let model_step_historic =
   ).
     historic;
 
+/* The ways a slide can leave the page. Each starts with a reply that no
+   autosave has seen, on the current slide, which has another before it when
+   `two` is set; `run` leaves that way and comes back. */
+let ways_out:
+  list((string, bool, (History.Model.t, Haz3lcore.Id.t) => History.Model.t)) = {
+  let go = (actions: list(Page.Update.t), m) =>
+    List.fold(actions, ~init=m, ~f=apply);
+  let delete: Page.Update.t = Editors(Scratch(DeleteSlide));
+  let add: Page.Update.t = Editors(Scratch(AddSlide));
+  let rename: Page.Update.t = Editors(Scratch(RenameSlide));
+  let to_scratch: Page.Update.t = Editors(SwitchMode(Scratch));
+  let to_doc: Page.Update.t = Editors(SwitchMode(Documentation));
+  let back = (actions, m, _) => go(actions, m);
+  /* a reload would find only what is stored */
+  let stored = (actions, m, _) => {
+    let name = (m: History.Model.t) =>
+      switch (m.current.editors) {
+      | Scratch(s) => List.nth_exn(s.scratchpads, s.current).name
+      | Documentation(_)
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => fail("expected scratch mode")
+      };
+    let left = go(actions, m);
+    let after =
+      ScratchMode.Persist.load_agent("scratch", name(m))
+      |> Option.value(~default=Agent.Persistent.persist(Agent.Utils.init()))
+      |> Agent.Persistent.unpersist;
+    with_editors(
+      left,
+      Scratch({
+        current: 0,
+        scratchpads: [
+          {
+            name: name(m),
+            dormant: false,
+            kind:
+              Code({
+                editor: scratchpad_of(m).editor,
+                agent: after,
+              }),
+          },
+        ],
+      }),
+    );
+  };
+  [
+    ("switching slides", true, stored([Editors(Scratch(SwitchSlide(0)))])),
+    ("deleting a slide", true, back([delete, undo])),
+    ("deleting the only slide", false, back([delete, undo])),
+    (
+      "deleting the only, renamed slide",
+      false,
+      back([rename, delete, undo]),
+    ),
+    (
+      "deleting a slide and adding one of its name",
+      true,
+      back([delete, add, undo, undo]),
+    ),
+    (
+      "deleting a slide and undoing it from another mode",
+      false,
+      back([delete, to_doc, to_scratch, undo, undo, undo]),
+    ),
+    ("renaming a slide", false, back([rename, to_doc, to_scratch])),
+    ("switching the mode", false, back([to_doc, to_scratch])),
+    (
+      "showing a config slide",
+      false,
+      back([Editors(ShowConfig(Shortcuts)), to_scratch]),
+    ),
+    ("undoing a switch of the mode", false, back([to_doc, undo])),
+    (
+      "redoing the addition of a slide",
+      false,
+      (m, _) => {
+        /* the reply is on the added slide */
+        let added = go([add], m);
+        let id = chat_id(added);
+        let added = go([assistant(llm_reply("Hello", id))], added);
+        let restored = go([undo, redo], added);
+        check(bool, "on the added slide", true, says(restored, id, "Hello"));
+        go([undo], restored);
+      },
+    ),
+    (
+      "redoing a switch of the mode",
+      false,
+      (m, id) => {
+        let back = go([to_doc, undo], m);
+        let back = go([assistant(llm_reply("Later", id))], back);
+        let again = go([redo, undo], back);
+        check(bool, "the later reply", true, says(again, id, "Later"));
+        again;
+      },
+    ),
+    (
+      "redoing a deletion and undoing it again",
+      true,
+      back([delete, undo, redo, undo]),
+    ),
+  ];
+};
+
+let way_out_tests =
+  List.map(ways_out, ~f=((label, two, run)) =>
+    test_case(
+      "a chat survives " ++ label,
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        HazelDB.cache := Util.Maps.StringMap.empty;
+        module Js = Js_of_ocaml.Js;
+        let global = Js.Unsafe.global;
+        let confirm: Js.Unsafe.any = Js.Unsafe.get(global, "confirm");
+        let prompt: Js.Unsafe.any = Js.Unsafe.get(global, "prompt");
+        Js.Unsafe.set(global, "confirm", Js.wrap_callback(_ => Js._true));
+        Js.Unsafe.set(
+          global,
+          "prompt",
+          Js.wrap_callback((_, _) => Js.string("Renamed")),
+        );
+        Exn.protect(
+          ~finally=
+            () => {
+              HazelDB.cache := saved;
+              Js.Unsafe.set(global, "confirm", confirm);
+              Js.Unsafe.set(global, "prompt", prompt);
+            },
+          ~f=
+            () => {
+              let m = mk_model();
+              let m = two ? apply(m, Editors(Scratch(AddSlide))) : m;
+              let m = apply(apply(m, insert("1")), Save);
+              let id = chat_id(m);
+              let m = apply(m, assistant(llm_reply("Hello", id)));
+              check(bool, "replied", true, says(run(m, id), id, "Hello"));
+            },
+        );
+      },
+    )
+  );
+
+/* An import replaces the chats, so the page it replaces must not be stored
+   over the file's. */
+let import_way_out_test =
+  test_case(
+    "an import's chats are not written over by the page it replaces",
+    `Quick,
+    () => {
+      let saved = HazelDB.cache^;
+      HazelDB.cache := Util.Maps.StringMap.empty;
+      Exn.protect(
+        ~finally=() => HazelDB.cache := saved,
+        ~f=
+          () => {
+            let m = apply(apply(mk_model(), insert("1")), Save);
+            let m = apply(m, assistant(llm_reply("Hello", chat_id(m))));
+            let theirs = Agent.Utils.init();
+            let slide = (name, agent) =>
+              ScratchMode.Scratchpad.{
+                name,
+                kind:
+                  CodePersist({
+                    editor:
+                      Some(
+                        CellEditor.Model.persist(scratchpad_of(m).editor),
+                      ),
+                    agent: Agent.Persistent.persist(agent),
+                  }),
+              };
+            let persistent: ScratchMode.Model.persistent = (
+              1,
+              [
+                slide("Scratchpad 1", theirs),
+                slide("Imported 2", Agent.Utils.init()),
+              ],
+            );
+            let scratch =
+              persistent
+              |> ScratchMode.Model.sexp_of_persistent
+              |> Sexplib.Sexp.to_string;
+            Editors.StoreMode.save(Scratch);
+            let json = import_json(~scratch, settings_of(m));
+            let _ = apply(m, Globals(FinishImportAll(Some(json))));
+            let stored =
+              ScratchMode.Persist.load_agent("scratch", "Scratchpad 1")
+              |> Option.value_exn;
+            check(
+              bool,
+              "the file's chat",
+              true,
+              Haz3lcore.Id.Map.mem(
+                stored.chat_system.chat_map,
+                theirs.chat_system.current,
+              ),
+            );
+          },
+      );
+    },
+  );
+
 let tests = (
   "Undo",
   [
@@ -2728,5 +2931,7 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ way_out_tests
+  @ [import_way_out_test],
 );

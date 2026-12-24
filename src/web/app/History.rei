@@ -8,6 +8,7 @@ module Model: {
     full_import: bool,
     user_autoprobe: Haz3lcore.AutoProbe.t,
     stored_work: option(list((string, string))),
+    gone_chats: list((string, Agent.Persistent.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

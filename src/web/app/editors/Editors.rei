@@ -18,8 +18,12 @@ module Model: {
   /* `model`, from the undo history, with the header editors of its exercises
      open or closed as they are now; `from` is what the page shows. */
   let with_present_editing: (~from: t, t) => t;
-  /* The slides that have a chat, and where they are. */
-  let chat_slides: t => (mode, list(string));
+  /* What is on screen and in memory among the slides that have chats. */
+  let chat_slides: t => (mode, option((int, list((string, bool)))));
+  /* The slides of `from` that `model`, in the same mode, no longer has, with
+     their chats; and `model` with such chats put back. */
+  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
+  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;

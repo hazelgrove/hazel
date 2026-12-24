@@ -86,17 +86,47 @@ module Model = {
     | Config(_) => model
     };
 
-  /* The slides that have a chat, and where they are. */
-  let chat_slides = (model: t): (mode, list(string)) => (
+  /* What is on screen and in memory among the slides that have chats. */
+  let chat_slides =
+      (model: t): (mode, option((int, list((string, bool))))) => (
     mode_of(model),
     switch (model) {
     | Scratch(m)
-    | Documentation(m) => ScratchMode.Model.scratchpad_names(m)
+    | Documentation(m) =>
+      Some((
+        m.current,
+        List.map(m.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) =>
+          (s.name, s.dormant)
+        ),
+      ))
     | Tutorial(_)
     | Exercises(_)
-    | Config(_) => []
+    | Config(_) => None
     },
   );
+
+  /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
+     stored. */
+  let gone_chats = (~from: t, model: t) =>
+    switch (from, model) {
+    | (Scratch(from), Scratch(m))
+    | (Documentation(from), Documentation(m)) =>
+      ScratchMode.Model.gone_chats(~from, m)
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      []
+    };
+
+  let with_chats = (chats, model: t): t =>
+    switch (chats, model) {
+    | ([], _) => model
+    | (_, Scratch(m)) => Scratch(ScratchMode.Model.with_chats(chats, m))
+    | (_, Documentation(m)) =>
+      Documentation(ScratchMode.Model.with_chats(chats, m))
+    | (_, Tutorial(_) | Exercises(_) | Config(_)) => model
+    };
 
   let mode_string: t => string =
     fun
@@ -410,7 +440,6 @@ module Update = {
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
     | (SwitchMode(mode), _) =>
       WorkerClient.cancel();
-      Store.save_chats(model);
       (
         switch (mode) {
         | Scratch =>
@@ -454,7 +483,6 @@ module Update = {
       Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
-      Store.save_chats(model);
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),

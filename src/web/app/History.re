@@ -14,7 +14,11 @@ module Model = {
 
      `stored_work` is set on a redo entry of an import: the slides and
      exercises not open in `state` exist only in storage, which autosave writes
-     over once the import is undone. */
+     over once the import is undone.
+
+     `gone_chats` are those of the slides `state` has and the page it was taken
+     for does not (deleted, or an addition undone). `state` holds no chats, and
+     storage holds them by name, which another slide may take. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
@@ -22,6 +26,7 @@ module Model = {
     full_import: bool,
     user_autoprobe: Haz3lcore.AutoProbe.t,
     stored_work: option(list((string, string))),
+    gone_chats: list((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -121,6 +126,31 @@ module Update = {
       ~autoprobe=state.globals.settings.autoprobe_mode,
     );
 
+  /* Every change of the page, by an action or by a step through history, passes
+     here, so this is where slides that leave it have their chats kept: stored
+     if the slide is no longer on screen, and returned, for the history entry,
+     if it no longer exists. An import's own action stores nothing, as the
+     file's chats are stored by then; an import and its undo and redo replace
+     slides rather than delete them. */
+  let leave =
+      (
+        ~stores: bool,
+        ~replaces: bool,
+        ~from: Editors.Model.t,
+        editors: Editors.Model.t,
+      )
+      : list((string, Agent.Persistent.t)) => {
+    if (stores
+        && !
+             Poly.equal(
+               Editors.Model.chat_slides(from),
+               Editors.Model.chat_slides(editors),
+             )) {
+      Editors.Store.save_chats(from);
+    };
+    replaces ? [] : Editors.Model.gone_chats(~from, editors);
+  };
+
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
@@ -136,16 +166,6 @@ module Update = {
          still pending, EvalResult.calculate requests it again. */
       WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
-      /* before keep_environment reads any chat from storage, or leaves an
-         imported slide dormant */
-      if (entry.full_import
-          || !
-               Poly.equal(
-                 Editors.Model.chat_slides(model.current.editors),
-                 Editors.Model.chat_slides(entry.state.editors),
-               )) {
-        Editors.Store.save_chats(model.current.editors);
-      };
       let stored_work =
         undo && entry.full_import ? Some(Editors.Store.stored_work()) : None;
       Option.iter(entry.stored_work, ~f=Editors.Store.put_back);
@@ -155,6 +175,17 @@ module Update = {
           ~full_import=entry.full_import,
           entry.state,
         );
+      let current = {
+        ...current,
+        editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
+      };
+      let gone_chats =
+        leave(
+          ~stores=true,
+          ~replaces=entry.full_import,
+          ~from=model.current.editors,
+          current.editors,
+        );
       let left =
         Model.{
           state: entry_state(model.current),
@@ -162,6 +193,7 @@ module Update = {
           full_import: entry.full_import,
           user_autoprobe: user_autoprobe(model.current),
           stored_work,
+          gone_chats,
         };
       Page.Update.sync_tutorial_settings(
         ~replaces_settings=entry.full_import,
@@ -214,6 +246,14 @@ module Update = {
           action,
           model.current,
         );
+      let full_import = Page.Update.is_full_import(action);
+      let gone_chats =
+        leave(
+          ~stores=!full_import,
+          ~replaces=full_import,
+          ~from=model.current.editors,
+          current.model.editors,
+        );
       if (current.historic) {
         let new_stack = [
           {
@@ -222,9 +262,10 @@ module Update = {
               Model.{
                 state: entry_state(model.current),
                 focus,
-                full_import: Page.Update.is_full_import(action),
+                full_import,
                 user_autoprobe,
                 stored_work: None,
+                gone_chats,
               },
           },
           ...model.undo_stack,

@@ -153,6 +153,49 @@ module Model = {
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
+  /* The loaded slides of `from` that `model` no longer has, with their chats.
+     A slide is known by its chats, as a new one may take its name. */
+  let gone_chats = (~from: t, model: t): list((string, Agent.Persistent.t)) => {
+    let has_chat_of = (agent: Agent.Model.t, s: Scratchpad.t) =>
+      switch (s.kind) {
+      | Code(c) =>
+        phys_equal(c.agent, agent)
+        || Id.Map.existsi(agent.chat_system.chat_map, ~f=(~key, ~data as _) =>
+             Id.Map.mem(c.agent.chat_system.chat_map, key)
+           )
+      | Drv(_) => false
+      };
+    List.filter_map(from.scratchpads, ~f=(s: Scratchpad.t) =>
+      switch (s.dormant, s.kind) {
+      | (false, Code({ agent, _ }))
+          when !List.exists(model.scratchpads, ~f=has_chat_of(agent)) =>
+        Some((s.name, Agent.Persistent.persist(agent)))
+      | (false, Code(_) | Drv(_))
+      | (true, Code(_) | Drv(_)) => None
+      }
+    );
+  };
+
+  /* `model` with these chats, on the slides of these names. */
+  let with_chats = (chats: list((string, Agent.Persistent.t)), model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind, List.Assoc.find(chats, s.name, ~equal=String.equal)) {
+        | (Code({ editor, agent: _ }), Some(chat)) => {
+            ...s,
+            kind:
+              Code({
+                editor,
+                agent: Agent.Persistent.unpersist(chat),
+              }),
+          }
+        | (Code(_), None)
+        | (Drv(_), _) => s
+        }
+      ),
+  };
+
   /* The assistant has no undo steps of its own, so an undo entry holds none of
      its state: each slide carries this one instead, until
      Persist.with_present_chats gives the slide its own. */
@@ -358,11 +401,11 @@ module Persist = {
     };
   };
 
-  /* For when slides are about to leave the page. The page holds the only up to
-     date copy of their chats, which undo does not restore, and autosave may not
-     have run since they changed; it also saves only the current slide. The
-     stored code and slide list are left alone: they may be an import's, or
-     hold what an undo has just taken back. */
+  /* For when a slide has left the screen (History.leave). The page holds the
+     only up to date copy of the chats, which undo does not restore, and
+     autosave may not have run since they changed; it also saves only the
+     current slide. The stored code and slide list are left alone: they may be
+     an import's, or hold what an undo has just taken back. */
   let save_chats = (prefix: string, model: Model.t): unit =>
     List.iter(model.scratchpads, ~f=(sp: Scratchpad.t) =>
       switch (sp.dormant, sp.kind) {
@@ -995,8 +1038,6 @@ module Update = {
         );
       if (confirmed) {
         WorkerClient.cancel();
-        /* undo brings the slide back, with its chats as stored */
-        Persist.save_chats(is_documentation ? "doc" : "scratch", model);
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
