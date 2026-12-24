@@ -109,6 +109,21 @@ let left_typ t =
 (* Types around a `⧖`, likewise. *)
 let hole_typ t1 t2 = BinHoleTyp (left_typ t1, left_typ t2)
 
+(* A type after `.`. The editor reads `A . proof_of 1 end` and
+   `A . Unknown Internal` as projecting the first word (`proof_of` or
+   `Unknown`), not the whole multi-token type operand. *)
+let rec typ_proj_rhs = function
+  | ProofOfType _ | UnknownType Internal -> give_up ()
+  | IndicationTyp t ->
+      ignore (typ_proj_rhs t : typ);
+      IndicationTyp t
+  | ( ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
+    | NatType | VoidType | SumTyp _ | UnknownType EmptyHole | TupleType _
+    | ArrayType _ | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _
+    | InvalidTyp _ | PolyType (_, _) | RecType (_, _) | LabelType _
+    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _)
+    | ProdExtension (_, _) | Sig _ ) as t -> t
+
 (* A sum with no leading `+`. *)
 let sum_of head rest =
   let entries = head :: rest in
@@ -628,7 +643,7 @@ typ_no_hole:
    `A -> B.c` is `A -> (B.c)`. *)
 typ_proj:
     | t = typ_operand { t }
-    | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, t2) }
+    | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
 
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
