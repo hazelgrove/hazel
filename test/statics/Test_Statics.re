@@ -17,6 +17,7 @@ let tests =
     Test_ModuleDesign.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,
+    Test_StaticsBase.tests,
     Test_Info.tests,
     Test_Mark.tests,
     Test_Statics_MemoKey.tests,

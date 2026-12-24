@@ -16,7 +16,13 @@ and term = (t): Typ.term =>
   | Const(n) => Var(TyVar.of_written("c" ++ Int.to_string(n)))
   | Var(x) => Var(TyVar.of_written(x))
   | List(t) => List(to_typ(t))
-  | Prod(ts) => Prod(List.map(ts, ~f=to_typ))
+  /* No entry has a label here, as in TypReference, nor may a `?` have one. */
+  | Prod(ts) =>
+    Prod(
+      List.map(ts, ~f=t =>
+        TupleEntry.close_type_if(true, Unlabeled(to_typ(t)))
+      ),
+    )
   | Sum(cs) =>
     Sum(
       List.map(cs, ~f=((c, t)) =>

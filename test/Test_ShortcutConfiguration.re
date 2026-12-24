@@ -42,15 +42,15 @@ let expected_type_rejects_non_shortcut_leaf = () => {
   module A = Web.ShortcutAction;
   let bad_term =
     IdTagged.FreshGrammar.Exp.(
-      tuple(
+      tuple_entries(
         List.map(
           ~f=
             s =>
-              tup_label(
-                label(A.section_label(s)),
-                tuple(
+              labeled(
+                A.section_label(s),
+                tuple_entries(
                   List.map(
-                    ~f=a => tup_label(label(A.label(a)), int(1)),
+                    ~f=a => labeled(A.label(a), int(1)),
                     A.in_section(s),
                   ),
                 ),

@@ -4,10 +4,6 @@ open Test_Statics_Prelude;
 module T = IdTagged.FreshGrammar.Typ;
 module TP = IdTagged.FreshGrammar.TPat;
 
-let infos = (map: Statics.Map.t): list(Info.exp) =>
-  Statics.Map.error_ids(map)
-  |> List.filter_map(~f=id => Statics.Map.lookup_exp(id, map));
-
 /* The message of each of a node's marks, not only of its highest, which is
    the one shown to the user: a mark repeated on a node, or hidden behind
    another, is listed too. */
@@ -16,11 +12,12 @@ let messages_of = (info: Info.t): list(string) =>
   |> List.map(~f=mark => Haz3lcore.ErrorPrint.string_of_marks(info, [mark]));
 
 let messages = (map: Statics.Map.t): list(string) =>
-  infos(map)
-  |> List.concat_map(~f=(info: Info.exp) => messages_of(InfoExp(info)))
+  marked(map)
+  |> List.concat_map(~f=messages_of)
   |> List.sort(~compare=String.compare);
 
-/* The messages of the expressions' marks are `expected`, in any order. */
+/* The messages of the marks, on nodes of any sort, are `expected`, in any
+   order. */
 let marked_with = (name, program, expected) =>
   test_case(name, `Quick, () =>
     check(
@@ -31,14 +28,9 @@ let marked_with = (name, program, expected) =>
     )
   );
 
-/* The expressions have exactly one mark, and its message is `message`. */
+/* There is exactly one mark, and its message is `message`. */
 let marked_once = (name, program, message) =>
   marked_with(name, program, [message]);
-
-/* The marked nodes of any sort. */
-let marked = (map: Statics.Map.t): list(Info.t) =>
-  Statics.Map.error_ids(map)
-  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
 
 /* The marks, each shown by `show` from its node and message, are `expected`,
    in any order. */
@@ -56,20 +48,12 @@ let marked_shown = (name, program, ~show, expected) =>
     )
   );
 
-/* The marks on nodes of any sort have the messages `expected`, in any
-   order. */
-let marks_anywhere = marked_shown(~show=(_, message) => message);
-
 /* The marks, each shown as its node's sort and its message, are `expected`,
    in any order. */
 let marks_by_sort =
   marked_shown(~show=(info: Info.t, message) =>
     Sort.show(Info.sort_of(info)) ++ ": " ++ message
   );
-
-/* Exactly one mark is on a node of any sort, and its message is `message`. */
-let one_mark_anywhere = (name, program, message) =>
-  marks_anywhere(name, program, [message]);
 
 /* Exactly one mark is on a node, the type written `on`, and its message is
    `message`. The message alone does not say where the mark is: it reads the
@@ -89,7 +73,7 @@ let one_mark_on_typ = (name, program, ~on, message) =>
   );
 
 /* No node of any sort is marked. */
-let unmarked = (name, program) => marks_anywhere(name, program, []);
+let unmarked = (name, program) => marked_with(name, program, []);
 
 /* The syn type keeps the error the elab syn type has settled on ana. */
 let types_of = (name, program, matches, ~syn, ~elab_syn) =>
@@ -251,47 +235,6 @@ let ascriptions_exp = (name, exp, n) =>
 let ascriptions = (name, program, n) =>
   ascriptions_exp(name, parse_exp(program), n);
 
-/* The classes of `all` whose sample stands in a label position, each shown
-   with what it stands for. */
-let labels_among = (all: list('cls), ~show_cls, ~position) =>
-  List.filter_map(all, ~f=cls =>
-    switch (position(cls)) {
-    | LabeledTupleStaticsHelpers.LabelName(name) =>
-      Some(show_cls(cls) ++ ": name " ++ name)
-    | LabeledTupleStaticsHelpers.LabelHole => Some(show_cls(cls) ++ ": hole")
-    | LabeledTupleStaticsHelpers.NotALabel => None
-    }
-  );
-
-let label_positions =
-  test_case(
-    "Only a name or a hole stands as a label, in expressions and patterns",
-    `Quick,
-    () => {
-      let fresh = _ => IdTagged.IdTag.fresh();
-      check(
-        list(string),
-        "expression classes in label position",
-        ["Expression hole: hole", "Label: name label"],
-        labels_among(Exp.all_of_cls, ~show_cls=Exp.show_cls, ~position=cls =>
-          Test_Grammar.sample_expression(cls)
-          |> Grammar.map_exp_annotation(fresh)
-          |> LabeledTupleStaticsHelpers.exp_label_position
-        ),
-      );
-      check(
-        list(string),
-        "pattern classes in label position",
-        ["Empty pattern hole: hole", "Label: name label"],
-        labels_among(Pat.all_of_cls, ~show_cls=Pat.show_cls, ~position=cls =>
-          Test_Grammar.sample_pattern(cls)
-          |> Grammar.map_pat_annotation(fresh)
-          |> LabeledTupleStaticsHelpers.pat_label_position
-        ),
-      );
-    },
-  );
-
 /* [syn] refined by [ana], both resolved, as the types statics holds are. */
 let refined = (ana: Typ.t, syn: Typ.t): Typ.t => {
   let ctx = Builtins.ctx_init(Some(Int));
@@ -364,6 +307,7 @@ let other_marks_on_a_typ =
              | InfoMod(_)
              | InfoSig(_)
              | InfoMPat(_)
+             | InfoLabel(_)
              | Secondary(_) => false
              }
            );
@@ -398,17 +342,11 @@ let other_marks_on_a_typ =
             name: "x",
             exp_t: ty,
           }),
-          BadLabel(any),
+          InvalidLabel("a", []),
+          DuplicateLabel("a", ty),
           UnexpectedLabelSort("a"),
-          ExplicitNonlabel,
           TPatShadowsType("Int", BaseTyp),
           TPatNotAVar(NotCapitalized),
-          TupleLabelError({
-            malformed_labels: [],
-            duplicate_labels: [],
-            invalid_labels: [],
-            typ: ty,
-          }),
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
@@ -433,25 +371,6 @@ let misfit_marks = ((ana, ann, expected)) =>
     ++ ana,
     "type T = Int in let x : " ++ ana ++ " = (? : " ++ ann ++ ") in 1",
     expected,
-  );
-
-/* A labeled entry or `_` label outside any tuple, which the parser does not
-   write, has its label typed like one in a tuple. */
-let standalone_label_pattern = (name, label: Pat.t, expected) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar;
-      let pat = Pat.tup_label(label, Pat.var("x"));
-      let map = statics(Exp.fn(pat, Exp.var("x"), None, None));
-      let info =
-        switch (Statics.Map.lookup_pat(Language.Pat.rep_id(label), map)) {
-        | Some(info) => info
-        | None => fail("no pattern info for the label")
-        };
-      check(testable_typ, "label type", expected, info.ty);
-    },
   );
 
 /* The parentheses directly around a tuple are drawn with its mark. */
@@ -508,6 +427,8 @@ let programs = [
   "type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x",
   "type Foo(a) = + A(a) in let x : Foo(Bool) = None in x",
   "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
+  /* The function is cast to the order the arguments are written in. */
+  "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=_, a=_)(10, 3)",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
@@ -577,6 +498,15 @@ let tests = (
     ),
     marked_with(
       "A tuple missing its one expected label says label, not labels",
+      "(a=1, c=2) : (b=Int, Int)",
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
+        "Unexpected label c; expecting label b",
+      ],
+    ),
+    marked_with(
+      "So does one with a mistyped label",
       "(a=1, 2) : (b=Int, Int)",
       [
         "Missing label b; expecting label b",
@@ -665,8 +595,8 @@ let tests = (
       `Quick,
       () => {
         let map = statics(parse_exp("[fun 1 -> 2] : [Int]"));
-        switch (infos(map)) {
-        | [{ user_term: { term: Fun(_), _ }, marks, _ }] =>
+        switch (marked(map)) {
+        | [InfoExp({ user_term: { term: Fun(_), _ }, marks, _ })] =>
           check(
             list(string),
             "marks",
@@ -723,22 +653,22 @@ let tests = (
       ~syn=T.var("T"),
       ~elab_syn=T.int(),
     ),
-    one_mark_anywhere(
+    marked_once(
       "Parentheses around a pattern do not repeat its mark",
       "let f : Int -> Int = fun (x : String) -> 1 in f(1)",
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    marked_once(
       "Nested parentheses around a pattern do not repeat its mark",
       "let f : Int -> Int = fun ((x : String)) -> 1 in f(1)",
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    marked_once(
       "A tuple pattern does not repeat the mark of an entry",
       "let f : (Int, Int) -> Int = fun (a, (b : String)) -> 1 in f((1, 2))",
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    marked_once(
       "A list pattern does not repeat the mark of an element",
       {|case [1] | [1, "s"] => 0 | _ => 1 end|},
       "Expecting type Int but got inconsistent type String",
@@ -801,11 +731,13 @@ let tests = (
       ~on="Int, Int, Int",
       "Expecting a tuple of 2 elements but got 3 elements",
     ),
-    one_mark_on_typ(
-      "A tuple type with the wrong labels is marked for its shape",
+    marks_by_sort(
+      "A tuple type with the wrong labels is marked for its shape, and the labels for being wrong",
       "let x : (a=Int, b=Int) = (? : (a=Int, c=Int)) in x",
-      ~on="a=Int, c=Int",
-      "Missing label b; expecting labels a, b",
+      [
+        "Label: Unexpected label c; expecting labels a, b",
+        "Typ: Missing label b; expecting labels a, b",
+      ],
     ),
     one_mark_on_typ(
       "An arrow type wrong in both its parts is marked once, as a whole",
@@ -1226,7 +1158,7 @@ let tests = (
       ~on="(a=String, b=Int).a",
       "Expecting type Int but got inconsistent type (a=String, b=Int).a",
     ),
-    marks_anywhere(
+    marked_with(
       "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
       [
@@ -1234,12 +1166,12 @@ let tests = (
         "Unexpected label c; expecting labels a, b",
       ],
     ),
-    one_mark_anywhere(
+    marked_once(
       "A label in a tuple pattern where none is expected is marked on its entry only",
       "let (a=x, y) : (Int, Int) = (1, 2) in x",
       "Unexpected label a; no labels were expected",
     ),
-    marks_anywhere(
+    marked_with(
       "A tuple pattern's other entries are still checked against their labels' types",
       {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
       [
@@ -1248,7 +1180,7 @@ let tests = (
         "Unexpected label c; expecting labels a, b",
       ],
     ),
-    marks_anywhere(
+    marked_with(
       "A tuple pattern also missing a label is marked for its shape",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
       [
@@ -1285,6 +1217,14 @@ let tests = (
       "Unexpected label a; no labels were expected",
     ),
     marked_with(
+      "A tuple that does not fit keeps an unexpected label in its type",
+      "(?, a=?) : ()",
+      [
+        "Expecting type () but got inconsistent type (?, a=?)",
+        "Unexpected label a; no labels were expected",
+      ],
+    ),
+    marked_with(
       "The value of a misplaced label is checked against its place's type",
       {|let x : (Int, Int) = (a="s", 2) in x|},
       [
@@ -1306,22 +1246,22 @@ let tests = (
       "A module member's shorthand that fits its signature is unmarked",
       "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
     ),
-    one_mark_anywhere(
+    marked_once(
       "A label where none is expected in a tuple pattern is marked once",
       "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
       "Unexpected label a; no labels were expected",
     ),
-    one_mark_anywhere(
+    marked_once(
       "A constructor application pattern that does not fit is marked, not its constructor, and is not matched against",
       "type T = A(Int) + B in case true | A(x) => 1 end",
       "Expecting type Bool but got inconsistent type T",
     ),
-    one_mark_anywhere(
+    marked_once(
       "Parentheses around a constructor application pattern do not repeat its mark",
       "type T = A(Int) + B in case 1 | (A(x)) => x | _ => 0 end",
       "Expecting type Int but got inconsistent type T",
     ),
-    marks_anywhere(
+    marked_with(
       "A constructor application pattern that fits is unmarked",
       "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
       [],
@@ -1351,103 +1291,63 @@ let tests = (
       "case true | (Unk)(x) => 1 end",
       ["Pat: Constructor is not defined"],
     ),
-    one_mark_anywhere(
+    marked_once(
       "A parenthesized valid constructor head still requires the other cases",
       "type T = A(Int) + B in case B | (A)(x) => 1 end",
       "Match is not exhaustive",
     ),
-    marks_anywhere(
+    marked_with(
       "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
       "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
-      [
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["Duplicate label"],
     ),
-    marks_anywhere(
+    marked_with(
       "A repeated label in a tuple is marked as a duplicate, not as a mismatch",
       "let x : (a=Int, b=Int) = (a=1, a=2) in x",
-      [
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["Duplicate label"],
     ),
-    marks_anywhere(
+    marked_with(
       "An entry of a tuple pattern with an invalid label is marked for its label, not as a mismatch",
       "let (1=x, y) : (Int, Int) = (1, 2) in y",
-      [
-        "Broken expression",
-        "Invalid label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["\"1\" isn't a valid token"],
     ),
-    marks_anywhere(
+    marked_with(
       "An entry of a tuple with an invalid label is marked for its label, not as a mismatch",
       "let x : (Int, Int) = (1=1, 2) in x",
-      [
-        "Broken expression",
-        "Invalid label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["\"1\" isn't a valid token"],
     ),
     marks_by_sort(
       "An entry of a labeled tuple pattern with an invalid label is marked for its label, not as a mismatch",
       "let (1=x, y) : (a=Int, b=Int) = (a=1, b=2) in y",
-      [
-        "Pat: Broken expression",
-        "Pat: Invalid label",
-        "Pat: Invalid tuple label",
-      ],
+      ["Label: \"1\" isn't a valid token"],
     ),
     marks_by_sort(
       "An entry of a labeled tuple with an invalid label is marked for its label, not as a mismatch",
       "let x : (a=Int, b=Int) = (1=1, b=2) in x",
-      [
-        "Exp: Broken expression",
-        "Exp: Invalid label",
-        "Exp: Invalid tuple label",
-      ],
+      ["Label: \"1\" isn't a valid token"],
     ),
     marks_by_sort(
       "A tuple with an invalid label is still marked for its size",
       "let x : (Int, Int) = (1=1, 2, 3) in x",
       [
-        "Exp: Broken expression",
         "Exp: Expecting a tuple of 2 elements but got 3 elements",
-        "Exp: Invalid label",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
+        "Label: \"1\" isn't a valid token",
       ],
     ),
     marks_by_sort(
       "A tuple pattern with an invalid label is still marked for its size",
       "let (1=x, y, z) : (Int, Int) = (1, 2) in y",
       [
-        "Pat: Broken expression",
+        "Label: \"1\" isn't a valid token",
         "Pat: Expecting a tuple of 2 elements but got 3 elements",
-        "Pat: Invalid label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
       ],
     ),
     marks_by_sort(
       "A tuple too long even without its repeated label is still marked for its size",
       "let x : (a=Int, b=Int) = (a=1, a=2, b=3, 4) in x",
       [
-        "Exp: Duplicate label",
-        "Exp: Duplicate label",
         "Exp: Expecting a tuple of 2 elements but got 4 elements",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
+        "Label: Duplicate label",
       ],
     ),
     marks_by_sort(
@@ -1455,71 +1355,58 @@ let tests = (
       "let x : (Int, Int, Int) = (a=1, a=2) in x",
       [
         "Exp: Expecting a tuple of 3 elements but got 2 elements",
-        "Exp: Invalid tuple label",
-        "Exp: Unexpected label a; no labels were expected",
-        "Exp: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
       "A tuple pattern's size counts its repeated labels",
       "let (a=x, a=y) : (Int, Int, Int) = (1, 2, 3) in x",
       [
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
         "Pat: Expecting a tuple of 3 elements but got 2 elements",
-        "Pat: Invalid tuple label",
-        "Pat: Unexpected label a; no labels were expected",
-        "Pat: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
       "A tuple type's size counts its repeated labels",
       "let x : (Int, Int, Int) = (? : (a=Int, a=Int)) in x",
       [
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
         "Typ: Expecting a tuple of 3 elements but got 2 elements",
-        "Typ: Type a is already defined",
-        "Typ: Type a is already defined",
       ],
     ),
     marks_by_sort(
       "A tuple type of the right size with its repeats is not marked for its size",
       "let x : (Int, Int) = (? : (a=Int, a=Int)) in x",
       [
-        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
-        "Typ: Type a is already defined",
-        "Typ: Type a is already defined",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
       "A tuple type in further parentheses is counted with its repeated labels",
       "let x : (Int, Int) = (? : ((a=Int, a=Int))) in x",
       [
-        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
-        "Typ: Type a is already defined",
-        "Typ: Type a is already defined",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
       "A name for a tuple type is marked for the size of the type it stands for",
       "type t = (a=Int, a=Int) in let x : (Int, Int) = (? : t) in x",
       [
+        "Label: Duplicate label",
         "Typ: Expecting a tuple of 2 elements but got 1 element",
-        "Typ: Type a is already defined",
-        "Typ: Type a is already defined",
       ],
     ),
     marks_by_sort(
       "A tuple that is the right size with some of its repeats is marked for its labels only",
       "let x : (a=Int, b=Int) = (a=1, a=2, a=3) in x",
-      [
-        "Exp: Duplicate label",
-        "Exp: Duplicate label",
-        "Exp: Duplicate label",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
-        "Exp: Invalid tuple label",
-      ],
+      ["Label: Duplicate label", "Label: Duplicate label"],
     ),
-    marks_anywhere(
+    marked_with(
       "A cons pattern with a wrong head is still checked for coverage",
       {|case [1] | "s" :: xs => 1 end|},
       [
@@ -1527,57 +1414,35 @@ let tests = (
         "Match is not exhaustive",
       ],
     ),
-    marks_anywhere(
+    marked_with(
       "A repeated label after a missing one in a tuple pattern is a duplicate, not a mismatch",
       "let (a=x, a=y) : (b=Int, a=Int) = (b=1, a=2) in x",
-      [
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["Duplicate label"],
     ),
-    marks_anywhere(
+    marked_with(
       "A repeated label after a missing one in a tuple is a duplicate, not a mismatch",
       "let x : (b=Int, a=Int) = (a=1, a=2) in x",
-      [
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["Duplicate label"],
     ),
-    marks_anywhere(
+    marked_with(
       "A label repeated after a missing one binds its variable at its own label's type",
       {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x ++ "a"|},
       [
+        "Duplicate label",
         "Expecting type String but got inconsistent type Int",
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
       ],
     ),
-    marks_anywhere(
+    marked_with(
       "A repeated label does not move another label's entry",
       "let (c=z, a=x, a=y) : (b=Int, a=Int, c=Int) = (b=1, a=2, c=3) in x",
-      [
-        "Duplicate label",
-        "Duplicate label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-        "Invalid tuple label",
-      ],
+      ["Duplicate label"],
     ),
-    one_mark_anywhere(
+    marked_once(
       "A fix whose binder does not fit is marked once",
       "let x : Int = fix (f : Bool) -> true in x",
       "Expecting type Int but got inconsistent type Bool",
     ),
-    marks_anywhere(
+    marked_with(
       "A fix binder that does not fit in one part keeps ana for the others",
       {|let f : (Int, Bool) = fix (x : String, y) -> (x, "not_bool") in f|},
       [
@@ -1593,7 +1458,7 @@ let tests = (
         "Typ: Expecting type (a=Int, b=Bool) but got inconsistent type (b=?, a=String)",
       ],
     ),
-    marks_anywhere(
+    marked_with(
       "A fix binder that does not fit within a list keeps ana for the rest",
       {|let f : [(Int, Bool)] = fix [(x : String, y)] -> [(x, "not_bool")] in f|},
       [
@@ -1654,7 +1519,8 @@ let tests = (
       {|let x : (Int, Bool) = fix (x : (a=Int, b=?)) -> (a=1, b="no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Expecting type (Int, Bool) but got inconsistent type (a=Int, b=?)",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label b; no labels were expected",
       ],
     ),
     marks_by_sort(
@@ -1670,15 +1536,15 @@ let tests = (
       {|let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) -> (a=("s", "no"), b=1) in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Missing label a; expecting labels a, b",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
-    one_mark_anywhere(
+    marked_once(
       "A fix binder's unexpected label is all that is marked",
       "let p : (Int, Int) = fix (a=x, y) -> (1, 2) in p",
       "Unexpected label a; no labels were expected",
     ),
-    marks_anywhere(
+    marked_with(
       "A fix binder's unexpected labels are all that is marked, on recursive functions",
       {|let (even, odd) : (Int -> Bool, Int -> Bool) =
           fix (even=e, odd=o) ->
@@ -1694,41 +1560,31 @@ let tests = (
       "A fix's body may write the expected labels where its binder does not",
       "let p : (a=Int, b=Int) = fix (a=x, c=y) -> (a=1, b=2) in p",
       [
+        "Label: Unexpected label c; expecting labels a, b",
         "Pat: Missing label b; expecting labels a, b",
-        "Pat: Unexpected label c; expecting labels a, b",
       ],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder repeats one",
       "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
-      [
-        "Pat: Duplicate label",
-        "Pat: Duplicate label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
-      ],
+      ["Label: Duplicate label"],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder has a malformed one",
       "let p : (a=Int, b=Int) = fix (1=x, b=y) -> (a=1, b=2) in p",
-      [
-        "Pat: Broken expression",
-        "Pat: Invalid label",
-        "Pat: Invalid tuple label",
-      ],
+      ["Label: \"1\" isn't a valid token"],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder has an empty one",
       "let p : (a=Int, b=Int) = fix (?=x, b=y) -> (a=1, b=2) in p",
-      ["Pat: Expecting type Int but got inconsistent type ?=?"],
+      [],
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside its unexpected label",
       {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", "no") in p|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Pat: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
         "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
@@ -1737,8 +1593,8 @@ let tests = (
       {|let p : (a=Int, b=Bool) = fix (a=x : String, b=y, c=z) -> (a="s", b="no") in p|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
+        "Label: Unexpected label c; expecting labels a, b",
         "Pat: Expecting a tuple of 2 elements but got 3 elements",
-        "Pat: Unexpected label c; expecting labels a, b",
         "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
@@ -1752,10 +1608,11 @@ let tests = (
     ),
     marks_by_sort(
       "A tuple under a fix binder's unexpected label is expected of the body where the label is all that is wrong",
-      "let p : (?, Int) = fix (a=(x, y), z) -> (1, 2) in p",
+      "let p : (?, Int) = fix (a=(x, y), b=z) -> (1, 2) in p",
       [
         "Exp: Expecting type (?, ?) but got inconsistent type Int",
-        "Pat: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label b; no labels were expected",
       ],
     ),
     marks_by_sort(
@@ -1763,20 +1620,17 @@ let tests = (
       "let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
       [
         "Exp: Expecting type String but got inconsistent type Int",
-        "Pat: Duplicate label",
-        "Pat: Duplicate label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
+        "Label: Duplicate label",
       ],
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside an extra entry where the expected type is open",
-      "let p : (?, Int) = fix (x : String, y, a=z) -> (1, 2) in p",
+      "let p : (?, Int) = fix (x : String, y, a=z, b=w) -> (1, 2) in p",
       [
         "Exp: Expecting type String but got inconsistent type Int",
-        "Pat: Expecting a tuple of 2 elements but got 3 elements",
-        "Pat: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label b; no labels were expected",
+        "Pat: Expecting a tuple of 2 elements but got 4 elements",
       ],
     ),
     marks_by_sort(
@@ -1784,11 +1638,7 @@ let tests = (
       {|let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
       [
         "Exp: Expecting type Int but got inconsistent type String",
-        "Pat: Duplicate label",
-        "Pat: Duplicate label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
-        "Pat: Invalid tuple label",
+        "Label: Duplicate label",
       ],
     ),
     marks_by_sort(
@@ -1846,13 +1696,7 @@ let tests = (
       fun
       | Parens({ term: Parens(_), _ }) => true
       | _ => false,
-      ~syn=
-        T.(
-          prod([
-            tup_label(label("a"), int()),
-            tup_label(label("b"), int()),
-          ])
-        ),
+      ~syn=T.(prod_entries([labeled("a", int()), labeled("b", int())])),
       ~elab_syn=T.int(),
     ),
     ascriptions(
@@ -1919,16 +1763,6 @@ let tests = (
       "Literal patterns can be naturals",
       "use Nat in case 1 | 1 => 1 | _ => 2 end",
     ),
-    standalone_label_pattern(
-      "A label outside a tuple keeps its name",
-      IdTagged.FreshGrammar.Pat.label("a"),
-      T.label("a"),
-    ),
-    standalone_label_pattern(
-      "A hole as a label outside a tuple is left to be inferred",
-      IdTagged.FreshGrammar.Pat.empty_hole(),
-      T.unknown(SynSwitch),
-    ),
     parens_enclose(
       "Parentheses around a tuple type are drawn with it",
       "let x : (Int, Int) = (1, 2) in x",
@@ -1948,10 +1782,10 @@ let tests = (
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoLabel(_)
       | Secondary(_) => None
       }
     ),
-    label_positions,
     refines(
       "Refinement keeps the part of a tuple that conflicts",
       ~ana=T.(prod([int(), unknown(Internal)])),
@@ -1962,56 +1796,53 @@ let tests = (
       "Refinement pairs a tuple's entries by label, in the order syn is written in",
       ~ana=
         T.(
-          prod([
-            tup_label(label("a"), int()),
-            string(),
-            tup_label(label("b"), bool()),
+          prod_entries([
+            labeled("a", int()),
+            Unlabeled(string()),
+            labeled("b", bool()),
           ])
         ),
       ~syn=
         T.(
-          prod([
-            tup_label(label("b"), unknown(Internal)),
-            tup_label(label("a"), string()),
-            unknown(Internal),
+          prod_entries([
+            labeled("b", unknown(Internal)),
+            labeled("a", string()),
+            Unlabeled(unknown(Internal)),
           ])
         ),
       T.(
-        prod([
-          tup_label(label("b"), bool()),
-          tup_label(label("a"), string()),
-          string(),
+        prod_entries([
+          labeled("b", bool()),
+          labeled("a", string()),
+          Unlabeled(string()),
         ])
       ),
     ),
     refines(
       "Refinement leaves an entry whose label ana does not have as it is",
-      ~ana=
-        T.(
-          prod([
-            tup_label(label("a"), int()),
-            tup_label(label("b"), bool()),
-          ])
-        ),
+      ~ana=T.(prod_entries([labeled("a", int()), labeled("b", bool())])),
       ~syn=
         T.(
-          prod([
-            tup_label(label("c"), unknown(Internal)),
-            tup_label(label("a"), string()),
+          prod_entries([
+            labeled("c", unknown(Internal)),
+            labeled("a", string()),
           ])
         ),
       T.(
-        prod([
-          tup_label(label("c"), unknown(Internal)),
-          tup_label(label("a"), string()),
+        prod_entries([
+          labeled("c", unknown(Internal)),
+          labeled("a", string()),
         ])
       ),
     ),
     refines(
       "Refinement reaches inside a shared label",
-      ~ana=T.(tup_label(label("a"), prod([int(), int()]))),
-      ~syn=T.(tup_label(label("a"), prod([bool(), unknown(Internal)]))),
-      T.(tup_label(label("a"), prod([bool(), int()]))),
+      ~ana=T.(prod_entries([labeled("a", prod([int(), int()]))])),
+      ~syn=
+        T.(
+          prod_entries([labeled("a", prod([bool(), unknown(Internal)]))])
+        ),
+      T.(prod_entries([labeled("a", prod([bool(), int()]))])),
     ),
     refines(
       "Refinement reaches both sides of an arrow",
@@ -2182,7 +2013,6 @@ let tests = (
            ("Int", "Int", "Int"),
            ("[Int]", "[Int]", "[Int]"),
            ("Int -> Int", "Int -> Int", "Int -> Int"),
-           ("(a=Int)", "a=Int", "(a=Int)"),
            ("(Int, Int)", "Int, Int", "(Int, Int)"),
            ("(+ A + B)", "+ A + B", "+ A + B"),
            ("T", "T", "T"),
@@ -2194,6 +2024,15 @@ let tests = (
        ),
   ]
   @ [
+    /* The label is marked, and the type under it is what does not fit. */
+    marks_by_sort(
+      "A type of another form is marked within its label",
+      "let x : Bool = (? : (a=Int)) in 1",
+      [
+        "Label: Unexpected label a; no labels were expected",
+        "Typ: Expecting type Bool but got inconsistent type Int",
+      ],
+    ),
     other_marks_on_a_typ,
     ...List.map(
          ~f=misfit_marks,

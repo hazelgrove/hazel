@@ -111,7 +111,11 @@ module Option = {
                | Some(x) => Some(f(x))
              end|},
       name: "option_map",
-      arg: Prod([applied, arrow(unknown_internal, unknown_internal)]),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, unknown_internal)),
+        ]),
       ret: applied.term,
       imp: {
         Fresh.(
@@ -145,7 +149,11 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([applied, arrow(unknown_internal, applied)]),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, applied)),
+        ]),
       ret: applied.term,
       imp: {
         Fresh.(
@@ -482,21 +490,29 @@ module Color = {
   let ctr = (name: string): Exp.t =>
     IdTagged.FreshGrammar.Exp.constructor(name, None);
 
-  let rec exp_of: t => Exp.t =
-    fun
-    | Transparent => ctr("Transparent")
-    | Oklch(l, c, h) =>
+  /* The color as a value, which is what the color builtins return. Unlike
+     `ctr`, which writes syntax, its constructors carry their type, as they do
+     in every elaborated term: a cast to ColorValue comes off a constructor
+     only if that type agrees. */
+  let rec exp_of: t => Exp.t = {
+    let applied = (name, arg) =>
       IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Oklch"), tuple([float(l), float(c), float(h)]))
-      )
-    | Rgb(r, g, b) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Rgb"), tuple([int(r), int(g), int(b)]))
-      )
-    | Fade(inner, a) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Fade"), tuple([exp_of(inner), float(a)]))
+        ap(
+          Forward,
+          constructor(name, Some(Some(arrow(unknown(SynSwitch), typ)))),
+          arg,
+        )
       );
+    IdTagged.FreshGrammar.Exp.(
+      fun
+      | Transparent => constructor("Transparent", Some(Some(typ)))
+      | Oklch(l, c, h) =>
+        applied("Oklch", tuple([float(l), float(c), float(h)]))
+      | Rgb(r, g, b) => applied("Rgb", tuple([int(r), int(g), int(b)]))
+      | Fade(inner, a) =>
+        applied("Fade", tuple([exp_of(inner), float(a)]))
+    );
+  };
 
   /* Strip ascriptions first: a builtin's result carries an ascription to its
      declared return type, so `color_with_lightness(...)` decodes as
@@ -880,7 +896,7 @@ let of_atom_compare =
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
     name,
-    arg: Prod([ty, ty]),
+    arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
     ret: Ord.named.term,
     imp:
       binary((d1, d2) => {

@@ -86,9 +86,9 @@ let is_deferred_ap = (info: Info.typ) =>
   | _ => false
   };
 
-let is_explicit_nonlabel = (info: Info.typ) =>
+let is_deferral_slot = (info: Info.typ) =>
   switch (info.user_term.term) {
-  | ExplicitNonlabel => true
+  | Deferral => true
   /* Only the `_` node itself matches. */
   | _ => false
   };
@@ -100,7 +100,7 @@ let testable_kind =
 let t = (term: Typ.term): Typ.t => Typ.temp(term);
 let var = (name: string): Typ.t => t(Var(TyVar.of_written(name)));
 let tvar = (x: TyVar.t): Typ.t => t(Var(x));
-let deferred = t(ExplicitNonlabel);
+let deferred = t(Deferral);
 let ap = (fn: Typ.t, args: list(Typ.t)): Typ.t =>
   t(
     TypParamAp(
@@ -419,7 +419,7 @@ let tests = (
         );
         no_errors(
           "unlabeled item in an argument group",
-          pair ++ "let x : Pair(_ = Int, Bool) = (1, true) in x",
+          pair ++ "let x : Pair(_ = Int, Bool) = ((_ = 1), true) in x",
         );
       },
     ),
@@ -480,7 +480,7 @@ let tests = (
           | _ => false
           },
         );
-        let slot = the_info(src, is_explicit_nonlabel);
+        let slot = the_info(src, is_deferral_slot);
         check(
           bool,
           "slot cls",

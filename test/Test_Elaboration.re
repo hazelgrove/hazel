@@ -63,11 +63,8 @@ let adt_node_ids = exp => {
       go(arg);
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
-      List.iter(~f=go, es);
+      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
     | ListLit(es) => List.iter(~f=go, es)
-    | TupLabel(label, body) =>
-      go(label);
-      go(body);
     | Let(_, def, body)
     | Seq(def, body)
     | Theorem(_, def, body) =>
@@ -79,10 +76,10 @@ let adt_node_ids = exp => {
       go(f);
     | BinOp(_, e1, e2)
     | Cons(e1, e2)
-    | TupleExtension(e1, e2)
-    | Dot(e1, e2) =>
+    | TupleExtension(e1, e2) =>
       go(e1);
       go(e2);
+    | Dot(e, _)
     | UnOp(_, e)
     | Parens(e)
     | Projector(_, e)
@@ -103,7 +100,7 @@ let adt_node_ids = exp => {
     | FixF(_, body, _env) => go(body)
     | DeferredAp(fn, es) =>
       go(fn);
-      List.iter(~f=go, es);
+      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
     | _ => ()
     };
   go(exp);
@@ -253,9 +250,12 @@ module PlainTests = {
     alco_check(
       "string_sub(\"hello\", 1, _)",
       Exp.(
-        deferred_ap(
-          var("string_sub"),
-          [string("hello"), int(1), deferral(InAp)],
+        asc(
+          deferred_ap(
+            var("string_sub"),
+            [string("hello"), int(1), deferral(InApNth(0))],
+          ),
+          Typ.(arrow(int(), string())),
         )
       ),
       dhexp_of_uexp(
@@ -274,9 +274,12 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            var("string_sub"),
-            [string("hello"), int(1), deferral(InAp)],
+          asc(
+            deferred_ap(
+              var("string_sub"),
+              [string("hello"), int(1), deferral(InApNth(0))],
+            ),
+            Typ.(arrow(int(), string())),
           ),
           int(2),
         )
@@ -301,9 +304,17 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InAp), deferral(InAp), int(3)],
+          asc(
+            deferred_ap(
+              empty_hole(),
+              [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
+            ),
+            Typ.(
+              arrow(
+                prod([unknown(Internal), unknown(Internal)]),
+                unknown(Internal),
+              )
+            ),
           ),
           tuple([float(1.), bool(true)]),
         )
@@ -342,11 +353,11 @@ module PlainTests = {
     let typ =
       Typ.(
         parens(
-          prod([
-            tup_label(label("street"), string()),
-            tup_label(label("city"), string()),
-            tup_label(label("state"), string()),
-            tup_label(label("zipcode"), int()),
+          prod_entries([
+            labeled("street", string()),
+            labeled("city", string()),
+            labeled("state", string()),
+            labeled("zipcode", int()),
           ]),
         )
       );
@@ -372,11 +383,11 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(asc(var("add"), typ)),
-          tuple([
-            tup_label(label("street"), string("123 Maple St")),
-            tup_label(label("city"), string("Ann Arbor")),
-            tup_label(label("state"), string("MI")),
-            tup_label(label("zipcode"), int(48103)),
+          tuple_entries([
+            labeled("street", string("123 Maple St")),
+            labeled("city", string("Ann Arbor")),
+            labeled("state", string("MI")),
+            labeled("zipcode", int(48103)),
           ]),
           var("add"),
         )
@@ -389,9 +400,9 @@ module PlainTests = {
     Exp.(
       alco_check(
         "Singleton Labeled Tuple",
-        tuple([tup_label(label("label"), string("a string value"))]),
+        tuple_entries([labeled("label", string("a string value"))]),
         dhexp_of_uexp(
-          tuple([tup_label(label("label"), string("a string value"))]),
+          tuple_entries([labeled("label", string("a string value"))]),
         ),
       )
     );
@@ -402,9 +413,9 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(
-            asc(var("x"), Typ.(prod([tup_label(label("l"), string())])))
+            asc(var("x"), Typ.(prod_entries([labeled("l", string())])))
           ),
-          tuple([tup_label(label("l"), string("a"))]),
+          tuple_entries([labeled("l", string("a"))]),
           var("x"),
         )
       ),
@@ -424,11 +435,11 @@ module PlainTests = {
     let typ =
       Typ.(
         parens(
-          prod([
-            tup_label(label("a"), Typ.int()),
-            tup_label(label("b"), Typ.string()),
-            float(),
-            tup_label(label("c"), Typ.bool()),
+          prod_entries([
+            labeled("a", Typ.int()),
+            labeled("b", Typ.string()),
+            Unlabeled(float()),
+            labeled("c", Typ.bool()),
           ]),
         )
       );
@@ -437,11 +448,11 @@ module PlainTests = {
         let_(
           Pat.(asc(var("val"), typ)),
           parens(
-            tuple([
-              int(1),
-              float(1.0),
-              tup_label(label("c"), bool(true)),
-              tup_label(label("b"), string("a")),
+            tuple_entries([
+              Unlabeled(int(1)),
+              Unlabeled(float(1.0)),
+              labeled("c", bool(true)),
+              labeled("b", string("a")),
             ]),
           ),
           var("val"),
@@ -453,11 +464,11 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(asc(var("val"), typ)),
-          tuple([
-            tup_label(label("a"), int(1)),
-            tup_label(label("b"), string("a")),
-            float(1.0),
-            tup_label(label("c"), bool(true)),
+          tuple_entries([
+            labeled("a", int(1)),
+            labeled("b", string("a")),
+            Unlabeled(float(1.0)),
+            labeled("c", bool(true)),
           ]),
           var("val"),
         )
@@ -465,6 +476,19 @@ module PlainTests = {
       dhexp_of_uexp(rearranged_labeled_tuple_program),
     );
   };
+
+  let does_not_crash = (~name: string, ~count, exps: QCheck.arbitrary(Exp.t)) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name,
+        ~count,
+        exps,
+        exp => {
+          let _ = dhexp_of_uexp(exp);
+          true;
+        },
+      ),
+    );
 
   let skip_known_bug = (message: string, expression: string) =>
     test_case("Known Bug: " ++ message, `Quick, () => {
@@ -477,6 +501,50 @@ module PlainTests = {
       }
     });
   let tests = [
+    test_case(
+      "Let alignment preserves written unknown labels",
+      `Quick,
+      () => {
+        let program = parse_exp("let (a=x, b=y) = (?=1, b=2) in x");
+        alco_check(
+          "unknown label survives elaboration",
+          program,
+          dhexp_of_uexp(program),
+        );
+      },
+    ),
+    test_case(
+      "Elaboration keeps an explicit _",
+      `Quick,
+      () => {
+        let explicit_nonlabels = src => {
+          let count = ref(0);
+          let _: Language.Exp.t =
+            Language.Exp.map_term(
+              ~f_label=
+                (continue, l) => {
+                  switch (Language.Label.status(l)) {
+                  | NoLabel => count := count^ + 1
+                  | Named(_)
+                  | UnknownLabel => ()
+                  };
+                  continue(l);
+                },
+              dhexp_of_uexp(parse_exp(src)),
+            );
+          count^;
+        };
+        List.iter(
+          [
+            ("(_=1, 2)", 1),
+            ("let (_=x, y) = (1, 2) in x", 1),
+            ("let f = fun (x : Int, y : Int) -> x in f(_=1, _)", 1),
+          ],
+          ~f=((src, expected)) =>
+          check(int, src, expected, explicit_nonlabels(src))
+        );
+      },
+    ),
     test_case("Single integer", `Quick, single_integer),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
@@ -587,43 +655,104 @@ module PlainTests = {
         )
       )
     }),
+    /* A `_` that no application's argument is has no later argument to stand
+       for. */
     test_case(
-      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      "A stray _ elaborates to a hole, also in a malformed label",
       `Quick,
-      () =>
-      switch (
-        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
-          term
-      ) {
-      | Let(_, def, _) =>
-        alco_check(
-          "the definition keeps its outer label around the hole",
-          Exp.(tuple([tup_label(label("a"), empty_hole())])),
-          def,
-        )
-      | _ => fail("expected an elaborated let")
-      }
+      () => {
+        let deferrals = (e: Exp.t): int => {
+          let count = ref(0);
+          let _: Exp.t =
+            Language.Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  if (Language.Exp.is_deferral(e)) {
+                    count := count^ + 1;
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          count^;
+        };
+        List.iter(
+          [
+            ("(_, 1)", 0),
+            ("((_)=1, 2)", 0),
+            ("((_)=1)", 0),
+            ("(a=1).(_)", 0),
+            ("omit_labels((a=_, b=2), _)", 1),
+            ("(fun (a=x, y) -> y)((_)=1, _)", 1),
+          ],
+          ~f=((source, expected)) =>
+          check(
+            int,
+            source,
+            expected,
+            deferrals(dhexp_of_uexp(parse_exp(source))),
+          )
+        );
+      },
+    ),
+    /* The definition has one entry, and the type as written two. */
+    test_case(
+      "A recursive definition at a type that repeats a label", `Quick, () =>
+      List.iter(
+        [
+          "let x : (y=?, y=?) = typfun ? -> ^x in x",
+          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, { term: FixF(_), _ }, _) => ()
+        /* a recursive let elaborates to this: any other term is a failure */
+        | _ => fail("expected a let of a fixpoint: " ++ source)
+        }
+      )
+    ),
+    /* A hole may be filled with anything, also with the labeled tuple. */
+    test_case(
+      "A hole where a labeled tuple is expected gets no label", `Quick, () =>
+      List.iter(
+        [
+          "let m : (a = Int) = ? in m",
+          "let m : (a = rec T -> (x = T)) = ? in m.a",
+          "let m : rec T -> (x = (y = T)) = ? in m",
+          "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, def, _) =>
+          alco_check(source, Exp.empty_hole(), DHExp.strip_ascriptions(def))
+        /* a let elaborates to a let: any other term is a failure */
+        | _ => fail("expected an elaborated let: " ++ source)
+        }
+      )
     ),
     test_case(
-      "Only wrappers inside a multi-step recursive cycle are discarded",
+      "A value is lifted up to a recursive label, not into it",
       `Quick,
       () => {
         let cases =
           Exp.[
-            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
-              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
-              tuple([
-                tup_label(
-                  label("a"),
-                  tuple([tup_label(label("b"), empty_hole())]),
-                ),
+              "let m : (a = rec T -> (x = T)) = 1 in m.a",
+              tuple_entries([labeled("a", int(1))]),
+            ),
+            ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
+              tuple_entries([
+                labeled("a", tuple_entries([labeled("b", int(1))])),
               ]),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) => alco_check(source, expected, def)
+          | Let(_, def, _) =>
+            alco_check(source, expected, DHExp.strip_ascriptions(def))
+          /* as above */
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
@@ -633,14 +762,13 @@ module PlainTests = {
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {
-        let typ =
-          Typ.(parens(prod([tup_label(label("l"), Typ.string())])));
+        let typ = Typ.(parens(prod_entries([labeled("l", Typ.string())])));
         alco_check(
           "Singleton labeled tuple analysis adds label",
           Exp.(
             let_(
               Pat.(asc(var("x"), typ)),
-              tuple([tup_label(label("l"), string("a"))]),
+              tuple_entries([labeled("l", string("a"))]),
               var("x"),
             )
           ),
@@ -664,9 +792,9 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.(
-              asc(var("x"), Typ.(prod([tup_label(label("a"), string())])))
+              asc(var("x"), Typ.(prod_entries([labeled("a", string())])))
             ),
-            tuple([tup_label(label("a"), string("hello"))]),
+            tuple_entries([labeled("a", string("hello"))]),
             var("x"),
           )
         ),
@@ -684,10 +812,10 @@ module PlainTests = {
             Pat.(
               asc(
                 var("zip_only"),
-                Typ.(prod([tup_label(label("zip"), int())])),
+                Typ.(prod_entries([labeled("zip", int())])),
               )
             ),
-            tuple([tup_label(label("zip"), int(12345))]),
+            tuple_entries([labeled("zip", int(12345))]),
             var("zip_only"),
           )
         ),
@@ -717,13 +845,13 @@ module PlainTests = {
             Forward,
             fn(
               Pat.(
-                tuple([tup_label(label("a"), asc(var("x"), Typ.int()))])
+                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
               var("x"),
-              Some(Typ.(prod([tup_label(label("a"), int())]))),
+              Some(Typ.(prod_entries([labeled("a", int())]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
@@ -740,13 +868,13 @@ module PlainTests = {
             Forward,
             fn(
               Pat.(
-                tuple([tup_label(label("a"), asc(var("x"), Typ.int()))])
+                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
               var("x"),
-              Some(Typ.(prod([tup_label(label("a"), Typ.int())]))),
+              Some(Typ.(prod_entries([labeled("a", Typ.int())]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
@@ -761,20 +889,14 @@ module PlainTests = {
               asc(
                 var("x"),
                 Typ.(
-                  prod([
-                    tup_label(
-                      label("b"),
-                      prod([tup_label(label("c"), string())]),
-                    ),
+                  prod_entries([
+                    labeled("b", prod_entries([labeled("c", string())])),
                   ])
                 ),
               )
             ),
-            tuple([
-              tup_label(
-                label("b"),
-                tuple([tup_label(label("c"), string(""))]),
-              ),
+            tuple_entries([
+              labeled("b", tuple_entries([labeled("c", string(""))])),
             ]),
             var("x"),
           )
@@ -792,14 +914,12 @@ module PlainTests = {
           ap(
             Forward,
             fn(
-              Pat.(tuple([tup_label(label("a"), var("x"))])),
+              Pat.(tuple_entries([labeled("a", var("x"))])),
               var("x"),
-              Some(
-                Typ.(prod([tup_label(label("a"), unknown(Internal))])),
-              ),
+              Some(Typ.(prod_entries([labeled("a", unknown(Internal))]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         DHExp.strip_ascriptions(
@@ -813,7 +933,7 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.var("x"),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
             var("x"),
           )
         ),
@@ -862,7 +982,7 @@ in 1|},
           let_(
             Pat.var("x"),
             int(1),
-            tuple([tup_label(label("x"), var("x"))]),
+            tuple_entries([labeled("x", var("x"))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
@@ -879,9 +999,9 @@ in 1|},
             let_(
               Pat.var("y"),
               bool(true),
-              tuple([
-                tup_label(label("x"), var("x")),
-                tup_label(label("y"), var("y")),
+              tuple_entries([
+                labeled("x", var("x")),
+                labeled("y", var("y")),
               ]),
             ),
           )
@@ -945,22 +1065,28 @@ in 1|},
       "Type meet of ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-        exp => {
-        switch (dhexp_of_uexp(exp)) {
-        | _ => true
-        /* normalize no longer throws at its cap (#1627), so no failure is
-           known: let any through. */
-        | exception (Failure(_) as e) => raise(e)
-        | exception e =>
-          print_endline("Skipping statics: " ++ Exn.to_string(e));
-          true;
-        }
-      }),
+    /* Both generators: the full one has every form, and arb_exp makes much
+       larger terms, with labels that meet the variables and one another. */
+    does_not_crash(
+      ~name="Elaboration does not crash",
+      ~count=10000,
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    ),
+    does_not_crash(
+      ~name="Elaboration does not crash on any form",
+      ~count=1000,
+      QCheck_Util.arb_exp_full(),
+    ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
+    test_case(
+      "A quoted label in a refutable let pattern elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
     ),
   ];
 };

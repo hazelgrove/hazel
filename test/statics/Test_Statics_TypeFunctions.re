@@ -1036,7 +1036,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           );
         let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
         switch (Typ.weak_head_normalize(ctx, ana).term) {
-        | Prod([a, b]) =>
+        | Prod([Unlabeled(a), Unlabeled(b)]) =>
           List.iter(forms(a), ~f=a =>
             List.iter(
               forms(b),
@@ -1328,8 +1328,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             /* Two tuples of one label each, not one tuple with the label
                twice */
             {|let x : Either(a=Int, a=Bool) = L(3) in x|},
-            /* No label, as in a tuple */
-            {|let x : Either(_ = Int, b=Bool) = L(3) in x|},
+            /* And one of no label, which is not its entry, as (_=3) is not 3 */
+            {|let x : Either(_ = Int, b=Bool) = L((_=3)) in x|},
             {|let f : poly p, q -> p -> p = typfun p, q -> fun x -> x in f@<a=Int, b=Bool>(3)|},
           ],
           ~f=accepted,

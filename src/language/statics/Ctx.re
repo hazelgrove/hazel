@@ -347,8 +347,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Prod(_)
   | TypTuple(_)
   | Label(_)
-  | TupLabel(_, _)
-  | ExplicitNonlabel
+  | Deferral
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)

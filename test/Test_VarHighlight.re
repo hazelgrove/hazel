@@ -689,11 +689,7 @@ let test_qualified_type_label_highlight_parameterized =
           | Some(_) => acc
           | None =>
             switch (info) {
-            | InfoTyp({
-                user_term: { term: Label("PList"), _ },
-                expects: LabelProjectionExpected(_),
-                _,
-              }) =>
+            | InfoLabel({ user_term: { term: Label("PList"), _ }, _ }) =>
               Some((id, info))
             /* Only the projected label `PList` is sought. */
             | _ => None
@@ -742,8 +738,7 @@ let test_qualified_type_label_highlight_parameterized =
 
 /* Regression: hovering on the `T` part of a qualified type access
    `M.T` must highlight the corresponding `type T = …` declaration
-   inside the module. The `T` is parsed as a `Label` term in
-   `LabelProjectionExpected` position (it isn't a tvar reference in
+   inside the module. The `T` is a label (it isn't a tvar reference in
    the outer ctx — the binding lives inside the module's exports).
    The fix records the alias's tile id on the synthesized `Label` in
    the module's exports tuple, and `var_highlight_ids` walks up to
@@ -755,7 +750,7 @@ let test_qualified_type_label_highlight =
     () => {
       let exp = parse_exp("let m = { type T = Int } in let x : m.T = 5 in x");
       let info_map = statics(exp);
-      /* Find the `T` of `m.T` — a Label in LabelProjectionExpected */
+      /* Find the `T` of `m.T` — the only label */
       let label_use =
         Id.Map.fold(
           info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
@@ -763,11 +758,7 @@ let test_qualified_type_label_highlight =
           | Some(_) => acc
           | None =>
             switch (info) {
-            | InfoTyp({
-                user_term: { term: Label("T"), _ },
-                expects: LabelProjectionExpected(_),
-                _,
-              }) =>
+            | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) =>
               Some((id, info))
             /* Only the projected label `T` is sought. */
             | _ => None

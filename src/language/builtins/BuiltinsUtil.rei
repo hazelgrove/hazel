@@ -34,6 +34,10 @@ let hazel_fn_builtin: hazel_fn => builtin;
 let ctx_entry_of_builtin: builtin => Ctx.entry;
 let form_of_builtin:
   builtin => option((string, TermBase.exp_t => option(TermBase.exp_t)));
+/* The library term named `name` with ids that depend only on the name and
+   node order, so every process (UI, evaluator workers) gives it the same
+   ones. */
+let with_stable_ids: (string, Exp.t) => Exp.t;
 let imp_of_builtin: builtin => (string, TermBase.exp_t);
 let name_of_builtin: builtin => string;
 exception BuiltinAlreadyDefined(Var.t);

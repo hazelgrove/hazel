@@ -518,7 +518,9 @@ let comparable = (msg, expected, d1, d2) => {
   check(bool, msg ++ " (swapped)", expected, DHExp.ty_comparable(d2, d1));
 };
 
-let unlabelled = d => Exp.tup_label(Exp.explicit_non_label(), d);
+/* An entry written `_=d`, which compares as a plain one does */
+let unlabelled = d =>
+  Grammar.Labeled(IdTagged.IdTag.fresh(), Label.explicit_non_label(), d);
 
 let drv = (v, sort) =>
   Exp.drv_exp(
@@ -588,30 +590,38 @@ let ty_comparable_tests = [
     "ty_comparable: explicitly unlabelled elements are transparent",
     `Quick,
     () => {
-      comparable("_=1/2", true, unlabelled(Exp.int(1)), Exp.int(2));
-      comparable(
-        "_=1/true",
-        false,
-        unlabelled(Exp.int(1)),
-        Exp.bool(true),
-      );
       comparable(
         "(_=1)/(_=1)",
         true,
-        Exp.parens(unlabelled(Exp.int(1))),
-        Exp.parens(unlabelled(Exp.int(1))),
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
       );
       comparable(
         "(_=1, _=2)/(_=1, _=2)",
         true,
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
       );
       comparable(
         "(1, 2)/(_=1, _=2)",
         true,
         Exp.tuple([Exp.int(1), Exp.int(2)]),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
+      );
+      comparable(
+        "(_=1)/(_=true)",
+        false,
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
+        Exp.tuple_entries([unlabelled(Exp.bool(true))]),
       );
     },
   ),
@@ -678,19 +688,19 @@ let ty_comparable_tests = [
     "ty_comparable: labels compare by name",
     `Quick,
     () => {
-      comparable("a/a", true, Exp.label("a"), Exp.label("a"));
-      comparable("a/b", false, Exp.label("a"), Exp.label("b"));
+      comparable("a/a", true, Exp.label_lit("a"), Exp.label_lit("a"));
+      comparable("a/b", false, Exp.label_lit("a"), Exp.label_lit("b"));
       comparable(
         "a=1/a=2",
         true,
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
-        Exp.tup_label(Exp.label("a"), Exp.int(2)),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(2))]),
       );
       comparable(
         "a=1/b=1",
         false,
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
-        Exp.tup_label(Exp.label("b"), Exp.int(1)),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+        Exp.tuple_entries([Exp.labeled("b", Exp.int(1))]),
       );
     },
   ),
@@ -845,30 +855,44 @@ let poly_equal_tests = [
     "poly_equal: explicitly unlabelled elements are transparent",
     `Quick,
     () => {
-      poly("_=1 = 1", Some(true), unlabelled(Exp.int(1)), Exp.int(1));
       poly(
         "(_=1) = (_=1)",
         Some(true),
-        Exp.parens(unlabelled(Exp.int(1))),
-        Exp.parens(unlabelled(Exp.int(1))),
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
       );
       poly(
         "(_=1, _=2) = (_=1, _=2)",
         Some(true),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
       );
       poly(
         "(_=1, _=2) = (_=1, _=3)",
         Some(false),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(3))]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(3)),
+        ]),
       );
       poly(
         "(1, 2) = (_=1, _=2)",
         Some(true),
         Exp.tuple([Exp.int(1), Exp.int(2)]),
-        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple_entries([
+          unlabelled(Exp.int(1)),
+          unlabelled(Exp.int(2)),
+        ]),
       );
     },
   ),
@@ -911,25 +935,25 @@ let poly_equal_tests = [
     "poly_equal: labels",
     `Quick,
     () => {
-      poly("a = a", Some(true), Exp.label("a"), Exp.label("a"));
-      poly("a = b", None, Exp.label("a"), Exp.label("b"));
+      poly("a = a", Some(true), Exp.label_lit("a"), Exp.label_lit("a"));
+      poly("a = b", None, Exp.label_lit("a"), Exp.label_lit("b"));
       poly(
         "a=1 = a=1",
         Some(true),
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
       );
       poly(
         "a=1 = a=2",
         Some(false),
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
-        Exp.tup_label(Exp.label("a"), Exp.int(2)),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(2))]),
       );
       poly(
         "a=1 = b=1",
         None,
-        Exp.tup_label(Exp.label("a"), Exp.int(1)),
-        Exp.tup_label(Exp.label("b"), Exp.int(1)),
+        Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+        Exp.tuple_entries([Exp.labeled("b", Exp.int(1))]),
       );
     },
   ),

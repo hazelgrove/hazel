@@ -12,15 +12,12 @@ type cls =
   | Internal
   | Arrow
   | Prod
-  | TupLabel
   | Label
-  | ExplicitNonlabel
   | Sum
   | List
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
-  /* `_` in a type application's argument slot, `T(String, _)`; like
-     Constructor, a cls of ExplicitNonlabel by its position */
+  /* `_` in a type application's argument slot, `T(String, _)` */
   | Deferral
   | Parens
   | Projector
@@ -65,7 +62,17 @@ let all_ids_temp = {
   let table = ObjectTable.create();
   let f_typ = (continue, ty) =>
     ObjectTable.find_or_add(table, ty, () => f(continue, ty));
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ, ~f_tpat=f, ~f_rul=f, ty);
+  ty =>
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq=_ => IdTagged.IdTag.temp(),
+      ty,
+    );
 };
 
 let replace_temp = {
@@ -84,6 +91,8 @@ let replace_temp = {
       ~f_typ=TypWalk.once(f),
       ~f_tpat=f,
       ~f_rul=f,
+      ~f_label=f,
+      ~f_eq=IdTagged.IdTag.replace_temp,
       ty,
     );
 };
@@ -103,6 +112,13 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
+  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
+    ...node,
+    annotation: {
+      ...node.annotation,
+      ids: List.map(~f=distinct, node.annotation.ids),
+    },
+  };
   let f
       :
           'a.
@@ -110,14 +126,53 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
           IdTagged.t('a)
          =
       (cont, node) =>
-    cont({
-      ...node,
-      annotation: {
-        ...node.annotation,
-        ids: List.map(~f=distinct, node.annotation.ids),
+    cont(made_distinct(node));
+  /* The products being walked, innermost first: each one's ids as given and
+     as made distinct. A singleton product's `=` holds its product's ids, as
+     the only tile that draws it, and goes on holding them. */
+  let products = ref([]);
+  let f_typ = (cont, node: t): t => {
+    let node' = made_distinct(node);
+    switch (node.term) {
+    | Prod(_) =>
+      let outer = products^;
+      products := [(IdTagged.ids(node), IdTagged.ids(node')), ...outer];
+      let node' = cont(node');
+      products := outer;
+      node';
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => cont(node')
+    };
+  };
+  let f_eq = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...tag,
+    ids:
+      switch (products^) {
+      | [(given, distinct_ids), ..._]
+          when List.equal(Id.equal, tag.ids, given) => distinct_ids
+      | [_, ..._]
+      | [] => List.map(~f=distinct, tag.ids)
       },
-    });
-  let ty = map_term(~f_typ=f, ~f_tpat=f, ty);
+  };
+  let ty = map_term(~f_typ, ~f_tpat=f, ~f_label=f, ~f_eq, ty);
   (ty, replaced^);
 };
 
@@ -140,9 +195,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Arrow(_) => Arrow
   | Var(_) => Var
   | Prod(_) => Prod
-  | TupLabel(_) => TupLabel
   | Label(_) => Label
-  | ExplicitNonlabel => ExplicitNonlabel
   | Parens(_) => Parens
   | Projector(_) => Projector
   | Sum(_) => Sum
@@ -151,6 +204,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | TypAbs(_) => TypAbs
   | TypParamAp(_) => TypParamAp
   | TypTuple(_) => TypTuple
+  | Deferral => Deferral
   | ProofOf(_) => ProofOf
   | ProdProjection(_) => ProdProjection
   | ProdExtension(_) => ProdExtension
@@ -171,9 +225,7 @@ let show_cls: cls => string =
   | List => "List type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
-  | TupLabel => "Tuple item type"
   | Label => "Label"
-  | ExplicitNonlabel => "Explicitly unlabeled tuple item type"
   | Sum => "Sum type"
   | Parens => "Parenthesized type"
   | Projector => "Projector type"
@@ -190,15 +242,14 @@ let show_cls: cls => string =
 let rec is_arrow = (typ: t) => {
   switch (typ.term) {
   | Parens(typ)
-  | Projector(_, typ)
-  | TupLabel(_, typ) => is_arrow(typ)
+  | Projector(_, typ) => is_arrow(typ)
   | Arrow(_) => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Deferral
   | Label(_)
-  | ExplicitNonlabel
   | Prod(_)
   | Var(_)
   | TypAbs(_)
@@ -222,8 +273,8 @@ let is_sig = (typ: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Deferral
   | Label(_)
-  | ExplicitNonlabel
   | Prod(_)
   | Var(_)
   | Sum(_)
@@ -235,7 +286,6 @@ let is_sig = (typ: t): bool =>
   | TypTuple(_)
   | Parens(_)
   | Projector(_)
-  | TupLabel(_)
   | Arrow(_)
   | ProdProjection(_)
   | ProdExtension(_) => false
@@ -309,9 +359,8 @@ let rec strip_wrappers = (ty: t): t =>
   | Arrow(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -323,26 +372,64 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_) => ty
   };
 
-let rec match_tup_optional_label = (ty: t) =>
+let entry_unknown = TupleEntry.type_unknown;
+let label_claim = TupleEntry.type_claim;
+
+let closed_if = TupleEntry.close_type_if;
+let is_closed = TupleEntry.type_is_closed;
+let map_entry = TupleEntry.map_type;
+
+let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
+  TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
+
+let may_line_up_all =
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): bool => {
+  let claims = List.map(~f=label_claim);
+  switch (TupleEntry.line_up_all(claims(tys1), claims(tys2))) {
+  | Fit(_)
+  | MayFit(_) => true
+  | Misfit => false
+  };
+};
+
+/* A product entry that is labeled or may be: its label if known, and its
+   type. An unknown entry or one with an unknown label may be labeled. */
+let match_tup_optional_label =
+    (entry: TupleEntry.t(t)): option((option(LabeledTuple.label), t)) =>
+  switch (entry) {
+  | Labeled(_, { term: Label(name), _ }, t) => Some((Some(name), t))
+  | Labeled(_, { term: EmptyHole | Invalid(_) | MultiHole(_), _ }, t) =>
+    Some((None, t))
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
+  | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
+  };
+let is_open_entry = (entry: TupleEntry.t(t)): bool =>
+  switch (match_tup_optional_label(entry)) {
+  | Some((None, _)) => true
+  | Some((Some(_), _))
+  | None => false
+  };
+let value_label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
+  is_open_entry(entry)
+    ? Written(IdTagged.IdTag.temp(), Label.temp(EmptyHole))
+    : label_claim(entry);
+type tuple_type =
+  | Entries(list(TupleEntry.t(t)))
+  | MayBeTuple
+  | NoTuple;
+let tuple_type = (ty: t): tuple_type =>
   switch (term_of(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => match_tup_optional_label(ty)
-  | TupLabel(label, t') =>
-    switch (term_of(strip_wrappers(label))) {
-    | Label(name) => Some((Some(name), t'))
-    | Unknown(_) => Some((None, t'))
-    | _ => None
-    }
-  | Unknown(_) => Some((None, ty))
+  | Prod(entries) => Entries(entries)
+  | Unknown(_) => MayBeTuple
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
   | Label(_)
+  | Parens(_)
+  | Projector(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -351,14 +438,87 @@ let rec match_tup_optional_label = (ty: t) =>
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-  | Sig(_) => None
+  | Deferral
+  | Sig(_) => NoTuple
   };
-let match_tup_label = ty => {
-  switch (match_tup_optional_label(ty)) {
+
+/* A product entry's label and type, if it is labeled */
+let match_tup_label =
+    (entry: TupleEntry.t(t)): option((LabeledTuple.label, t)) =>
+  switch (match_tup_optional_label(entry)) {
   | Some((Some(name), t')) => Some((name, t'))
   | _ => None
   };
+/* Whether a tuple's entry may stand where `ty` is expected, as far as labels
+   go. A marked label is set aside, so its entry fits where no label is
+   expected. */
+let entry_may_fit =
+    (~label_is_marked: bool, ty: TupleEntry.t(t), entry: TupleEntry.t('e))
+    : bool =>
+  label_is_marked
+    ? Option.is_none(match_tup_label(ty))
+    : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
+
+let align_entries =
+    (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
+    : list(TupleEntry.t('e)) => {
+  let labels_known = !List.exists(entries, ~f=TupleEntry.label_unknown);
+  switch (
+    TupleEntry.arrange(
+      ~place=label_claim,
+      ~entry=TupleEntry.term_claim,
+      tys,
+      entries,
+    )
+    |> List.map2(tys, ~f=(ty, entry) =>
+         switch (match_tup_label(ty)) {
+         | Some((name, _)) when labels_known =>
+           TupleEntry.with_inferred_label(name, entry)
+         | Some(_)
+         | None => entry
+         }
+       )
+  ) {
+  | Ok(entries) => entries
+  | Unequal_lengths => entries
+  };
 };
+
+/* match_tup_label in the shape LabeledTuple's helpers take */
+let get_label =
+    (entry: TupleEntry.t(t))
+    : option((LabeledTuple.label, TupleEntry.t(t))) =>
+  match_tup_label(entry) |> Option.map(~f=((name, _)) => (name, entry));
+/* The ids ty's statics info is stored under: a product also owns its
+   entries' `=` tiles */
+let info_ids = (ty: t): list(Id.t) =>
+  switch (ty.term) {
+  | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => IdTagged.ids(ty)
+  };
+
+/* A product entry labeled by statics rather than written by the user */
+let labeled_entry = (name: LabeledTuple.label, ty: t): TupleEntry.t(t) =>
+  Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
 
 let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
@@ -471,15 +631,14 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | TypAbs(_) when !List.mem(free_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
-      | ExplicitNonlabel => ExplicitNonlabel |> rewrap
+      | Deferral => ty
       | Unknown(Hole(MultiHole([Typ(ty)]))) =>
         Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
       | Unknown(prov) => Unknown(prov) |> rewrap
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
-      | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
-      | TupLabel(label, ty) => TupLabel(label, go(ty)) |> rewrap
+      | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
       | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
       | Poly(tp2, ty) =>
@@ -498,7 +657,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
-      | ProdProjection(t1, t2) => ProdProjection(go(t1), go(t2)) |> rewrap
+      | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | ProofOf(e) => ProofOf(e) |> rewrap
       | Sig(_) => ty
@@ -595,9 +754,8 @@ let forget_tokens = (ty: t): t =>
         | Arrow(_)
         | Sum(_)
         | Prod(_)
-        | ExplicitNonlabel
+        | Deferral
         | Label(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
@@ -969,9 +1127,9 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
         | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
         | ProofOf(e) => ProofOf(resolve_vars_in_exp(ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
+        | Deferral
         | Atom(_)
         | DrvQuoteTy(_)
-        | ExplicitNonlabel
         | Label(_) => ty
         /* A multihole may hold types. */
         | Unknown(_)
@@ -979,7 +1137,6 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
         | Arrow(_)
         | Sum(_)
         | Prod(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | ProdProjection(_)
@@ -1211,7 +1368,7 @@ let show_vars_in_applied =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
     | ProofOf(_) => []
     | Rec(tp, body)
@@ -1220,13 +1377,15 @@ let show_vars_in_applied =
     | Parens(ty)
     | Projector(_, ty)
     | List(ty)
-    | TupLabel(_, ty)
     | ProdProjection(ty, _) => occurrences(ctx, ty)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
     | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
-    | Prod(tys)
+    | Prod(tys) =>
+      List.concat_map(tys, ~f=entry =>
+        occurrences(ctx, TupleEntry.value(entry))
+      )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(items) =>
       let members =
@@ -1360,7 +1519,16 @@ let show_vars_in_applied =
       continue(replaced);
     };
     let (ty, repeats) =
-      map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty)
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=IdTagged.IdTag.replace_temp,
+        ty,
+      )
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
        temporary id, nor a builtin's. A repeated binder's site is that of
@@ -1383,7 +1551,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | ProofOf(_)
   | Rec(_)
@@ -1394,7 +1562,6 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Parens(_)
   | Projector(_)
   | List(_)
-  | TupLabel(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Arrow(_)
@@ -1434,7 +1601,7 @@ let rec past_ctrs =
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)
-      | ExplicitNonlabel
+      | Deferral
       | Label(_)
       | ProofOf(_)
       | Rec(_)
@@ -1445,7 +1612,6 @@ let rec past_ctrs =
       | Parens(_)
       | Projector(_)
       | List(_)
-      | TupLabel(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | Arrow(_)
@@ -1533,13 +1699,12 @@ let written_apart_by =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
-    | TupLabel(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypParamAp(_)
@@ -1818,9 +1983,8 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -1845,9 +2009,8 @@ let rec headed_by_abs = (ty: t): bool =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -1878,6 +2041,22 @@ let rec apply_written_abs = (ty: t): t =>
             beta(fn, arg)
             |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
           }
+        /* An entry that takes no label shows none taken once reduced (map_entry,
+           but with each part done once). */
+        | Prod(entries) =>
+          let done_ = continue(ty);
+          switch (tuple_type(done_)) {
+          | Entries(reduced) =>
+            Prod(
+              List.map2_exn(entries, reduced, ~f=entry =>
+                closed_if(is_closed(entry))
+              ),
+            )
+            |> rewrap
+          /* Its parts are mapped, and it is what it was. */
+          | MayBeTuple
+          | NoTuple => done_
+          };
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
@@ -1888,10 +2067,8 @@ let rec apply_written_abs = (ty: t): t =>
         | List(_)
         | Arrow(_)
         | Sum(_)
-        | Prod(_)
-        | ExplicitNonlabel
+        | Deferral
         | Label(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
@@ -1945,9 +2122,8 @@ let recursive_spine = (ty: t) => {
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Poly(_)
@@ -1967,65 +2143,49 @@ let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
-let project_type = (tys: list(t), label: string): option(t) =>
-  List.find_map(tys, ~f=ty =>
-    switch (match_tup_label(ty)) {
-    | Some((l, ty)) when String.equal(l, label) => Some(ty)
-    | _ => None
-    }
-  );
-
-let product_extension = (tys1: list(t), tys2: list(t)): term => {
-  let get_lv = (t: t) => {
-    switch (match_tup_label(t)) {
-    | Some((l, t)) => (Some(l), t)
-    | None => (None, t)
-    };
+let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+  switch (LabeledTuple.find_label(get_label, tys, label)) {
+  | Some(entry) => Some(TupleEntry.value(entry))
+  | None =>
+    List.exists(tys, ~f=is_open_entry)
+      ? Some(Unknown(Internal) |> temp) : None
   };
 
-  let new_tys =
-    LabeledTuple.extension(
-      List.map(~f=get_lv, tys1),
-      List.map(~f=get_lv, tys2),
-    )
-    |> List.map(~f=((l, ty)) =>
-         switch (l) {
-         | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
-         | None => ty
-         }
-       );
-  Prod(new_tys);
-};
+let product_extension =
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
+  TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
+    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
 
 let remove_duplicate_labels =
-    (~duplicate_labels: list(LabeledTuple.label), tys: list(t)): list(t) => {
+    (
+      ~duplicate_labels: list(LabeledTuple.label),
+      tys: list(TupleEntry.t(t)),
+    )
+    : list(TupleEntry.t(t)) => {
+  let duplicate_labels = String.Set.of_list(duplicate_labels);
   let (_, rev_deduplicated) =
-    List.fold_left(
-      ~f=
-        ((seen_duplicates, rev_deduplicated_types), ty) => {
-          let tup_label = match_tup_label(ty);
-          switch (tup_label) {
-          | Some((l, _))
-              when
-                List.mem(duplicate_labels, l, ~equal=String.equal)
-                && List.mem(seen_duplicates, l, ~equal=String.equal) => (
-              seen_duplicates,
-              rev_deduplicated_types,
-            )
-          | Some((l, _))
-              when List.mem(duplicate_labels, l, ~equal=String.equal) => (
-              [l, ...seen_duplicates],
-              [
-                TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp,
-                ...rev_deduplicated_types,
-              ],
-            )
-          | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
-          | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
-          };
-        },
-      ~init=([], []),
+    List.fold(
       tys,
+      ~init=(String.Set.empty, []),
+      ~f=((seen_duplicates, rev_deduplicated_types), ty) => {
+        let tup_label = match_tup_label(ty);
+        switch (tup_label) {
+        | Some((l, _))
+            when Set.mem(duplicate_labels, l) && Set.mem(seen_duplicates, l) => (
+            seen_duplicates,
+            rev_deduplicated_types,
+          )
+        | Some((l, _)) when Set.mem(duplicate_labels, l) => (
+            Set.add(seen_duplicates, l),
+            [
+              labeled_entry(l, Unknown(Internal) |> temp),
+              ...rev_deduplicated_types,
+            ],
+          )
+        | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
+        | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
+        };
+      },
     );
   List.rev(rev_deduplicated);
 };
@@ -2042,14 +2202,12 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
     | EmptyHole
     | MultiHole(_)
     | Wild
-    | ExplicitNonlabel
     | Atom(_)
     | ListLit(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
-    | Label(_)
-    | TupLabel(_)
+    | LabelLit(_)
     | Parens(_)
     | Projector(_)
     | Ap(_)
@@ -2062,14 +2220,12 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Ap(_) => None
@@ -2142,11 +2298,10 @@ and desugar_within = (ctx, ty) => {
     Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
   | TypParamAp(t1, t2) =>
     TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  | Prod(ts) =>
+    Prod(List.map(~f=TupleEntry.map_type(desugar_sig(ctx)), ts)) |> rewrap
   | List(t) => List(desugar_sig(ctx, t)) |> rewrap
   | TypAbs(tp, t) => TypAbs(tp, desugar_sig(ctx, t)) |> rewrap
-  | TupLabel(label, ty) =>
-    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
   | Sum(sm) =>
     Sum(ConstructorMap.map(Option.map(~f=desugar_sig(ctx)), sm)) |> rewrap
   | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
@@ -2159,7 +2314,7 @@ and desugar_within = (ctx, ty) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | ProofOf(_) => ty
   | TypTuple(ts) => TypTuple(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
@@ -2167,7 +2322,7 @@ and desugar_within = (ctx, ty) => {
 }
 /* The tuple has no place for the type members, so the items below one have its
    definition for its name, which nothing would bind. */
-and sig_fields = (ctx, items: list(TermBase.Sig.t)): list(t) => {
+and sig_fields = (ctx, items: list(TermBase.Sig.t)): list(TupleEntry.t(t)) => {
   /* The members so far, the last first, and so the one that a name declared
      twice means. */
   let inside = (members, ty) =>
@@ -2181,14 +2336,13 @@ and sig_fields = (ctx, items: list(TermBase.Sig.t)): list(t) => {
           members,
           sig_let_field(pat)
           |> Option.map(~f=((name, typ)) =>
-               TupLabel(
-                 Label(name) |> temp,
+               labeled_entry(
+                 name,
                  switch (typ) {
                  | Some(typ) => inside(members, typ)
                  | None => Unknown(Internal) |> temp
                  },
                )
-               |> temp
              ),
         )
       | SigType(tp, def) => (
@@ -2216,9 +2370,8 @@ let rec callee = ty =>
   | Arrow(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -2239,6 +2392,12 @@ let rec callee = ty =>
    start, and other types after some [steps], as most are small, and gone
    through in less than it takes to keep anything.
 
+   Two applications of one name are two objects, though what they are applied to
+   is written alike: `type P2(a) = (P1(a), P1(a))`. So what one gives is found
+   again by the normal form of its function, which is one object, and by how
+   that of its argument is written ([applied]). Else each name in such a chain
+   would write the one before it out twice.
+
    VALID in one ctx, for one [expand]. A binder on the way adds an abstract
    variable to ctx, which changes nothing for a type without its name. Where it
    has the name of an alias, as that of the alias's own definition has, the
@@ -2252,6 +2411,7 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2259,6 +2419,7 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
+  applied: ObjectTable.create(),
 };
 
 /* In the scope of a binder of these names. */
@@ -2266,6 +2427,7 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   ...forms,
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
+  applied: ObjectTable.create(),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2284,9 +2446,8 @@ let may_project: t => bool =
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -2393,9 +2554,8 @@ let rec weak_head_normalize =
       | TypTuple(_)
       | Sum(_)
       | Prod(_)
-      | ExplicitNonlabel
+      | Deferral
       | Label(_)
-      | TupLabel(_)
       | Parens(_)
       | Projector(_)
       | Rec(_)
@@ -2415,16 +2575,15 @@ let rec weak_head_normalize =
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(ty)
   | ProdProjection(tuple, label) =>
     let (_, rewrap) = unwrap(tuple);
     let tuple = operand(tuple);
     let projected =
-      switch (term_of(tuple), label.term) {
+      switch (term_of(tuple), Label.name(label)) {
       /* An application left as it is blocks the projections from it. */
       | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _) when !apply =>
         Some(ty)
-      | (_, Label(l)) =>
+      | (_, Some(l)) =>
         pick_entries(
           ~on_variable,
           ~forms?,
@@ -2433,15 +2592,14 @@ let rec weak_head_normalize =
           tuple,
         )
         |> Option.map(~f=go)
-      /* Only a label names an entry. It would be better to do this via a more
+      /* A hole names no entry. It would be better to do this via a more
          direct error recovery mechanism in statics. */
-      | _ => None
+      | (_, None) => None
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
-    let duplicate_labels =
-      LabeledTuple.get_duplicate_labels(match_tup_label, ts);
+    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     if (List.is_empty(duplicate_labels)) {
       ty;
     } else {
@@ -2465,7 +2623,9 @@ let rec weak_head_normalize =
         Option.map(product(t2), ~f=term_of),
       ) {
       | (Some(Prod(tys1)), Some(Prod(tys2))) =>
-        product_extension(tys1, tys2) |> rewrap
+        product_extension(tys1, tys2)
+        |> Option.value_map(~default=Unknown(Internal): term, ~f=term_of)
+        |> rewrap
       /* Only products extend each other. It would be better to do this via a
          more direct error recovery mechanism in statics. */
       | _ => Unknown(Internal) |> rewrap
@@ -2477,9 +2637,8 @@ let rec weak_head_normalize =
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | TypAbs(_)
@@ -2539,7 +2698,7 @@ and pick_entries =
       ~on_variable=ignore,
       ~forms: option(normal_forms)=?,
       ctx: Ctx.t,
-      ~pick: list(t) => option(t),
+      ~pick: list(TupleEntry.t(t)) => option(t),
       named: t,
     )
     : option(t) => {
@@ -2617,9 +2776,8 @@ and normalize =
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
@@ -2639,6 +2797,35 @@ and normalize_kept =
     normal;
   };
 }
+/* What the application of [t1] to [t2], two normal forms, gives, found once. */
+and applied_once =
+    (~forms, t1: t, t2: t, give: unit => option(t)): option(t) =>
+  switch (TypHash.hash(t2)) {
+  /* It has an expression in it. */
+  | None => give()
+  | Some(key) =>
+    let of_fn =
+      switch (ObjectTable.find(forms.applied, t1)) {
+      | Some(table) => table
+      | None =>
+        let table = Hashtbl.Poly.create();
+        ObjectTable.set(forms.applied, t1, table);
+        table;
+      };
+    let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
+    /* The hash does not tell how a `?` came about. */
+    switch (
+      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+    ) {
+    | Some((_, normal)) => Some(normal)
+    | None =>
+      let given = give();
+      Option.iter(given, ~f=normal =>
+        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      );
+      given;
+    };
+  }
 and normalize_term =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let normalize_naming = normalize(~rec_counter=rec_counter + 1, ~expand);
@@ -2679,7 +2866,7 @@ and normalize_term =
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_) => ty
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
@@ -2692,17 +2879,22 @@ and normalize_term =
        discard or repeat would otherwise pile up in each type built on it. */
     let t1 = normalize_with(~apply=true, ctx, t1);
     let t2 = normalize_with(~apply=true, ctx, t2);
-    switch (apply ? beta(t1, t2) : None) {
-    | Some(ty) => normalize(ctx, ty)
-    | None => TypParamAp(t1, t2) |> rewrap
-    };
+    let give = () => beta(t1, t2) |> Option.map(~f=ty => normalize(ctx, ty));
+    let given =
+      if (!apply) {
+        None;
+      } else if (forms.steps^ < steps_to_keep) {
+        give();
+      } else {
+        applied_once(~forms, t1, t2, give);
+      };
+    Option.value(given, ~default=TypParamAp(t1, t2) |> rewrap);
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | TypTuple(ts) => TypTuple(List.map(~f=normalize(ctx), ts)) |> rewrap
   | Prod(ts) =>
-    let ts = List.map(~f=normalize(ctx), ts);
-    let duplicate_labels =
-      LabeledTuple.get_duplicate_labels(match_tup_label, ts);
+    let ts = List.map(~f=map_entry(normalize(ctx)), ts);
+    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     let ts =
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
@@ -2718,9 +2910,6 @@ and normalize_term =
     phys_equal(reduct, ty)
       ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
       : normalize(ctx, reduct);
-  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
-  | TupLabel(label, ty) =>
-    TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap
   | Sum(ts) =>
     Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
   | Rec(tpat, ty) =>
@@ -2820,9 +3009,8 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
           | Arrow(_)
           | Sum(_)
           | Prod(_)
-          | ExplicitNonlabel
+          | Deferral
           | Label(_)
-          | TupLabel(_)
           | Parens(_)
           | Projector(_)
           | TypTuple(_)
@@ -2885,9 +3073,8 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Poly(_)
     | TypTuple(_)
     | ProofOf(_)
@@ -2998,7 +3185,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
-    | TupLabel(_, t)
     | List(t) => visit(t)
     | Arrow(_)
     | Poly(_)
@@ -3063,9 +3249,8 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
       | Arrow(_)
       | Sum(_)
       | Prod(_)
-      | ExplicitNonlabel
+      | Deferral
       | Label(_)
-      | TupLabel(_)
       | Parens(_)
       | Projector(_)
       | Rec(_)
@@ -3077,8 +3262,9 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
       | TypTuple(_)
       | Sig(_) => visit(app)
       };
-    | TypTuple(tys)
-    | Prod(tys) => List.exists(tys, ~f=visit)
+    | TypTuple(tys) => List.exists(tys, ~f=visit)
+    | Prod(tys) =>
+      List.exists(tys, ~f=entry => visit(TupleEntry.value(entry)))
     | Sum(sm) =>
       List.exists(
         sm,
@@ -3097,7 +3283,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | DrvQuoteTy(_)
     | Label(_)
     | Sig(_)
-    | ExplicitNonlabel => false
+    | Deferral => false
     };
   };
   go(
@@ -3167,9 +3353,52 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
-        && List.for_all2_exn(xs, ys, ~f=go(ctx))
-      | (TupLabel(l1, x), TupLabel(l2, y)) =>
-        fast_equal(l1, l2) && go(ctx, x, y)
+        && List.for_all2_exn(xs, ys, ~f=(x, y)
+             /* labels compare as fast_equal compares them */
+             =>
+               TupleEntry.both_or_neither_open(x, y)
+               && (
+                 switch (x, y) {
+                 | (
+                     Labeled(_, { term: ExplicitNonlabel, _ }, x),
+                     Unlabeled(y),
+                   )
+                 | (
+                     Unlabeled(x),
+                     Labeled(_, { term: ExplicitNonlabel, _ }, y),
+                   )
+                 | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
+                 | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
+                   Equality.semantic.any(Label(l1), Label(l2))
+                   && go(ctx, x, y)
+                 | (
+                     Labeled(
+                       _,
+                       {
+                         term:
+                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                         _,
+                       },
+                       _,
+                     ),
+                     Unlabeled(_),
+                   )
+                 | (
+                     Unlabeled(_),
+                     Labeled(
+                       _,
+                       {
+                         term:
+                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                         _,
+                       },
+                       _,
+                     ),
+                   ) =>
+                   false
+                 }
+               )
+             )
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y))
@@ -3240,20 +3469,20 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
   let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
   /* The entries of a tuple type written out, as they are once it is reduced. */
-  let rec written_entries = (tuple: t): option(list(t)) =>
+  let rec written_entries = (tuple: t): option(list(TupleEntry.t(t))) =>
     switch (term_of(strip_wrappers(tuple))) {
     | Prod(tys) =>
       let duplicate_labels =
-        LabeledTuple.get_duplicate_labels(match_tup_label, tys);
+        LabeledTuple.get_duplicate_labels(get_label, tys);
       Some(remove_duplicate_labels(~duplicate_labels, tys));
     | ProdExtension(t1, t2) =>
       let* tys1 = written_entries(t1);
       let* tys2 = written_entries(t2);
-      switch (product_extension(tys1, tys2)) {
-      | Prod(tys) => Some(tys)
-      /* It is always a tuple. */
-      | _ => None
-      };
+      /* None also where an entry of one may take the place of one of the
+         other. That is `?`, and uses nothing, but like any other part that is
+         not written out, it counts whole. */
+      let* extended = product_extension(tys1, tys2);
+      written_entries(extended);
     /* A tuple type of any other form has to be reduced to one. */
     | _ => None
     };
@@ -3291,6 +3520,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
             ? union(here(ty).vars, vars) : vars
         ),
     };
+    let all_entries = entries => all(List.map(entries, ~f=TupleEntry.value));
     let whole = (): usage => {
       vars: List.filter(free_vars(ty), ~f=mem(bound)),
       params: [],
@@ -3413,7 +3643,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         when Option.is_some(written_entry(tuple, label)) =>
       written_entry(tuple, label) |> Option.value_map(~default=none, ~f=here)
     | ProdExtension(_) when Option.is_some(written_entries(ty)) =>
-      written_entries(ty) |> Option.value_map(~default=none, ~f=all)
+      written_entries(ty) |> Option.value_map(~default=none, ~f=all_entries)
     | ProdProjection(_)
     | ProdExtension(_) =>
       let { vars, _ } as used = whole();
@@ -3436,9 +3666,8 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         | Arrow(_)
         | Sum(_)
         | Prod(_)
-        | ExplicitNonlabel
+        | Deferral
         | Label(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
@@ -3452,11 +3681,10 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
       } else {
         used;
       };
-    | List(ty)
-    | TupLabel(_, ty) => all([ty])
+    | List(ty) => all([ty])
     | Arrow(t1, t2) => all([t1, t2])
     | Prod(_) =>
-      written_entries(ty) |> Option.value_map(~default=none, ~f=all)
+      written_entries(ty) |> Option.value_map(~default=none, ~f=all_entries)
     | TypTuple(tys) => all(tys)
     | Sum(sm) =>
       all(
@@ -3474,7 +3702,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_) => none
     };
   };
@@ -3665,11 +3893,10 @@ let with_unknown =
     | ProdProjection(_)
     | ProdExtension(_)
     | Parens(_)
-    | Projector(_)
-    | TupLabel(_) => lazy(is_hole(ctx, ty))
+    | Projector(_) => lazy(is_hole(ctx, ty))
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
     | List(_)
     | Arrow(_)
@@ -3782,6 +4009,8 @@ type question =
    after some. */
 let steps_to_settle = 100;
 type known = {
+  /* Whether a pair of tuples whose labels only may fit does not meet. */
+  labels_known: bool,
   settled: Lazy.t(Hashtbl.t(question, option(met))),
   mutable resting: list(question),
   mutable steps: int,
@@ -3810,12 +4039,44 @@ let same = (ty1: t, ty2: t): bool =>
     }
   );
 
+/* Whether two entries say the same of their labels, as types: `_` is no label,
+   and a label hole is one whatever was written there. And whether they say it in
+   the same writing, but for the ids. */
+let same_claim = (c1: TupleEntry.claim, c2: TupleEntry.claim): bool => {
+  let says = (c: TupleEntry.claim): option(Label.status) =>
+    switch (c) {
+    | Open => None
+    | Closed => Some(NoLabel)
+    | Written(_, l) => Some(Label.status(l))
+    };
+  Option.equal(Label.equal_status, says(c1), says(c2));
+};
+let same_written_claim = (c1: TupleEntry.claim, c2: TupleEntry.claim): bool =>
+  switch (c1, c2) {
+  | (Open, Open)
+  | (Closed, Closed) => true
+  | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+  | (Open | Closed | Written(_), _) => false
+  };
+
+/* Whether a label hole is in [ty], which the program can still fill so that the
+   tuple is no longer of the same type as another with that hole, or as itself. */
+let has_label_hole =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* Only a tuple's entries line up by their labels. */
+    | _ => false
+    }
+  );
+
 /* Whether [side], one of two types, lists all that their meet [met] does, beside
    the parts that both have: the entries of a sum, and how many types a `poly` or
    an `abs` takes. A hole for them says less than the thing itself, and the meet
    has what the other side says. The two are of one form, or this is not asked of
-   them: another form is met by what it reduces to. The entries of tuples need no
-   look, as there are as many on both sides. */
+   them: another form is met by what it reduces to. Tuples have as many entries on
+   both sides, and what those say of their labels is looked at where they are lined
+   up ([same_claim]). */
 let lists_all = (side: t, met: t): bool =>
   switch (term_of(side), term_of(met)) {
   | (Sum(entries), Sum(met)) =>
@@ -4042,6 +4303,10 @@ and meet_terms =
     };
   };
   let first = Some(is_first(ty1));
+  /* Whether two types that are written as [ty] may not meet, if they have to
+     however their label holes are filled: a hole of the one is not that of the
+     other. */
+  let may_be_filled_apart = ty => known.labels_known && has_label_hole(ty);
   let give_up = () => {
     known.given_up = known.given_up + 1;
     None;
@@ -4513,7 +4778,7 @@ and meet_terms =
      meet, for a `?` in one, so do the types where [by_definitions] says. */
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     let fn =
-      same(call1.head, call2.head)
+      same(call1.head, call2.head) && !may_be_filled_apart(call1.head)
         ? {
           let+ met = first;
           {
@@ -4563,11 +4828,10 @@ and meet_terms =
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_) => reduce_head(ctx, ty)
-    | TupLabel(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
     | List(_)
     | Arrow(_)
@@ -4585,8 +4849,7 @@ and meet_terms =
   let rec unwrapped = ty =>
     switch (term_of(ty)) {
     | Parens(ty)
-    | Projector(_, ty)
-    | TupLabel({ term: ExplicitNonlabel, _ }, ty) => unwrapped(ty)
+    | Projector(_, ty) => unwrapped(ty)
     /* Any other form says something of its own. */
     | _ => ty
     };
@@ -4641,22 +4904,19 @@ and meet_terms =
   let rec answer = () =>
     switch (term_of(ty1), term_of(ty2)) {
     | _ when growing > 0 && work^ <= 0 => give_up()
-    | (
-        Parens(_) | Projector(_) | TupLabel({ term: ExplicitNonlabel, _ }, _),
-        _,
-      )
-    | (
-        _,
-        Parens(_) | Projector(_) | TupLabel({ term: ExplicitNonlabel, _ }, _),
-      ) =>
+    | (Parens(_) | Projector(_), _)
+    | (_, Parens(_) | Projector(_)) =>
       meet(ctx, unwrapped(ty1), unwrapped(ty2))
     /* Identical types are their own meet, whatever their form. Where they have a
        `?`, how it came about is looked at one by one. */
     | _
         when
-          long
-            ? same(ty1, ty2) && !has_unknown(ty1)
-            : Equality.syntactic.typ(ty1, ty2) => first
+          !may_be_filled_apart(ty1)
+          && (
+            long
+              ? same(ty1, ty2) && !has_unknown(ty1)
+              : Equality.syntactic.typ(ty1, ty2)
+          ) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
@@ -4752,31 +5012,46 @@ and meet_terms =
       let+ ty_out = part(out1, out2);
       whole(Arrow(ty_in, ty_out) |> temp);
     | (Arrow(_), _) => None
-    | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
-      let* lab = part(lab1, lab2);
-      let+ ty = part(ty1', ty2');
-      whole(TupLabel(lab, ty) |> temp);
-    | (TupLabel(_), _) => None
-    | (Prod(tys1), Prod(tys2)) =>
-      let tys1 =
+    | (Prod(entries1), Prod(entries2)) =>
+      let dedup = entries =>
         remove_duplicate_labels(
           ~duplicate_labels=
-            LabeledTuple.get_duplicate_labels(match_tup_label, tys1),
-          tys1,
+            LabeledTuple.get_duplicate_labels(get_label, entries),
+          entries,
         );
-      let tys2 =
-        remove_duplicate_labels(
-          ~duplicate_labels=
-            LabeledTuple.get_duplicate_labels(match_tup_label, tys2),
-          tys2,
-        );
-
-      if (List.length(tys1) != List.length(tys2)) {
-        None;
-      } else {
-        let* tys = ListUtil.map2_opt(part, tys1, tys2);
-        let+ tys = Option.all(tys);
-        whole(Prod(tys) |> temp);
+      let (entries1, entries2) = (dedup(entries1), dedup(entries2));
+      let claims = List.map(~f=label_claim);
+      /* Entries meet in place: products are not reordered by label here. A
+         label not known yet meets any, unless `labels_known`. */
+      switch (TupleEntry.line_up_all(claims(entries1), claims(entries2))) {
+      | Misfit => None
+      | MayFit(_) when known.labels_known => None
+      | Fit(slots)
+      | MayFit(slots) =>
+        let+ tys =
+          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+            part(TupleEntry.value(e1), TupleEntry.value(e2))
+          )
+          |> Option.all;
+        let closed =
+          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+            is_closed(e1) || is_closed(e2)
+          );
+        let met =
+          List.map3_exn(slots, tys, closed, ~f=(slot, ty, closed) =>
+            closed_if(closed, TupleEntry.with_slot(slot, ty))
+          );
+        let all_claims = (same, entries) =>
+          List.equal(same, claims(entries), claims(met));
+        left := left^ && all_claims(same_written_claim, entries1);
+        right := right^ && all_claims(same_written_claim, entries2);
+        if (!all_claims(same_claim, entries1)) {
+          is1 := no;
+        };
+        if (!all_claims(same_claim, entries2)) {
+          is2 := no;
+        };
+        whole(Prod(met) |> temp);
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
@@ -4790,18 +5065,20 @@ and meet_terms =
     | (ProofOf(e1), ProofOf(e2)) =>
       Equality.semantic.exp(e1, e2) ? first : None
     | (ProofOf(_), _) => None
-    // We would prefer for this to be a sort difference and never appear in a meet.
-    // These get marked in statics but that does not remove them from the utyp's propagated on parents.
-    | (ExplicitNonlabel, _) => None
+    /* An application with a deferred slot is met as the type function it is
+       (TypDeferral.expand), so no slot comes here. */
+    | (Deferral, _) => None
     | (Sig(_), _) => None
     };
   is_unknown(ty1) || is_unknown(ty2)
     ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
 };
 
-let found_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+let found_meet =
+    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
   let find = (~by_definitions) => {
     let known = {
+      labels_known,
       settled: lazy(Hashtbl.Poly.create()),
       resting: [],
       steps: 0,
@@ -4846,8 +5123,10 @@ let found_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
   | (met, _) => met
   };
 };
-let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  Option.map(found_meet(ctx, ty1, ty2), ~f=({ ty, _ }: met) => ty);
+let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+  Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
+    ty
+  );
 
 let has_synswitch =
   somewhere(ty =>
@@ -4857,9 +5136,57 @@ let has_synswitch =
     | _ => false
     }
   );
-let rec match_synswitch = (t1: t, t2: t): t =>
-  has_synswitch(t1) ? match_within(t1, t2) : t1
-and match_within = (t1, t2) => {
+let synswitch_to_internal = (ty: t): t =>
+  has_synswitch(ty)
+    ? map_term(
+        ~f_typ=
+          TypWalk.once((continue, ty: t) =>
+            switch (ty.term) {
+            | Unknown(SynSwitch) => {
+                ...ty,
+                term: Unknown(Internal),
+              }
+            /* Every other type is kept, with the same done inside it: also
+               right for a type former added later. */
+            | _ => continue(ty)
+            }
+          ),
+        ty,
+      )
+    : ty;
+
+/* Whether [match_synswitch] can fill anything in [ty]: a synswitch, or what a
+   tuple's entry leaves open of its label. */
+let is_to_fill =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Unknown(SynSwitch) => true
+    | Prod(entries) => List.exists(entries, ~f=is_open_entry)
+    /* Any other form is what it says. */
+    | _ => false
+    }
+  );
+/* [filled]: what each object was found to become with another beside it, so that
+   each pair is matched once. */
+let rec match_with =
+        (~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
+  if (!is_to_fill(t1)) {
+    t1;
+  } else if (TypWalk.is_long(filled)) {
+    let table = TypWalk.table_for([t1, t2], filled);
+    let with_t1 = Option.value(ObjectTable.find(table, t1), ~default=[]);
+    switch (List.Assoc.find(with_t1, t2, ~equal=phys_equal)) {
+    | Some(ty) => ty
+    | None =>
+      let ty = match_within(~filled, t1, t2);
+      ObjectTable.set(table, t1, [(t2, ty), ...with_t1]);
+      ty;
+    };
+  } else {
+    match_within(~filled, t1, t2);
+  }
+and match_within = (~filled, t1, t2) => {
+  let match_synswitch = match_with(~filled);
   let (term1, rewrap1) = unwrap(t1);
   switch (term1, term_of(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
@@ -4871,7 +5198,7 @@ and match_within = (t1, t2) => {
   | (Atom(_), _)
   | (DrvQuoteTy(_), _)
   | (Label(_), _)
-  | (ExplicitNonlabel, _)
+  | (Deferral, _)
   | (Var(_), _)
   | (Rec(_), _)
   | (TypAbs(_), _)
@@ -4896,13 +5223,60 @@ and match_within = (t1, t2) => {
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    let tys = List.map2_exn(tys1, tys2, ~f=match_synswitch);
-    Prod(tys) |> rewrap1;
+    /* an unknown label takes t2's */
+    let match_entry = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)) =>
+      switch (e1, e2) {
+      | (
+          Labeled(
+            eq,
+            { term: EmptyHole | Invalid(_) | MultiHole(_), _ },
+            ty1,
+          ),
+          Labeled(_, l2, ty2),
+        ) =>
+        Grammar.Labeled(eq, l2, match_synswitch(ty1, ty2))
+      | (
+          Labeled(eq, { term: Label(_) | ExplicitNonlabel, _ } as l1, ty1),
+          Labeled(_, _, ty2),
+        ) =>
+        Labeled(eq, l1, match_synswitch(ty1, ty2))
+      | (Unlabeled(ty1), Unlabeled(ty2)) =>
+        closed_if(
+          is_closed(e1) || is_closed(e2),
+          Unlabeled(match_synswitch(ty1, ty2)),
+        )
+      /* an explicit _ lines up with an unlabeled entry */
+      | (
+          Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
+          Unlabeled(ty2),
+        ) =>
+        Labeled(eq, l1, match_synswitch(ty1, ty2))
+      | (Unlabeled(ty1), Labeled(_, { term: ExplicitNonlabel, _ }, ty2)) =>
+        closed_if(true, Unlabeled(match_synswitch(ty1, ty2)))
+      | (
+          Unlabeled(ty1),
+          Labeled(
+            eq,
+            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l2,
+            ty2,
+          ),
+        ) =>
+        switch (entry_unknown(ty1)) {
+        | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
+        | Some(Internal | Hole(_))
+        | None => e1
+        }
+      | (
+          Labeled(
+            _,
+            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
+            _,
+          ),
+          Unlabeled(_),
+        ) => e1
+      };
+    Prod(List.map2_exn(tys1, tys2, ~f=match_entry)) |> rewrap1;
   | (Prod(_), _) => t1
-  | (TupLabel(label1, ty1), TupLabel(label2, ty2)) =>
-    TupLabel(match_synswitch(label1, label2), match_synswitch(ty1, ty2))
-    |> rewrap1
-  | (TupLabel(_, _), _) => t1
   | (Sum(sm1), Sum(sm2)) =>
     let sm' =
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
@@ -4914,6 +5288,8 @@ and match_within = (t1, t2) => {
   | (Sig(_), _) => t1
   };
 };
+let match_synswitch = (t1: t, t2: t): t =>
+  match_with(~filled=TypWalk.visits(), t1, t2);
 
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(
@@ -4950,14 +5326,13 @@ let is_own_head = (ty: t): bool =>
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | Poly(_)
   | TypAbs(_)
   | ProofOf(_) => true
   | Var(_)
   | Prod(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -5019,9 +5394,8 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | List(_)
     | Arrow(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -5039,13 +5413,13 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_syn(x)
   | Unknown(SynSwitch) => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
+  | Deferral
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -5060,7 +5434,6 @@ let rec is_syn = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | ExplicitNonlabel
   | Sig(_) => false
   };
 
@@ -5069,11 +5442,11 @@ let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
   | Unknown(Hole(_) | Internal)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Atom(_)
   | DrvQuoteTy(_)
+  | Deferral
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -5088,19 +5461,17 @@ let is_syn_switch = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | ExplicitNonlabel
   | Sig(_) => false
   };
 
 let rec is_ana_atom = (ty: t) =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_ana_atom(x)
   | Atom(a) => Some(a)
   | DrvQuoteTy(_)
   | Unknown(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -5120,7 +5491,6 @@ let rec is_ana_atom = (ty: t) =>
 
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_syn_plus(x)
   | Unknown(SynSwitch) => true
@@ -5131,7 +5501,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -5158,7 +5528,7 @@ let rec is_arrow_like = (ty: t): bool =>
 /* The elements of a tuple of two or more. Written bare as an argument, in
    `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple
    argument is written in its own parentheses: `T((a, b))`. */
-let tuple_elements = (ty: t): option(list(t)) =>
+let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   switch (term_of(ty)) {
   | Prod([_, _, ..._] as ts) => Some(ts)
   | Prod([] | [_])
@@ -5172,9 +5542,8 @@ let tuple_elements = (ty: t): option(list(t)) =>
   | TypParamAp(_)
   | TypTuple(_)
   | Sum(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -5185,20 +5554,21 @@ let tuple_elements = (ty: t): option(list(t)) =>
   | Sig(_) => None
   };
 
-let arg_of_entry = (ty: t): t =>
-  switch (term_of(ty)) {
-  | TupLabel({ term: ExplicitNonlabel, _ }, _) => ty
-  | TupLabel(_) => Prod([ty]) |> fresh
-  /* `TupLabel` is the form of an entry, so no other form is one. */
-  | _ => ty
+let arg_of_entry = (entry: TupleEntry.t(t)): t =>
+  switch (entry) {
+  | Labeled(eq, _, _) => {
+      term: Prod([entry]),
+      annotation: eq,
+    }
+  | Unlabeled(ty) => ty
   };
 
-let entry_of_arg = (ty: t): t =>
-  switch (term_of(ty)) {
-  | Prod([{ term: TupLabel({ term: ExplicitNonlabel, _ }, _), _ }]) => ty
-  | Prod([{ term: TupLabel(_), _ } as entry]) => entry
-  /* Only the shape above comes from an entry (`arg_of_entry`). */
-  | _ => ty
+let entry_of_arg = (ty: t): TupleEntry.t(t) =>
+  switch (ty) {
+  | { term: Prod([Labeled(_, l, value)]), annotation } =>
+    Labeled(annotation, l, value)
+  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
+  | _ => Unlabeled(ty)
   };
 
 /* Does the type require parentheses when on the left of an arrow for printing? */
@@ -5208,7 +5578,7 @@ let rec needs_parens = (ty: t): bool =>
   | Projector(_, ty) => needs_parens(ty)
   | Unknown(_)
   | Atom(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
@@ -5216,7 +5586,6 @@ let rec needs_parens = (ty: t): bool =>
   | Var(_) => false
   | ProdProjection(_, _)
   | ProdExtension(_, _)
-  | TupLabel(_, _)
   | Rec(_, _)
   | Poly(_, _)
   | TypAbs(_, _)
@@ -5259,6 +5628,7 @@ let rec print_written = (ty: t): string =>
   | DrvQuoteTy(d) => DrvSort.to_string(d)
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
+  | Deferral => "_"
   | Var(tvar) => TyVar.written(tvar)
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
@@ -5285,18 +5655,15 @@ let rec print_written = (ty: t): string =>
   | Prod([]) => "()"
   | Prod([t0, ...ts]) =>
     "("
-    ++ List.fold_left(
-         ~f=(acc, t) => acc ++ ", " ++ print_written(t),
-         ~init=print_written(t0),
-         ts,
+    ++ List.fold(ts, ~init=print_written_entry(t0), ~f=(acc, t) =>
+         acc ++ ", " ++ print_written_entry(t)
        )
     ++ ")"
-  | ProdProjection(t, label) => print_head(t) ++ "." ++ print_written(label)
+  | ProdProjection(t, label) =>
+    print_head(t) ++ "." ++ print_written_label(label)
   | ProdExtension(t, label) =>
     print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name
-  | ExplicitNonlabel => "_"
-  | TupLabel(label, t) => print_written(label) ++ "=" ++ print_written(t)
   | Rec(tv, t) =>
     "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | Poly(tv, t) =>
@@ -5361,9 +5728,8 @@ and print_head = (ty: t): string =>
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -5371,6 +5737,22 @@ and print_head = (ty: t): string =>
   | TypAbs(_)
   | TypTuple(_)
   | Sig(_) => paren_pretty_print(ty)
+  }
+and print_written_label = (l: Label.t): string =>
+  switch (l.term) {
+  | Label(name) => name
+  | ExplicitNonlabel => "_"
+  | Invalid(s) => s
+  | EmptyHole
+  | MultiHole(_) => "?"
+  }
+and print_written_entry = (entry: TupleEntry.t(t)): string =>
+  switch (entry) {
+  | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
+  /* `(?)` takes no label, and `?` may. */
+  | Unlabeled(t)
+      when is_unknown(strip_wrappers(t)) && TupleEntry.type_is_closed(entry) => "(?)"
+  | Unlabeled(t) => print_written(t)
   };
 
 let pretty_print = (ty: t): string => print_written(written_apart(ty));
@@ -5389,7 +5771,8 @@ let pretty_print_short = (ty: t): string => {
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
-/* Every id in a type, including the variant_ann ids on Sum constructors. */
+/* Every id in a type: its nodes', labels' and `=` tiles', and the
+   variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =
@@ -5414,25 +5797,25 @@ let all_ids = (ty: t): list(Id.t) => {
         variants,
       )
     | Arrow(t1, t2)
-    | TupLabel(t1, t2)
     | ProdExtension(t1, t2)
-    | ProdProjection(t1, t2)
     | TypParamAp(t1, t2) =>
       collect_ann_ids(t1);
       collect_ann_ids(t2);
+    | ProdProjection(t, _)
     | List(t)
     | Parens(t)
     | Projector(_, t)
     | Rec(_, t)
     | Poly(_, t)
     | TypAbs(_, t) => collect_ann_ids(t)
-    | Prod(ts)
+    | Prod(ts) =>
+      List.iter(~f=entry => collect_ann_ids(TupleEntry.value(entry)), ts)
     | TypTuple(ts) => List.iter(~f=collect_ann_ids, ts)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
+    | Deferral
     | Label(_)
-    | ExplicitNonlabel
     | Var(_)
     | ProofOf(_)
     | Sig(_) => ()
@@ -5490,8 +5873,8 @@ let rec diff =
   | (DrvQuoteTy(_), _) => get_ids()
   | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
   | (Label(_), _) => get_ids()
-  | (ExplicitNonlabel, ExplicitNonlabel) => []
-  | (ExplicitNonlabel, _) => get_ids()
+  | (Deferral, Deferral) => []
+  | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
@@ -5548,15 +5931,55 @@ let rec diff =
     diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
   | (Arrow(_), _) => get_ids()
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+    List.map2_exn(
+      tys1,
+      tys2,
+      ~f=(e1, e2) => {
+        let same_label =
+          Option.equal(
+            String.equal,
+            TupleEntry.known_label_name(e1),
+            TupleEntry.known_label_name(e2),
+          );
+        let values_diff = () =>
+          diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
+        /* As with a printed `?` above, a printed entry knowing less than
+           statics is not marked: its label is unknown, or it is `?` */
+        let printed_knows_less =
+          switch (TupleEntry.label_status(e2), e2) {
+          | (UnknownLabel, _) => true
+          | (Named(_) | NoLabel, Unlabeled(v)) =>
+            Option.is_some(entry_unknown(v))
+          | (Named(_) | NoLabel, Labeled(_)) => false
+          };
+        if (printed_knows_less || same_label) {
+          values_diff();
+        } else {
+          switch (e2) {
+          | Grammar.Labeled(_, l, _) => Label.ids(l) @ values_diff()
+          /* The printed entry dropped a label: it has no label to mark, so
+             the whole entry is */
+          | Unlabeled(v) => all_ids(v)
+          };
+        };
+      },
+    )
+    |> List.concat
   | (Prod(_), _) => get_ids()
-  | (TupLabel(l1, t1), TupLabel(l2, t2)) =>
-    diff(~ctx?, l1, l2) @ diff(~ctx?, t1, t2)
-  | (TupLabel(_, _), _) => get_ids()
   | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
   | (List(_), _) => get_ids()
-  | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
-    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
+  /* As with a printed `?`, a printed unknown label is not marked */
+  | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
+    diff(~ctx?, t1, t2)
+    @ (
+      switch (Label.status(l1), Label.status(l2)) {
+      | (Named(_) | NoLabel | UnknownLabel, UnknownLabel)
+      | (NoLabel, NoLabel) => []
+      | (Named(n1), Named(n2)) when String.equal(n1, n2) => []
+      | (Named(_) | NoLabel | UnknownLabel, Named(_) | NoLabel) =>
+        Label.ids(l2)
+      }
+    )
   | (ProdProjection(_, _), _) => get_ids()
   | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
     diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')

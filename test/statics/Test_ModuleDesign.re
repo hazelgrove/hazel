@@ -20,15 +20,12 @@ type change =
   | Types_of_a_module
   /* `type T` in a signature hides what T is, and a module may have more members
      than its signature. */
-  | Hidden_types
-  /* A module of one value is given its label once. */
-  | One_label;
+  | Hidden_types;
 
 let change_name =
   fun
   | Types_of_a_module => "types of a module"
-  | Hidden_types => "hidden types"
-  | One_label => "one label";
+  | Hidden_types => "hidden types";
 
 let on_one_line = (text: string): string =>
   String.split_on_chars(text, ~on=[' ', '\n'])
@@ -306,9 +303,7 @@ let at_signatures = [
         None,
         "a missing member",
         "{ let z = 1 }",
-        Errors([
-          "{ let z = 1 }: Expecting type Int but got inconsistent type (z=Int)",
-        ]),
+        Errors(["{ let z = 1 }: Missing label x; expecting label x"]),
       ),
       (
         None,
@@ -518,32 +513,25 @@ let checked_at =
 
 let one_value =
   [
-    ("module", "module M : S = { let x = 1 } in M.x", None, "1"),
-    (
-      "let",
-      "let m : S = { let x = 1 } in m.x",
-      Some(One_label),
-      "(x=1):Int",
-    ),
-    ("argument", "(fun (m : S) -> m.x)({ let x = 1 })", None, "1"),
+    ("module", "module M : S = { let x = 1 } in M.x"),
+    ("let", "let m : S = { let x = 1 } in m.x"),
+    ("argument", "(fun (m : S) -> m.x)({ let x = 1 })"),
   ]
-  |> List.concat_map(~f=((name, program, until, value)) =>
+  |> List.concat_map(~f=((name, program)) =>
        [
          line(
-           ~until?,
            "a module of one value, " ++ name ++ ", by name",
            "type S = { let x : Int } in " ++ program,
-           Runs(value),
+           Runs("1"),
          ),
          line(
-           ~until?,
            "a module of one value, " ++ name,
            String.substr_replace_all(
              program,
              ~pattern="S",
              ~with_="{ let x : Int }",
            ),
-           Runs(value),
+           Runs("1"),
          ),
        ]
      );
