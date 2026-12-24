@@ -464,3 +464,121 @@ let pat_typ =
     && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };
+
+/* The constructor that `e` is, or is applied to an argument or to some of
+   them, if `e` leaves its type and its type arguments out. */
+let written_constructor = (e: Exp.t): option(Constructor.t) => {
+  let unannotated = (e: Exp.t) =>
+    switch (Exp.strip_wrappers(e).term) {
+    | Constructor(name, None) => Some(name)
+    /* anything else is no constructor, or says its type */
+    | _ => None
+    };
+  switch (e.term) {
+  | Ap(_, fn, _)
+  | DeferredAp(fn, _) => unannotated(fn)
+  /* itself, or neither */
+  | _ => unannotated(e)
+  };
+};
+
+type openness =
+  | Settled
+  | OpenConstructor
+  | OpenWithin;
+
+let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
+  let is_open = part =>
+    switch (openness(ctx, part)) {
+    | Settled => false
+    | OpenConstructor
+    | OpenWithin => true
+    };
+  let within = parts => List.exists(parts, ~f=is_open) ? OpenWithin : Settled;
+  switch (e.term) {
+  | Constructor(_)
+  | Ap(_)
+  | DeferredAp(_) =>
+    switch (written_constructor(e)) {
+    | Some(name) =>
+      switch (Ctx.newest_var_or_ctr(ctx, name)) {
+      | Some(`Ctr({ typ, _ })) => is_poly(typ) ? OpenConstructor : Settled
+      /* A type declared around it, inside the expression that is asked about,
+         may have it. */
+      | None => OpenConstructor
+      | Some(`Var(_)) => Settled
+      }
+    | None => Settled
+    }
+  | Parens(e)
+  | Projector(_, e) => openness(ctx, e)
+  | Tuple(entries) => within(List.map(entries, ~f=TupleEntry.value))
+  | ListLit(es) => within(es)
+  | Cons(e1, e2)
+  | ListConcat(e1, e2) => within([e1, e2])
+  | Fun(_, body, _, _)
+  | TypFun(_, body, _)
+  | FixF(_, body, _) => within([body])
+  | If(_)
+  | Match(_)
+  | Let(_)
+  | Theorem(_)
+  | TyAlias(_)
+  | Use(_)
+  | Seq(_)
+  | Filter(_)
+  | ModuleExp(_) => within(LabeledTupleStaticsHelpers.value_positions(e))
+  /* Their types do not depend on what is expected of them, or are not known. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TypAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => Settled
+  };
+};
+
+let ana_beside = (ctx: Ctx.t, e: Exp.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
+  switch (written_constructor(e)) {
+  | None => ana
+  | Some(name) =>
+    switch (
+      Ctx.newest_var_or_ctr(ctx, name),
+      lookup_ctr_for_ana(ctx, name, ana),
+      MatchedTyp.ana_ctr_decl(ctx, name, beside),
+    ) {
+    | (Some(`Ctr(_)), Some({ id, typ, _ }), DeclaredInAna(Some(id')))
+        when Id.equal(id, id') && is_poly(typ) =>
+      /* One that is still a function takes the arguments of the type it gives,
+         and not what another function there takes. */
+      let says =
+        switch (e.term, MatchedTyp.arrow(ctx, beside)) {
+        | (Ap(_), _)
+        | (_, None) => beside
+        | (_, Some((_, out))) =>
+          Arrow(Unknown(Internal) |> Typ.temp, out) |> Typ.temp
+        };
+      Typ.meet(ctx, ana, says) |> Option.value(~default=ana);
+    /* Another constructor of that name, one without type arguments, or nothing
+       said of them */
+    | (Some(`Ctr(_) | `Var(_)) | None, _, _) => ana
+    }
+  };
