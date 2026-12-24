@@ -1092,7 +1092,67 @@ let stops_cases = [
   ),
 ];
 
+/* The sidebar marks the problem that the inspector shows at the caret */
+let test_active_row = () =>
+  List.iter(
+    [
+      ("let p = (a=1, b=2) in p.z|", 1),
+      ("let p = (a=1, b=2) in p|.z", 0),
+      ("1 + true|", 1),
+    ],
+    ~f=((marked, expected)) => {
+      let col = String.index_exn(marked, '|');
+      let z =
+        Test_Editing.perform(
+          editor_of_src(String.filter(marked, ~f=c => !Char.equal(c, '|'))).
+            state.
+            zipper,
+          [Haz3lcore.Action.Move(Start)]
+          @ List.init(col, ~f=_ =>
+              Haz3lcore.Action.Move(Local(Right, ByChar))
+            ),
+        );
+      let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+      let statics = statics_of_editor(editor);
+      let collection =
+        ProblemCollection.make(
+          ~display_warnings=false,
+          [
+            {
+              label: None,
+              sources: [
+                {
+                  statics,
+                  syntax: editor.syntax,
+                },
+              ],
+            },
+          ],
+        );
+      let active =
+        Web.ProblemSidebar.view(
+          ~globals=
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ~cursor={
+            ...Web.Cursor.empty,
+            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
+            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+          },
+          ~collection,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.select(
+             ~selector=".problem-row.active",
+           );
+      check(int, marked, expected, List.length(active));
+    },
+  );
+
 let tests = [
+  (
+    "ProblemCollection.ActiveRow",
+    [test_case("the inspected problem", `Quick, test_active_row)],
+  ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
