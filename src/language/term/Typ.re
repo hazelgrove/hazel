@@ -2128,14 +2128,34 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-/* [ty] with each reference to a sibling member (`this.T`) as the variable the
-   member's declaration binds, so that showing and printing, which may rename
-   that binder, or tag it, treat the reference as the mention it reads as; so
-   with a path from a type member (`this.T.a`). One into a sibling module
-   (`this.I.T`) reads as its path. [scopes]: the
-   type members of the signatures around [ty], the innermost first. */
-let members_as_vars = (~scopes: list(list((string, TyVar.t)))=[], ty: t): t => {
-  let rec in_scopes = (scopes: list(list((string, TyVar.t)))): (t => t) => {
+/* The name, binder id, and type of a signature's value or module item. */
+let sig_value_member = (item: Sig.t): option((string, Id.t, t)) =>
+  switch (Sig.member_of_item(item)) {
+  | Some(Val(name, ty)) =>
+    let id =
+      switch (item.term) {
+      | SigModule(mp) =>
+        Option.value(MPat.name_id(mp), ~default=Sig.rep_id(item))
+      | SigLet(p) => Pat.rep_id(Pat.binder(p))
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => Sig.rep_id(item)
+      };
+    Some((name, id, ty));
+  | Some(TypeManifest(_))
+  | None => None
+  };
+
+/* [ty] with each reference to a sibling member (`this.T`, `this.I.T`) as the
+   variable the member's declaration binds, so that showing and printing, which
+   may rename that binder, or tag it, treat the reference as the mention it
+   reads as. [scopes]: the members of the signatures around [ty], the innermost
+   first. */
+let members_as_vars =
+    (~scopes: list(list((Grammar.member_root, TyVar.t)))=[], ty: t): t => {
+  let rec in_scopes =
+          (scopes: list(list((Grammar.member_root, TyVar.t)))): (t => t) => {
     let visits = TypWalk.visits();
     ty =>
       if (!has_member_ref(ty)) {
@@ -2152,15 +2172,16 @@ let members_as_vars = (~scopes: list(list((string, TyVar.t)))=[], ty: t): t => {
                   switch (term) {
                   | TypeMember({ up, root, path } as member) =>
                     let mention =
-                      switch (root) {
-                      | TypeRoot(name) =>
-                        List.nth(scopes, up)
-                        |> Option.bind(
-                             ~f=List.Assoc.find(~equal=String.equal, _, name),
-                           )
-                        |> Option.map(~f=x => project(Var(x) |> temp, path))
-                      | ValueRoot(_) => None
-                      };
+                      List.nth(scopes, up)
+                      |> Option.bind(
+                           ~f=
+                             List.Assoc.find(
+                               ~equal=Grammar.equal_member_root,
+                               _,
+                               root,
+                             ),
+                         )
+                      |> Option.map(~f=x => project(Var(x) |> temp, path));
                     term_of(
                       Option.value_or_thunk(mention, ~default=() =>
                         member_as_written(member)
@@ -2175,10 +2196,17 @@ let members_as_vars = (~scopes: list(list((string, TyVar.t)))=[], ty: t): t => {
                         | SigType(tp, _) =>
                           TPat.alias_head(tp)
                           |> Option.map(~f=((x, _, _)) =>
-                               (TyVar.written(x), x)
+                               (Grammar.TypeRoot(TyVar.written(x)), x)
                              )
                         | SigLet(_)
-                        | SigModule(_)
+                        | SigModule(_) =>
+                          sig_value_member(item)
+                          |> Option.map(~f=((name, id, _)) =>
+                               (
+                                 Grammar.ValueRoot(name),
+                                 TyVar.at(name, Binder(id)),
+                               )
+                             )
                         | Invalid(_)
                         | EmptyHole
                         | MultiHole(_) => None
@@ -2343,34 +2371,49 @@ let show_vars_in_applied =
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
       let items = Sig.items(s);
-      let head_of = (item: Sig.t) =>
-        switch (item.term) {
-        | SigType(tp, _) => TPat.alias_head(tp)
-        | SigLet(_)
-        | SigModule(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => None
-        };
-      let heads = List.filter_map(items, ~f=head_of);
-      let ctx =
-        List.fold(heads, ~init=ctx, ~f=(ctx, (_, head, _)) =>
-          bind(ctx, head)
+      let (_, rev_occs) =
+        List.fold(items, ~init=(ctx, []), ~f=((ctx, acc), item: Sig.t) =>
+          switch (item.term) {
+          | SigType(tp, def) =>
+            let (head_occs, ctx_self, ctx_after, params) =
+              switch (TPat.alias_head(tp)) {
+              | Some((name, head, params)) =>
+                let ctx_self = bind_named(ctx, ~name, head, Abstract);
+                let kind =
+                  List.is_empty(params) ? Ctx.Singleton(def) : Ctx.Abstract;
+                let ctx_after = bind_named(ctx, ~name, head, kind);
+                (
+                  binders(head) @ List.concat_map(params, ~f=binders),
+                  ctx_self,
+                  ctx_after,
+                  params,
+                );
+              | None => ([], ctx, ctx, [])
+              };
+            let ctx_def = List.fold(params, ~init=ctx_self, ~f=bind);
+            (ctx_after, [head_occs @ occurrences(ctx_def, def), ...acc]);
+          | SigLet(_)
+          | SigModule(_) =>
+            let occs =
+              Option.to_list(Sig.typ_of_item(item))
+              |> List.concat_map(~f=occurrences(ctx));
+            let ctx_after =
+              switch (sig_value_member(item)) {
+              | Some((name, id, typ)) =>
+                bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
+              | None => ctx
+              };
+            (ctx_after, [occs, ...acc]);
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            let occs =
+              Option.to_list(Sig.typ_of_item(item))
+              |> List.concat_map(~f=occurrences(ctx));
+            (ctx, [occs, ...acc]);
+          }
         );
-      List.concat_map(heads, ~f=((_, head, params)) =>
-        binders(head) @ List.concat_map(params, ~f=binders)
-      )
-      @ List.concat_map(
-          items,
-          ~f=item => {
-            let params =
-              head_of(item)
-              |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
-            let ctx = List.fold(params, ~init=ctx, ~f=bind);
-            Option.to_list(Sig.typ_of_item(item))
-            |> List.concat_map(~f=occurrences(ctx));
-          },
-        );
+      List.concat(List.rev(rev_occs));
     }
   /* Those of `type tp = def`, and ctx below it. */
   and in_decl = (ctx, tp, def) => {
@@ -2512,8 +2555,10 @@ let show_vars_in_applied =
         ~f_rul=f,
         ~f_label=f,
         ~f_eq=IdTagged.IdTag.replace_temp,
-        members_as_vars(ty),
+        ty,
       )
+      |> members_as_vars
+      |> map_term(~f_typ=f, ~f_label=f)
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
        temporary id, nor a builtin's. A repeated binder's site is that of

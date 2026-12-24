@@ -693,6 +693,22 @@ let tests = [
           );
         },
       ),
+      test_case(
+        "printed signature tags outer and enclosing modules shadowed by an inner module",
+        `Quick,
+        () => {
+          reports(
+            "module M = { type T = Int } in let v : M.T = 1 in let bad : Int = { module M = { type T = Bool }; let y = v } in bad",
+            "{ module M:{ type T = Bool }; let y:M" ++ tag ++ "\\.T }",
+          );
+          reports(
+            "module Outer = { module M = { type T = Int }; let v : M.T = 1; module Inner = { module M = { type T = Bool }; let y = v } } in let bad : Int = Outer in bad",
+            "module Inner:{ module M:{ type T = Bool }; let y:M"
+            ++ tag
+            ++ "\\.T }",
+          );
+        },
+      ),
     ],
   ),
 ];
