@@ -2492,6 +2492,63 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   );
 };
 
+/* Samples of a function are the same only if it holds the same values of the
+ * names that it reads: here the probe on `g` has a function each time, and the
+ * final result shows none of it. */
+let test_same_samples_of_functions = () => {
+  let same_after_edit = (~from, src) => {
+    let (exp, elab, info_map, targets) = parse_with_probes(src);
+    let samples = (elab, info_map) => {
+      let eval_info = EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+      let (_, state) =
+        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+      EvaluatorState.get_probes(state);
+    };
+    let edited = replace_int_lit(~from, ~to_=10, exp);
+    let (edited_info_map, edited_elab) = statics_and_elab(edited);
+    let before = samples(elab, info_map);
+    check(bool, "the probe has a sample", false, Id.Map.is_empty(before));
+    switch (
+      check_same_samples(
+        "samples",
+        edited,
+        samples(edited_elab, edited_info_map),
+        before,
+      )
+    ) {
+    | () => true
+    | exception _ => false
+    };
+  };
+  let differs = (msg, src) =>
+    check(bool, msg, false, same_after_edit(~from=1, src));
+  differs(
+    "a value that the function reads",
+    "let x = 1 in let g = fun n -> x in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a function inside it reads",
+    "let x = 1 in let g = fun m -> fun n -> x in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a function it calls reads",
+    "let x = 1 in let f = fun n -> x in let g = fun n -> f(n) in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a recursive function reads",
+    "let x = 1 in let g = fun n -> if n == 0 then x else g(n - 1) in let h = ^^probe(g) in 5",
+  );
+  check(
+    bool,
+    "a value that is only in scope",
+    true,
+    same_after_edit(
+      ~from=2,
+      "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
+    ),
+  );
+};
+
 /* A module's id is on the tuple of its members, whose names are bound inside
  * the module, so what is at that id reads names that the module does not. */
 let test_module_member_edit = () => {
@@ -3001,6 +3058,11 @@ let tests = (
       "With all probes on, a label edit keeps each sample",
       `Quick,
       test_label_edit_keeps_sample_with_all_probes,
+    ),
+    test_case(
+      "Samples of functions differ if the functions hold different values",
+      `Quick,
+      test_same_samples_of_functions,
     ),
     test_case(
       "With all probes on, a probe of its own gets its bindings",

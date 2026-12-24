@@ -134,9 +134,7 @@ let check_same_samples =
     CallStack.equal_frame(c1, c2)
     || !Id.Set.mem(ids^, c1.id)
     && !Id.Set.mem(ids^, c2.id);
-  /* A closure or fixpoint is compared by its body. Its environment holds all
-     that is in scope: printing or comparing it at every sample would take
-     time exponential in the depth of closures in closures. */
+  /* The bodies of the closures and fixpoints in `e`, without the environments */
   let rec shown = (e: Exp.t): Exp.t =>
     Exp.map_term(
       ~f_exp=
@@ -154,8 +152,83 @@ let check_same_samples =
           },
       e,
     );
-  let equal_exp = (e1: Exp.t, e2: Exp.t) =>
-    Equality.semantic.exp(shown(e1), shown(e2));
+  /* The environments of the closures and fixpoints in `e`, each with the names
+     that the body reads from it. Those inside a body come before its own. */
+  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
+    let found = ref([]);
+    let rec without_closures = (e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) => {
+            let closure = (env, body: Exp.t): Exp.t => {
+              switch (Exp.free_vars(without_closures(body))) {
+              | [] => ()
+              | names => found := [(env, names), ...found^]
+              };
+              {
+                ...e,
+                term: EmptyHole,
+              };
+            };
+            switch (e.term) {
+            | Closure(env, body) => closure(env, body)
+            | FixF(p, body, Some(env)) =>
+              closure(
+                env,
+                {
+                  ...e,
+                  term: FixF(p, body, None),
+                },
+              )
+            /* As in `shown` */
+            | _ => continue(e)
+            };
+          },
+        e,
+      );
+    ignore(without_closures(e));
+    List.rev(found^);
+  };
+  /* Functions are the same if their bodies are and hold the same values. An
+     environment has all that is in scope, and closures in it have their own:
+     only what a body reads is compared, and a name in two environments once.
+     Without that the time would be exponential in the depth of closures in
+     closures. */
+  let compared = Stdlib.Hashtbl.create(256);
+  /* The names with different values in functions, which `shown` leaves out */
+  let held = ref(String.Set.empty);
+  let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
+    phys_equal(e1, e2)
+    || Equality.semantic.exp(shown(e1), shown(e2))
+    && List.equal(
+         ((env1, names1), (env2, names2)) =>
+           List.equal(String.equal, names1, names2)
+           && List.for_all(names1, ~f=equal_in(env1, env2)),
+         environments(e1),
+         environments(e2),
+       )
+  and equal_in = (env1, env2, name) => {
+    let id =
+      fun
+      | Environment.Empty => None
+      | E({ id, _ }) => Some(id);
+    let key = (id(env1), id(env2), name);
+    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+    | Some(same) => same
+    | None =>
+      let same =
+        Option.equal(
+          equal_exp,
+          Environment.lookup(env1, name),
+          Environment.lookup(env2, name),
+        );
+      Stdlib.Hashtbl.replace(compared, key, same);
+      if (!same) {
+        held := Set.add(held^, name);
+      };
+      same;
+    };
+  };
   let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
     switch (v1, v2) {
     | (Opaque, Opaque) => true
@@ -200,11 +273,12 @@ let check_same_samples =
         };
       if (!List.is_empty(different)) {
         Alcotest.failf(
-          "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s",
+          "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s\ndifferent in functions: %s",
           msg,
           String.concat(~sep=", ", different),
           show(expected),
           show(received),
+          String.concat(~sep=", ", Set.to_list(held^)),
         );
       };
     },
