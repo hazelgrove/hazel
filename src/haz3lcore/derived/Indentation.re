@@ -335,17 +335,21 @@ let rec go =
               switch (prev, next) {
               /* The last line of a child whose next shard is typed:
                  this linebreak starts that shard's line, at the
-                 enclosing tile's level (even when an unfinished inner
-                 incrementor like `if c then` precedes it). */
-              | (_, None) when not_top && !pending_close => base
+                 enclosing tile's level regardless of what precedes it
+                 (even an unfinished inner incrementor or any future
+                 piece kind); `prev` is a fixed `option`. */
+              | (None | Some(_), None) when not_top && !pending_close => base
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
               /* module members: reset to member level, one step inside
                  the braces (their `;` has no `in` to exempt it) */
               | (Some(prev), _) when is_module_semi(prev) => base + 2
               /* A line starting with a case rule is at the case's level,
-                 whatever precedes it (even a rule with no body yet) */
-              | _
+                 whatever precedes it (even a rule with no body yet or
+                 any future piece kind); this rule depends only on
+                 `effective_next`, not on the fixed `(option, option)`
+                 scrutinee `(prev, next)`. */
+              | (None | Some(_), None | Some(_))
                   when
                     Option.exists(effective_next, ~f=p =>
                       Option.exists(
@@ -371,8 +375,11 @@ let rec go =
                  block's level, as Enter on any other line of it does. */
               | (_, None) => pending_close ? level : base
               /* A blank line at the end of a child, above the line its
-                 closer starts on: inside the block too. */
-              | _ when Option.is_none(effective_next) =>
+                 closer starts on: inside the block too, regardless of
+                 what precedes it or any future piece kind; this rule
+                 depends only on `effective_next` (`next` is always
+                 `Some` here since `(_, None)` matched above). */
+              | (None | Some(_), Some(_)) when Option.is_none(effective_next) =>
                 not_top || pending_close ? level : base
               | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
                 /* Special case for kw prefixes */
