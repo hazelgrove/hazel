@@ -1187,6 +1187,124 @@ let test_worker_onerror_retries_before_failing = () =>
     },
   );
 
+let test_retired_worker_errors_ignored = () =>
+  test_case(
+    "Late errors from a retired worker do not fail its successor",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      module Js = Js_of_ocaml.Js;
+      Exn.protect(
+        ~finally=() => Web.EvalMetrics.sync(~enabled=false),
+        ~f=
+          () => {
+            Web.EvalMetrics.sync(~enabled=true);
+            with_fake_browser(env => {
+              let replies = ref([]);
+              ignore(Client.get_worker());
+              let w1 = List.hd_exn(env.workers^);
+              /* Retire w1, then start a request on its successor w2. */
+              deliver_worker_data(w1.js, "truncated");
+              Client.request(
+                [("a", supersede_value())],
+                ~on_result=r => replies := replies^ @ r,
+                ~on_timeout=_ => fail("unexpected timeout"),
+                ~on_ack=_ => (),
+                ~on_stream=(_, _) => (),
+              );
+              let w2 = List.nth_exn(env.workers^, 1);
+              let req_id =
+                switch (Client.latest_request^) {
+                | Some(latest) => latest.request.request_id
+                | None => fail("expected in-flight request")
+                };
+              let timers_before = List.length(env.timers^);
+              /* Fire every failure kind on the already-retired w1. */
+              dispatch_worker_event(w1.js, "onerror", Js.Unsafe.obj([||]));
+              deliver_worker_data(w1.js, "truncated");
+              deliver_worker_data(
+                w1.js,
+                WorkerServer.Active.encode_response(
+                  WorkerServer.ServerMessage.DecodeError("late decode error"),
+                ),
+              );
+              check(bool, "successor not terminated", false, w2.terminated^);
+              check(
+                bool,
+                "successor still installed",
+                true,
+                Option.exists(Client.worker_ref^, ~f=phys_equal(w2.js)),
+              );
+              check(
+                int,
+                "no failure delivered to cells",
+                0,
+                List.length(replies^),
+              );
+              check(
+                int,
+                "successor deadlines still armed",
+                timers_before,
+                List.length(env.timers^),
+              );
+              switch (Client.latest_request^) {
+              | Some(latest) =>
+                check(
+                  int,
+                  "in-flight request unchanged",
+                  req_id,
+                  latest.request.request_id,
+                )
+              | None =>
+                fail("in-flight request was cleared by retired worker")
+              };
+              let metrics_row =
+                List.find_exn(
+                  Web.EvalMetrics.history^, ~f=(r: Web.EvalMetrics.record) =>
+                  r.id == req_id
+                );
+              switch (metrics_row.status) {
+              | Pending => ()
+              | Success => fail("expected Pending status, got Success")
+              | Failure => fail("expected Pending status, got Failure")
+              | Timeout => fail("expected Pending status, got Timeout")
+              };
+              /* Successor can still complete the evaluation normally. */
+              deliver_worker_data(
+                w2.js,
+                WorkerServer.Active.encode_response(
+                  WorkerServer.ServerMessage.Result({
+                    request_id: req_id,
+                    response: [
+                      ("a", Ok((parse("1"), EvaluatorState.empty))),
+                    ],
+                    eval_time,
+                  }),
+                ),
+              );
+              switch (replies^) {
+              | [("a", Ok(_))] => ()
+              | [("a", Error(ProgramResult.Timeout))] =>
+                fail("expected Ok from successor, got Timeout")
+              | [("a", Error(ProgramResult.EvaulatorError(err)))] =>
+                fail(
+                  "expected Ok from successor, got EvaluatorError: "
+                  ++ EvaluatorError.show(err),
+                )
+              | [("a", Error(ProgramResult.UnknownException(msg)))] =>
+                fail(
+                  "expected Ok from successor, got UnknownException: " ++ msg,
+                )
+              | []
+              | [_, _, ..._]
+              | [(_, _)] => fail("expected a single reply for cell a")
+              };
+            });
+          },
+      );
+    },
+  );
+
 let test_worker_decode_failures = () =>
   test_case(
     "Worker decode failures reach every waiting cell without a timeout",
@@ -1701,6 +1819,7 @@ let tests = [
       test_restarts_counted_on_replacement_creation(),
       test_request_uses_cold_deadline_when_creating_worker(),
       test_worker_onerror_retries_before_failing(),
+      test_retired_worker_errors_ignored(),
       test_worker_decode_failures(),
     ],
   ),
