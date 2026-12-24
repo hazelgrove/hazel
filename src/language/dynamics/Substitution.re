@@ -19,8 +19,8 @@
   - The resulting expression never contains closures (so this can be used to remove closures after evaluation)
 
  KNOWN LIMITATIONS:
-  - A binder is renamed whenever the environment lists its name, even
-    when it would capture nothing.
+  - A binder other than a module's item is renamed whenever the environment
+    lists its name, even when it would capture nothing.
   - A closure, or a FixF carrying an environment, inside the expression
     itself, rather than in a value put into it, is not looked into when
     listing names, so a binder above it can capture a name free in its
@@ -34,6 +34,14 @@ type avoid = list(Var.t);
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
+}
+
+/* As [in_exp], on the items of a module: the items after a binding that
+   its value is substituted into. */
+and in_mod_items =
+    (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
+  let free = Exp.free_vars(Module(items) |> Exp.fresh);
+  go_mod_items(free, prepare(env, free), items);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -74,12 +82,18 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
+          /* Each copy gets its own ids. `prepare` has already expanded the
+             value's closures, so re-iding here reaches what they held
+             (#2493/F31) */
           | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
 
         // Forms with environments: look up in new environment
-        | Closure(env, e) => in_exp(env, e)
+        /* A closure can be expanded at several places, as a value used twice
+           is; each expansion gets its own ids, as a substituted variable's
+           copy does, so binders stay distinct (#2493/F32) */
+        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
@@ -116,6 +130,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
+        | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
 
         // Other cases: recurse
         | Invalid(_)
@@ -153,16 +168,104 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | LivelitName(_)
         | ProofObject(_)
         | Undefined
-        | Module(_)
         | ModuleExp(_) => cont(e)
         };
       },
     exp,
   )
 
+/* A pending item binds over the items after it, so it is renamed as any other
+   binder is, but only if it would capture, as it is a name the module shows;
+   the member keeps its label. An evaluated ModVal binds
+   nothing: its binding step already substituted into the items that follow. */
+and go_mod_items =
+    (avoid: avoid, env: Environment.t(Exp.t), items: list(Mod.t))
+    : list(Mod.t) => {
+  /* The names free in the values put into the items. */
+  let captured =
+    ref(
+      Exp.free_vars(Module(items) |> Exp.fresh)
+      |> List.concat_map(~f=y =>
+           switch (Environment.lookup(env, y)) {
+           | Some({ term: Var(x), _ }) when String.equal(x, y) => []
+           | Some(v) => Exp.free_vars(v)
+           | None => []
+           }
+         )
+      |> Set.of_list((module String)),
+    );
+  let binding =
+      (env, item: Mod.t, p, e, unrenamed: (Pat.t, Exp.t) => Mod.term) => {
+    let e = go(avoid, env, e);
+    let (env', p') =
+      in_pat(~renames=Set.mem(captured^), avoid, env, env, p);
+    captured :=
+      List.fold(Pat.bound_vars(p'), ~init=captured^, ~f=(captured, x') =>
+        List.mem(Pat.bound_vars(p), x', ~equal=String.equal)
+          ? captured : Set.add(captured, x')
+      );
+    let renamed =
+      List.map2_exn(Pat.bound_vars(p), Pat.bound_vars(p'), ~f=(x, x') =>
+        (x', Mod.label(item, x))
+      )
+      |> List.filter(~f=((x', label)) => !String.equal(x', label));
+    let term: Mod.term =
+      switch (renamed) {
+      | [] => unrenamed(p', e)
+      | [_, ..._] => ModRenamed(renamed, p', e)
+      };
+    (
+      env',
+      {
+        ...item,
+        term,
+      },
+    );
+  };
+  let (_, rev_items) =
+    List.fold(
+      items,
+      ~init=(env, []),
+      ~f=((env, acc), item: Mod.t) => {
+        let (env', item') =
+          switch (item.term) {
+          | ModLet(p, e)
+          | ModRenamed(_, p, e) =>
+            binding(env, item, p, e, (p, e) => ModLet(p, e))
+          | ModuleMod(mp, e) =>
+            binding(env, item, MPat.to_pat(mp), e, (_, e) =>
+              ModuleMod(mp, e)
+            )
+          | ModVal(x, e) => (
+              env,
+              {
+                ...item,
+                term: (ModVal(x, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModExp(e) => (
+              env,
+              {
+                ...item,
+                term: (ModExp(go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModType(_, _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => (env, item)
+          };
+        (env', [item', ...acc]);
+      },
+    );
+  List.rev(rev_items);
+}
+
 // Updates a pattern to avoid variable capture
 and in_pat =
+    /* Which binders to rename: by default every one the environment lists. */
     (
+      ~renames: option(Var.t => bool)=?,
       avoid: avoid,
       env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
@@ -173,7 +276,7 @@ and in_pat =
   // Variables: special case
   | Var(x) =>
     let listed = x => Option.is_some(Environment.lookup(env_acc, x));
-    if (!listed(x)) {
+    if (!Option.value(renames, ~default=listed, x)) {
       (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
     } else {
       let rec fresh = x =>
@@ -184,7 +287,7 @@ and in_pat =
         env_acc
         |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
         |> Environment.extend(_, (x', Exp.fresh(Var(x')))),
-        Var(x') |> Pat.fresh,
+        Pat.fresh(Var(x')),
       );
     };
 
@@ -199,10 +302,10 @@ and in_pat =
 
   // Containers: recurse one at a time
   | Parens(p1) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     (env', Parens(p1') |> Pat.fresh);
   | Projector(data, p1) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     (env', Projector(data, p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
@@ -211,36 +314,42 @@ and in_pat =
         ~init=env_acc,
         ~f=(env_acc, entry) => {
           let (env_new, p_new) =
-            in_pat(avoid, env_outer, env_acc, TupleEntry.value(entry));
+            in_pat(
+              ~renames?,
+              avoid,
+              env_outer,
+              env_acc,
+              TupleEntry.value(entry),
+            );
           (env_new, TupleEntry.map(_ => p_new, entry));
         },
       );
     (env', Tuple(l') |> Pat.fresh);
   | ListLit(l) =>
     let (env', l') =
-      List.fold_map(l, ~init=env_acc, ~f=in_pat(avoid, env_outer));
+      List.fold_map(
+        l,
+        ~init=env_acc,
+        ~f=in_pat(~renames?, avoid, env_outer),
+      );
     (env', ListLit(l') |> Pat.fresh);
   | Cons(p1, p2) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    let (env'', p2') = in_pat(avoid, env_outer, env', p2);
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
   | Ap(p1, p2) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    let (env'', p2') = in_pat(avoid, env_outer, env', p2);
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
     (env'', Ap(p1', p2') |> Pat.fresh);
   | Asc(p1, t) =>
     let t' = in_typ(avoid, env_outer, t);
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
   };
 }
 
-/* Only an expression in the type has anything to substitute for. */
+/* Elaboration wrote each type out (Statics.embedded_typ), so a type mentions no
+   value, but for a proof's expression. The only patterns outside one are those
+   of a signature's items, which name its members and bind nothing here. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
-    ~f_pat=
-      (_, _) =>
-        failwith("patterns should be handled separately in substitution"),
-    typ,
-  );
+  Typ.map_term(~f_exp=_ => go(avoid, env), typ);

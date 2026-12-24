@@ -119,6 +119,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Calc.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,

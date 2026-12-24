@@ -343,6 +343,7 @@ let of_one: list((string, Typ.t => unit)) = [
     ty =>
       ignore(
         DHExp.ty_subst(
+          ~into_closures=false,
           int_ty(),
           binder,
           Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh,

@@ -52,9 +52,9 @@ module EvaluatorEVMode: {
   let (let.) = (t1, s) => {
     let.trampoline (x, c) = t1;
     switch (s(x)) {
-    | Step({ expr, side_effects, kind, is_value: true }) =>
+    | Step({ expr, side_effects, kind, is_value: true, _ }) =>
       Trampoline.return((Final, side_effects, Some(kind), expr))
-    | Step({ expr, side_effects, kind, is_value: false }) =>
+    | Step({ expr, side_effects, kind, is_value: false, _ }) =>
       Trampoline.return((Uneval, side_effects, Some(kind), expr))
     | Constructor
     | Value
@@ -548,7 +548,6 @@ let prepare_evaluation =
       d: DHExp.t,
     )
     : (ref(EvaluatorState.t), Trampoline.t(DHExp.t)) => {
-  let d = ModuleTuple.of_exp(d);
   /* The reuse map is only ever consumed by reuse_check or by incr-entry
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,

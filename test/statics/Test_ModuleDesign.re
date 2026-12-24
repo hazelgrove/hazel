@@ -197,9 +197,9 @@ let programs = [
 ];
 
 /* The members of `Counter`, as a value of it shows. */
-let counter_value = "(start=0, next=fun n:((Int)):(Int) -> (n + 1):Int, read=fun n:((Int)):(Int) -> n:Int)";
+let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(Int) -> (n + 1):Int; let read = fun n:((Int)):(Int) -> n:Int }";
 /* The same where the signature is a hole at `type T`. */
-let counter_value_around_a_hole = "(start=0, next=fun n:(?) -> n + 1, read=fun n:(?) -> n)";
+let counter_value_around_a_hole = "{ type T = ?; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
 let list_of_two = value => "[" ++ value ++ ", " ++ value ++ "]";
 
 let design =

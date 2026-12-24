@@ -1145,6 +1145,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a"), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1158,6 +1159,7 @@ let elaboration_tests = [
       );
       let closed =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [int_(), bool_(), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1178,6 +1180,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a")],
           [tvar("a"), tvar("b")],
           annotated(var("a"), var("b")),
@@ -1191,6 +1194,7 @@ let elaboration_tests = [
       /* Of two binders in one `typfun`, only the capturing one is renamed. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           var("d"),
           tvar("a"),
           exp(
@@ -1221,6 +1225,7 @@ let elaboration_tests = [
       /* When both binders capture, each gets its own fresh name. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           tuple([var("d"), var("e")]),
           tvar("a"),
           exp(
