@@ -3802,6 +3802,22 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let+ l = any_to_pretty(~settings, l)
     and+ r = any_to_pretty(~settings, r);
     wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
+  /* A type binder's lone piece was inside a tile the term does not keep,
+     `(a)`: bare, the hole would read back as the piece. */
+  | MultiHole([x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      tpat,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.TPat,
+          Parens,
+          tpat |> TPat.rep_id,
+          [x],
+        ),
+      ],
+    );
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.
