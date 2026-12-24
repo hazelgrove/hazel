@@ -262,6 +262,16 @@ module Update = {
           theorems,
         }: Model.t,
       ) => {
+    /* A pending result whose request was canceled (undo/redo, slide and mode
+       switches) is requested again though its inputs have not changed. */
+    let cached_settings =
+      switch (queue_worker, Calc.get_value(result)) {
+      | (Some(_), ProgramResult.ResultPending(_))
+          when WorkerClient.was_canceled() => Calc.Pending
+      | (Some(_), ProgramResult.ResultPending(_))
+      | (Some(_), ProgramResult.ResultOk(_) | ProgramResult.ResultFail(_))
+      | (None, _) => cached_settings
+      };
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings

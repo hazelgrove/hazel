@@ -9,7 +9,7 @@
    KV operations maintain an in-memory cache so that reads are synchronous.
    The cache is populated at startup via kv_load_all, then kept in sync
    by kv_save/kv_clear. Callers never interact with the cache
-   directly — they just use kv_save/kv_get/kv_clear. */
+   directly — they just use kv_save/kv_get/kv_entries/kv_clear. */
 
 open Ezjs_idb;
 
@@ -283,6 +283,9 @@ let recover_journal = (): unit =>
 
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
+
+let kv_entries = (): list((string, string)) =>
+  Util.Maps.StringMap.to_alist(cache^);
 
 let kv_clear = (~callback=() => (), ()): unit => {
   /* Any tab's pending entries would replay into the cleared store */

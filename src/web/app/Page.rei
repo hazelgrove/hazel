@@ -60,6 +60,10 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  /* Apply or restore the Probes lesson settings after the page changes;
+     `imported` if by an import of all settings. */
+  let sync_tutorial_settings:
+    (~imported: bool, ~schedule_action: t => unit, Model.t) => unit;
   let update:
     (
       ~import_log: string => unit,

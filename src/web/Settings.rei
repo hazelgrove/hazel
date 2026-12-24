@@ -33,6 +33,11 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
+  /* The settings with no span hovered. */
+  let without_hover: t => t;
+  /* `settings` with `from`'s value for each field that only non-undoable
+     actions write; `settings` itself when none differs. */
+  let keep_non_undoable: (~from: t, t) => t;
   /* Whether `panel` can be shown at all right now, given the settings and
      whether there is a tutorial reference. */
   let panel_available:
@@ -110,6 +115,8 @@ module Update: {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* SetAutoprobe applied on the user's behalf, distinct in the action log. */
+    | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers

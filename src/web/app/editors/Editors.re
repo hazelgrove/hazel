@@ -21,6 +21,104 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* Only scratchpads have an assistant (ScratchMode). */
+  let without_chats = (model: t): t =>
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
+    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_chats = (~from: t, model: t): t =>
+    switch (model) {
+    | Scratch(m) =>
+      let live =
+        switch (from) {
+        | Scratch(live) => Some(live)
+        | Documentation(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Scratch(ScratchMode.Persist.with_present_chats("scratch", ~live, m));
+    | Documentation(m) =>
+      let live =
+        switch (from) {
+        | Documentation(live) => Some(live)
+        | Scratch(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Documentation(ScratchMode.Persist.with_present_chats("doc", ~live, m));
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_editing = (~from: t, model: t): t =>
+    switch (model) {
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Config(_) => model
+    };
+
+  /* What is on screen and in memory among the slides that have chats. */
+  let chat_slides =
+      (model: t): (mode, option((int, list((string, bool))))) => (
+    mode_of(model),
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Some((
+        m.current,
+        List.map(m.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) =>
+          (s.name, s.dormant)
+        ),
+      ))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => None
+    },
+  );
+
+  /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
+     stored. */
+  let gone_chats = (~from: t, model: t) =>
+    switch (from, model) {
+    | (Scratch(from), Scratch(m))
+    | (Documentation(from), Documentation(m)) =>
+      ScratchMode.Model.gone_chats(~from, m)
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      []
+    };
+
+  let with_chats = (chats, model: t): t =>
+    switch (chats, model) {
+    | ([], _) => model
+    | (_, Scratch(m)) => Scratch(ScratchMode.Model.with_chats(chats, m))
+    | (_, Documentation(m)) =>
+      Documentation(ScratchMode.Model.with_chats(chats, m))
+    | (_, Tutorial(_) | Exercises(_) | Config(_)) => model
+    };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -212,8 +310,7 @@ module Store = {
   };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
-     so this runs wherever `to_` replaces `from` there: after each update
-     below, and on undo and redo. */
+     so this runs wherever `to_` replaces `from` there: History.leave. */
   let save_left = (~instructor_mode, ~from: Model.t, to_: Model.t) =>
     if (!phys_equal(from, to_)) {
       switch (from, to_) {
@@ -235,6 +332,16 @@ module Store = {
         ) =>
         save(~instructor_mode, from)
       };
+    };
+
+  /* See ScratchMode.Persist.save_chats. */
+  let save_chats = (model: Model.t) =>
+    switch (model) {
+    | Model.Scratch(m) => ScratchMode.Persist.save_chats("scratch", m)
+    | Model.Documentation(m) => ScratchMode.Persist.save_chats("doc", m)
+    | Model.Tutorial(_)
+    | Model.Exercises(_)
+    | Model.Config(_) => ()
     };
 
   let reset = (~settings, ~instructor_mode) => {
@@ -261,7 +368,7 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
-  let update_model =
+  let update =
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
@@ -386,24 +493,6 @@ module Update = {
       )
       |> return;
     };
-  };
-
-  let update =
-      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
-    let updated =
-      update_model(
-        ~globals,
-        ~schedule_action,
-        ~schedule_global,
-        action,
-        model,
-      );
-    Store.save_left(
-      ~instructor_mode=globals.settings.instructor_mode,
-      ~from=model,
-      updated.model,
-    );
-    updated;
   };
 
   let calculate =
