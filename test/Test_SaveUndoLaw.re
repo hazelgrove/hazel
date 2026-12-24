@@ -27,6 +27,8 @@ type op =
   | Reset
   | Toggle /* a setting, which is a step too */
   | Reply /* a line in the conversation of the slide */
+  | NewChat
+  | DeleteChat /* the open one */
   | ExportAll
   | ImportAll /* the last file exported */
   | ImportSlide(int) /* an index into the texts */
@@ -774,6 +776,40 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
           Map.set(a.chats, ~key=a.at.pad, ~data=chat(a, a.at.pad) @ [line]),
       };
     }
+  | NewChat =>
+    if (Option.is_some(current_code(page.m))) {
+      editors(
+        page,
+        Scratch(AgentAction(ChatSystemAction(NewChat("", "")))),
+      );
+    };
+    a;
+  | DeleteChat =>
+    switch (current_code(page.m)) {
+    | None => a
+    | Some((_, code)) when List.length(Util.Id.Map.to_alist(code.agent.chat_system.chat_map)) < 2 => a
+    | Some((_, code)) =>
+      editors(
+        page,
+        Scratch(
+          AgentAction(
+            ChatSystemAction(DeleteChat(code.agent.chat_system.current)),
+          ),
+        ),
+      );
+      let left =
+        switch (current_code(page.m)) {
+        | Some((_, code)) => marks(Agent.Persistent.persist(code.agent))
+        | None => failwith("the slide is gone")
+        };
+      if (!List.for_all(left, ~f=List.mem(chat(a, a.at.pad), ~equal=String.equal))) {
+        failf("deleting a chat brought another back");
+      };
+      {
+        ...a,
+        chats: Map.set(a.chats, ~key=a.at.pad, ~data=left),
+      };
+    }
   | ExportAll =>
     Page.Store.save(page.m.current);
     page.file =
@@ -1063,6 +1099,8 @@ let gen_op = (places: list(place)): QCheck.Gen.t(op) => {
     (1, return(Reset)),
     (1, return(Toggle)),
     (4, return(Reply)),
+    (1, return(NewChat)),
+    (1, return(DeleteChat)),
     (1, return(ExportAll)),
     (1, return(ImportAll)),
     (1, map(i => ImportSlide(i), text)),
