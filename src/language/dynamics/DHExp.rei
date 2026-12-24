@@ -21,3 +21,7 @@ let constructor_type: t => option(Typ.t);
 let ty_comparable:
   (Grammar.exp_t(IdTagged.IdTag.t), Grammar.exp_t(IdTagged.IdTag.t)) => bool;
 let poly_equal: (t, t) => option(bool);
+
+/* The module [rest], or what is left of it if it is stuck, with [items] before
+   its own (Mod.in_front). */
+let with_items_in_front: (list(Mod.t), t) => t;

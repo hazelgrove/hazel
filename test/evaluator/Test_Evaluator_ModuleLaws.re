@@ -638,9 +638,81 @@ let cast_is_as_modeled = c => {
   true;
 };
 
+/* How often the items of a module of 2n are looked at while it runs: the term
+   of each is read from the object each time, as in test/Test_TypWalk.re. */
+let looks_running = (n: int): int => {
+  let looks = ref(0);
+  let counted = (item: Mod.t): Mod.t => {
+    open Js_of_ocaml;
+    let term = item.term;
+    ignore(
+      Js.Unsafe.meth_call(
+        Js.Unsafe.get(Js.Unsafe.global, "Object"),
+        "defineProperty",
+        [|
+          Js.Unsafe.inject(item),
+          /* The first field of the record. */
+          Js.Unsafe.inject(1),
+          Js.Unsafe.obj([|
+            (
+              "get",
+              Js.Unsafe.inject(
+                Js.wrap_callback(() => {
+                  incr(looks);
+                  term;
+                }),
+              ),
+            ),
+          |]),
+        |],
+      ),
+    );
+    item;
+  };
+  let items =
+    List.concat_map(
+      List.range(0, n),
+      ~f=i => {
+        let name = Int.to_string(i);
+        [
+          Mod.fresh(
+            ModType(
+              TPat.fresh(Var(TyVar.of_written("T" ++ name))),
+              Typ.temp(Atom(Int)),
+            ),
+          ),
+          Mod.fresh(
+            ModLet(
+              Pat.fresh(Var("x" ++ name)),
+              Exp.fresh(Atom(Bool(true))),
+            ),
+          ),
+        ]
+        |> List.map(~f=counted);
+      },
+    );
+  ignore(evaluate(Exp.fresh(Module(items))));
+  looks^;
+};
+let test_running_is_linear =
+  test_case(
+    "Running a module looks at each item as often in a longer one",
+    `Quick,
+    () => {
+      let (once, twice) = (looks_running(100), looks_running(200));
+      check(
+        bool,
+        Printf.sprintf("%d looks, and at twice the size %d", once, twice),
+        true,
+        once > 0 && twice <= 2 * once + 10,
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.ModuleLaws",
   [
+    test_running_is_linear,
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
         ~name="A module's members are what a model says, at each step",

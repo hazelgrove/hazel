@@ -318,6 +318,8 @@ module Decompose = {
         Result.Step(rq_steps)
       | Step(s) =>
         Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
+      | ModuleStep({ kind, _ }) =>
+        Result.Step([EvalObj.mk(Mark, env, undo, kind, None), ...rq_steps])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -359,6 +361,8 @@ module TakeStep = {
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
       | Step({ expr, _ }) => Some(expr)
+      | ModuleStep({ items, rest, _ }) =>
+        Some(DHExp.with_items_in_front(items, rest))
       | Constructor
       | Value
       | Indet => None

@@ -77,7 +77,8 @@ let rec reuse_pass_for =
         d,
       );
     switch (rule) {
-    | Step({ expr, side_effects, is_value: false, _ }) =>
+    | Step({ expr, side_effects, is_value: false, _ })
+    | ModuleStep({ rest: expr, side_effects, _ }) =>
       let reuse_map =
         update_reuse_map_after_effects(
           ~rhs_reused=source_id => Id.Map.mem(req_stream.entries, source_id),

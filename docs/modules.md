@@ -303,7 +303,10 @@ which names the member (`Typ.fun_in`).
 item's definition is evaluated (evaluation contexts `EvalCtx.ModuleItem` and
 `EvalCtx.ModuleVal`), its pattern is matched, the bindings extend the
 environment for the remaining items, and each bound name becomes a
-`ModVal(x, v)` item (replacing an earlier binding of the same name). A bare
+`ModVal(x, v)` item (replacing an earlier binding of the same name). The
+evaluator runs the items after it on their own, and puts the finished ones in
+front of what they became (`Transition.ModuleStep`), so that no step goes through
+the finished ones again; the stepper shows the whole module at each step. A bare
 expression item is discarded once evaluated, and a `module` item is
 elaborated to a `let` item before it reaches dynamics. A `type` item stays,
 inert, with its definition closed at elaboration, and so does a hole item, which

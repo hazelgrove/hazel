@@ -394,3 +394,63 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
     items,
   )
   @ [fresh(ModVal(name, d))];
+
+/* The names of the evaluated bindings among [items]. */
+let run_names: list(t) => String.Set.t = {
+  /* VALID for good: it depends on the list alone. A longer list is found from
+     its tail, in one more step. */
+  let table = ObjectTable.create();
+  let rec tails_not_seen = (above, items: list(t)) =>
+    switch (items) {
+    | [] => (above, String.Set.empty)
+    | [item, ...rest] =>
+      switch (ObjectTable.find(table, items)) {
+      | Some(names) => (above, names)
+      | None => tails_not_seen([(items, item), ...above], rest)
+      }
+    };
+  items => {
+    let (above, names) = tails_not_seen([], items);
+    List.fold(
+      above,
+      ~init=names,
+      ~f=(names, (items, item: t)) => {
+        let names =
+          switch (item.term) {
+          | ModVal(x, _) => Set.add(names, x)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | ModLet(_, _)
+          | ModRenamed(_, _, _)
+          | ModType(_, _)
+          | ModExp(_)
+          | ModuleMod(_, _) => names
+          };
+        ObjectTable.set(table, items, names);
+        names;
+      },
+    );
+  };
+};
+
+let in_front = (items: list(t), ~rest: list(t)): list(t) =>
+  List.fold_right(
+    items,
+    ~init=rest,
+    ~f=(item, rest) => {
+      let bound_again =
+        switch (item.term) {
+        | ModVal(x, _) => Set.mem(run_names(rest), x)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_, _)
+        | ModRenamed(_, _, _)
+        | ModType(_, _)
+        | ModExp(_)
+        | ModuleMod(_, _) => false
+        };
+      bound_again ? rest : [item, ...rest];
+    },
+  );

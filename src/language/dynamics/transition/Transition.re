@@ -199,6 +199,16 @@ type rule =
          a module item's binding rewrites the whole module. */
       at: option(Id.t),
     })
+  /* A module's item is done, in `Environment mode: [rest] is the module of the
+     items after it, still to be evaluated, and [items] go in front of what that
+     becomes (DHExp.with_items_in_front). No later step goes through them again,
+     so a module runs in time linear in its members. */
+  | ModuleStep({
+      items: list(Mod.t),
+      rest: DHExp.t,
+      side_effects: list(EvaluatorState.effect),
+      kind: step_kind,
+    })
   | Constructor
   | Indet
   | Value;
@@ -314,7 +324,7 @@ module Transition = (EV: EV_MODE) => {
      stack depths. See Test_Evaluator_Probes "Recursive indet" tests. */
   let wrap_closure_when_done = (~in_closure, expr, env, r: rule) =>
     switch (in_closure, r) {
-    | (_, Step(_)) => r
+    | (_, Step(_) | ModuleStep(_)) => r
     | (None, Constructor | Indet | Value) =>
       Step({
         expr: closure(env, expr),
@@ -564,7 +574,7 @@ module Transition = (EV: EV_MODE) => {
           })
         | None => Indet
         }
-      | (Step(_) | Constructor | Value) as rule => rule
+      | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => rule
       };
 
     let subst_env = (env, d) =>
@@ -1606,40 +1616,55 @@ module Transition = (EV: EV_MODE) => {
               /* Fresh id: a probe on the module samples its value once, at
                  this level. The new bindings scope over the items after
                  this one, not the members already evaluated before it. */
-              Step({
-                expr:
-                  switch (mode) {
-                  | `Environment =>
-                    let suffix =
-                      switch (Mod.split_pending(suffix)) {
-                      | (inert, Some((item, rest))) =>
-                        close(env'', inert) @ [item, ...rest]
-                      | (inert, None) => close(env'', inert)
-                      };
-                    subst_env(
-                      env'',
-                      Module(prefix' @ suffix) |> DHExp.fresh,
-                    );
-                  | `Substitution =>
+              switch (mode) {
+              | `Environment =>
+                ModuleStep({
+                  items: prefix',
+                  rest: subst_env(env'', Module(suffix) |> DHExp.fresh),
+                  side_effects,
+                  kind,
+                })
+              | `Substitution =>
+                Step({
+                  expr:
                     Module(
                       prefix' @ Substitution.in_mod_items(env'', suffix),
                     )
-                    |> DHExp.fresh
-                  },
-                side_effects,
-                kind,
-                is_value: false,
-                at: Some(Mod.rep_id(item)),
-              });
+                    |> DHExp.fresh,
+                  side_effects,
+                  kind,
+                  is_value: false,
+                  at: Some(Mod.rep_id(item)),
+                })
+              };
             };
           };
         };
-        /* The module once a non-binding item is discarded. Its id is
-           fresh until it is a value, as after a binding item. */
-        let discarded = () =>
-          is_last
-            ? Module(prefix @ suffix) |> rewrap
-            : Module(prefix @ suffix) |> DHExp.fresh;
+        /* The module once a non-binding item, that the stepper shows [at] an
+           id, is discarded. Its id is fresh until it is a value, as after a
+           binding item. */
+        let discard = at =>
+          switch (mode) {
+          | `Environment when !is_last =>
+            ModuleStep({
+              items: prefix,
+              rest: Module(suffix) |> DHExp.fresh,
+              side_effects: [],
+              kind: ModuleDiscardExp,
+            })
+          | `Environment
+          | `Substitution =>
+            Step({
+              expr:
+                is_last
+                  ? Module(prefix @ suffix) |> rewrap
+                  : Module(prefix @ suffix) |> DHExp.fresh,
+              side_effects: [],
+              kind: ModuleDiscardExp,
+              is_value: is_last,
+              at: Some(at),
+            })
+          };
         switch (item.term) {
         | ModExp(d1) =>
           let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
@@ -1649,14 +1674,8 @@ module Transition = (EV: EV_MODE) => {
               d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
               d1,
             );
-          Step({
-            expr: discarded(),
-            side_effects: [],
-            kind: ModuleDiscardExp,
-            is_value: is_last,
-            /* The item is rendered as its expression. */
-            at: Some(DHExp.rep_id(d1')),
-          });
+          /* The item is rendered as its expression. */
+          discard(DHExp.rep_id(d1'));
         | ModLet(dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
@@ -1671,13 +1690,7 @@ module Transition = (EV: EV_MODE) => {
         /* What is no item binds nothing. */
         | Invalid(_) =>
           let. _ = otherwise(env, d);
-          Step({
-            expr: discarded(),
-            side_effects: [],
-            kind: ModuleDiscardExp,
-            is_value: is_last,
-            at: Some(Mod.rep_id(item)),
-          });
+          discard(Mod.rep_id(item));
         | ModVal(_, _) =>
           /* Never pending: split_pending takes evaluated bindings as the
              prefix. */

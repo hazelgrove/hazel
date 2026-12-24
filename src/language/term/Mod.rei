@@ -67,3 +67,7 @@ let member: (list(t), string) => option(TermBase.Exp.t);
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */
 let add_modval: (list(t), string, TermBase.Exp.t) => list(t);
+/* Items that are done in front of [rest], what the items after them became,
+   without the values that [rest] binds again. In time linear in the items that
+   are put there, if [rest] was made by it. */
+let in_front: (list(t), ~rest: list(t)) => list(t);

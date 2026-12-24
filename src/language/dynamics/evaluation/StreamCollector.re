@@ -40,7 +40,8 @@ let rec collect_stream_state_for =
           d,
         );
       switch (rule) {
-      | Step({ expr, is_value: false, _ }) =>
+      | Step({ expr, is_value: false, _ })
+      | ModuleStep({ rest: expr, _ }) =>
         EvaluatorState.append(
           req_state,
           collect_stream_state_for(stream, expr),
