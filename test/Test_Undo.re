@@ -978,6 +978,54 @@ let tests = (
       })
     ),
     test_case(
+      "switching config slides drops the evaluation of the slide being left",
+      `Quick,
+      () =>
+      with_stub_worker((~step, ~reply) => {
+        let position = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Config(c) => (c.current, List.length(c.configs))
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => fail("expected configuration mode")
+          };
+        let overrides = m => settings_of(m).shortcut_overrides;
+        let m = step(mk_model(), Editors(ShowConfig(Shortcuts)));
+        let m =
+          reply(
+            m,
+            in_flight().request_id,
+            shortcuts_value(Bound([Meta], "z")),
+          );
+        let (shortcuts, n) = position(m);
+        let switch_to = (i): Page.Update.t =>
+          Editors(Configuration(SwitchConfig(i)));
+        let other = (shortcuts + 1) mod n;
+        let away = step(m, switch_to(other));
+        let stale = in_flight().request_id;
+        let back =
+          reply(
+            step(away, switch_to(shortcuts)),
+            stale,
+            Language.IdTagged.FreshGrammar.Exp.int(1),
+          );
+        check(
+          list(pair(string, option(string))),
+          "the other slide's reply does not change the shortcuts",
+          overrides(m),
+          overrides(back),
+        );
+        ignore(step(back, switch_to(other)));
+        check(
+          bool,
+          "returning restarts its evaluation",
+          true,
+          in_flight().request_id != stale,
+        );
+      })
+    ),
+    test_case(
       "undo and redo on the Shortcuts config slide restore shortcut_overrides",
       `Quick,
       () => {
