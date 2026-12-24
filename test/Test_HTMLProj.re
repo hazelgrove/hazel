@@ -149,8 +149,7 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
   };
 };
 
-let hole =
-  "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')";
+let hole = "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')";
 
 /* Programs, and what the projector draws for them. It draws the syntax:
    a part computed rather than written out is a marked hole. */
