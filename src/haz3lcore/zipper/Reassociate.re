@@ -186,31 +186,32 @@ let rec has_incomplete_multi_deep = (seg: Segment.t): bool =>
     seg,
   );
 
-let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(tile)
-          when
-            Tile.is_complete(tile)
-            && Tile.is_multidelimiter(tile)
-            && List.exists(~f=has_incomplete_multi_deep, tile.children) =>
-        Aba.mk(
-          shard_pieces(tile),
-          List.map(~f=flatten_tiles_with_incomplete, tile.children),
-        )
-        |> Aba.join(piece => [piece], Fn.id)
-        |> List.concat
-      | Piece.Tile(tile) => [
-          Piece.Tile({
-            ...tile,
-            children:
-              List.map(~f=flatten_tiles_with_incomplete, tile.children),
-          }),
-        ]
-      | piece => [piece],
-    seg,
-  );
+let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t => {
+  let out =
+    List.concat_map(
+      ~f=
+        fun
+        | Piece.Tile(tile)
+            when
+              Tile.is_complete(tile)
+              && Tile.is_multidelimiter(tile)
+              && List.exists(~f=has_incomplete_multi_deep, tile.children) =>
+          Aba.mk(
+            shard_pieces(tile),
+            List.map(~f=flatten_tiles_with_incomplete, tile.children),
+          )
+          |> Aba.join(piece => [piece], Fn.id)
+          |> List.concat
+        | Piece.Tile(tile) => [
+            Piece.Tile(
+              Tile.map_children(flatten_tiles_with_incomplete, tile),
+            ),
+          ]
+        | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece],
+      seg,
+    );
+  Segment.keep(~old=seg, out);
+};
 
 let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
   Tuple2.map((pre, suf), ~f=flatten_tiles_with_incomplete);
@@ -220,30 +221,30 @@ let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
    singletons, so a two-shard remnant can never pair otherwise. Gated
    fallback only: exploding on the fast path would make every
    mid-entry state pay a rescan. */
-let rec explode_incomplete = (seg: Segment.t): Segment.t =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(tile)
-          when
-            !Tile.is_complete(tile)
-            && Tile.is_multidelimiter(tile)
-            && List.length(tile.shards) > 1 =>
-        Aba.mk(
-          shard_pieces(tile),
-          List.map(~f=explode_incomplete, tile.children),
-        )
-        |> Aba.join(piece => [piece], Fn.id)
-        |> List.concat
-      | Piece.Tile(tile) => [
-          Piece.Tile({
-            ...tile,
-            children: List.map(~f=explode_incomplete, tile.children),
-          }),
-        ]
-      | piece => [piece],
-    seg,
-  );
+let rec explode_incomplete = (seg: Segment.t): Segment.t => {
+  let out =
+    List.concat_map(
+      ~f=
+        fun
+        | Piece.Tile(tile)
+            when
+              !Tile.is_complete(tile)
+              && Tile.is_multidelimiter(tile)
+              && List.length(tile.shards) > 1 =>
+          Aba.mk(
+            shard_pieces(tile),
+            List.map(~f=explode_incomplete, tile.children),
+          )
+          |> Aba.join(piece => [piece], Fn.id)
+          |> List.concat
+        | Piece.Tile(tile) => [
+            Piece.Tile(Tile.map_children(explode_incomplete, tile)),
+          ]
+        | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece],
+      seg,
+    );
+  Segment.keep(~old=seg, out);
+};
 
 /* Give fresh IDs to ancestor shard pieces on the right side.
    This prevents duplicate (id, shard_index) after rescan converts
@@ -359,20 +360,23 @@ let repair_fresh_ids =
         fst(siblings) @ snd(siblings),
       );
     let repair =
-      List.map(
-        ~f=
-          fun
-          | Piece.Tile(tile) =>
-            switch (Id.Map.find(fresh_map, tile.id)) {
-            | Some((original_id, shards))
-                when !Set.mem(stolen_originals, (original_id, shards)) =>
-              Piece.Tile({
-                ...tile,
-                id: original_id,
-              })
-            | _ => Piece.Tile(tile)
-            }
-          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
+      List.map(~f=piece =>
+        switch (piece) {
+        | Piece.Tile(tile) =>
+          switch (Id.Map.find(fresh_map, tile.id)) {
+          | Some((original_id, shards))
+              when !Set.mem(stolen_originals, (original_id, shards)) =>
+            Piece.Tile({
+              ...tile,
+              id: original_id,
+            })
+          | Some(_)
+          | None => piece
+          }
+        | Piece.Grout(_)
+        | Secondary(_)
+        | Projector(_) => piece
+        }
       );
     Tuple2.map(siblings, ~f=repair);
   };
@@ -604,7 +608,7 @@ let go_request = (z: t): t =>
       );
     } else {
       let cracked = crack_siblings(z.relatives.siblings);
-      if (cracked == z.relatives.siblings) {
+      if (Siblings.ptr_eq(cracked, z.relatives.siblings)) {
         z;
       } else {
         let siblings = Siblings.rescan(cracked);

@@ -109,6 +109,9 @@ module Update: {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* SetAutoprobe on the user's behalf, on entering or leaving a Probes
+       lesson */
+    | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers

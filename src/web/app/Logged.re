@@ -128,6 +128,7 @@ module Update = {
                 ~import_log,
                 ~get_log_and,
                 ~schedule_action,
+                ~now=t,
                 next,
                 model.current,
               );
@@ -198,15 +199,17 @@ module Update = {
         |> return_quiet;
       }
     | action =>
+      let now = JsUtil.timestamp();
       let current =
         History.Update.update(
           ~import_log,
           ~get_log_and,
           ~schedule_action,
+          ~now,
           action,
           model.current,
         );
-      let _ = Log.update(action, current);
+      let _ = Log.update(~now, action, current);
       {
         ...current,
         model: {

@@ -97,6 +97,7 @@ let handle_llm_response =
           scroll: Updated.merge_scroll(acc.scroll, step.scroll),
           logged: acc.logged || step.logged,
           historic: acc.historic || step.historic,
+          edit: None,
         };
       };
       switch (reply.tool_calls) {

@@ -52,13 +52,19 @@ module Model = {
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
+  let editor_key: t => string = {
+    /* The name too: after a deletion another slide has the same index. */
+    let scratchpad_key = (m: ScratchMode.Model.t) =>
+      string_of_int(m.current)
+      ++ ":"
+      ++ List.nth_exn(m.scratchpads, m.current).name;
     fun
-    | Scratch(m) => "scratch:" ++ string_of_int(m.current)
-    | Documentation(m) => "documentation:" ++ string_of_int(m.current)
+    | Scratch(m) => "scratch:" ++ scratchpad_key(m)
+    | Documentation(m) => "documentation:" ++ scratchpad_key(m)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+  };
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
@@ -374,20 +380,20 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 

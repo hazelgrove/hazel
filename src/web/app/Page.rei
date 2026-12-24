@@ -17,6 +17,9 @@ module Model: {
 module Store: {
   let load: unit => Model.t;
   let save: Model.t => unit;
+  /* Saves the slide shown in `left` if the page now shows another. Saving
+     covers only the slide shown, so a later save would miss it. */
+  let save_left: (~left: Model.t, Model.t) => unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;

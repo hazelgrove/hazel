@@ -1,6 +1,9 @@
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
   option(ProjectorBase.syntax);
+/* Every piece other than the projector with this id stays the same object. */
+let update:
+  (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) => ZipperBase.t;
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
   (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>

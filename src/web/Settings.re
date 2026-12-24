@@ -204,6 +204,9 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* SetAutoprobe on the user's behalf, on entering or leaving a Probes
+       lesson */
+    | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
@@ -573,7 +576,8 @@ module Update = {
               }
             ),
         }
-      | SetAutoprobe(mode) => {
+      | SetAutoprobe(mode)
+      | ApplyAutoprobe(mode) => {
           ...settings,
           autoprobe_mode: mode,
         }
@@ -615,8 +619,52 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
-           | Evaluation(ShowSettings) => false
-           | _ => true
+           | Evaluation(ShowSettings)
+           /* Sent by the page itself, on opening a lesson and after each
+              evaluation of the Shortcuts page. As steps they would clear what
+              can be redone, and stand in front of the steps before them. */
+           | ApplyAutoprobe(_)
+           | SetShortcutOverrides(_) => false
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Evaluation(
+               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowFnBodies |
+               ShowAscriptionSteps |
+               ShowAscriptions |
+               ShowCaseSteps |
+               ShowFixpoints |
+               ShowLookups |
+               ShowFilters |
+               ShowHiddenSteps |
+               ProjectTables,
+             )
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | SampleStickyInPlace
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SimpleIndication => true
            },
        );
   };

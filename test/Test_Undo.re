@@ -6,6 +6,25 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
+/* Runs `f` from an empty store, which is put back afterwards: leaving a slide
+   saves it, and mk_model reads what is saved. */
+let with_store = (f: unit => 'a): 'a => {
+  let (cache, pending) = (HazelDB.cache^, HazelDB.pending^);
+  HazelDB.cache := Util.Maps.StringMap.empty;
+  Fun.protect(
+    f,
+    ~finally=() => {
+      HazelDB.cache := cache;
+      HazelDB.pending := pending;
+    },
+  );
+};
+/* Each test with a store of its own. */
+let with_stores = (tests: list(test_case(unit))): list(test_case(unit)) =>
+  List.map(tests, ~f=((name, speed, run)) =>
+    (name, speed, () => with_store(run))
+  );
+
 let mk_model = (): History.Model.t => {
   let globals = Globals.Model.init();
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
@@ -28,6 +47,7 @@ let mk_model = (): History.Model.t => {
     current: page,
     undo_stack: [],
     redo_stack: [],
+    tail: None,
   };
 };
 
@@ -62,15 +82,27 @@ let in_exercise =
   | Theorem(e) => theorem(e)
   };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let apply_at =
+    (~now: float, model: History.Model.t, action: Page.Update.t)
+    : History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
+    ~now,
     action,
     model,
   ).
     model;
+
+let clock = ref(0.);
+/* An action after a pause long enough to make it an undo step of its own. */
+let apply = (model, action) => {
+  clock := clock^ +. UndoStep.pause_ms;
+  apply_at(~now=clock^, model, action);
+};
+/* An action right after the last one. */
+let apply_soon = (model, action) => apply_at(~now=clock^, model, action);
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -354,7 +386,7 @@ let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
 
 let tests = (
   "Undo",
-  [
+  with_stores([
     test_case(
       "undo entries don't keep syntax; it is rebuilt on restore",
       `Quick,
@@ -820,6 +852,7 @@ let tests = (
             }),
           undo_stack: [],
           redo_stack: [],
+          tail: None,
         };
         let t0 = text_of(m0);
         let m = edits(m0, 20);
@@ -955,6 +988,7 @@ let tests = (
           },
           undo_stack: [],
           redo_stack: [],
+          tail: None,
         };
         let t0 = text_of(m0);
         let m1 = apply(m0, insert("1"));
@@ -1508,6 +1542,62 @@ let tests = (
       },
     ),
     test_case(
+      "undo within a burst of typing shows the statics of then at once",
+      `Quick,
+      () => {
+        let calculate =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+          );
+        let statics = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).statics;
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        let m0 = calculate(mk_model());
+        let m1 = calculate(apply(m0, insert("1")));
+        let m2 = calculate(apply(m1, insert("2")));
+        let undone = calculate(apply(m2, undo));
+        check(
+          bool,
+          "not computed again",
+          true,
+          phys_equal(statics(undone).info_map, statics(m1).info_map),
+        );
+        let old = edits(m2, History.entries_with_results + 1);
+        check(
+          bool,
+          "dropped with the results",
+          true,
+          phys_equal(
+            Page.Update.get_editor(List.last_exn(old.undo_stack).model.state).
+              statics,
+            Haz3lcore.CachedStatics.empty,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo is an edit whatever it undoes, so statics are brought up to date",
+      `Quick,
+      () => {
+        let update = action =>
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            ~now=0.,
+            action,
+          );
+        let m1 = apply(mk_model(), insert("1"));
+        let pinned = update(pin, m1);
+        check(bool, "a pin is no edit", false, pinned.is_edit);
+        let undone = update(undo, pinned.model);
+        check(bool, "undoing it is", true, undone.is_edit);
+        check(bool, "and redoing", true, update(redo, undone.model).is_edit);
+      },
+    ),
+    test_case(
       "a new edit clears the redo stack",
       `Quick,
       () => {
@@ -1946,5 +2036,5 @@ let tests = (
         );
       },
     ),
-  ],
+  ]),
 );

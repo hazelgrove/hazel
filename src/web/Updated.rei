@@ -12,6 +12,7 @@ type t('a) = {
   scroll,
   logged: bool,
   historic: bool,
+  edit: option(UndoStep.edit),
 };
 let ( let* ): (t('a), 'a => 'b) => t('b);
 let return:
@@ -21,6 +22,7 @@ let return:
     ~scroll: scroll=?,
     ~logged: bool=?,
     ~historic: bool=?,
+    ~edit: option(UndoStep.edit)=?,
     'a
   ) =>
   t('a);

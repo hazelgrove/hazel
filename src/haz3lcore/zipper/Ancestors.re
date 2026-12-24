@@ -34,7 +34,7 @@ let regrout = (ancs: t) =>
         let trim_r = Segment.Trim.regrout((r', r), trim_r);
         let pre = pre @ Segment.Trim.to_seg(trim_l);
         let suf = Segment.Trim.to_seg(trim_r) @ suf;
-        [(a, (pre, suf)), ...regrouted];
+        [(a, Siblings.keep(~old=sibs, (pre, suf))), ...regrouted];
       },
     ~init=empty,
     ancs,
