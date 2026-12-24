@@ -1982,10 +1982,16 @@ let go_impl =
   };
 };
 
+/* Small bounds on memos keyed by whole-program values: jsoo has no weak
+   refs, so each entry keeps a superseded program version alive. But a page
+   recomputes all its editors in turn, so with a bound below their number each
+   is evicted before its next use: at 8, a Code exercise re-ran statics for
+   programs the edit had not touched (2628/F6). 32 covers them, and the undos
+   that follow recent edits. */
 let go =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+    ~cache_size_bound=32,
     go_impl(~masks=Id.Map.empty),
   );
 
@@ -1995,10 +2001,13 @@ let for_projection =
    * Specifically, it ensures there are no incomplete tiles in the segment, and
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
-   * representing missing infix operators, and invalid tokens. */
+   * representing missing infix operators, and invalid tokens.
+   * Keyed by one projector's code, not a whole program's, so an entry is small;
+   * and a slide can have well over a hundred projectors, which are asked for
+   * in turn: the bound has to be above their number. */
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+    ~cache_size_bound=512,
     (seg: Segment.t) =>
     if (!Segment.deep_tile_complete(seg)) {
       None; /* Returns None if any subsegment contains incomplete tiles */

@@ -9,6 +9,9 @@ module type STEP = {
   type focus;
   let persist: model => persistent;
   let unpersist: persistent => model;
+
+  /* The model without what [calculate] rebuilds, keeping what the user did. */
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (
@@ -69,6 +72,9 @@ module type STEPPER = {
   let init: model;
   let persist: model => persistent;
   let unpersist: persistent => model;
+
+  /* The model without what [calculate] rebuilds, keeping what the user did. */
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (

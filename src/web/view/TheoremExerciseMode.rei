@@ -34,6 +34,7 @@ module Model: {
   let export_module: t => string;
   let get_problem_editors:
     t => list((option(string), list(CodeEditable.Model.t)));
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

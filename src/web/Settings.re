@@ -29,7 +29,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -106,7 +105,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
@@ -192,7 +190,6 @@ module Model = {
     && Bool.equal(from.show_log_panel, settings.show_log_panel)
     && Bool.equal(from.show_debug_panel, settings.show_debug_panel)
     && Bool.equal(from.benchmark, settings.benchmark)
-    && Bool.equal(from.cap_undo_stack, settings.cap_undo_stack)
     && Haz3lcore.AutoProbe.equal(
          from.autoprobe_mode,
          settings.autoprobe_mode,
@@ -217,7 +214,6 @@ module Model = {
         show_log_panel: from.show_log_panel,
         show_debug_panel: from.show_debug_panel,
         benchmark: from.benchmark,
-        cap_undo_stack: from.cap_undo_stack,
         autoprobe_mode: from.autoprobe_mode,
         agent_globals: from.agent_globals,
       };
@@ -288,7 +284,6 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
@@ -380,7 +375,6 @@ module Update = {
     | Benchmark
     | ExplainThis(ToggleShowFeedback | SetHighlight(Toggle))
     /* Toggling the undo cap should not itself occupy an undo slot. */
-    | CapUndoStack
     /* Auto-probe is a view setting, not a code edit: Cmd+P (AutoprobeMode),
        the probe toolbar Off/All toggle (SetAutoprobe), and automatic updates
        on entering/leaving a Probes lesson (Page.update, via TutorialSlideInit)
@@ -787,10 +781,6 @@ module Update = {
       | ToggleRelativeLineNumbers => {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
-        }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
         }
       | ShowRowLines => {
           ...settings,

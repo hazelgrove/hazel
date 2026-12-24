@@ -23,6 +23,13 @@ module Model: {
     t;
   let all_tests_passed: t => bool;
   let return_title: t => string;
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

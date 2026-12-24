@@ -29,6 +29,13 @@ module Model: {
   let editor_key: t => string;
   let open_content: t => option((string, string));
   let extra_main_classes: t => list(string);
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=?,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t=?,
+      t
+    ) =>
+    t;
 };
 module StoreMode: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

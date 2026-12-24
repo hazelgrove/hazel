@@ -2,6 +2,14 @@ open Alcotest;
 open Haz3lcore;
 
 let parse = Test_Editing.parse_with_caret;
+
+/* Undo entries are slimmed (syntax and statics dropped), so a restored page
+   is not physically the original; its editor state (zipper and caret) is. */
+let same_editor_state = (a: Web.History.Model.t, b: Web.History.Model.t) =>
+  phys_equal(
+    Web.Page.Update.get_editor(a.current).editor.state,
+    Web.Page.Update.get_editor(b.current).editor.state,
+  );
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
@@ -420,7 +428,7 @@ let tests = (
           bool,
           "same program model",
           true,
-          Test_Undo.same_parts(undone, initial),
+          same_editor_state(undone, initial),
         );
         check(
           bool,
@@ -491,28 +499,28 @@ let tests = (
           bool,
           "undo restores the multiline projector",
           true,
-          Test_Undo.same_parts(undo_join, edited),
+          same_editor_state(undo_join, edited),
         );
         let redo_join = Test_Undo.apply(undo_join, Test_Undo.redo);
         check(
           bool,
           "redo restores the joined string",
           true,
-          Test_Undo.same_parts(redo_join, joined),
+          same_editor_state(redo_join, joined),
         );
         let undone = Test_Undo.apply(edited, Test_Undo.undo);
         check(
           bool,
           "original model and caret",
           true,
-          Test_Undo.same_parts(undone, m),
+          same_editor_state(undone, m),
         );
         let redone = Test_Undo.apply(undone, Test_Undo.redo);
         check(
           bool,
           "projector restored",
           true,
-          Test_Undo.same_parts(redone, edited),
+          same_editor_state(redone, edited),
         );
       },
     ),

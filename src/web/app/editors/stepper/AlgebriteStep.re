@@ -71,6 +71,11 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    ...model,
+    next_exp: Calc.Pending,
+  };
+
   let update = (~settings as _: Settings.t, action: action, _model: model) =>
     switch (action) {
     | _ => .

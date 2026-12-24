@@ -71,6 +71,66 @@ let tests = (
         );
       },
     ),
+    /* A page recomputes its editors in turn, a Code exercise some ten of
+       them; a memo that holds fewer evicts each before its next use. */
+    test_case(
+      "terms and statics of a page's editors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(24, ~f=i =>
+            parse_segment("let x = " ++ string_of_int(i) ++ " in x + 2")
+          );
+        let ctx = Language.Builtins.ctx_init(Some(Int));
+        let pass = () =>
+          List.map(
+            segs,
+            ~f=seg => {
+              let made = MakeTerm.go(seg);
+              let (info_map, _) =
+                Language.Statics.mk(Language.CoreSettings.on, ctx, made.term);
+              (made, info_map);
+            },
+          );
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "MakeTerm.go",
+          true,
+          List.equal(((a, _), (b, _)) => phys_equal(a, b), first, second),
+        );
+        check(
+          bool,
+          "Statics.mk",
+          true,
+          List.equal(((_, a), (_, b)) => phys_equal(a, b), first, second),
+        );
+      },
+    ),
+    /* The bound has to be above the number of projectors on a slide: the color
+       slide has 147, and they are asked for in turn (2628/F25). */
+    test_case(
+      "terms of a slide's projectors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(200, ~f=i => parse_segment(string_of_int(i) ++ " + 1"));
+        let pass = () => List.map(segs, ~f=MakeTerm.for_projection);
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "each has a term",
+          true,
+          List.for_all(first, ~f=Option.is_some),
+        );
+        check(
+          bool,
+          "MakeTerm.for_projection",
+          true,
+          List.equal(phys_equal, first, second),
+        );
+      },
+    ),
     test_case("Code token per token and styling", `Quick, () =>
       same("Code.of_delim'", () =>
         Code.of_delim'((

@@ -49,6 +49,13 @@ module Model: {
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
   /* `model` with these chats, on the slides of these names. */
   let with_chats: (list((string, Agent.Persistent.t)), t) => t;
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
