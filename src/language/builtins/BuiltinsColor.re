@@ -64,7 +64,10 @@ let rec lightness = (c: C.t): float =>
   | None =>
     switch (c) {
     | Fade(inner, _) => lightness(inner)
-    | _ => 0.
+    | Transparent
+    /* unreachable: components knows both */
+    | Oklch(_)
+    | Rgb(_) => 0.
     }
   };
 
@@ -93,7 +96,7 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
 
 let color_unary = (name, f): BuiltinsUtil.fn => {
   name,
-  arg: Prod([C.typ, float()]),
+  arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
   ret: ty,
   imp:
     binary((d1, d2) => {
@@ -126,7 +129,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   ),
   {
     name: "color_fade",
-    arg: Prod([C.typ, float()]),
+    arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
     ret: ty,
     imp:
       binary((d1, d2) => {
@@ -150,7 +153,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "color_mix",
-    arg: Prod([C.typ, C.typ, float()]),
+    arg: Prod([Unlabeled(C.typ), Unlabeled(C.typ), Unlabeled(float())]),
     ret: ty,
     imp:
       ternary((d1, d2, d3) => {

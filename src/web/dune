@@ -27,7 +27,8 @@
  (modules WorkerServer CoverageHook)
  (wrapped false)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (libraries core language)
  (js_of_ocaml)
  (preprocess
@@ -50,7 +51,8 @@
  (ocamlopt_flags
   (:standard -w -58))
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (modules
   (:standard \ Main)
   \
@@ -88,7 +90,8 @@
    ppx_blob
    bonsai.ppx_bonsai))
  (preprocessor_deps
-  (glob_files_rec *.hz)))
+  (glob_files_rec *.hz)
+  (file www/style/theme-generated.css)))
 
 (executable
  (name main)
@@ -96,7 +99,8 @@
   (:standard -open Core))
  (modules Main)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (libraries core ppx_yojson_conv.expander web)
  (modes js)
  (preprocess
@@ -115,7 +119,8 @@
   (:standard -open Core))
  (modules Worker)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (libraries core workerServer)
  (modes js)
  (preprocess

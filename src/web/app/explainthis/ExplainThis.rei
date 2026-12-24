@@ -26,27 +26,46 @@ type decision_deduction = {
 };
 type info_deduction = option(DrvGrading.VerifiedTree.info);
 let narrow_color_map:
-  (~globals: Globals.t, unit => ColorSteps.colorMap) =>
+  (
+    ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
+    unit => ColorSteps.colorMap
+  ) =>
   option(ColorSteps.colorMap);
 let get_color_map_deduction:
   (
     ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
     ~explainThisModel: ExplainThisModel.t,
     info_deduction
   ) =>
   option(ColorSteps.colorMap);
+/* ~indicated: the indicated tile, which picks the labeled entry whose `=`
+   it is */
 let decide:
-  (~docs: ExplainThisModel.t, option(Language.Statics.Info.t)) => decision;
+  (
+    ~docs: ExplainThisModel.t,
+    ~indicated: option(Util.Id.t),
+    option(Language.Statics.Info.t)
+  ) =>
+  decision;
 let color_map_of: (~globals: Globals.t, decision) => ColorSteps.t;
 let get_color_map:
   (
     ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
     ~explainThisModel: ExplainThisModel.t,
+    ~indicated: option(Util.Id.t),
     option(Language.Statics.Info.t)
   ) =>
   option(ColorSteps.colorMap);
 type info = {
   cursor: option(Language.Statics.Info.t),
+  /* The indicated tile, which picks a labeled entry out of its tuple */
+  indicated: option(Util.Id.t),
   deduction: info_deduction,
 };
 let view:
