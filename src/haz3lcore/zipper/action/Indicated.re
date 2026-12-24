@@ -13,32 +13,23 @@ type piece = {
   relation,
 };
 
-/* Tiles with a Concave left nib get their left position as a special
-   case under inward bias. Without this, they could never be indicated
-   from their left side, since the left neighbor's Convex right nib
-   would always win. This covers infix operators (Concave, Concave)
-   and application forms like Ap parens (Concave, Convex). */
-let has_concave_left_nib = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) => Tile.has_concave_left_nib(t)
-  | _ => false
-  };
-
-/* The caret-facing nib shape of a piece: right nib for L, left nib for R */
-let caret_facing_shape = (d: Direction.t, p: Piece.t): option(Nib.Shape.t) =>
-  switch (Piece.shapes(p)) {
-  | Some((l, r)) =>
-    switch (d) {
-    | Left => Some(r) /* L piece: its right nib faces the caret */
-    | Right => Some(l) /* R piece: its left nib faces the caret */
-    }
-  | None => None
+/* Of two pieces that touch at the caret, the side of the one whose term is a
+   part of the other's. Nibs that touch fit, so one of the two is convex: the
+   end of a term. The other is concave: its form takes that term as a part of
+   itself, as `+` does with its operands and the parentheses of an application
+   with the function. So the convex one is the inner one, and the nibs tell
+   without a look at the terms. The two do not fit only beside a hole between
+   terms, where neither holds the other: then the left one, but for a right one
+   that starts a term. */
+let inner = (l: Piece.t, r: Piece.t): Direction.t =>
+  switch (Piece.shapes(l), Piece.shapes(r)) {
+  | (_, Some((Convex, _))) => Right
+  | (Some(_) | None, Some((Concave(_), _)) | None) => Left
   };
 
 /* Core indication logic. Determines the indicated piece at the
    current caret position using INWARD bias: when between two pieces,
-   favor the one whose caret-facing nib is Convex (term-shaped).
-   Infix operators get their left (designated) position as a special case.
+   favor the one that is a part of the other (see inner).
 
    Parameters:
    - no_ws: if true, return None when only secondary neighbors exist;
@@ -94,41 +85,19 @@ let indicated =
       side: Left,
       relation: Parent,
     })
-  /* Both L and R non-ignored, caret outer: inward bias with concave-left special case */
+  /* Both L and R non-ignored, caret outer => indicate the inner one */
   | ((Some(l), Some(r)), _parent)
       when !ign(l) && !ign(r) && z.caret == Outer =>
-    if (has_concave_left_nib(r)) {
-      /* R has concave left nib: this is R's designated position */
-      Some({
-        piece: r,
-        side: Right,
-        relation: Sibling,
-      });
-    } else {
-      switch (caret_facing_shape(Left, l), caret_facing_shape(Right, r)) {
-      /* R is convex (inward) => indicate R */
-      | (_, Some(Convex)) =>
-        Some({
-          piece: r,
-          side: Right,
-          relation: Sibling,
-        })
-      /* L is convex (inward), R is not => indicate L */
-      | (Some(Convex), _) =>
-        Some({
-          piece: l,
-          side: Left,
-          relation: Sibling,
-        })
-      /* Both concave or unknown => indicate L (fallback) */
-      | _ =>
-        Some({
-          piece: l,
-          side: Left,
-          relation: Sibling,
-        })
-      };
-    }
+    let side = inner(l, r);
+    Some({
+      piece:
+        switch (side) {
+        | Left => l
+        | Right => r
+        },
+      side,
+      relation: Sibling,
+    });
   /* L non-ignored, R ignored or absent, caret outer => indicate L.
    * L is the only meaningful piece, so indicate it regardless of shape. */
   | ((Some(l), _), _) when !ign(l) && z.caret == Outer =>
