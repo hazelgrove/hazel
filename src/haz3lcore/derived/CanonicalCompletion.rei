@@ -22,6 +22,13 @@ type insertion = {
   delimiters: list(delimiter_info),
 };
 let anchor_point: (Measured.t, insertion) => option(Util.Point.t);
+/* a completed segment, and what the user typed of the tiles completed */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type completed_segment = {
+  completed_seg: Segment.t,
+  shard_records: list(shard_record),
+};
+/* the same, with where to show what completion added */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_result = {
   completed_seg: Segment.t,
@@ -29,10 +36,6 @@ type completion_result = {
   insertions: list(insertion),
 };
 let clippable_sort: Sort.t => bool;
-type opener_action =
-  | Splice
-  | ReplaceJunction
-  | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
 /* [line]: the level of the segment's first line, when it starts mid-line */
 let partition_segment:
   (
@@ -46,9 +49,6 @@ let partition_segment:
    that ends its member */
 let has_open_slot:
   (~sort: Sort.t, ~follows: option(MemberLines.follows)=?, Segment.t) => bool;
-type trailing_site =
-  | TrailWitness(int)
-  | TrailJunction(int);
 let complete_segment_deep:
   (
     ~use_indent_heuristic: bool=?,
@@ -58,17 +58,13 @@ let complete_segment_deep:
     ~sort: Sort.t,
     Segment.t
   ) =>
-  completion_result;
+  completed_segment;
 let materialize_all: (~sort: Sort.t, Segment.t) => Segment.t;
 let materialize_one:
   (~sort: Sort.t, Segment.t, Util.Id.t) => option(Segment.t);
-type leaf =
-  | LShard(Tile.t, int)
-  | LPiece(Piece.t);
 let derive_insertions:
   (~original: Segment.t, ~records: list(shard_record), Segment.t) =>
   list(insertion);
-let for_make_term: Segment.t => (Segment.t, list(shard_record));
 /* cumulative counts: observability for tests */
 let items_completed: ref(int);
 let items_by_member: ref(int);

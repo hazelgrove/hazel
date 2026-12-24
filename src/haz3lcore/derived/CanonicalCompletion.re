@@ -155,9 +155,7 @@ type delimiter_info = {
      delimiter the user already typed (viz bolds the typed prefix and
      fades the completed remainder) */
   typed_len: option(int),
-  /* (tile id, shard index) — lets the driver verify trailing_hole
-     against the MATERIALIZED completion instead of trusting the
-     nib-shape prediction */
+  /* (tile id, shard index) */
   of_shard: option((Id.t, int)),
 };
 
@@ -181,42 +179,19 @@ let anchor_point = (measured: Measured.t, ins: insertion): option(Point.t) =>
        }
      );
 
-/* Result of completing a segment */
+/* a completed segment, and what the user typed of the tiles completed */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type completed_segment = {
+  completed_seg: Segment.t,
+  shard_records: list(shard_record),
+};
+
+/* the same, with where to show what completion added */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_result = {
   completed_seg: Segment.t,
   shard_records: list(shard_record),
-  insertions: list(insertion) /* For visualization: where and what to insert */
-};
-
-/* One record per (anchor, side): sequential passes emit separate
-   insertion records that would render as stacked markers — merge
-   them, delimiters kept in trace order */
-let coalesce_insertions = (ins: list(insertion)): list(insertion) => {
-  let same = (j: insertion, i: insertion) =>
-    Id.equal(j.adjacent_id, i.adjacent_id) && Direction.equal(j.side, i.side);
-  List.fold_left(
-    ~f=
-      (acc, i: insertion) => {
-        let rec add = l =>
-          switch (l) {
-          | [] => [i]
-          | [j, ...tl] =>
-            same(j, i)
-              ? [
-                {
-                  ...j,
-                  delimiters: j.delimiters @ i.delimiters,
-                },
-                ...tl,
-              ]
-              : [j, ...add(tl)]
-          };
-        add(acc);
-      },
-    ~init=[],
-    ins,
-  );
+  insertions: list(insertion),
 };
 
 /* Leading missing shard pieces for a tile (openers), natural order */
@@ -1043,147 +1018,6 @@ let insert_openers =
   (seg, absorbed^);
 };
 
-/* A concave-right shard (`in`, `->`, `then`) expects material after
- * it, so a hole follows; convex-right shards (`)`, `]`, `end`) are
- * self-terminating. When several delimiters land at one position,
- * later ones can't fill earlier holes — closers are all concave-LEFT,
- * so `let f = fun x` completes to `-> ? in ?` (the `in` can't serve
- * as the `->` body). */
-let shard_trailing_hole = (t: Tile.t, shard_idx: int): option(Grout.shape) => {
-  let (_, right_nib) = Mold.nibs(~index=shard_idx, Tile.mold(t));
-  switch (right_nib.shape) {
-  | Concave(_) => Some(Grout.Convex)
-  | Convex => None
-  };
-};
-
-/* Viz records for leading openers: anchored Left of the piece at the
- * computed insertion index. Openers absorb existing content rightward,
- * so no hole follows. */
-let leading_insertions =
-    (
-      ~sort,
-      ~only: option(Id.t)=None,
-      subseg: Segment.t,
-      incomplete: list(Tile.t),
-    )
-    : list(insertion) =>
-  opener_schedule(~sort, ~only, subseg, incomplete)
-  |> List.filter_map(~f=((at, _, t: Tile.t, act)) =>
-       List.nth(subseg, at)
-       |> Option.map(~f=p =>
-            {
-              adjacent_id: Piece.id(p),
-              /* a witness arrow sits at the END of the typed prefix
-                 (the continuation point); splices/junctions point at
-                 the position itself */
-              side:
-                switch (act) {
-                | ReplaceWitness(_) => Direction.Right
-                | _ => Direction.Left
-                },
-              delimiters:
-                Tile.left_missing_shards(t)
-                |> List.map(~f=(sh: Tile.t) => {
-                     let i = List.hd_exn(sh.shards);
-                     {
-                       text: Tile.token(t, i),
-                       leading_hole: false,
-                       trailing_hole: None,
-                       typed_len:
-                         switch (act) {
-                         | ReplaceWitness(sp) when sp.shard == i =>
-                           Some(sp.len)
-                         | _ => None
-                         },
-                       of_shard: Some((t.id, i)),
-                     };
-                   }),
-            }
-          )
-     );
-
-/* Viz records for interior gaps: each missing shard anchors Right of the
- * last piece of the child content preceding the gap (`let x in` shows
- * the pending = after the x). */
-let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
-  incomplete
-  |> List.concat_map(~f=(t: Tile.t) => {
-       let lo = Tile.l_shard(t);
-       let hi = Tile.r_shard(t);
-       let plan = middle_split_plan(t);
-       let interior =
-         Tile.missing_shard_indices(t)
-         |> List.filter(~f=i => lo < i && i < hi);
-       interior
-       |> List.filter_map(~f=m => {
-            switch (plan) {
-            | Some((pm, left, right, psp)) when pm == m =>
-              /* junction/witness drop: shard lands inside the child,
-                 no hole. A witness arrow anchors at the END of its
-                 typed token; a junction arrow at the head of the
-                 right span (the space side, where the shard actually
-                 materializes) rather than flush against the left
-                 content */
-              let anchor =
-                switch (psp) {
-                | Some(sp) => Some((sp.token_id, Direction.Right))
-                | None =>
-                  switch (right) {
-                  | [rp, ..._] => Some((Piece.id(rp), Direction.Left))
-                  | [] =>
-                    List.last(left)
-                    |> Option.map(~f=p => (Piece.id(p), Direction.Right))
-                  }
-                };
-              anchor
-              |> Option.map(~f=((aid, aside)) =>
-                   {
-                     adjacent_id: aid,
-                     side: aside,
-                     delimiters: [
-                       {
-                         text: Tile.token(t, m),
-                         leading_hole: false,
-                         trailing_hole: None,
-                         typed_len:
-                           Option.map(
-                             ~f=
-                               (sp: Language.IdTagged.IdTag.shard_prefix) =>
-                                 sp.len,
-                             psp,
-                           ),
-                         of_shard: Some((t.id, m)),
-                       },
-                     ],
-                   }
-                 );
-            | _ =>
-              let k = Tile.child_index_before(t, m);
-              switch (List.nth(t.children, k)) {
-              | Some(child) =>
-                List.last(child)
-                |> Option.map(~f=p =>
-                     {
-                       adjacent_id: Piece.id(p),
-                       side: Direction.Right,
-                       delimiters: [
-                         {
-                           text: Tile.token(t, m),
-                           leading_hole: false,
-                           trailing_hole: shard_trailing_hole(t, m),
-                           typed_len: None,
-                           of_shard: Some((t.id, m)),
-                         },
-                       ],
-                     }
-                   )
-              | None => None
-              };
-            }
-          });
-     });
-
 /* === Member boundaries (Mod, Sig levels) ===
  * A member level's `;` is what an `in` is at an expression level: it
  * ends a definition. Completion synthesizes it where a member ends
@@ -1444,9 +1278,7 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
  * to the partition-end append. Tiles process inner-first, preserving
  * the old nesting order; an inner tile's own label rarely fits an
  * outer non-Exp slot, so outer shards naturally clip before inner
- * tiles. Returns viz records: clipped shards anchor at the piece
- * before their landing site; unclipped ones aggregate at the
- * partition's last piece as before. */
+ * tiles. */
 /* Strong-evidence site for trailing shard i of tile t: a unique
    prefix-token witness, or (concave-right shards) a unique legal
    junction. Searched WITHOUT wall bounds — walls rank below both and
@@ -1529,17 +1361,8 @@ let find_trailing_site =
 };
 
 let place_trailing_shards =
-    (
-      ~aggregate_anchor: option(Piece.t),
-      ~content_follows: bool=false,
-      seg: Segment.t,
-      incomplete,
-    )
-    : (
-        Segment.t,
-        list(insertion),
-        list((Id.t, Language.IdTagged.IdTag.shard_prefix)),
-      ) => {
+    (~content_follows: bool=false, seg: Segment.t, incomplete)
+    : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
   let insert_at = (i: int, pc: Piece.t, seg: Segment.t) => {
     let (a, b) = ListUtil.split_n(i, seg);
     a @ [pc] @ b;
@@ -1590,23 +1413,7 @@ let place_trailing_shards =
       };
     go(from);
   };
-  /* the viz anchor must be a piece of the ORIGINAL program: shards
-     synthesized earlier in this same fold carry the tile's id, and
-     anchoring on one makes the chip render at the tile's visible
-     head (an in pinned to the let keyword) instead of where the
-     material actually lands */
-  let original_anchor =
-      (seg: Segment.t, stop: int, t: Tile.t): option(Piece.t) => {
-    let rec go = j =>
-      j > 0
-        ? switch (List.nth(seg, j - 1)) {
-          | Some(p) when Id.equal(Piece.id(p), t.id) => go(j - 1)
-          | p => p
-          }
-        : None;
-    go(stop);
-  };
-  let place_one = ((seg, ins, agg, abs), t: Tile.t) => {
+  let place_one = ((seg, abs), t: Tile.t) => {
     let entries =
       Tile.right_missing_shards(t)
       |> List.map(~f=(sh: Tile.t) => {
@@ -1620,29 +1427,12 @@ let place_trailing_shards =
         Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
       };
     switch (find_pos(0, seg)) {
-    | None => (
-        seg @ List.map(~f=snd, entries),
-        ins,
-        agg
-        @ List.map(
-            ~f=
-              ((i, _)) =>
-                {
-                  text: Tile.token(t, i),
-                  leading_hole: false,
-                  trailing_hole: shard_trailing_hole(t, i),
-                  typed_len: None,
-                  of_shard: Some((t.id, i)),
-                },
-            entries,
-          ),
-        abs,
-      )
+    | None => (seg @ List.map(~f=snd, entries), abs)
     | Some(pos) =>
-      let (seg, ins, agg, abs, _) =
+      let (seg, abs, _) =
         List.fold_left(
           ~f=
-            ((seg, ins, agg, abs, cursor), (i, piece)) => {
+            ((seg, abs, cursor), (i, piece)) => {
               let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
               let clip = {
                 let sort_clip =
@@ -1665,16 +1455,9 @@ let place_trailing_shards =
                   | TrailJunction(j) => (j, false)
                   };
                 /* the shard replaces the site piece (junction grout or
-                   witness token) in place, inheriting its spacing. The
-                   arrow anchors at the SITE itself: end of the typed
-                   prefix for a witness (the continuation point), origin
-                   of the debris grout for a junction (the actual drop
-                   position, space-side) */
+                   witness token) in place, inheriting its spacing */
                 let site = List.nth_exn(seg, j);
                 let (before, after) = ListUtil.split_n(j, seg);
-                let anchor = Some(site);
-                let anchor_side =
-                  is_witness ? Direction.Right : Direction.Left;
                 let seg = before @ [piece] @ List.tl_exn(after);
                 let witness_prefix =
                   is_witness ? prefix_of_witness(site, i) : None;
@@ -1683,60 +1466,13 @@ let place_trailing_shards =
                   | Some(sp) => [(t.id, sp), ...abs]
                   | None => abs
                   };
-                let ins =
-                  switch (anchor) {
-                  | Some(a) => [
-                      {
-                        adjacent_id: Piece.id(a),
-                        side: anchor_side,
-                        delimiters: [
-                          {
-                            text: Tile.token(t, i),
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len:
-                              Option.map(
-                                ~f=
-                                  (sp: Language.IdTagged.IdTag.shard_prefix) =>
-                                    sp.len,
-                                witness_prefix,
-                              ),
-                            of_shard: Some((t.id, i)),
-                          },
-                        ],
-                      },
-                      ...ins,
-                    ]
-                  | None => ins
-                  };
-                (seg, ins, agg, abs, j + 1);
+                (seg, abs, j + 1);
               | None =>
                 switch (clip) {
                 | Some(stop) =>
                   let stop = back_over_boundary(seg, stop, cursor);
-                  let anchor = original_anchor(seg, stop, t);
                   let seg = insert_at(stop, piece, seg);
-                  let ins =
-                    switch (anchor) {
-                    | Some(a) => [
-                        {
-                          adjacent_id: Piece.id(a),
-                          side: Direction.Right,
-                          delimiters: [
-                            {
-                              text: Tile.token(t, i),
-                              leading_hole: false,
-                              trailing_hole: None,
-                              typed_len: None,
-                              of_shard: Some((t.id, i)),
-                            },
-                          ],
-                        },
-                        ...ins,
-                      ]
-                    | None => ins
-                    };
-                  (seg, ins, agg, abs, stop + 1);
+                  (seg, abs, stop + 1);
                 | None =>
                   /* gluing a closer back across a trailing linebreak
                      is aesthetic and only right for single-line forms;
@@ -1824,127 +1560,20 @@ let place_trailing_shards =
                     }
                   ) {
                   | Some(stop) =>
-                    let anchor = original_anchor(seg, stop, t);
                     let seg = insert_at(stop, piece, seg);
-                    let ins =
-                      switch (anchor) {
-                      | Some(a) => [
-                          {
-                            adjacent_id: Piece.id(a),
-                            side: Direction.Right,
-                            delimiters: [
-                              {
-                                text: Tile.token(t, i),
-                                leading_hole: false,
-                                trailing_hole: None,
-                                typed_len: None,
-                                of_shard: Some((t.id, i)),
-                              },
-                            ],
-                          },
-                          ...ins,
-                        ]
-                      | None => ins
-                      };
-                    (seg, ins, agg, abs, stop + 1);
-                  | None => (
-                      seg @ [piece],
-                      ins,
-                      agg
-                      @ [
-                        {
-                          text: Tile.token(t, i),
-                          leading_hole: false,
-                          trailing_hole: shard_trailing_hole(t, i),
-                          typed_len: None,
-                          of_shard: Some((t.id, i)),
-                        },
-                      ],
-                      abs,
-                      List.length(seg) + 1,
-                    )
+                    (seg, abs, stop + 1);
+                  | None => (seg @ [piece], abs, List.length(seg) + 1)
                   };
                 }
               };
             },
-          ~init=(seg, ins, agg, abs, pos + 1),
+          ~init=(seg, abs, pos + 1),
           entries,
         );
-      (seg, ins, agg, abs);
+      (seg, abs);
     };
   };
-  let (seg, ins, agg, abs) =
-    List.fold_left(
-      ~f=place_one,
-      ~init=(seg, [], [], []),
-      List.rev(incomplete),
-    );
-  let ins =
-    switch (agg, aggregate_anchor) {
-    | ([], _)
-    | (_, None) => ins
-    | (delimiters, Some(pc)) =>
-      ins
-      @ [
-        {
-          adjacent_id: Piece.id(pc),
-          side: Direction.Right,
-          delimiters,
-        },
-      ]
-    };
-  (seg, ins, abs);
-};
-
-/* A delimiter's hole displays only if completion actually leaves a
-   SYNTHESIZED hole after that shard — verified against the completed
-   segment, not predicted from nib shapes. */
-
-let verify_holes =
-    (~input: Segment.t, ~completed: Segment.t, ins: list(insertion))
-    : list(insertion) => {
-  let input_ids = Segment.ids(input);
-  let fresh = id => !List.exists(~f=Id.equal(id), input_ids);
-  let find = (sg: Segment.t, id: Id.t): option((Segment.t, int, Tile.t)) =>
-    switch (Segment.find_ctx(sg, id)) {
-    | Some((sg, i, Piece.Tile(t))) => Some((sg, i, t))
-    | _ => None
-    };
-  /* skips ALL secondary (linebreaks included), unlike the space-only
-     scan in continuation_line */
-  let first_content = (ps: list(Piece.t)) =>
-    Segment.next_content(~skip=Segment.skip_secondary, ps, 0)
-    |> Option.map(~f=snd);
-  let hole_after = (tid: Id.t, k: int): option(Grout.shape) =>
-    switch (find(completed, tid)) {
-    | None => None
-    | Some((sg, i, t)) =>
-      let probe =
-        k >= Tile.arity(t) - 1
-          ? first_content(ListUtil.split_n(i + 1, sg) |> snd)
-          : Option.bind(List.nth(t.children, k), ~f=ch => first_content(ch));
-      switch (probe) {
-      | Some(Piece.Grout({ shape, id, _ })) when fresh(id) => Some(shape)
-      | _ => None
-      };
-    };
-  ins
-  |> List.map(~f=(i: insertion) =>
-       {
-         ...i,
-         delimiters:
-           i.delimiters
-           |> List.map(~f=(d: delimiter_info) =>
-                switch (d.trailing_hole, d.of_shard) {
-                | (Some(_), Some((tid, k))) => {
-                    ...d,
-                    trailing_hole: hole_after(tid, k),
-                  }
-                | _ => d
-                }
-              ),
-       }
-     );
+  List.fold_left(~f=place_one, ~init=(seg, []), List.rev(incomplete));
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
@@ -1962,7 +1591,7 @@ let rec complete_segment =
           sort: Sort.t,
           seg: Segment.t,
         )
-        : completion_result => {
+        : completed_segment => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   /* a member level started mid-line counts its first line at [line] (past
      a `{`, the member level); any other level by its own indentation */
@@ -2053,7 +1682,6 @@ let rec complete_segment =
     {
       completed_seg,
       shard_records,
-      insertions: [],
     };
   } else {
     /* Evidence rank for the pass's choice: 0 witness, 1 junction,
@@ -2147,57 +1775,6 @@ let rec complete_segment =
              | [t] => Some(t.id)
              | _ => None
              };
-           let wrap_ins =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
-                  switch (List.nth(subseg, l_idx), List.nth(subseg, r_idx)) {
-                  | (Some(lp), Some(rp)) => [
-                      {
-                        adjacent_id: Piece.id(lp),
-                        side: Direction.Left,
-                        delimiters: [
-                          {
-                            text: "case",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 0)),
-                          },
-                        ],
-                      },
-                      {
-                        adjacent_id: Piece.id(rp),
-                        side: Direction.Right,
-                        delimiters: [
-                          {
-                            text: "end",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 1)),
-                          },
-                        ],
-                      },
-                    ]
-                  | _ => []
-                  }
-                );
-           let static_ins =
-             (
-               Option.is_none(chosen_id)
-                 ? []
-                 : leading_insertions(
-                     ~sort,
-                     ~only=chosen_id,
-                     subseg,
-                     incomplete,
-                   )
-             )
-             @ middle_insertions(chosen)
-             @ wrap_ins;
-           /* aggregate-append viz anchor: the partition's last piece (the
-              trailing linebreak for blank-line partitions) */
-           let aggregate_anchor = List.last(subseg);
            let wrap_inserts =
              wraps
              |> List.concat_map(~f=((l_idx, r_idx, id)) => {
@@ -2222,13 +1799,8 @@ let rec complete_segment =
              Option.is_none(chosen_id)
                ? (subseg, [])
                : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
-           let (subseg, trail_ins, abs) =
-             place_trailing_shards(
-               ~aggregate_anchor,
-               ~content_follows,
-               subseg,
-               chosen,
-             );
+           let (subseg, abs) =
+             place_trailing_shards(~content_follows, subseg, chosen);
            /* a member ending here gets its `;`, only where this pass
               placed material (materialize_one leaves other members as
               typed) */
@@ -2244,14 +1816,12 @@ let rec complete_segment =
                }
              | _ => (subseg, [])
              };
-           (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen, semis);
+           (subseg, opener_abs @ abs, chosen, semis);
          });
-    let insertions =
-      List.concat_map(~f=((_, ins, _, _, _)) => ins, completed_parts);
     let seg_with_shards =
-      List.concat_map(~f=((sg, _, _, _, _)) => sg, completed_parts);
+      List.concat_map(~f=((sg, _, _, _)) => sg, completed_parts);
     let chosen_all =
-      List.concat_map(~f=((_, _, _, ch, _)) => ch, completed_parts);
+      List.concat_map(~f=((_, _, ch, _)) => ch, completed_parts);
     let shard_records =
       List.map(
         ~f=
@@ -2266,15 +1836,12 @@ let rec complete_segment =
       @ wrap_records
       @ List.map(
           ~f=synthetic,
-          List.concat_map(
-            ~f=((_, _, _, _, semis)) => semis,
-            completed_parts,
-          ),
+          List.concat_map(~f=((_, _, _, semis)) => semis, completed_parts),
         );
     /* Prefix absorptions: trailing witnesses from placement, middle
        witnesses re-derived from the (pure, deterministic) split plan */
     let absorbed =
-      List.concat_map(~f=((_, _, ab, _, _)) => ab, completed_parts)
+      List.concat_map(~f=((_, ab, _, _)) => ab, completed_parts)
       @ List.filter_map(
           ~f=
             (t: Tile.t) =>
@@ -2360,8 +1927,6 @@ let rec complete_segment =
     /* Regrout again: remold may have changed shapes */
     let completed_seg = Segment.regrout(bounds, reassembled);
 
-    let insertions =
-      verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
     let remaining = Segment.incomplete_tiles_deep(completed_seg);
@@ -2376,135 +1941,22 @@ let rec complete_segment =
           ~sort,
           completed_seg,
         );
-      /* later-pass anchors reference intermediate material the buffer
-         can't measure: project onto the nearest measurable piece
-         (post-order backward for Right, pre-order forward for Left) */
-      let rest_insertions = {
-        let rec ids_deep = (sg: Segment.t) =>
-          List.concat_map(
-            ~f=
-              (p: Piece.t) =>
-                switch (p) {
-                | Tile(t) => [
-                    t.id,
-                    ...List.concat_map(~f=ids_deep, t.children),
-                  ]
-                | p => [Piece.id(p)]
-                },
-            sg,
-          );
-        /* a completed tile measures as its visible remnant: anchor
-           from it only on the side where its visible shard sits */
-        let was_incomplete = Segment.incomplete_tiles_deep(seg);
-        let all_ids = ids_deep(seg);
-        let edge_ok = (~right: bool, id: Id.t) =>
-          List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
-          |> Option.for_all(~f=(t: Tile.t) =>
-               List.mem(
-                 t.shards,
-                 right ? Tile.arity(t) - 1 : 0,
-                 ~equal=Int.equal,
-               )
-             );
-        let measurable = (~right: bool, id: Id.t) =>
-          List.exists(~f=Id.equal(id), all_ids) && edge_ok(~right, id);
-        /* a consumed witness token is the visible alias of the shard
-           that replaced it — emit it beside its tile so later-pass
-           anchors resolve there */
-        let alias = (~last: bool, tid: Id.t): list(Id.t) =>
-          shard_records
-          |> List.concat_map(~f=(r: shard_record) =>
-               Id.equal(r.tile_id, tid)
-                 ? r.prefixes
-                   |> List.filter_map(
-                        ~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
-                        Bool.equal(last, sp.shard > 0)
-                          ? Some(sp.token_id) : None
-                      )
-                 : []
-             );
-        let rec post = (sg: Segment.t) =>
-          List.concat_map(
-            ~f=
-              (p: Piece.t) =>
-                switch (p) {
-                | Tile(t) =>
-                  List.concat_map(~f=post, t.children)
-                  @ alias(~last=true, t.id)
-                  @ [t.id]
-                | p => [Piece.id(p)]
-                },
-            sg,
-          );
-        let rec pre = (sg: Segment.t) =>
-          List.concat_map(
-            ~f=
-              (p: Piece.t) =>
-                switch (p) {
-                | Tile(t) =>
-                  [t.id]
-                  @ alias(~last=false, t.id)
-                  @ List.concat_map(~f=pre, t.children)
-                | p => [Piece.id(p)]
-                },
-            sg,
-          );
-        let remap = (order: list(Id.t), ~fwd: bool, id: Id.t) => {
-          let rec idx = (k, l) =>
-            switch (l) {
-            | [] => None
-            | [x, ...tl] => Id.equal(x, id) ? Some(k) : idx(k + 1, tl)
-            };
-          switch (idx(0, order)) {
-          | None => None
-          | Some(k) =>
-            let scan =
-              fwd
-                ? ListUtil.split_n(k, order) |> snd
-                : ListUtil.split_n(k + 1, order) |> fst |> List.rev;
-            List.find(~f=measurable(~right=!fwd), scan);
-          };
-        };
-        let post_order = post(completed_seg);
-        let pre_order = pre(completed_seg);
-        rest.insertions
-        |> List.filter_map(~f=(i: insertion) => {
-             let mapped =
-               switch (i.side) {
-               | Direction.Right =>
-                 remap(post_order, ~fwd=false, i.adjacent_id)
-               | Direction.Left => remap(pre_order, ~fwd=true, i.adjacent_id)
-               };
-             Option.map(
-               ~f=
-                 id =>
-                   {
-                     ...i,
-                     adjacent_id: id,
-                   },
-               mapped,
-             );
-           });
-      };
       {
         completed_seg: rest.completed_seg,
         shard_records: shard_records @ rest.shard_records,
-        insertions: coalesce_insertions(insertions @ rest_insertions),
       };
     } else {
       let (completed_seg, semis) = seal_slots(completed_seg);
       {
         completed_seg,
         shard_records: shard_records @ semis,
-        insertions,
       };
     };
   };
 }
 
-/* Complete a segment recursively (descends into tile children).
- * Collects insertions from all levels for visualization. [line]: the
- * level of [seg]'s first line, when it starts mid-line */
+/* Complete a segment recursively (descends into tile children). [line]:
+ * the level of [seg]'s first line, when it starts mid-line */
 and complete_segment_deep =
     (
       ~use_indent_heuristic=true,
@@ -2514,16 +1966,15 @@ and complete_segment_deep =
       ~sort,
       seg: Segment.t,
     )
-    : completion_result => {
+    : completed_segment => {
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_tile_children =
-      (~level, t: Tile.t)
-      : (list(Segment.t), list(insertion), list(shard_record)) =>
+      (~level, t: Tile.t): (list(Segment.t), list(shard_record)) =>
     Tile.sorted_children(t)
     |> List.fold_left(
          ~f=
-           ((segs_acc, ins_acc, rec_acc), (child_sort, child)) => {
+           ((segs_acc, rec_acc), (child_sort, child)) => {
              let result =
                complete_segment_deep(
                  ~use_indent_heuristic,
@@ -2538,18 +1989,17 @@ and complete_segment_deep =
                );
              (
                segs_acc @ [result.completed_seg],
-               ins_acc @ result.insertions,
                rec_acc @ result.shard_records,
              );
            },
-         ~init=([], [], []),
+         ~init=([], []),
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let (seg_with_completed_children, child_insertions, child_records, _) =
+  let (seg_with_completed_children, child_records, _) =
     List.fold_left(
       ~f=
-        ((seg_acc, ins_acc, rec_acc, (level, run)), piece) => {
+        ((seg_acc, rec_acc, (level, run)), piece) => {
           let at =
             Piece.is_linebreak(piece)
               ? (0, true)
@@ -2557,24 +2007,18 @@ and complete_segment_deep =
                   ? (level + 1, true) : (level, false);
           switch (piece) {
           | Piece.Tile(t) =>
-            let (completed_children, tile_insertions, tile_records) =
+            let (completed_children, tile_records) =
               complete_tile_children(~level, t);
             let new_tile =
               Piece.Tile({
                 ...t,
                 children: completed_children,
               });
-            (
-              seg_acc @ [new_tile],
-              ins_acc @ tile_insertions,
-              rec_acc @ tile_records,
-              at,
-            );
-          | p => (seg_acc @ [p], ins_acc, rec_acc, at)
+            (seg_acc @ [new_tile], rec_acc @ tile_records, at);
+          | p => (seg_acc @ [p], rec_acc, at)
           };
         },
       ~init=(
-        [],
         [],
         [],
         switch (line) {
@@ -2596,8 +2040,7 @@ and complete_segment_deep =
     );
 
   {
-    ...top_result,
-    insertions: child_insertions @ top_result.insertions,
+    completed_seg: top_result.completed_seg,
     shard_records: child_records @ top_result.shard_records,
   };
 };
@@ -2871,13 +2314,6 @@ let derive_insertions =
      });
 };
 
-/* === Integration Points === */
-
-let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
-  let result = complete_segment_deep(~sort=Sort.Exp, seg);
-  (result.completed_seg, result.shard_records);
-};
-
 /* per-item completion over Segment.top_items. a complete item comes back
  * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
  * Measured.Incr) stay local to the edit. an item whose completion runs
@@ -2959,23 +2395,6 @@ let remolded = (~sort: Sort.t, item: Segment.t): option(Segment.t) => {
     : Some(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), r));
 };
 
-/* the editor rewraps the secondaries an open tile reaches on every key
-   (a regrout): an item whose tiles are the ones a memo entry was made for,
-   and whose secondaries equal its, takes the entry */
-let same_pieces = (a: Segment.t, b: Segment.t): bool =>
-  Segment.ptr_eq(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(
-       ~f=
-         (p: Piece.t, q: Piece.t) =>
-           phys_equal(p, q)
-           || Piece.is_secondary(p)
-           && Piece.is_secondary(q)
-           && Piece.equal(p, q),
-       a,
-       b,
-     );
-
 /* [remolded], memoized like items (only items after an open tile ask).
    A miss keeps the last reading's pieces where the new ones equal them,
    so the layers keyed on pieces (MakeTerm's member memo) still hit */
@@ -2987,7 +2406,7 @@ let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
   | [p, ..._] =>
     let key = (sort, Piece.id(p));
     switch (Swept.find_opt(remold_cache, key)) {
-    | Some((ps, r)) when same_pieces(ps, item) => r
+    | Some((ps, r)) when Segment.same_pieces(ps, item) => r
     | last =>
       let r =
         switch (last, remolded(~sort, item)) {
@@ -3151,7 +2570,8 @@ let rec complete_item_uncached =
       incr(items_completed);
       let result = complete_segment_deep(~line, ~sort, ~follows, item);
       {
-        ...result,
+        completed_seg: result.completed_seg,
+        shard_records: result.shard_records,
         insertions:
           derive_insertions(
             ~original=item,
@@ -3178,7 +2598,7 @@ and complete_item =
     /* an untouched item comes back as itself, not as the entry's pieces */
     | Some((ps, f, l, r))
         when
-          same_pieces(ps, item)
+          Segment.same_pieces(ps, item)
           && same_follows(f, follows)
           && Option.equal(Int.equal, l, line) =>
       phys_equal(r.completed_seg, ps)

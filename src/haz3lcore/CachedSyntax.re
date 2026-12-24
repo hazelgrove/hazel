@@ -5,7 +5,7 @@ type t = {
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
    * that term is built from the canonically COMPLETED segment
-   * (CanonicalCompletion.for_make_term), so ids may be present/absent
+   * (MakeTerm.semantic_segment), so ids may be present/absent
    * between the two views. */
   term_data: TermData.t,
   terms: TermMap.t,

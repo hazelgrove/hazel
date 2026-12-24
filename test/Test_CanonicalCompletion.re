@@ -1135,12 +1135,6 @@ let nth_crash_tests = [
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Mod, seg);
       check(
         Alcotest.int,
-        "no insertions",
-        0,
-        List.length(result.insertions),
-      );
-      check(
-        Alcotest.int,
         "no shard records",
         0,
         List.length(result.shard_records),
@@ -1589,7 +1583,11 @@ let probe_ins = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let r = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  r.insertions
+  CanonicalCompletion.derive_insertions(
+    ~original=seg,
+    ~records=r.shard_records,
+    r.completed_seg,
+  )
   |> List.map(~f=(i: CanonicalCompletion.insertion) =>
        i.delimiters
        |> List.map(~f=(d: CanonicalCompletion.delimiter_info) => d.text)
@@ -1611,7 +1609,7 @@ let ordering_tests = [
     ~acts=
       Test_Editing.mk("let arm_adt = case c | Red => 1 end in¦ 2")
       @ [destruct_l, destruct_l, destruct_l, destruct_l],
-    ~expected="end | in",
+    ~expected="end+in",
   ),
   ins_case(
     ~name="line-final: end witness + in coalesce (andrew repro)",
