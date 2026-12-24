@@ -637,7 +637,7 @@ module Written = {
     switch (sort) {
     | Pat => [|"x", "_", "1", "?", "A"|]
     | Typ => [|"Int", "a", "?"|]
-    | TPat => [|"t"|]
+    | TPat => [|"t", "u"|]
     /* the generator asks for these four sorts only */
     | _ => [|"x", "1", "2.5", "?", "A"|]
     };
@@ -646,7 +646,13 @@ module Written = {
   let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
     | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
-    | Typ => [|(["(", ")"], [Typ]), (["[", "]"], [Typ])|]
+    | Typ => [|
+        (["(", ")"], [Typ]),
+        (["[", "]"], [Typ]),
+        (["A(", ")"], [Typ]),
+        (["( + A(", ") + a )"], [Typ]),
+      |]
+    | TPat => [|(["(", ")"], [TPat])|]
     /* as above */
     | _ => [|
         (["(", ")"], [Exp]),
@@ -655,6 +661,11 @@ module Written = {
         (["f @<", ">"], [Typ]),
         (["test", "end"], [Exp]),
         (["case", "|", "=>", "end"], [Exp, Pat, Exp]),
+        /* Two terms side by side are two items here, and print with a `;`. */
+        (
+          ["{ let (", ") = (", ") ; type", "= (", ") ; x }"],
+          [Pat, Exp, TPat, Typ],
+        ),
       |]
     };
   let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
@@ -669,35 +680,47 @@ module Written = {
         (["typfun", "->"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
+        (["module M =", "in"], [Exp]),
         (["if", "then", "else"], [Exp, Exp]),
       |]
     };
 
   let gen: QCheck.Gen.t(list(node)) = {
     open QCheck.Gen;
-    let rec run = (sort: Sort.t, depth) =>
-      int_range(1, max(1, 5 - 2 * depth)) >>= operands(sort, depth)
-    and operands = (sort, depth, n) => {
+    let rec run = (sort: Sort.t, depth) => {
+      let* n = int_range(1, max(1, 5 - 2 * depth));
       let* first = operand(sort, depth);
-      if (n <= 1 || Sort.equal(sort, TPat)) {
-        return(first);
+      let+ rest = rest(sort, depth, n - 1);
+      first @ rest;
+    }
+    and rest = (sort, depth, n) =>
+      if (n <= 0) {
+        return([]);
       } else {
+        let operators =
+          switch (sort) {
+          /* An `=` ends a binder. A hole keeps one operator, and three
+             binders have two commas. */
+          | TPat =>
+            Array.filter(operators, ~f=op =>
+              !List.mem(["=", ","], op, ~equal=String.equal)
+            )
+          | _ => operators
+          };
         let* operator =
           oneof_weighted([
             (3, map(Option.some, oneof_array(operators))),
             (2, return(None)),
           ]);
-        switch (operator, sort) {
-        | (Some(":"), Exp | Pat) =>
-          let+ typ = operand(Typ, depth);
-          first @ [Token(":"), ...typ];
-        /* any other operator, or none, has another operand of the sort */
-        | _ =>
-          let+ rest = operands(sort, depth, n - 1);
-          first @ List.map(Option.to_list(operator), ~f=o => Token(o)) @ rest;
-        };
-      };
-    }
+        let* next =
+          switch (operator, sort) {
+          | (Some(":"), Exp | Pat) => operand(Typ, depth)
+          /* any other operator, or none, has another operand of the sort */
+          | _ => operand(sort, depth)
+          };
+        let+ rest = rest(sort, depth, n - 1);
+        List.map(Option.to_list(operator), ~f=o => Token(o)) @ next @ rest;
+      }
     and operand = (sort, depth) => {
       let atom = map(s => [Token(s)], oneof_array(atoms(sort)));
       let form = ((delims, sorts)) =>
@@ -705,20 +728,18 @@ module Written = {
           children => Form(delims, children),
           flatten_list(List.map(sorts, ~f=sort => run(sort, depth + 1))),
         );
-      Sort.equal(sort, TPat) || depth >= 3
-        ? atom
-        : oneof_weighted([
-            (3, atom),
-            (1, map(f => [f], oneof_array(closed(sort)) >>= form)),
-            (
-              1,
-              {
-                let* f = oneof_array(prefix(sort)) >>= form;
-                let+ rest = operand(sort, depth + 1);
-                [f, ...rest];
-              },
-            ),
-          ]);
+      let closed = map(f => [f], oneof_array(closed(sort)) >>= form);
+      let prefixed = {
+        let* f = oneof_array(prefix(sort)) >>= form;
+        let+ operand = run(sort, depth + 1);
+        [f, ...operand];
+      };
+      switch (sort) {
+      | _ when depth >= 3 => atom
+      | TPat => oneof_weighted([(3, atom), (1, closed)])
+      /* the others have prefix forms */
+      | _ => oneof_weighted([(3, atom), (1, closed), (1, prefixed)])
+      };
     };
     run(Exp, 0);
   };
@@ -772,64 +793,201 @@ let rec has_implied_operand = (seg: Segment.t): bool =>
     }
   );
 
-/* What the printer makes of a program reads back as the same program. For
-   editing it adds parentheses by what binds tighter, and may add none that make
-   a piece read differently. An exact print is the text itself. */
+/* The same program without the parentheses that only group expressions: not
+   those that apply a hole (MakeTerm.hole_parens_id), nor those of a label, which
+   is a name without them, nor those around code of another sort, which are what
+   is read at that sort. Other sorts keep theirs: without them some terms have no
+   spelling (`-(1)` in a pattern, `(1  x)` in a type). */
+let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
+  open Language;
+  let grouping = ref(Id.Set.empty);
+  let _: Segment.t =
+    Segment.map_deep(
+      List.map(~f=(p: Piece.t) => {
+        grouping := Id.Set.add(grouping^, Piece.id(p));
+        p;
+      }),
+      seg,
+    );
+  let kept = ref(Id.Set.empty);
+  let keep = id => kept := Id.Set.add(kept^, id);
+  let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        switch (e.term) {
+        | TupLabel(label, _) => keep(Exp.rep_id(label))
+        /* no other form has a label */
+        | _ => ()
+        };
+        switch (continue(e)) {
+        | { term: Parens({ term: MultiHole([_]), _ }), _ } as e => e
+        | { term: Parens(inner), _ } as e when groups(Exp.rep_id(e)) => inner
+        | e => e
+        };
+      },
+    e,
+  );
+};
+
+/* Programs whose term does not say all of their text, or whose print takes
+   parentheses that make it another program:
+   - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
+     hole that does not print the `{` and the `;`;
+   - the space in a sum's `A (Int)`;
+   - an `=` after an ascription that is not in parentheses takes all before it
+     for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
+     which `==` gives its operand, the ascription ends before the `=`. */
+let rec is_exception = (seg: Segment.t): bool => {
+  let has = (family, sort) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile({ form: Compound(f), sort: s, _ }) =>
+        Poly.equal(f, family) && Sort.equal(s, sort)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  let rec has_spaced_argument = (seg: Segment.t) =>
+    switch (seg) {
+    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
+      true
+    | [_, ...rest] => has_spaced_argument(rest)
+    | [] => false
+    };
+  has(ModBody, Typ)
+  || has(TypeAsc, Exp)
+  && has(TupleLabeled, Typ)
+  || has_spaced_argument(seg)
+  || List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => List.exists(t.children, ~f=is_exception)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+};
+
+/* Whether a hole has a piece of another sort: a term that has left a type, as
+   in `1 : rec t -> t + Int`, or a type after one that has. */
+let has_stray_piece = (e: Language.Exp.t): bool => {
+  open Language;
+  let found = ref(false);
+  let note = (is_own, pieces) =>
+    if (!List.for_all(pieces, ~f=piece => Option.is_some(is_own(piece)))) {
+      found := true;
+    };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | MultiHole(pieces) => note(Any.is_exp, pieces)
+          /* only a hole has pieces */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Unknown(Hole(MultiHole(pieces))) => note(Any.is_typ, pieces)
+          /* as in an expression */
+          | _ => ()
+          };
+          continue(t);
+        },
+      e,
+    );
+  found^;
+};
+
+/* Whether one of a hole's pieces opens with a parenthesis, which after a space
+   would read as a call. */
+let rec has_marked_hole = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [Grout({ shape: Concave, _ }), ...rest]
+      when String.is_prefix(Segment.first_string(rest), ~prefix="(") =>
+    true
+  | [Tile(t), ...rest] =>
+    List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    has_marked_hole(rest)
+  | [] => false
+  };
+
+/* What the printer makes of a program is the same program, for MakeTerm and
+   as a text, and a second print changes nothing. For editing it adds
+   parentheses by what binds tighter, and may add none that make a piece read
+   differently. An exact print is the text itself.
+
+   Parentheses that the print adds in a program with a stray piece can change
+   what sort that is read at: in `A : poly u -> Int : 2.5 ?`, those around
+   `Int : 2.5` make it a type. Such a print only has to be one that MakeTerm can
+   read. */
 let printed_programs =
   QCheck.Test.make(
     ~name="a program reads back as itself",
     ~count=150,
     Written.arb,
     program => {
-      let text = Written.text(program);
+      let zip = z =>
+        Zipper.unselect_and_zip(~erase_buffer=true, Option.value_exn(z));
       /* Not Parser.to_segment, which starts anew within a long text, also
          before a `-`: a subtraction there reads as a negation. */
-      let read = text =>
-        Option.value_exn(Parser.to_zipper(text, ~root=Exp))
-        |> Zipper.unselect_and_zip(~erase_buffer=true);
+      let read = text => zip(Parser.to_zipper(text, ~root=Exp));
       let term = seg => MakeTerm.go(seg).term;
-      let seg = read(text);
+      let text = (~concave_holes, seg) =>
+        Printer.of_segment(~holes="?", ~concave_holes, ~refractors=[], seg);
+      let seg = read(Written.text(program));
       /* A dropped operand leaves a hole that prints as an explicit one. */
       QCheck.assume(
-        Segment.deep_tile_complete(seg) && !has_implied_operand(seg),
+        Segment.deep_tile_complete(seg)
+        && !has_implied_operand(seg)
+        && !is_exception(seg),
       );
-      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(term(seg));
-      let same =
-        Equality.(
-          equality({
-            ...syntactic_settings,
-            ignore_parens: true,
-          })
-        ).
-          exp;
+      let e = term(seg);
+      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+      let same = Test_Printed.Law.same_reading;
+      let reads_back = (~inline, e) => {
+        let print =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline),
+          );
+        let printed = print(e);
+        let reads = same(e, term(printed));
+        let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+        let again = () =>
+          term(
+            has_marked_hole(printed)
+              ? zip(
+                  MarkerParse.of_text(
+                    ~root=Exp,
+                    MarkerParse.seg_to_text(printed),
+                  ),
+                )
+              : read(text(~concave_holes=" ", printed)),
+          );
+        has_stray_piece(e)
+        && parens(printed)
+        > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
+        || reads
+        && {
+          let again = again();
+          same(e, again)
+          && String.equal(print_g(printed), print_g(print(again)));
+        };
+      };
       String.equal(print_g(seg), print_g(exact))
       && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
-      && List.for_all(
-           [true, false],
-           ~f=inline => {
-             let printed =
-               ExpToSegment.exp_to_segment(
-                 ~settings=ExpToSegment.Settings.editable(~inline),
-                 term(seg),
-               );
-             /* Between a hole's pieces a space is printed, or the marker where
-                the next one opens with a parenthesis. */
-             List.exists([" ", Token.concave_hole_marker], ~f=concave_holes =>
-               same(
-                 term(seg),
-                 term(
-                   read(
-                     Printer.of_segment(
-                       ~holes="?",
-                       ~concave_holes,
-                       ~refractors=[],
-                       printed,
-                     ),
-                   ),
-                 ),
-               )
-             );
-           },
+      && List.for_all([true, false], ~f=inline =>
+           List.for_all(
+             [e, without_parens(seg, e)],
+             ~f=reads_back(~inline),
+           )
          );
     },
   );
