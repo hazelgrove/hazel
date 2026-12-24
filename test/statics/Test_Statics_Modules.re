@@ -4721,6 +4721,27 @@ let test_type_hole_head_stands_for_missing_members =
     },
   );
 
+let test_hole_fn_shorthand_stands_for_missing_members =
+  Alcotest.test_case(
+    "A hole in function-name position stands for missing members",
+    `Quick,
+    () => {
+      let marks =
+        marks_of("let m : { let f : Int -> Int } = { let ?(x) = 1 } in m");
+      Alcotest.(check(bool))(
+        "let ?(x) = 1 has no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+    },
+  );
+
 let test_sig_base_type_item_not_exported =
   Alcotest.test_case(
     "A signature type item naming a base type is not exported as a required member",
@@ -5465,6 +5486,7 @@ let tests = (
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
+    test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_definition,
   ]
   @ test_wrapped_path_roots

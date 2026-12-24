@@ -99,6 +99,19 @@ let test_hole_binder =
           "(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
         ],
       );
+      /* An unfinished function shorthand `let ?(x) = 1` may still bind any
+         name, so projecting an earlier member through `?` must wait; a named
+         shorthand `let f(?) = 1` already binds `f` and must not wait. */
+      check(
+        bool,
+        "({ let y = 2; let ?(x) = 1 } : ?).y waits",
+        false,
+        Language.DHExp.fast_equal(
+          parse_exp("2"),
+          parse_and_evaluate("({ let y = 2; let ?(x) = 1 } : ?).y"),
+        ),
+      );
+      parse_and_evaluate_test("2", "({ let y = 2; let f(?) = 1 } : ?).y");
     },
   );
 
