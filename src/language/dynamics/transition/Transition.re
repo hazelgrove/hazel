@@ -306,11 +306,9 @@ module Transition = (EV: EV_MODE) => {
     | _ => Exp.get_fn_name(d)
     };
 
-  /* Extract the definition-site ID from a function expression (including closures).
-     Used to enable jump-to-definition from the closure cursor bar even when the
-     app_id comes from built-in internal code (not in user's info_map). */
-  /* The id of what a called function is defined as, for jumping there. An
-     implicit `typfun` is nowhere in the program: what it is around is, under
+  /* The id of what a called function is defined as, for jumping there from the
+     closure cursor bar, also when the app_id comes from built-in code, which is
+     not in the program. Nor is an implicit `typfun`: what it is around is, under
      the casts that statics and evaluation (Ascriptions) put on that. */
   let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) => {
     let rec without_casts = (d: DHExp.t): DHExp.t =>
