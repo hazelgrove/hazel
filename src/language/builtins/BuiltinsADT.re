@@ -941,13 +941,13 @@ let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
     kind: Ctx.Singleton(typ),
   });
 
-// Convert type aliases to context entries
 /* Product types: names to annotate with, but no constructors. */
 let product_aliases: list((string, Typ.t)) = [
   ("KeyEvent", Event.key),
   ("MouseEvent", Event.mouse),
 ];
 
+// Convert type aliases to context entries
 let types: list(Ctx.entry) =
   List.map(
     ~f=((name, typ)) => create_type_alias(name, typ),
