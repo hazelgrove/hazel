@@ -219,10 +219,69 @@ let named = (name: string, label: Info.label): bool =>
   | Label(n) => String.equal(n, name)
   | _ => false
   };
+/* Asserts the inspector's text for [code]'s first [NoMeet] expression
+   contains [has]. */
+let check_no_meet_text = (code: string, ~has: string) => {
+  let shown =
+    find(infos(code), ~f=info =>
+      List.exists(Info.marks_of(info), ~f=mark =>
+        switch (mark) {
+        | Mark.NoMeet(_) => true
+        /* This asks for one constructor: any other, now or later, is not it. */
+        | _ => false
+        }
+      )
+    )
+    |> view_of(~inject_global=_ => Ui_effect.Ignore)
+    |> H.inner_text;
+  check(bool, shown, true, String.is_substring(shown, ~substring=has));
+};
 
 let tests = (
   "CursorInspector",
   [
+    /* https://github.com/hazelgrove/hazel/issues/2265 */
+    test_case("an if against ? shows its branch types", `Quick, () =>
+      check_no_meet_text(
+        "let x : ? = if true then 1 else \"s\" in x",
+        ~has="Branches have inconsistent types:",
+      )
+    ),
+    test_case("a case against ? shows its branch types", `Quick, () =>
+      check_no_meet_text(
+        "let x : ? = case 1 | 1 => 1 | _ => \"s\" end in x",
+        ~has="Branches have inconsistent types:",
+      )
+    ),
+    test_case("a list in synthesis shows its element types", `Quick, () =>
+      check_no_meet_text(
+        "let x = [1, \"s\"] in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "a concatenation in synthesis shows its operand types", `Quick, () =>
+      check_no_meet_text(
+        "let x = [1] @ [\"s\"] in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "an equality of mismatched types shows its operand types", `Quick, () =>
+      check_no_meet_text(
+        "let x = if 1 == \"a\" then 1 else 2 in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "a list that does not fit its expectation is an expectation mismatch",
+      `Quick,
+      () =>
+      check_no_meet_text(
+        "let x : Int = [1, \"s\"] in x",
+        ~has="inconsistent with expected type",
+      )
+    ),
     test_case(
       "a hint that is not a string literal says so",
       `Quick,

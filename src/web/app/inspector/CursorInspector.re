@@ -267,29 +267,26 @@ let core_mark_err_view =
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
-    | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             {
-               let tys = Typ.of_source(tys);
-               List.map(~f=ty => view_type(~together=tys, ty), tys);
-             },
-             ~sep=text(","),
-           ),
-      ]
-    | NoMeet(wrap, _) =>
-      let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [text("Type error")]
-      | None =>
+    | NoMeet(wrap, tys) =>
+      switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+      | Disagree => [
+          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+          ...List.intersperse(
+               {
+                 let tys = Typ.of_source(tys);
+                 List.map(~f=ty => view_type(~together=tys, ty), tys);
+               },
+               ~sep=text(","),
+             ),
+        ]
+      | Misfit(syn) =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
         /* Only a label has a message of its own. The general one shows the
            two types, whatever their forms. */
         | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
-      };
+      }
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
