@@ -37,7 +37,7 @@ let may_save_on_leave: (~crashed: bool) => bool;
 /** Call after each autosave: takes the saved link out of the address. */
 let after_save: (~crashed: bool) => unit;
 /** Call before the open slide or mode changes: if autosave has yet to save
-    what a link opened, saves it now, unless the page has crashed. */
+    what a link opened, saves it now, unless the page has ever crashed. */
 let before_leaving_slide: (~crashed: bool, ~save: unit => unit) => unit;
 /** Call after each action, with `crashed` if the page was on the crash screen
     before or after it. If the action was the first edit to what a link opened,

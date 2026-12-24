@@ -322,7 +322,10 @@ let at_address = (href: string, f: (unit => string) => unit): unit => {
         ),
       ],
       () =>
-      f(() => Js.to_string(Js.Unsafe.get(location, "href")))
+      Exn.protect(
+        ~f=() => f(() => Js.to_string(Js.Unsafe.get(location, "href"))),
+        ~finally=ShareLink.clear_address,
+      )
     )
   );
 };
@@ -413,19 +416,39 @@ let address = [
     let saves = ref(0);
     let leave = (~crashed) =>
       ShareLink.before_leaving_slide(~crashed, ~save=() => incr(saves));
-    at_address("http://localhost/", _ =>
+    at_address("http://localhost/", _ => {
       at_address(
         url,
         _ => {
-          leave(~crashed=true);
-          check(int, "not a crashed page", 0, saves^);
           leave(~crashed=false);
           leave(~crashed=false);
           check(int, "once", 1, saves^);
           check(bool, "taken out", false, ShareLink.in_address());
         },
-      )
-    );
+      );
+      at_address(
+        url,
+        _ => {
+          leave(~crashed=true);
+          leave(~crashed=false);
+          check(int, "not on a crash, nor after one", 1, saves^);
+          check(bool, "the link stays", true, ShareLink.in_address());
+        },
+      );
+      at_address(
+        url,
+        _ => {
+          ShareLink.after_change(
+            ~crashed=true,
+            ~changed=() => false,
+            ~save=() => incr(saves),
+          );
+          leave(~crashed=false);
+          check(int, "not after an earlier action crashed", 1, saves^);
+          check(bool, "the link still stays", true, ShareLink.in_address());
+        },
+      );
+    });
   }),
   case("the first edit saves what a link opened, unless the page crashed", () => {
     let url =
@@ -454,7 +477,6 @@ let address = [
           check(bool, "leaving saves from then on", true, leaving_saves());
         },
       );
-      /* Last, as a page that has crashed stays so. */
       at_address(
         url,
         _ => {
