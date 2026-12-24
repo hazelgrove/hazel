@@ -106,10 +106,8 @@ let print_any = (any: Any.t): string =>
 let canonical_id = (info_map, id: Id.t): string =>
   switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
-    switch (Info.any_of(info)) {
-    | Some(any) => print_any(any)
-    | None => "<secondary>"
-    }
+    Info.any_of(info)
+    |> Option.value_map(~default="<secondary>", ~f=print_any)
   | None => "<unmapped>"
   };
 
@@ -747,10 +745,8 @@ let golden_case = ((name, src)) =>
     `Quick,
     () => {
       let expected =
-        switch (List.Assoc.find(golden, name, ~equal=Poly.equal)) {
-        | Some(g) => g
-        | None => "<no golden recorded for " ++ name ++ ">"
-        };
+        List.Assoc.find(golden, name, ~equal=Poly.equal)
+        |> Option.value(~default="<no golden recorded for " ++ name ++ ">");
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
     },
   );
@@ -768,10 +764,15 @@ let narrow_with = (~highlight, ~sidebar_show) => {
           ...settings.explainThis,
           highlight,
         },
-        sidebar: {
-          ...settings.sidebar,
-          show: sidebar_show,
-        },
+        sidebar:
+          Web.SidebarModel.Settings.set_current(
+            ~mode=Scratch,
+            {
+              panel: LanguageDocumentation,
+              show: sidebar_show,
+            },
+            settings.sidebar,
+          ),
       },
       (),
     );
@@ -781,6 +782,8 @@ let narrow_with = (~highlight, ~sidebar_show) => {
   let result =
     ET.narrow_color_map(
       ~globals,
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
       () => {
         harvested := true;
         Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
@@ -846,6 +849,37 @@ let narrow_color_map_tests = [
   ),
 ];
 
+/* An explanation spells a float as the editor does, so a small one isn't
+   rounded to another float. */
+let float_spelling = () =>
+  List.iter(
+    [
+      "case 1.0 | 0.0000172 => 1 | _ => 2 end",
+      "fun 0.0000172 -> 1",
+      "let 0.0000172 = 1.0 in 1",
+    ],
+    ~f=src => {
+      let explanations =
+        info_map_of(src)
+        |> Id.Map.data
+        |> List.concat_map(~f=swept_docs)
+        |> List.map(~f=(d: ET.doc) => d.explanation)
+        |> List.filter(~f=String.is_substring(~substring="`0.0"));
+      Alcotest.(check(bool))(
+        src ++ " has an explanation naming the float",
+        false,
+        List.is_empty(explanations),
+      );
+      List.iter(explanations, ~f=explanation =>
+        Alcotest.(check(bool))(
+          explanation,
+          true,
+          String.is_substring(explanation, ~substring="`0.0000172`"),
+        )
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -853,6 +887,9 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case("explanations spell floats in full", `Quick, () =>
+      float_spelling()
     ),
     coverage_case,
     pairing_case,
