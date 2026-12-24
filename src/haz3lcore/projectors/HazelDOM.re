@@ -66,7 +66,12 @@ let handler_step_limit = 100000;
    handler_step_limit makes none. Nor does one that fails: a failure does
    not raise, but ends in a term that is not a value (an error hole, a call
    that could not be made, a failed cast, a hole), which no update can
-   read. */
+   read.
+
+   It runs with the builtins alone, not the program's definitions, which
+   are not at hand here: for now a handler that uses a name only the
+   program defines fails, though the statics, which see the program,
+   accept it. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   try(
     switch (

@@ -39,6 +39,14 @@ let unbound_names = (~before: Exp.t, after: Exp.t): list(string) => {
   );
 };
 
+/* Names a msg uses that it does not bind and the builtins do not define:
+   the program's own, which a msg cannot reach yet, as it runs with the
+   builtins alone (HazelDOM.msg_of). */
+let program_names = (msg: Exp.t): list(string) =>
+  List.filter(Exp.free_vars(msg), ~f=x =>
+    Option.is_none(Environment.lookup(Builtins.env_init, x))
+  );
+
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
@@ -53,7 +61,15 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
-  | Error(err) => Error(err)
+  | Error(err) =>
+    switch (program_names(msg)) {
+    | [] => Error(err)
+    | names =>
+      Error(
+        "handlers can use only builtins and their own parameters for now, not "
+        ++ String.concat(~sep=", ", names),
+      )
+    }
   };
 
 /* Why syntax init took can still not be drawn: it has an HTML

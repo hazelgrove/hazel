@@ -384,6 +384,26 @@ let message_tests = [
   ),
 ];
 
+let program_name_tests = [
+  test_case(
+    "a msg that uses a name only the program defines says so in the box",
+    `Quick,
+    () => {
+      let src = {|Button([OnClick(fun h -> helper(h))], [Text("x")])|};
+      let (rewrites, refused) = click_in(src);
+      check(list(string), "rewrites", [], rewrites);
+      check(
+        option(string),
+        "message",
+        Some(
+          "The msg wrote nothing: handlers can use only builtins and their own parameters for now, not helper",
+        ),
+        fst(message_in(~holding=refused, src)),
+      );
+    },
+  ),
+];
+
 /* Whether a keydown on the projector's box stops there, by the keys held
    and whether its target is a text field. */
 let key_stopped = (~ctrl, ~meta, ~text_field): bool => {
@@ -546,6 +566,7 @@ let tests = (
   @ draw_tests
   @ commit_tests
   @ message_tests
+  @ program_name_tests
   @ key_tests
   @ syntax_tests
   @ sort_tests,
