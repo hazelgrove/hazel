@@ -138,12 +138,12 @@ def read_tests(build_dir):
     run."""
     # dune's build context holds the times of a run in one process, beside the
     # quick tests' report.
-    shards = glob.glob(f"{build_dir}/haz3ltest-shards/*/*.times")
-    if shards:
-        latest = os.path.dirname(max(shards, key=os.path.getmtime))
-        files, count = glob.glob(f"{latest}/*.times"), len(glob.glob(f"{latest}/*.log"))
-    else:
-        files, count = glob.glob(f"{build_dir}/default/test/junit_tests_quick.times"), 1
+    written = (glob.glob(f"{build_dir}/haz3ltest-shards/*/*.times")
+               + glob.glob(f"{build_dir}/default/test/junit_tests_quick.times"))
+    latest = os.path.dirname(max(written, key=os.path.getmtime)) if written else ""
+    files = [f for f in written if os.path.dirname(f) == latest]
+    count = (1 if latest == f"{build_dir}/default/test"
+             else len(glob.glob(f"{latest}/*.log")) if latest else 0)
     tests = {}
     for file in files:
         with open(file, encoding="utf-8") as f:

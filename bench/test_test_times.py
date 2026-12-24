@@ -91,6 +91,12 @@ class ReadTimes(unittest.TestCase):
             with open(f"{build}/default/test/junit_tests_quick.times", "w", encoding="utf-8") as f:
                 f.write("S\tt\t2\n")
             self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
+            # the shards of an earlier run are not this one's
+            os.makedirs(f"{build}/haz3ltest-shards/old")
+            with open(f"{build}/haz3ltest-shards/old/0.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t99\n")
+            os.utime(f.name, (1, 1))
+            self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
 
     def test_measure_when_dune_had_the_result(self):
         with tempfile.TemporaryDirectory() as root:
