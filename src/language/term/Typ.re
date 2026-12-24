@@ -2079,10 +2079,46 @@ let rec apply_written_abs = (ty: t): t =>
 let max_shown = 200;
 let max_unfolding = 4;
 
-/* How many levels of [ty] to show, if it is to be cut. Parens are neither a level
-   nor a part, so that a type is cut the same with them and without. */
+/* A multi-argument list `TypTuple` is part of its enclosing `TypParamAp`,
+   not a type of its own: cutting it to a single `…` changes the arity. */
+let is_arg_bundle = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypTuple(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_) => false
+  };
+
+/* How many levels of [ty] to show, if it is to be cut. Parens and
+   multi-argument bundles are neither a level nor a part, so that a type is cut
+   the same with parens and without, and a multi-argument application keeps its
+   arity. */
 let shown_levels = (ty: t): option(int) => {
-  let parts = ty => List.map(parts(ty), ~f=past_parens);
+  let rec parts = ty =>
+    List.concat_map(
+      TypWalk.parts(ty),
+      ~f=child => {
+        let child = past_parens(child);
+        is_arg_bundle(child) ? parts(child) : [child];
+      },
+    );
   let ty = past_parens(ty);
   let is_within = limit => {
     let written = ref(0);
@@ -2126,7 +2162,9 @@ let cut_mark = TyVar.of_written("…");
 /* [ty] with [cut_mark] for what is made of parts below that many levels. */
 let rec cut_below = (levels: int, ty: t): t => {
   let bare = past_parens(ty);
-  if (List.is_empty(parts(bare))) {
+  if (is_arg_bundle(bare)) {
+    TypWalk.map_parts(cut_below(levels), ty);
+  } else if (List.is_empty(parts(bare))) {
     ty;
   } else if (levels <= 0) {
     Var(cut_mark) |> temp;

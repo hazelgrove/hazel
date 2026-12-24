@@ -832,6 +832,24 @@ let copied =
         [],
         errors_pasted(~cache=segment, text),
       );
+      /* Multi-argument parameterized types keep their arity when cut and copied. */
+      let two = List.last_exn(families);
+      let (_, elab) = statics(program(two, "?", 8));
+      let result =
+        ExpToSegment.exp_to_segment(
+          ~settings={
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+            show_ascriptions: true,
+          },
+          evaluate(elab),
+        );
+      let (_, copied_two) = copy(~shown=true, result);
+      check(
+        list(string),
+        "multi-arg type pasted",
+        [],
+        errors_pasted(two.def ++ copied_two),
+      );
       let program = "let x : … = 1 in x";
       check(
         string,
