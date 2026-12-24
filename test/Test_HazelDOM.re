@@ -122,24 +122,35 @@ let eval_tests =
     )
   );
 
-/* A drawn node, briefly: tag[attributes](children), text in quotes. */
-let rec shape = (node: H.t): string =>
+/* A drawn node, briefly: tag[attributes]{properties}(children), text in
+   quotes. Attributes and properties are sorted: their order is
+   virtual_dom's, not the program's. */
+let rec shape = (node: H.t): string => {
+  let group = (l, open_, close) =>
+    switch (List.sort(l, ~compare=String.compare)) {
+    | [] => ""
+    | l => open_ ++ String.concat(~sep=",", l) ++ close
+    };
   switch (node) {
   | Text(s) => "'" ++ s ++ "'"
-  | Element({ tag_name, attributes, children, _ }) =>
+  | Element({
+      tag_name,
+      attributes,
+      string_properties,
+      bool_properties,
+      children,
+      _,
+    }) =>
     tag_name
-    ++ (
-      switch (attributes) {
-      | [] => ""
-      | attrs =>
-        "["
-        ++ String.concat(
-             ~sep=",",
-             List.map(attrs, ~f=((k, v)) => k ++ "=" ++ v),
-           )
-        ++ "]"
-      }
-    )
+    ++ group(List.map(attributes, ~f=((k, v)) => k ++ "=" ++ v), "[", "]")
+    ++ group(
+         List.map(string_properties, ~f=((k, v)) => k ++ "=" ++ v)
+         @ List.map(bool_properties, ~f=((k, b)) =>
+             k ++ "=" ++ string_of_bool(b)
+           ),
+         "{",
+         "}",
+       )
     ++ (
       switch (children) {
       | [] => ""
@@ -149,6 +160,7 @@ let rec shape = (node: H.t): string =>
     )
   | Widget => "widget"
   };
+};
 
 let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
@@ -173,15 +185,69 @@ let render_table: list((string, string)) = [
     {|Node("svg", [Create("width", "10")], [Node("circle", [Create("r", "2")], [])])|},
     "svg[width=10](circle[r=2])",
   ),
-  ({|Input([Min("0"), Max("9")])|}, "input[min=0,max=9]"),
+  ({|Input([Min("0"), Max("9")])|}, "input[max=9,min=0]"),
   (
     {|Span([Data("k", "v"), Style([("color", "red"), ("top", "0")])], [])|},
     "span[data-k=v,style=color: red;top: 0]",
   ),
+  /* Each kind of attribute. */
+  (
+    {|Span([Id("i"), Class("c"), Placeholder("p"), Href("h"), Src("s"), Title("t"), Target("_blank"), Type("text"), Name("n"), Min("0"), Max("9"), Step("1"), Pattern("[a-z]"), Width("5"), Height("6")], [])|},
+    "span[class=c,height=6,href=h,id=i,max=9,min=0,name=n,pattern=[a-z],placeholder=p,src=s,step=1,target=_blank,title=t,type=text,width=5]",
+  ),
+  ({|Input([Value("v")])|}, "input{value=v}"),
+  (
+    {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
+    "input[autofocus=,checked=,disabled=,readonly=readonly,required=required,selected=selected]",
+  ),
+  (
+    {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
+    "input",
+  ),
+  (
+    {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},
+    "td[colspan=2,maxlength=3,rowspan=4]",
+  ),
+  ({|Span([Classes(["a", "b"])], [])|}, "span[class=a b]"),
+  (
+    {|Span([Create("x", "y"), BoolAttr("hidden", true), BoolAttr("open", false)], [])|},
+    "span[hidden=hidden,x=y]",
+  ),
+  /* Each kind of element. */
+  (
+    {|Div([], [Span([], []), P([], []), Pre([], []), Code([], []), Blockquote([], []), Hr([])])|},
+    "div(span p pre code blockquote hr)",
+  ),
+  (
+    {|Div([], [H1([], []), H2([], []), H3([], []), H4([], []), H5([], []), H6([], [])])|},
+    "div(h1 h2 h3 h4 h5 h6)",
+  ),
+  (
+    {|Form([], [Label([], [Text("l")]), Input([]), TextArea([], "t"), Button([], []), Select([], [Option([], "o")])])|},
+    "form(label('l') input textarea{value=t} button select(option('o')))",
+  ),
+  (
+    {|Div([], [Anchor([], []), Img([]), Table([], [Thead([], [Tr([], [Th([], [])])]), Tbody([], [Tr([], [Td([], [])])])])])|},
+    "div(a img table(thead(tr(th)) tbody(tr(td))))",
+  ),
+  (
+    {|Div([], [Header([], []), Footer([], []), Nav([], []), Main([], []), Section([], []), Article([], []), Aside([], [])])|},
+    "div(header footer nav main section article aside)",
+  ),
+  ({|Node("x-widget", [], [Text("w")])|}, "x-widget('w')"),
+  /* A constructor that is not an element, and a function: marked holes. */
+  (
+    "Some(1)",
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  (
+    "fun x -> x",
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
   /* Not an HTML value: drawn as a marked hole. */
   (
     "1",
-    "span[title=Expected a value of type HTML,class=hazel-dom-error]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
   ),
 ];
 
@@ -268,8 +334,187 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
   (List.rev(sent^), stopped^);
 };
 
+module Js = Js_of_ocaml.Js;
+
+/* The fields of a fired event that the payloads read. The element's box
+   starts at (10, 20), so the pointer at (30, 40) is at (20, 20) on it. */
+let event_fields = [
+  ("clientX", Js.Unsafe.inject(30.)),
+  ("clientY", Js.Unsafe.inject(40.)),
+  ("button", Js.Unsafe.inject(2.)),
+  ("ctrlKey", Js.Unsafe.inject(Js._true)),
+  ("shiftKey", Js.Unsafe.inject(Js._false)),
+  ("altKey", Js.Unsafe.inject(Js._false)),
+  ("metaKey", Js.Unsafe.inject(Js._false)),
+  ("key", Js.Unsafe.inject(Js.string("a"))),
+  ("code", Js.Unsafe.inject(Js.string("KeyA"))),
+  ("preventDefault", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+  (
+    "currentTarget",
+    Js.Unsafe.inject(
+      Js.Unsafe.obj([|
+        (
+          "getBoundingClientRect",
+          Js.Unsafe.inject(
+            Js.wrap_callback(() =>
+              Js.Unsafe.obj([|
+                ("left", Js.Unsafe.inject(10.)),
+                ("top", Js.Unsafe.inject(20.)),
+              |])
+            ),
+          ),
+        ),
+      |]),
+    ),
+  ),
+];
+
+/* An element with one handler, the event fired at it, and the msg it
+   should send. */
+let event_table: list((string, string, string)) = [
+  ({|OnClick(1)|}, "onclick", "1"),
+  ({|OnDoubleClick(2)|}, "ondblclick", "2"),
+  ({|OnMouseEnter(3)|}, "onmouseenter", "3"),
+  ({|OnMouseLeave(4)|}, "onmouseleave", "4"),
+  ({|OnFocus(5)|}, "onfocus", "5"),
+  ({|OnBlur(6)|}, "onblur", "6"),
+  ({|OnSubmit(7)|}, "onsubmit", "7"),
+  ({|OnMouseDown(fun e -> e.x)|}, "onmousedown", "30."),
+  ({|OnMouseUp(fun e -> e.y)|}, "onmouseup", "40."),
+  (
+    {|OnMouseMove(fun e -> (e.button, e.ctrl, e.shift))|},
+    "onmousemove",
+    "(2, true, false)",
+  ),
+  ({|OnClickAt(fun (x, y) -> x * 100 + y)|}, "onclick", "2020"),
+  ({|OnMouseDownAt(fun (x, y) -> x * 100 + y)|}, "onmousedown", "2020"),
+  ({|OnMouseMoveAt(fun (x, y) -> x * 100 + y)|}, "onmousemove", "2020"),
+  ({|OnMouseUpAt(fun (x, y) -> x * 100 + y)|}, "onmouseup", "2020"),
+  ({|OnKeyDown(fun e -> e.key)|}, "onkeydown", {|"a"|}),
+  ({|OnKeyUp(fun e -> (e.code, e.ctrl))|}, "onkeyup", {|("KeyA", true)|}),
+];
+
+let event_tests =
+  List.map(event_table, ~f=((attr, event_name, expected)) =>
+    test_case(
+      attr ++ " on " ++ event_name,
+      `Quick,
+      () => {
+        let (sent, _) =
+          fire(
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              "Div([" ++ attr ++ "], [])",
+            ),
+            (node, extra) =>
+            H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "msgs",
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
+        );
+      },
+    )
+  )
+  @ [
+    test_case(
+      "OnInput and OnChange send the text",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Input([OnInput(fun s -> s ++ "!"), OnChange(fun s -> s ++ "?")])|},
+          );
+        let (typed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.input_text(
+              node,
+              ~text="x",
+              ~extra_event_fields=extra,
+            )
+          );
+        let (changed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          /* Typing fires both input and change. */
+          "typed",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate({|"x!"|}),
+            Test_Evaluator_Prelude.parse_and_evaluate({|"x?"|}),
+          ],
+          typed,
+        );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "changed",
+          [Test_Evaluator_Prelude.parse_and_evaluate({|"y?"|})],
+          changed,
+        );
+      },
+    ),
+  ];
+
 /* The built-in livelits that draw with HazelDOM. */
 let livelit_tests = [
+  test_case("a livelit given a model it cannot read says so", `Quick, () =>
+    switch (
+      builtin("slider").view(IdTagged.FreshGrammar.Exp.string("x"), _ =>
+        Virtual_dom.Vdom.Effect.Ignore
+      )
+    ) {
+    | LivelitCtx.Vdom(node) =>
+      check(
+        string,
+        "message",
+        "Error: invalid model",
+        H.inner_text(H.unsafe_convert_exn(node)),
+      )
+    | LivelitCtx.Html(_) => fail("expected the error message")
+    }
+  ),
+  test_case(
+    "js keeps its own view, whose input sets the code",
+    `Quick,
+    () => {
+      let sent = ref([]);
+      let model =
+        IdTagged.FreshGrammar.Exp.(tuple([string("1 + 1"), string("")]));
+      switch (
+        builtin("js").view(
+          model,
+          action => {
+            sent := [action, ...sent^];
+            Virtual_dom.Vdom.Effect.Ignore;
+          },
+        )
+      ) {
+      | LivelitCtx.Vdom(node) =>
+        let node = H.unsafe_convert_exn(node);
+        H.User_actions.input_text(
+          H.select_first_exn(node, ~selector="input"),
+          ~text="2 + 2",
+        );
+        switch (sent^) {
+        | [action] =>
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "new model",
+            IdTagged.FreshGrammar.Exp.(
+              tuple([string("2 + 2"), string("")])
+            ),
+            builtin("js").update(action, model),
+          )
+        /* none, or more than one */
+        | _ => fail("expected one action")
+        };
+      | LivelitCtx.Html(_) => fail("js draws virtual DOM of its own")
+      };
+    },
+  ),
   test_case(
     "slider draws a range input",
     `Quick,
@@ -277,16 +522,13 @@ let livelit_tests = [
       let node =
         HazelDOM.render(ignore_msgs, html_view("slider", int_exp(42)))
         |> H.unsafe_convert_exn;
-      check(string, "drawn", "input[type=range,min=0,max=100]", shape(node));
-      /* The value is a property, as dev's slider set it. */
-      let value =
-        switch (node) {
-        | Element({ string_properties, _ }) =>
-          List.Assoc.find(string_properties, ~equal=String.equal, "value")
-        | Text(_)
-        | Widget => None
-        };
-      check(option(string), "value", Some("42"), value);
+      check(
+        string,
+        "drawn",
+        /* The value is a property, as dev's slider set it. */
+        "input[max=100,min=0,type=range]{value=42}",
+        shape(node),
+      );
     },
   ),
   test_case(
@@ -361,6 +603,102 @@ let livelit_tests = [
   ),
 ];
 
+/* DHExp.strip_value_wrappers: each wrapper is looked through, and every
+   other form of term is left as it is. */
+let strip_tests = {
+  open IdTagged.FreshGrammar;
+  let one = Exp.int(1);
+  let fold: Grammar.projector_data = {
+    kind: Fold,
+    model: "",
+  };
+  let wrappers = [
+    ("parentheses", Exp.parens(one)),
+    ("a closure", Exp.closure(Environment.empty, one)),
+    ("a filter", Exp.filter(Residue(0, (Step, One)), one)),
+    ("a cast", Exp.asc(one, Typ.int())),
+    ("a projector", Exp.projector(fold, one)),
+    (
+      "all of them, nested",
+      Exp.parens(
+        Exp.asc(
+          Exp.closure(
+            Environment.empty,
+            Exp.filter(Residue(0, (Step, One)), Exp.projector(fold, one)),
+          ),
+          Typ.int(),
+        ),
+      ),
+    ),
+  ];
+  let x = Pat.var("x");
+  let others = [
+    Exp.invalid("x"),
+    Exp.empty_hole(),
+    Exp.multi_hole([]),
+    Exp.dynamic_error_hole(one, DivideByZero),
+    Exp.deferral(InAp),
+    Exp.undefined(),
+    one,
+    Exp.list_lit([one]),
+    Exp.constructor("C", None),
+    Exp.fn(x, one, None, None),
+    Exp.typ_fun(TPat.var("a"), one, None),
+    Exp.tuple([one, one]),
+    Exp.label("l"),
+    Exp.explicit_non_label(),
+    Exp.tup_label(Exp.label("l"), one),
+    Exp.dot(one, Exp.label("l")),
+    Exp.livelit_name("slider"),
+    Exp.var("x"),
+    Exp.let_(x, one, one),
+    Exp.theorem(x, one, one),
+    Exp.proof_object(one),
+    Exp.forall(x, one),
+    Exp.fix_f(x, one, None),
+    Exp.ty_alias(TPat.var("t"), Typ.int(), one),
+    Exp.use(Typ.int(), one),
+    Exp.ap(Forward, one, one),
+    Exp.typ_ap(one, Typ.int()),
+    Exp.deferred_ap(one, [one]),
+    Exp.if_(one, one, one),
+    Exp.seq(one, one),
+    Exp.test(one),
+    Exp.hinted_test(one, one),
+    Exp.cons(one, Exp.list_lit([])),
+    Exp.list_concat(Exp.list_lit([]), Exp.list_lit([])),
+    Exp.un_op(Int(Minus), one),
+    Exp.bin_op(Int(Plus), one, one),
+    Exp.builtin_fun("int_of_string"),
+    Exp.match(one, [(x, one)]),
+    Exp.tuple_extension(one, one),
+    Exp.module_([]),
+    Exp.module_exp(MPat.var("M"), one, one),
+  ];
+  List.map(wrappers, ~f=((what, wrapped)) =>
+    test_case("strips " ++ what, `Quick, () =>
+      check(
+        bool,
+        "the value",
+        true,
+        phys_equal(DHExp.strip_value_wrappers(wrapped), one),
+      )
+    )
+  )
+  @ [
+    test_case("leaves every other form of term alone", `Quick, () =>
+      List.iter(others, ~f=d =>
+        check(
+          bool,
+          Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
+          true,
+          phys_equal(DHExp.strip_value_wrappers(d), d),
+        )
+      )
+    ),
+  ];
+};
+
 let tests = (
   "HazelDOM",
   allowed_tests
@@ -368,5 +706,7 @@ let tests = (
   @ eval_tests
   @ render_tests
   @ dispatch_tests
-  @ livelit_tests,
+  @ event_tests
+  @ livelit_tests
+  @ strip_tests,
 );
