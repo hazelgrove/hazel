@@ -8,8 +8,7 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 
-/* Render the probe over the `1` literal in [code] with [model] and return the
-   rendered offside element and recorded local actions. */
+/* Gather the statics and projector info for the `1` literal in [code]. */
 let probe_on_one = (code: string): (Info.exp, Haz3lcore.ProjectorBase.info) => {
   let map = statics(parse_exp(code));
   let one =
@@ -32,6 +31,8 @@ let probe_on_one = (code: string): (Info.exp, Haz3lcore.ProjectorBase.info) => {
   (one, info);
 };
 
+/* Render the offside view for [info] with [model] and return the rendered
+   element alongside the recorded local actions. */
 let render_offside =
     (~model: string, info: Haz3lcore.ProjectorBase.info)
     : (H.t, ref(list(string))) => {
