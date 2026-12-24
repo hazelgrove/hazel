@@ -279,6 +279,15 @@ test('run(): re-run attempt does not query the API', async () => {
   assert.deepEqual(f.outputs, BRANCH_ALL);
 });
 
+// A PR opened after its last push gets Coverage from "Re-run all jobs".
+test('run(): a re-run still looks up the PR for Coverage', async () => {
+  const f = fakes({ runs: [] });
+  f.github.rest.pulls = { list: async () => ({ data: [{}] }) };
+  const context = { ...f.context, eventName: 'push', ref: 'refs/heads/a/b' };
+  await run({ ...f, context, env: { GITHUB_RUN_ATTEMPT: '2' } });
+  assert.equal(f.outputs['run-coverage'], 'true');
+});
+
 for (const { name, eventName, ref, pulls, error, want, asked } of [
   { name: 'dev push', eventName: 'push', ref: 'refs/heads/dev', want: 'true', asked: 0 },
   { name: 'branch with a PR into dev', eventName: 'push', ref: 'refs/heads/a/b', pulls: [{}], want: 'true', asked: 1 },
