@@ -640,8 +640,7 @@ let step_into_call_stack =
 /* An item of a module has no type, but what it defines does: its type probe is
    there, as its value probe is. */
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
-  let typable = id =>
-    Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoMod(_)) =>
     switch (target_subterm_ids(id, info_map)) {

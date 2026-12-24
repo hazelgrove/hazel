@@ -614,33 +614,37 @@ in f(1, true)      # no probe #|},
    begins with. */
 let module_item_type_probe_tests = [
   test_case(
-    "A type probe stands at a module's item that defines a value", `Quick, () => {
-    let program = "{ type T = Int; let x : T = 1; let f(y) = y; module N = { let z = 2 } }";
-    let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, program));
-    let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(zipper));
-    let (info_map, _) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    let items =
-      Id.Map.to_alist(info_map)
-      |> List.filter_map(~f=((id, info: Info.t)) =>
-           switch (info) {
-           | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
-             Some(("type", ProbePerform.can_statics(id, info_map)))
-           | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
-             Some(("let", ProbePerform.can_statics(id, info_map)))
-           | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
-             Some(("module", ProbePerform.can_statics(id, info_map)))
-           | _ => None
-           }
-         )
-      |> List.dedup_and_sort(~compare=Poly.compare);
-    check(
-      list(pair(string, bool)),
-      "each kind of item",
-      [("let", true), ("module", true), ("type", false)],
-      items,
-    );
-  }),
+    "A type probe stands at a module's item that defines a value",
+    `Quick,
+    () => {
+      let program = "{ type T = Int; let x : T = 1; let f(y) = y; module N = { let z = 2 } }";
+      let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, program));
+      let MakeTerm.{ term, _ } =
+        MakeTerm.go(Zipper.unselect_and_zip(zipper));
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      let items =
+        Id.Map.to_alist(info_map)
+        |> List.filter_map(~f=((id, info: Info.t)) =>
+             switch (info) {
+             | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
+               Some(("type", ProbePerform.can_statics(id, info_map)))
+             | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
+               Some(("let", ProbePerform.can_statics(id, info_map)))
+             | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
+               Some(("module", ProbePerform.can_statics(id, info_map)))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=Poly.compare);
+      check(
+        list(pair(string, bool)),
+        "each kind of item",
+        [("let", true), ("module", true), ("type", false)],
+        items,
+      );
+    },
+  ),
 ];
 
 let tests = [
