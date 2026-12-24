@@ -94,9 +94,30 @@ module Update = {
     | Structural(_) => u
     };
 
+  /* The actions that ask statics what the term at the caret, or a probed one,
+   * is. Typing asks too, and makes do with what it has: it is what statics
+   * waits for. */
+  let reads_term_info = (action: Action.t): bool =>
+    switch (action) {
+    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Introduce
+    | Select(Term(Current) | Smart(_))
+    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Buffer(Set(TyDi)) => true
+    | _ => false
+    };
+
+  let with_current_statics = (model: Model.t): Model.t => {
+    ...model,
+    statics:
+      CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
-    let perform = (action: Action.t, model: Model.t) =>
+    let perform = (action: Action.t, model: Model.t) => {
+      let model =
+        reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -164,6 +185,7 @@ module Update = {
          )
       |> pin_step(model)
       |> model_step(action, model);
+    };
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
@@ -181,6 +203,15 @@ module Update = {
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
+      /* the menu offers what can be done with the term at the caret */
+      let opens =
+        switch (action) {
+        | Open => true
+        /* the right click */
+        | Toggle => !Model.context_menu_is_open(model)
+        | _ => false
+        };
+      let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,

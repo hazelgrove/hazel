@@ -99,7 +99,11 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
    what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor). */
+   cast: the argument is of that type already (Grammar's Constructor).
+
+   Where the second type may lift what the first leaves as it is
+   (lifts_after_all), no one type stands for the two casts, and the second is
+   made. The value has the type that it was last cast to, as a list has. */
 type refinement =
   | Same
   | To(Typ.t);
@@ -290,17 +294,6 @@ and is_function = (d: DHExp.t): bool =>
   | _ => false
   };
 
-/* Whether a cast of the constructor [d], which takes an argument or a type, to
-   [ty] says nothing that it does not: it is then neither shown nor kept beside
-   the one to its own type. */
-let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
-  switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_for_good(own, ty)) && says_all(own, ty)
-  | Some(_)
-  | None => false
-  };
-
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
    entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
    whose type it did not know is lifted here, by the same rule
@@ -437,15 +430,42 @@ let overrides = {
 };
 
 /* Whether a value that a cast to `first` leaves as it is may be lifted by one to
-   `last`, though the two types meet. None is lifted at a recursive type, and one
-   is at its unrolling, so it takes a type of each kind, in any part of the two:
-   a function's argument goes through the casts the other way round. Where the
-   answer is not plain it is yes, as in `overrides`. */
+   `last`, though the two types meet. None is lifted at a recursive type that is a
+   tuple of one label, and one is at its unrolling, so it takes a type of each
+   kind, in any part of the two: a function's argument goes through the casts the
+   other way round. A recursive sum with such a tuple in it is not one: nothing is
+   lifted to it, unrolled or not. Where the answer is not plain it is yes, as in
+   `overrides`. */
 let lifts_after_all = {
+  let rec may_be_one_label = (body: Typ.t): bool =>
+    switch (Typ.term_of(body)) {
+    | Prod(entries) => List.length(entries) == 1
+    | Rec(_, body)
+    | TypAbs(_, body)
+    | Parens(body)
+    | Projector(_, body) => may_be_one_label(body)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Label(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_) => false
+    /* Not plain: what a name or an application stands for */
+    | Unknown(_)
+    | Var(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | ProdProjection(_)
+    | ProdExtension(_) => true
+    };
   let is_recursive =
     Typ.somewhere(ty =>
       switch (Typ.term_of(ty)) {
-      | Rec(_) => true
+      | Rec(_, body) => may_be_one_label(body)
       /* No other form is one, or a family of them. */
       | _ => false
       }
@@ -456,6 +476,19 @@ let lifts_after_all = {
     && !Typ.fast_equal(first, last): bool
   );
 };
+
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    Option.is_some(meet_for_good(own, ty))
+    && says_all(own, ty)
+    && !lifts_after_all(~first=own, ~last=ty)
+  | Some(_)
+  | None => false
+  };
 
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
@@ -470,8 +503,11 @@ let refinement: (Typ.t, Typ.t) => option(refinement) =
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
-    says_all(ty_con, ty) && !lifts_after_all(~first=ty_con, ~last=ty)
-      ? Same : To(met);
+    if (lifts_after_all(~first=ty_con, ~last=ty)) {
+      To(ty);
+    } else {
+      says_all(ty_con, ty) ? Same : To(met);
+    };
   });
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
