@@ -15,6 +15,7 @@ let dhexp_typ =
         ignore_parens: true,
         ignore_projectors: true,
         ignore_unknown_provenance: true,
+        ignore_list_types: true,
       })
     ).
       exp,
@@ -64,7 +65,7 @@ let adt_node_ids = exp => {
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
       List.iter(~f=entry => go(TupleEntry.value(entry)), es);
-    | ListLit(es) => List.iter(~f=go, es)
+    | ListLit((es, _)) => List.iter(~f=go, es)
     | Let(_, def, body)
     | Seq(def, body)
     | Theorem(_, def, body) =>
@@ -75,7 +76,7 @@ let adt_node_ids = exp => {
       go(t);
       go(f);
     | BinOp(_, e1, e2)
-    | Cons(e1, e2)
+    | Cons(e1, e2, _)
     | TupleExtension(e1, e2) =>
       go(e1);
       go(e2);
@@ -230,7 +231,7 @@ module PlainTests = {
       let_(
         Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
         fn(
-          Pat.var("x"),
+          Pat.(asc(var("x"), Typ.int())),
           bin_op(Int(Plus), int(1), var("x")),
           Some(Typ.int()),
           Some("f"),
@@ -971,6 +972,56 @@ in 1|},
         ),
       )
     ),
+    /* A hole is still fillable by anything, the label included, so it is
+       left alone until something fills it. */
+    test_case("Does not add a label to a hole", `Quick, () =>
+      alco_check(
+        "Hole keeps no label",
+        Exp.empty_hole(),
+        DHExp.strip_ascriptions(dhexp_of_uexp(parse_exp({|? : (a=Int)|}))),
+      )
+    ),
+    /* The record takes the value's id, so the value needs another, also
+       under the ascription that a type error puts around it. */
+    test_case("A lifted value doesn't share the record's id", `Quick, () =>
+      List.iter(
+        [
+          {|let x : (a=Int) = 1 in x|},
+          {|let x : (a=Int) = "s" in x|},
+          {|let x : (a=(b=Int)) = "s" in x|},
+          {|let x : (a=Int) = if true then "s" else "t" in x|},
+        ],
+        ~f=source => {
+          let ids = ref([]);
+          let _: Language.Exp.t =
+            TermBase.Exp.map_term(
+              ~f_exp=
+                (continue, e: Language.Exp.t) => {
+                  ids := [IdTagged.rep_id(e), ...ids^];
+                  continue(e);
+                },
+              dhexp_of_uexp(parse_exp(source)),
+            );
+          check(
+            bool,
+            source,
+            false,
+            List.contains_dup(ids^, ~compare=Id.compare),
+          );
+        },
+      )
+    ),
+    test_case("Adds a label to a wide tuple", `Quick, () =>
+      alco_check(
+        "Wide tuple becomes the labeled field",
+        Exp.(
+          tuple_entries([labeled("a", parens(tuple([int(1), int(2)])))])
+        ),
+        DHExp.strip_ascriptions(
+          dhexp_of_uexp(parse_exp({|(1, 2) : (a=(Int, Int))|})),
+        ),
+      )
+    ),
     /* ===== MODULE ELABORATION TESTS =====
        NOTE: Modules currently elaborate to labeled tuples.
        These tests will need updating when modules get their own
@@ -1306,8 +1357,9 @@ x
   let list_concat_uexp: Exp.t =
     Exp.(
       list_concat(
-        list_lit([int(1), int(2)]),
-        list_lit([int(3), int(4)]),
+        ~ty=Language.Typ.unsettled,
+        list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
+        list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
       )
     );
   let list_concat_menhir = () =>
@@ -1358,6 +1410,171 @@ x
     test_case("Unary operation test (menhir)", `Quick, unop_menhir),
     test_case("Sequence test (menhir)", `Quick, seq_menhir),
     test_case("FixF test (menhir)", `Quick, fixf_menhir),
+  ];
+};
+
+/* The types that elaboration embeds in a term (StaticsBase.embedded_typ). */
+module EmbeddedTypes = {
+  /* `ty` once for each object in it that is a sum with the constructor. */
+  let sums_with = (ctr, exp: Exp.t): list(Typ.t) => {
+    let found = ref([]);
+    let f_typ = (continue, ty: Typ.t) => {
+      switch (ty.term) {
+      | Sum(variants)
+          when
+            List.exists(
+              variants,
+              ~f=
+                fun
+                | ConstructorMap.Variant(c, _, _) => String.equal(c, ctr)
+                | BadEntry(_) => false,
+            ) =>
+        found := [ty, ...found^]
+      /* Any other type is not a sum with that constructor. */
+      | _ => ()
+      };
+      continue(ty);
+    };
+    ignore(TermBase.Exp.map_term(~f_typ, exp): Exp.t);
+    found^;
+  };
+  let objects = (tys: list(Typ.t)): int =>
+    List.fold(tys, ~init=[], ~f=(seen, ty) =>
+      List.exists(seen, ~f=phys_equal(ty)) ? seen : [ty, ...seen]
+    )
+    |> List.length;
+
+  let one_object = () => {
+    let (_, elab) =
+      Test_Evaluator_Prelude.parse_exp(
+        "type U = + P(Int) + Q in type T = + A(U) + B(Int) in
+         let f : ? -> ? = fun x -> x in
+         let x : [T] = [f(1), f(2), f(3)] in
+         let y : [[T]] = [[f(4)], [B(5)], [A(P(6))]] in
+         let z : U = f(7) in (x, y, z)",
+      )
+      |> StandaloneProgram.statics_and_elab;
+    List.iter(
+      ["A", "P"],
+      ~f=ctr => {
+        let sums = sums_with(ctr, elab);
+        check(
+          bool,
+          ctr ++ ": held many times",
+          true,
+          List.length(sums) > 10,
+        );
+        /* One with the ids of the program, and one with temporary ids. */
+        check(int, ctr ++ ": objects", 2, objects(sums));
+      },
+    );
+  };
+
+  let typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.equal);
+  let var = x => Typ.fresh(Var(TyVar.of_written(x)));
+  let alias = (x, ty, ctx) =>
+    Ctx.extend_alias(ctx, TyVar.of_written(x), Id.mk(), ty);
+
+  let by_scope = () => {
+    let ty = Typ.fresh(List(var("X")));
+    let int_ctx = Ctx.empty |> alias("X", Typ.fresh(Atom(Int)));
+    let bool_ctx = Ctx.empty |> alias("X", Typ.fresh(Atom(Bool)));
+    let list = cls => Typ.fresh(List(Typ.fresh(Atom(cls))));
+    let in_int = StaticsBase.embedded_typ(int_ctx, ty);
+    check(typ, "X = Int", list(Int), in_int);
+    check(
+      typ,
+      "X = Bool",
+      list(Bool),
+      StaticsBase.embedded_typ(bool_ctx, ty),
+    );
+    let with_var =
+      Ctx.extend(
+        int_ctx,
+        VarEntry({
+          name: "x",
+          id: Id.mk(),
+          typ: ty,
+          custom_statics: None,
+        }),
+      );
+    check(
+      bool,
+      "one object where a variable is bound since",
+      true,
+      phys_equal(in_int, StaticsBase.embedded_typ(with_var, ty)),
+    );
+  };
+
+  /* `L` mentions `a`, which has no meaning outside of the binder. */
+  let under_binder = () => {
+    let ctx = Ctx.empty |> alias("L", Typ.fresh(List(var("a"))));
+    let ty =
+      Typ.fresh(
+        Prod([
+          Unlabeled(var("L")),
+          Unlabeled(
+            Typ.fresh(
+              Poly(TPat.fresh(Var(TyVar.of_written("a"))), var("L")),
+            ),
+          ),
+        ]),
+      );
+    check(
+      typ,
+      "as normalize finds it",
+      Typ.normalize(ctx, ty),
+      StaticsBase.embedded_typ(ctx, ty),
+    );
+  };
+
+  /* What is known of a type is not dropped for how many scopes come after. */
+  let many_scopes = () => {
+    let ctx = Ctx.empty |> alias("X", Typ.fresh(Atom(Int)));
+    let ty = Typ.fresh(List(var("X")));
+    let before = StaticsBase.embedded_typ(ctx, ty);
+    let _: Ctx.t =
+      List.fold(
+        List.init(200, ~f=i => "S" ++ Int.to_string(i)),
+        ~init=ctx,
+        ~f=(ctx, x) => {
+          let ctx = ctx |> alias(x, Typ.fresh(Atom(Int)));
+          let _: Typ.t = StaticsBase.embedded_typ(ctx, ty);
+          ctx;
+        },
+      );
+    check(
+      bool,
+      "one object after types in many scopes",
+      true,
+      phys_equal(before, StaticsBase.embedded_typ(ctx, ty)),
+    );
+  };
+
+  /* What `normalize` answers for a name past its depth limit, the name's
+     definition as it is written, is not the name's normal form. */
+  let past_the_limit = () => {
+    let ctx =
+      Ctx.empty
+      |> alias("B", Typ.fresh(Atom(Int)))
+      |> alias("A", Typ.fresh(List(var("B"))));
+    let nested =
+      Fn.apply_n_times(~n=1000, ty => Typ.fresh(List(ty)), var("A"));
+    let _: Typ.t = StaticsBase.embedded_typ(ctx, nested);
+    check(
+      typ,
+      "found first past the limit",
+      Typ.fresh(List(Typ.fresh(Atom(Int)))),
+      StaticsBase.embedded_typ(ctx, var("A")),
+    );
+  };
+
+  let tests = [
+    test_case("Equal types are one object", `Quick, one_object),
+    test_case("Types in many scopes", `Quick, many_scopes),
+    test_case("A type past the depth limit", `Quick, past_the_limit),
+    test_case("A type is resolved in its own scope", `Quick, by_scope),
+    test_case("A name in and out of a binder", `Quick, under_binder),
   ];
 };
 
@@ -1630,5 +1847,6 @@ module RuntimeSafeElaboration = {
 
 let tests = [
   ("Elaboration tests", PlainTests.tests @ RuntimeSafeElaboration.tests),
+  ("Embedded types", EmbeddedTypes.tests),
   ("Menhir elaboration tests", MenhirElaborationTests.tests),
 ];

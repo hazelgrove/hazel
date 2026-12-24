@@ -727,6 +727,31 @@ let rec automatic_inserted_labels_exp =
   | _ => []
   };
 
+/* The type of the tuple that a value is lifted into, given the info of the value
+   as written */
+let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
+  let rec labels = (info: Info.exp) =>
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
+        label,
+        ...labels(pre_labeled_info),
+      ]
+    /* A tuple's own entries have these. */
+    | Some(MultiLabelInference(_))
+    | None => []
+    };
+  switch (labels(info)) {
+  | [] => None
+  | labels =>
+    Some(
+      List.fold_right(
+        labels, ~init=Statics.refined_by_ana(info), ~f=(label, ty) =>
+        Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
+      ),
+    )
+  };
+};
+
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
@@ -745,11 +770,7 @@ let exp_mark_err_view =
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx=info.ctx);
   let view_any = view_any(~globals);
@@ -1002,11 +1023,7 @@ let exp_view =
     | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let marks = info.marks;
   switch (marks != []) {

@@ -22,11 +22,12 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms.
+     TermBase's holds_other_terms, Equality.annotation_trace.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, resolve_vars (once under each binder, as it names
-     binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns.
+     binders apart from those around them), TyDiForms.normalize_unknowns.
+   - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
+     DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
@@ -47,9 +48,10 @@
      those of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
-     show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
-     types of a program in Statics. For a name given to something at run time
+     show_vars_in, written_apart (which passes over a type that names no
+     variable), pretty_print, resolve_vars's signatures,
+     Abbreviate, TypToSegment and ExpToSegment, the types of a program in
+     Statics. For a name given to something at run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
@@ -99,6 +101,9 @@ let work: ref(int);
 
 /* [f], for Typ.map_term's [f_typ], done once for each object. */
 let once: ((t => t, t) => t, t => t, t) => t;
+/* As [once], for the types of a whole term, where many casts and lists hold one
+   object: each is kept from the first on, and so stays one. */
+let once_in_term: ((t => t, t) => t, t => t, t) => t;
 
 /* [f] of [ty] and of each type in it, by [parts]. */
 let each: (t => unit, t) => unit;

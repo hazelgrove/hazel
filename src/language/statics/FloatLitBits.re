@@ -77,7 +77,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Parens(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit(l) => list(exp, acc, l)
+  | ListLit((l, t)) => typ(list(exp, acc, l), t)
   | Tuple(l) => list(tuple_entry(exp), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
@@ -85,11 +85,11 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Dot(e, l) => label(exp(acc, e), l)
   | Seq(e1, e2)
   | HintedTest(e1, e2)
-  | Cons(e1, e2)
-  | ListConcat(e1, e2)
   | Ap(_, e1, e2)
   | BinOp(_, e1, e2)
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
+  | Cons(e1, e2, t)
+  | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
   | Let(p, e1, e2)
   | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
@@ -168,6 +168,9 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Asc(p, t) => typ(pat(acc, p), t)
   }
 and typ = (acc, t: TermBase.typ_t) =>
+  /* A float is in a type only as part of an expression. */
+  TermBase.holds_other_terms(t) ? typ_with_exp(acc, t) : acc
+and typ_with_exp = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)

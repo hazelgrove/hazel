@@ -2018,7 +2018,7 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
 let finished = (v: Exp.t): option(Exp.t) => {
   let v =
     switch (Exp.strip_wrappers(v).term) {
-    | ListLit([v]) => v
+    | ListLit(([v], _)) => v
     /* no list, so what is left is the value itself */
     | _ => v
     };
@@ -2902,7 +2902,7 @@ let tests = (
       "Nor by any other cast that follows one to a recursive type",
       `Quick,
       ~values=["1"],
-      ~types=["S", "?", "(a=?)"],
+      ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
     ),
     casts_after_recursive_type(
       "Nor by any other cast that follows one to a recursive type, all of them",

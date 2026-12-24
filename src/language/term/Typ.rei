@@ -52,6 +52,9 @@ let fresh_atom: Atom.cls => t;
    shortly after, it makes sense to use it. */
 let temp: term => t;
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t;
+
 let all_ids_temp: t => t;
 
 let replace_temp: t => t;
@@ -464,6 +467,11 @@ let weak_head_normalize:
    once (TypWalk), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
 
+/* The same with every name expanded, where `forms` has the normal forms found
+   before in ctx, or in another whose type names are the same objects
+   (Ctx.type_scope). A type normalized twice is then one object. */
+let normal_form: (~forms: normal_forms, Ctx.t, t) => t;
+
 /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
    each type member put in by its definition where a later item names it,
    preserving Parens and everything else. Use this instead of normalize when
@@ -553,6 +561,8 @@ let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;
+/* TypWalk.somewhere */
+let somewhere: (t => bool, t) => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

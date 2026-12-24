@@ -161,7 +161,8 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 17,833 nodes on 2026-12-23, each function's parameter cast to its type.
+     17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
@@ -221,11 +222,105 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 15,650 nodes on 2026-12-23: a list that carries the type it is cast to
+     is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
+};
+
+/* A list of a sum type that grows by a constructor at each call, through a typed
+   parameter: a value that has the type already is not gone through. When it was,
+   this program took the same steps but built 1,959,272 nodes, and overflowed a
+   stack of the usual size. */
+let growing_argument_test = () => {
+  let (result, _, steps, nodes) =
+    work_and_nodes(
+      AtOnce.exp(
+        {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc))
+in
+let len : (L, Int) -> Int =
+  fun (l, n) -> case l | Nil => n | Cons(_, l) => len(l, n + 1) end
+in
+len(mk(800, Nil), 0)|},
+      ),
+    );
+  check(dhexp_typ, "the program's value", parse_exp("800"), result);
+  /* 203,505 steps and 34,472 nodes on 2026-12-24 */
+  within_budget("a growing argument", ~budget=224_000, steps);
+  within_budget(
+    "nodes: a growing argument",
+    ~what=Nodes,
+    ~budget=37_900,
+    nodes,
+  );
+};
+
+/* An element is added to a list of a type that says more than the program does
+   by then: `B` holds what it is given. None of the list's elements would be
+   changed by a cast to what the program says, so none is looked at, and an add
+   builds as many nodes for a long list as for a short one. When each was cast,
+   it built some for each element. The same for a cast of the list. The adds are
+   written out, as evaluation remembers what it did for one in a loop, and so are
+   the types, as statics casts a list of another alias. */
+let adds_test = () => {
+  let nodes = (~n, ~rounds, (elem, less, value)) => {
+    let src =
+      Printf.sprintf(
+        {|type T = + Leaf + Node(T, T) in type S = + A(Int) + N in
+type B = + B([%s]) in
+let xs : [%s] = [%s] in
+case B(xs) | B(xs) =>
+let v : ? = %s in
+let hidden : ? = xs in
+%s0 end|},
+        less,
+        elem,
+        String.concat(~sep=", ", List.init(n, ~f=_ => value)),
+        value,
+        String.concat(
+          List.init(rounds, ~f=_ =>
+            "let _ = (v :: xs, [v] @ xs, xs @ [v], (hidden : ["
+            ++ less
+            ++ "])) in\n"
+          ),
+        ),
+      );
+    let exp = AtOnce.exp(src);
+    let (info_map, _) = StandaloneProgram.statics_and_elab(exp);
+    check(list(string), src, [], Haz3lcore.ErrorPrint.all(info_map));
+    let (result, _, _, nodes) = work_and_nodes(exp);
+    check(dhexp_typ, src, AtOnce.exp("0"), result);
+    nodes;
+  };
+  List.iter(
+    [
+      ("Int", "Int", "1"),
+      ("Int", "?", "1"),
+      ("(Int, Int)", "(Int, ?)", "(1, 2)"),
+      ("(a=Int, b=Int)", "(a=Int, b=?)", "(a=1, b=2)"),
+      ("([Int], Int)", "([Int], ?)", "([1], 2)"),
+      ("Int -> Int", "Int -> ?", "fun x -> x"),
+      ("Int -> Int", "? -> Int", "fun x -> 1"),
+      ("(+ A(Int) + N)", "(+ A(?) + N)", "A(1)"),
+      ("(T, Int)", "(T, ?)", "(Node(Leaf, Leaf), 1)"),
+    ],
+    ~f=((elem, less, _) as kind) => {
+      let of_rounds = n =>
+        nodes(~n, ~rounds=6, kind) - nodes(~n, ~rounds=3, kind);
+      /* What is remembered of the types is built once, for the first list. */
+      ignore(of_rounds(1));
+      check(
+        int,
+        Printf.sprintf("a list of %s as one of %s", elem, less),
+        of_rounds(5),
+        of_rounds(25),
+      );
+    },
+  );
 };
 
 /* A call casts an argument only if it does not have its parameter's type. The
@@ -253,6 +348,45 @@ let needless_casts_test = () => {
     "the cast of a list of 20 takes the steps of that of a list of 2",
     steps_of_cast(2),
     steps_of_cast(20),
+  );
+};
+
+/* Nothing casts what a builtin written in Hazel is given and gives. When it was
+   cast as a whole to the type it declares, each call took steps for the casts of
+   its argument and its result: 104 here, and 6 to 8 % of all in programs of
+   tables, which call builtins on small lists. */
+let builtin_casts_test = () => {
+  let (_, _, steps) = work(parse_exp("length([])"));
+  /* 87 on 2026-12-24 */
+  within_budget("steps: a call of a builtin", ~budget=95, steps);
+};
+
+/* A tuple in a list is cast only where an entry has another type than the list
+   says. Cast as a whole for its second entry, the first, a function of the type
+   already, was cast along with it. */
+let element_casts_test = () => {
+  let steps = (~first, ~elem) => {
+    let (_, _, steps) =
+      work(
+        AtOnce.exp(
+          Printf.sprintf(
+            {|let f = fun n : Int -> n in let u : ? = 1 in
+let xs : [(%s, Int)] = %s in 0|},
+            first,
+            elem,
+          ),
+        ),
+      );
+    steps;
+  };
+  let cast = (~first, x) =>
+    steps(~first, ~elem=Printf.sprintf("[(%s, u)]", x))
+    - steps(~first, ~elem=Printf.sprintf("[(%s, 1)]", x));
+  check(
+    int,
+    "a function beside what is cast takes no more than a number",
+    cast(~first="Int", "2"),
+    cast(~first="Int -> Int", "f"),
   );
 };
 
@@ -440,6 +574,16 @@ let tests = (
       typed_test,
     ),
     test_case(
+      "An argument that grows from call to call: steps and nodes within budget",
+      `Quick,
+      growing_argument_test,
+    ),
+    test_case(
+      "Adds to a list of each kind: as many nodes for a long one",
+      `Quick,
+      adds_test,
+    ),
+    test_case(
       "Casts that change nothing take no steps",
       `Quick,
       needless_casts_test,
@@ -448,6 +592,16 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
+    ),
+    test_case(
+      "A builtin written in Hazel casts nothing",
+      `Quick,
+      builtin_casts_test,
+    ),
+    test_case(
+      "Of a tuple in a list, only what needs it is cast",
+      `Quick,
+      element_casts_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

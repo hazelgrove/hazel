@@ -149,6 +149,9 @@ let index_tail = (tail: list(entry)): unit => {
     });
 };
 
+let is_indexed_tail = (entries: list(entry)): bool =>
+  Option.exists(tail_index^, ~f=ix => phys_equal(entries, ix.tail));
+
 /* Whether lookups in CTX reach the indexed tail (for tests). */
 let ends_in_indexed_tail = (ctx: t): bool =>
   switch (tail_index^) {
@@ -374,6 +377,24 @@ module PhysEntries =
         Id.hash(id)
       | [LivelitEntry({ name, _ }), ..._] => String.hash(name);
   });
+
+/* The entries of ctx from its newest type entry on. What a type means in ctx
+   depends on no others, so two ctxs for which this is one object read every
+   type alike. */
+let type_scope = (ctx: t): list(entry) => {
+  let rec go = entries =>
+    switch (entries) {
+    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest]
+        when !is_indexed_tail(entries) =>
+      go(rest)
+    | [
+        VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_) | TVarEntry(_),
+        ..._,
+      ]
+    | [] => entries
+    };
+  go(ctx.entries);
+};
 
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
    (physically: a ctx some analysis consed onto it) to the same ctx with
