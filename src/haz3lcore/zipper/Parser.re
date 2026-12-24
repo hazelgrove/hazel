@@ -258,6 +258,17 @@ let split_settled =
    so the time would grow with the square of the length. The settled pieces are
    put aside at the first blank [min_segment_size] characters or more after the
    last time. */
+/* A parser exception reads as "the text did not parse", but not one that
+   says nothing about the text: a failed assertion, or running out of stack or
+   memory, is a fault of the program, and is raised again. */
+let none_on_parser_exn = (parse: unit => option('a)): option('a) =>
+  try(parse()) {
+  | (Assert_failure(_) | Stack_overflow | Out_of_memory) as exn => raise(exn)
+  | exn =>
+    print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
+    None;
+  };
+
 /* to_pieces, with the projectors typed along the way (`^^probe(` and the
    like) that the zipper pinned in its refractors: reading goes on with the
    same zipper after a cut, so its last state holds every piece's pins. */
@@ -272,14 +283,10 @@ let to_pieces_with_manuals =
     let* z = z;
     /* Disable auto_indent so Parser faithfully reproduces input without
      * adding spaces. Matches to_zipper's behavior. */
-    try(
+    none_on_parser_exn(() =>
       String.equal(c, "\r")
         ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
-    ) {
-    | exn =>
-      print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
-      None;
-    };
+    );
   };
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>

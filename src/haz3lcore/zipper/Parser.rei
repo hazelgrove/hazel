@@ -12,6 +12,9 @@ let to_zipper:
    if there are none. */
 let split_settled:
   (~root: Sort.t, Zipper.t) => option((Segment.t, Zipper.t));
+/* [parse()], with its exceptions read as None, but for a failed assertion,
+   Stack_overflow and Out_of_memory, which are raised again. */
+let none_on_parser_exn: (unit => option('a)) => option('a);
 /* The pieces [to_segment] reads, in order. Each ends at the last settled place
    at a blank, at least [min_segment_size] characters (100 by default) after
    the blank before; the last is what is left. */
