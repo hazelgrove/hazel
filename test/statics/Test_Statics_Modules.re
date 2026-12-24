@@ -389,12 +389,11 @@ let test_limitation_sig_too_narrow =
     |> parse_exp,
   );
 
-/* Sec 26: Label mismatch with hole type produces no error (limitation) */
-let test_limitation_label_mismatch_hole =
-  fully_consistent_typecheck(
-    "Limitation: label mismatch with hole type has no error",
-    {|let m : { let x : ? } = { let y = 1 } in m|},
-    Some(prod_entries([labeled("x", unknown(Hole(EmptyHole)))])),
+/* Sec 26: The module is not taken for the value of `x` */
+let test_label_mismatch_hole =
+  inconsistent_typecheck(
+    "Label mismatch with hole type",
+    {|let m : { let x : ? } = { let y = 1 } in m|} |> parse_exp,
   );
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -1285,6 +1284,84 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_module_reordered_members_match_sig =
+  Alcotest.test_case(
+    "A module's members match its signature regardless of order", `Quick, () =>
+    List.iter(
+      [
+        {|module M : { let x : Int; let y : Bool } = { let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module M : { let x : Int; let y : Bool } = { let x = "first"; let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module Outer : { module A : { let x : Int }; module B : { let y : Bool } } = { module B = { let y = true }; module A = { let x = 1 } } in (Outer.A.x, Outer.B.y)|},
+        {|let f = fun (m : { let x : Int; let y : Bool }) -> (m.x, m.y) in f({ let y = true; let x = 1 })|},
+      ],
+      ~f=src =>
+      Alcotest.check(
+        Alcotest.int,
+        src,
+        0,
+        src |> parse_exp |> statics |> errors |> List.length,
+      )
+    )
+  );
+
+let test_name_twice_in_sig =
+  Alcotest.test_case(
+    "A name twice in a signature is an error at the second, whatever it names",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "{ let x : Int; let x : Bool }",
+        "{ let x : Int; module x : { let a : Bool } }",
+        "{ module x : { let a : Bool }; let x : Int }",
+        "{ module x : { let a : Int }; module x : { let a : Bool } }",
+      ],
+      ~f=signature => {
+        let exp =
+          parse_exp("module M : " ++ signature ++ " = { let x = ? } in M");
+        let second = ref([]);
+        ignore(
+          Language.TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, ty) => {
+                switch (ty.term) {
+                | Sig([_, item]) =>
+                  second :=
+                    (
+                      switch (Language.ModuleHelpers.signature_name(item)) {
+                      | Some((_, Pat(p))) => [Language.IdTagged.rep_id(p)]
+                      | Some((_, MPat(mp))) => [
+                          Language.IdTagged.rep_id(mp),
+                        ]
+                      | Some(_)
+                      | None => []
+                      }
+                    )
+                /* Only the signature has two items. */
+                | _ => ()
+                };
+                continue(ty);
+              },
+            exp,
+          ),
+        );
+        Alcotest.(
+          check(
+            list(pair(testable(Util.Id.pp, Util.Id.equal), list(string))),
+          )
+        )(
+          signature,
+          List.map(second^, ~f=id => (id, ["DuplicateLabel"])),
+          statics(exp)
+          |> errors
+          |> List.map(~f=((id, marks)) =>
+               (id, List.map(marks, ~f=Language.Mark.Variants.to_name))
+             ),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1340,7 +1417,7 @@ let tests = (
     test_limitation_extra_member,
     test_limitation_extra_member_multi,
     test_limitation_sig_too_narrow,
-    test_limitation_label_mismatch_hole,
+    test_label_mismatch_hole,
     /* Module keyword tests */
     test_module_keyword_lowercase,
     test_module_keyword_capitalized,
@@ -1436,5 +1513,7 @@ let tests = (
     test_let_sig_unbound_type_reported_once,
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
+    test_module_reordered_members_match_sig,
+    test_name_twice_in_sig,
   ],
 );

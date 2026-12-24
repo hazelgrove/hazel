@@ -202,18 +202,15 @@ let programs = [
 ];
 
 /* What is said today of a signature with `type T`. */
-let unread_signature = (~selects: bool, ~written: string) =>
+let unread_signature = (~selects: bool) =>
   Unread(
-    [
-      "Broken expression",
-      "Can't shadow type Int",
-      "Expecting type "
-      ++ written
-      ++ " but got inconsistent type (start=Int, next=? -> Int, read=? -> ?)",
-    ]
+    ["Broken expression", "Can't shadow type Int"]
     @ (selects ? ["Label not found"] : [])
     @ [
       "Parse failure",
+      "Unexpected label next; no labels were expected",
+      "Unexpected label read; no labels were expected",
+      "Unexpected label start; no labels were expected",
       "Variable next is not bound",
       "Variable read is not bound",
       "Variable start is not bound",
@@ -240,13 +237,13 @@ let design =
           ~until=Hidden_types,
           name ++ ", T hidden",
           by_name(~signature=hidden, program),
-          unread_signature(~selects, ~written="Counter"),
+          unread_signature(~selects),
         ),
         line(
           ~until=Hidden_types,
           name ++ ", T hidden, written out",
           written_out(~signature=hidden, program),
-          unread_signature(~selects, ~written="()"),
+          unread_signature(~selects),
         ),
       ];
     },
@@ -262,16 +259,12 @@ let wide =
     (
       "wide literal",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
-      [
-        "{ let x = 1; let y = 2 }: Expecting type Int but got inconsistent type (x=Int, y=Int)",
-      ],
+      ["y: Unexpected label y; expecting label x"],
     ),
     (
       "wide list",
       "let l : [{ let x : Int }] = [{ let x = 1; let y = 2 }] in l",
-      [
-        "{ let x = 1; let y = 2 }: Expecting type Int but got inconsistent type (x=Int, y=Int)",
-      ],
+      ["y: Unexpected label y; expecting label x"],
     ),
   ]
   |> List.map(~f=((name, program, errors)) =>
@@ -287,7 +280,7 @@ let hidden_member =
     "module B : { type M; let y : M } = { type M = (Int, Int); let y = (true, 2) } in 1",
     Unread([
       "Broken expression",
-      "Expecting type () but got inconsistent type (y=(Bool, Int))",
+      "Unexpected label y; no labels were expected",
       "Variable y is not bound",
     ]),
   );
@@ -317,20 +310,50 @@ let at_signatures = [
         None,
         "a missing member",
         "{ let z = 1 }",
-        Errors(["{ let z = 1 }: Missing label x; expecting label x"]),
+        Errors([
+          "z: Unexpected label z; expecting label x",
+          "{ let z = 1 }: Missing label x; expecting label x",
+        ]),
       ),
       (
         None,
         "no member",
         "{}",
-        Errors(["{}: Expecting type Int but got inconsistent type ()"]),
+        Errors(["{}: Expecting type S but got inconsistent type ()"]),
+      ),
+      (
+        None,
+        "a member too many",
+        "{ let x = 1; let y = 2 }",
+        Errors(["y: Unexpected label y; expecting label x"]),
+      ),
+      (
+        None,
+        "a function too many, and a member of the wrong type",
+        "{ let g(n) = n; let x = true }",
+        Errors([
+          "g: Unexpected label g; expecting label x",
+          "true: Expecting type Int but got inconsistent type Bool",
+        ]),
+      ),
+      (
+        None,
+        "a member ascribed with the wrong type",
+        "{ let x : Bool = true }",
+        Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
+        "a member too many in a branch",
+        "(if true then { let x = 1 } else { let x = 2; let y = 3 })",
+        Errors(["y: Unexpected label y; expecting label x"]),
       ),
       (
         None,
         "a type for a value",
         "{ type x = Int }",
         Errors([
-          "{ type x = Int }: Expecting type Int but got inconsistent type ()",
+          "{ type x = Int }: Expecting type S but got inconsistent type ()",
         ]),
       ),
       /* A value is a tuple of one label, wherever one is asked for. */
@@ -375,6 +398,46 @@ let at_signatures = [
     takes: ".x",
     modules: [
       (None, "right", "{ let x = 1; let y = true }", Runs("1")),
+      (None, "in the other order", "{ let y = true; let x = 1 }", Runs("1")),
+      (
+        None,
+        "in the other order, as a name is bound again",
+        "{ let x = \"\"; let y = true; let x = 1 }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "in the other order, by one pattern",
+        "{ let (y, x) = (true, 1) }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "a member of the wrong type, in the other order",
+        "{ let y = true; let x = true }",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
+        "a member of the wrong type, by one pattern",
+        "{ let (y, x) = (1, 1) }",
+        Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+      ),
+      (
+        None,
+        "a member too many, in the other order",
+        "{ let z = 2; let y = true; let x = 1 }",
+        Errors(["z: Unexpected label z; expecting labels x, y"]),
+      ),
+      (
+        None,
+        "a member too many for one that is missing",
+        "{ let y = true; let z = 1 }",
+        Errors([
+          "z: Unexpected label z; expecting labels x, y",
+          "{ let y = true; let z = 1 }: Missing label x; expecting labels x, y",
+        ]),
+      ),
       (
         None,
         "a member of the wrong type",
@@ -418,6 +481,21 @@ let at_signatures = [
       ),
       (
         None,
+        "in other orders",
+        "{ let z = 2; let n = { let y = true; let x = 1 } }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "a member too many in it, and one beside it",
+        "{ let w = 1; let z = 2; let n = { let x = 1; let v = 1; let y = true } }",
+        Errors([
+          "v: Unexpected label v; expecting labels x, y",
+          "w: Unexpected label w; expecting labels n, z",
+        ]),
+      ),
+      (
+        None,
         "a member of the wrong type",
         "{ let n = { let x = true; let y = true }; let z = 2 }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
@@ -450,6 +528,21 @@ let at_signatures = [
         "right",
         "{ module n = { let x = 1; let y = true }; let z = 2 }",
         Runs("1"),
+      ),
+      (
+        None,
+        "in other orders",
+        "{ let z = 2; module n = { let y = true; let x = 1 } }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "a member too many in it, and one beside it",
+        "{ let w = 1; let z = 2; module n = { let x = 1; let v = 1; let y = true } }",
+        Errors([
+          "v: Unexpected label v; expecting labels x, y",
+          "w: Unexpected label w; expecting labels n, z",
+        ]),
       ),
       (
         None,
@@ -496,6 +589,103 @@ let at_signatures = [
     ],
   },
   {
+    signature: "{ module n : { let x : Int; let y : Int } }",
+    shown: "(n=(x=Int, y=Int))",
+    takes: ".n.x",
+    modules: [
+      (None, "right", "{ module n = { let y = 2; let x = 1 } }", Runs("1")),
+      (
+        None,
+        "the members of its module by themselves",
+        "{ let x = 1; let y = 2 }",
+        Errors([
+          "x: Unexpected label x; expecting label n",
+          "y: Unexpected label y; expecting label n",
+          "{ let x = 1; let y = 2 }: Expecting a tuple of 1 element but got 2 elements; missing label n",
+        ]),
+      ),
+      (
+        None,
+        "a member too many",
+        "{ module n = { let x = 1; let z = 3; let y = 2 } }",
+        Errors(["z: Unexpected label z; expecting labels x, y"]),
+      ),
+      (
+        None,
+        "a module too many",
+        "{ module o = { let x = 1 }; module n = { let x = 1; let y = 2 } }",
+        Errors(["o: Unexpected label o; expecting label n"]),
+      ),
+    ],
+  },
+  {
+    signature: "{ module n : { let x : Int } }",
+    shown: "(n=(x=Int))",
+    takes: ".n.x",
+    modules: [
+      (None, "right", "{ module n = { let x = 1 } }", Runs("1")),
+      (
+        None,
+        "the member of its module by itself",
+        "{ let x = 1 }",
+        Errors([
+          "x: Unexpected label x; expecting label n",
+          "{ let x = 1 }: Missing label n; expecting label n",
+        ]),
+      ),
+      (
+        None,
+        "a member too many",
+        "{ module n = { let x = 1; let y = 2 } }",
+        Errors(["y: Unexpected label y; expecting label x"]),
+      ),
+    ],
+  },
+  {
+    /* A name twice: the error is in the signature, at the second. */
+
+    signature: "{ let x : Int; let x : Bool }",
+    shown: "(x=?)",
+    takes: ".x",
+    modules: [
+      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+    ],
+  },
+  {
+    signature: "{ let x : Int; module x : { let a : Bool } }",
+    shown: "(x=?)",
+    takes: ".x",
+    modules: [
+      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+    ],
+  },
+  {
+    signature: "{ module x : { let a : Bool }; let x : Int; let y : Int }",
+    shown: "(x=?, y=Int)",
+    takes: ".y",
+    modules: [
+      (
+        None,
+        "a module",
+        "{ let y = 1; let x = true }",
+        Errors(["x: Duplicate label"]),
+      ),
+    ],
+  },
+  {
+    signature: "{ module x : { let a : Int }; module x : { let a : Bool } }",
+    shown: "(x=?)",
+    takes: ".x.a",
+    modules: [
+      (
+        None,
+        "a module",
+        "{ module x = { let a = true } }",
+        Errors(["x: Duplicate label"]),
+      ),
+    ],
+  },
+  {
     signature: "{ type T = Int; let x : T; let y : T -> Bool }",
     shown: "(x=Int, y=Int -> Bool)",
     takes: ".x",
@@ -504,6 +694,12 @@ let at_signatures = [
         None,
         "right",
         "{ type T = Int; let x = 1; let y(n) = n < 1 }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "in another order",
+        "{ let y(n) = n < 1; type T = Int; let x = 1 }",
         Runs("1"),
       ),
       (
@@ -682,7 +878,9 @@ and fault =
   | Right
   | Missing
   | Wrong_type
-  | Wrong_kind;
+  | Wrong_kind
+  /* Only in the module. */
+  | Too_many;
 
 let rec ty_text =
   fun
@@ -695,19 +893,45 @@ let rec signature_text = (members: list(member)): string =>
   "{ "
   ++ String.concat(
        ~sep="; ",
-       List.map(
+       List.filter_map(
          members,
          ~f=
            fun
-           | Value(x, ty, _) => "let " ++ x ++ " : " ++ ty_text(ty)
-           | Type(name, ty, _) => "type " ++ name ++ " = " ++ ty_text(ty)
+           | Value(_, _, Too_many)
+           | Module(_, _, _, Too_many) => None
+           | Value(x, ty, _) => Some("let " ++ x ++ " : " ++ ty_text(ty))
+           | Type(name, ty, _) =>
+             Some("type " ++ name ++ " = " ++ ty_text(ty))
            | Module(keyword, x, members, _) =>
-             keyword ++ " " ++ x ++ " : " ++ signature_text(members),
+             Some(keyword ++ " " ++ x ++ " : " ++ signature_text(members)),
        ),
      )
   ++ " }";
 
-let rec module_text = (types, members: list(member)): string => {
+/* The items in another order, drawn by the numbers: but the types stay in
+   theirs, as one may name another. A module's values name none. */
+let reorder = (order: list(int), items: list((member, 'a))): list('a) => {
+  let is_type = ((member, _)) =>
+    switch (member) {
+    | Type(_) => true
+    | Value(_)
+    | Module(_) => false
+    };
+  let key = i => List.nth(order, i) |> Option.value(~default=i);
+  let drawn =
+    List.mapi(items, ~f=(i, item) => (key(i), item))
+    |> List.stable_sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
+    |> List.map(~f=snd);
+  List.folding_map(
+    drawn, ~init=List.filter(items, ~f=is_type), ~f=(types, item) =>
+    switch (types) {
+    | [first, ...rest] when is_type(item) => (rest, snd(first))
+    | _ => (types, snd(item))
+    }
+  );
+};
+
+let rec module_text = (~order=[], types, members: list(member)): string => {
   let rec value = (types, ty) =>
     switch (ty) {
     | Int => "1"
@@ -726,6 +950,7 @@ let rec module_text = (types, members: list(member)): string => {
           types,
           Some("type " ++ x ++ " = Int"),
         )
+      | Value(x, _, Too_many) => (types, Some("let " ++ x ++ " = 1"))
       | Value(x, ty, Right) => (
           types,
           Some("let " ++ x ++ " = " ++ value(types, ty)),
@@ -735,9 +960,15 @@ let rec module_text = (types, members: list(member)): string => {
           types,
           Some("let " ++ x ++ " = \"\""),
         )
-      | Module(keyword, x, members, Right) => (
+      | Module(keyword, x, members, Right | Too_many) => (
           types,
-          Some(keyword ++ " " ++ x ++ " = " ++ module_text(types, members)),
+          Some(
+            keyword
+            ++ " "
+            ++ x
+            ++ " = "
+            ++ module_text(~order, types, members),
+          ),
         )
       | Type(name, ty, fault) =>
         /* What the signature's type is, read where it is declared. */
@@ -752,7 +983,9 @@ let rec module_text = (types, members: list(member)): string => {
         (
           [(name, meant(ty)), ...types],
           switch (fault) {
-          | Right => Some("type " ++ name ++ " = " ++ ty_text(ty))
+          /* A type too many is no error yet. */
+          | Right
+          | Too_many => Some("type " ++ name ++ " = " ++ ty_text(ty))
           | Missing => None
           | Wrong_type => Some("type " ++ name ++ " = String")
           | Wrong_kind => Some("type " ++ name ++ "(a) = a")
@@ -760,6 +993,7 @@ let rec module_text = (types, members: list(member)): string => {
         );
       }
     );
+  let items = reorder(order, List.zip_exn(members, items));
   "{ " ++ String.concat(~sep="; ", List.filter_opt(items)) ++ " }";
 };
 
@@ -771,6 +1005,7 @@ let gen_members: QCheck.Gen.t(list(member)) = {
       (1, return(Missing)),
       (1, return(Wrong_type)),
       (1, return(Wrong_kind)),
+      (1, return(Too_many)),
     ]);
   let ty = types =>
     oneof([
@@ -796,7 +1031,22 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             (
               2,
               map2(
-                (name, ty) => (Type(name, ty, fault), [name, ...types]),
+                (name, ty) =>
+                  (
+                    /* The signature's own types may name it. */
+                    Type(
+                      name,
+                      ty,
+                      switch (fault) {
+                      | Too_many => Right
+                      | Right
+                      | Missing
+                      | Wrong_type
+                      | Wrong_kind => fault
+                      },
+                    ),
+                    [name, ...types],
+                  ),
                 oneof_list(["T", "U"]),
                 ty(types),
               ),
@@ -837,26 +1087,31 @@ let value_and_errors = (program: string): list(string) => {
   [value_of(exp), ...errors];
 };
 
+let gen_order: QCheck.Gen.t(list(int)) =
+  QCheck.Gen.(list_size(return(4), int_range(0, 9)));
+
 /* By its name, by a name for that, and as the signature of a member. */
 let named_signature =
   QCheck.Test.make(
     ~name="A module checked at a signature and at a name for it is the same",
     ~count=60,
     QCheck.make(
-      QCheck.Gen.(triple(gen_members, oneof_list(ways), bool)),
-      ~print=((members, (way, _), nested)) =>
+      QCheck.Gen.(
+        triple(pair(gen_members, gen_order), oneof_list(ways), bool)
+      ),
+      ~print=(((members, order), (way, _), nested)) =>
       String.concat(
         ~sep="\n",
         [
           way ++ (nested ? ", nested" : ""),
           signature_text(members),
-          module_text([], members),
+          module_text(~order, [], members),
         ],
       )
     ),
-    ((members, (_, program), nested)) => {
+    (((members, order), (_, program), nested)) => {
       let signature = signature_text(members);
-      let m = module_text([], members);
+      let m = module_text(~order, [], members);
       let at = signature =>
         nested
           ? program(
@@ -883,6 +1138,122 @@ let named_signature =
     },
   );
 
+/* What a module's faults are to give, each once: a member too many at its name,
+   one of the wrong type at its definition, and those that are missing at the
+   module. */
+let rec errors_of_faults = (members: list(member)): list(string) => {
+  let is_missing =
+    fun
+    | Value(_, _, Missing | Wrong_kind)
+    | Module(_, _, _, Missing | Wrong_kind) => true
+    | Value(_)
+    | Module(_)
+    | Type(_) => false;
+  (
+    List.exists(members, ~f=is_missing) ? ["module: ExpectationMismatch"] : []
+  )
+  @ List.concat_map(members, ~f=member =>
+      switch (member) {
+      | Value(x, _, Too_many)
+      | Module(_, x, _, Too_many) => [x ++ ": InvalidLabel"]
+      | Value(_, _, Wrong_type)
+      | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
+      | Module(_, _, members, Right) => errors_of_faults(members)
+      | Value(_)
+      | Module(_)
+      | Type(_) => []
+      }
+    );
+};
+
+/* The errors at each term, each as often as it is there. Those on types are left
+   out: a module's types are not compared with the signature's yet, but one that
+   is missing may be named by another. */
+let errors_by_term = (program: string): list(string) => {
+  let seen = Hash_set.create((module Id));
+  Id.Map.fold(
+    Test_Statics_Prelude.statics(read(program)),
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, acc) => {
+      let marks = Info.marks_of(info);
+      let id = Info.id_of(info);
+      let on_type =
+        switch (Info.sort_of(info)) {
+        | Typ => true
+        /* Only types are left out. */
+        | _ => false
+        };
+      if (on_type || List.is_empty(marks) || Hash_set.mem(seen, id)) {
+        acc;
+      } else {
+        Hash_set.add(seen, id);
+        let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
+        let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
+        List.map(marks, ~f=mark =>
+          term ++ ": " ++ Mark.Variants.to_name(mark)
+        )
+        @ acc;
+      };
+    },
+  );
+};
+
+/* A type that names itself is recursive, and no module here is of one. */
+let rec names_no_type_in_itself = (members: list(member)): bool =>
+  List.for_all(members, ~f=member =>
+    switch (member) {
+    | Type(name, ty, _) =>
+      let rec free = (
+        fun
+        | Int
+        | Bool => true
+        | List(ty) => free(ty)
+        | Named(other) => !String.equal(name, other)
+      );
+      free(ty);
+    | Module(_, _, members, _) => names_no_type_in_itself(members)
+    | Value(_) => true
+    }
+  );
+
+let faults_are_errors =
+  QCheck.Test.make(
+    ~name="Each fault of a module is one error, at the member, in any order",
+    ~count=60,
+    QCheck.make(
+      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+      ~print=(((members, order), (_, program))) =>
+      program(signature_text(members), "", module_text(~order, [], members))
+    ),
+    (((members, order), (_, program))) => {
+      QCheck.assume(names_no_type_in_itself(members));
+      let expected = errors_of_faults(members);
+      let found =
+        errors_by_term(
+          program(
+            signature_text(members),
+            "",
+            module_text(~order, [], members),
+          ),
+        );
+      /* A value where a tuple of one label is expected has its error twice, on
+         itself and as the tuple's entry. */
+      let sorted = errors => {
+        let (at_value, others) =
+          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\"\":"));
+        List.dedup_and_sort(at_value, ~compare=String.compare)
+        @ List.sort(others, ~compare=String.compare);
+      };
+      List.equal(String.equal, sorted(expected), sorted(found))
+      || QCheck.Test.fail_report(
+           String.concat(
+             ~sep="\n",
+             ["expected:"] @ sorted(expected) @ ["found:"] @ sorted(found),
+           ),
+         );
+    },
+  );
+
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -891,5 +1262,8 @@ let tests = (
   @ checked_at
   @ one_value
   @ module_for_a_value
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, named_signature)],
+  @ List.map(
+      [named_signature, faults_are_errors],
+      ~f=QCheck_alcotest.to_alcotest(~speed_level=`Quick),
+    ),
 );

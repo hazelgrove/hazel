@@ -11,12 +11,20 @@ type type_export = {
 
 type value_export = {
   name: Var.t,
+  /* What has the member's type: its name, or `f(x)` for a function's. */
   pat: Pat.t,
+  /* Its name, where an error about it is shown. */
+  name_pat: Pat.t,
 };
 
 type lowered = {
   expanded: Exp.t,
+  /* In the order of the signature's members, where there is one. */
   value_exports: list(value_export),
+  /* Those that the signature does not have, each with its error. */
+  too_many: list((value_export, list(Mark.t))),
+  /* Whether each member of the signature is there. */
+  none_missing: bool,
 };
 
 /* Collect module variable references from type annotations.
@@ -158,25 +166,37 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              FunctionSugar.add_binder_infos). Searching it by name could
              land on a parameter that shadows the function, e.g.
              `let g(x)(g) = …`. */
-          let is_funlet = Option.is_some(FunctionSugar.detect(pat));
+          let funlet = FunctionSugar.detect(pat);
           modlet_bound_vars(pat)
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
-               {
-                 name,
-                 pat: is_funlet ? pat : pat_for_bound_name(name, pat),
+               switch (funlet) {
+               | Some((f_name, _, _)) => {
+                   name,
+                   pat,
+                   name_pat: pat_for_bound_name(name, f_name),
+                 }
+               | None =>
+                 let pat = pat_for_bound_name(name, pat);
+                 {
+                   name,
+                   pat,
+                   name_pat: pat,
+                 };
                }
              );
         | ModuleMod(mp, _) =>
           let pat = mpat_to_pat(mp);
           MPat.names(mp)
           |> List.filter(~f=keep)
-          |> List.map(~f=name =>
+          |> List.map(~f=name => {
+               let pat = pat_for_bound_name(name, pat);
                {
                  name,
-                 pat: pat_for_bound_name(name, pat),
-               }
-             );
+                 pat,
+                 name_pat: pat,
+               };
+             });
         | ModType(_, _)
         | ModExp(_)
         | Invalid(_)
@@ -406,9 +426,53 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
-  let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
-  let value_exports = value_exports(items);
+/* A module's members beside those of its signature `ana`, by the rules for the
+   entries of a tuple that is written out: in the signature's order, and those
+   that it does not have, each with its error. */
+let match_signature =
+    (ctx: Ctx.t, ana: Typ.t, exports: list(value_export))
+    : (list(value_export), list((value_export, list(Mark.t))), bool) =>
+  switch (LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)) {
+  | None => (exports, [], false)
+  | Some(names) =>
+    let entries =
+      List.map(exports, ~f=export => TupleEntry.labeled(export.name, export));
+    let expected_labels =
+      LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
+    let (matched, _, _) =
+      LabeledTupleStaticsHelpers.match_entries(
+        ctx,
+        ~expected_labels,
+        ana,
+        entries,
+      );
+    let too_many =
+      List.filter_map(entries, ~f=entry =>
+        switch (entry) {
+        | Grammar.Labeled(_, l, export) =>
+          switch (
+            LabeledTupleStaticsHelpers.(
+              check_label(~expected_labels, ~first_labels=no_labels, l)
+            )
+          ) {
+          | [] => None
+          | marks => Some((export, marks))
+          }
+        | Unlabeled(_) => None
+        }
+      );
+    let given = String.Set.of_list(List.map(exports, ~f=e => e.name));
+    (
+      List.map(matched, ~f=((_, entry)) => TupleEntry.value(entry)),
+      too_many,
+      List.for_all(names, ~f=Set.mem(given)),
+    );
+  };
+
+let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
+  let ana_labels = extract_ana_labels(ana);
+  let (value_exports, too_many, none_missing) =
+    match_signature(ctx, ana, value_exports(items));
   /* The signature is of the last item of each name, the one that is exported. */
   let (expanded, _) =
     List.fold_right(
@@ -425,8 +489,67 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   {
     expanded,
     value_exports,
+    too_many,
+    none_missing,
   };
 };
+
+/* The members of other types than the signature `ana` has for them, each with
+   its error. `actual` is the module's type. What a pattern was ascribed with
+   (modlet_pat) is of the signature's type, its definition having the error. */
+let of_other_types =
+    (ctx: Ctx.t, ~ana: Typ.t, ~actual: Typ.t, exports: list(value_export))
+    : list((value_export, list(Mark.t))) => {
+  let expected = extract_ana_labels(ana);
+  let actual = extract_ana_labels(actual);
+  let type_of = (labels, { name, _ }) =>
+    List.Assoc.find(labels, name, ~equal=String.equal);
+  List.filter_map(exports, ~f=export =>
+    switch (type_of(expected, export), type_of(actual, export)) {
+    | (Some(ana), Some(syn)) =>
+      StaticsBase.expectation_mismatch_mark(
+        ~met=Typ.meet(ctx, ana, syn),
+        ana,
+        syn,
+      )
+      |> Option.map(~f=mark => (export, [mark]))
+    | (Some(_), None)
+    | (None, _) => None
+    }
+  );
+};
+
+let mark_members =
+    (members: list((value_export, list(Mark.t))), m: StaticsBase.Map.t)
+    : StaticsBase.Map.t =>
+  List.fold(members, ~init=m, ~f=(m, ({ name_pat, _ }, marks)) =>
+    StaticsBase.append_mark_any(m, Pat(name_pat), marks)
+  );
+
+/* The name an item of a signature declares a value or a module by, and where. */
+let signature_name = (item: Sig.t): option((Var.t, Any.t)) =>
+  switch (item.term) {
+  | SigLet(pat) =>
+    Typ.sig_let_field(pat)
+    |> Option.map(~f=((name, _)) =>
+         (name, Grammar.Pat(pat_for_bound_name(name, pat)))
+       )
+  | SigModule(mp) =>
+    let rec at = (mp: MPat.t): MPat.t =>
+      switch (mp.term) {
+      | Asc(mp, _) => at(mp)
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => mp
+      };
+    Typ.sig_module_field(mp)
+    |> Option.map(~f=((name, _)) => (name, Grammar.MPat(at(mp))));
+  | SigType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
 
 /* Recursively strip ascription annotations from module patterns
    in let/tyalias expressions. */
@@ -510,7 +633,7 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({ name, pat }) => {
+    |> List.map(~f=({ name, pat, _ }) => {
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ ty, ctx: pat_ctx, _ }) =>
