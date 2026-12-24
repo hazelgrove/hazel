@@ -293,6 +293,16 @@ let keep_malformed_labels_in =
   | None => arg_info
   };
 
+/* The type of an argument tuple, given its entries' values and their types. They
+   are written without labels, so they have none, as in any tuple. */
+let type_of_arguments = (arguments: list((Exp.t, Typ.t))): Typ.t =>
+  Prod(
+    List.map(arguments, ~f=((e, ty)) =>
+      LabeledTupleStaticsHelpers.type_of_unlabeled(e, ty)
+    ),
+  )
+  |> Typ.temp;
+
 /* A builtin reads its argument tuple's type and marks its own way. The rest of
    the tuple's info stands as the tuple rule made it. */
 let retype_argument =
@@ -396,9 +406,10 @@ let handle_tuple_operation =
       let m = mark_labels(labs, labels, m);
 
       let args_typ =
-        Typ.to_product(
-          [tup_info.elab_syn_ty] @ List.map(~f=__ => unknown, labs),
-        );
+        type_of_arguments([
+          (tup, tup_info.elab_syn_ty),
+          ...List.map(labs, ~f=lab => (lab, unknown)),
+        ]);
 
       let m =
         retype_argument(arg_info, ~elab_syn_ty=args_typ, ~syn_ty=args_typ, m);
@@ -588,11 +599,15 @@ let group_by_label_statics =
         retype_argument(
           arg_info,
           ~elab_syn_ty=
-            Prod([Unlabeled(table_info.elab_syn_ty), Unlabeled(unknown)])
-            |> Typ.temp,
+            type_of_arguments([
+              (table, table_info.elab_syn_ty),
+              (pivot_label, unknown),
+            ]),
           ~syn_ty=
-            Prod([Unlabeled(table_info.syn_ty), Unlabeled(unknown)])
-            |> Typ.temp,
+            type_of_arguments([
+              (table, table_info.syn_ty),
+              (pivot_label, unknown),
+            ]),
           m,
         );
 
