@@ -1500,34 +1500,50 @@ module RuntimeSafeElaboration = {
             },
       );
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name="No type in an elaborated term names an alias",
-        ~count=500,
-        QCheck_Util.arb_exp_full(),
-        e => {
-          let program =
-            E.ty_alias(
-              TP.var("Number"),
-              T.int(),
-              E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
-            );
-          switch (unresolved_type_names(dhexp_of_uexp(program))) {
-          | [] => true
-          | names =>
-            QCheck.Test.fail_reportf(
-              "names %s",
-              String.concat(~sep=", ", names),
-            )
-          };
-        },
-      ),
+    QuickAndSlow.law(
+      ~quick=100,
+      ~count=500,
+      "No type in an elaborated term names an alias",
+      QCheck_Util.arb_exp_full(),
+      e => {
+        let program =
+          E.ty_alias(
+            TP.var("Number"),
+            T.int(),
+            E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
+          );
+        switch (unresolved_type_names(dhexp_of_uexp(program))) {
+        | [] => true
+        | names =>
+          QCheck.Test.fail_reportf(
+            "names %s",
+            String.concat(~sep=", ", names),
+          )
+        };
+      },
     );
   };
 
+  /* As [names_no_alias], of a program with an error of its own. */
+  let erroneous_names_no_alias = (name: string, src: string) =>
+    test_case("No alias in the elaboration of " ++ name, `Quick, () =>
+      check(
+        list(string),
+        "names",
+        [],
+        unresolved_type_names(dhexp_of_uexp(parse_exp(src))),
+      )
+    );
+
   let alias_tests = [
-    no_alias_in_any_elaboration,
+    erroneous_names_no_alias(
+      "a sum with an entry that is no constructor",
+      "type T = Int in () @<(+ [T])>",
+    ),
+    erroneous_names_no_alias(
+      "a parameterized sum with an entry that is no constructor",
+      "type T(a) = + [a] + A(a) in () @<T(Int)>",
+    ),
     names_no_alias(
       "a constructor and a constructor pattern",
       "type T = + A(Int) in type S = T in let x : S = A(1) in case x | A(n) => A(n) end",
@@ -1622,21 +1638,23 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  let tests = [
-    implemented_builtin,
-    unimplemented_builtin(~kind="an unknown name", "x"),
-    unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
-    unimplemented_builtin(~kind="a constant", "pi"),
-    constructor_pattern_keeps_its_type(
-      ~name="A constructor pattern keeps its type when checked again",
-      Some("+ B"),
-    ),
-    constructor_pattern_keeps_its_type(
-      ~name="A free constructor pattern stays free when checked again",
-      None,
-    ),
-    ...alias_tests,
-  ];
+  let tests =
+    [
+      implemented_builtin,
+      unimplemented_builtin(~kind="an unknown name", "x"),
+      unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
+      unimplemented_builtin(~kind="a constant", "pi"),
+      constructor_pattern_keeps_its_type(
+        ~name="A constructor pattern keeps its type when checked again",
+        Some("+ B"),
+      ),
+      constructor_pattern_keeps_its_type(
+        ~name="A free constructor pattern stays free when checked again",
+        None,
+      ),
+    ]
+    @ no_alias_in_any_elaboration
+    @ alias_tests;
 };
 
 let tests = [
