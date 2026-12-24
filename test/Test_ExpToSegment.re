@@ -435,6 +435,35 @@ let tests = (
           Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
           "{ (4  (1; 2)); 3 }",
         );
+        /* A type item whose body holds an unenclosed sequence keeps parens
+           so `;` stays inside the item, in both modules and signatures. */
+        let seq_typ = Typ.unknown(Hole(MultiHole([Exp(sequence)])));
+        check_item(
+          Mod.mod_type(TPat.var("t"), seq_typ),
+          "{ type t = (1; 2); 3 }",
+        );
+        check_item(
+          Mod.mod_type(TPat.var("t"), Typ.rec_(TPat.var("a"), seq_typ)),
+          "{ type t = (rec a -> 1; 2); 3 }",
+        );
+        check(
+          string,
+          "signature type item with sequence",
+          "1:{ type t = (1; 2); let x }",
+          print_seg(
+            exp_to_segment(
+              Exp.asc(
+                Exp.int(1),
+                Language.Typ.fresh(
+                  Sig([
+                    Language.Sig.fresh(SigType(TPat.var("t"), seq_typ)),
+                    Language.Sig.fresh(SigLet(Pat.var("x"))),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        );
       },
     ),
     test_case(

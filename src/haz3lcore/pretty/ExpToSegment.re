@@ -660,16 +660,119 @@ let paren_typ_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* An item ends at a `;`, and among items `let`, `type` and `module`
+   open an item, not an expression's `… in` form. So a
+   definition takes parens when it opens with one of those, or when its
+   last part is a sequence that nothing closes (`fun x -> a; b`). Any
+   other reads the same without them (`let f = fun x -> x`). */
+let rec exp_needs_item_parens = (~at_start, e: Exp.t): bool =>
+  switch (e.term) {
+  | Seq(_) => true
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | ModuleExp(_, _, body) =>
+    at_start || exp_needs_item_parens(~at_start=false, body)
+  | Fun(_, body, _, _)
+  | FixF(_, body, _)
+  | TypFun(_, body, _)
+  | Forall(_, body)
+  | Use(_, body)
+  | Filter(_, body)
+  | If(_, _, body)
+  | DynamicErrorHole(body, _) => exp_needs_item_parens(~at_start=false, body)
+  | MultiHole(pieces) when reads_as_items(e.annotation, pieces) => true
+  /* If a hole's last piece stays bare, a `;` inside it still ends the item. */
+  | MultiHole(pieces) =>
+    switch (List.last(pieces)) {
+    | Some(Exp(e)) => exp_needs_item_parens(~at_start=false, e)
+    | Some(
+        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
+        Any(_),
+      )
+    | None => false
+    }
+  /* A term that has left the type would be an item of its own. */
+  | Asc(_, t) => holds_terms(t)
+  /* Atomic or delimited forms and operators whose trailing operand
+     has already been parenthesized at a tighter precedence. */
+  | Projector(_)
+  | Invalid(_)
+  | EmptyHole
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Parens(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_) => false
+  };
+
+let rec typ_needs_item_parens = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    reads_as_items(typ.annotation, pieces)
+    || (
+      switch (List.last(pieces)) {
+      | Some(Exp(e)) => exp_needs_item_parens(~at_start=false, e)
+      | Some(Typ(t)) => typ_needs_item_parens(t)
+      | Some(
+          Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+          Label(_) |
+          Any(_),
+        )
+      | None => false
+      }
+    )
+  | Rec(_, t)
+  | Poly(_, t) => typ_needs_item_parens(t)
+  | Arrow(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Prod(_)
+  | Sum(_)
+  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | ProofOf(_)
+  | List(_)
+  | Sig(_) => false
+  };
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   keeps its parens. */
+   and `{ type t = (fun x -> 1; 2) }` keep their parens. */
 let paren_item_typ =
     (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
-  switch (parenthesization, typ.term) {
-  | (Defensive, Unknown(Hole(MultiHole(pieces))))
-      when reads_as_items(typ.annotation, pieces) =>
-    Typ.fresh(Parens(typ))
+  switch (parenthesization) {
+  | Defensive when typ_needs_item_parens(typ) => Typ.fresh(Parens(typ))
   /* what `paren_typ_at` does at any place that is a type's own */
-  | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
+  | Defensive
+  | Structural => paren_typ_at(~parenthesization, Precedence.min, typ)
   };
 
 let paren_typ_assoc_at =
@@ -1405,81 +1508,12 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  /* An item ends at a `;`, and among items `let`, `type` and `module`
-     open an item, not an expression's `… in` form. So a
-     definition takes parens when it opens with one of those, or when its
-     last part is a sequence that nothing closes (`fun x -> a; b`). Any
-     other reads the same without them (`let f = fun x -> x`). */
-  let rec needs_parens = (~at_start, e: Exp.t): bool =>
-    switch (e.term) {
-    | Seq(_) => true
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body) =>
-      at_start || needs_parens(~at_start=false, body)
-    | Fun(_, body, _, _)
-    | FixF(_, body, _)
-    | TypFun(_, body, _)
-    | Forall(_, body)
-    | Use(_, body)
-    | Filter(_, body)
-    | If(_, _, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
-    | MultiHole(pieces) when reads_as_items(e.annotation, pieces) => true
-    /* If a hole's last piece stays bare, a `;` inside it still ends the item. */
-    | MultiHole(pieces) =>
-      switch (List.last(pieces)) {
-      | Some(Exp(e)) => needs_parens(~at_start=false, e)
-      | Some(
-          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-          MPat(_) |
-          Label(_) |
-          Any(_),
-        )
-      | None => false
-      }
-    /* A term that has left the type would be an item of its own. */
-    | Asc(_, t) => holds_terms(t)
-    /* Atomic or delimited forms and operators whose trailing operand
-       has already been parenthesized at a tighter precedence. */
-    | Projector(_)
-    | Invalid(_)
-    | EmptyHole
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | ProofObject(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | Test(_)
-    | HintedTest(_)
-    | Closure(_)
-    | Parens(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_) => false
-    };
   let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
     switch (parenthesization) {
     | Structural => e
     | Defensive =>
-      needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
+      exp_needs_item_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
