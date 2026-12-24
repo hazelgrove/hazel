@@ -267,6 +267,7 @@ let with_live_environment = (page: Page.Model.t): Page.Model.t =>
   |> page_update(Globals(SetFontMetrics(measured_metrics)))
   |> page_update(Globals(SetMetaDown(true)))
   |> page_update(Globals(SetSettingsFilter("probe")))
+  |> page_update(Globals(Set(SetAutoprobe(All))))
   |> page_update(Globals(UpdateVisibleRows(scrolled_rows)));
 
 let check_live_environment =
@@ -308,6 +309,18 @@ let import_all_keeps_environment = () => {
     ~label="FinishImportAll (same editor)",
     ~expect_rows=Some(scrolled_rows),
     after_same.globals,
+  );
+
+  /* Same editor, but auto-probe was turned off after the rows were measured:
+     scrolling has not been tracked since, so they are measured again. */
+  let probes_off =
+    same_editor |> page_update(Globals(Set(SetAutoprobe(Off))));
+  let after_off =
+    probes_off |> page_update(Globals(FinishImportAll(Some(data))));
+  check_live_environment(
+    ~label="FinishImportAll (auto-probe off)",
+    ~expect_rows=None,
+    after_off.globals,
   );
 
   /* Different editor key (Scratch -> imported Tutorial): visible rows reset
