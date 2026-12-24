@@ -130,41 +130,44 @@ let first_token = (p: Piece.t): option(Token.t) =>
  * token-to-token space runs to policy width); recurse into children,
  * including the shard<->child junctions (a tile's child segment sits
  * between two shard tokens) */
-let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
-  switch (seg) {
-  | [] => []
-  | [p] => [normalize_piece(~canonicalize, p)]
-  | [p1, ...rest] =>
-    let p1 = normalize_piece(~canonicalize, p1);
-    let (run, rest) =
-      canonicalize ? Segment.split_space_run(rest) : ([], rest);
-    switch (last_token(p1), rest) {
-    | (Some(a), [p2, ..._]) =>
-      switch (first_token(p2)) {
-      | Some(b) =>
-        /* canonicalize: policy-confident junctions get exactly their
-           canonical spacing (inserting or deleting); elsewhere an
-           existing run collapses to one space and a bare junction is
-           preserved as authored (gaining a space only for glom
-           repair). Repair mode (run always []) only ever inserts. */
-        let sep =
-          if (canonicalize) {
-            switch (canonical_sep(p1, a, p2, b), run) {
-            | (Some(true), []) => [space()]
-            | (Some(true), [first, ..._]) => [first]
-            | (Some(false), _) => []
-            | (None, []) => needs_space(a, b) ? [space()] : []
-            | (None, [first, ..._]) => [first]
+let rec go = (~canonicalize=false, seg: Segment.t): Segment.t => {
+  let rec loop = (acc: Segment.t, seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [p] => List.rev([normalize_piece(~canonicalize, p), ...acc])
+    | [p1, ...rest] =>
+      let p1 = normalize_piece(~canonicalize, p1);
+      let (run, rest) =
+        canonicalize ? Segment.split_space_run(rest) : ([], rest);
+      switch (last_token(p1), rest) {
+      | (Some(a), [p2, ..._]) =>
+        switch (first_token(p2)) {
+        | Some(b) =>
+          /* canonicalize: policy-confident junctions get exactly their
+             canonical spacing (inserting or deleting); elsewhere an
+             existing run collapses to one space and a bare junction is
+             preserved as authored (gaining a space only for glom
+             repair). Repair mode (run always []) only ever inserts. */
+          let sep =
+            if (canonicalize) {
+              switch (canonical_sep(p1, a, p2, b), run) {
+              | (Some(true), []) => [space()]
+              | (Some(true), [first, ..._]) => [first]
+              | (Some(false), _) => []
+              | (None, []) => needs_space(a, b) ? [space()] : []
+              | (None, [first, ..._]) => [first]
+              };
+            } else {
+              needs_space(a, b) ? [space()] : [];
             };
-          } else {
-            needs_space(a, b) ? [space()] : [];
-          };
-        [p1] @ sep @ go(~canonicalize, rest);
-      | None => [p1] @ run @ go(~canonicalize, rest)
-      }
-    | _ => [p1] @ run @ go(~canonicalize, rest)
+          loop(List.rev_append(sep, [p1, ...acc]), rest);
+        | None => loop(List.rev_append(run, [p1, ...acc]), rest)
+        }
+      | _ => loop(List.rev_append(run, [p1, ...acc]), rest)
+      };
     };
-  }
+  loop([], seg);
+}
 and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
