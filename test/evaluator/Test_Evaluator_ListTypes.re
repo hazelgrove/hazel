@@ -157,16 +157,21 @@ let constructed = (rs): (string, string) => {
   let ty = random_ty(~depth=1, rs);
   let tys = List.init(3, ~f=_ => less(ty, rs));
   let label = below(3, rs) == 0 ? "a=" : "";
+  /* Or of a recursive tuple of one label, which lifts no value, and of its
+     unrolling, which does */
+  let recursive = below(4, rs) == 0;
+  let printed =
+    List.map(tys, ~f=ty =>
+      recursive
+        ? List.nth_exn(
+            ["R", "(a = R -> Int)", "(a = ? -> Int)"],
+            below(3, rs),
+          )
+        : f("(%s%s)", label, print_ty(ty))
+    );
   let decls =
-    List.mapi(tys, ~f=(i, ty) =>
-      f(
-        "type S%d = + N + B((%s%s), S%d) + L([S%d]) in",
-        i,
-        label,
-        print_ty(ty),
-        i,
-        i,
-      )
+    List.mapi(printed, ~f=(i, ty) =>
+      f("type S%d = + N + B(%s, S%d) + L([S%d]) in", i, ty, i, i)
     );
   let rec value = (~size, i) => {
     let part = () => value(~size=size - 1, i);
@@ -176,6 +181,9 @@ let constructed = (rs): (string, string) => {
     | 2 =>
       let j = below(3, rs);
       f("((%s : S%d) : ?)", value(~size=size - 1, j), j);
+    | _ when recursive =>
+      let e = below(2, rs) == 0 ? "?" : "(fun (r : R) -> 42)";
+      f("B((%s : ?), %s)", e, part());
     | _ => f("B(%s, %s)", exp(~size=1, List.nth_exn(tys, i), rs), part())
     };
   };
@@ -188,7 +196,12 @@ let constructed = (rs): (string, string) => {
         ? f("((%s : ?) : S%d)", e, i)
         : f("(fun (x : S%d) -> x)(%s : ?)", i, e)
     );
-  (String.concat(~sep="\n", decls) ++ "\n", sent);
+  (
+    (recursive ? "type R = (a = R -> Int) in\n" : "")
+    ++ String.concat(~sep="\n", decls)
+    ++ "\n",
+    sent,
+  );
 };
 
 /* `e` with each function in it left out, as a cast wraps it, and any `?` the
@@ -225,9 +238,20 @@ let passes = (e: Exp.t, ty: Typ.t): bool =>
     plain(e),
   );
 
+let has_one_label: Typ.t => bool =
+  Typ.somewhere(ty =>
+    switch (Typ.term_of(ty)) {
+    | Prod([Labeled(_)]) => true
+    /* No other form is a tuple of one label. */
+    | _ => false
+    }
+  );
+
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
-   constructor's own type say together, though it may be of that type. */
+   constructor's own type say together, though it may be of that type; where one
+   of them has a tuple of one label, to what `ty` says, as they may lift
+   different values. */
 let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
@@ -246,7 +270,9 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
     ) =>
     switch (ConstructorMap.get_entry(name, ctrs)) {
     | Some(Some(ty)) =>
-      let ty = Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
+      let ty =
+        has_one_label(own) || has_one_label(ty)
+          ? ty : Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
       Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
     /* It is not of the sum, or takes nothing there. */
     | Some(None)
@@ -607,6 +633,54 @@ let comes_to_an_end = (src: string): bool => {
   true;
 };
 
+/* A value sent through types that are a recursive tuple of one label, or its
+   unrolling, or hold one: by itself, and in a constructor of sums that hold those
+   types. What it is in the end is looked at, or called if it is a function. A
+   value is lifted into such a tuple at the unrolling, and not at the recursive
+   type. */
+let lifted_in_constructor = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
+  let r = () => one(["R", "R", "(a = R -> Int)", "(a = ? -> Int)", "?"]);
+  let at = (hold, ty) =>
+    String.substr_replace_all(hold, ~pattern="%", ~with_=ty);
+  let (hold, values, use) =
+    one([
+      ("%", ["?", "g", "(a = g)"], "x"),
+      ("(Int, %)", ["(1, ?)", "(1, g)"], "x"),
+      ("[%]", ["[?]", "[g, ?]", "[]"], "x"),
+      (
+        "% -> Int",
+        [
+          "(fun (r : R) -> r.a(r))",
+          "(fun (r : (a = R -> Int)) -> r.a(r))",
+          "(fun r -> 1)",
+        ],
+        "(x : ?)(g)",
+      ),
+      ("Int -> %", ["(fun n -> ?)", "(fun n -> g)"], "(x : ?)(1)"),
+    ]);
+  let value = one(values);
+  let tys = List.init(2 + below(3, rs), ~f=_ => at(hold, r()));
+  let sent = (value, name) =>
+    List.foldi(tys, ~init=value, ~f=(i, e, ty) =>
+      f("((%s : ?) : %s)", e, name(i, ty))
+    );
+  let sums =
+    List.mapi(tys, ~f=(i, ty) => f("type S%d = + C(%s) + N in\n", i, ty));
+  let before = "type R = (a = R -> Int) in\nlet g : ? = fun (r : R) -> 42 in\n";
+  (
+    before
+    ++ String.concat(sums)
+    ++ f(
+         "case %s | C(x) => %s | N => ? end",
+         sent(f("(C(%s : ?) : S0)", value), (i, _) => f("S%d", i)),
+         use,
+       ),
+    before ++ f("let x = %s in %s", sent(value, (_, ty) => ty), use),
+  );
+};
+
 /* A type function sent through two types of its result, each with its variable in
    it, and applied; and the same with that type written instead, so that no cast
    is to a variable. */
@@ -919,6 +993,22 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       ~holds=comes_to_an_end,
       "casts to recursive types whose argument grows, more",
       growing,
+    ),
+    random_law(
+      ~speed_level=`Quick,
+      ~count=60,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same,
+      "a value that may be lifted, in a constructor",
+      lifted_in_constructor,
+    ),
+    random_law(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same,
+      "a value that may be lifted, in a constructor, more",
+      lifted_in_constructor,
     ),
     random_law(
       ~speed_level=`Quick,
