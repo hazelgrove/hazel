@@ -171,7 +171,7 @@ ci-check:
 	scripts/check_ppx_fuse_fun.sh
 	dune build @check --profile release
 
-# The weekly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
+# The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and
 # max_fail by QCHECK_LONG_FACTOR -- which the caller sets, so with it unset this
 # is just `ci` without the performance tests. No bisect_ppx: coverage is the
