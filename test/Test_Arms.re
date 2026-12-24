@@ -108,13 +108,13 @@ let test_half_touching = () => {
 
 /* Touching is relative to min_col, not column 0. */
 let test_nonzero_min_col = () => {
+  let touching = [[shard_at(~row=0, ~col=2)], [shard_at(~row=1, ~col=2)]];
   check(
     int,
     "no connector between touching shards at min_col 2",
     0,
-    vertical_count(
-      ~min_col=2,
-      [[shard_at(~row=0, ~col=2)], [shard_at(~row=1, ~col=2)]],
+    List.length(
+      Web.Arms.inner_lines(~hx=0.192, ~min_col=2, ~shard_rows=touching),
     ),
   );
   check(
