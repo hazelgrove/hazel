@@ -250,6 +250,15 @@ let tests = [
           ++ ", T)))$",
         )
       ),
+      test_case(
+        "a binding is tagged also in a sum's entry that is no constructor",
+        `Quick,
+        () =>
+        reports(
+          "typfun T -> fun (x : (+ [T] + N)) -> typfun T -> fun (y : T) -> (x : Int)",
+          "inconsistent type \\+ \\[T" ++ tag ++ "\\] \\+ N$",
+        )
+      ),
       /* The instances of a polymorphic type share the ids of its
          annotation, and only an instance whose argument mentions its
          binder's name has that binder renamed apart. */

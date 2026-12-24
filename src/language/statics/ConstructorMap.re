@@ -94,9 +94,9 @@ let free_variables = (f, m) =>
     m,
     ~f=
       fun
-      | Variant(_, _, Some(value)) => f(value)
-      | Variant(_, _, None)
-      | BadEntry(_) => [],
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
   );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
