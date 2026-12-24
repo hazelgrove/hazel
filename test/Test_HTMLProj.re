@@ -80,19 +80,26 @@ let segment = (src: string): Segment.t =>
   | None => fail("Failed to parse: " ++ src)
   };
 
-/* Draws src under the projector. Returns the projector's box, and the
-   syntax each SetSyntax it sends carries, latest first. */
+/* Draws src under the projector, holding `holding` (by default the model
+   init makes). Returns the view's arguments, the syntax each SetSyntax it
+   sends carries, and the projector's own actions, each latest first. */
 let view_args =
-    (~utility=ProjectorInfo.utility, src: string)
+    (~utility=ProjectorInfo.utility, ~holding=?, src: string)
     : (
         ProjectorBase.View.args(HTMLProj.M.model, HTMLProj.M.action),
         ref(list(Segment.t)),
+        ref(list(HTMLProj.M.action)),
       ) => {
   let sent = ref([]);
+  let locals = ref([]);
   let model =
-    switch (HTMLProj.M.init(Exp(parse(src)))) {
+    switch (holding) {
     | Some(model) => model
-    | None => fail("not taken: " ++ src)
+    | None =>
+      switch (HTMLProj.M.init(Exp(parse(src)))) {
+      | Some(model) => model
+      | None => fail("not taken: " ++ src)
+      }
     };
   let parent = (action: ProjectorBase.external_action) =>
     switch (action) {
@@ -118,7 +125,10 @@ let view_args =
       elaborated: None,
       utility,
     },
-    local: _ => Virtual_dom.Vdom.Effect.Ignore,
+    local: action => {
+      locals := [action, ...locals^];
+      Virtual_dom.Vdom.Effect.Ignore;
+    },
     parent,
     view_seg:
       (
@@ -140,11 +150,11 @@ let view_args =
     },
     core_settings: CoreSettings.on,
   };
-  (args, sent);
+  (args, sent, locals);
 };
 
 let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
-  let (args, sent) = view_args(src);
+  let (args, sent, _) = view_args(src);
   (H.unsafe_convert_exn(HTMLProj.M.view(args).inline), sent);
 };
 
@@ -270,6 +280,71 @@ let commit_tests = [
   ),
 ];
 
+/* Clicks the first button src draws, in a box holding `holding` (by
+   default the model init makes). Returns the program text of each rewrite
+   sent, and the model the projector's own actions leave. */
+let click_in = (~holding=?, src: string): (list(string), HTMLProj.M.model) => {
+  let (args, sent, locals) = view_args(~holding?, src);
+  H.User_actions.click_on(
+    H.select_first_exn(
+      H.unsafe_convert_exn(HTMLProj.M.view(args).inline),
+      ~selector="button",
+    ),
+  );
+  (
+    List.rev_map(sent^, ~f=ProjectorInfo.utility.seg_to_string),
+    List.fold(List.rev(locals^), ~init=args.model, ~f=(model, action) =>
+      HTMLProj.M.update(model, args.info, action)
+    ),
+  );
+};
+
+/* The message src's box shows, holding `holding`, and whether the box is
+   marked as an error. */
+let message_in =
+    (~holding: HTMLProj.M.model, src: string): (option(string), bool) => {
+  let (args, _, _) = view_args(~holding, src);
+  let view = HTMLProj.M.view(args);
+  (
+    Option.map(
+      H.select_first(
+        H.unsafe_convert_exn(view.inline),
+        ~selector=".html-proj-error",
+      ),
+      ~f=H.inner_text,
+    ),
+    view.error,
+  );
+};
+
+let message_tests = [
+  test_case(
+    "a msg that writes nothing says why in the box, until a msg writes",
+    `Quick,
+    () => {
+      let (rewrites, refused) =
+        click_in({|Button([OnClick(fun h -> 1)], [Text("x")])|});
+      check(list(string), "rewrites", [], rewrites);
+      let (said, marked) = message_in(~holding=refused, counter);
+      check(bool, "marked as an error", true, marked);
+      check(
+        option(string),
+        "message",
+        Some("The msg wrote nothing: it made something other than HTML"),
+        said,
+      );
+      let (written, cleared) = click_in(~holding=refused, counter);
+      check(int, "rewrites", 1, List.length(written));
+      check(
+        pair(option(string), bool),
+        "after a msg writes",
+        (None, false),
+        message_in(~holding=cleared, counter),
+      );
+    },
+  ),
+];
+
 /* Whether a keydown on the projector's box stops there, by the keys held
    and whether its target is a text field. */
 let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
@@ -366,7 +441,7 @@ let sort_tests =
         "over " ++ what ++ " it draws nothing",
         `Quick,
         () => {
-          let (args, _) =
+          let (args, _, _) =
             view_args(
               ~utility={
                 ...ProjectorInfo.utility,
@@ -437,6 +512,7 @@ let tests = (
   @ typing_tests
   @ draw_tests
   @ commit_tests
+  @ message_tests
   @ key_tests
   @ syntax_tests
   @ sort_tests,
