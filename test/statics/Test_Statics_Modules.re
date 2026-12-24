@@ -4975,6 +4975,67 @@ let test_name_twice_in_sig =
     )
   );
 
+/* A path starts at the newest type or value of its name, unless only the other is
+   one that a path may go on from. Which it is says the type's definition, where it
+   is defined. */
+let test_path_root_by_definition =
+  Alcotest.test_case(
+    "A path starts at the type or the module that a path may go on from",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        /* In an expression of a type. */
+        (
+          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M.T) == true end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type M = Int in (1 : M.T) == 1 end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M.T) == true end in 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type P = proof_of type A = Int in type M = A in type A = { type T = Bool } in (1 : M.T) == 1 end in 1|},
+          [],
+        ),
+        /* In a signature. */
+        (
+          {|type S = { module M : { type T = Int }; type M(a) = { type T = a }; let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        (
+          {|type S = { module M : { type T = Int }; type M = + Nil + Cons(M); let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
+          [],
+        ),
+        /* In a program. */
+        (
+          {|module M = { type T = Int } in type M(a) = { type T = a } in let x : M.T = 1 in x|},
+          [],
+        ),
+        (
+          {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
+          [],
+        ),
+        /* No other M is there, and the path goes on from none. */
+        ({|type S = { type M = M; let x : M.T } in 1|}, ["TypWantProduct"]),
+      ],
+      ~f=((program, marks)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        marks,
+        marks_of(program) |> List.map(~f=Language.Mark.Variants.to_name),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   closed_output_tests
@@ -5341,6 +5402,7 @@ let tests = (
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
+    test_path_root_by_definition,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

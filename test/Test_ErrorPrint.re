@@ -679,6 +679,36 @@ let tests = [
           ],
         )
       ),
+      test_case(
+        "path root tag reflects module-vs-type path resolution",
+        `Quick,
+        () => {
+          reports(
+            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type M" ++ tag ++ "\\.T",
+          );
+          check_has(
+            "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
+            "Expecting type Bool but got inconsistent type M.T",
+          );
+        },
+      ),
+      test_case(
+        "printed signature tags outer and enclosing modules shadowed by an inner module",
+        `Quick,
+        () => {
+          reports(
+            "module M = { type T = Int } in let v : M.T = 1 in let bad : Int = { module M = { type T = Bool }; let y = v } in bad",
+            "{ module M:{ type T = Bool }; let y:M" ++ tag ++ "\\.T }",
+          );
+          reports(
+            "module Outer = { module M = { type T = Int }; let v : M.T = 1; module Inner = { module M = { type T = Bool }; let y = v } } in let bad : Int = Outer in bad",
+            "module Inner:{ module M:{ type T = Bool }; let y:M"
+            ++ tag
+            ++ "\\.T }",
+          );
+        },
+      ),
     ],
   ),
 ];
