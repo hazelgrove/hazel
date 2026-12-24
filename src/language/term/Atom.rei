@@ -13,6 +13,7 @@ type kind('a) =
   | Float: kind(float)
   | Bool: kind(bool)
   | String: kind(string);
+/* `equal` holds of the same literal; floats compare by `Util.FloatUtil.same`. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Util.Bigint.t)

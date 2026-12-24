@@ -9,9 +9,52 @@ let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 let label_pat = (l, x) =>
   Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
 
+/* Each parse gives its terms new ids. */
+let parse = (text: string): TermBase.Exp.t =>
+  Haz3lcore.Parser.to_term(~root=Exp, text) |> Option.value_exn;
+
 let tests = (
   "Equality",
   [
+    test_case(
+      "Semantic: a pattern's `_=` field equals the bare pattern",
+      `Quick,
+      () => {
+        let labeled =
+          Pat.tuple([
+            Pat.tup_label(
+              Language.Pat.fresh(ExplicitNonlabel),
+              Pat.var("x"),
+            ),
+            Pat.var("y"),
+          ]);
+        let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
+        check(
+          bool,
+          "let (_=x, y) = 1 in x === let (x, y) = 1 in x",
+          true,
+          Equality.semantic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
+          true,
+          Equality.semantic.exp(mod_with(labeled), mod_with(bare)),
+        );
+        check(
+          bool,
+          "syntactic still tells them apart",
+          false,
+          Equality.syntactic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
@@ -688,7 +731,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp (Water(5 -> Water(5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("Water(5"),
           ~incomplete_2=parse_completed("Water(5"),
@@ -697,7 +740,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp ((5 -> (5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("(5"),
           ~incomplete_2=parse_completed("(5"),
@@ -858,6 +901,135 @@ let tests = (
           Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_inc2),
         );
       },
+    ),
+    test_case(
+      "Floats compare by bits, with every NaN alike",
+      `Quick,
+      () => {
+        let eq = (x, y) =>
+          Equality.semantic.exp(Exp.float(x), Exp.float(y));
+        let syntactic_eq = (x, y) =>
+          Equality.syntactic.exp(Exp.float(x), Exp.float(y));
+        check(bool, "semantic: 0.0 is not -0.0", false, eq(0.0, -0.0));
+        check(
+          bool,
+          "syntactic: 0.0 is not -0.0",
+          false,
+          syntactic_eq(0.0, -0.0),
+        );
+        check(bool, "semantic: nan is nan", true, eq(Float.nan, Float.nan));
+        check(
+          bool,
+          "syntactic: nan is nan",
+          true,
+          syntactic_eq(Float.nan, Float.nan),
+        );
+        /* Native code keeps a NaN's payload; js_of_ocaml has one NaN. */
+        let other_nan = Int64.float_of_bits(0x7FF0000000000001L);
+        check(
+          bool,
+          "a NaN with another payload is a NaN",
+          true,
+          Float.is_nan(other_nan),
+        );
+        check(
+          bool,
+          "a NaN with another payload is nan",
+          true,
+          Util.FloatUtil.same(other_nan, Float.nan),
+        );
+      },
+    ),
+    test_case("Two parses of one derivation quote are equal", `Quick, () =>
+      List.iter(
+        [
+          "of_alfa_exp 12345678901 end",
+          "of_prop A /\\ B end",
+          "of_alfa_exp 1 + ? end",
+          "of_alfa_typ rec A -> A end",
+          "of_alfa_typ rec ? -> Num end",
+          "of_alfa_exp (1 + 2 end",
+        ],
+        ~f=text => {
+          let (a, b) = (parse(text), parse(text));
+          check(
+            bool,
+            text ++ " (syntactic)",
+            true,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (semantic)",
+            true,
+            Equality.semantic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (with annotations)",
+            true,
+            Equality.syntactic_with_annotations.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "Derivation quotes that differ in one place are unequal", `Quick, () =>
+      List.iter(
+        [
+          ("of_alfa_exp 12345678901 end", "of_alfa_exp 12345678902 end"),
+          ("of_alfa_exp 1 + 2 end", "of_alfa_exp 1 - 2 end"),
+          ("of_prop A /\\ B end", "of_prop A /\\ C end"),
+          ("of_alfa_exp 1 + ? end", "of_alfa_exp 1 + 2 end"),
+          ("of_alfa_typ rec A -> A end", "of_alfa_typ rec B -> B end"),
+        ],
+        ~f=((one, other)) => {
+          let (a, b) = (parse(one), parse(other));
+          let msg = one ++ " vs " ++ other;
+          check(
+            bool,
+            msg ++ " (syntactic)",
+            false,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            msg ++ " (semantic)",
+            false,
+            Equality.semantic.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A derivation term that is not quoted compares the same way",
+      `Quick,
+      () => {
+        let truth = () => Grammar.Drv(Exp(Drv.Exp.fresh(Truth)));
+        let falsity = Grammar.Drv(Exp(Drv.Exp.fresh(Falsity)));
+        check(bool, "same", true, Equality.syntactic.any(truth(), truth()));
+        check(
+          bool,
+          "different",
+          false,
+          Equality.syntactic.any(truth(), falsity),
+        );
+      },
+    ),
+    /* A recompute gate must see a change that only the printer can see. */
+    test_case(
+      "A tile completed inside a derivation quote counts with annotations",
+      `Quick,
+      () =>
+      check(
+        bool,
+        "with annotations",
+        false,
+        Equality.syntactic_with_annotations.exp(
+          parse("of_alfa_exp (1 + 2 end"),
+          parse("of_alfa_exp (1 + 2) end"),
+        ),
+      )
     ),
   ],
 );

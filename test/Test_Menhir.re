@@ -111,6 +111,18 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
+let menhir_parse_error_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    switch (Interface.parse_program(actual)) {
+    | _ => Alcotest.fail("Expected Menhir parse error on: " ++ actual)
+    | exception (Failure(msg))
+        when
+          String.is_substring(~substring="MenhirParser", msg)
+          && String.is_substring(~substring="Error", msg) =>
+      ()
+    }
+  );
+
 let menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, actual: string) =>
   test_case(name, speed_level, () => {
@@ -648,6 +660,11 @@ let tests =
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
+      full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
       full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),
@@ -1246,6 +1263,211 @@ let ex5 = list_of_mylist(x) in
         "Nested module keyword",
         {|module Outer = { module Inner = { let x = 10 } } in Outer.Inner.x|},
       ),
+      /* A module binder is its own sort in both parsers (MPat). */
+      full_parser_test(
+        "Module binder with ascription",
+        Fresh.Exp.(
+          module_exp(
+            Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+            int(1),
+            int(2),
+          )
+        ),
+        {|module M : T = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder with two ascriptions",
+        Fresh.Exp.(
+          module_exp(
+            Fresh.MPat.(
+              asc(asc(var("m"), Fresh.Typ.var("A")), Fresh.Typ.int())
+            ),
+            int(1),
+            int(2),
+          )
+        ),
+        {|module m : A : Int = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder ascribed an arrow",
+        {|{ module F : Int -> Int = fun x -> x }|},
+      ),
+      /* A second `:` in mpat binds tighter than leading `+`, `poly`, `rec`,
+         bare `+` sums, and `⧖` in the editor; Menhir rejects those before
+         another `:` unless parenthesized. */
+      menhir_parse_error_test(
+        "Module binder rejects leading + before second :",
+        {|module M : +A : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects + sum before second :",
+        {|module M : +A + B : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects poly before second :",
+        {|module M : poly a -> a : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects rec before second :",
+        {|module M : rec a -> a : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects concave hole before second :",
+        {|module M : Int ⧖ Bool : String = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects arrow ending in poly before second :",
+        {|module M : Int -> poly a -> a : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module item binder rejects leading + before second :",
+        {|{ module M : +A : Int = 1 }|},
+      ),
+      menhir_parse_error_test(
+        "Module item binder rejects + sum before second :",
+        {|{ module M : +A + B : Int = 1 }|},
+      ),
+      menhir_parse_error_test(
+        "Module item binder rejects poly before second :",
+        {|{ module M : poly a -> a : Int = 1 }|},
+      ),
+      menhir_parse_error_test(
+        "Module item binder rejects rec before second :",
+        {|{ module M : rec a -> a : Int = 1 }|},
+      ),
+      menhir_parse_error_test(
+        "Module item binder rejects concave hole before second :",
+        {|{ module M : Int ⧖ Bool : String = 1 }|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder final leading + ascription",
+        {|module M : +A = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder parenthesized leading + before second :",
+        {|module M : (+A) : Int = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder two base type ascriptions",
+        {|module M : Int : Bool = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder arrow before second :",
+        {|module M : Int -> Bool : Int = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder list type before second :",
+        {|module M : [Int] : Bool = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder final arrow to poly",
+        {|module M : Int -> poly a -> a = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder final arrow to rec",
+        {|module M : Int -> rec a -> a = 1 in 2|},
+      ),
+      menhir_parse_error_test(
+        "Module binder rejects leading + on left of arrow before second :",
+        {|module M : +A -> Int : Bool = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder second ascription is poly",
+        {|module M : Int : poly a -> a = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder named like a base type",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Int"), int(1), int(2))),
+        {|module Int = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder named Void",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Void"), int(1), int(2))),
+        {|module Void = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder named Unknown",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Unknown"), int(1), int(2))),
+        {|module Unknown = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder named Internal",
+        Fresh.Exp.(
+          module_([
+            Fresh.Mod.module_mod(Fresh.MPat.var("Internal"), int(1)),
+          ])
+        ),
+        {|{ module Internal = 1 }|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void, Unknown and Internal as constructors",
+        "(Void, Unknown, Internal)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void, Unknown and Internal as constructor patterns",
+        "let (Void, Unknown, Internal) = 1 in 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown and Internal as type variables",
+        "let x : (Unknown, Internal) = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void in a fun parameter's annotation",
+        "fun x : Void -> x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown in a fun parameter's annotation",
+        "fun x : Unknown -> x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Internal in a fun parameter's annotation",
+        "fun x : Internal -> x",
+      ),
+      full_parser_test(
+        "Module item binder with ascription",
+        Fresh.Exp.(
+          module_([
+            Fresh.Mod.module_mod(
+              Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+              int(1),
+            ),
+          ])
+        ),
+        {|{ module M : T = 1 }|},
+      ),
+      test_case("Invalid module binder prints as its token", `Quick, () =>
+        Alcotest.check(
+          Alcotest.string,
+          "printed",
+          "module _ = 1 in 2",
+          print_exp(
+            Fresh.Exp.(
+              module_exp(Fresh.MPat.invalid("_"), int(1), int(2))
+            ),
+          ),
+        )
+      ),
+      full_parser_test(
+        "Module binder hole",
+        Fresh.Exp.(module_exp(Fresh.MPat.empty_hole(), int(1), int(2))),
+        {|module ? = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder wildcard is invalid",
+        Fresh.Exp.(module_exp(Fresh.MPat.invalid("_"), int(1), int(2))),
+        {|module _ = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder hole",
+        Fresh.Exp.(
+          module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
+        ),
+        {|{ module ? = 1 }|},
+      ),
+      menhir_roundtrip_test(
+        "Module binders reprint",
+        {|module M : T = { module ? = 1; module _ : Int = 2 } in module m = 3 in 4|},
+      ),
       /* Singleton labeled tuple type: source parens are explicit
          (ParenTyp) and a lone labeled entry is still a product —
          asc(x, parens(prod([a=Int]))), MakeTerm parity. */
@@ -1283,11 +1505,18 @@ let concave_marker_group = (
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
+  let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
   let of_core = (t: Typ.t) =>
     t
     |> Grammar.map_typ_annotation(_ => false)
     |> MenhirParser.Conversion.Typ.of_core;
+  let mpat = testable(MenhirParser.AST.pp_mpat, MenhirParser.AST.equal_mpat);
+  let mpat_of_core = (mp: MPat.t) =>
+    mp
+    |> Grammar.map_mpat_annotation(_ => false)
+    |> MenhirParser.Conversion.MPat.of_core;
   let shrinks = (shrink, x) => {
     let shrunk = ref([]);
     shrink(x, y => shrunk := [y, ...shrunk^]);
@@ -1318,8 +1547,8 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_pat, ExplicitNonlabel: pat),
-              ExplicitNonlabel,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
             ),
           );
           check(
@@ -1328,8 +1557,149 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_typ, ExplicitNonlabel: typ),
-              ExplicitNonlabel,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
+        },
+      ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarMPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "module binder",
+            shrink_exp,
+            [mp => Module([ModItemModule(mp, Undefined)])],
+            AscMPat(VarMPat("M"), VoidType),
+            VarMPat("M"),
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          /* Each candidate once, and a labeled field never without its tuple. */
+          check(
+            list(exp),
+            "a tuple of one expression",
+            [TupleExp([]), Undefined, Test(Undefined)],
+            shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+          );
+          check(
+            list(exp),
+            "a tuple of one empty tuple expression",
+            [TupleExp([])],
+            shrinks(shrink_exp, TupleExp([TupleExp([])])),
+          );
+          check(
+            list(exp),
+            "a tuple of one labeled expression",
+            [
+              TupleExp([]),
+              Test(Undefined),
+              TupleExp([TupLabel(Label("x"), Undefined)]),
+            ],
+            shrinks(
+              shrink_exp,
+              TupleExp([TupLabel(Label("x"), Test(Undefined))]),
+            ),
+          );
+          check(
+            list(pat),
+            "a tuple of one pattern",
+            [TuplePat([]), WildPat, VarPat("x"), VarPat("y")],
+            shrinks(shrink_pat, TuplePat([VarPat("y")])),
+          );
+          check(
+            list(pat),
+            "a tuple of one empty tuple pattern",
+            [TuplePat([])],
+            shrinks(shrink_pat, TuplePat([TuplePat([])])),
+          );
+          check(
+            list(pat),
+            "a tuple of one labeled pattern",
+            [
+              TuplePat([]),
+              VarPat("y"),
+              TuplePat([TupLabelPat(LabelPat("x"), WildPat)]),
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("x"))]),
+            ],
+            shrinks(
+              shrink_pat,
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("y"))]),
+            ),
+          );
+          check(
+            list(typ),
+            "a tuple of one type",
+            [TupleType([]), VoidType, ArrayType(VoidType)],
+            shrinks(shrink_typ, TupleType([ArrayType(VoidType)])),
+          );
+          check(
+            list(typ),
+            "a tuple of one empty tuple type",
+            [TupleType([])],
+            shrinks(shrink_typ, TupleType([TupleType([])])),
+          );
+          check(
+            list(typ),
+            "a tuple of one labeled type",
+            [
+              TupleType([]),
+              ArrayType(VoidType),
+              TupleType([TupLabelType(LabelType("x"), VoidType)]),
+            ],
+            shrinks(
+              shrink_typ,
+              TupleType([
+                TupLabelType(LabelType("x"), ArrayType(VoidType)),
+              ]),
             ),
           );
         },
@@ -1391,6 +1761,19 @@ let shrink_and_convert_group = {
           shrinks(MenhirParser.AST.shrink_ident, "x"),
         )
       ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
+        )
+      ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
         check(
@@ -1406,6 +1789,101 @@ let shrink_and_convert_group = {
           "converts",
           InvalidTyp("@"),
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+      test_case("Shrinking a module binder", `Quick, () =>
+        MenhirParser.AST.(
+          check(
+            list(mpat),
+            "shrinks",
+            [VarMPat("M"), AscMPat(VarMPat("x"), TypVar("x"))],
+            shrinks(shrink_mpat, AscMPat(VarMPat("M"), TypVar("x"))),
+          )
+        )
+      ),
+      test_case("Shrinking a module binder with no parts ends", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              mp =>
+                check(list(mpat), "shrinks", [], shrinks(shrink_mpat, mp)),
+            [VarMPat("x"), EmptyHoleMPat, InvalidMPat("_")],
+          )
+        )
+      ),
+      test_case("A module binder converts form by form", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              ((mp, expected)) =>
+                check(mpat, "converts", expected, mpat_of_core(mp)),
+            [
+              (Fresh.MPat.var("M"), VarMPat("M")),
+              (Fresh.MPat.empty_hole(), EmptyHoleMPat),
+              (Fresh.MPat.invalid("^o^"), InvalidMPat("^o^")),
+              (
+                Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+                AscMPat(VarMPat("M"), TypVar("T")),
+              ),
+            ],
+          )
+        )
+      ),
+      test_case("Module terms convert back to the AST", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              e =>
+                check(
+                  testable(pp_exp, equal_exp),
+                  "of_core undoes of_menhir_ast",
+                  e,
+                  MenhirParser.Conversion.Exp.(of_core(of_menhir_ast(e))),
+                ),
+            [
+              ModuleExp(
+                AscMPat(VarMPat("M"), TypVar("T")),
+                Undefined,
+                Var("x"),
+              ),
+              Module([
+                ModItemModule(EmptyHoleMPat, Var("x")),
+                ModItemModule(InvalidMPat("_"), Undefined),
+              ]),
+            ],
+          )
+        )
+      ),
+      test_case(
+        "Shrinking a module expression shrinks its binder",
+        `Quick,
+        () => {
+          let with_binder = (mp): MenhirParser.AST.exp =>
+            ModuleExp(mp, EmptyHole, Undefined);
+          MenhirParser.AST.(
+            check(
+              list(testable(pp_exp, equal_exp)),
+              "shrinks",
+              [
+                EmptyHole,
+                Undefined,
+                with_binder(VarMPat("M")),
+                with_binder(AscMPat(VarMPat("x"), TypVar("x"))),
+              ],
+              shrinks(
+                shrink_exp,
+                with_binder(AscMPat(VarMPat("M"), TypVar("x"))),
+              ),
+            )
+          );
+        },
+      ),
+      /* Menhir has no `⧖` in module binders. */
+      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+        check_raises("raises", Failure("MultiHole not supported"), () =>
+          ignore(
+            mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
+          )
         )
       ),
     ],

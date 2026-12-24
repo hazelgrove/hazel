@@ -70,6 +70,9 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
+      /* How many entries the marked tuple is written with, if it is one:
+         syn leaves out those that repeat a label. */
+      written_size: option(int),
     })
   | BadToken(string)
   | BadLabel(Any.t)
@@ -101,6 +104,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -171,6 +175,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 
@@ -198,6 +203,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
           },
       marks,
     )
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
   | Drv(_)
   | Any
   | TPat

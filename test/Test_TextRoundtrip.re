@@ -43,13 +43,13 @@ let parse_or_fail = text =>
 let roundtripped_text = (z: Zipper.t): string =>
   MarkerParse.to_text(z) |> parse_or_fail |> MarkerParse.to_text;
 
-let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
+let slide_roundtrip_case = ((name, z): (string, unit => Zipper.t)) =>
   test_case(
     name,
     `Slow,
     () => {
-      let before = MarkerParse.to_text(z);
-      let after = roundtripped_text(z);
+      let before = MarkerParse.to_text(z());
+      let after = roundtripped_text(z());
       check(
         string,
         "marker text round-trip is fixed-point for " ++ name,
@@ -65,9 +65,10 @@ let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
    but the fast path loads them in milliseconds.) */
 let doc_slide_cases =
   Web.Init.documentation_slides
-  |> List.map(~f=((name, p: PersistentZipper.t)) =>
-       (name, PersistentZipper.unpersist(p, ~root=Exp))
-     )
+  |> List.map(~f=((name, p: PersistentZipper.t)) => {
+       let z = lazy(PersistentZipper.unpersist(p, ~root=Exp));
+       (name, () => Lazy.force(z));
+     })
   |> List.map(~f=slide_roundtrip_case);
 
 /* The .hzt lessons are authored as text too, so every section of each one
@@ -85,7 +86,7 @@ let tutorial_lesson_cases =
             |> List.map(~f=z => (spec.title ++ " (solution)", z)),
        ]
      )
-  |> List.map(~f=slide_roundtrip_case);
+  |> List.map(~f=((name, z)) => slide_roundtrip_case((name, () => z)));
 
 let text_fixed_point_case = (~name, text) =>
   test_case(
@@ -659,7 +660,72 @@ let fast_slow_cases =
     ],
   );
 
+let slow_parse_note_cases = [
+  test_case(
+    "The note reports UTF-8 bytes",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="failed",
+          "1 ¿ 2",
+        );
+      check(
+        bool,
+        "the hole marker occupies two bytes",
+        true,
+        String.is_substring(note, ~substring=", 6 bytes)"),
+      );
+    },
+  ),
+  test_case(
+    "The note keeps non-ASCII text readable",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="found ⧖",
+          String.make(59, 'a') ++ "¿¿",
+        );
+      check(
+        bool,
+        "markers as typed, cut between characters: " ++ note,
+        true,
+        String.is_substring(note, ~substring="found ⧖")
+        && String.is_suffix(note, ~suffix="a¿..."),
+      );
+    },
+  ),
+  test_case(
+    "A slow parse's note is one line",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="lesson\nname",
+          ~why="menhir: (Failure\n  \"at line 1\")",
+          "let x = f y in\nx",
+        );
+      check(
+        bool,
+        "preserves the escaped source label",
+        true,
+        String.is_substring(note, ~substring="lesson\\nname"),
+      );
+      check(
+        bool,
+        "no line break in " ++ note,
+        false,
+        String.contains(note, '\n'),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),

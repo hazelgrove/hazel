@@ -77,10 +77,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
   | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (
-      ExpectationMismatch({ ana: a1, syn: s1 }),
-      ExpectationMismatch({ ana: a2, syn: s2 }),
+      ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
+      ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
     ) =>
-    Typ.fast_equal(a1, a2) && Typ.fast_equal(s1, s2)
+    Typ.fast_equal(a1, a2)
+    && Typ.fast_equal(s1, s2)
+    && Option.equal(Int.equal, w1, w2)
   | (Free(v1), Free(v2)) => Var.equal(v1, v2)
   | (InexhaustiveMatch(ty1, ms1, ex1), InexhaustiveMatch(ty2, ms2, ex2)) =>
     Typ.fast_equal(ty1, ty2)
@@ -110,6 +112,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
+  | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
@@ -163,6 +166,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
@@ -226,6 +230,19 @@ let parse_exp = (s: string) => {
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
 };
+
+let parse_typ = (s: string): Typ.t =>
+  switch (
+    Haz3lcore.Parser.to_segment(s, ~root=Typ)
+    |> Option.bind(~f=Haz3lcore.MakeTerm.for_projection)
+  ) {
+  | Some(Typ(ty)) => ty
+  | Some(
+      Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Any(_),
+    )
+  | None => Alcotest.fail("Failed to parse type: " ++ s)
+  };
 
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
@@ -312,12 +329,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 

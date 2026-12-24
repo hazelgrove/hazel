@@ -1,131 +1,101 @@
-# Checks for everything that lands in this repository: every branch push,
-# same-repo PRs transitioning from draft to ready_for_review, and every merge
-# group in the merge queue. Fork pull requests go through fork-ci.yml instead,
-# since a fork's push happens in the fork, not here.
-#
-# Both `push` and `merge_group` are load-bearing and neither substitutes for
-# the other. A merge queue does push its gh-readonly-queue/** branch, but
-# Actions status checks are only reported into the queue from a `merge_group`
-# run -- so the trigger is what makes the queue's checks exist, and the
-# branches-ignore below is what stops the same commit being checked twice.
-#
-# `pull_request` listens ONLY to `ready_for_review` on purpose: normal PR
-# pushes already trigger `push` (listening to opened/synchronize would run
-# twice on every commit), while converting a draft PR to ready produces no
-# `push` event and must re-run `Static checks` + `Fast checks` on the head
-# commit so the dev ruleset's required checks are satisfied.
-#
-# There is no `paths` filter on purpose: CSS-only and docs-only commits must
-# still report the required checks so PRs never stall entering the merge queue.
+# Checks every branch push (draft PR or not) and every merge-queue entry. Fork
+# PRs go through fork-ci.yml. The queue reports checks only from `merge_group`
+# runs, so its pushed gh-readonly-queue/** branches are ignored here. No `paths`
+# filter: every commit must report the required checks, or PRs stall.
 name: CI
 
 on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
-  pull_request:
-    types:
-      - ready_for_review
   merge_group:
 
 concurrency:
-  # Feature branches and same-repo ready_for_review runs share a per-branch
-  # group with cancel-in-progress so superseded pushes (or a draft run when the
-  # PR becomes ready) stop immediately. Merge-queue runs and pushes to dev get
-  # unique, non-cancelling groups so they are never cancelled or queue-evicted.
-  # Fork PRs hitting ready_for_review are skipped below and get a unique group
-  # so they cannot cancel an in-repo branch of the same name.
+  # A newer push cancels the branch's older run. Queue and dev runs each get
+  # their own group, so they are never cancelled or evicted from a pending slot.
   group: >-
     ${{
-    github.event_name == 'merge_group' && format('ci-merge-group-{0}', github.run_id) ||
-    (github.event_name == 'push' && github.ref == 'refs/heads/dev') && format('ci-dev-{0}', github.run_id) ||
-    (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('ci-fork-skip-{0}', github.run_id) ||
-    format('ci-branch-{0}', github.event_name == 'pull_request' && github.head_ref || github.ref_name)
+    (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+    && format('ci-{0}', github.run_id)
+    || format('ci-{0}', github.ref)
     }}
-  cancel-in-progress: >-
-    ${{
-    github.event_name != 'merge_group' &&
-    !(github.event_name == 'push' && github.ref == 'refs/heads/dev') &&
-    !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/dev' }}
 
 jobs:
-  # `push` events do not carry PR draft status, so for non-dev branch pushes
-  # check whether the branch currently has only draft PRs open. Draft PRs run
-  # only `Fast checks` (skipping `Static checks`); plain branch pushes and
-  # ready PRs run both required checks. Skipped on `dev`, `merge_group`, and
-  # `ready_for_review` so those go straight to `choose-runner`.
-  classify:
-    name: Check draft status
-    if: github.event_name == 'push' && github.ref != 'refs/heads/dev'
+  # Each check runs once per commit: check runs belong to the commit, so one
+  # whose latest completed run on it passed (in the queue before dev moved
+  # there, or on another branch) is skipped. Runs still in progress are not
+  # waited for. A re-run (attempt 2+) runs everything. `Full tests` is wanted
+  # only in the queue and on dev, to spare the runner limit. The rules live in
+  # .github/scripts/plan-checks.js, tested by Static checks.
+  plan:
+    name: Plan checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      pull-requests: read
+      contents: read
+      checks: read
     outputs:
-      run-static: ${{ steps.check.outputs.run-static }}
+      run-static: ${{ steps.plan.outputs.run-static }}
+      run-fast: ${{ steps.plan.outputs.run-fast }}
+      run-full: ${{ steps.plan.outputs.run-full }}
     steps:
-      - name: Check whether this branch has only draft PRs
-        id: check
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Skip checks this commit already passed
+        id: plan
         uses: actions/github-script@v7
         env:
-          BRANCH_NAME: ${{ github.ref_name }}
+          WANT_FULL: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/dev' }}
         with:
           script: |
-            const { owner, repo } = context.repo;
-            const branch = process.env.BRANCH_NAME;
-            try {
-              const pulls = await github.paginate(github.rest.pulls.list, {
-                owner,
-                repo,
-                state: 'open',
-                head: `${owner}:${branch}`,
-                per_page: 100,
-              });
-              const isDraftOnly = pulls.length > 0 && pulls.every((pr) => pr.draft);
-              core.info(
-                `Branch ${branch}: ${pulls.length} open PR(s), draft-only=${isDraftOnly}`
-              );
-              core.setOutput('run-static', isDraftOnly ? 'false' : 'true');
-            } catch (err) {
-              core.warning(
-                `Failed to query open PRs for ${branch} (${err.status || '?'} ${err.message}); defaulting to running Static checks.`
-              );
-              core.setOutput('run-static', 'true');
-            }
+            await require('./.github/scripts/plan-checks.js').run({ github, context, core });
 
-  # Prefer online, idle self-hosted `batcat` Linux ARM64 runners for same-repo
-  # Static and Fast checks when enough idle runners exist to run them in
-  # parallel (1 for draft PRs, 2 otherwise), falling back to GitHub's
-  # `ubuntu-24.04-arm` whenever `batcat` is offline, busy, under-capacity, or
-  # RUNNER_CHECK_TOKEN is unset or fails. Full tests always stays on
+  # Pick one self-hosted pool for both Static and Fast checks: `batcat` (Linux
+  # ARM64) first, else `fplab` (Linux X64), where a pool qualifies only if it
+  # has enough online, idle runners to run the planned checks in parallel. Fall
+  # back to GitHub's `ubuntu-24.04-arm` when neither does, or when
+  # RUNNER_CHECK_TOKEN is unset or the query fails. If the plan leaves neither
+  # check to run, no runner is queried. Full tests always stays on
   # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
-  # Static/Fast on `dev` keep `batcat`'s local switch caches warm. Fork PRs run
-  # via fork-ci.yml and never call this job.
+  # Static/Fast on `dev` keep the chosen pool's local switch caches warm.
+  # Fork PRs run via fork-ci.yml and never call this job.
   choose-runner:
     name: Choose runner
-    needs: classify
-    if: >-
-      !cancelled() &&
-      (needs.classify.result == 'success' || needs.classify.result == 'skipped') &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: plan
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       runs-on: ${{ steps.pick.outputs.runs-on }}
     steps:
-      - name: Check self-hosted batcat runner availability
+      - name: Check self-hosted runner availability
         id: pick
         uses: actions/github-script@v7
         env:
           RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
-          RUN_STATIC: ${{ needs.classify.outputs.run-static != 'false' }}
+          # A failed plan leaves these empty, and `checks` then runs both.
+          RUN_STATIC: ${{ needs.plan.outputs.run-static != 'false' }}
+          RUN_FAST: ${{ needs.plan.outputs.run-fast != 'false' }}
         with:
           script: |
             const fallback = JSON.stringify(['ubuntu-24.04-arm']);
-            const requiredLabels = ['self-hosted', 'linux', 'arm64', 'batcat'];
-            const selfHosted = JSON.stringify(['self-hosted', 'Linux', 'ARM64', 'batcat']);
-            const needed = (process.env.RUN_STATIC === 'true' ? 1 : 0) + 1;
+            // In order of preference. Labels are matched case-insensitively.
+            const pools = [
+              { name: 'batcat', labels: ['self-hosted', 'Linux', 'ARM64', 'batcat'] },
+              { name: 'fplab', labels: ['self-hosted', 'Linux', 'X64', 'fplab'] },
+            ];
+            const needed =
+              (process.env.RUN_STATIC === 'true' ? 1 : 0) + (process.env.RUN_FAST === 'true' ? 1 : 0);
+            if (needed === 0) {
+              core.info('Neither Static nor Fast checks will run; not querying runners.');
+              core.setOutput('runs-on', fallback);
+              return;
+            }
             const token = process.env.RUNNER_CHECK_TOKEN;
             if (!token) {
               core.info('RUNNER_CHECK_TOKEN is not set; using GitHub ubuntu-24.04-arm.');
@@ -163,28 +133,29 @@ jobs:
                 }
                 page += 1;
               }
-              const matchesLabels = (r) => {
+              const matchesLabels = (r, labels) => {
                 if (!Array.isArray(r.labels)) return false;
                 const present = new Set(r.labels.map((l) => String(l.name || '').toLowerCase()));
-                return requiredLabels.every((req) => present.has(req));
+                return labels.every((req) => present.has(req.toLowerCase()));
               };
-              const idleBatcat = runners.filter(
-                (r) => r.status === 'online' && !r.busy && matchesLabels(r)
-              );
-              if (idleBatcat.length >= needed) {
-                core.info(
-                  `Found ${idleBatcat.length} online idle batcat runner(s) (need ${needed}): ${idleBatcat.map((r) => r.name).join(', ')}.`
+              for (const pool of pools) {
+                const online = runners.filter(
+                  (r) => r.status === 'online' && matchesLabels(r, pool.labels)
                 );
-                core.setOutput('runs-on', selfHosted);
-              } else {
-                const onlineCount = runners.filter(
-                  (r) => r.status === 'online' && matchesLabels(r)
-                ).length;
+                const idle = online.filter((r) => !r.busy);
+                if (idle.length >= needed) {
+                  core.info(
+                    `Found ${idle.length} online idle ${pool.name} runner(s) (need ${needed}): ${idle.map((r) => r.name).join(', ')}.`
+                  );
+                  core.setOutput('runs-on', JSON.stringify(pool.labels));
+                  return;
+                }
                 core.info(
-                  `Not enough idle batcat runners (idle=${idleBatcat.length}, online=${onlineCount}, need=${needed}); falling back to ubuntu-24.04-arm.`
+                  `Not enough idle ${pool.name} runners (idle=${idle.length}, online=${online.length}, need=${needed}).`
                 );
-                core.setOutput('runs-on', fallback);
               }
+              core.info('No self-hosted pool qualifies; falling back to ubuntu-24.04-arm.');
+              core.setOutput('runs-on', fallback);
             } catch (err) {
               core.warning(
                 `Failed to query self-hosted runners (${err.message}); falling back to ubuntu-24.04-arm.`
@@ -192,23 +163,23 @@ jobs:
               core.setOutput('runs-on', fallback);
             }
 
-  # Check names (for the dev ruleset's required checks) are reported as
-  # "checks / Static checks", "checks / Fast checks" and "checks / Full tests".
-  # `Full tests` runs automatically only in `merge_group` and on `dev` (and on
-  # demand via pre-land-full-tests.yml) so feature branches do not saturate the
-  # repository's concurrent runner limit. If `choose-runner` fails unexpectedly,
-  # `checks` still runs on the default GitHub-hosted `ubuntu-24.04-arm` fallback.
+  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
+  # tests". Always called, even when the plan reuses every check, so every
+  # run's check suite carries all three names; reused checks show as skipped.
+  # If `plan` fails, every wanted check runs; if `choose-runner` fails, Static
+  # and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full
+  # tests` on demand under the same name.
   checks:
-    needs: [classify, choose-runner]
-    if: >-
-      always() &&
-      !cancelled() &&
-      (needs.classify.result == 'success' || needs.classify.result == 'skipped') &&
-      (needs.choose-runner.result == 'success' || needs.choose-runner.result == 'skipped' || needs.choose-runner.result == 'failure') &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [plan, choose-runner]
+    if: ${{ always() && !cancelled() }}
     uses: ./.github/workflows/checks.yml
     with:
-      run-static: ${{ needs.classify.outputs.run-static != 'false' }}
-      run-full: ${{ github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+      run-static: ${{ needs.plan.outputs.run-static != 'false' }}
+      run-fast: ${{ needs.plan.outputs.run-fast != 'false' }}
+      run-full: >-
+        ${{
+        needs.plan.result == 'success' && needs.plan.outputs.run-full == 'true' ||
+        needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+        }}
       runs-on: ${{ needs.choose-runner.result == 'success' && needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
     secrets: inherit

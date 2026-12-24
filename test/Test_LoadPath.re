@@ -246,6 +246,11 @@ let tests = (
         "# todo\n1 + (# keep #\n2)",
         "# todo\n1 + let# b c #",
         "# todo\n1 + fun# b c #",
+        /* 2614/F17: the unclosed comment's line break directly followed by
+           a prefix or opening token. */
+        "# todo\nif (# b c # 2)",
+        "# todo\n-# b c # 2)",
+        "# todo\n(# b c # 2)",
       ],
       ~f=text =>
       test_case(
@@ -286,10 +291,10 @@ let tests = (
       `Quick,
       rescan_same_pair("fun x"),
     ),
-    /* The segmented parser (#2610's load path) reads line endings the same
-       way, so 100-character segments still split at a \r\n line end. */
+    /* The segmented parser reads line endings the same way, so
+       100-character segments still split at a \r\n or lone \r line end. */
     test_case(
-      "\\r\\n segments like \\n",
+      "\\r\\n and \\r segment like \\n",
       `Quick,
       () => {
         let text = n =>
@@ -311,6 +316,7 @@ let tests = (
           | None => fail("to_segment failed")
           };
         check(string, "same program", printed("\n"), printed("\r\n"));
+        check(string, "same program", printed("\n"), printed("\r"));
       },
     ),
   ],

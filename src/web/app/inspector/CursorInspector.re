@@ -177,11 +177,17 @@ let core_mark_err_view =
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let shape_mismatch = (~ana, ~syn) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+  let shape_mismatch = (~written_size, ~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
     |> Option.map(~f=message => [text(message)]);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
+  let expectation_view =
+      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
     | (Some(message), _, _) => message
     | (None, Label(syn_l), Label(an_label)) => [
         code(syn_l),
@@ -263,7 +269,7 @@ let core_mark_err_view =
       switch (
         malformed_labels,
         duplicate_labels,
-        shape_mismatch(~ana, ~syn=typ),
+        shape_mismatch(~written_size=None, ~ana, ~syn=typ),
       ) {
       | ([], [], Some(message)) => message
       | _ =>
@@ -298,7 +304,8 @@ let core_mark_err_view =
         label_view(name),
       ]
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
-    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size }) =>
+      expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -317,7 +324,9 @@ let core_mark_err_view =
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
-        | _ => expectation_view(~ana, ~syn)
+        /* Only a label has a message of its own. The general one shows the
+           two types, whatever their forms. */
+        | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
     | ExplicitNonlabel => [text("Type error")]
@@ -337,6 +346,7 @@ let core_mark_err_view =
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
+    | ExpectedStringLiteral
     | TypFreeTypeVariable(_)
     | TypDuplicateConstructor(_)
     | TypDuplicateLabels(_, _)
@@ -655,7 +665,52 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Expected a tuple type, found type"),
       view_type(ty),
     ]
-  | _ => [text("Type error")]
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(
+        ~written_size?,
+        ctx,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(message) => [text(message)]
+    | None => [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    }
+  /* Not marks statics puts on a type. */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | BadLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedStringLiteral
+  | IsMulti
+  | DuplicateVar(_) => [text("Type error")]
   };
 };
 
@@ -755,6 +810,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -856,6 +912,7 @@ let exp_mark_err_view =
     div_err([text("Tuple extension requires tuple")])
   | DotOperatorRequiresTuple =>
     div_err([text("Requires tuple for first argument")])
+  | ExpectedStringLiteral => div_err([text("Expected a string literal")])
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>
@@ -1205,7 +1262,46 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
-      | _ => div_err([text("Type pattern error")])
+      | BuiltinError(_)
+      | Free(_)
+      | IsBadPartialAp(_)
+      | InexhaustiveMatch(_)
+      | InvalidUseMode(_)
+      | BadTrivAp(_)
+      | DotOperatorRequiresTuple
+      | TupleExtensionRequiresTuples
+      | LabelNotFound(_)
+      | BadOperator(_)
+      | BadLivelitModel(_)
+      | BadTheorem(_)
+      | IsLivelitName(_)
+      | ExpectationMismatch(_)
+      | BadToken(_)
+      | BadLabel(_)
+      | InvalidLabel(_)
+      | UnexpectedLabelSort(_)
+      | ExplicitNonlabel
+      | TypFreeTypeVariable(_)
+      | TypDuplicateConstructor(_)
+      | TypDuplicateLabels(_)
+      | TypWantTypeFoundAp
+      | TypWantLabel
+      | TypWantProduct(_)
+      | TypWantConstructorFoundType(_)
+      | TypWantConstructorFoundAp
+      | TypParseFailure
+      | TupleLabelError(_)
+      | IsDeferral(_)
+      | FreeConstructor(_)
+      | CtrPatMissingArg(_)
+      | CompareFun(_)
+      | NoMeet(_)
+      | Redundant
+      | ExpectedConstructor
+      | ExpectedStringLiteral
+      | IsMulti
+      | DuplicateLabel(_)
+      | DuplicateVar(_) => div_err([text("Type pattern error")])
       }
     }
   };
