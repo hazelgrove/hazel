@@ -10,6 +10,7 @@ let pause_ms: float;
 type t =
   | Typed(string) /* all the text typed in the step */
   | Erased(Util.Direction.t)
+  | Slid /* a slider moved */
   | Other;
 
 /* An edit that can share a step, or a caret move, which ends one. */

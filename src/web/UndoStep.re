@@ -6,16 +6,17 @@ open Util;
    An edit joins the newest step when all of these hold. Otherwise it begins a
    step of its own, and the state before it is what undo goes back to.
 
-   1. It is the same kind of edit as the step: text typed at the caret, or
-      characters erased one key press at a time in the same direction. Nothing
-      else ever joins or is joined: erasing by word or line, paste, cut,
-      accepting a completion, formatting, indenting, projectors, probes and
-      structural edits are each a step.
+   1. It is the same kind of edit as the step: text typed at the caret,
+      characters erased one key press at a time in the same direction, or a
+      slider moved. Nothing else ever joins or is joined: erasing by word or
+      line, paste, cut, accepting a completion, formatting, indenting, other
+      projectors, probes and structural edits are each a step.
    2. It continues where the step left off. A caret move, a click, a selection,
       an undo or redo, any other edit, and another editor or slide all put it
       somewhere else. An edit that replaces a selection therefore begins a
-      step. Updates that leave the code and caret alone (a hover, a result, a
-      font measurement) do not end a step.
+      step, and so does a drag of a slider, with the click that starts it.
+      Updates that leave the code and caret alone (a hover, a result, a font
+      measurement) do not end a step.
    3. It comes within pause_ms of the last edit in the step.
    4. It does not begin a word. A word begins at the first white space after
       other text, and at every line break: undoing `let x` gives `let`, then
@@ -33,6 +34,7 @@ let pause_ms = 1000.;
 type t =
   | Typed(string)
   | Erased(Direction.t)
+  | Slid
   | Other;
 
 /* Where an edit starts or ends. The code around the caret is compared as an
@@ -43,11 +45,14 @@ type t =
    A text field does not report its caret, so there the place is the offset, in
    graphemes, at which the text changed. Next to an equal character that can be
    any of several (`a` typed before `ab`, or after its `a`), so the first and
-   the last are kept. */
+   the last are kept.
+
+   A slider is a place of its own, wherever the caret is. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type place =
   | Caret(Relatives.t, CaretBase.t)
-  | Field(Id.t, int, int);
+  | Field(Id.t, int, int)
+  | Slider(Id.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type edit = {
@@ -77,7 +82,8 @@ let same_place = (a: place, b: place): bool =>
     phys_equal(r, r') && CaretBase.equal(c, c')
   | (Field(id, first, last), Field(id', first', last')) =>
     Id.equal(id, id') && first <= last' && first' <= last
-  | (Caret(_) | Field(_), _) => false
+  | (Slider(id), Slider(id')) => Id.equal(id, id')
+  | (Caret(_) | Field(_) | Slider(_), _) => false
   };
 
 let begins_word = (~after: string, text: string): bool =>
@@ -97,14 +103,15 @@ let joins = (~now: float, ~step: t, ~tail: tail, edit: edit): bool =>
     switch (step, edit.did) {
     | (Typed(before), Typed(text)) => !begins_word(~after=before, text)
     | (Erased(d), Erased(d')) => Direction.equal(d, d')
-    | (Typed(_) | Erased(_) | Other, _) => false
+    | (Slid, Slid) => true
+    | (Typed(_) | Erased(_) | Slid | Other, _) => false
     }
   );
 
 let extend = (step: t, edit: edit): t =>
   switch (step, edit.did) {
   | (Typed(before), Typed(text)) => Typed(before ++ text)
-  | (Typed(_) | Erased(_) | Other, _) => step
+  | (Typed(_) | Erased(_) | Slid | Other, _) => step
   };
 
 let caret_edit = (did: t, ~before: Zipper.t, ~after: Zipper.t): edit => {
@@ -168,12 +175,23 @@ let of_action =
   | AdjustIndent(d, AtBoundary) => caret_edit(Erased(d))
   | Move(_)
   | Select(_)
-  | Unselect(_) =>
+  | Unselect(_)
+  /* A click on a projector, or a caret move into one */
+  | Project(Focus(_)) =>
     Some({
       did: Other,
       from: None,
       upto: Caret(after.state.zipper.relatives, after.state.zipper.caret),
     })
+  /* A slider commits at each move of the mouse. */
+  | Project(SetSyntax(idx, Slider | SliderF, _)) =>
+    open OptUtil.Syntax;
+    let+ id = List.nth(before.syntax.projector_list, idx);
+    {
+      did: Slid,
+      from: Some(Slider(id)),
+      upto: Slider(id),
+    };
   /* The text area is the one projector that commits at each key press. */
   | Project(SetSyntax(idx, TextArea, seg)) =>
     open OptUtil.Syntax;
@@ -185,9 +203,7 @@ let of_action =
   | Project(
       SetSyntax(
         _,
-        Fold | Probe | Statics | Checkbox | Slider | SliderF | Card | Livelit |
-        Table |
-        Csv |
+        Fold | Probe | Statics | Checkbox | Card | Livelit | Table | Csv |
         Keybinding |
         Color,
         _,
@@ -198,7 +214,6 @@ let of_action =
       NewlineInString |
       JoinTextLines(_) |
       SetModel(_) |
-      Focus(_) |
       Escape(_) |
       EscapeToLineEnd(_),
     )

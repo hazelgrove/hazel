@@ -102,7 +102,41 @@ let with_text_area = (): History.Model.t => {
   undo_stack: [],
   tail: None,
 };
+/* "5" shown as a slider, with nothing to undo. */
+let with_slider = (): History.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m = run(typed("5"));
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m = calculate(m);
+  {
+    ...run(~start=m, [act(Project(SetIndicated(Specific(Slider))))]),
+    undo_stack: [],
+    tail: None,
+  };
+};
+/* Pressing the mouse on it, and the ticks of a drag to these values. */
+let press = act(Project(Focus(0, Slider, None)));
+let drag = (values: list(int)): list(event) =>
+  List.map(values, ~f=n =>
+    act(
+      Project(
+        SetSyntax(
+          0,
+          Slider,
+          Option.value_exn(Parser.to_segment(~root=Exp, Int.to_string(n))),
+        ),
+      ),
+    )
+  );
 let switch_to = (i: int): event => Do(Editors(Scratch(SwitchSlide(i))));
+
+/* What the slider stands for. */
+let shown_value = (m: History.Model.t): string =>
+  Printer.of_segment(
+    ~holes="",
+    ~refractors=[],
+    Zipper.zip(state(m).zipper),
+  );
 
 let steps = (m: History.Model.t): list(UndoStep.t) =>
   List.map(m.undo_stack, ~f=e => e.model.step);
@@ -133,7 +167,7 @@ let random_events = (random: Random.State.t): list(event) => {
 
 let tests = (
   "UndoStep",
-  [
+  Test_Undo.with_stores([
     undos(
       "typing is undone a word at a time",
       typed("let x = 12 in x+1"),
@@ -442,6 +476,54 @@ let tests = (
         );
       },
     ),
+    test_case("one drag of a slider is one step", `Quick, () =>
+      check(
+        list(string),
+        "each undo",
+        ["^^slider(5)"],
+        List.map(
+          unwind(
+            run(
+              ~start=with_slider(),
+              [press, ...drag(List.init(30, ~f=i => 6 + i))],
+            ),
+          ),
+          ~f=shown_value,
+        ),
+      )
+    ),
+    test_case("each drag is a step, however soon the next begins", `Quick, () =>
+      check(
+        list(string),
+        "each undo",
+        ["^^slider(7)", "^^slider(5)"],
+        List.map(
+          unwind(
+            run(
+              ~start=with_slider(),
+              [press, ...drag([6, 7])] @ [press, ...drag([8, 9])],
+            ),
+          ),
+          ~f=shown_value,
+        ),
+      )
+    ),
+    test_case("a pause in a drag ends the step", `Quick, () =>
+      check(
+        list(string),
+        "each undo",
+        ["^^slider(7)", "^^slider(5)"],
+        List.map(
+          unwind(
+            run(
+              ~start=with_slider(),
+              [press, ...drag([6, 7])] @ [pause, ...drag([8, 9])],
+            ),
+          ),
+          ~f=shown_value,
+        ),
+      )
+    ),
     test_case(
       "the cap counts steps",
       `Quick,
@@ -582,5 +664,5 @@ let tests = (
         check(int, "nor after opening a setting", 0, Test_Undo.undo_len(m));
       },
     ),
-  ],
+  ]),
 );
