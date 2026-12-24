@@ -986,6 +986,10 @@ let tests = (
           "a let ascribed in part, by a list",
           "let (x : Int) :: y = [1, 2] in y",
         ),
+        (
+          "a constructor's argument that is not ascribed",
+          "type S(b) = + C + D(b) in let d : S(Int) = D(1) in let D(x) = d in x",
+        ),
         /* It does not. */
         (
           "a let with one name twice",
@@ -993,6 +997,13 @@ let tests = (
         ),
         ("an annotated let", "let y : (a=Int) = 1 in y"),
         ("an annotation of ?", "let y : ? = (a=1) in y"),
+        (
+          "a constructor's argument, ascribed",
+          "type S = + C + D((a=?)) in let D(x : ?) = D(1) in x",
+        ),
+        ("a constructor", "type S = + C + D(Int) in let C = C in (a=1)"),
+        ("a literal", "let (1, y : (a=?)) = (1, 1) in y"),
+        ("a hole as a pattern", "let (?, y : (a=?)) = (1, 1) in y"),
         ("a partly unknown annotation", "let y : (a=?) = 1 in y"),
         (
           "a partly unknown annotation in an alias",
@@ -1035,6 +1046,20 @@ let tests = (
         ("to_lvs", "to_lvs((a=1, b=2))"),
         ("group_by_label", {|group_by_label([(a="x", b=1)], `a`)|}),
         ("a partial project_labels", "project_labels((a=1, b=true), _)"),
+        /* Forms that leave nothing out, each around one that does. */
+        ("a case", "case ((a=1) : (a=?)) | z => z end"),
+        ("a sequence", "((1 : ?); ((a=1) : (a=?)))"),
+        ("a cons", "((a=1) : (a=?)) :: []"),
+        ("a concatenation", "[((a=1) : (a=?))] @ []"),
+        ("an extension", "((a=1) : (a=?)) ... (b=2)"),
+        ("a negation", "-(1 : ?)"),
+        ("a test", "test (true : ?) end"),
+        ("a use", "use Float in ((a=1) : (a=?))"),
+        (
+          "a type function, applied",
+          "(typfun A -> fun (x : A) -> ((a=x) : (a=?)))@<Int>(1)",
+        ),
+        ("a fixpoint", "(fix f : Int -> (a=?) -> fun x -> (a=x))(1)"),
       ],
     )
   @ [
