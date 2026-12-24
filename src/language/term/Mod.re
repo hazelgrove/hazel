@@ -195,12 +195,72 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
   | MultiHole(_) => item
   };
 
-/* Type declarations are inert; split at the first pending value item. */
+/* A `let` of a module's name is the `module` item it was before elaboration,
+   and so is that name's evaluated binding: as a `let`, the name would read as a
+   constructor. */
+let module_item_as_written = (item: t): t =>
+  switch (item.term) {
+  | ModLet(p, d) =>
+    switch (MPat.of_pat(p)) {
+    | Some(mp) => {
+        ...item,
+        term: (ModuleMod(mp, d): term),
+      }
+    | None => item
+    }
+  | ModVal(x, d) when Token.is_ctr(x) => {
+      ...item,
+      term: (ModuleMod(MPat.fresh(Var(x)), d): term),
+    }
+  | ModVal(_)
+  | ModRenamed(_)
+  | ModuleMod(_)
+  | ModExp(_)
+  | ModType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => item
+  };
+
+/* A hole among the items may be a member still to be written, so it stays in
+   the module when it has run. */
+let is_hole_item = (item: t): bool =>
+  switch (item.term) {
+  | EmptyHole
+  | MultiHole(_) => true
+  | Invalid(_)
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModType(_)
+  | ModExp(_)
+  | ModuleMod(_)
+  | ModVal(_) => false
+  };
+let has_hole_item: list(t) => bool = List.exists(~f=is_hole_item);
+
+let has_run = (item: t): bool =>
+  switch (item.term) {
+  | ModVal(_) => true
+  | EmptyHole
+  | MultiHole(_)
+  | Invalid(_)
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModType(_)
+  | ModExp(_)
+  | ModuleMod(_) => false
+  };
+
+/* Type declarations and hole items are inert; split at the first pending value
+   item. */
 let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
   let rec go = (prefix: list(t), items: list(t)) =>
     switch (items) {
     | [] => (List.rev(prefix), None)
-    | [{ term: ModVal(_, _) | ModType(_, _), _ } as item, ...rest] =>
+    | [
+        { term: ModVal(_, _) | ModType(_, _) | EmptyHole | MultiHole(_), _ } as item,
+        ...rest,
+      ] =>
       go([item, ...prefix], rest)
     | [item, ...rest] => (List.rev(prefix), Some((item, rest)))
     };
@@ -243,18 +303,18 @@ let with_modval_defs =
   go(items, defs);
 };
 
-/* The value bindings of a module: ignore retained type declarations and
-   return None while any value item is still pending. */
+/* The value bindings of a module: ignore retained type declarations and hole
+   items and return None while any value item is still pending. */
 let value_bindings =
     (items: list(t)): option(list((Var.t, TermBase.Exp.t))) =>
   List.fold_right(items, ~init=Some([]), ~f=(item: t, bindings) =>
     switch (item.term) {
-    | ModType(_, _) => bindings
+    | ModType(_, _)
+    | EmptyHole
+    | MultiHole(_) => bindings
     | ModVal(x, d) =>
       Option.map(bindings, ~f=bindings => [(x, d), ...bindings])
     | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
     | ModLet(_, _)
     | ModRenamed(_, _, _)
     | ModExp(_)
@@ -263,11 +323,13 @@ let value_bindings =
   );
 
 /* The bindings of two module values paired by name: None unless both are
-   values binding the same names. */
+   values binding the same names, and neither has a hole item, which could bind
+   others. */
 let paired_bindings =
     (items1: list(t), items2: list(t))
     : option(list((TermBase.Exp.t, TermBase.Exp.t))) =>
   switch (value_bindings(items1), value_bindings(items2)) {
+  | _ when has_hole_item(items1) || has_hole_item(items2) => None
   | (Some(b1), Some(b2)) when List.length(b1) == List.length(b2) =>
     b1
     |> List.map(~f=((x, v1)) =>

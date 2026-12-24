@@ -239,6 +239,31 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
+/* Whether an item that does not run has an expression in it: a hole item what
+   was written there, and a type item a `proof_of`. */
+let holds_expression: Mod.t => bool = {
+  let has_proof =
+    TypWalk.somewhere(ty =>
+      switch (ty.term) {
+      | ProofOf(_) => true
+      /* No other type holds an expression. */
+      | _ => false
+      }
+    );
+  (item: Mod.t) =>
+    switch (item.term) {
+    | MultiHole(_) => true
+    | ModType(_, ty) => has_proof(ty)
+    | Invalid(_)
+    | EmptyHole
+    | ModLet(_)
+    | ModRenamed(_)
+    | ModuleMod(_)
+    | ModExp(_)
+    | ModVal(_) => false
+    };
+};
+
 module Transition = (EV: EV_MODE) => {
   open EV;
   open DHExp;
@@ -1498,9 +1523,19 @@ module Transition = (EV: EV_MODE) => {
       });
     | Module(items) =>
       /* Items evaluate in order, each binding scoping over the items after
-         it; manifest type items are inert, and evaluated value bindings are ModVal. */
+         it; manifest type items and hole items are inert, and evaluated value
+         bindings are ModVal. */
+      /* The inert items do not run, so the values of the names in their
+         expressions are put into them where the module passes them. Those
+         before anything that has run are passed at its first step. */
+      let close = (env, items) =>
+        List.exists(items, ~f=holds_expression)
+          ? Substitution.in_mod_items(env, items) : items;
+      let close_leading = prefix =>
+        List.exists(prefix, ~f=Mod.has_run) ? prefix : close(env, prefix);
       switch (Mod.split_pending(items)) {
       | (prefix, None) =>
+        let prefix = close_leading(prefix);
         let. _ =
           otherwise(env, ds =>
             Module(Mod.with_modval_defs(prefix, ds)) |> rewrap
@@ -1513,6 +1548,7 @@ module Transition = (EV: EV_MODE) => {
           );
         Constructor;
       | (prefix, Some((item, suffix))) =>
+        let prefix = close_leading(prefix);
         let rebuild = (item: Mod.t) =>
           Module(prefix @ [item] @ suffix) |> rewrap;
         /* Whether this is the last pending item: only inert type items
@@ -1558,13 +1594,7 @@ module Transition = (EV: EV_MODE) => {
                 |> String.concat(~sep=", "),
               );
             if (is_last) {
-              let suffix =
-                switch (mode, suffix) {
-                | (`Substitution, [_, ..._]) =>
-                  Substitution.in_mod_items(env'', suffix)
-                | (`Environment, _)
-                | (`Substitution, []) => suffix
-                };
+              let suffix = close(env'', suffix);
               Step({
                 expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
@@ -1580,7 +1610,16 @@ module Transition = (EV: EV_MODE) => {
                 expr:
                   switch (mode) {
                   | `Environment =>
-                    subst_env(env'', Module(prefix' @ suffix) |> DHExp.fresh)
+                    let suffix =
+                      switch (Mod.split_pending(suffix)) {
+                      | (inert, Some((item, rest))) =>
+                        close(env'', inert) @ [item, ...rest]
+                      | (inert, None) => close(env'', inert)
+                      };
+                    subst_env(
+                      env'',
+                      Module(prefix' @ suffix) |> DHExp.fresh,
+                    );
                   | `Substitution =>
                     Module(
                       prefix' @ Substitution.in_mod_items(env'', suffix),
@@ -1621,16 +1660,16 @@ module Transition = (EV: EV_MODE) => {
         | ModLet(dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
-           ModuleExp into Let. Type items are skipped by split_pending. */
+           ModuleExp into Let. Type and hole items are skipped by
+           split_pending: a hole may be a member still to be written. */
         | ModuleMod(_, _)
-        | ModType(_, _) =>
-          let. _ = otherwise(env, d);
-          Indet;
-        /* A hole item binds nothing, as `1; ?; 2` sequences past its
-           hole. */
-        | Invalid(_)
+        | ModType(_, _)
         | EmptyHole
         | MultiHole(_) =>
+          let. _ = otherwise(env, d);
+          Indet;
+        /* What is no item binds nothing. */
+        | Invalid(_) =>
           let. _ = otherwise(env, d);
           Step({
             expr: discarded(),
@@ -1645,7 +1684,7 @@ module Transition = (EV: EV_MODE) => {
           let. _ = otherwise(env, d);
           Indet;
         };
-      }
+      };
     // ModuleExp is elaborated to Let before reaching dynamics
     | ModuleExp(_) =>
       let. _ = otherwise(env, d);

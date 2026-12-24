@@ -125,12 +125,14 @@ let test_type_member_proof_of_substituted =
           {|{ let x = 1; type P = proof_of x == 1 end }|},
         ),
       ],
-      ~f=((expected, src)) =>
-      switch (full_small_step_reduction(elaborate(parse_exp(src)))) {
-      | LimitedCompleted((result, _)) =>
-        check(dhexp_typ, src, parse_exp(expected), result)
-      | StepLimitExceeded => Alcotest.fail("step limit exceeded")
-      }
+      ~f=((expected, src)) => {
+        check(dhexp_typ, src, parse_exp(expected), parse_and_evaluate(src));
+        switch (full_small_step_reduction(elaborate(parse_exp(src)))) {
+        | LimitedCompleted((result, _)) =>
+          check(dhexp_typ, src, parse_exp(expected), result)
+        | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+        };
+      },
     )
   });
 
@@ -555,10 +557,137 @@ let test_member_before_stuck_item =
     )
   });
 
-let test_hole_item_dropped =
-  test_case("A hole item is dropped, as a sequence drops a hole", `Quick, () => {
-    parse_and_evaluate_test("{ let x = 2 }", {|{ let x = 1; ?; let x = 2 }|})
-  });
+let test_hole_item_stays =
+  test_case(
+    "A hole item stays in the module, as a member still to be written",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("{ ?; let x = 2 }", {|{ let x = 1; ?; let x = 2 }|}),
+        ("2", {|{ let x = 1; ?; let x = 2 }.x|}),
+        ("({ let x = 1; ? }, 1)", {|let m = { let x = 1; ? } in (m, m.x)|}),
+      ],
+      ~f=((value, program)) =>
+      parse_and_evaluate_test(value, program)
+    )
+  );
+
+/* What the program evaluates to, and what it steps to, each as printed. */
+let check_results = (~expected: string, program: string) => {
+  let exp = elaborate(parse_exp(program));
+  check(
+    string,
+    program ++ ", evaluated",
+    expected,
+    printed_with_ascriptions(evaluate(exp)),
+  );
+  switch (full_small_step_reduction(exp)) {
+  | LimitedCompleted((result, _)) =>
+    check(
+      string,
+      program ++ ", stepped",
+      expected,
+      printed_with_ascriptions(result),
+    )
+  | StepLimitExceeded => fail("step limit exceeded")
+  };
+};
+
+/* A module cast through `?` to a signature that it does not have is stuck, as a
+   labeled tuple is at a type of other labels. */
+let test_casts_through_unknown =
+  test_case(
+    "A module cast through ? waits where it does not fit its signature",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        /* As this does. */
+        ("(x=1):(x=Int, y=Int)", {|(((x = 1) : ?) : (x = Int, y = Int))|}),
+        (
+          "{ let x = 1 }:{ let x:Int; let y:Int }",
+          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int })|},
+        ),
+        (
+          "({ let x = 1 }:{ let x:Int; let y:Int }).y",
+          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int }).y|},
+        ),
+        (
+          "{ type T = Int; let x = 1 }:{ type T = Bool; let x:Int }",
+          {|(({ type T = Int; let x = 1 } : ?) : { type T = Bool; let x : Int })|},
+        ),
+        (
+          "{ let x = 1 }:{ type T = Int; let x:Int }",
+          {|(({ let x = 1 } : ?) : { type T = Int; let x : Int })|},
+        ),
+        /* What fits goes through. */
+        (
+          "{ type T = Int; let x = 1 }",
+          {|(({ type T = Int; let x = 1 } : ?) : { type T = Int; let x : Int })|},
+        ),
+        (
+          "{ let y = true; let x = 1 }",
+          {|(({ let x = 1; let z = 3; let y = true } : ?) : { let y : Bool; let x : Int })|},
+        ),
+        /* A hole item may be what is missing, but not another type. */
+        (
+          "{ let x = 1; let y = ?:Int }",
+          {|(({ let x = 1; ? } : ?) : { let x : Int; let y : Int })|},
+        ),
+        (
+          "{ let x = 1; let y = ?:Int }",
+          {|({ let x = 1; ? } : { let x : Int; let y : Int })|},
+        ),
+        (
+          "{ type T = Int; let x = 1 }",
+          {|(({ let x = 1; ? } : ?) : { type T = Int; let x : Int })|},
+        ),
+        (
+          "{ type T = Int; ? }:{ type T = Bool; let x:Int }",
+          {|(({ type T = Int; ? } : ?) : { type T = Bool; let x : Int })|},
+        ),
+        (
+          "{ let x = 1; let y = ?:Int; ? }",
+          {|(({ let x = 1; ? } : ?) : { let x : Int; let y : Int; ? })|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* The program at each step, as printed. */
+let rec printed_steps = (exp: Language.Exp.t): list(string) => [
+  printed_with_ascriptions(exp),
+  ...switch (single_step(exp)) {
+     | Some(next) => printed_steps(next)
+     | None => []
+     },
+];
+
+let test_module_item_prints_as_one =
+  test_case(
+    "A module among a module's items is one before and after it runs",
+    `Quick,
+    () =>
+    check(
+      list(string),
+      "steps",
+      [
+        "{ module M = { let a = 1 + 1 }; let y = M.a }",
+        "{ module M = { let a = 2 }; let y = M.a }",
+        "{ module M = { let a = 2 }; let y = { let a = 2 }.a }",
+        "{ module M = { let a = 2 }; let y = 2 }",
+      ],
+      printed_steps(
+        elaborate(
+          parse_exp("{ module M = { let a = 1 + 1 }; let y = M.a }"),
+        ),
+      )
+      |> List.remove_consecutive_duplicates(~equal=String.equal),
+    )
+  );
 
 /* Built by hand: the parser does not put a pattern inside a hole item. */
 let test_hole_item_annotation_closed =
@@ -578,8 +707,8 @@ let test_hole_item_annotation_closed =
           Mod.multi_hole([Language.Grammar.Pat(annotated)]),
         ]);
       evaluation_test(
-        "the hole item is dropped",
-        parse_exp("{ let z = 1 }"),
+        "the hole item has no annotation left",
+        parse_exp("{ let z = 1; ? }"),
         elaborate(
           Exp.typ_ap(Exp.typ_fun(TPat.var("T"), body, None), Typ.int()),
         ),
@@ -852,7 +981,9 @@ let tests = (
     test_function_member_applied,
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
-    test_hole_item_dropped,
+    test_hole_item_stays,
+    test_casts_through_unknown,
+    test_module_item_prints_as_one,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test(

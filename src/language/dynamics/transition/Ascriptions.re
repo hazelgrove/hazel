@@ -220,8 +220,10 @@ let rec is_cast_callable = (d: DHExp.t): bool =>
 let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   switch (DHExp.term_of(d)) {
   | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
+  /* With a hole item, it is not known what values it has. */
   | Module(items) =>
-    Mod.value_bindings(items) |> Option.map(~f=List.map(~f=snd))
+    Mod.has_hole_item(items)
+      ? None : Mod.value_bindings(items) |> Option.map(~f=List.map(~f=snd))
   | ListLit(ds) => Some(ds)
   | Cons(d1, d2) => Some([d1, d2])
   | Atom(_)
@@ -414,9 +416,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          type items a hole item in the signature lets it keep, then the
          signature's value members, in signature order, ascribing each to
          its declared type, and, when a hole item in the signature could
-         declare them, the module's other value members as they are. A module still evaluating leaves the ascription stuck. A
-         member the module lacks is a hole: statics allows that only when a
-         hole item stands in for it. */
+         declare them, the module's other value members and its hole items as
+         they are. A module still evaluating leaves the ascription stuck. So
+         does one that is no module of the signature, as a tuple that does not
+         fit its type does: where a member is missing, or a type member is
+         another type. But a hole item in the module can be what is missing:
+         a value is then `?` at its type, and a type is the signature's. */
       let members =
         Typ.sig_members(s)
         |> List.filter_map(~f=(m: Sig.member) =>
@@ -425,6 +430,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
              | TypeManifest(_) => None
              }
            );
+      let has_hole = Mod.has_hole_item(items);
       /* A type item sealing drops, one shadowed by a later item of its name
          or one the signature neither declares nor lets a hole item keep, is
          replaced in later items by its definition, so the sealed module
@@ -533,11 +539,36 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
         |> fst
         |> List.rev;
+      /* Whether each member the signature declares is there or may be the hole
+         item, and each type is the signature's. The last item of a name is the
+         member. */
+      let fits = bindings => {
+        let names = String.Set.of_list(List.map(bindings, ~f=fst));
+        let types =
+          List.fold(items, ~init=String.Map.empty, ~f=(types, item) =>
+            switch (item.term, type_name(item)) {
+            | (ModType(_, ty), Some(name)) =>
+              Map.set(types, ~key=name, ~data=ty)
+            | (_, _) => types
+            }
+          );
+        List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
+          switch (m) {
+          | Val(x, _) => has_hole || Set.mem(names, x)
+          | TypeManifest(name, ty) =>
+            switch (Map.find(types, name)) {
+            | Some(own) => Typ.is_consistent(Ctx.empty, own, ty)
+            | None => has_hole
+            }
+          }
+        );
+      };
       /* Substitution keeps each item's kind, so whether the module is a
          value is read before it: a module still evaluating is not walked. */
       let picked =
         switch (Mod.value_bindings(items)) {
         | None => None
+        | Some(bindings) when !fits(bindings) => None
         | Some(_) =>
           let items = substituted();
           Mod.value_bindings(items)
@@ -554,7 +585,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                           )
                         ) {
                         | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
-                        | None => DHExp.fresh(EmptyHole)
+                        | None =>
+                          recur(
+                            Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh,
+                          )
                         };
                       Mod.fresh(ModVal(x, d));
                     });
@@ -594,7 +628,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                    | None => false
                    }
                  );
-               type_members @ extra_types @ declared @ undeclared;
+               /* Where the signature has all that there can be, a hole can
+                  be no more of it. */
+               let holes =
+                 Sig.has_hole_item(Sig.items(s))
+                   ? List.filter(items, ~f=Mod.is_hole_item) : [];
+               type_members @ extra_types @ declared @ undeclared @ holes;
              });
         };
       switch (picked) {

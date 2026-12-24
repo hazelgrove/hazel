@@ -905,6 +905,90 @@ let sig_item_collapsed = (item: Sig.t): bool => {
   };
 };
 
+/* Whether nothing of a module's item but `…` is left. */
+let mod_item_collapsed = (item: Mod.t): bool =>
+  switch (item.term) {
+  | Invalid(s)
+  | ModVal(s, _)
+  | ModExp({ term: Var(s) | Invalid(s), _ }) => is_flat_ellipses(s)
+  | ModLet(p, _)
+  | ModRenamed(_, p, _) => sig_item_collapsed(Sig.fresh(SigLet(p)))
+  | ModuleMod(mp, _) => sig_item_collapsed(Sig.fresh(SigModule(mp)))
+  | ModType(tp, ty) => sig_item_collapsed(Sig.fresh(SigType(tp, ty)))
+  | ModExp(_)
+  | EmptyHole
+  | MultiHole(_) => false
+  };
+
+/* The items of a signature or a module, `{ a; b }`, or None if not even `{ …}`
+   fits. An item is kept only while `; …` standing for all after it still fits;
+   the first that collapses ends the list with `…`. ExpToSegment drops the space
+   before `}` after a token ending in `…`: `{ a; …}`. */
+let abbreviate_items =
+    (
+      ~abbreviate: 'item => 'item,
+      ~collapsed: 'item => bool,
+      ~last_token: 'item => option(string),
+      ~elided: unit => 'item,
+      items: list('item),
+    )
+    : option(list('item)) => {
+  let open_cost = 2; /* "{ " */
+  /* `}`, after a space unless `last`, the last item printed, ends in a token
+     such as `…`. */
+  let close_cost = (last: 'item): int =>
+    spaced(last_token(last), "}") ? 2 : 1;
+  /* The items printed for `items`, and the last of them. */
+  let rec go =
+          (~first: bool, item: 'item, rest: list('item))
+          : (list('item), 'item) => {
+    let sep = first ? 0 : AbbrevSequence.separator_cost;
+    /* What follows it: ` }`, or at least `; …}`. */
+    let reserve =
+      List.is_empty(rest)
+        ? 2 : AbbrevSequence.separator_cost + ellipsis_cost + 1;
+    available := available^ - sep;
+    let budget = available^ - reserve;
+    let item' =
+      budget < 1
+        ? None
+        : {
+          let (item', consumed) =
+            AbbrevBudget.with_budget(~budget, ~run=() => abbreviate(item));
+          if (collapsed(item')) {
+            /* Refund it, as the `…` replaces it. */
+            available := available^ + consumed;
+            None;
+          } else {
+            Some(item');
+          };
+        };
+    switch (item') {
+    | Some(item') =>
+      switch (rest) {
+      | [] => ([item'], item')
+      | [next, ...rest] =>
+        let (items', last) = go(~first=false, next, rest);
+        ([item', ...items'], last);
+      }
+    | None =>
+      available := available^ - ellipsis_cost;
+      let last = elided();
+      ([last], last);
+    };
+  };
+  switch (items) {
+  | [] => Some([])
+  /* The narrowest: `{ …}`. */
+  | [_, ..._] when available^ < open_cost + ellipsis_cost + 1 => None
+  | [item, ...rest] =>
+    available := available^ - open_cost;
+    let (items', last) = go(~first=true, item, rest);
+    available := available^ - close_cost(last);
+    Some(items');
+  };
+};
+
 /* `in_parens` is ExpToSegment's `already_paren`: a tuple there is
    printed without parentheses of its own. */
 let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
@@ -1670,18 +1754,25 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
         Var(flat_ellipses);
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
       | Module(items) =>
-        /* Modules should typically be expanded to labeled tuples before
-           abbreviation runs (in probe values). Handle gracefully anyway. */
-        if (available^ <= 2) {
-          indet_term;
-        } else {
-          available := available^ - 2; // { }
-          Module(
-            List.map(
-              ~f=abbreviate_mod_item,
+        switch (items) {
+        | [] =>
+          available := available^ - 2;
+          Module([]);
+        | [_, ..._] =>
+          switch (
+            abbreviate_items(
+              ~abbreviate=abbreviate_mod_item,
+              ~collapsed=mod_item_collapsed,
+              ~last_token=mod_last_token,
+              ~elided=() => Mod.fresh(Invalid(flat_ellipses)),
               Exp.module_items_as_written(items),
-            ),
-          );
+            )
+          ) {
+          | Some(items) => Module(items)
+          | None =>
+            available := available^ - ellipsis_cost;
+            Var(flat_ellipses);
+          }
         }
       | ModuleExp(mp, def, body) =>
         if (available^ <= 12) {
@@ -1718,23 +1809,45 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
     };
   };
 }
+/* A module's item, charged as printed, or a bare `…` if not even its keyword and
+   a one-column name and definition fit. */
 and abbreviate_mod_item = (item: Mod.t): Mod.t => {
   let rewrap = (term: Mod.term): Mod.t => {
     ...item,
     term,
   };
+  let elide = (): Mod.term => {
+    available := available^ - ellipsis_cost;
+    Invalid(flat_ellipses);
+  };
+  /* "let ", " = " and the name and definition, which leaves both a column. */
+  let binding = (~keyword: int, ~name, e: Exp.t) => {
+    available := available^ - keyword;
+    let (name', _) =
+      AbbrevBudget.with_budget(~budget=available^ - 4, ~run=name);
+    available := available^ - 3;
+    (name', abbreviate_exp(e));
+  };
   let term: Mod.term =
     switch (item.term) {
     | Invalid(s) => Invalid(abbreviate_str(available^, s))
-    | EmptyHole => EmptyHole
-    | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
-    | ModLet(p, e) =>
-      if (available^ <= 5) {
-        Invalid(flat_ellipses);
+    | EmptyHole =>
+      available := available^ - 1; /* "?" */
+      EmptyHole;
+    | MultiHole(things) =>
+      let gaps = max(0, List.length(things) - 1);
+      if (available^ <= gaps) {
+        elide();
       } else {
-        available := available^ - 6; // "let " " = "
-        let p' = abbreviate_pat(p);
-        let e' = abbreviate_exp(e);
+        available := available^ - gaps; /* spaces */
+        MultiHole(List.map(~f=abbreviate_any, things));
+      };
+    | ModLet(p, e) =>
+      if (available^ < 9) {
+        elide();
+      } else {
+        let (p', e') =
+          binding(~keyword=4, ~name=() => abbreviate_pat(p), e);
         ModLet(p', e');
       }
     | ModRenamed(labels, p, e) =>
@@ -1744,37 +1857,36 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
       }).
         term
     | ModType(tp, t) =>
-      if (available^ <= 6) {
-        Invalid(flat_ellipses);
+      if (available^ < 10) {
+        elide();
       } else {
-        available := available^ - 7; // "type " " = "
-        let tp' = abbreviate_tpat(tp);
-        let t' = abbreviate_typ(t);
-        ModType(tp', t');
+        available := available^ - 5; /* "type " */
+        let (tp', _) =
+          AbbrevBudget.with_budget(~budget=available^ - 4, ~run=() =>
+            abbreviate_tpat(tp)
+          );
+        /* " = ", without the space before `=` after a name ending in `…`. */
+        available := available^ - (tpat_ends_in_ellipsis(tp') ? 2 : 3);
+        ModType(tp', abbreviate_typ(t));
       }
     | ModExp(e) => ModExp(abbreviate_exp(e))
     | ModuleMod(mp, e) =>
-      if (available^ <= 9) {
-        Invalid(flat_ellipses);
+      if (available^ < 12) {
+        elide();
       } else {
-        available := available^ - 10; // "module " " = "
-        ModuleMod(abbreviate_mpat(mp), abbreviate_exp(e));
+        let (mp', e') =
+          binding(~keyword=7, ~name=() => abbreviate_mpat(mp), e);
+        ModuleMod(mp', e');
       }
-    /* Abbreviated as the `module` item it prints as: a cut name need not
-       read as a module's any more. */
-    | ModVal(x, e) when Token.is_ctr(x) =>
-      abbreviate_mod_item({
-        ...item,
-        term: ModuleMod(MPat.fresh(Var(x)), e),
-      }).
-        term
+    /* One of a module's name is the `module` item it reads as
+       (Exp.module_items_as_written). */
     | ModVal(x, e) =>
-      if (available^ <= 5) {
-        Invalid(flat_ellipses);
+      if (available^ < 9) {
+        elide();
       } else {
-        available := available^ - 6; // "let " " = "
-        let x' = abbreviate_str(available^, x);
-        ModVal(x', abbreviate_exp(e));
+        let (x', e') =
+          binding(~keyword=4, ~name=() => abbreviate_str(available^, x), e);
+        ModVal(x', e');
       }
     };
   rewrap(term);
@@ -2391,9 +2503,14 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
         | `Label(s) => Label(s)
         | `Cut(s) => Var(TyVar.of_written(s))
         }
-      | TypeMember({ up, path }) =>
+      | TypeMember({ up, root, path }) =>
         TypeMember({
           up,
+          root:
+            switch (root) {
+            | ValueRoot(name) => ValueRoot(abbreviate_str(available^, name))
+            | TypeRoot(name) => TypeRoot(abbreviate_str(available^, name))
+            },
           path: List.map(~f=abbreviate_str(available^), path),
         })
       | List(t) =>
@@ -2585,68 +2702,19 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           };
         switch (Sig.items(s)) {
         | [] => token(Sig(s), "{}")
-        | [item, ...rest] =>
-          /* `{ a; b }`. An item is kept only while `; …` standing for all
-             after it still fits; the first that collapses ends the list
-             with `…`. ExpToSegment drops the space before `}` after a
-             token ending in `…`: `{ a; …}`. */
-          let open_cost = 2; /* "{ " */
-          /* `}`, after a space unless `last`, the last item printed, ends
-             in a token such as `…`. */
-          let close_cost = (last: Sig.t): int =>
-            spaced(sig_item_last_token(last), "}") ? 2 : 1;
-          let elided = (): Sig.t => Sig.fresh(Invalid(flat_ellipses));
-          /* The items printed for `item` and the `rest` after it, and the
-             last of them. */
-          let rec go =
-                  (~first: bool, item: Sig.t, rest: list(Sig.t))
-                  : (list(Sig.t), Sig.t) => {
-            let sep = first ? 0 : AbbrevSequence.separator_cost;
-            /* What follows it: ` }`, or at least `; …}`. */
-            let reserve =
-              List.is_empty(rest)
-                ? 2 : AbbrevSequence.separator_cost + ellipsis_cost + 1;
-            available := available^ - sep;
-            let budget = available^ - reserve;
-            let item' =
-              budget < 1
-                ? None
-                : {
-                  let (item', consumed) =
-                    AbbrevBudget.with_budget(~budget, ~run=() =>
-                      abbreviate_sig_item(item)
-                    );
-                  if (sig_item_collapsed(item')) {
-                    /* Refund it, as the `…` replaces it. */
-                    available := available^ + consumed;
-                    None;
-                  } else {
-                    Some(item');
-                  };
-                };
-            switch (item') {
-            | Some(item') =>
-              switch (rest) {
-              | [] => ([item'], item')
-              | [next, ...rest] =>
-                let (items', last) = go(~first=false, next, rest);
-                ([item', ...items'], last);
-              }
-            | None =>
-              available := available^ - ellipsis_cost;
-              let last = elided();
-              ([last], last);
-            };
-          };
-          /* The narrowest: `{ …}`. */
-          if (available^ < open_cost + ellipsis_cost + 1) {
-            indet();
-          } else {
-            available := available^ - open_cost;
-            let (items', last) = go(~first=true, item, rest);
-            available := available^ - close_cost(last);
-            Sig(with_items(items'));
-          };
+        | [_, ..._] as items =>
+          switch (
+            abbreviate_items(
+              ~abbreviate=abbreviate_sig_item,
+              ~collapsed=sig_item_collapsed,
+              ~last_token=sig_item_last_token,
+              ~elided=() => Sig.fresh(Invalid(flat_ellipses)),
+              items,
+            )
+          ) {
+          | Some(items) => Sig(with_items(items))
+          | None => indet()
+          }
         };
       };
     let result = rewrap(term);

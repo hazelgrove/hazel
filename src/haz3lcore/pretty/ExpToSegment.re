@@ -2927,23 +2927,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                @ e,
              );
            /* An evaluated binding (dynamics only) displays as the item it
-              came from: `module X = e` for a module name, as `let X = e`
-              would bind a constructor pattern, else `let x = e`. */
-           | ModVal(x, e) when Token.is_ctr(x) =>
-             let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
-             let+ e = go(e);
-             wrap_item(
-               item,
-               [
-                 mk_form(
-                   ~sort=Sort.Mod,
-                   ModuleMod,
-                   item |> Mod.rep_id,
-                   [mp_seg],
-                 ),
-               ]
-               @ e,
-             );
+              came from. module_items_as_written has made one of a module's
+              name a `module` item. */
            | ModVal(x, e) =>
              let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
              and+ e = go(e);
@@ -3716,6 +3701,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let item = Mod.module_item_as_written(item);
   switch (item.term) {
   | ModRenamed(labels, p, e) =>
     mod_to_pretty(
@@ -3739,14 +3725,6 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     exp_to_pretty(~settings, e)
   | ModuleMod(mp, e) =>
     let mp_seg = mpat_to_seg(~settings, mp);
-    let+ e = exp_to_pretty(~settings, e);
-    wrap_item(
-      item,
-      [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
-    );
-  /* As in the Module case of exp_to_pretty. */
-  | ModVal(x, e) when Token.is_ctr(x) =>
-    let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
     let+ e = exp_to_pretty(~settings, e);
     wrap_item(
       item,

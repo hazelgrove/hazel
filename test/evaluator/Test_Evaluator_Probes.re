@@ -1142,7 +1142,7 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression samples once after a hole item",
     {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
-    [(0, ["{ let x = 2 }"])],
+    [(0, ["{ ?; let x = 2 }"])],
   ),
   probe_line_test(
     "Probed literal member samples once",

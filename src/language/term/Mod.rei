@@ -43,9 +43,18 @@ let with_def: (t, TermBase.Exp.t) => t;
 /* Type declarations are inert; split at the first pending value item. */
 let split_pending: list(t) => (list(t), option((t, list(t))));
 let modval_defs: list(t) => list(TermBase.Exp.t);
+/* A binding of a module's name as the `module` item it reads as; any other item
+   as it is. */
+let module_item_as_written: t => t;
+/* Whether a hole is among the items, which may be a member still to be
+   written. */
+let has_hole_item: list(t) => bool;
+let is_hole_item: t => bool;
+/* Whether it is an evaluated binding. */
+let has_run: t => bool;
 /* Replace the definitions of the evaluated bindings, in order. */
 let with_modval_defs: (list(t), list(TermBase.Exp.t)) => list(t);
-/* The value bindings of a module: ignore retained type declarations and
+/* The value bindings of a module: ignore retained type declarations, hole items and
    return None while any value item is still pending. */
 let value_bindings: list(t) => option(list((string, TermBase.Exp.t)));
 /* The bindings of two module values paired by name: None unless both are

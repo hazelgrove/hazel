@@ -1138,7 +1138,7 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
         let used_here =
           free_vars_with(~include_builtins=true, fresh(Module([item])));
         let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
-        ([item', ...acc], used_after);
+        ([Mod.module_item_as_written(item'), ...acc], used_after);
       },
     );
   out;
