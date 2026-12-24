@@ -733,6 +733,96 @@ let test_refresh_ids_projector_and_stale_probe = () => {
   );
 };
 
+/* An abbreviation editor can hold an unaccepted TyDi (Unparsed) or LLM
+   (Parsed) completion in its selection buffer when "Push back Abbr" runs,
+   because MapEditor bypasses Editor.Update.update. refresh_ids must drop
+   transient completion buffers rather than baking them into the copy, while
+   still preserving normal user selections. */
+let test_push_premise_drops_unaccepted_completion = () => {
+  let root = Sort.Drv(Exp);
+  let base_z = Web.DerivationExercise.zipper_of_code("$a", ~root);
+  let buffered_z =
+    Zipper.set_buffer(
+      base_z,
+      ~mode=Unparsed,
+      ~content=[
+        Piece.Secondary({
+          id: Id.mk(),
+          content: Comment("b"),
+        }),
+      ],
+    );
+  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
+  let eds =
+    Web.DerivationExercise.put_main_editor(
+      ~selection=Trees(0, Value),
+      eds,
+      Editor.Model.mk(buffered_z, ~root),
+    )
+    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
+    |> Web.DerivationExercise.switch_abbr(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+         ~index=Some(0),
+       )
+    |> Web.DerivationExercise.push_premise(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+       );
+  let editor_at = (i, pos) =>
+    List.nth_exn(eds.trees, i)
+    |> Tree.nth(_, pos)
+    |> Web.DerivationExercise.Abbr.get_just
+    |> (d => d.jdmt);
+  let source = editor_at(0, Value);
+  let inlined = editor_at(1, Children(0, Value));
+  check(
+    string,
+    "inlined copy has no unaccepted TyDi completion text",
+    Editor.Model.to_string(source),
+    Editor.Model.to_string(inlined),
+  );
+  check(
+    bool,
+    "inlined copy contains no Secondary comment from the buffer",
+    false,
+    List.exists(Zipper.zip(inlined.state.zipper), ~f=(p: Piece.t) =>
+      switch (p) {
+      | Secondary({ content: Comment(_), _ }) => true
+      | Secondary({ content: Whitespace(_), _ })
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => false
+      }
+    ),
+  );
+  /* Parsed (LLM) completion buffers are also dropped. */
+  let parsed_base = Option.value_exn(Parser.to_zipper(~root=Exp, "1"));
+  let parsed_suggestion =
+    Option.value_exn(Parser.to_zipper(~root=Exp, "+ 2")) |> Zipper.zip;
+  let parsed_buffered =
+    Zipper.set_buffer(parsed_base, ~mode=Parsed, ~content=parsed_suggestion);
+  let parsed_copy = Zipper.refresh_ids(parsed_buffered);
+  check(
+    string,
+    "refresh_ids drops an unaccepted parsed completion buffer",
+    "1",
+    Printer.of_zipper(parsed_copy, ~holes="?"),
+  );
+  /* Normal selections are user content and must stay in the copy. */
+  let normal_sel =
+    Option.value_exn(Parser.to_zipper(~root=Exp, "1 + 2"))
+    |> Zipper.select(Left)
+    |> Option.value_exn;
+  let normal_copy = Zipper.refresh_ids(normal_sel);
+  check(
+    string,
+    "refresh_ids preserves normal selection content",
+    "1 + 2",
+    Printer.of_zipper(normal_copy, ~holes="?"),
+  );
+};
+
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
   let eds = eds_of_blank_spec();
@@ -1395,6 +1485,11 @@ let tests = (
       "refresh_ids covers projectors and drops stale probes",
       `Quick,
       test_refresh_ids_projector_and_stale_probe,
+    ),
+    test_case(
+      "push_premise drops unaccepted completion buffers",
+      `Quick,
+      test_push_premise_drops_unaccepted_completion,
     ),
     test_case(
       "stitch_term memo is bounded",
