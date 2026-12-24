@@ -93,17 +93,49 @@ let try_segment_paste = (clipboard: string, z: Zipper.t): option(Zipper.t) => {
   };
 };
 
-/* Type `c`, without auto_indent, so that the input is reproduced faithfully,
-   with no spaces added. */
-let type_key = (~name: string, ~root, z: Zipper.t, c: string) =>
-  try(
-    String.equal(c, "\r")
-      ? Some(z) : Settle.type_text(~auto_indent=false, [c], z, ~root)
-  ) {
-  | exn =>
-    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-    None;
+/* The next characters to type at once, and those after them: one, but inside a
+   string, a comment or a quoted label all that only make it longer. The rest of
+   a program after an odd quote is such a token, and typed key by key, each key
+   would go over the whole of it. */
+let next_keys = (z: Zipper.t, cs: list(string)) => {
+  let is_text =
+    switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
+    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) => (
+        c =>
+          !Token.closing_stringlit_or_comment(c, t)
+          && !String.is_prefix(c, ~prefix="\r")
+          && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
+      )
+    | _ => (_ => false)
+    };
+  switch (List.split_while(cs, ~f=is_text), cs) {
+  | (([_, ..._], _) as run, _) => run
+  | (([], _), [c, ...cs]) => ([c], cs)
+  | (([], _), []) => ([], [])
   };
+};
+
+/* Type the first of `cs`, without auto_indent, so that the input is reproduced
+   faithfully, with no spaces added. Also what was typed and what is left. */
+let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+  let (keys, rest) = next_keys(z, cs);
+  let z =
+    try(
+      keys == ["\r"]
+        ? Some(z)
+        : Settle.type_text(
+            ~auto_indent=false,
+            [String.concat(keys)],
+            z,
+            ~root,
+          )
+    ) {
+    | exn =>
+      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+      None;
+    };
+  Option.map(z, ~f=z => (z, keys, rest));
+};
 
 /* Insert characters one-by-one into a zipper. Used for paste and
    other operations that start from an existing zipper state. `was` is the
@@ -115,14 +147,24 @@ let to_zipper =
       ~zipper_init=Zipper.init(),
       str: string,
     )
-    : option(Zipper.t) =>
-  Util.OptUtil.fold_left_opt(
-    type_key(~name="to_zipper", ~root),
-    Token.to_list(str),
+    : option(Zipper.t) => {
+  let rec go = (z, cs) =>
+    switch (cs) {
+    | [] => Some(z)
+    | [_, ..._] =>
+      /* No bind: it would leave a frame on the stack for each key. */
+      switch (type_keys(~name="to_zipper", ~root, z, cs)) {
+      | None => None
+      | Some((z, _, cs)) => go(z, cs)
+      }
+    };
+  go(
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.go(~was, zipper_init, ~root)
     ),
+    Token.to_list(str),
   );
+};
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
    only without the settled pieces at its left. So the caret's place (between
@@ -303,38 +345,30 @@ let split_settled =
 let read_in_pieces =
     (~min_segment_size=100, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
-  let segments = ref([]);
-  let current_z = ref(Some(Zipper.init()));
-  let chars_since_split = ref(0);
-
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-
-  List.iter(
-    ~f=
-      c => {
-        current_z :=
-          Option.bind(current_z^, ~f=z =>
-            type_key(~name="to_segment", ~root, z, c)
-          );
-        incr(chars_since_split);
-        if (chars_since_split^ >= min_segment_size && is_blank(c)) {
-          switch (Option.bind(current_z^, ~f=split_settled(~root))) {
-          | None => ()
-          | Some((settled, z)) =>
-            segments := [settled, ...segments^];
-            current_z := Some(z);
-            chars_since_split := 0;
-          };
+  let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
+    switch (cs) {
+    | [] =>
+      let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Some((List.rev([final_seg, ...settled]), z.refractors));
+    | [_, ..._] =>
+      switch (type_keys(~name="to_segment", ~root, z, cs)) {
+      | None => None
+      | Some((z, keys, cs)) =>
+        let chars = chars_since_split + List.length(keys);
+        switch (
+          chars >= min_segment_size
+          && Option.exists(List.last(keys), ~f=is_blank)
+            ? split_settled(~root, z) : None
+        ) {
+        | None => go(settled, chars, z, cs)
+        | Some((piece, z)) => go([piece, ...settled], 0, z, cs)
         };
-      },
-    Token.to_list(str),
-  );
-
-  let+ z = current_z^;
-  let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  (List.rev([final_seg, ...segments^]), z.refractors);
+      }
+    };
+  go([], 0, Zipper.init(), Token.to_list(str));
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>

@@ -561,13 +561,15 @@ let type_string = (s: string): Zipper.t =>
    defaults QCHECK_SEED) so only explicit seed sweeps hunt new
    counterexamples. A failure is a FINDING — shrink it (the reported
    int list decodes via action_of), fix or file it, promote the shrunk
-   case to a regression below. KNOWN OPEN FAMILIES (sweeps of 2026-12-22; all
-   in types, by the keys typed). A hole keeps its
+   case to a regression below. KNOWN OPEN FAMILIES (sweeps of 2026-12-22, by the
+   keys typed). All but the last are in types. A hole keeps its
    operands and at most one operator, so its other pieces are not printed
-   back. The printer changes from #2894 to #2900 cure all of them:
+   back. The printer changes from #2894 to #2900 cure those in types:
    - `:1()` loses `()`, and `:x`, newline, `x(*` loses `(`.
    - `:(x|x+` loses `|`: two operators in a row, or one after a type.
-   - `:[+x(` gains a `(`: the parens after the first name of a sum. */
+   - `:[+x(` gains a `(`: the parens after the first name of a sum.
+   - `(`, and `e le` on the next line, gains a hole after the `(`: completion
+     closes the `(` at once and reads `e` as an operator (QCHECK_SEED 25). */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These

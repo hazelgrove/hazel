@@ -1206,8 +1206,9 @@ let rec reassemble = (seg: t): t => {
    nothing before is known if it stood elsewhere, or had another sort. One mold
    depends on what comes after it, up to the next tile: a tuple's label is one by
    its `=` (remold_operand). So what can be a label just before that place is
-   remolded too. */
-let settle = (~was: t, seg: t, s: Sort.t): t => {
+   remolded too. `settled` are pieces in `seg` that are new, but whose children
+   have the molds of their place already, as those of pasted code. */
+let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
     List.map2_exn(
       List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
@@ -1234,6 +1235,18 @@ let settle = (~was: t, seg: t, s: Sort.t): t => {
             | Secondary(_)
             | Projector(_) => (),
         );
+      List.iter(
+        settled,
+        ~f=
+          fun
+          | Piece.Tile(t) =>
+            List.iter(children(t), ~f=((key, data)) =>
+              Hashtbl.set(table, ~key, ~data)
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => (),
+      );
       add(was);
       table;
     });

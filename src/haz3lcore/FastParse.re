@@ -587,13 +587,14 @@ let as_typed =
                    (before, i);
                  },
                );
+          let (_, after) = Mold.nibs(~index=Tile.r_shard(t), mold);
           (
             before,
-            Segment.is_unmolded(t)
+            Sort.equal(after.sort, place.local) || Segment.is_unmolded(t)
               ? place
               : {
                 ...place,
-                local: snd(Tile.nibs(t)).sort,
+                local: after.sort,
               },
           );
         };

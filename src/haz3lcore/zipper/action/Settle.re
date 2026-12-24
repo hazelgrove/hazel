@@ -38,7 +38,8 @@ let keep_inside = (z: Zipper.t): Zipper.t =>
  * where the `let` before it became `letter`), molded and grouted around the
  * caret. New holes go to the `d` side of it. */
 let around_caret =
-    (~was: Segment.t, ~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
+    (~was: Segment.t, ~settled=[], ~d: Direction.t, z: Zipper.t, ~root)
+    : Zipper.t => {
   let z =
     switch (z.caret) {
     /* Only a delimiter there can have a form to join: any other token may have
@@ -47,7 +48,7 @@ let around_caret =
     | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
-  let relatives = Relatives.settle(~was, ~root, z.relatives);
+  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
     switch (Relatives.set_free(~root, relatives)) {
@@ -65,19 +66,19 @@ let around_caret =
 
 /* As around_caret, where the tokens on both sides of the caret may be one now,
  * also once a hole between them is gone. */
-let merging = (~was: Segment.t, ~d, z: Zipper.t, ~root): Zipper.t => {
-  let merge = (~was, z: Zipper.t): option(Zipper.t) =>
+let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
+  let merge = (~was, ~settled, z: Zipper.t): option(Zipper.t) =>
     Insert.will_merge(z)
     |> Option.map(~f=_ =>
          z
          |> Insert.merge_or_noop(~root)
-         |> around_caret(~was, ~d=Left, ~root)
+         |> around_caret(~was, ~settled, ~d=Left, ~root)
        );
-  switch (merge(~was, z)) {
+  switch (merge(~was, ~settled, z)) {
   | Some(z) => z
   | None =>
-    let z = around_caret(~was, ~d, z, ~root);
-    merge(~was=program(z), z) |> Option.value(~default=z);
+    let z = around_caret(~was, ~settled, ~d, z, ~root);
+    merge(~was=program(z), ~settled=[], z) |> Option.value(~default=z);
   };
 };
 
@@ -125,6 +126,7 @@ let around_selection =
 let go =
     (
       ~was: Zipper.t,
+      ~settled: Segment.t=[],
       ~d: Direction.t=Right,
       ~reassociate: Zipper.t => Zipper.t=Fn.id,
       z: Zipper.t,
@@ -145,7 +147,7 @@ let go =
           ...z,
           selection: Selection.empty,
         }
-        |> merging(~was, ~d, ~root)
+        |> merging(~was, ~settled, ~d, ~root)
         |> reassociate;
       {
         ...z,
