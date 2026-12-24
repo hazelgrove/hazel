@@ -255,5 +255,42 @@ let tests = (
         check_shown("after undo", ("1", "1"), page);
       })
     ),
+    /* Leaving a configuration slide while it runs must abandon its request so
+       returning to it asks again instead of staying pending forever. */
+    test_case(
+      "A config slide left while it runs gets its result on coming back",
+      `Quick,
+      () =>
+      with_page((page, ~run, ~finish) => {
+        let config_status = () =>
+          switch (page.model.current.editors) {
+          | Config(m) =>
+            let (_, c) = ConfigurationMode.Model.get_current_config(m);
+            switch (Util.Calc.get_value(c.result.result)) {
+            | ResultOk(_) => "ok"
+            | ResultFail(_) => "fail"
+            | ResultPending(_) => "pending"
+            };
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => fail("not in Config mode")
+          };
+        act(page, Editors(SwitchMode(Config)));
+        run(1);
+        check(
+          string,
+          "first config slide running",
+          "pending",
+          config_status(),
+        );
+        act(page, Editors(Configuration(SwitchConfig(1))));
+        finish();
+        check(string, "second config slide finished", "ok", config_status());
+        act(page, Editors(Configuration(SwitchConfig(0))));
+        finish();
+        check(string, "back on first config slide", "ok", config_status());
+      })
+    ),
   ],
 );
