@@ -178,11 +178,49 @@ let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
 let type_item = (~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
   Build.Sig.sig_type(named_by(id, Build.TPat.var(name)), ty);
 
+/* `let x : ty` — a value member; [id] is its name's in the module. */
+let let_item = (~id: Id.t, name: Var.t, ty: TermBase.Typ.t): t =>
+  Build.Sig.sig_let(Build.Pat.asc(named_by(id, Build.Pat.var(name)), ty));
+
 /* `module m : ty` — a sub-module member. */
 let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
   Build.Sig.sig_module(
     Build.MPat.asc(named_by(id, Build.MPat.var(name)), ty),
   );
+
+/* Where a value member is declared: the id of its name. */
+let value_name_id = (items: list(t), name: Var.t): option(Id.t) => {
+  let rec in_pat = (p: TermBase.Pat.t): option(Id.t) =>
+    switch (p.term) {
+    | Var(x) => String.equal(x, name) ? Some(IdTagged.rep_id(p)) : None
+    | Parens(p)
+    | Projector(_, p)
+    | Asc(p, _) => in_pat(p)
+    | EmptyHole
+    | MultiHole(_)
+    | Invalid(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_) => None
+    };
+  List.find_map(items, ~f=item =>
+    switch (item.term) {
+    | SigLet(p) => in_pat(p)
+    | SigModule(mp) =>
+      Option.equal(String.equal, MPat.name(mp), Some(name))
+        ? MPat.name_id(mp) : None
+    | SigType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    }
+  );
+};
 
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,

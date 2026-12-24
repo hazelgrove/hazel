@@ -70,6 +70,32 @@ module Map = {
     Info.any_of(ci);
   };
 
+  /* Where the member `x` of `m.x` is declared: the name of that item in the
+     signature of the module, which is the module's own where it has none. */
+  let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
+    switch (info, parent_ci_of(m, Info.id_of(info))) {
+    | (
+        InfoLabel({
+          cls: Exp(ModuleMember),
+          user_term: { term: Label(name), _ },
+          ctx,
+          _,
+        }),
+        Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
+      ) =>
+      let* e_info = lookup(Exp.rep_id(e), m);
+      let* s =
+        switch (e_info) {
+        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
+        /* A module is an expression. */
+        | _ => None
+        };
+      let* id = Sig.value_name_id(Sig.items(s), name);
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    /* Only a member's name in an expression is one. */
+    | _ => None
+    };
+
   /* Where the label of a projection in a type is declared: for `T` in `M.T`
      the item of the module's signature, and for `x` in `R.x` the entry's own
      label. The parent holds what is projected from. A label the path goes on
@@ -149,7 +175,11 @@ module Map = {
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (Info.get_binding_site(info)) {
     | Some(_) as b => b
-    | None => label_binding_site(m, info)
+    | None =>
+      Option.first_some(
+        member_binding_site(m, info),
+        label_binding_site(m, info),
+      )
     };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
