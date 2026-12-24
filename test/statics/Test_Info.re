@@ -53,6 +53,14 @@ let tpat_where = (infos, f) =>
       | InfoTPat({ user_term, _ }) => f(IdTagged.term_of(user_term))
       | _ => false,
   );
+let label_where = (infos, f) =>
+  find(
+    infos,
+    ~f=
+      fun
+      | InfoLabel({ user_term, _ }) => f(IdTagged.term_of(user_term))
+      | _ => false,
+  );
 
 /* The InfoTyp payload of the one type info [f] matches. */
 let typ_info = (infos, f): Info.typ =>
@@ -102,9 +110,14 @@ let is_tyalias = (t: Exp.term) =>
   | TyAlias(_) => true
   | _ => false
   };
-let is_label_term = (l, t: Exp.term) =>
+let is_label_name = (l, t: Label.term) =>
   switch (t) {
   | Label(m) => String.equal(l, m)
+  | _ => false
+  };
+let is_explicit_nonlabel = (t: Label.term) =>
+  switch (t) {
+  | ExplicitNonlabel => true
   | _ => false
   };
 let is_pat_var = (x, t: Pat.term) =>
@@ -483,7 +496,7 @@ let label_tests = [
         bool,
         "label a",
         true,
-        Info.is_label(exp_where(is, is_label_term("a"))),
+        Info.is_label(label_where(is, is_label_name("a"))),
       );
       check(
         bool,
@@ -494,67 +507,51 @@ let label_tests = [
     },
   ),
   test_case(
-    "is_label holds of label-sorted expressions and patterns",
+    "is_label holds of label literals in expressions and patterns",
     `Quick,
     () => {
-      let labeled = (info: Info.t, label_sort) =>
-        switch (info) {
-        | InfoExp(e) =>
-          Info.InfoExp({
-            ...e,
-            label_sort,
-          })
-        | InfoPat(p) =>
-          Info.InfoPat({
-            ...p,
-            label_sort,
-          })
-        /* Intentional: only these sorts carry [label_sort]. */
-        | _ => fail("expected an InfoExp or InfoPat")
-        };
-      let is = infos("let x = 1 in x");
-      let body = exp_where(is, is_var("x"));
-      let binder = pat_where(is, is_pat_var("x"));
+      let is = infos("let `a` = `b` in 1");
       check(
         bool,
-        "exp, not label sort",
-        false,
-        Info.is_label(labeled(body, false)),
-      );
-      check(
-        bool,
-        "exp, label sort",
+        "exp",
         true,
-        Info.is_label(labeled(body, true)),
+        Info.is_label(
+          exp_where(
+            is,
+            fun
+            | LabelLit("b") => true
+            /* Intentional: matches only the `b` label literal. */
+            | _ => false,
+          ),
+        ),
       );
       check(
         bool,
-        "pat, not label sort",
-        false,
-        Info.is_label(labeled(binder, false)),
-      );
-      check(
-        bool,
-        "pat, label sort",
+        "pat",
         true,
-        Info.is_label(labeled(binder, true)),
+        Info.is_label(
+          pat_where(
+            is,
+            fun
+            | LabelLit("a") => true
+            /* Intentional: matches only the `a` label literal. */
+            | _ => false,
+          ),
+        ),
       );
     },
   ),
   test_case(
-    "is_label holds of a label pattern",
+    "is_label holds of a tuple pattern's label, not its field",
     `Quick,
     () => {
-      let is = infos("let (a=x, b=y) = (a=1, b=2) in x");
-      let label_pat =
-        pat_where(
-          is,
-          fun
-          | Label("a") => true
-          /* Intentional: matches only the `a` label pattern. */
-          | _ => false,
-        );
-      check(bool, "label a", true, Info.is_label(label_pat));
+      let is = infos("let (a=x, b=y) = (1, 2) in x");
+      check(
+        bool,
+        "label a",
+        true,
+        Info.is_label(label_where(is, is_label_name("a"))),
+      );
       check(
         bool,
         "var x",
@@ -567,40 +564,25 @@ let label_tests = [
     "is_label holds of a tuple type's label, not its field type",
     `Quick,
     () => {
-      let is = infos("let x : (a=Int) = (a=1) in x");
-      let label_typ =
-        typ_where(
-          is,
-          fun
-          | Label("a") => true
-          /* Intentional: matches only the `a` type label. */
-          | _ => false,
-        );
-      check(bool, "label a", true, Info.is_label(label_typ));
+      let is = infos("type T = (a=Int) in 1");
+      check(
+        bool,
+        "label a",
+        true,
+        Info.is_label(label_where(is, is_label_name("a"))),
+      );
       check(bool, "Int", false, Info.is_label(typ_where(is, is_typ_atom)));
     },
   ),
-  test_case(
-    "is_label holds of an empty type label",
-    `Quick,
-    () => {
-      /* The `_=` label's info is keyed by the label's own id, which is not its
-         info's representative id, so search the raw map rather than [infos]. */
-      let empty_label =
-        find(
-          Id.Map.data(statics(parse_exp("let x : (_=Int) = (_=1) in x"))),
-          ~f=
-            fun
-            | InfoTyp({
-                message: Some(Message.TypOk(Message.EmptyLabel)),
-                _,
-              }) =>
-              true
-            /* Intentional: only the EmptyLabel message qualifies. */
-            | _ => false,
-        );
-      check(bool, "empty label", true, Info.is_label(empty_label));
-    },
+  test_case("is_label holds of an explicit non-label", `Quick, () =>
+    check(
+      bool,
+      "_",
+      true,
+      Info.is_label(
+        label_where(infos("type T = (_=Int) in 1"), is_explicit_nonlabel),
+      ),
+    )
   ),
   test_case(
     "pre_labeled_info is the identity without label inference",

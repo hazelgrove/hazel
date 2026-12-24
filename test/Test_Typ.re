@@ -7,6 +7,92 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "Parenthesized holes are unlabeled product entries",
+      `Quick,
+      () => {
+        let known = prod_entries([labeled("a", int()), Unlabeled(int())]);
+        let plain = prod([unknown(Internal), int()]);
+        let wrapped = prod([parens(unknown(Internal)), int()]);
+        /* A bare hole may stand for a labeled entry. Parentheses constrain
+           the hole to the type of an unlabeled entry instead. */
+        check(
+          option(typ),
+          "bare hole meets labeled entry",
+          Some(known),
+          Typ.meet(Ctx.empty, plain, known),
+        );
+        check(
+          option(typ),
+          "labeled entry meets bare hole",
+          Some(known),
+          Typ.meet(Ctx.empty, known, plain),
+        );
+        check(
+          option(typ),
+          "parenthesized hole cannot acquire a label",
+          None,
+          Typ.meet(Ctx.empty, wrapped, known),
+        );
+        check(
+          option(typ),
+          "label cannot meet parenthesized hole",
+          None,
+          Typ.meet(Ctx.empty, known, wrapped),
+        );
+      },
+    ),
+    test_case(
+      "A hole under a projector may stand for a labeled entry",
+      `Quick,
+      () => {
+        let fold = t =>
+          projector(
+            {
+              kind: Fold,
+              model: "",
+            },
+            t,
+          );
+        let known = prod_entries([labeled("a", int()), Unlabeled(int())]);
+        let folded = prod([fold(unknown(Internal)), int()]);
+        check(
+          option(typ),
+          "folded hole meets labeled entry",
+          Some(known),
+          Typ.meet(Ctx.empty, folded, known),
+        );
+        check(
+          option(typ),
+          "labeled entry meets folded hole",
+          Some(known),
+          Typ.meet(Ctx.empty, known, folded),
+        );
+        let may_be_labeled = t =>
+          Option.is_some(Typ.match_tup_optional_label(Unlabeled(t)));
+        check(
+          Alcotest.bool,
+          "a folded hole may be labeled",
+          true,
+          may_be_labeled(fold(unknown(Internal))),
+        );
+        check(
+          Alcotest.bool,
+          "a parenthesized hole may not",
+          false,
+          may_be_labeled(parens(unknown(Internal))),
+        );
+        check(
+          typ,
+          "a folded synswitch entry takes the label it is matched with",
+          prod_entries([labeled("a", int())]),
+          Typ.match_synswitch(
+            prod([fold(unknown(SynSwitch))]),
+            prod_entries([labeled("a", int())]),
+          ),
+        );
+      },
+    ),
+    test_case(
       "Typ meet on polymorphic types",
       `Quick,
       () => {
@@ -44,7 +130,7 @@ let meet_tests = (
       "An empty label meets only itself",
       `Quick,
       () => {
-        let labeled_int = l => prod([tup_label(label(l), int())]);
+        let labeled_int = l => prod_entries([labeled(l, int())]);
         check(
           option(typ),
           "`` and a",
@@ -78,11 +164,8 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              label("a"),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              IdTagged.FreshGrammar.Label.label("a"),
             ),
           );
         check(option(typ), "Meet product projections", Some(int()), t);
@@ -96,7 +179,10 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             int(),
-            prod_projection(unknown(Internal), label("a")),
+            prod_projection(
+              unknown(Internal),
+              IdTagged.FreshGrammar.Label.label("a"),
+            ),
           );
         check(
           option(typ),
@@ -115,11 +201,8 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              unknown(Internal),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              IdTagged.FreshGrammar.Label.empty_hole(),
             ),
           );
         check(
@@ -138,35 +221,35 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             prod_extension(
-              prod([
-                tup_label(label("a"), int()),
-                bool(),
-                tup_label(label("b"), float()),
+              prod_entries([
+                labeled("a", int()),
+                Unlabeled(bool()),
+                labeled("b", float()),
               ]),
-              prod([
-                tup_label(label("c"), string()),
-                tup_label(label("b"), bool()),
-                nat(),
+              prod_entries([
+                labeled("c", string()),
+                labeled("b", bool()),
+                Unlabeled(nat()),
               ]),
             ),
-            prod([
-              tup_label(unknown(Internal), int()),
-              unknown(Internal),
-              tup_label(label("b"), unknown(Internal)),
-              unknown(Internal),
-              nat(),
+            prod_entries([
+              labeled'(IdTagged.FreshGrammar.Label.empty_hole(), int()),
+              Unlabeled(unknown(Internal)),
+              labeled("b", unknown(Internal)),
+              Unlabeled(unknown(Internal)),
+              Unlabeled(nat()),
             ]),
           );
         check(
           option(typ),
           "Meet product extensions",
           Some(
-            prod([
-              tup_label(label("a"), int()),
-              bool(),
-              tup_label(label("b"), bool()),
-              tup_label(label("c"), string()),
-              nat(),
+            prod_entries([
+              labeled("a", int()),
+              Unlabeled(bool()),
+              labeled("b", bool()),
+              labeled("c", string()),
+              Unlabeled(nat()),
             ]),
           ),
           t,
@@ -181,25 +264,22 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             prod_extension(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              prod([string(), tup_label(label("b"), float())]),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              prod_entries([Unlabeled(string()), labeled("b", float())]),
             ),
             prod_extension(
-              prod([tup_label(label("a"), int())]),
-              prod([tup_label(label("b"), float()), string()]),
+              prod_entries([labeled("a", int())]),
+              prod_entries([labeled("b", float()), Unlabeled(string())]),
             ),
           );
         check(
           option(typ),
           "Meet product extensions",
           Some(
-            prod([
-              tup_label(label("a"), int()),
-              tup_label(label("b"), float()),
-              string(),
+            prod_entries([
+              labeled("a", int()),
+              labeled("b", float()),
+              Unlabeled(string()),
             ]),
           ),
           t,
@@ -420,11 +500,128 @@ let normalize_binder_tests = {
 /* Typ.has_fun_up_to_aliases and Typ.equal_up_to_aliases, which expand
    alias heads where they reach them, under binders that may be named as
    an alias in ctx. */
+/* The invariant of TupleEntry.type_claim, on all pairs of types of two
+   entries: what is closed stays so, and types that count as equal have the
+   same values. */
+let closed_entry_tests = {
+  module F = IdTagged.FreshGrammar;
+  let ctx =
+    Ctx.extend_alias(
+      Ctx.empty,
+      TyVar.of_written("A"),
+      Id.mk(),
+      F.Typ.unknown(Internal),
+    );
+  let entries =
+    List.concat_map(
+      F.Typ.[
+        unknown(Internal),
+        unknown(SynSwitch),
+        parens(unknown(Internal)),
+        var("A"),
+        int(),
+      ],
+      ~f=ty =>
+      [
+        Grammar.Unlabeled(ty),
+        F.Typ.labeled'(F.Label.explicit_non_label(), ty),
+        F.Typ.labeled("a", ty),
+      ]
+    );
+  let last = Grammar.Unlabeled(F.Typ.int());
+  let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
+  let pairs = List.cartesian_product(types, types);
+  let first = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Prod([e, _]) => e
+    | _ => fail("expected a type of two entries")
+    };
+  let is_open = ty => Typ.is_open_entry(first(ty));
+  let show = tys =>
+    String.concat(~sep=" and ", List.map(tys, ~f=Typ.pretty_print));
+  let holds = (name, law) =>
+    test_case(name, `Quick, () =>
+      check(
+        list(string),
+        name,
+        [],
+        List.filter_map(pairs, ~f=((t1, t2)) =>
+          law(t1, t2) ? None : Some(show([t1, t2]))
+        ),
+      )
+    );
+  /* Whether the entry has no label, whatever is still to be known of it */
+  let is_closed = ty =>
+    switch (Typ.label_claim(first(ty))) {
+    | Closed
+    | Written(_, { term: ExplicitNonlabel, _ }) => true
+    | Open
+    | Written(
+        _,
+        { term: Label(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
+      ) =>
+      false
+    };
+  let values =
+    List.map(
+      F.Exp.[
+        Grammar.Unlabeled(int(1)),
+        labeled'(F.Label.explicit_non_label(), int(1)),
+        labeled("a", int(1)),
+        labeled("b", int(1)),
+        labeled("a", bool(true)),
+      ],
+      ~f=e =>
+      F.Exp.tuple_entries([e, Unlabeled(F.Exp.int(2))])
+    );
+  /* What a cast to the type makes of each value, or that it stops it */
+  let casts = ty =>
+    List.map(values, ~f=v =>
+      Ascriptions.transition_multiple(F.Exp.asc(v, Typ.normalize(ctx, ty)))
+    )
+    |> List.map(~f=(d: Exp.t) =>
+         switch (d.term) {
+         | Asc(_) => None
+         /* anything else is the value, cast */
+         | _ => Some(d)
+         }
+       );
+  (
+    "Typ.closed_entries",
+    [
+      holds("the meet's entry is closed if either type's is", (t1, t2) =>
+        switch (Typ.meet(ctx, t1, t2)) {
+        | None => true
+        | Some(met) =>
+          Bool.equal(is_closed(met), is_closed(t1) || is_closed(t2))
+          && Bool.equal(is_open(met), is_open(t1) && is_open(t2))
+        }
+      ),
+      holds("filling in what is not known opens no entry", (t1, t2) =>
+        !(
+          (is_closed(t1) || is_closed(t2))
+          && is_open(Typ.match_synswitch(t1, t2))
+        )
+      ),
+      holds("types that count as equal cast every value alike", (t1, t2) =>
+        !(Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2))
+        || List.equal(
+             Option.equal(Equality.semantic.exp),
+             casts(t1),
+             casts(t2),
+           )
+      ),
+    ],
+  );
+};
+
 let up_to_aliases_tests = {
   module F = IdTagged.FreshGrammar;
   let alias = (ctx, name, ty) =>
     Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
   let int_to_int = F.Typ.arrow(F.Typ.int(), F.Typ.int());
+  /* A product of one entry, labeled l */
+  let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
   /* F is a function type; G is F under another name. */
   let ctx =
     alias(Ctx.empty, "F", int_to_int)
@@ -533,6 +730,46 @@ let up_to_aliases_tests = {
           F.Typ.prod([F.Typ.var("F"), int_to_int]),
         ),
         true,
+      ),
+      equal(
+        "equal: aliases in entries with unknown labels",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.empty_hole(), F.Typ.int()),
+        true,
+      ),
+      equal(
+        "equal: unknown labels written differently",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.invalid("1x"), F.Typ.int()),
+        true,
+      ),
+      equal(
+        "equal: an explicit _ entry and an unlabeled one",
+        entry(F.Label.explicit_non_label(), F.Typ.var("I")),
+        F.Typ.prod([F.Typ.int()]),
+        true,
+      ),
+      equal(
+        "equal: an unknown label and a name",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.label("a"), F.Typ.int()),
+        false,
+      ),
+      /* equal_up_to_aliases extends fast_equal */
+      test_case(
+        "equal: what fast_equal equates, with an unknown label",
+        `Quick,
+        () => {
+          let a = entry(F.Label.empty_hole(), F.Typ.int());
+          let b = entry(F.Label.invalid("1x"), F.Typ.int());
+          check(bool, "fast_equal", true, Typ.fast_equal(a, b));
+          check(
+            bool,
+            "equal_up_to_aliases",
+            true,
+            Typ.equal_up_to_aliases(ctx, a, b),
+          );
+        },
       ),
     ],
   );
@@ -758,8 +995,10 @@ let unshadow_tests = {
           let (beside, under) = (Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(beside, t),
-              poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              Unlabeled(var_at(beside, t)),
+              Unlabeled(
+                poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -780,7 +1019,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(renamed("T", 1)));
           let (use_renamed, use_t) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_renamed, renamed("T", 1)), var_at(use_t, t)])
+            Prod([
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+              Unlabeled(var_at(use_t, t)),
+            ])
             |> Typ.temp;
           check(
             list(option(string)),
@@ -818,9 +1060,11 @@ let unshadow_tests = {
           let (use_t, use_b, use_u) = (Id.mk(), Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(use_t, t),
-              var_at(use_b, written("B")),
-              poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_b, written("B"))),
+              Unlabeled(
+                poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -841,7 +1085,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(~id=inner, renamed("T", 1)));
           let (use_t, use_renamed) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_t, t), var_at(use_renamed, renamed("T", 1))])
+            Prod([
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -866,7 +1113,10 @@ let unshadow_tests = {
           let (first, second) = (Id.mk(), Id.mk());
           let (use_first, use_second) = (Id.mk(), Id.mk());
           let ty =
-            Prod([sibling(first, use_first), sibling(second, use_second)])
+            Prod([
+              Unlabeled(sibling(first, use_first)),
+              Unlabeled(sibling(second, use_second)),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -895,8 +1145,8 @@ let unshadow_tests = {
               ~ctx=twice_shadowed,
               [use_first, use_second],
               Prod([
-                var_at(use_first, t),
-                var_at(use_second, renamed("T", 1)),
+                Unlabeled(var_at(use_first, t)),
+                Unlabeled(var_at(use_second, renamed("T", 1))),
               ])
               |> Typ.temp,
             ),
@@ -954,7 +1204,6 @@ let unshadow_tests = {
           | Unknown(_)
           | Atom(_)
           | DrvQuoteTy(_)
-          | ExplicitNonlabel
           | Label(_)
           | ProofOf(_)
           | Var(_)
@@ -962,7 +1211,6 @@ let unshadow_tests = {
           | Parens(_)
           | Projector(_)
           | List(_)
-          | TupLabel(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | Arrow(_)
@@ -984,7 +1232,9 @@ let unshadow_tests = {
               poly_at(Id.mk(), renamed("T", 1), var_at(use, t)),
             )
             |> Typ.temp;
-          let ty = Prod([lost(first), lost(second)]) |> Typ.temp;
+          let ty =
+            Prod([Unlabeled(lost(first)), Unlabeled(lost(second))])
+            |> Typ.temp;
           check(
             list(option(testable_id)),
             "no sites",
@@ -1146,13 +1396,11 @@ let references = (ty: Typ.t): list(reference) => {
       )
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
     | Label(_)
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
-    | TupLabel(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sum(_)
@@ -1337,6 +1585,137 @@ let diff_tests = (
       },
     ),
     test_case(
+      "diff product entries whose labels differ",
+      `Quick,
+      () => {
+        let int_typ = () => Typ.fresh(Atom(Atom.Int));
+        let labeled = (name, t) => TupleEntry.labeled(name, t);
+        let prod = entries => Typ.fresh(Prod(entries));
+        let dropped = int_typ();
+        check(
+          list(testable_id),
+          "a dropped label marks the printed entry",
+          [Typ.rep_id(dropped)],
+          Typ.diff(
+            prod([labeled("a", int_typ()), Unlabeled(int_typ())]),
+            prod([Unlabeled(dropped), Unlabeled(int_typ())]),
+          ),
+        );
+        let b = IdTagged.fresh(Grammar.Label("b"): TermBase.label_term);
+        check(
+          list(testable_id),
+          "an added label marks the label",
+          Label.ids(b),
+          Typ.diff(
+            prod([Unlabeled(int_typ()), Unlabeled(int_typ())]),
+            prod([
+              Labeled(IdTagged.IdTag.fresh(), b, int_typ()),
+              Unlabeled(int_typ()),
+            ]),
+          ),
+        );
+        check(
+          list(testable_id),
+          "a printed unknown entry is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ()), Unlabeled(int_typ())]),
+            prod([
+              Unlabeled(Typ.fresh(Unknown(Internal))),
+              Unlabeled(int_typ()),
+            ]),
+          ),
+        );
+        let hole = IdTagged.fresh(Grammar.EmptyHole: TermBase.label_term);
+        check(
+          list(testable_id),
+          "a printed label hole is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ())]),
+            prod([Labeled(IdTagged.IdTag.fresh(), hole, int_typ())]),
+          ),
+        );
+        check(
+          list(testable_id),
+          "a printed unknown entry under a projector is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ())]),
+            prod([
+              Unlabeled(
+                Typ.fresh(
+                  Projector(
+                    {
+                      kind: Fold,
+                      model: "",
+                    },
+                    Typ.fresh(Unknown(Internal)),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "diff projections whose labels differ",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let project = l => F.Typ.prod_projection(F.Typ.var("T"), l);
+        let named = F.Label.label("a");
+        let hole = F.Label.empty_hole();
+        let explicit = F.Label.explicit_non_label();
+        check(
+          list(testable_id),
+          "a printed unknown label is not marked",
+          [],
+          Typ.diff(project(F.Label.label("a")), project(hole)),
+        );
+        check(
+          list(testable_id),
+          "a printed name statics did not know is marked",
+          Label.ids(named),
+          Typ.diff(project(F.Label.empty_hole()), project(named)),
+        );
+        check(
+          list(testable_id),
+          "a printed _ statics did not know is marked",
+          Label.ids(explicit),
+          Typ.diff(project(F.Label.empty_hole()), project(explicit)),
+        );
+        check(
+          list(testable_id),
+          "the same name is not marked",
+          [],
+          Typ.diff(project(F.Label.label("a")), project(named)),
+        );
+      },
+    ),
+    test_case(
+      "diff names each id of a replaced labeled product once",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let ids =
+          Typ.diff(
+            F.Typ.int(),
+            F.Typ.prod_projection(
+              F.Typ.prod_entries([F.Typ.labeled("a", F.Typ.int())]),
+              F.Label.label("a"),
+            ),
+          );
+        check(
+          list(testable_id),
+          "no id named twice",
+          [],
+          List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1),
+        );
+      },
+    ),
+    test_case(
       "diff arrow different codomain",
       `Quick,
       () => {
@@ -1401,8 +1780,8 @@ let diff_tests = (
           "diff on (Int, a) ~ (Int, String)",
           expected,
           Typ.diff(
-            Typ.fresh(Prod([int_typ, var_a])),
-            Typ.fresh(Prod([int_typ, string_typ])),
+            Typ.fresh(Prod([Unlabeled(int_typ), Unlabeled(var_a)])),
+            Typ.fresh(Prod([Unlabeled(int_typ), Unlabeled(string_typ)])),
           ),
         );
       },
@@ -1504,8 +1883,8 @@ let diff_tests = (
                 Singleton(
                   Typ.fresh(
                     Prod([
-                      Typ.fresh(Atom(Atom.Int)),
-                      Typ.fresh(Atom(Atom.Bool)),
+                      Unlabeled(Typ.fresh(Atom(Atom.Int))),
+                      Unlabeled(Typ.fresh(Atom(Atom.Bool))),
                     ]),
                   ),
                 ),
@@ -1513,7 +1892,12 @@ let diff_tests = (
           );
         let string_typ = Typ.fresh(Atom(Atom.String));
         let static_typ =
-          Typ.fresh(Prod([Typ.fresh(Atom(Atom.Int)), string_typ]));
+          Typ.fresh(
+            Prod([
+              Unlabeled(Typ.fresh(Atom(Atom.Int))),
+              Unlabeled(string_typ),
+            ]),
+          );
         let dynamic_typ = Typ.fresh(Var(TyVar.of_written("Pair")));
         /* The Bool in Pair's expansion differs from String, so the alias
            differs -- but it prints as the single token `Pair`, so the ids
@@ -1872,19 +2256,19 @@ let recursive_def_tests = {
       case(
         "a definition mentioning the alias only through a projection is recursive, as written",
         "M",
-        F.Typ.prod([
-          F.Typ.tup_label(
-            F.Typ.label("T"),
-            F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+        F.Typ.prod_entries([
+          F.Typ.labeled(
+            "T",
+            F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
           ),
         ]),
         Typ.Recursive(
           F.Typ.rec_(
             F.TPat.var("M"),
-            F.Typ.prod([
-              F.Typ.tup_label(
-                F.Typ.label("T"),
-                F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+            F.Typ.prod_entries([
+              F.Typ.labeled(
+                "T",
+                F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
               ),
             ]),
           ),
@@ -1973,14 +2357,6 @@ let unroll_tests = {
             },
             F.Typ.var("x"),
           ),
-        ),
-      ),
-      case(
-        "a self-loop under a non-label has no unrolling",
-        None,
-        F.Typ.rec_(
-          x,
-          F.Typ.tup_label(F.Typ.explicit_non_label(), F.Typ.var("x")),
         ),
       ),
       {
@@ -2120,8 +2496,207 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* Every id of a type, as often as it occurs */
+let ids_of_typ = (t: Typ.t): list(Id.t) => {
+  let found = ref([]);
+  let _ =
+    Grammar.map_typ_annotation(
+      (a: IdTagged.IdTag.t) => {
+        found := a.ids @ found^;
+        a;
+      },
+      t,
+    );
+  found^;
+};
+
+let id_refresh_tests = {
+  module F = IdTagged.FreshGrammar;
+  let id_list = list(testable_id);
+  let invalid_ids = ty =>
+    List.filter(ids_of_typ(ty), ~f=Id.equal(Id.invalid));
+  let repeated_ids = ty => {
+    let ids = ids_of_typ(ty);
+    List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1);
+  };
+  /* (a=Int, b=Int).a, its labels and their `=` tiles having ids */
+  let labeled = () =>
+    F.Typ.prod_projection(
+      F.Typ.prod_entries([
+        F.Typ.labeled("a", F.Typ.int()),
+        F.Typ.labeled("b", F.Typ.int()),
+      ]),
+      F.Label.label("a"),
+    );
+  (
+    "Typ id refreshes",
+    [
+      test_case(
+        "all_ids_temp makes a label's and an = tile's ids temporary",
+        `Quick,
+        () =>
+        check(
+          id_list,
+          "only temporary ids",
+          ids_of_typ(Typ.all_ids_temp(labeled())),
+          invalid_ids(Typ.all_ids_temp(labeled())),
+        )
+      ),
+      test_case(
+        "replace_temp gives a label and an = tile fresh ids",
+        `Quick,
+        () => {
+          let ty = Typ.replace_temp(Typ.all_ids_temp(labeled()));
+          check(id_list, "no temporary ids", [], invalid_ids(ty));
+          check(id_list, "no repeated ids", [], repeated_ids(ty));
+        },
+      ),
+      test_case(
+        "uniquify_ids makes repeated = tile ids distinct",
+        `Quick,
+        () => {
+          let eq = IdTagged.IdTag.fresh();
+          let ty =
+            F.Typ.prod_entries([
+              F.Typ.labeled(~ann=eq, "a", F.Typ.int()),
+              F.Typ.labeled(~ann=eq, "b", F.Typ.int()),
+            ]);
+          check(
+            id_list,
+            "no repeated ids",
+            [],
+            repeated_ids(fst(Typ.uniquify_ids(ty))),
+          );
+        },
+      ),
+      /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
+         product's ids as a printed singleton's does */
+      test_case(
+        "uniquify_ids keeps a singleton product's = on its product's ids",
+        `Quick,
+        () => {
+          let tag = IdTagged.IdTag.fresh();
+          let single = () =>
+            F.Typ.prod_entries(
+              ~ann=tag,
+              [F.Typ.labeled(~ann=tag, "a", F.Typ.int())],
+            );
+          let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
+          let eq_owned =
+            switch (ty.term) {
+            | Arrow(t1, t2) =>
+              List.map([t1, t2], ~f=(t: Typ.t) =>
+                switch (t.term) {
+                | Prod(entries) =>
+                  List.equal(
+                    Id.equal,
+                    TupleEntry.eq_ids(entries),
+                    IdTagged.ids(t),
+                  )
+                | _ => fail("expected a product")
+                }
+              )
+            | _ => fail("expected an arrow")
+            };
+          check(
+            list(bool),
+            "each = on its own product's ids",
+            [true, true],
+            eq_owned,
+          );
+          check(
+            Alcotest.bool,
+            "the two products apart",
+            false,
+            switch (ty.term) {
+            | Arrow(t1, t2) =>
+              List.exists(IdTagged.ids(t1), ~f=id =>
+                List.mem(IdTagged.ids(t2), id, ~equal=Id.equal)
+              )
+            | _ => fail("expected an arrow")
+            },
+          );
+        },
+      ),
+      test_case(
+        "show_vars_in gives a label and an = tile ids",
+        `Quick,
+        () => {
+          let ty = Typ.all_ids_temp(labeled());
+          let (shown, _) = Typ.show_vars_in([ty], ty);
+          check(id_list, "no temporary ids", [], invalid_ids(shown));
+          check(id_list, "no repeated ids", [], repeated_ids(shown));
+        },
+      ),
+    ],
+  );
+};
+
+let explicit_unlabel_tests = {
+  module F = IdTagged.FreshGrammar;
+  /* labels compared as written: fast_equal equates `_ = t` and `t` */
+  let written = testable(Fmt.using(Typ.show, Fmt.string), Typ.equal);
+  let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
+  (
+    "Typ explicit _ entries",
+    [
+      test_case(
+        "match_synswitch lines an explicit _ up with an unlabeled entry",
+        `Quick,
+        () =>
+        check(
+          written,
+          "the _ is kept and its type flows on",
+          entry(F.Label.explicit_non_label(), F.Typ.int()),
+          Typ.match_synswitch(
+            entry(F.Label.explicit_non_label(), F.Typ.unknown(SynSwitch)),
+            F.Typ.prod([F.Typ.int()]),
+          ),
+        )
+      ),
+      test_case(
+        "match_synswitch gives an unknown label the label it meets", `Quick, () =>
+        check(
+          written,
+          "the unknown label takes a",
+          entry(F.Label.label("a"), F.Typ.int()),
+          Typ.match_synswitch(
+            entry(F.Label.empty_hole(), F.Typ.unknown(SynSwitch)),
+            entry(F.Label.label("a"), F.Typ.int()),
+          ),
+        )
+      ),
+      test_case(
+        "meet keeps an explicit _ against an unlabeled entry", `Quick, () =>
+        check(
+          option(written),
+          "the _ is kept",
+          Some(entry(F.Label.explicit_non_label(), F.Typ.int())),
+          Typ.meet(
+            Ctx.empty,
+            entry(F.Label.explicit_non_label(), F.Typ.int()),
+            F.Typ.prod([F.Typ.unknown(Internal)]),
+          ),
+        )
+      ),
+      test_case("meet gives an explicit _ no label", `Quick, () =>
+        check(
+          option(written),
+          "no meet",
+          None,
+          Typ.meet(
+            Ctx.empty,
+            entry(F.Label.explicit_non_label(), F.Typ.unknown(Internal)),
+            entry(F.Label.label("a"), F.Typ.int()),
+          ),
+        )
+      ),
+    ],
+  );
+};
+
 /* Typ.is_syn_switch is true only for a bare Unknown(SynSwitch); unlike
-   Typ.is_syn it does not look through Parens, TupLabel or Projector. */
+   Typ.is_syn it does not look through Parens or Projector. */
 let is_syn_switch_tests = {
   let syn = Typ.temp(Unknown(SynSwitch): Typ.term);
   let case = (name, ty: Typ.term, expected) =>
@@ -2136,11 +2711,6 @@ let is_syn_switch_tests = {
       case("internal", Unknown(Internal), false),
       case("int", Atom(Atom.Int), false),
       case("parenthesized SynSwitch", Parens(syn), false),
-      case(
-        "labeled SynSwitch",
-        TupLabel(Typ.temp(Label("a"): Typ.term), syn),
-        false,
-      ),
       case(
         "SynSwitch under a projector",
         Projector(
@@ -2157,8 +2727,11 @@ let is_syn_switch_tests = {
 };
 
 let tests = [
+  explicit_unlabel_tests,
+  id_refresh_tests,
   meet_tests,
   normalize_binder_tests,
+  closed_entry_tests,
   up_to_aliases_tests,
   meet_rec_binder_tests,
   meet_rec_tests,

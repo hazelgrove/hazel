@@ -16,6 +16,9 @@ let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
+/* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
+   to its left */
+let label_fits_after: Nib.Shape.t => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -87,12 +90,6 @@ let to_string:
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect_before: (t, int) => list(Secondary.t);
-  let collect_after: (t, int) => list(Secondary.t);
-  let piece_id: (t, int) => option(Util.Id.t);
-  let collect_from_seg_direct: (t, secondary_map) => secondary_map;
-  let collect_from_seg: (t, secondary_map) => secondary_map;
-  let collect_from_skel: (t, Skel.t, secondary_map) => secondary_map;
   let collect: t => secondary_map;
 };
 let ptr_eq: (t, t) => bool;
