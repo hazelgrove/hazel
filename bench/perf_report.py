@@ -155,7 +155,8 @@ def head_failed_where_base_ran(base, head):
 
 
 # Every comparison below says whether it was made ("available") and whether it
-# found something ("significant"); `verdict` follows from those alone. If both
+# found something ("significant"); `verdict` follows from those alone. Each
+# significant row also says which way it went: "better", or else worse. If both
 # sides ran but no result of the base has one to compare with, it was not made
 # either, though what each side has is still shown.
 
@@ -181,7 +182,8 @@ def compare_editor(base, head):
         significant = b is not None and (
             pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT)
         row = {"name": name, "base": b, "head": h, "pct": pct,
-               "significant": significant}
+               "significant": significant,
+               "better": significant and pct is not None and pct < 0}
         for side, count, why in (("base", b, b_why), ("head", h, h_why)):
             if count is None:
                 row[side + "_why"] = (f"can't read: {why[name]}" if name in why
@@ -237,6 +239,8 @@ def compare_work(base, head):
             # (over the step limit, or a crash). The other way round is
             # usually a program the base cannot parse.
             row["significant"] = b["status"] == "ok"
+        row["better"] = (row["significant"] and row["delta"] is not None
+                         and row["delta"] < 0)
         rows.append(row)
     return {
         "available": any(r["base_status"] == "ok" for r in rows),
@@ -408,6 +412,7 @@ def compare_incr(base, head):
             row["newly_slower"] = row["no_longer_slower"] = False
             # measured on the base and not on the head: a regression
             row["significant"] = row["base"] is not None
+        row["better"] = row["significant"] and row.get("steps_delta", 0) < 0
         rows.append(row)
     both = [r for r in rows if r["base"] and r["head"]]
     agg = {s: incr_aggregate(both, s) for s in ("base", "head")}
@@ -538,6 +543,7 @@ def compare_timings(base, head, rounds, reps):
                 "value": statistics.median(b or h) if key is None else None,
                 # A benchmark the base ran and the head could not.
                 "significant": missing == "head" and key is not None,
+                "better": False,
             }
             if key is not None:
                 grouped[(missing, key)] = row
@@ -553,6 +559,10 @@ def compare_timings(base, head, rounds, reps):
         # in rounds where the base never skipped it is significant, as
         # skipping it altogether would be.
         b_skips, h_skips = skipped_rounds(base, name), skipped_rounds(head, name)
+        newly_skipped = h_skips > 0 and b_skips == 0
+        significant = newly_skipped or (
+            flaggable and not is_sum and abs(pct) > TIME_PCT
+            and abs(mh - mb) >= TIME_MIN_MS and disjoint)
         rows.append({
             "benchmark": name,
             "base_median": mb, "head_median": mh,
@@ -563,9 +573,9 @@ def compare_timings(base, head, rounds, reps):
             "sum": is_sum,
             "base_skipped_rounds": b_skips,
             "head_skipped_rounds": h_skips,
-            "significant": ((h_skips > 0 and b_skips == 0) or (
-                flaggable and not is_sum and abs(pct) > TIME_PCT
-                and abs(mh - mb) >= TIME_MIN_MS and disjoint)),
+            "significant": significant,
+            # faster, but raising where the base did not, is not better
+            "better": significant and not newly_skipped and pct < 0,
         })
     # Skipped on both sides: no row above, but still worth a line.
     seen = set(base["samples"]) | set(head["samples"])
@@ -625,6 +635,23 @@ def fmt_pct(p):
 
 def fmt_ms(x):
     return f"{x:.1f}" if x >= 10 else f"{x:.2f}"
+
+
+def flag(r):
+    return "⚠️" if r["significant"] and not r["better"] else ""
+
+
+def add_table(lines, header, rows, cells, noun):
+    """A table of comparison rows, cells(row) each: the worse ones first and,
+    with the rest, in the open; the better ones folded below."""
+    shown = sorted((r for r in rows if not r["better"]),
+                   key=lambda r: not r["significant"])
+    better = [r for r in rows if r["better"]]
+    if shown:
+        lines.extend(header + [cells(r) for r in shown] + [""])
+    if better:
+        lines.extend([f"<details><summary>Better: {len(better)} {noun}(s)</summary>", ""]
+                     + header + [cells(r) for r in better] + ["", "</details>", ""])
 
 
 def failure_kind(f):
@@ -704,15 +731,16 @@ def render_editor(editor, lines, harness):
     if note:
         lines.extend([note, ""])
     lines.extend([f"Primed statics and syntax passes. Changes of at least "
-                  f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
-                  "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
-    for r in editor["passes"]:
+                  f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", ""])
+
+    def cells(r):
         b, h = (md(r[side + "_why"]) if r[side] is None else fmt_int(r[side])
                 for side in ("base", "head"))
-        flag = "⚠️" if r["significant"] else ""
-        lines.append(f"| {code(r['name'])} | {b} | {h} | "
-                     f"{fmt_pct(r['pct'])} | {flag} |")
-    lines.append("")
+        return (f"| {code(r['name'])} | {b} | {h} | "
+                f"{fmt_pct(r['pct'])} | {flag(r)} |")
+
+    add_table(lines, ["| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"],
+              editor["passes"], cells, "pass")
     if editor["programs"]:
         lines.extend(["`move` moves the cursor one character and `edit` changes the "
                       "last digit, in:", ""])
@@ -759,18 +787,19 @@ def render_work(work, lines, full, harness):
     else:
         lines.append(f"{len(changed)} program(s) changed:")
         lines.append("")
-        lines.append("| Program | Base | Head | Δ | Δ% | |")
-        lines.append("|:--|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r["pct"] or 0))):
+
+        def cells(r):
             if r["delta"] is None:
                 delta = pct = "–"
             else:
                 delta, pct = f"{r['delta']:+,}", fmt_pct(r["pct"])
-            flag = "⚠️" if r["significant"] else ""
-            lines.append(f"| {code(r['program'])} | {cell(r, 'base')} | "
-                         f"{cell(r, 'head')} | {delta} | {pct} | {flag} |")
-        lines.append("")
+            return (f"| {code(r['program'])} | {cell(r, 'base')} | "
+                    f"{cell(r, 'head')} | {delta} | {pct} | {flag(r)} |")
+
+        add_table(lines, ["| Program | Base | Head | Δ | Δ% | |",
+                          "|:--|--:|--:|--:|--:|:-:|"],
+                  sorted(changed, key=lambda r: -abs(r["pct"] or 0)), cells,
+                  "program")
     if not full:
         return
     lines.append("<details><summary>All programs</summary>")
@@ -842,13 +871,13 @@ def render_incr(incr, lines, full, harness):
         xs = rng[side]
         return f" ({fmt_ratio(min(xs))}–{fmt_ratio(max(xs))})" if len(xs) > 1 else ""
 
-    flag = "⚠️" if incr["ratio_significant"] else ""
+    ratio_flag = "⚠️" if incr["ratio_significant"] and incr["ratio_pct"] > 0 else ""
     lines.append("| | Base | Head | Δ | |")
     lines.append("|:--|--:|--:|--:|:-:|")
     lines.append(f"| Median time ratio (range over rounds) | "
                  f"{fmt_ratio(b['round_ratio'])}{rounds_range('base')} | "
                  f"{fmt_ratio(h['round_ratio'])}{rounds_range('head')} | "
-                 f"{fmt_pct(incr['ratio_pct'])} | {flag} |")
+                 f"{fmt_pct(incr['ratio_pct'])} | {ratio_flag} |")
     lines.append(f"| Programs where incremental is slower | {b['slower']} | "
                  f"{h['slower']} | {h['slower'] - b['slower']:+d} | |")
     lines.append(f"| Median step ratio | {fmt_ratio(b['step_ratio'])} | "
@@ -885,10 +914,8 @@ def render_incr(incr, lines, full, harness):
         lines.append(f"{len(changed)} program(s) whose counts changed "
                      f"(incremental steps; reused nodes):")
         lines.append("")
-        lines.append("| Program | Base | Head | Δ steps | Δ% | Δ reused | |")
-        lines.append("|:--|--:|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r.get("steps_pct") or 0))):
+
+        def change_cells(r):
             cells = []
             for side in ("base", "head"):
                 st = r[side]
@@ -899,9 +926,13 @@ def render_incr(incr, lines, full, harness):
                      f"{r['reused_delta']:+,}")
             else:
                 d = "– | – | –"
-            lines.append(f"| {code(r['program'])} | {cells[0]} | {cells[1]} | "
-                         f"{d} | {'⚠️' if r['significant'] else ''} |")
-        lines.append("")
+            return (f"| {code(r['program'])} | {cells[0]} | {cells[1]} | "
+                    f"{d} | {flag(r)} |")
+
+        add_table(lines, ["| Program | Base | Head | Δ steps | Δ% | Δ reused | |",
+                          "|:--|--:|--:|--:|--:|--:|:-:|"],
+                  sorted(changed, key=lambda r: -abs(r.get("steps_pct") or 0)),
+                  change_cells, "program")
     else:
         lines.append("No program's step or reuse counts changed.")
         lines.append("")
@@ -981,10 +1012,8 @@ def render_timings(timings, lines, harness):
                      f"are too often disjoint by chance, so no timing is "
                      f"flagged.")
         lines.append("")
-    lines.append("| Benchmark | Base | Head | Δ% | |")
-    lines.append("|:--|--:|--:|--:|:-:|")
-    for r in timings["benchmarks"]:
-        flag = "⚠️" if r["significant"] else ""
+
+    def cells(r):
         if "missing" in r:
             gone = ("skipped: " if r["skipped"] else "") + md(r["reason"])
             ran = (fmt_ms(r["value"]) if r["value"] is not None
@@ -992,14 +1021,15 @@ def render_timings(timings, lines, harness):
             b = gone if r["missing"] == "base" else ran
             h = gone if r["missing"] == "head" else ran
             name = r["benchmark"] + ("/…" if r["results"] > 1 else "")
-            lines.append(f"| {code(name)} | {b} | {h} | – | {flag} |")
-            continue
+            return f"| {code(name)} | {b} | {h} | – | {flag(r)} |"
         b = f"{fmt_ms(r['base_median'])} ({fmt_ms(r['base_range'][0])}–{fmt_ms(r['base_range'][1])})"
         h = f"{fmt_ms(r['head_median'])} ({fmt_ms(r['head_range'][0])}–{fmt_ms(r['head_range'][1])})"
         b += skipped_note(r["base_skipped_rounds"], timings["rounds"])
         h += skipped_note(r["head_skipped_rounds"], timings["rounds"])
-        lines.append(f"| {code(r['benchmark'])} | {b} | {h} | {fmt_pct(r['pct'])} | {flag} |")
-    lines.append("")
+        return f"| {code(r['benchmark'])} | {b} | {h} | {fmt_pct(r['pct'])} | {flag(r)} |"
+
+    add_table(lines, ["| Benchmark | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"],
+              timings["benchmarks"], cells, "benchmark")
     for s in timings["skipped_both"]:
         lines.append(f"{code(s['benchmark'])} was skipped on both sides "
                      f"(head: {md(s['head'] or 'not in its harness')}; "
@@ -1007,9 +1037,10 @@ def render_timings(timings, lines, harness):
         lines.append("")
 
 
-def summary(report):
-    """The significant findings, one phrase each."""
-    sig = []
+def findings(report):
+    """What is significant, per comparison: (worse, better, phrase), those
+    with something worse first."""
+    found = []
     for key in NAME:
         m = report[key]
         if not m["significant"]:
@@ -1017,18 +1048,35 @@ def summary(report):
         if not m["available"]:
             how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
                    else "crashed")
-            sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
-        elif key == "editor":
-            sig.append(NAME[key])
-        elif key == "time":
-            n = sum(1 for r in m["benchmarks"] if r["significant"])
-            sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
-        else:
-            n = sum(1 for r in m["programs"] if r["significant"])
-            parts = ([f"{n} program{'s' if n != 1 else ''}"] if n else []) + (
-                ["the median time ratio"] if m.get("ratio_significant") else [])
-            sig.append(f"{NAME[key]} ({', '.join(parts)})")
-    return sig
+            found.append((1, 0, f"the head's {NOUN[key]} {how} where the base's ran"))
+            continue
+        rows = m[{"editor": "passes", "time": "benchmarks"}.get(key, "programs")]
+        ways = [r["better"] for r in rows if r["significant"]]
+        note = ""
+        if m.get("ratio_significant"):
+            ways.append(m["ratio_pct"] < 0)
+            note = " (counting the median time ratio)"
+        better = sum(ways)
+        worse = len(ways) - better
+        parts = ([f"{worse} worse"] if worse else []) + (
+            [f"{better} better"] if better else [])
+        found.append((worse, better, f"{NAME[key]}: {', '.join(parts)}{note}"))
+    return sorted(found, key=lambda f: not f[0])
+
+
+def summary(report):
+    """The significant findings, one phrase each."""
+    return [phrase for _, _, phrase in findings(report)]
+
+
+def tally(report):
+    """How many results got worse, and how many better."""
+    found = findings(report)
+    return sum(w for w, _, _ in found), sum(b for _, b, _ in found)
+
+
+def counts(worse, better):
+    return f"Worse: {worse}, better: {better}" if worse else f"Better: {better}"
 
 
 def not_compared(report):
@@ -1107,6 +1155,7 @@ def render(report, full=True):
     comment (the job summary has it)."""
     lines = []
     sig = summary(report)
+    worse, better = tally(report)
     head_line = (f"Head `{report['head_label']}` against its merge base, "
                  f"`{report['base_label']}`.")
     missing = not_compared(report)
@@ -1124,7 +1173,7 @@ def render(report, full=True):
         why = [f["message"] for f in failed]
         lines.append(f"**⚠️ Nothing was measured{which}.** "
                      + "".join(f"{m[0].upper()}{m[1:]}. " for m in why)
-                     + (f"Significant change{rest}: {'; '.join(sig)}. "
+                     + (f"{counts(worse, better)}{rest} ({'; '.join(sig)}). "
                         if sig else "") + advisory)
         lines.extend(["", head_line])
         for log in (log for f in failed for log in f["logs"]):
@@ -1134,10 +1183,17 @@ def render(report, full=True):
             lines.extend(["", f"<details><summary>End of {log['name']}</summary>",
                           "", "```", tail, "```", "", "</details>"])
     elif sig:
-        lines.append("**⚠️ Significant change: " + "; ".join(sig) + ".** "
+        nothing_worse = "" if worse else (
+            ", nothing worse in what was compared" if missing else ", nothing worse")
+        headline = f"{counts(worse, better)}{nothing_worse}."
+        which = "; ".join(sig)
+        lines.append((f"**⚠️ {headline}** " if worse else f"**{headline}** ")
+                     + f"{which[0].upper()}{which[1:]}. "
                      + (f"Not compared: {', '.join(missing)}. " if missing else "")
-                     + advisory + " The deterministic budgets in "
-                     "`test/evaluator/Test_PerfBudgets.re` are the gate.")
+                     + advisory
+                     + (" The deterministic budgets in "
+                        "`test/evaluator/Test_PerfBudgets.re` are the gate."
+                        if worse else ""))
     elif missing:
         lines.append(f"**⚠️ Incomplete. Not compared: {', '.join(missing)}.** "
                      + ("No significant change in the rest. "

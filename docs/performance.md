@@ -51,6 +51,11 @@ that pull request's head against its merge base and comments as the ordinary
 run does. It refuses pull requests from forks, because a run started by hand
 may write `dev`'s caches.
 
+The report's first line counts the significant results, `Worse: 2, better: 59`,
+and says in which comparisons. In the tables the worse ones come first and the
+better ones are folded. A ⚠️ marks something worse, never an improvement; a
+change that is all improvements is still commented.
+
 Click into the check (its job summary) for the tables. A **PR comment** appears
 only when something changed significantly, or nothing was measured (below). It
 is one comment, edited on later pushes: updated while the change persists, and

@@ -61,7 +61,7 @@ function reportBody(report, sha, run, verdict) {
   const unmeasured = first.includes('Nothing was measured');
   // Head harnesses that crashed where the base's ran are findings, named here
   // even though nothing was compared.
-  const found = first.includes('Significant change');
+  const found = /\b(Worse|Better): \d/.test(first);
   return [
     MARKER,
     ...(unmeasured ? [first] : []),

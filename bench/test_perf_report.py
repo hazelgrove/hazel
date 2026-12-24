@@ -176,7 +176,7 @@ class Verdict(unittest.TestCase):
         rep = report(work=pr.compare_work(work_side(a=1000), failed()),
                      editor=pr.compare_editor(NOT_RUN, NOT_RUN))
         self.assertEqual(pr.verdict(rep), "true")
-        self.assertIn("ran.** Not compared: editor work. Advisory", opening(rep))
+        self.assertIn("ran. Not compared: editor work. Advisory", opening(rep))
 
     def test_nothing_compared(self):
         rep = report(**{key: compare(UNBUILT, UNBUILT)
@@ -274,8 +274,85 @@ class Failures(unittest.TestCase):
                             "--rounds", "1", "--out", "out"],
                            cwd=tmp, capture_output=True)
             first = Path(tmp, "out/comment.md").read_text().splitlines()[0]
-        self.assertIn("Significant change: the head's", first)
+        self.assertIn("Worse: 3, better: 0 (the head's", first)
         self.assertNotIn("in the rest", first)
+
+
+class Directions(unittest.TestCase):
+    """Worse and better are told apart: counted in the headline, the worse in
+    the open and first, the better folded, and only the worse marked."""
+
+    def parts(self, text):
+        """(in the open, folded) of a rendered report."""
+        pieces = text.split("<details>")
+        folded = [p.split("</details>")[0] for p in pieces[1:]]
+        shown = pieces[0] + "".join(p.split("</details>")[1] for p in pieces[1:])
+        return shown, "".join(folded)
+
+    def test_worse_and_better(self):
+        names = [f"p{i:02}" for i in range(61)]
+        base = work_side(**{n: 1000 for n in names})
+        # the two worse ones sort last by name, and moved the least
+        head = work_side(**{n: 1100 if n >= "p59" else 500 for n in names})
+        rep = report(work=pr.compare_work(base, head))
+        self.assertTrue(opening(rep).startswith(
+            "**⚠️ Worse: 2, better: 59.** Evaluator work: 2 worse, 59 better. "))
+        shown, folded = self.parts(pr.render(rep, full=False))
+        for n in names:
+            worse = n >= "p59"
+            self.assertEqual(f"| `{n}` |" in shown, worse, n)
+            self.assertEqual(f"| `{n}` |" in folded, not worse, n)
+        self.assertIn("<summary>Better: 59 program(s)</summary>",
+                      pr.render(rep, full=False))
+        self.assertNotIn("⚠️", folded)
+
+    def test_worse_come_first_among_the_shown(self):
+        # a change too small to flag, but larger in percent than the worse one
+        base = work_side(a=10, b=1000)
+        head = work_side(a=15, b=1100)
+        text = pr.render(report(work=pr.compare_work(base, head)), full=False)
+        self.assertLess(text.index("| `b` |"), text.index("| `a` |"))
+
+    def only_better(self):
+        return dict(
+            editor=pr.compare_editor(editor_side(m=1000), editor_side(m=500)),
+            work=pr.compare_work(work_side(a=1000, b="over-limit"),
+                                 work_side(a=500, b="over-limit")),
+            incr=pr.compare_incr(
+                incr_side(*[[incr_program("a.hz", [10.0], [8.0], 1000)]] * 5),
+                incr_side(*[[incr_program("a.hz", [10.0], [2.0], 100)]] * 5)),
+            time=pr.compare_timings(time_side({"x": [20.0] * 5}),
+                                    time_side({"x": [10.0] * 5}), 5, 1))
+
+    def test_nothing_worse_has_no_warning_sign(self):
+        rep = report(**self.only_better())
+        self.assertTrue(opening(rep).startswith("**Better: 5, nothing worse.** "),
+                        opening(rep))
+        self.assertIn("incremental re-evaluation: 2 better (counting the median "
+                      "time ratio)", opening(rep))
+        for full in (True, False):
+            self.assertNotIn("⚠️", pr.render(rep, full=full))
+        # still a significant change, so still commented
+        self.assertEqual(pr.verdict(rep), "true")
+
+    def test_nothing_worse_in_what_was_compared(self):
+        rep = report(editor=pr.compare_editor(NOT_RUN, NOT_RUN),
+                     work=self.only_better()["work"])
+        self.assertTrue(opening(rep).startswith(
+            "**Better: 1, nothing worse in what was compared.** "), opening(rep))
+        self.assertIn("Not compared: editor work.", opening(rep))
+
+    def test_a_comparison_with_something_worse_is_named_first(self):
+        rep = report(editor=self.only_better()["editor"],
+                     work=pr.compare_work(work_side(a=1000), work_side(a=2000)))
+        self.assertIn("Evaluator work: 1 worse; editor work: 1 better.", opening(rep))
+
+    def test_faster_but_newly_skipped_is_worse(self):
+        timings = pr.compare_timings(
+            time_side({"x": [20.0] * 5}),
+            time_side({"x": [10.0] * 4}, skipped={"x": ("Failure", 1)}, rounds=5),
+            5, 1)
+        self.assertEqual(pr.tally(report(time=timings)), (1, 0))
 
 
 class EditorFailure(unittest.TestCase):
@@ -318,7 +395,7 @@ class EditorFailure(unittest.TestCase):
         for sides in ((failed(), NOT_RUN), (self.OK, failed())):
             text = pr.render(report(editor=pr.compare_editor(*sides), work=work))
             self.assertIn("editor profiling crashed", text)
-            self.assertIn("evaluator work (1 program)", text)
+            self.assertIn("valuator work: 1 worse", text)  # either case
             self.assertIn("| **Total** | 1,000 | 2,000 |", text)
 
     def test_end_to_end(self):
@@ -360,7 +437,7 @@ class CompareWork(unittest.TestCase):
                 return pr.compare_editor(editor_side(**{name: 10000}), editor_side(**head))
 
             result = report(editor=compare({name: 15000}), time=timings)
-            self.assertEqual(pr.summary(result), ["editor work"])
+            self.assertEqual(pr.summary(result), ["editor work: 1 worse"])
             self.assertIn(name, pr.render(result, full=False))
             self.assertTrue(compare({})["significant"])
             self.assertFalse(compare({name: 10001})["significant"])
@@ -578,7 +655,7 @@ class CompareIncr(unittest.TestCase):
         self.assertTrue(i["significant"])
         rep = report(incr=i)
         self.assertEqual(pr.summary(rep),
-                         ["incremental re-evaluation (1 program)"])
+                         ["incremental re-evaluation: 1 worse"])
 
     def test_reuse_change_shown_not_flagged(self):
         base = incr_side([incr_program("a.hz", [10.0], [5.0], reused=50)])

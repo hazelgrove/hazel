@@ -257,7 +257,7 @@ test('nothing measured twice with no findings: the newer headline', async () => 
 test('nothing measured keeps the crashes an unmeasured report found', async () => {
   const gh = mockGitHub();
   const crashed = reportDir('unmeasured', '**⚠️ Nothing was measured.** ' +
-    "Significant change: the head's work counter crashed where the base's ran. " +
+    "Worse: 1, better: 0 (the head's work counter crashed where the base's ran). " +
     'Advisory only: never blocks.');
   assert.strictEqual(await pc.run({ ...gh, reportDir: crashed, failed: true }), 'create');
   const unbuilt = reportDir('unmeasured', '**⚠️ Nothing was measured.** ' +
