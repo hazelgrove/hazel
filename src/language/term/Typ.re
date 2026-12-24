@@ -2660,6 +2660,8 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
       let (_, rewrap) = unwrap(arg);
       TypTuple(slots) |> rewrap;
     };
+  /* A hole discards whatever it is applied to (beta). */
+  | Unknown(_) => arg
   /* Nothing else has a binder that an argument could be missing from. */
   | _ => normalize_arg(arg)
   };

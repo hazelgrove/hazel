@@ -54,6 +54,8 @@ let discarded_argument_test =
           "type Drop(a) = Int in let x : Drop(T14(Int)) = 1 in x",
           "type Snd(a, b) = b in let x : Snd(T14(Int), Int) = 1 in x",
           "type Snd(a, b) = b in type D = Snd(T14(Int), _) in let x : D(Int) = 1 in x",
+          /* A hole gives itself, whatever it is applied to. */
+          "type H = ? in let x : H(T14(Int)) = 1 in x",
         ],
         ~f=uses =>
         check(
