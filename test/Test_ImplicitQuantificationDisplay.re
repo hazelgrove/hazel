@@ -302,6 +302,63 @@ let tests = (
       },
     ),
     test_case(
+      "inspector says how to name a type variable that has no name here",
+      `Quick,
+      () => {
+        let said = src => {
+          let globals = mk_globals(~show_implicit_quantifiers=false, ());
+          Id.Map.fold(
+            statics(parse_exp(src)),
+            ~init=[],
+            ~f=(~key as id, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({ cls, ctx, marks: [_, ..._] as marks, message, _ })
+                when Id.equal(id, Info.id_of(info)) => [
+                Web.CursorInspector.typ_view(
+                  ~globals,
+                  ~ctx,
+                  cls,
+                  ~marks,
+                  ~message,
+                  ~warnings=[],
+                )
+                |> H.unsafe_convert_exn
+                |> H.inner_text
+                |> String.filter(~f=c =>
+                     Char.is_print(c) && !Char.is_whitespace(c)
+                   ),
+                ...acc,
+              ]
+            /* only the types with an error are asked for */
+            | _ => acc
+            }
+          );
+        };
+        check(
+          list(string),
+          "the definition calls it otherwise",
+          ["aiscalledbinthisdefinition"],
+          said(
+            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+          ),
+        );
+        check(
+          list(string),
+          "its typfun is left out",
+          ["anotfound;writethetypefunctionthatbindsit,e.g.typfuna->..."],
+          said(
+            "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
+          ),
+        );
+        check(
+          list(string),
+          "nothing is left out",
+          ["anotfound"],
+          said("fun (x : a) -> x"),
+        );
+      },
+    ),
+    test_case(
       "a type equal to the expected one shows an implicit poly unless both are implicit (2955/F13)",
       `Quick,
       () => {
