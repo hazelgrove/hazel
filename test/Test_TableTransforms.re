@@ -110,6 +110,11 @@ let parse_table_tests = {
             ),
         [
           ("[{ let a = 1 } : { let a : Int }]", None),
+          ("[({ let a = 1 } : { let a : Int }) : ?]", None),
+          (
+            "[(a={ let x = 1 } : { let x : Int }, b=2) : (a=?, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
           (
             "[(a={ let x = 1 }, b=2) : (a={ let x : Int }, b=Int)]",
             Some([Some("a"), Some("b")]),
