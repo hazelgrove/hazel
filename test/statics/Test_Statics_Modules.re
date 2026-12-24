@@ -419,6 +419,49 @@ let test_paths_in_a_function_at_its_own_name =
        )
      );
 
+/* A proof type is resolved where it is written, before statics reads the
+   expression in it. A module bound in that expression is the root of the paths
+   in its scope there, and not an outer one of its name. */
+let test_paths_in_a_proof_type =
+  [
+    ("let", t => "let m = { type T = " ++ t ++ " } in (1 : m.T)"),
+    ("module", t => "module m = { type T = " ++ t ++ " } in (1 : m.T)"),
+    ("fun", t => "(fun (m : { type T = " ++ t ++ " }) -> (1 : m.T))(?)"),
+    (
+      "the sugar for functions",
+      t => "let f(m : { type T = " ++ t ++ " }) : m.T = 1 in f(?)",
+    ),
+    ("case", t => "case ? | (m : { type T = " ++ t ++ " }) => (1 : m.T) end"),
+    (
+      "let in a module",
+      t => "{ let m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
+    ),
+    (
+      "module in a module",
+      t => "{ module m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
+    ),
+  ]
+  |> List.concat_map(~f=((binder, e)) => {
+       let in_proof = (~outer, ~inner) =>
+         "let m = { type T = "
+         ++ outer
+         ++ " } in fun (p : proof_of ("
+         ++ e(inner)
+         ++ "; true) end) -> p";
+       [
+         reports_errors(
+           0,
+           "A proof type's path reads the module bound inside it by " ++ binder,
+           in_proof(~outer="Bool", ~inner="Int"),
+         ),
+         reports_errors(
+           1,
+           "and not the outer one: " ++ binder,
+           in_proof(~outer="Int", ~inner="Bool"),
+         ),
+       ];
+     });
+
 let test_paths_in_a_function_at_an_outer_module =
   expressions_holding("m.T")
   |> List.map(~f=((place, e)) => {
@@ -4945,5 +4988,6 @@ let tests = (
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
+  @ test_paths_in_a_proof_type
   @ test_paths_in_a_function_at_an_outer_module,
 );
