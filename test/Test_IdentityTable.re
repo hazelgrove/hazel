@@ -180,6 +180,29 @@ let tests = (
         );
       },
     ),
+    /* (2681/F18) The same once the table has made its map. */
+    test_case(
+      "a table in use ignores a key that is not an object",
+      `Quick,
+      () => {
+        let table: IdentityTable.t(Obj.t, int) = IdentityTable.create();
+        let k = Obj.repr(ref(0));
+        IdentityTable.replace(table, k, 1);
+        check(
+          option(int),
+          "a string is not found",
+          None,
+          IdentityTable.find_opt(table, Obj.repr("abc")),
+        );
+        IdentityTable.remove(table, Obj.repr(3));
+        check(
+          option(int),
+          "removing an int leaves the object",
+          Some(1),
+          IdentityTable.find_opt(table, k),
+        );
+      },
+    ),
     ignored("an int", 3),
     ignored("a constant constructor", None),
     ignored("the empty list", []),

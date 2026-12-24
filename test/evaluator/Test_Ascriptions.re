@@ -316,12 +316,161 @@ let hash_of = (t: Typ.t): TypHash.t =>
   | None => failf("the type has no hash")
   };
 
+/* (2681/F18) What has_type keys a value by (Ascriptions.type_key): a term
+   with parts by the term itself, so it is known once told, and an equal
+   term made anew is not; an atom, the empty list and Undefined by nothing,
+   so they are never known, though a push gives them back. */
+let with_parts = (): list((string, Exp.t)) => {
+  let one = parse_exp("1");
+  let int_t = typ("Int");
+  let p =
+    switch (DHExp.term_of(parse_exp("let x = 1 in x"))) {
+    | Let(p, _, _) => p
+    | _ => failf("not a let")
+    };
+  [
+    ("a let", parse_exp("let x = 1 in x")),
+    ("a type alias", parse_exp("type T = Int in 1")),
+    ("a negation", parse_exp("-x")),
+    ("an invalid term", Exp.fresh(Invalid("x"))),
+    ("a multihole", Exp.fresh(MultiHole([]))),
+    ("a dynamic error", Exp.fresh(DynamicErrorHole(one, DivideByZero))),
+    ("a deferral", Exp.fresh(Deferral(InAp))),
+    ("a livelit name", Exp.fresh(LivelitName("x"))),
+    ("a theorem", Exp.fresh(Theorem(p, one, one))),
+    ("a proof object", Exp.fresh(ProofObject(one))),
+    ("a forall", Exp.fresh(Forall(p, one))),
+    ("a use", Exp.fresh(Use(int_t, one))),
+    ("a type application", Exp.fresh(TypAp(one, int_t))),
+    ("a sequence", Exp.fresh(Seq(one, one))),
+    ("a test", Exp.fresh(Test(one))),
+    ("a hinted test", Exp.fresh(HintedTest(one, one))),
+    ("a cons", Exp.fresh(Cons(one, one))),
+    ("a concatenation", Exp.fresh(ListConcat(one, one))),
+    ("a builtin", Exp.fresh(BuiltinFun("x"))),
+    ("a tuple extension", Exp.fresh(TupleExtension(one, one))),
+    ("a module", Exp.fresh(Module([]))),
+  ];
+};
+let key_tests = [
+  test_case(
+    "a term with parts is known once told, and only as itself",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let t = typ("Int");
+      List.iter(
+        with_parts(),
+        ~f=((name, d)) => {
+          check(
+            bool,
+            name ++ ": not known",
+            false,
+            Ascriptions.known_to_have(d, t),
+          );
+          Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t));
+          check(
+            bool,
+            name ++ ": known once told",
+            true,
+            Ascriptions.known_to_have(d, t),
+          );
+          check(
+            bool,
+            name ++ ": not at another type",
+            false,
+            Ascriptions.known_to_have(d, typ("String")),
+          );
+        },
+      );
+      let one = parse_exp("1");
+      Ascriptions.remember_has(
+        Obj.repr(DHExp.term_of(Exp.fresh(Seq(one, one)))),
+        hash_of(t),
+      );
+      check(
+        bool,
+        "an equal term made anew is not known",
+        false,
+        Ascriptions.known_to_have(Exp.fresh(Seq(one, one)), t),
+      );
+    },
+  ),
+  test_case(
+    "a value without parts is never known, though a push gives it back",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      List.iter(
+        [
+          ("1", parse_and_evaluate("1"), "Int"),
+          ("true", parse_and_evaluate("true"), "Bool"),
+          ("[]", Exp.fresh(ListLit([])), "[Int]"),
+        ],
+        ~f=((name, v, ty)) => {
+          let t = typ(ty);
+          check(
+            bool,
+            name ++ ": given back",
+            true,
+            phys_equal(push(v, t), v),
+          );
+          check(
+            bool,
+            name ++ ": not known",
+            false,
+            Ascriptions.known_to_have(v, t),
+          );
+        },
+      );
+      check(
+        bool,
+        "nor is Undefined",
+        false,
+        Ascriptions.known_to_have(Exp.fresh(Undefined), typ("Int")),
+      );
+    },
+  ),
+  /* A signature type has no hash (TypHash), so a list cannot be remembered
+     at a list of it. Its elements do not have it and stay cast. */
+  test_case(
+    "at a type with no hash, a push walks the value and remembers nothing",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let t = Typ.temp(List(Typ.temp(Sig([]))));
+      let v = parse_and_evaluate("[1, 2]");
+      let pushed = push(v, t);
+      check(bool, "a new list", false, phys_equal(pushed, v));
+      check(
+        bool,
+        "each element still cast",
+        true,
+        List.for_all(cells(pushed), ~f=d =>
+          switch (DHExp.term_of(d)) {
+          | Asc(_) => true
+          | _ => false
+          }
+        ),
+      );
+      check(bool, "not known", false, Ascriptions.known_to_have(v, t));
+      check(
+        bool,
+        "nor its result",
+        false,
+        Ascriptions.known_to_have(pushed, t),
+      );
+    },
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
   @ sum_and_rec_tests
   @ label_tests
   @ label_value_tests
+  @ key_tests
   @ [
     /* has_type is asked and told only to depth 1 (Ascriptions.memo_depth):
        a list that is a part of the pushed tuple, as in `find(rest, c, r)`,
