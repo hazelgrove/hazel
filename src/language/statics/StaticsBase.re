@@ -997,10 +997,33 @@ let prepend_pat_mark =
 
    Every rule that puts a type into an elaborated term does it through this
    function. The types statics records beside the term (`elab_syn_ty`) are
-   read in `ctx` and keep their names. */
-let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+   read in `ctx` and keep their names.
+
+   Every cast and every list holds its whole type, so a type embedded many
+   times, a large sum say, is one object at all of them. What goes through an
+   elaboration then takes it once (TypWalk). */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+  /* VALID by the type names in scope, which the normal forms depend on. */
+  let of_scope = ObjectTable.create();
+  let of_empty_scope = Typ.new_normal_forms();
+  (ctx, ty) => {
+    let forms =
+      switch (Ctx.type_scope(ctx)) {
+      | [] => of_empty_scope
+      | [_, ..._] as scope =>
+        ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
+      };
+    Typ.normal_form(~forms, ctx, ty);
+  };
+};
 
 let elab_ascription_salt = "elab-ascription";
+
+/* Whether a value of the one type needs no cast to the other. Settles the common
+   case before resolving anything: comparing normalized forms expands every alias
+   on both sides first. */
+let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
+  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
 
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
    aliases. The cast's id derives from `d`'s, so that results are reused after an
@@ -1012,10 +1035,7 @@ let elab_ascription_salt = "elab-ascription";
 let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
   (d, t) =>
-    /* Settle the common case before resolving anything: equal types need no
-       ascription, and comparing normalized forms expands every alias on both
-       sides first. */
-    if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+    if (is_same_typ(ctx, ty, t)) {
       d;
     } else {
       IdTagged.derived(
@@ -1066,6 +1086,39 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (_, Unknown(_)) => true
+  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=(p, ty) =>
+      casts_to(ctx, TupleEntry.value(p), TupleEntry.value(ty))
+    )
+  | (Ap(fn, p), _) when !List.is_empty(Pat.bindings(p)) =>
+    let payload = {
+      let* ctr = Pat.ctr_name(fn);
+      let* ctrs = Typ.get_sum_constructors(ctx, ty);
+      Option.join(ConstructorMap.get_entry(ctr, ctrs));
+    };
+    Option.exists(payload, ~f=casts_to(ctx, p));
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* The element type of a list as its term has it, or None where the user wrote
+   the list and statics settles it. A list that a step gave may stand under a
+   binder of the same name as one in the type (Typ.resolve_vars). */
+let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
+  Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is
@@ -1077,18 +1130,30 @@ let ascribe_branch =
   List.is_empty(marks)
     ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
 
+/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
+   by elaboration. */
+let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
+  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
+
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _)
-      when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
-        ) =>
+  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
     Some(inner)
   | _ => None
   };
+
+/* An elaborated pattern with only the ascriptions the program writes. */
+let without_inserted_casts: Pat.t => Pat.t =
+  Pat.map_term(~f_pat=(continue, p) =>
+    switch (p.term) {
+    | Asc(inner, _)
+        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+      continue(inner)
+    /* Any other pattern is not such an ascription. */
+    | _ => continue(p)
+    }
+  );
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */

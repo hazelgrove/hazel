@@ -80,11 +80,11 @@ module Utils = {
     | Seq(e1, e2)
     | Ap(_, e1, e2)
     | TupleExtension(e1, e2)
-    | Cons(e1, e2)
-    | ListConcat(e1, e2)
+    | Cons(e1, e2, _)
+    | ListConcat(e1, e2, _)
     | BinOp(_, e1, e2) => [e1, e2]
     | Tuple(es) => List.map(~f=TupleEntry.value, es)
-    | ListLit(es) => es
+    | ListLit((es, _)) => es
     | If(e1, e2, e3) => [e1, e2, e3]
     | Match(e, branches) => [e, ...List.map(~f=snd, branches)]
     | BuiltinFun(_)

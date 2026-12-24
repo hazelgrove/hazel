@@ -118,7 +118,19 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
-  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  /* It is not elaborated, so it is cast to the type it declares, as a let with
+     that type would be. The cast is around the fixpoint: its own calls are
+     not cast. */
+  | HazelFn({ name, imp, arg, ret, _ }) => (
+      name,
+      with_stable_ids(
+        name,
+        Fresh.Exp.asc(
+          imp,
+          Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
+        ),
+      ),
+    )
   | Fn({ name, _ }) => (
       name,
       with_stable_ids(name, Fresh.Exp.builtin_fun(name)),

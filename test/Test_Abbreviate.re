@@ -146,7 +146,7 @@ let rec exp_contains_flat_ellipses = (exp: Exp.t): bool =>
         ~f=e => exp_contains_flat_ellipses(TupleEntry.value(e)),
         elements,
       )
-    | ListLit(elements) =>
+    | ListLit((elements, _)) =>
       List.exists(~f=exp_contains_flat_ellipses, elements)
     | _ => false
     };
@@ -1707,7 +1707,7 @@ let typ_width_tests = {
           [
             e(Var("界界界")),
             e(Atom(String("界界界"))),
-            e(ListLit([e(Var("界界")), e(Var("界"))])),
+            e(ListLit(([e(Var("界界")), e(Var("界"))], Typ.unsettled))),
           ],
         );
         check_exp_sweep("\"界界界界\"");

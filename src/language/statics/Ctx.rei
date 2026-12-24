@@ -79,6 +79,9 @@ let lookup_ctrs: (t, string) => list(var_entry);
 /* The leftmost alias name of a constructor's result type, through
    `poly`, arrow results, type applications and parentheses. */
 let result_head_name_of: TermBase.Typ.t => option(TyVar.t);
+/* The entries of a ctx from its newest type entry on: two ctxs for which this
+   is one object read every type alike. */
+let type_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
    (physically: a ctx some analysis consed onto it) to the same ctx with
    that tail swapped for ONTO, and anything else to None. It is for

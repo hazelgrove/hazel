@@ -87,10 +87,14 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
    included, which is harmless when picking a name apart from all of them. */
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
-  let collect = typ => {
-    vars := Typ.free_vars(typ) @ vars^;
-    typ;
-  };
+  let collect =
+    TypWalk.once_in_term(
+      (_, typ) => {
+        vars := Typ.free_vars(typ) @ vars^;
+        typ;
+      },
+      Fn.id,
+    );
   let _: t =
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
@@ -113,11 +117,13 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   | None => exp
   | Some(x) =>
     let free_in_s = lazy(Typ.free_vars(s));
+    /* Many casts and lists hold one type object, and go on holding one. */
+    let subst =
+      TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
     Exp.map_term(
-      ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+      ~f_typ=(_, typ) => subst(typ),
       ~f_pat=
-        (continue, pat) =>
-          continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
+        (continue, pat) => continue(map_constructor_pat_typ(subst, pat)),
       ~f_exp=
         (continue, exp) =>
           switch (term_of(exp)) {
@@ -140,8 +146,7 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
               let (_, rewrap) = IdTagged.unwrap(exp);
               continue((TypFun(utpat, body, name): term) |> rewrap);
             };
-          | Constructor(_) =>
-            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
+          | Constructor(_) => continue(map_constructor_typ(subst, exp))
           | Asc(_)
           | FixF(_)
           | Fun(_)
@@ -330,7 +335,7 @@ let rec ty_comparable = (d1, d2) => {
   | (LabelLit(_), _) => false
   /* [ListLit] checks that *all* elements (across both literals) are mutually
      consistent, unlike [Tuple] below, which checks pairwise consistency. */
-  | (ListLit(ds1), ListLit(ds2)) =>
+  | (ListLit((ds1, _)), ListLit((ds2, _))) =>
     switch (ds1 @ ds2) {
     | [] => true
     | [hd, ...tl] => List.for_all(~f=ty_comparable(hd), tl)
@@ -444,7 +449,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (DrvQuote(_, _), _) => None
   | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(true) : None
   | (LabelLit(_), _) => None
-  | (ListLit(ds1), ListLit(ds2)) when List.length(ds1) == List.length(ds2) =>
+  | (ListLit((ds1, _)), ListLit((ds2, _)))
+      when List.length(ds1) == List.length(ds2) =>
     ListUtil.forall2_opt(poly_equal, ds1, ds2)
   | (ListLit(_), ListLit(_)) => Some(false)
   | (ListLit(_), _) => None

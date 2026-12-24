@@ -44,6 +44,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t = temp(Unknown(SynSwitch));
+
 let all_ids_temp = {
   let f
       :
@@ -1586,6 +1589,23 @@ let rec past_ctrs =
     ty,
   );
 
+/* Whether a variable is used or bound in [ty], or may be: not looked at where it
+   holds other terms. */
+let names_vars: t => bool =
+  somewhere(ty =>
+    TermBase.holds_other_terms(ty)
+    || (
+      switch (term_of(ty)) {
+      | Var(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_) => true
+      /* No other form uses or binds one itself. */
+      | _ => false
+      }
+    )
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -1602,6 +1622,9 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  /* A type with no variable prints as it is, wherever it is. */
+  let if_vars = (walk, continue, ty) =>
+    names_vars(ty) ? walk(continue, ty) : ty;
   /* Every type variable in a node, each use and each binder, as [map]
      walks a node of its sort. */
   let vars_by = (map, node) => {
@@ -1617,10 +1640,10 @@ let written_apart_by =
           past_ctrs(
             ~f_exp=(continue, exp) => continue(exp),
             ~f_tpat,
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=note);
               continue(ty);
-            },
+            }),
           ),
         ~f_tpat,
         node,
@@ -1701,14 +1724,14 @@ let written_apart_by =
           past_ctrs(
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=y =>
                 if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
                   free := [y, ...free^];
                 }
               );
               under(typ_binders(ty), () => continue(ty));
-            },
+            }),
           ),
         node,
       );
@@ -1772,18 +1795,22 @@ let written_apart_by =
       map(
         ~f_exp,
         ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
-            }
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat,
+            if_vars((continue, ty) =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
+            ),
           ),
         ~f_tpat,
         x,
@@ -2250,6 +2277,9 @@ type normal_forms = {
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
   applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
+  /* Whether a type was nested past the limit on the way, and came back as it
+     is, which is not its normal form: nothing around it is kept then. */
+  gave_up: ref(bool),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2258,6 +2288,7 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
+  gave_up: ref(false),
 };
 
 /* In the scope of a binder of these names. */
@@ -2630,8 +2661,10 @@ and normalize_kept =
   | None =>
     let normal =
       normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    ObjectTable.set(table, ty, normal);
-    ObjectTable.set(table, normal, normal);
+    if (! forms.gave_up^) {
+      ObjectTable.set(table, ty, normal);
+      ObjectTable.set(table, normal, normal);
+    };
     normal;
   };
 }
@@ -2683,7 +2716,9 @@ and normalize_term =
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > 1000 =>
+    forms.gave_up := true;
+    ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) =>
@@ -2819,6 +2854,22 @@ let weak_head_normalize =
     ty,
   );
 
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t => {
+  forms.gave_up := false;
+  normalize_kept(
+    ~rec_counter=0,
+    ~expand=_ => true,
+    ~apply=true,
+    /* Applications are found again by the hash of their arguments, which nothing
+       drops, so they are kept for one type only. */
+    ~forms={
+      ...forms,
+      applied: ObjectTable.create(),
+    },
+    ctx,
+    ty,
+  );
+};
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,
