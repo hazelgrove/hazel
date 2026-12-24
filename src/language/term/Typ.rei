@@ -295,6 +295,9 @@ type shown_var = {
    program. See ExpToSegment.Settings.cut_types. */
 let cut_to_show: (~among: list(t)=?, t) => t;
 
+/* The `…`. What is copied has `?` for it: see CutTypes. */
+let cut_mark: TyVar.t;
+
 /* Two types cut at one level, if either is to be cut, so that what is found to
    differ between them does, and is not just cut in one of them. A difference
    below that level is not found. */

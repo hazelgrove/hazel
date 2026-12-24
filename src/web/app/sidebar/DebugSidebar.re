@@ -38,11 +38,13 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 
 /* Pretty-print a type to the text the rendered view displays, with empty
    (convex) holes shown explicitly as `?`. Used by the ctx/co_ctx copy text,
-   which has no single pasteable segment to round-trip. */
+   which has no single pasteable segment to round-trip, so a cut type has `?`
+   too (CutTypes). */
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ),
+    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ)
+    |> Haz3lcore.CutTypes.to_copy,
   );
 
 /* Copy a rendered term/type the way the editor does: the printed text shows
@@ -50,6 +52,7 @@ let typ_to_text = (~settings, typ: Typ.t): string =>
    text so pasting back into Hazel restores the real (implicit) holes, while
    pasting into a plain text editor yields the `?` text. */
 let copy_segment = (segment: Haz3lcore.Segment.t): Effect.t(unit) => {
+  let segment = Haz3lcore.CutTypes.to_copy(segment);
   let str = Haz3lcore.Printer.of_segment(~holes="?", segment);
   Effect.Many([
     Effect.of_sync_fun(

@@ -697,6 +697,77 @@ let walks = [
   ),
 ];
 
+/* What is copied can go into a program, where a `…` for a type is a type variable
+   that nothing binds. */
+let copied =
+  test_case(
+    "a copied result has `?` where a type is cut, and pastes with no error",
+    `Quick,
+    () => {
+      let copy = (~shown, segment) => {
+        let z = Test_Editing.perform(Zipper.unzip(segment), [Select(All)]);
+        let copied = Printer.copied_segment(~shown, z);
+        (copied, text(copied));
+      };
+      let errors_pasted = (~cache=?, text) => {
+        Parser.set_segment_cache(cache, text);
+        let z = Test_Editing.perform(Zipper.init(), [Paste(text)]);
+        Parser.segment_cache := None;
+        let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+        ErrorPrint.all(fst(StandaloneProgram.statics_and_elab(exp)));
+      };
+      let nested = around(10, "Both(", ")", "Int");
+      let (_, elab) =
+        statics(
+          "type Both(T) = (a=T, ?=T) in let x : "
+          ++ nested
+          ++ " = ? in (x, \"…\")",
+        );
+      let result =
+        ExpToSegment.exp_to_segment(
+          ~settings={
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+            show_ascriptions: true,
+          },
+          evaluate(elab),
+        );
+      let (_, seen) = copy(~shown=false, result);
+      check(
+        bool,
+        "what is seen would be an error",
+        false,
+        List.is_empty(errors_pasted(seen)),
+      );
+      let (segment, text) = copy(~shown=true, result);
+      check(
+        string,
+        "only the string has a `…`",
+        "\"…\")",
+        String.drop_prefix(
+          text,
+          String.substr_index_exn(text, ~pattern="…") - 1,
+        ),
+      );
+      check(list(string), "as text", [], errors_pasted(text));
+      check(
+        list(string),
+        "as the segment",
+        [],
+        errors_pasted(~cache=segment, text),
+      );
+      let program = "let x : … = 1 in x";
+      check(
+        string,
+        "a program is copied as written",
+        program,
+        Parser.to_segment(~root=Exp, program)
+        |> Option.value_exn
+        |> copy(~shown=false)
+        |> snd,
+      );
+    },
+  );
+
 /* The editor sends a program to its worker, and gets back what it came to, with
    Marshal, which writes an object once and keeps it one. */
 let objects = (exp: Exp.t): int => {
@@ -796,5 +867,5 @@ let messages =
 
 let tests = (
   "NestedTypes",
-  deep @ growth @ cuts @ walks @ [messages],
+  deep @ growth @ cuts @ walks @ [copied, messages],
 );
