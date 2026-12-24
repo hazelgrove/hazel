@@ -183,7 +183,7 @@ jobs:
       # merge without a required check of their own; a step of their own, so
       # that a failure names itself, and run even if the quick tests failed.
       # Last, because this build replaces dune's trace of the one above, which
-      # `Measure test times` reads, and deletes the test times beside it.
+      # `Measure test times` reads.
       - name: Performance tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: make ci-test-perf
