@@ -749,21 +749,22 @@ module PlainTests = {
       )
     ),
     test_case(
-      "A value is lifted up to a recursive label, not into it",
+      "A value is lifted into a recursive type, not into nothing but labels",
       `Quick,
       () => {
         let cases =
           Exp.[
             (
-              "let m : (a = rec T -> (x = T)) = 1 in m.a",
-              tuple_entries([labeled("a", int(1))]),
+              "let m : (a = rec T -> (x = [T])) = [] in m.a",
+              tuple_entries([
+                labeled("a", tuple_entries([labeled("x", list_lit([]))])),
+              ]),
             ),
+            ("let m : (a = rec T -> (x = T)) = 1 in m.a", int(1)),
             ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
             (
               "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
-              tuple_entries([
-                labeled("a", tuple_entries([labeled("b", int(1))])),
-              ]),
+              int(1),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>

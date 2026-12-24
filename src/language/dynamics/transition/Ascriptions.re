@@ -99,11 +99,7 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
    what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor).
-
-   Where the second type may lift what the first leaves as it is
-   (lifts_after_all), no one type stands for the two casts, and the second is
-   made. The value has the type that it was last cast to, as a list has. */
+   cast: the argument is of that type already (Grammar's Constructor). */
 type refinement =
   | Same
   | To(Typ.t);
@@ -294,6 +290,17 @@ and is_function = (d: DHExp.t): bool =>
   | _ => false
   };
 
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    Option.is_some(meet_for_good(own, ty)) && says_all(own, ty)
+  | Some(_)
+  | None => false
+  };
+
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
    entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
    whose type it did not know is lifted here, by the same rule
@@ -429,67 +436,6 @@ let overrides = {
   (~first: Typ.t, ~last: Typ.t) => remembered(first, last);
 };
 
-/* Whether a value that a cast to `first` leaves as it is may be lifted by one to
-   `last`, though the two types meet. None is lifted at a recursive type that is a
-   tuple of one label, and one is at its unrolling, so it takes a type of each
-   kind, in any part of the two: a function's argument goes through the casts the
-   other way round. A recursive sum with such a tuple in it is not one: nothing is
-   lifted to it, unrolled or not. Where the answer is not plain it is yes, as in
-   `overrides`. */
-let lifts_after_all = {
-  let rec may_be_one_label = (body: Typ.t): bool =>
-    switch (Typ.term_of(body)) {
-    | Prod(entries) => List.length(entries) == 1
-    | Rec(_, body)
-    | TypAbs(_, body)
-    | Parens(body)
-    | Projector(_, body) => may_be_one_label(body)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Label(_)
-    | Poly(_)
-    | ProofOf(_)
-    | Sig(_) => false
-    /* Not plain: what a name or an application stands for */
-    | Unknown(_)
-    | Var(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | ProdProjection(_)
-    | ProdExtension(_) => true
-    };
-  let is_recursive =
-    Typ.somewhere(ty =>
-      switch (Typ.term_of(ty)) {
-      | Rec(_, body) => may_be_one_label(body)
-      /* No other form is one, or a family of them. */
-      | _ => false
-      }
-    );
-  (~first: Typ.t, ~last: Typ.t) => (
-    (may_lift(first) || may_lift(last))
-    && (is_recursive(first) || is_recursive(last))
-    && !Typ.fast_equal(first, last): bool
-  );
-};
-
-/* Whether a cast of the constructor [d], which takes an argument or a type, to
-   [ty] says nothing that it does not: it is then neither shown nor kept beside
-   the one to its own type. */
-let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
-  switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_for_good(own, ty))
-    && says_all(own, ty)
-    && !lifts_after_all(~first=own, ~last=ty)
-  | Some(_)
-  | None => false
-  };
-
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
@@ -503,25 +449,19 @@ let refinement: (Typ.t, Typ.t) => option(refinement) =
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
-    if (lifts_after_all(~first=ty_con, ~last=ty)) {
-      To(ty);
-    } else {
-      says_all(ty_con, ty) ? Same : To(met);
-    };
+    says_all(ty_con, ty) ? Same : To(met);
   });
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
 /* The one type that a cast to `first` and then one to `last` are a cast to, or
-   None if they have to stay two: where they do not meet for good, where the
-   second overrides an element type of the first, and where the one would lift a
-   value that the two do not. */
+   None if they have to stay two: where they do not meet for good, and where the
+   second overrides an element type of the first. */
 let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   /* A self-loop meets nothing. */
   let* _ = unroll(first);
   let* met = meet_for_good(last, first);
-  lifts_after_all(~first, ~last) || overrides(~first, ~last)
-    ? None : Some(met);
+  overrides(~first, ~last) ? None : Some(met);
 };
 
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
@@ -534,7 +474,6 @@ let leaves_as_is = {
       Option.is_some(meet_for_good(from, ty))
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
-      && !lifts_after_all(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
     Typ.is_unknown(ty) || Typ.fast_equal(from, ty) || compare(from, ty): bool
@@ -595,7 +534,13 @@ let add_cast =
       Typ.fast_equal(first, last) ? Some(t') : as_one_cast(~first, ~last)
     ) {
     | Some(one) =>
-      let rest = without_middle(one, d');
+      let rec without_repeats = d =>
+        switch (split(d)) {
+        | Some((d, t')) when Typ.fast_equal(t', one) => without_repeats(d)
+        | Some(_)
+        | None => d
+        };
+      let rest = without_middle(one, without_repeats(d'));
       Typ.fast_equal(one, t') && phys_equal(rest, d')
         ? d : recast(d, rest, one);
     | None => apart()
@@ -722,9 +667,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
-    /* At the type as written, as in statics: a recursive type that unrolls to
-       such a tuple would lift without end. The tuple is new, and the value
-       keeps its id as the entry's. */
+    /* The tuple is new, and the value keeps its id as the entry's. */
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
       Some(
@@ -736,8 +679,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* What is cast to `?` stays as it is. */
     | (_, Unknown(_)) => Some(e)
     /* Two casts are one where they can be (as_one_cast). The inner one may be
-       stuck on a label hole, and the outer one must not undo that; nor that no
-       value is lifted at a recursive type. Else the first has to be taken
+       stuck on a label hole, and the outer one must not undo that. Else the first has to be taken
        first. Unless ~recursive, that is for the evaluator to do, which
        evaluates the operand of a cast that is stuck here. A cast that has
        failed there has no elements left to cast, so it is one with the next
@@ -765,8 +707,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
           switch (meet_for_good(t, t')) {
-          | Some(_) when lifts_after_all(~first=t', ~last=t) =>
-            cast_on(t, e) |> Option.map(~f=recur)
           | Some(met) => merged(met)
           | None => back_to(t, e')
           }
