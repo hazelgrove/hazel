@@ -96,6 +96,7 @@ module Update: {
     | RenameSlide
     | DeleteSlide;
   let export_scratch_slide: Model.t => unit;
+  let share_link: Scratchpad.t => option(ShareLink.t);
   let encode_scratch_slide: Model.t => unit;
   let prompt_slide_name:
     (

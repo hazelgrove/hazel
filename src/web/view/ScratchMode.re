@@ -631,23 +631,27 @@ module Update = {
     };
   };
 
-  /* The link goes to the clipboard and not into the address bar, where a
-     reload would open the scratchpad as it was when the link was made. */
-  let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+  /* The link Share copies for a slide. A derivation slide has no shareable
+     text, so it produces none. */
+  let share_link = (scratchpad: Scratchpad.t): option(ShareLink.t) =>
     switch (scratchpad.kind) {
     | Code({ editor, _ }) =>
-      JsUtil.copy_text(
-        ShareLink.url({
-          name: scratchpad.name,
-          text: CellEditor.Model.to_string(editor),
-        }),
-      );
-      JsUtil.show_copy_toast(~id="link-toast", ());
-    | Drv(_) => ()
+      Some({
+        name: scratchpad.name,
+        text: CellEditor.Model.to_string(editor),
+      })
+    | Drv(_) => None
     };
-  };
 
+  /* The link goes to the clipboard and not into the address bar, where a
+     reload would open the scratchpad as it was when the link was made. */
+  let encode_scratch_slide = (model: Model.t): unit =>
+    switch (share_link(List.nth_exn(model.scratchpads, model.current))) {
+    | Some(link) =>
+      JsUtil.copy_text(ShareLink.url(link));
+      JsUtil.show_copy_toast(~id="link-toast", ());
+    | None => ()
+    };
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
@@ -1037,14 +1041,18 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
-
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
+      /* Consumed per-kind: Drv slides delegate to
+         DerivationExerciseMode.Update.calculate, which consumes the shared
+         debounce itself; consuming it here too would swallow force_on_next
+         before RefreshStatics reaches the derivation. */
+      let statics_mode =
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited, ~schedule_refresh=() =>
+          schedule_action(RefreshStatics)
+        );
       let worker_request = ref([]);
       let queue_worker =
         Some(
