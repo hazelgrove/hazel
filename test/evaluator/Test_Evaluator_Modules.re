@@ -809,6 +809,17 @@ let test_modules_in_sums =
             "1",
             {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ x,
           ),
+          /* A `?` in another variant does not mark an unaffected module. */
+          (
+            "1",
+            {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
+            ++ x,
+          ),
+          /* A `?` in another tuple component under `poly` does not mark the module. */
+          (
+            "1",
+            {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
+          ),
           /* No module of the other type. */
           (
             "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",

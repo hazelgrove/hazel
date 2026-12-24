@@ -1189,6 +1189,7 @@ let at_unknown =
       Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
     )
   and within = (~visits, ~level, ~ana, ty) => {
+    let go_with = (~visits) => go(~visits, ~level);
     let go = go(~visits, ~level);
     switch (
       Typ.term_of(Typ.strip_wrappers(ty)),
@@ -1261,6 +1262,46 @@ let at_unknown =
             |> Typ.temp,
           )
         : None;
+    | (Poly(tp, ty), Poly(tp', ana)) =>
+      switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
+      | Some((tp, ty, ana)) =>
+        go_with(~visits=TypWalk.under(TPat.tyvars_of(tp), visits), ~ana, ty)
+        |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
+      | None => None
+      }
+    | (Sum(sm), Sum(ana_sm)) =>
+      let ana_has_hole = ConstructorMap.has_bad_entry(ana_sm);
+      let changed =
+        List.map(
+          sm,
+          ~f=
+            fun
+            | ConstructorMap.Variant(c, ann, Some(ty)) => {
+                let ana_ty =
+                  switch (ConstructorMap.get_entry(c, ana_sm)) {
+                  | Some(Some(ana_ty)) => Some(ana_ty)
+                  | Some(None) => None
+                  | None => ana_has_hole ? Some(unknown) : None
+                  };
+                let ty' = Option.bind(ana_ty, ~f=ana => go(~ana, ty));
+                (
+                  Option.is_some(ty'),
+                  ConstructorMap.Variant(
+                    c,
+                    ann,
+                    Some(Option.value(ty', ~default=ty)),
+                  ),
+                );
+              }
+            | ConstructorMap.Variant(_, _, None) as v => (false, v)
+            | ConstructorMap.BadEntry(ty) as entry =>
+              switch (ana_has_hole ? go(~ana=unknown, ty) : None) {
+              | Some(ty') => (true, ConstructorMap.BadEntry(ty'))
+              | None => (false, entry)
+              },
+        );
+      List.exists(changed, ~f=fst)
+        ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
     /* Of a type of another form it is not looked at which part goes where, only
        whether [ana] leaves out anything: at its own type nothing goes through
        `?`. A type of which statics asks only the form (`syn`) expects nothing. */
