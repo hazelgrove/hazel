@@ -130,7 +130,8 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -182,7 +183,8 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({ may_delegate: false })
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
@@ -1219,16 +1221,39 @@ module Transition = (EV: EV_MODE) => {
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
         otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
-      and. _ =
+      and. vs =
         req_all_final_entries(
           req(env),
           (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
           ds,
         );
-      /* A label not known yet is a hole in the value */
-      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Constructor;
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
@@ -1246,7 +1271,12 @@ module Transition = (EV: EV_MODE) => {
         Indet;
       } else {
         Step({
-          expr: tuple_entries(TupleEntry.extension(e1_entries, e2_entries)),
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
           side_effects: [],
           kind: TupleExtension,
           is_value: true,
@@ -1487,7 +1517,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 let stepper_justification: step_kind => string =
   fun
@@ -1537,6 +1568,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

@@ -97,6 +97,62 @@ let probe_targets_in =
   found^;
 };
 
+/* Whether statics has info on this expression of the program, or it is a cast
+   that statics put around one, as it does around a partial application. Such a
+   cast has an id of its own; without an entry there, what is bound to it would
+   count as new in each run. */
+let rec is_known = (info_map: StaticsBase.Map.t, d: Exp.t): bool =>
+  Option.is_some(StaticsBase.Map.lookup_exp(Exp.rep_id(d), info_map))
+  || (
+    switch (d.term) {
+    | Asc(d, _) => is_known(info_map, d)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
+    }
+  );
+
 let of_info_map =
     (~targets: Sample.targets, ~program: Exp.t, info_map: StaticsBase.Map.t)
     : t => {
@@ -114,7 +170,7 @@ let of_info_map =
     program,
     ~f=(program_term, names) => {
       let id = Exp.rep_id(program_term);
-      if (Option.is_some(StaticsBase.Map.lookup_exp(id, info_map))) {
+      if (is_known(info_map, program_term)) {
         let data =
           switch (Id.Map.find(terms^, id)) {
           | None => Some((program_term, names))

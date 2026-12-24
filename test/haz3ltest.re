@@ -16,6 +16,7 @@ let suites =
       Test_Undo.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
+      Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
       Test_StringEnterProjector.tests,

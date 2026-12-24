@@ -122,7 +122,6 @@ let rec any_to_info_map =
         ~is_synswitch=false,
         ~co_ctx=CoCtx.empty,
         ~ancestors,
-        ~duplicate_bindings=[],
         ~ctx,
         ~probe_ids,
         p,
@@ -3199,7 +3198,9 @@ and upat_to_info_map =
       // the co-ctx of the pattern's scope
       ~co_ctx,
       ~ancestors: Info.ancestors,
-      ~duplicate_bindings: list(string)=[],
+      /* The variables the whole pattern binds more than once. Not given for a
+         whole pattern, only for a part of one. */
+      ~duplicate_bindings: option(list(Var.t))=?,
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
       /* Whether this pattern is the head of a constructor application
@@ -3217,6 +3218,11 @@ and upat_to_info_map =
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
+  let duplicate_bindings =
+    switch (duplicate_bindings) {
+    | Some(names) => names
+    | None => Pat.get_duplicate_bindings(upat)
+    };
   let add =
       (
         ~user_term: Pat.t=upat,
@@ -3316,7 +3322,7 @@ and upat_to_info_map =
         ~is_synswitch=is_synswitch,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
-        ~duplicate_bindings=[],
+        ~duplicate_bindings=duplicate_bindings,
         ~ana=ana,
         ~under_ascription=false,
         ~is_ap_head=false,
@@ -3609,8 +3615,7 @@ and upat_to_info_map =
       ) =
         fold_patterns_with_modes(
           ~analyze=
-            (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(~only_type=true, ~ctx, ~ana, ~duplicate_bindings, p, m),
+            (~ctx, ~ana, p, m) => go(~only_type=true, ~ctx, ~ana, p, m),
           ~ctx,
           ps,
           modes,
@@ -3647,9 +3652,7 @@ and upat_to_info_map =
             List.init(List.length(ps), ~f=_ => refined_mode);
           let (ctx', tys, _, m, infos, ps_elabs) =
             fold_patterns_with_modes(
-              ~analyze=
-                (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-                  go(~ctx, ~ana, ~duplicate_bindings, p, m),
+              ~analyze=(~ctx, ~ana, p, m) => go(~ctx, ~ana, p, m),
               ~ctx,
               ps,
               refined_modes,
@@ -3790,23 +3793,15 @@ and upat_to_info_map =
           custom_statics: None,
         });
 
-      List.exists(~f=l => String.equal(name, l), duplicate_bindings)
-        ? {
-          add(
-            ~rule_ty=unknown,
-            ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
-        }
-        : add(
-            ~rule_ty=unknown,
-            ~marks=[],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
+      add(
+        ~rule_ty=unknown,
+        ~marks=
+          List.mem(duplicate_bindings, name, ~equal=String.equal)
+            ? [Mark.DuplicateVar(name, unknown)] : [],
+        ~ctx=Ctx.extend(ctx, entry),
+        ~constraint_=Coverage.Constraint.Truth,
+        m,
+      );
 
     | Tuple(ps) =>
       let expected_labels =
@@ -3829,8 +3824,6 @@ and upat_to_info_map =
           | None => inferred
           }
         );
-      let all_duplicate_bindings =
-        duplicate_bindings @ Pat.get_duplicate_bindings(Pat.fresh(term));
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(
           TupleEntry.get_label,
@@ -3851,7 +3844,6 @@ and upat_to_info_map =
               go(
                 ~ctx,
                 ~ana=TupleEntry.value(ana),
-                ~duplicate_bindings=all_duplicate_bindings,
                 TupleEntry.value(entry),
                 m,
               );
@@ -3982,8 +3974,7 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) =
-        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -3996,8 +3987,7 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) =
-        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -4058,7 +4048,16 @@ and upat_to_info_map =
           }
         | None => Arrow(syn, ana) |> Typ.temp
         };
-      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
+      /* The head binds nothing, so a variable there repeats none. */
+      let (fn', fn_elab, m) =
+        go(
+          ~ctx,
+          ~duplicate_bindings=[],
+          ~ana=fn_ana,
+          ~is_ap_head=true,
+          fn,
+          m,
+        );
       let m = {
         switch (ctr) {
         | Some(_) => m

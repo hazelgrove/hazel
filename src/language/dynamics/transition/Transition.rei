@@ -32,7 +32,8 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
