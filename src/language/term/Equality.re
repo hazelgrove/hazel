@@ -129,18 +129,24 @@ type def_shape =
 
 /* [Exp] is built on this module, so this cannot use
    [Exp.get_num_of_functions], which it follows but for a function selected
-   from a tuple literal, `(a=fun x -> x).a`. */
-let rec def_shape = (e: Exp.t): def_shape =>
+   from a tuple literal, `(a=fun x -> x).a`. Looks through the wrappers that
+   [settings] ignore, so that a definition has the same shape without them. */
+let rec def_shape = (settings: settings, e: Exp.t): def_shape =>
   switch (e |> Annotated.term_of) {
   | Parens(e)
-  | Projector(_, e) => def_shape(e)
+  | Projector(_, e) => def_shape(settings, e)
+  | Asc(e, _) when settings.ignore_ascriptions => def_shape(settings, e)
+  | DynamicErrorHole(e, _) when settings.ignore_dynamic_errors =>
+    def_shape(settings, e)
+  | Filter(_, e) when settings.ignore_filters => def_shape(settings, e)
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_) => Functions(1)
   | Asc(e, _)
-  | TupLabel(_, e) => is_function(e) ? Functions(1) : Other
+  | TupLabel(_, e) => is_function(settings, e) ? Functions(1) : Other
   | Tuple(es) =>
-    List.for_all(es, ~f=is_function) ? Functions(List.length(es)) : Other
+    List.for_all(es, ~f=is_function(settings))
+      ? Functions(List.length(es)) : Other
   | Module(items) => Module(items)
   | Var(x)
   | Constructor(x, _) => Name(x)
@@ -181,64 +187,36 @@ let rec def_shape = (e: Exp.t): def_shape =>
   | LivelitName(_)
   | ModuleExp(_) => Other
   }
-and is_function = (e: Exp.t): bool =>
-  switch (def_shape(e)) {
+and is_function = (settings, e: Exp.t): bool =>
+  switch (def_shape(settings, e)) {
   | Functions(n) => n == 1
   | Module(_)
   | Name(_)
   | Other => false
   };
 
-/* Whether a definition that binds [bound] is recursive: whether it is one
-   function for each name (see [is_recursive] in Statics). */
-let binds_functions = (bound: Alphas.t(string), def: Exp.t): bool =>
-  switch (def_shape(def)) {
-  | Functions(n) => n > 0 && n == List.length(bound)
-  | Module(_)
-  | Name(_)
-  | Other => false
-  };
-
-/* Whether a module defined as [def] has types, so that its name is also the
-   name of a type (see [ModuleHelpers.collect_type_exports]). [alphas_typ]
-   has the types bound around it, on the left. A name bound outside the terms
-   compared is taken to have types, as nothing here says. */
-let rec has_types =
-        (alphas_typ: Alphas.t(TyVar.t), alphas_exp, def: Exp.t): bool =>
-  switch (def_shape(def)) {
-  | Module(items) =>
-    List.exists(items, ~f=(item: TermBase.Mod.t) =>
-      switch (item |> Annotated.term_of) {
-      | ModType(_, _) => true
-      | ModuleMod(_, def) => has_types(alphas_typ, alphas_exp, def)
-      | ModLet(_, _)
-      | ModExp(_)
-      | EmptyHole
-      | Invalid(_)
-      | MultiHole(_) => false
-      }
+/* The variables in scope in the definitions [e1] and [e2] of [bound]. They
+   can call themselves if each is one function for each name (see
+   [is_recursive] in Statics). */
+let alphas_in_defs =
+    (
+      settings,
+      ~bound: Alphas.t(string),
+      alphas_exp: Alphas.t(string),
+      e1: Exp.t,
+      e2: Exp.t,
     )
-  | Name(x) =>
-    List.exists(alphas_typ, ~f=((y, _)) =>
-      TyVar.equal(TyVar.of_written(x), y)
-    )
-    || !List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
-  | Functions(_)
-  | Other => false
-  };
-
-/* The type name that a module bound to [bound] adds. Compare the definitions
-   first: [def] is the left one. Statics gives types only to a single name
-   (see [ModuleHelpers.single_bound_var]). */
-let module_types =
-    (alphas_typ, alphas_exp, bound: Alphas.t(string), def: Exp.t)
-    : Alphas.t(TyVar.t) =>
-  switch (bound) {
-  | [(x, y)] when has_types(alphas_typ, alphas_exp, def) =>
-    Alphas.singleton(TyVar.of_written(x), TyVar.of_written(y))
-  | []
-  | [_, ..._] => Alphas.empty
-  };
+    : Alphas.t(string) => {
+  let binds_functions = def =>
+    switch (def_shape(settings, def)) {
+    | Functions(n) => n > 0 && n == List.length(bound)
+    | Module(_)
+    | Name(_)
+    | Other => false
+    };
+  binds_functions(e1) && binds_functions(e2)
+    ? Alphas.combine(bound, alphas_exp) : alphas_exp;
+};
 
 let equality =
     (
@@ -261,7 +239,7 @@ let equality =
         free_var_handler,
         env1,
         env2,
-      }: settings,
+      } as settings: settings,
     )
     : equality => {
   if (!closures_by_id) {
@@ -426,11 +404,16 @@ let equality =
       | (None, None) =>
         switch (pat'(p1, p2)) {
         | Some(alphas_exp') =>
-          exp(alphas_exp, alphas_typ, e1, e3)
+          exp(
+            alphas_in_defs(settings, ~bound=alphas_exp', alphas_exp, e1, e3),
+            alphas_typ,
+            e1,
+            e3,
+          )
           && exp(
                Alphas.combine(alphas_exp', alphas_exp),
                Alphas.combine(
-                 module_types(alphas_typ, alphas_exp, alphas_exp', e1),
+                 module_types(alphas_exp, alphas_typ, alphas_exp', e1),
                  alphas_typ,
                ),
                e2,
@@ -596,7 +579,7 @@ let equality =
         && exp(
              Alphas.combine(alphas_exp', alphas_exp),
              Alphas.combine(
-               module_types(alphas_typ, alphas_exp, alphas_exp', def1),
+               module_types(alphas_exp, alphas_typ, alphas_exp', def1),
                alphas_typ,
              ),
              body1,
@@ -647,6 +630,69 @@ let equality =
       }
     | ([], [_, ..._])
     | ([_, ..._], []) => false
+    }
+  /* The type name that a module bound to [bound] adds. Compare the
+     definitions first: [def] is the left one. Statics gives types only to a
+     single name (see [ModuleHelpers.single_bound_var]). */
+  and module_types =
+      (alphas_exp, alphas_typ, bound: Alphas.t(string), def: Exp.t)
+      : Alphas.t(TyVar.t) =>
+    switch (bound) {
+    | [(x, y)] when has_types(alphas_exp, alphas_typ, def) =>
+      Alphas.singleton(TyVar.of_written(x), TyVar.of_written(y))
+    | []
+    | [_, ..._] => Alphas.empty
+    }
+  /* Whether a module defined as [def] has types, so that its name is also
+     the name of a type. The names bound around it are on the left of the
+     alphas. A name bound outside the terms compared is taken to have types,
+     as nothing here says. */
+  and has_types =
+      (alphas_exp, alphas_typ: Alphas.t(TyVar.t), def: Exp.t): bool =>
+    switch (def_shape(settings, def)) {
+    | Module(items) => items_have_types(alphas_exp, alphas_typ, items)
+    | Name(x) =>
+      List.exists(alphas_typ, ~f=((y, _)) =>
+        TyVar.equal(TyVar.of_written(x), y)
+      )
+      || !List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
+    | Functions(_)
+    | Other => false
+    }
+  /* See [ModuleHelpers.collect_type_exports]: a submodule's types count, but
+     not those of a module bound by `let`. */
+  and items_have_types =
+      (alphas_exp, alphas_typ, items: list(TermBase.Mod.t)): bool =>
+    switch (items) {
+    | [] => false
+    | [item, ...rest] =>
+      /* An item compared with itself binds its names on the left too. */
+      let rest_under = names =>
+        items_have_types(
+          Alphas.combine(
+            Option.value(names, ~default=Alphas.empty),
+            alphas_exp,
+          ),
+          alphas_typ,
+          rest,
+        );
+      switch (item |> Annotated.term_of) {
+      | ModType(_, _) => true
+      | ModuleMod(mp, def) =>
+        has_types(alphas_exp, alphas_typ, def)
+        || rest_under(mpat(alphas_exp, alphas_typ, mp, mp))
+      | ModLet(p, _) =>
+        let p =
+          switch (FunctionPat.detect(p)) {
+          | Some((fn, _, _)) => fn
+          | None => p
+          };
+        rest_under(pat_names_equal(alphas_exp, alphas_typ, p, p));
+      | ModExp(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => rest_under(None)
+      };
     }
   /* Compare two functions defined with the shorthand (see [FunctionPat]).
      Returns their names, which is all the definitions bind. As in the `fun`s
@@ -720,15 +766,16 @@ let equality =
         |> Option.map(~f=name => (name, Alphas.empty))
       | (None, None) =>
         pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-        |> Option.filter(~f=bound => {
-             let recursive = binds_functions(bound);
-             let alphas_def =
-               recursive(e1) && recursive(e2)
-                 ? Alphas.combine(bound, alphas_exp) : alphas_exp;
-             exp(alphas_def, alphas_typ, e1, e2);
-           })
+        |> Option.filter(~f=bound =>
+             exp(
+               alphas_in_defs(settings, ~bound, alphas_exp, e1, e2),
+               alphas_typ,
+               e1,
+               e2,
+             )
+           )
         |> Option.map(~f=bound =>
-             (bound, module_types(alphas_typ, alphas_exp, bound, e1))
+             (bound, module_types(alphas_exp, alphas_typ, bound, e1))
            )
       | (Some(_), None)
       | (None, Some(_)) => None
@@ -748,7 +795,7 @@ let equality =
       mpat(alphas_exp, alphas_typ, mp1, mp2)
       |> Option.filter(~f=Alphas.is_literal(~equal=String.equal))
       |> Option.map(~f=bound =>
-           (bound, module_types(alphas_typ, alphas_exp, bound, e1))
+           (bound, module_types(alphas_exp, alphas_typ, bound, e1))
          )
     | (ModuleMod(_, _), _) => None
     };

@@ -1417,6 +1417,178 @@ let tests = (
       },
     ),
     test_case(
+      "a function defined with let sees its own name",
+      `Quick,
+      () => {
+        let same = (expected, one, other) =>
+          check(
+            bool,
+            one ++ (expected ? " === " : " !== ") ++ other,
+            expected,
+            Equality.semantic.exp(parse(one), parse(other)),
+          );
+        same(
+          true,
+          "let f = fun x -> f(x) in f",
+          "let g = fun x -> g(x) in g",
+        );
+        same(
+          true,
+          "fun f -> let f = fun x -> f(x) in f",
+          "fun g -> let f = fun x -> f(x) in f",
+        );
+        same(
+          false,
+          "fun f -> let f = fun x -> f(x) in f",
+          "fun g -> let f = fun x -> g(x) in f",
+        );
+        same(
+          true,
+          "let (f, h) = (fun x -> h(x), fun x -> f(x)) in f",
+          "let (g, k) = (fun x -> k(x), fun x -> g(x)) in g",
+        );
+        /* A definition that is no function is not recursive. */
+        same(true, "fun f -> let f = f in f", "fun g -> let f = g in f");
+        same(false, "fun f -> let f = f in f", "fun g -> let f = f in f");
+      },
+    ),
+    test_case(
+      "a module that renames a local one has types if that one has",
+      `Quick,
+      () => {
+        /* type <outer> = (T=Bool) in
+           {module M = {<items>}; let x : <use>.T = 1} */
+        let program = (items, outer, use) =>
+          parse(
+            "type "
+            ++ outer
+            ++ " = (T=Bool) in {module M = {"
+            ++ items
+            ++ "}; let x : "
+            ++ use
+            ++ ".T = 1}",
+          );
+        let eq = Equality.semantic.exp;
+        /* Around both, binders with the local modules' names. */
+        let under_k = e =>
+          Exp.fn(Pat.tuple([Pat.var("K"), Pat.var("k")]), e, None, None);
+        List.iter(
+          [
+            ("module K = {}; module N = K", false),
+            ("let k = 1; module N = k", false),
+            ("module K = {type T = Int}; module N = K", true),
+          ],
+          ~f=((items, has_types)) =>
+          List.iter(
+            [("", e => e), (" under K", under_k)],
+            ~f=((where, around)) => {
+              check(
+                bool,
+                items ++ where ++ ": M.T is the module's",
+                has_types,
+                eq(
+                  around(program(items, "M", "M")),
+                  around(program(items, "S", "M")),
+                ),
+              );
+              check(
+                bool,
+                items ++ where ++ ": M.T is the outer one's",
+                !has_types,
+                eq(
+                  around(program(items, "M", "M")),
+                  around(program(items, "S", "S")),
+                ),
+              );
+            },
+          )
+        );
+      },
+    ),
+    test_case(
+      "a module's types do not depend on an ascription that is ignored",
+      `Quick,
+      () => {
+        let check_both = (expected, one, other) => {
+          let eq = Equality.ignoring_ascriptions.exp;
+          let msg = one ++ " vs " ++ other;
+          check(bool, msg, expected, eq(parse(one), parse(other)));
+          check(
+            bool,
+            msg ++ ", swapped",
+            expected,
+            eq(parse(other), parse(one)),
+          );
+        };
+        let ascribed = "({type T = Int} : ?)";
+        let plain = "{type T = Int}";
+        let forms = [
+          (
+            (name, def, use) =>
+              "let "
+              ++ name
+              ++ " = "
+              ++ def
+              ++ " in type U = "
+              ++ use
+              ++ ".T in 1",
+            "m",
+            "n",
+          ),
+          (
+            (name, def, use) =>
+              "module "
+              ++ name
+              ++ " = "
+              ++ def
+              ++ " in type U = "
+              ++ use
+              ++ ".T in 1",
+            "M",
+            "N",
+          ),
+        ];
+        List.iter(
+          forms,
+          ~f=((program, m, n)) => {
+            check_both(true, program(m, ascribed, m), program(n, plain, n));
+            check_both(
+              true,
+              program(m, ascribed, m),
+              program(n, ascribed, n),
+            );
+            check_both(
+              false,
+              program(m, ascribed, m),
+              program(n, plain, m),
+            );
+          },
+        );
+        /* The items of a module, whose names are literal. */
+        List.iter(
+          ["let n", "module N"],
+          ~f=item => {
+            let name = String.suffix(item, 1);
+            let program = (def, outer, use) =>
+              "type "
+              ++ outer
+              ++ " = (T=Bool) in {"
+              ++ item
+              ++ " = "
+              ++ def
+              ++ "; type U = "
+              ++ use
+              ++ ".T}";
+            check_both(
+              true,
+              program(ascribed, name, name),
+              program(plain, "S", name),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "renaming a module renames its types' paths",
       `Quick,
       () => {
