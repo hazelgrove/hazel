@@ -1417,7 +1417,7 @@ A
             | Info.InfoExp({ ctx, _ }) =>
               switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
               | Some(Singleton(t)) => alias_ty := Some(t)
-              | Some(Abstract)
+              | Some(Abstract | Called(_))
               | None => ()
               }
             /* An expression's context holds the alias, so no other info is

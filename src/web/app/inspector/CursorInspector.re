@@ -345,6 +345,7 @@ let core_mark_err_view =
     | ExpectedConstructor
     | ExpectedStringLiteral
     | TypFreeTypeVariable(_)
+    | TypVariableCalled(_)
     | TypKindMismatch(_)
     | TypParamApplyNonArrowKind(_)
     | TypParamApplyArityMismatch(_)
@@ -637,7 +638,18 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   switch (m) {
   | TypFreeTypeVariable(name) => [
       view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
-      text("not found"),
+      ...ImplicitQuantification.is_left_out(ctx, name)
+           ? [
+             text("not found; write the type function that binds it, e.g. "),
+             code("typfun " ++ name ++ " -> ..."),
+           ]
+           : [text("not found")],
+    ]
+  | TypVariableCalled({ name, called }) => [
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      text("is called"),
+      view_type(Var(TyVar.of_written(called)) |> Typ.fresh),
+      text("in this definition"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) => [
@@ -820,6 +832,7 @@ let exp_mark_err_view =
           TPatNotAVar(_) |
           TPatParamNotAtAliasHead(_) |
           TypFreeTypeVariable(_) |
+          TypVariableCalled(_) |
           TypKindMismatch(_) |
           TypParamApplyNonArrowKind(_) |
           TypParamApplyArityMismatch(_) |
@@ -965,6 +978,7 @@ let exp_mark_err_view =
       view_type(typ),
     ])
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -1338,6 +1352,7 @@ let tpat_view =
       | InvalidLabel(_)
       | UnexpectedLabelSort(_)
       | TypFreeTypeVariable(_)
+      | TypVariableCalled(_)
       | TypKindMismatch(_)
       | TypParamApplyNonArrowKind(_)
       | TypParamApplyArityMismatch(_)
@@ -1424,6 +1439,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       TPatNotAVar(_) |
       TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
       TypKindMismatch(_) |
       TypParamApplyNonArrowKind(_) |
       TypParamApplyArityMismatch(_) |

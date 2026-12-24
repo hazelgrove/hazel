@@ -73,6 +73,12 @@ type t =
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)
+  /* A variable of a definition's annotation, by the annotation's name, where
+     the `typfun` that the definition writes calls it otherwise. */
+  | TypVariableCalled({
+      name: string,
+      called: string,
+    })
   | TypKindMismatch({
       expected: TypKind.t,
       actual: TypKind.t,

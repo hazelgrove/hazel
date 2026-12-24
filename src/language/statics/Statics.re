@@ -315,8 +315,8 @@ and uexp_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       /* What the let that [uexp] is the definition of quantifies it over, and
-         what names mean by the annotations that
-         [uexp] is in (ImplicitQuantification.wrap_exp) */
+         what the annotation around it lets it name
+         (ImplicitQuantification.wrap_exp) */
       ~own_tvars=[],
       ~scope=ImplicitQuantification.empty_scope,
       ~chain=ImplicitQuantification.empty_chain,
@@ -324,6 +324,7 @@ and uexp_to_info_map =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  let scope = ImplicitQuantification.enter(scope, uexp);
   let go =
     uexp_to_info_map_core(
       ~is_in_filter,
@@ -764,7 +765,7 @@ and uexp_to_info_map_core =
           t2,
           m,
         );
-      let scope = ImplicitQuantification.annotate(ctx, t2, scope);
+      let scope = ImplicitQuantification.annotate(ctx, t2, e);
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, ~scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
@@ -2364,8 +2365,12 @@ and uexp_to_info_map_core =
           m,
         )
         |> snd;
+      let ctx_called =
+        Option.value_map(name_expected_opt, ~default=ctx, ~f=expected =>
+          ImplicitQuantification.call_otherwise(ctx, scope, ~expected, utpat)
+        );
       let (ctx_body, utpat) =
-        Typ.bind_tpat_abstract(~skip_base=true, ctx, utpat);
+        Typ.bind_tpat_abstract(~skip_base=true, ctx_called, utpat);
       let user_binders = TPat.binders_of(utpat);
       let mode_body =
         switch (name_expected_opt) {
@@ -2437,7 +2442,7 @@ and uexp_to_info_map_core =
         go(
           ~own_tvars,
           ~scope=
-            ImplicitQuantification.(annotate(ctx, written_type(p), scope)),
+            ImplicitQuantification.(annotate(ctx, written_type(p), def)),
         );
       let def_written = def;
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
@@ -4657,7 +4662,18 @@ and resolved_utyp_to_info_map =
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
-        | false => err(TypFreeTypeVariable(TyVar.written(name)))
+        | false =>
+          switch (Ctx.lookup_tvar(ctx, name)) {
+          | Some(Called(called)) =>
+            err(
+              TypVariableCalled({
+                name: TyVar.written(name),
+                called,
+              }),
+            )
+          | Some(Singleton(_) | Abstract)
+          | None => err(TypFreeTypeVariable(TyVar.written(name)))
+          }
         | true =>
           switch (kind_marks) {
           | [] => ok(Message.Type(Var(name) |> Typ.temp))

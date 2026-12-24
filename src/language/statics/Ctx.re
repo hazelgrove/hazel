@@ -12,7 +12,11 @@ type custom_statics =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
-  | Abstract;
+  | Abstract
+  /* No type: a variable that a definition's annotation has, and that the
+     `typfun` the definition writes calls by this name instead
+     (ImplicitQuantification.call_otherwise). */
+  | Called(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
@@ -411,14 +415,14 @@ let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
 let is_alias = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
-  | Some(Abstract)
+  | Some(Abstract | Called(_))
   | None => false
   };
 
 let is_abstract = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
-  | Some(Singleton(_))
+  | Some(Singleton(_) | Called(_))
   | None => false
   };
 
@@ -426,6 +430,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
+  | Some(Called(_))
   | None =>
     Some(
       (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)

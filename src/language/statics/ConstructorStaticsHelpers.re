@@ -194,7 +194,7 @@ let rec unfold_to_owner =
       } else {
         switch (Ctx.lookup_tvar(ctx, name)) {
         | Some(Singleton(aliased)) => step(aliased)
-        | Some(Abstract)
+        | Some(Abstract | Called(_))
         | None => ty
         };
       }

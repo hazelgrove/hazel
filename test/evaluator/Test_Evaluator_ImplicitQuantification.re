@@ -494,5 +494,34 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         );
       },
     ),
+    test_case(
+      "the programs with which the rule for names was agreed on",
+      `Quick,
+      () => {
+        let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
+        let f = def =>
+          "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
+        have_values([
+          ("(1, true)", twice ++ "twice(fun x -> x)"),
+          ("(1, true)", twice ++ "twice(typfun a -> fun x -> (x : a))"),
+          ("2", f("fun n -> fun x -> x")),
+          ("2", f("fun n -> typfun a -> fun x -> (x : a)")),
+        ]);
+      },
+    ),
+    test_case(
+      "an implicit typfun does not bring the name of its poly into scope",
+      `Quick,
+      () => {
+        let go = ty =>
+          "let twice : ("
+          ++ ty
+          ++ ") -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice(fun y -> let _ = (x : a) in y) in go@<String>(\"s\")";
+        have_values([
+          ("(1, true)", go("poly a -> a -> a")),
+          ("(1, true)", go("poly b -> b -> b")),
+        ]);
+      },
+    ),
   ],
 );

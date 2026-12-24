@@ -385,7 +385,7 @@ and definition_type_exports =
   let exports_of = name =>
     switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
     | Some(Singleton(exports_ty)) => Some(exports_ty)
-    | Some(Abstract)
+    | Some(Abstract | Called(_))
     | None => None
     };
   switch (Exp.strip_wrappers(def).term) {

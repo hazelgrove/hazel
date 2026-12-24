@@ -725,7 +725,7 @@ let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
 
 let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
   List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
-    is_bound(ctx, name)
+    Ctx.is_alias(ctx, name) || Ctx.is_abstract(ctx, name)
       ? ty
       : subst(
           Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
@@ -867,7 +867,7 @@ let shadows = (ctx: Ctx.t, tp: TPat.t, body: t): bool =>
   | Some(name) =>
     switch (Ctx.lookup_tvar(ctx, name)) {
     | None => false
-    | Some(Abstract) => true
+    | Some(Abstract | Called(_)) => true
     | Some(Singleton({ term: Rec(_, definition), _ })) =>
       !
         Option.equal(
@@ -1756,7 +1756,8 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
   let mentions: Ctx.kind => bool =
     fun
     | Singleton(ty) => mentions_typ(ty)
-    | Abstract => false;
+    | Abstract
+    | Called(_) => false;
   let stale =
     fun
     | Ctx.TVarEntry(e) => mentions(e.kind)
@@ -1767,7 +1768,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
   let shadows_alias =
     switch (shadowed) {
     | Some(Singleton(_)) => true
-    | Some(Abstract)
+    | Some(Abstract | Called(_))
     | None => false
     };
   if (!shadows_alias
@@ -1779,6 +1780,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
       switch (shadowed) {
       | Some(Singleton(ty)) => ty
       | Some(Abstract) => Unknown(Internal) |> temp
+      | Some(Called(_))
       | None => Unknown(Hole(Invalid(TyVar.written(entry.name)))) |> temp
       };
     let refresh_typ = ty =>
@@ -1791,7 +1793,8 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
           kind: Singleton(refresh_typ(ty)),
         }
       | Singleton(_)
-      | Abstract => e
+      | Abstract
+      | Called(_) => e
       };
     let (_, entries) =
       List.fold_map(

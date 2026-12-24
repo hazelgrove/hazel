@@ -26,6 +26,18 @@ let shown_typ_of = (src: string): string => {
   };
 };
 
+/* What the program's static errors say, without the terms they are on. */
+let messages = (src: string): list(string) => {
+  let intro = "Nature of error: ";
+  Haz3lcore.ErrorPrint.all(statics(parse_exp(src)))
+  |> List.map(~f=error =>
+       switch (String.substr_index(error, ~pattern=intro)) {
+       | Some(i) => String.drop_prefix(error, i + String.length(intro))
+       | None => error
+       }
+     );
+};
+
 /* Whether the program's type is an implicit `poly`. */
 let implicit_poly = (src: string): bool => {
   let exp = parse_exp(src);
@@ -1554,7 +1566,7 @@ y@<Int>|},
                   ~ctx,
                   ~ana,
                   ~own=[],
-                  ~scope=annotate(ctx, written_type(p), empty_scope),
+                  ~scope=enter(annotate(ctx, written_type(p), def), def),
                   ~chain=empty_chain,
                   def,
                 )
@@ -1837,7 +1849,7 @@ let y : O.I.T = ? in y|},
       test_case(
         Printf.sprintf("%d nested recursive %s", depth, what), `Quick, () =>
         no_errors(
-          ~parse=load_exp,
+          ~parse=AtOnce.exp,
           List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level),
         )
       )
@@ -1999,6 +2011,194 @@ let y : O.I.T = ? in y|},
             /* A function that this one takes is no part of its definition. */
             {|let f : (poly a -> a -> a) -> Int = fun h -> f(fun (x : a) -> x) in 1|},
           ],
+        );
+      },
+    ),
+    test_case(
+      "only the outermost poly of an annotation names variables, in the definition it annotates",
+      `Quick,
+      () => {
+        let id = "let id : b -> b = fun x -> x in ";
+        /* [e], which uses an outer variable `a`, in f's definition */
+        let used = definition =>
+          "let f : a -> a = "
+          ++ definition
+          ++ " in fun (z : a) -> z in f@<Int>(1)";
+        List.iter(
+          ~f=no_errors,
+          [
+            /* The binders of other forms, and `poly`s further inside, hide
+               nothing. */
+            used("let x : (rec a -> [a]) = [(let _ = ([] : [a]) in [])]"),
+            used(
+              "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
+            ),
+            used(
+              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+            ),
+            used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
+            used(
+              "let g : Int -> (poly a -> a -> a) = (fun (_ : [a]) -> fun _ -> typfun c -> fun y -> y)([])",
+            ),
+            used(
+              "let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = (let _ = ([] : [a]) in 1), fun x -> x)",
+            ),
+            "type Box(t) = + B(t) in "
+            ++ used(
+                 "let B(g : poly a -> a -> a) = B(typfun b -> fun (x : b) -> let _ = ([] : [a]) in x)",
+               ),
+            /* So does what is no use of a type variable. */
+            id
+            ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) -> x) in id in f@<Bool>(true)|},
+            id
+            ++ {|let f : a -> a = let m = (let a = { type T = Int } in (1 : a.T)) in id in f@<Bool>(true)|},
+            /* Uses in the types of signatures and in propositions count. */
+            used("type S = { type T = a; let x : T }"),
+            used("let m : { type T = a; let x : Int } = { let x = 1 }"),
+            used("type T = proof_of ([] : [a]) == [] end"),
+            id
+            ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
+            /* A `poly` further inside gets its `typfun`, if it is not named. */
+            {|let f : Int -> (poly a -> a -> a) = fun n -> fun x -> x in f(1)@<Int>(1)|},
+            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) -> fun y -> y in f@<Bool>(true)@<Int>(1)|},
+            {|let l : [poly a -> a -> a] = [fun x -> x] in l|},
+          ],
+        );
+        List.iter(
+          ~f=has_error,
+          [
+            {|let f : Int -> (poly a -> a -> a) = fun n -> fun (x : a) -> x in f(1)@<Int>(1)|},
+            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) -> fun (y : a) -> y in f@<Bool>(true)@<Int>(1)|},
+            {|let l : [poly a -> a -> a] = [fun (x : a) -> x] in l|},
+            {|type Box(t) = + B(t) in let b : Box(poly a -> a -> a) = B(fun (x : a) -> x) in b|},
+            /* a definition that is not written as a tuple */
+            {|let (f, g) : (poly a -> a -> a, Int) = (let n = 1 in (fun (x : a) -> x, n)) in f@<Int>(1)|},
+          ],
+        );
+      },
+    ),
+    test_case(
+      "a definition that writes its typfun under another name is told so",
+      `Quick,
+      () => {
+        let called: Mark.t =
+          TypVariableCalled({
+            name: "a",
+            called: "b",
+          });
+        List.iter(
+          ~f=
+            src =>
+              check(
+                list(testable_issue),
+                src,
+                [Marks([called])],
+                List.map(~f=m => Marks([m]), marks(src)),
+              ),
+          [
+            {|let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f@<Int>(1)|},
+            {|let f : poly a, c -> a -> c -> a = typfun b, c -> fun (x : a) -> fun (y : c) -> x in f@<Int, Bool>(1)(true)|},
+            /* wherever it is written, and whatever is outside */
+            {|let f : poly a -> a -> a = (if true then typfun b -> fun (x : a) -> x else typfun a -> fun (x : a) -> x) in f@<Int>(1)|},
+            {|let f : poly a -> a -> a = typfun a -> let g : poly a -> a -> a = typfun b -> fun (x : b) -> let l : [a] = [] in x in g@<a> in f@<Int>(1)|},
+            {|type a = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f@<Int>(1)|},
+            {|(typfun b -> fun (x : a) -> x) : (poly a -> a -> a)|},
+          ],
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            {|let f : poly a, b -> a -> b -> a = typfun b, a -> fun (x : b) -> fun (y : a) -> x in f@<Int, Bool>(1)(true)|},
+            /* another binder of the name in between */
+            {|let f : poly a -> a -> a = typfun b -> fun (x : b) -> type a = Int in let n : a = 1 in x in f@<Bool>(true)|},
+            {|let f : poly a -> a -> a = type a = Int in typfun b -> fun (x : b) -> let n : a = 1 in x in f@<Bool>(true)|},
+          ],
+        );
+      },
+    ),
+    test_case(
+      "the programs with which the rule for names was agreed on",
+      `Quick,
+      () => {
+        let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
+        let f = def =>
+          "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
+        List.iter(
+          ~f=no_errors,
+          [
+            twice ++ "twice(fun x -> x)",
+            twice ++ "twice(typfun a -> fun x -> (x : a))",
+            f("fun n -> fun x -> x"),
+            f("fun n -> typfun a -> fun x -> (x : a)"),
+          ],
+        );
+        has_error(twice ++ "twice(fun x -> x + 1)");
+        check(
+          string,
+          "a variable of the parameter's type belongs to the annotation",
+          "poly a -> (a -> a) -> Int",
+          typ_of("let g : (a -> a) -> Int = fun h -> 1 in g"),
+        );
+        /* The name of a `poly` further inside: the message says what to write. */
+        List.iter(
+          [
+            twice ++ "twice(fun x -> (x : a))",
+            f("fun n -> fun x -> (x : a)"),
+          ],
+          ~f=src =>
+          check(
+            list(string),
+            src,
+            [
+              "Type variable a is not bound; write the type function that binds it, e.g. typfun a -> ...",
+            ],
+            messages(src),
+          )
+        );
+        check(
+          list(string),
+          "nothing left out",
+          ["Type variable a is not bound"],
+          messages("fun (x : a) -> x"),
+        );
+        check(
+          list(string),
+          "called otherwise",
+          ["Type variable a is called b in this definition"],
+          messages(
+            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an implicit typfun does not bring the name of its poly into scope",
+      `Quick,
+      () => {
+        let go = (ty, arg) =>
+          "let twice : ("
+          ++ ty
+          ++ ") -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice("
+          ++ arg
+          ++ ") in go@<String>(\"s\")";
+        /* `a` is the one of `go`, whatever the type of `twice` calls its own. */
+        List.iter(
+          ~f=ty => no_errors(go(ty, "fun y -> let _ = (x : a) in y")),
+          ["poly a -> a -> a", "poly b -> b -> b"],
+        );
+        /* Here it is the one of the written `typfun`. */
+        check(
+          int,
+          "errors with the typfun written",
+          1,
+          List.length(
+            messages(
+              go(
+                "poly a -> a -> a",
+                "typfun a -> fun y -> let _ = (x : a) in y",
+              ),
+            ),
+          ),
         );
       },
     ),

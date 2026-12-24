@@ -246,6 +246,11 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
     )
   | TVarEntry({ name, kind: Abstract, _ }) =>
     ctx_row(text("type " ++ TyVar.show(name)), None)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    ctx_row(
+      text("type " ++ TyVar.show(name) ++ ", called " ++ called),
+      None,
+    )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
 
@@ -301,6 +306,8 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
     ++ " = "
     ++ typ_to_text(~settings=code_settings, ty)
   | TVarEntry({ name, kind: Abstract, _ }) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
   };
 

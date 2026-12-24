@@ -23,13 +23,18 @@
       part that their type is that of, so that `if b then id else fun x -> x`
       has a `typfun` in the last part only. But where another part uses one of
       its names, the `typfun` goes around the whole form ([place]).
-   3. A written type name means the innermost binder of the name around it
-      ([scope]). A `poly` that is written in an annotation, or put in by rule 1,
-      is such a binder in the whole part of the definition that it is the type
-      of, functions defined together included. A `poly` that is reached in
-      another way (an alias, the parameter of a function, a signature's line
-      for an item of the module) is not, as no reader of the definition sees
-      it: the binder of its `typfun` has a name that nobody can write.
+   3. The type variables of an annotation, those of its outermost `poly`
+      (written, or put in by rule 1), can be named in the whole definition that
+      it annotates. What binds the name again further in hides it: a written
+      `typfun` or `type`, or the outermost `poly` of an annotation, in the
+      definition that one annotates.
+      `poly a -> poly b -> t` counts as one `poly`. If the annotation and the
+      definition are both written as tuples, each entry of the one annotates
+      that of the other. A `poly` further inside, or behind an alias, or that
+      of a signature's line for an item of the module, names nothing in the
+      definition: the binder of its `typfun` has a name that nobody can write.
+      Where the definition writes `typfun b` for `poly a`, it calls the variable
+      `b`, and `a` is an error that says so.
 
    A lowercase name counts as a type variable, as in implicit polymorphism's
    written type variables (#2688), unless it is a built-in type's name in the
@@ -64,20 +69,30 @@ let quantify_pat:
    a signature quantifies its own names. */
 let resolve_written: (Ctx.t, Typ.t) => Typ.t;
 
-/* Which binder a written name means at a place, where the binder may be that of
-   a `poly` in an annotation: the innermost one of the name, by what is in scope
-   there and not by the name alone. Such a binder is in scope in the part of the
-   definition whose type the `poly` is, up to where a written `typfun` or `type`
-   binds the name again; ctx says where that is, so nothing is to be done at
-   one. */
+/* What rule 3 lets a place name: the variables of the annotation of the
+   innermost definition around it, up to where something written binds the name
+   again, which ctx tells. */
 type scope;
 let empty_scope: scope;
 
-/* The scope in what is annotated with a type that stands in ctx. */
-let annotate: (Ctx.t, Typ.t, scope) => scope;
+/* The scope in a definition annotated with a type that stands in ctx, and that
+   in a part of it: to be asked at every expression, on the way in. */
+let annotate: (Ctx.t, Typ.t, Exp.t) => scope;
+let enter: (scope, Exp.t) => scope;
 
-/* The type that a pattern is annotated with, all of it or its parts. */
+/* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;
+
+/* The ctx for the body of a written `typfun` that is checked against a `poly`
+   with the binders [expected]: a variable of the annotation that the `typfun`
+   calls otherwise cannot be named by the annotation's name, which means nothing
+   else there either. */
+let call_otherwise: (Ctx.t, scope, ~expected: TPat.t, TPat.t) => Ctx.t;
+
+/* Whether an implicit `typfun` in ctx binds a variable called this that cannot be
+   named, as the `poly` is not outermost in the annotation or not written there:
+   writing the `typfun` gives it the name. */
+let is_left_out: (Ctx.t, string) => bool;
 
 /* The implicit `typfun`s already around an expression, which bound how often
    a recursive `poly` type is unfolded for it. */

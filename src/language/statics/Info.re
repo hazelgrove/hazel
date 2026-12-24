@@ -254,7 +254,7 @@ let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   | Some(Abstract) => true
   | Some(Singleton({ term: Rec(_), _ } as def)) =>
     List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_))
+  | Some(Singleton(_) | Called(_))
   | None => false
   };
 

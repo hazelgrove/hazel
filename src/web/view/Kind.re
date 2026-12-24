@@ -32,4 +32,5 @@ let view = (~globals, ~ctx, kind: Language.Ctx.kind): Node.t =>
       ],
     )
   | Abstract => div_c("kind-view", [text("Type")])
+  | Called(name) => div_c("kind-view", [text("called " ++ name)])
   };

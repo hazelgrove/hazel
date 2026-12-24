@@ -12,6 +12,9 @@
    name each other, a second name for a function that is a `poly` already, and
    modules whose signature's lines quantify, given through an alias or not.
 
+   A `poly` further inside an annotation names nothing in the definition, and a
+   name that is used there means what it does outside.
+
    A name is bound more than once: a written `poly` or `typfun` and a `type`
    take the name of a variable that is in scope, or of the annotation around.
    The generator tells its variables apart by more than the name (`typ`), and
@@ -622,9 +625,15 @@ and gen_around =
       cat([same(before), rest(~env, ~values, rs), same(after)]);
     let uses =
       List.filter(used, ~f=writable(env))
-      |> List.concat_map(~f=v => List.init(6, ~f=i => (i, name_of(v), v)));
+      |> List.concat_map(~f=v =>
+           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17], ~f=i =>
+             (i, name_of(v), v)
+           )
+         );
     let binds =
-      List.concat_map(names, ~f=a => List.init(5, ~f=i => (6 + i, a, a)));
+      List.concat_map(names, ~f=a =>
+        List.map([6, 7, 8, 9, 10, 16], ~f=i => (i, a, a))
+      );
     let (form, a, v) =
       n <= 0
         ? (11, "", "")
@@ -726,6 +735,93 @@ and gen_around =
         rest(rs),
         same(")"),
       ]);
+    /* The uses below are ascriptions, as a `let` whose annotation has a name that
+       is not bound would quantify it, and no error would tell.
+       A use in the definition of an annotation that has the name further inside,
+       which hides nothing: in a list, whose `typfun` is left out and calls its
+       variable by no name one can write, */
+    | 12 =>
+      cat([
+        same(
+          "(let "
+          ++ fresh(counter, "g")
+          ++ " : ["
+          ++ poly_of([a])
+          ++ a
+          ++ " -> "
+          ++ a
+          ++ "] = [",
+        ),
+        typfun_of([unmistakable(counter, a)]),
+        same("fun y -> (case ([] : [" ++ a ++ "]) | _ => y end)] in "),
+        rest(rs),
+        same(")"),
+      ])
+    /* in the result of a function, */
+    | 13 =>
+      around(
+        Printf.sprintf(
+          "(let %s : Int -> (poly %s -> %s -> %s) = (fun (_ : [%s]) -> fun _ -> typfun c -> fun y -> y)([]) in ",
+          fresh(counter, "g"),
+          a,
+          a,
+          a,
+          a,
+        ),
+        ")",
+      )
+    /* or bound by a `rec`. */
+    | 14 =>
+      around(
+        Printf.sprintf(
+          "(let %s : (rec %s -> [%s]) = [(case ([] : [%s]) | _ => [] end)] in ",
+          fresh(counter, "g"),
+          a,
+          a,
+          a,
+        ),
+        ")",
+      )
+    /* A use in a signature's type (one in a proposition is slow to read, and
+       Statics.ImplicitQuantification has it). */
+    | 15 =>
+      around(
+        "(type " ++ fresh(counter, "S") ++ " = { type T = " ++ a ++ " } in ",
+        ")",
+      )
+    /* A use in the entry of a tuple beside the one that has the name, where the
+       labels say which is which. */
+    | 17 =>
+      let identity = cat([typfun_of([a]), same("fun y -> y")]);
+      cat([
+        same(
+          Printf.sprintf(
+            "(let (l = %s, %s) : (l = poly %s -> %s -> %s, Int) = (_ = (case ([] : [%s]) | _ => 1 end), ",
+            fresh(counter, "g"),
+            fresh(counter, "n"),
+            a,
+            a,
+            a,
+            a,
+          ),
+        ),
+        identity,
+        same(") in "),
+        rest(rs),
+        same(")"),
+      ]);
+    /* The name is a module's. */
+    | 16 =>
+      around(
+        "(let "
+        ++ fresh(counter, "m")
+        ++ " = (let "
+        ++ a
+        ++ " = { type T = Int } in (1 : "
+        ++ a
+        ++ ".T)) in ",
+        ")",
+      )
     /* 11 */
     | _ => inner(env, rs)
     };
@@ -838,7 +934,9 @@ and gen_binding =
         ? unmistakable(counter, a) : name_of(a);
     let env' = {
       ...env,
-      bound: seen @ [own, ...env.bound],
+      /* The annotation's first name means no other variable, though the
+         definition calls that one otherwise. */
+      bound: seen @ [own, new_var(counter, name_of(first)), ...env.bound],
     };
     cat(
       [
@@ -1062,17 +1160,8 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
        String.concat(written, ~sep="\n"),
      );
 
-/* Few programs in the quick run and many in the slow one. */
 let law = (name, ~ill, holds) =>
-  List.map(
-    ~f=
-      ((speed_level, name, count)) =>
-        QCheck_alcotest.to_alcotest(
-          ~speed_level,
-          QCheck.Test.make(~name, ~count, programs(~ill), holds),
-        ),
-    [(`Quick, name, 30), (`Slow, name ++ ", more", 1000)],
-  );
+  QuickAndSlow.law(~quick=30, ~count=1000, name, programs(~ill), holds);
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1114,8 +1203,8 @@ let tests = (
       ~ill=false,
       p => {
         let (left_out, written) = (
-          load_exp(p.implicit),
-          load_exp(p.explicit),
+          AtOnce.exp(p.implicit),
+          AtOnce.exp(p.explicit),
         );
         List.is_empty(marks(left_out))
         && List.is_empty(marks(written))
@@ -1128,15 +1217,15 @@ let tests = (
       ~ill=true,
       p => {
         let (left_out, written) = (
-          load_exp(p.implicit),
-          load_exp(p.explicit),
+          AtOnce.exp(p.implicit),
+          AtOnce.exp(p.explicit),
         );
         same_lines(marks(left_out), marks(written))
         && same_result(result(left_out), result(written));
       },
     ),
     law("quantifiers are inserted only where they are left out", ~ill=false, p =>
-      inserts(load_exp(p.implicit)) && !inserts(load_exp(p.explicit))
+      inserts(AtOnce.exp(p.implicit)) && !inserts(AtOnce.exp(p.explicit))
     ),
     /* `Poly.equal`: ids and all. */
     law(
@@ -1144,7 +1233,7 @@ let tests = (
       ~ill=false,
       p =>
       List.for_all(
-        lets(load_exp(p.implicit)),
+        lets(AtOnce.exp(p.implicit)),
         ~f=((p, def)) => {
           let quantified = quantify(p);
           let ana =
@@ -1161,7 +1250,7 @@ let tests = (
               wrap(
                 ~scope=
                   ImplicitQuantification.(
-                    annotate(ctx, written_type(quantified), empty_scope)
+                    enter(annotate(ctx, written_type(quantified), def), def)
                   ),
                 ~ana,
                 def,

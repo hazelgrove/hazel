@@ -246,8 +246,28 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 A lowercase type name that nothing in scope binds is quantified by the binding
 whose annotation it is written in, and a term checked against a `poly` gets the
 `typfun` it lacks. `ImplicitQuantification.rei` states the rules: which names,
-what a written name means, where the `typfun` goes, and what is displayed (see
-also `CodeViewable.view_typ_with`). What meets in several files:
+where the `typfun` goes, and what is displayed (see also
+`CodeViewable.view_typ_with`). What a written name means is as with Haskell's
+scoped type variables:
+
+> The type variables of an annotation, those of its outermost `poly` (written, or
+> put in by the first rule), can be named in the whole definition that it
+> annotates. What binds the name again further in hides it: a written `typfun` or
+> `type`, or the outermost `poly` of an annotation, in the definition that one
+> annotates.
+
+So `poly a -> poly b -> …` names both, `let (f, g) : (poly a -> …, poly a -> …) =
+(…, …)` names each `a` in its own entry, and a `poly` further inside, as in
+`[poly a -> a -> a]`, names nothing: who needs its variable writes the `typfun`,
+as the error says. Where the definition writes `typfun b` for `poly a`, the
+variable is `b`, and `a` is an error that says so (`Ctx.Called`).
+
+A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
+the name of the `poly` into scope, unless the `poly` is the annotation's
+outermost. So renaming a variable in the type of `twice : (poly a -> a -> a) ->
+(Int, Bool)` never changes a program elsewhere.
+
+What meets in several files:
 
 - **Which binding quantifies.** `let` and `module` do, and so does each `let`
   line of a signature, for itself: after

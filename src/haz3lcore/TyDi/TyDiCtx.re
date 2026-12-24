@@ -265,7 +265,8 @@ let bound_types =
   List.filter_map(
     ~f=
       fun
-      | Ctx.TVarEntry({ typ_kind, name, _ }) => {
+      | Ctx.TVarEntry({ kind: Called(_), _ }) => None
+      | TVarEntry({ typ_kind, name, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))

@@ -55,7 +55,8 @@ let context_entry_view =
       ({ name: tvar, id, kind, _ }: Language.Ctx.tvar_entry): list(Node.t) => {
     let name = Language.TyVar.written(tvar);
     switch (kind) {
-    | Abstract => [
+    | Abstract
+    | Called(_) => [
         div_name([alias_view(name)]),
         div_c("seperator", [text("::")]),
         Kind.view(~globals, ~ctx, kind),
