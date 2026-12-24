@@ -163,7 +163,8 @@ let strip_any: Any.t => Any.t;
 
 /* How to write [e], a polymorphic value of type [syn], where [ana] is expected
    and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each. None if no type arguments
+   write only the user knows, so Int stands for each, but a variable that has
+   its name in scope for itself, as a recursive call needs it. None if no type arguments
    can make it fit, or if another `poly` is expected. */
 let example_instantiation:
   (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);

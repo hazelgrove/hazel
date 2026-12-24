@@ -2160,6 +2160,11 @@ let y : O.I.T = ? in y|},
               "(typfun a -> fun (x : a) -> x)(1)",
               ["e.g. e@<Int>", "e.g. e@<Int>"],
             ),
+            /* a recursive call, and a use elsewhere */
+            (
+              "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
+              ["e.g. f@<Int>", "e.g. f@<a>"],
+            ),
             /* no type argument helps */
             ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
             ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
@@ -2169,7 +2174,12 @@ let y : O.I.T = ? in y|},
             ),
           ],
           ~f=((src, expected)) =>
-          check(list(string), src, expected, hint(src))
+          check(
+            list(string),
+            src,
+            expected,
+            List.sort(hint(src), ~compare=String.compare),
+          )
         );
       },
     ),

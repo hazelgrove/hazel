@@ -912,15 +912,25 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
 
 let example_instantiation =
     (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+  let as_written = name => TyVar.of_written(TyVar.written(name));
   let rec arguments = (syn: Typ.t): option(string) =>
     switch (Typ.weak_head_normalize(ctx, syn).term) {
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
       let binders = TPat.binders_of(tp);
       let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
-      let ints = String.concat(~sep=", ", List.map(binders, ~f=_ => "Int"));
+      let examples =
+        List.map(binders, ~f=binder =>
+          switch (TPat.tyvars_of(binder)) {
+          | [name]
+              when Option.is_some(Ctx.lookup_in_term(ctx, as_written(name))) =>
+            TyVar.written(name)
+          /* A binder has one name, or none where it is a hole. */
+          | _ => "Int"
+          }
+        );
       let body = Typ.subst_many(unknown, binders, body);
-      let here = "@<" ++ ints ++ ">";
+      let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
       Typ.is_consistent(ctx, body, ana)
         ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
     /* Only a `poly` takes type arguments. */
