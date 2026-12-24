@@ -270,6 +270,36 @@ let commit_tests = [
     },
   ),
   test_case(
+    "a button a msg builds from its payload keeps the text it used",
+    `Quick,
+    () => {
+      /* The new button's msg uses s, which only the input's handler
+         binds: written back, it holds what was typed instead. */
+      let after =
+        only(
+          "input",
+          fire(
+            {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Button([OnClick(fun g -> Div([], [Text(s)]))], [Text(s)])]))])])|},
+            "input",
+            node =>
+            H.User_actions.input_text(node, ~text="typed")
+          ),
+        );
+      check(
+        list(string),
+        "unbound names",
+        [],
+        Exp.free_vars(parse(after)),
+      );
+      check(
+        string,
+        "drawn after the new button's click",
+        "div('typed')",
+        Test_HazelDOM.shape(fst(view(only("click", click(after))))),
+      );
+    },
+  ),
+  test_case(
     "a msg that makes something other than HTML writes nothing", `Quick, () =>
     check(
       list(string),
