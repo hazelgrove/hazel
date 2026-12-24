@@ -1469,6 +1469,25 @@ let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
   map_deep(level([]), seg);
 };
 
+/* Whether a segment has more than THAN pieces, its tiles' children and its
+   projectors' syntax included. Stops counting there. */
+let has_more_pieces = (~than: int, seg: t): bool => {
+  let rec left = (n: int, seg: t): int =>
+    switch (seg) {
+    | [p, ...rest] when n >= 0 => left(left_after(n - 1, p), rest)
+    | [_, ..._]
+    | [] => n
+    }
+  and left_after = (n: int, p: Piece.t): int =>
+    switch (p) {
+    | Tile({ children, _ }) => List.fold_left(~f=left, ~init=n, children)
+    | Projector({ syntax, _ }) => left_after(n, syntax)
+    | Grout(_)
+    | Secondary(_) => n
+    };
+  left(than, seg) < 0;
+};
+
 /* Deep search for the piece with the given id: its containing segment,
    its index within that segment, and the piece itself */
 let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {

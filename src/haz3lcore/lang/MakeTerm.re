@@ -126,11 +126,10 @@ let cross_sort_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
-   module items to isolate breakage — valid items keep their statics. The item
-   shares its expression's ids, as a bare expression item from mod_term does. */
+   module items to isolate breakage — valid items keep their statics. */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   let item_of_exp = (e: Exp.t): Mod.t =>
-    IdTagged.mk_internal(IdTagged.ids(e), ModExp(e): Mod.term);
+    IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
   switch (m.term) {
   | MultiHole(kids) =>
     List.concat_map(
@@ -2095,14 +2094,20 @@ let go_impl =
   );
 };
 
-/* Each entry holds a whole program and its parse, and every edit makes a new
-   program, so only a few are worth keeping. */
-let go =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    go_impl(~masks=Id.Map.empty),
-  );
+/* An entry holds a program and its parse, and every edit makes a new program,
+   so only a few large ones are kept. Many small ones are asked for at once:
+   the code blocks of a lesson at every draw, an exercise's cells at every key. */
+let go = {
+  let memo = (~bound) =>
+    Core.Memo.general(
+      ~hashable=Core.Hashtbl.Hashable.poly,
+      ~cache_size_bound=bound,
+      go_impl(~masks=Id.Map.empty),
+    );
+  let small = memo(~bound=64);
+  let large = memo(~bound=8);
+  seg => (Segment.has_more_pieces(~than=1000, seg) ? large : small)(seg);
+};
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.

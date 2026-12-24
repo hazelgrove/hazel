@@ -114,28 +114,34 @@ let sig_form = (s: Language.Sig.t): string =>
   | SigType(_) => "SigType"
   };
 
-/* A bare expression among a module's items is an item with the ids of its
-   expression, which the printer relies on */
-let stray_expression_shares_ids = (s: string) =>
-  switch (parse_exp(s).term) {
-  | Module(items) =>
-    let bare =
-      List.filter_map(items, ~f=item =>
-        switch (item.term) {
-        | ModExp(e) =>
-          Some((Language.Mod.rep_id(item), Language.Exp.rep_id(e)))
-        | _ => None
-        }
-      );
-    check(int, "one bare item", 1, List.length(bare));
-    check(
-      bool,
-      "it shares its expression's id",
-      true,
-      List.for_all(bare, ~f=((i, e)) => Haz3lcore.Id.equal(i, e)),
+/* A lesson draws all its blocks of code each time: none may push another out
+   of the memo table */
+let small_parses_are_kept = () => {
+  let segs =
+    List.init(20, ~f=i =>
+      Haz3lcore.Parser.to_segment(
+        ~root=Exp,
+        "(" ++ Int.to_string(i) ++ ", [2])",
+      )
+      |> Option.value_exn
     );
-  | _ => Alcotest.fail("expected a module")
-  };
+  let parses = () => List.map(segs, ~f=seg => Haz3lcore.MakeTerm.go(seg));
+  check(
+    bool,
+    "the same parses again",
+    true,
+    List.for_all2_exn(parses(), parses(), ~f=phys_equal),
+  );
+  /* ( 0 , _ [ 2 ] ) without the closers: a tile is one piece */
+  let has_more = n =>
+    Haz3lcore.Segment.has_more_pieces(~than=n, List.hd_exn(segs));
+  check(
+    list(bool),
+    "counts the pieces inside tiles",
+    [true, false],
+    [has_more(5), has_more(6)],
+  );
+};
 
 /* The parse of a completed program says which of its tiles were unfinished;
    a projector's syntax parsed after it has none of them */
@@ -906,8 +912,13 @@ let tests =
           ["of_jdmt |- A end", "of_prop !A end", "of_ctx [A] end"],
         )
       ),
-      test_case("A stray expression among module items", `Quick, () =>
-        stray_expression_shares_ids({|{ let x = 1 let y = 2 }|})
+      test_case("Two parses agree: a stray expression in a module", `Quick, () =>
+        parses_agree({|{ let x = 1 1 @@ 2 }|})
+      ),
+      test_case(
+        "The parses of many small programs are kept",
+        `Quick,
+        small_parses_are_kept,
       ),
       test_case(
         "The masks of a parse end with it",
