@@ -29,14 +29,18 @@ let rec clean = (text: string): option(string) =>
   if (!mentions_key(text)) {
     Some(text);
   } else {
-    switch (exported_file(text)) {
-    | Some(fields) => Some(clean_file(fields))
-    | None =>
-      switch (Sexp.of_string(text)) {
-      | sexp => Some(sexp |> clean_sexp |> Sexp.to_string)
-      | exception _ => None
-      }
+    switch (Sexp.of_string(text)) {
+    | sexp => Some(sexp |> clean_sexp |> Sexp.to_string)
+    | exception _ => None
     };
+  }
+
+/* For where an exported file can be: an import. Any other text that looks
+   like one is the user's own, and is left alone. */
+and clean_import = (text: string): option(string) =>
+  switch (mentions_key(text) ? exported_file(text) : None) {
+  | Some(fields) => Some(clean_file(fields))
+  | None => None
   }
 
 and clean_file = (fields: list((string, Yojson.Safe.t))): string =>
@@ -56,12 +60,18 @@ and clean_file = (fields: list((string, Yojson.Safe.t))): string =>
 
 and clean_sexp = (sexp: Sexp.t): Sexp.t =>
   switch (sexp) {
-  /* The log entry of an import holds the whole imported file */
-  | Atom(text) =>
-    switch (mentions_key(text) ? exported_file(text) : None) {
-    | Some(fields) => Atom(clean_file(fields))
-    | None => sexp
-    }
+  | Atom(_) => sexp
+  /* The log entry of an import holds the whole imported file. A scratchpad
+     import does too if it was given an exported file by mistake. */
+  | List([
+      Atom(
+        "FinishImportAll" | "FinishImport" | "FinishImportScratchpad" |
+        "FinishScratchpadImport",
+      ) as import,
+      List([Atom(file)]),
+    ]) =>
+    let file = Option.value(clean_import(file), ~default=file);
+    List([import, List([Atom(file)])]);
   | List([Atom("SetApiKey" | "SetAPIKey") as set, _]) =>
     List([set, List([])])
   | List([Atom("KeyOutput") as output, Atom(key)]) =>
@@ -77,7 +87,7 @@ and clean_sexp = (sexp: Sexp.t): Sexp.t =>
     | Some(_) =>
       let hint = ApiKey.hint_to_string(ApiKey.hint_of_slot(key));
       List([content, Atom(key_message ++ hint)]);
-    | None => List([content, clean_sexp(Atom(text))])
+    | None => sexp
     };
   | List([Atom("agent_globals" | "assistant") as name, List(fields)]) =>
     List([name, List(List.map(fields, ~f=clean_agent_field))])
@@ -95,7 +105,11 @@ module File = {
   type t = string;
 
   let of_string = (text: string): t =>
-    Option.value(clean(text), ~default="");
+    switch (clean_import(text)) {
+    | Some(file) => file
+    /* Not an exported file, or one that mentions no key */
+    | None => Option.value(clean(text), ~default="")
+    };
   let to_string = (file: t): string => file;
 
   let sexp_of_t = (file: t): Sexp.t => Atom(file);

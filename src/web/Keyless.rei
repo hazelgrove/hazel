@@ -4,7 +4,11 @@
    key). Nothing writes a key there any more (see ApiKey), so this is only
    for text from before that. It is applied where those are read, and to
    nothing else: it goes by shape, and a user's own text can have the same
-   one. */
+   one.
+
+   An exported file is looked for only where one can be: in a file being
+   imported, and in the log entry of an import. In a message, a program or a
+   slide, text of that shape is the user's own. */
 
 /* None if the text may hold a key but can't be parsed to take it out. */
 let clean: string => option(string);

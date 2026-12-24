@@ -775,6 +775,90 @@ let tests = (
         ],
       )
     ),
+    test_case("a message like an exported file is left alone", `Quick, () =>
+      in_browser(() => {
+        let defer = Agent.Update.defer_dispatch_send^;
+        /* Nothing is sent: there is no key to send it with */
+        Agent.Update.defer_dispatch_send := (_ => ());
+        Exn.protect(
+          ~finally=() => Agent.Update.defer_dispatch_send := defer,
+          ~f=
+            () => {
+              let message = "{\"settings\":\"let api_key = 1\",\"log\":\"()\"}";
+              let model = apply(reload(), Editors(SwitchMode(Scratch)));
+              let id = current_chat(model).id;
+              let model =
+                apply(
+                  model,
+                  Editors(
+                    Scratch(
+                      AgentAction(
+                        SendMessage(
+                          Web.Message.Utils.mk_user_message(message),
+                          id,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              /* Chats of other tests were saved moments ago, under this name */
+              Hashtbl.clear(ScratchMode.Persist.last_agent_save_ts);
+              let _ = apply(model, Save);
+              check(
+                string,
+                "after a reload",
+                message,
+                Chat.Utils.current_tail(current_chat(reload())).content,
+              );
+              check(
+                bool,
+                "and in the log",
+                true,
+                String.is_substring(log_text(), ~substring="let api_key = 1"),
+              );
+            },
+        );
+      })
+    ),
+    test_case("an import in a log is cleaned", `Quick, () =>
+      in_browser(() => {
+        let file =
+          Yojson.Safe.to_string(
+            `Assoc([
+              ("settings", `String(old_settings())),
+              ("log", `String("(" ++ String.concat(old_log()) ++ ")")),
+            ]),
+          );
+        let atom = Sexplib.Sexp.to_string(Atom(file));
+        [
+          ("(Globals", "FinishImportAll", ")"),
+          ("(Globals(Log", "FinishImport", "))"),
+          ("(Editors(Scratch", "FinishImportScratchpad", "))"),
+        ]
+        |> List.iter(~f=((before, action, after)) =>
+             HazelDB.log_add(
+               "1700000000000",
+               "(1700000000000 "
+               ++ before
+               ++ "("
+               ++ action
+               ++ "("
+               ++ atom
+               ++ "))"
+               ++ after
+               ++ ")",
+             )
+           );
+        let log = log_text();
+        check(
+          int,
+          "none dropped",
+          3,
+          List.length(Log.Entry.s_of_sexp_opt(Sexplib.Sexp.of_string(log))),
+        );
+        check_absent("log export", log);
+      })
+    ),
     test_case("counting the log does not read it", `Quick, () =>
       in_browser(() => {
         List.iter(old_log(), ~f=HazelDB.log_add("1700000000000"));
