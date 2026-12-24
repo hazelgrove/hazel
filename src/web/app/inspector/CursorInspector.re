@@ -636,8 +636,10 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
 let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   let view_type = view_type(~globals, ~ctx, ~show_implicit=true);
   switch (m) {
+  /* Here the name means no variable: view_type would prime it, to tell it from
+     the one that a `typfun` calls otherwise or leaves out. */
   | TypFreeTypeVariable(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       ...ImplicitQuantification.is_left_out(ctx, name)
            ? [
              text("not found; write the type function that binds it, e.g. "),
@@ -646,7 +648,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
            : [text("not found")],
     ]
   | TypVariableCalled({ name, called }) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is called"),
       view_type(Var(TyVar.of_written(called)) |> Typ.fresh),
       text("in this definition"),
