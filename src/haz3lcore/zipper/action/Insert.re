@@ -160,10 +160,10 @@ let insert_shard =
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
-let replace_shard =
+let replace_shard_with_regrout =
     (
       ~auto_indent: bool=true,
-      ~regrout: bool=true,
+      ~regrout: bool,
       ~id=?,
       d: Direction.t,
       t: Token.t,
@@ -179,6 +179,13 @@ let replace_shard =
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~regrout, ~id, ~d, t, z, ~root);
 };
+
+/* The exported form: always regrouts. ~regrout=false is for
+ * Parser.to_zipper ~by_run only, which reaches it through go. */
+let replace_shard =
+    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
+    : option(t) =>
+  replace_shard_with_regrout(~auto_indent, ~regrout=true, ~id?, d, t, z, ~root);
 
 /* Like insert_shard but uses put_down_no_reassemble (no adj_pos,
  * no reassembly). For Inner caret edits where adj_pos would flatten
@@ -410,7 +417,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens */
-let merge_or_noop = (~regrout: bool=true, z: t, ~root): t =>
+let merge_or_noop_with_regrout = (~regrout: bool, z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
     /* The merged token takes the place of both neighbors. When they are the
@@ -436,13 +443,23 @@ let merge_or_noop = (~regrout: bool=true, z: t, ~root): t =>
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
-      replace_shard(~regrout, ~id?, Right, Token.append(l, r), z, ~root)
+      replace_shard_with_regrout(
+        ~regrout,
+        ~id?,
+        Right,
+        Token.append(l, r),
+        z,
+        ~root,
+      )
       |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_regrout(~regrout, Right, z, ~root);
   | None => z
   };
+
+let merge_or_noop = (z: t, ~root): t =>
+  merge_or_noop_with_regrout(~regrout=true, z, ~root);
 
 /* If a grout is due to be inserted to the right of the caret,
  * when the caret position will end up inside a token, we want
@@ -498,13 +515,14 @@ let insert_or_append =
         Some(
           insert_shard(~auto_indent, ~regrout, ~id, ~d=Left, char, z, ~root),
         );
-      | Some((d, t)) => replace_shard(~auto_indent, ~regrout, d, t, z, ~root)
+      | Some((d, t)) =>
+        replace_shard_with_regrout(~auto_indent, ~regrout, d, t, z, ~root)
       };
     let z_final =
       z_init
       |> move_into_string_or_comment(char)
       |> remold_regrout(~regrout, Left, ~root)
-      |> merge_or_noop(~regrout, ~root);
+      |> merge_or_noop_with_regrout(~regrout, ~root);
     adjust_caret_pos(~z_final, ~z_init);
   };
 
