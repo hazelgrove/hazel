@@ -96,6 +96,8 @@ let suites =
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_ParserPieces.tests,
+      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
@@ -108,6 +110,7 @@ let suites =
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
+      Test_Printed.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_CodeScroll.tests,
@@ -200,7 +203,11 @@ let suites =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
+    @ [
+      Test_CodeColors.tests,
+      Test_ExplainThis.tests,
+      Test_RefractorShift.tests,
+    ],
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 

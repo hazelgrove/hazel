@@ -1345,6 +1345,20 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
+/* A function's pattern, ascribed with the type of its argument if it has one:
+   there is no other way to write that type. */
+let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
+  switch (t) {
+  | None => p
+  | Some(t) =>
+    Pat.fresh(Asc(p, Exp.replace_all_ids_typ(t)))
+    |> parenthesize_pat(
+         ~parenthesization=settings.parenthesization,
+         ~show_ascriptions=settings.show_ascriptions,
+         ~show_filters=settings.show_filters,
+       )
+  };
+
 /* A variable keeps its sort even if its name is no token of the language:
    Abbreviate writes cut values as such variables (`0.33…`), and at Sort.Any,
    where classify_label puts them, they would look like errors. */
@@ -1665,7 +1679,7 @@ let rec drv_exp_to_pretty =
       and+ t = drv_typ_to_pretty(~settings, t);
       e @ [mk_form(Lte, id, [])] @ t;
     | Var(x) => text_to_pretty(id, Sort.Drv(sort), x)
-    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Int.to_string(n))
+    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Bigint.to_string(n))
     | Neg(e) =>
       let+ e = go(e, ~sort=Exp);
       [mk_form(UnaryMinus, id, [])] @ e;
@@ -2246,10 +2260,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           )
       };
     wrap(exp, seg);
-  | Parens({ term: Fun(p, e, _, _), _ } as inner_exp) =>
+  | Parens({ term: Fun(p, e, t, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
@@ -2282,19 +2297,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Fun(p, e, t, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
-        let t = t |> Exp.replace_all_ids_typ;
-        Pat.fresh(Asc(p, t))
-        |> parenthesize_pat(
-             ~parenthesization=settings.parenthesization,
-             ~show_ascriptions=settings.show_ascriptions,
-             ~show_filters=settings.show_filters,
-           );
-      };
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
@@ -2788,7 +2792,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         }),
       ]
       @ typ_seg;
-    | _ => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
+    | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
+    | EmptyHole =>
+      let id = mp |> MPat.rep_id;
+      /* Hole tokens have no form at MPat, so like invalid tokens they keep
+         the (form, sort) the editor leaves on them. */
+      let hole_token = invalid_to_pretty(id, Sort.MPat);
+      switch (hole_lexeme(mp.annotation)) {
+      | Some(tok) => hole_token(tok)
+      | None when settings.hole_tiles => hole_token("?")
+      | None => [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ]
+      };
+    | MultiHole(_) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
     };
   wrap(mp, content);
 }
