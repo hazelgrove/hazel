@@ -1204,6 +1204,21 @@ let labels_of_the_type_only =
     )
   );
 
+/* A sum type that repeats a constructor, which is an error, is the type it is. */
+let repeated_constructor =
+  Alcotest.(
+    test_case(
+      "beside a sum type that repeats a constructor",
+      `Quick,
+      () => {
+        let src = "type A = ? in type S = + H(Bool) + H(?) in let x : S = H(true) in (x, (1 : A))";
+        let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        check(list(string), src, [], differing(info_map, elab));
+      },
+    )
+  );
+
 /* A partial application takes `?` while the program does not say yet what label
    its function's argument has. */
 let label_not_known_yet =
@@ -1231,6 +1246,7 @@ let tests = (
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
+    repeated_constructor,
     slides,
     elaborations(
       ~speed_level=`Quick,
