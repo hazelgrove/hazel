@@ -163,7 +163,12 @@ let init_from_term =
       dh_err("Dynamics & Elaboration disabled")
     | _ => elaborated
     };
-  let targets = compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+  /* A result or a step is shown, not evaluated, so nothing samples it: with
+     every probe on, this would walk it at every key. */
+  let targets =
+    is_dynamic_term
+      ? Sample.no_targets
+      : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
