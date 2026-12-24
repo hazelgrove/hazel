@@ -5,7 +5,7 @@ open Example;
 let tuple_example_1 = {
   sub_id: Tuple1,
   term: mk_example("(true, 1)"),
-  message: "A tuple with first elment true and second element 1.",
+  message: "A tuple with first element true and second element 1.",
 };
 let tuple_example_2 = {
   sub_id: Tuple2,
