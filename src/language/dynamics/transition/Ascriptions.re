@@ -72,6 +72,14 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether an expression is a function form, and whether consistent Arrow
+   ascriptions on it are kept on the value (BuiltinFun, DeferredAp) or
+   reduced away by transition (Fun, Constructor). */
+type fn_kind =
+  | NotFunction
+  | ReducedCast
+  | KeptCast;
+
 /* The values that a value is made of, or None for a term that is no value yet,
    such as a call or a hole */
 let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
@@ -95,7 +103,14 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a partial application has. Any
      other cast has failed. */
-  | Asc(d, { term: Arrow(_), _ }) when is_function(d) => Some([])
+  | Asc(d, { term: Arrow(_), _ })
+      when
+        switch (fn_kind(d)) {
+        | ReducedCast
+        | KeptCast => true
+        | NotFunction => false
+        } =>
+    Some([])
   | Asc(_)
   | Invalid(_)
   | EmptyHole
@@ -129,13 +144,13 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | Module(_)
   | ModuleExp(_) => None
   }
-and is_function = (d: DHExp.t): bool =>
+and fn_kind = (d: DHExp.t): fn_kind =>
   switch (DHExp.term_of(d)) {
-  | Closure(_, d) => is_function(d)
+  | Closure(_, d) => fn_kind(d)
   | Fun(_)
+  | Constructor(_) => ReducedCast
   | BuiltinFun(_)
-  | DeferredAp(_)
-  | Constructor(_) => true
+  | DeferredAp(_) => KeptCast
   /* None of these is called as it is. */
   | Invalid(_)
   | EmptyHole
@@ -176,7 +191,7 @@ and is_function = (d: DHExp.t): bool =>
   | Asc(_)
   | TupleExtension(_)
   | Module(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_) => NotFunction
   };
 
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
@@ -229,7 +244,14 @@ let rec is_finished = (d: DHExp.t): bool =>
            Exp.is_deferral(v) || is_finished(v);
          },
        )
-  | Asc(d, { term: Arrow(_), _ }) when is_function(d) => is_finished(d)
+  /* Consistent arrow casts on Fun and Constructor are reduced away by
+     transition, so any remaining one is unstepped or stuck. */
+  | Asc(d, { term: Arrow(_), _ }) =>
+    switch (fn_kind(d)) {
+    | KeptCast => is_finished(d)
+    | ReducedCast
+    | NotFunction => false
+    }
   /* any other form */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };

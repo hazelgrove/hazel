@@ -1244,6 +1244,78 @@ let explicit_nonlabel_value_tests = [
         show_exp(final_def),
       );
       check(int, "partial app finished", 0, List.length(steps_def2));
+      /* Failed arrow casts on constructors keep _=, and stepper waits for
+         visible ascription steps on functions and constructors. */
+      check(
+        string,
+        "stuck arrow cast on constructor keeps _=",
+        "(1, _=A:Bool -> (+ A(Int)))",
+        eval_shown("type T = + A(Int) in (1, _=(A : Bool -> T))"),
+      );
+      check(
+        string,
+        "stuck arrow cast on nullary constructor keeps _=",
+        "(1, _=A:Int -> (+ A))",
+        eval_shown("type T = + A in (1, _=(A : Int -> T))"),
+      );
+      check(
+        string,
+        "stuck arrow cast on constructor in tuple extension keeps _=",
+        "(a=1, _=A:Bool -> (+ A(Int)))",
+        eval_shown("type T = + A(Int) in (a=1) ... (_=(A : Bool -> T))"),
+      );
+      check(
+        string,
+        "consistent arrow cast on constructor drops _=",
+        "(1, A)",
+        eval_shown("type T = + A(Int) in (1, _=(A : Int -> T))"),
+      );
+      let asc_settings = {
+        ...CoreSettings.on,
+        evaluation: {
+          ...CoreSettings.on.evaluation,
+          show_ascription_steps: true,
+        },
+      };
+      let rec auto_steps_with = (settings, e: Exp.t) =>
+        switch (EvaluatorStep.get_status(~settings, e, Builtins.env_init)) {
+        | AutoStep(step) =>
+          auto_steps_with(
+            settings,
+            EvaluatorStep.take_step(step) |> Option.value_exn,
+          )
+        | AvailableSteps(steps) => (e, steps)
+        };
+      let z_fun =
+        Haz3lcore.Parser.to_zipper(
+          ~root=Exp,
+          "let f : ? = fun x -> x in (1, _=(f : Int -> Int))",
+        )
+        |> Option.value_exn;
+      let term_fun =
+        Haz3lcore.MakeTerm.from_zip_for_sem(z_fun, ~root=Exp).term;
+      let (_, elab_fun) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term_fun);
+      let (_, steps_f0) = auto_steps_with(asc_settings, elab_fun);
+      let after_let =
+        EvaluatorStep.take_step(List.hd_exn(steps_f0)) |> Option.value_exn;
+      let (before_asc, steps_f1) = auto_steps_with(asc_settings, after_let);
+      check(
+        string,
+        "stepper keeps _= before visible function ascription step",
+        "(1, _=^^fold((fun x:(?) -> x)):Int -> Int)",
+        show_exp(before_asc),
+      );
+      let after_asc =
+        EvaluatorStep.take_step(List.hd_exn(steps_f1)) |> Option.value_exn;
+      let (final_fun, steps_f2) = auto_steps_with(asc_settings, after_asc);
+      check(
+        string,
+        "stepper drops _= after function ascription step",
+        "(1, ^^fold(fun x:((Int)):(?) -> x:Int))",
+        show_exp(final_fun),
+      );
+      check(int, "fun asc finished", 0, List.length(steps_f2));
     },
   ),
   test_case(
