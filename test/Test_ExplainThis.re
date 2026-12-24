@@ -880,22 +880,29 @@ let float_spelling = () =>
     },
   );
 
-let float_pat_form_preserves_significant_digits = () => {
+let number_pat_form_keeps_size = () => {
   let form_text = (src: string): string =>
     info_map_of(src)
     |> Id.Map.data
     |> List.concat_map(~f=swept_docs)
     |> List.find_map_exn(~f=(d: ET.doc) =>
          switch (d.form.id) {
-         | Web.ExplainThisForm.FloatPat =>
+         | Web.ExplainThisForm.FloatPat
+         | Web.ExplainThisForm.IntPat =>
            Some(Printer.of_segment(~holes="?", d.form.syntactic_form))
          | _ => None
          }
        );
-  let a = form_text("case 1.0 | 0.00000000000000000001 => 1 | _ => 2 end");
-  let b = form_text("case 1.0 | 0.00000000000000000002 => 1 | _ => 2 end");
-  Alcotest.(check(string))("1e-20 form", "1e-20", a);
-  Alcotest.(check(string))("2e-20 form", "2e-20", b);
+  let check_form = (number, expected) =>
+    Alcotest.(check(string))(
+      number,
+      expected,
+      form_text("case 1 | " ++ number ++ " => 1 | _ => 2 end"),
+    );
+  check_form("0.00000000000000000001", "1e-20");
+  check_form("0.00000000000000000002", "2e-20");
+  check_form("100000000000000000000", "1e20");
+  check_form("1000000000000000000000", "1e21");
 };
 
 let tests = (
@@ -910,8 +917,8 @@ let tests = (
       float_spelling()
     ),
     Alcotest.test_case(
-      "float pattern syntactic form preserves significant digits", `Quick, () =>
-      float_pat_form_preserves_significant_digits()
+      "number pattern syntactic form keeps the size", `Quick, () =>
+      number_pat_form_keeps_size()
     ),
     coverage_case,
     pairing_case,
