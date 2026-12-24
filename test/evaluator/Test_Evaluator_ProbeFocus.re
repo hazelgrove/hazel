@@ -4266,5 +4266,68 @@ p(1)|},
         Live.shows(t, [(3, "\"2\""), (4, "4")]);
       },
     ),
+    test_case(
+      "A request that a stopped run has no sample for waits, and asks for no other pass",
+      `Quick,
+      () => {
+        let z =
+          Haz3lcore.Parser.to_zipper(
+            ~root=Exp,
+            "let loop : Int -> Int = fun n -> loop(n + 1) in let x = loop(0) in ^^probe(x)",
+          )
+          |> Option.value_exn;
+        let id =
+          switch (z.refractors.manuals) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe")
+          };
+        let z = Haz3lcore.SampleFocusPerform.set_pending_probe([id], z);
+        let queued = ref([]);
+        let t: Live.t = {
+          queued,
+          cell:
+            Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z)),
+        };
+        let off = Haz3lcore.AutoProbe.Off;
+        let t =
+          t
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=true)
+          |> Live.time_out(~autoprobe_mode=off);
+        check(
+          bool,
+          "it waits for the next run",
+          true,
+          Option.is_some(Live.request(t)),
+        );
+        let is_due = (dynamics, run) => {
+          let ed = Live.editor(t);
+          Haz3lcore.ProbeFocus.is_due(
+            ~run,
+            ~autoprobe_mode=off,
+            ~info_map=ed.info_map,
+            ~dynamics,
+            ed.z,
+          );
+        };
+        let dynamics = Live.editor(t).dynamics;
+        check(bool, "nothing to settle", false, is_due(dynamics, Stopped));
+        check(
+          bool,
+          "a finished run ends it",
+          true,
+          is_due(dynamics, Finished(Live.editor(t).targets)),
+        );
+        let sampled = {
+          let ed = Entry.load("let x = 1 in ^^probe(x)");
+          samples_of(Live.editor(ed), Entry.manual(ed));
+        };
+        check(
+          bool,
+          "a stopped one with a sample meets it",
+          true,
+          is_due(Id.Map.singleton(id, sampled), Stopped),
+        );
+      },
+    ),
   ],
 );
