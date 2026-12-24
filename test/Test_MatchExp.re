@@ -7,18 +7,17 @@ let parse_exp = (s: string) => {
   };
 };
 
-let match_check =
+let match_check_terms =
     (
       ~info_map=Language.Statics.Map.empty,
       ~alphas=[],
       ~ctx_in=[],
-      exp_r,
-      exp,
+      ~name,
+      exp_r',
+      exp',
       expected,
       (),
-    ) => {
-  let exp_r' = parse_exp(exp_r);
-  let exp' = parse_exp(exp);
+    ) =>
   check(
     testable(
       Fmt.using(
@@ -36,7 +35,7 @@ let match_check =
         )
       ),
     ),
-    exp_r ++ " against " ++ exp,
+    name,
     expected,
     Language.MatchExp.match_exp(
       ~info_map,
@@ -47,7 +46,19 @@ let match_check =
       exp',
     ),
   );
-};
+
+let match_check =
+    (~info_map=?, ~alphas=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
+  match_check_terms(
+    ~info_map?,
+    ~alphas?,
+    ~ctx_in?,
+    ~name=exp_r ++ " against " ++ exp,
+    parse_exp(exp_r),
+    parse_exp(exp),
+    expected,
+    (),
+  );
 
 open Language.IdTagged.FreshGrammar;
 open Exp;
@@ -97,6 +108,41 @@ let tests = [
         },
       ),
       test_case(
+        "Dot with the same known label",
+        `Quick,
+        match_check("(a=1).a", "(a=1).a", Some([])),
+      ),
+      test_case(
+        "Dot with different labels",
+        `Quick,
+        match_check("(a=1).a", "(a=1).b", None),
+      ),
+      test_case(
+        "Dot with an unknown label against _",
+        `Quick,
+        match_check("(a=1).?", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with _ on both sides projects nothing",
+        `Quick,
+        match_check("(a=1)._", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with unknown labels on both sides",
+        `Quick,
+        match_check("(a=1).?", "(a=1).?", None),
+      ),
+      test_case(
+        "A label hole is not an absent label",
+        `Quick,
+        match_check("(?=1, b=2)", "(1, b=2)", None),
+      ),
+      test_case(
+        "Two unknown labels do not establish a rule match",
+        `Quick,
+        match_check("(?=1)", "(?=1)", None),
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(
@@ -134,6 +180,30 @@ let tests = [
           "fun u -> (x, u)",
           "fun v -> (y, v)",
           Some([("x", (hole_typ, Some(var("y"))))]),
+        ),
+      ),
+      test_case(
+        "Function sugar's parameter is matched in the definition",
+        `Quick,
+        match_check(
+          ~ctx_in=[("x", (hole_typ, None))],
+          "let g(u) = (u, x) in g",
+          "let h(v) = (v, 5) in h",
+          Some([("x", (hole_typ, Some(int(5))))]),
+        ),
+      ),
+      test_case(
+        "Function sugar's parameter is not matched in the body",
+        `Quick,
+        match_check("let g(u) = 1 in u", "let g(v) = 1 in v", None),
+      ),
+      test_case(
+        "Function sugar matches the function it stands for",
+        `Quick,
+        match_check(
+          "let g(u : Int) : Int = u in g",
+          "let h = fun v -> v in h",
+          Some([]),
         ),
       ),
       test_case(
@@ -230,6 +300,56 @@ let tests = [
           "x == x",
           Some([("x", (hole_typ, Some(var("x"))))]),
         ),
+      ),
+      /* Float literals match by bits (`Atom.equal`), as `==` compares them.
+         In an expression `-0.0` is a negation, so build the literals. */
+      test_case(
+        "Float literals match by bits",
+        `Quick,
+        () => {
+          match_check_terms(
+            ~name="0.0 against 0.0",
+            float(0.0),
+            float(0.0),
+            Some([]),
+            (),
+          );
+          match_check_terms(
+            ~name="0.0 against -0.0",
+            float(0.0),
+            float(-0.0),
+            None,
+            (),
+          );
+          match_check_terms(
+            ~name="nan against nan",
+            float(Float.nan),
+            float(Float.nan),
+            Some([]),
+            (),
+          );
+        },
+      ),
+      /* In a pattern `-0.0` is a literal. */
+      test_case(
+        "Float patterns match by bits",
+        `Quick,
+        () => {
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "case z | -0.0 => x | _ => 0 end",
+            "case z | -0.0 => y | _ => 0 end",
+            Some([("x", (hole_typ, Some(var("y"))))]),
+            (),
+          );
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "case z | 0.0 => x | _ => 0 end",
+            "case z | -0.0 => y | _ => 0 end",
+            None,
+            (),
+          );
+        },
       ),
     ],
   ),

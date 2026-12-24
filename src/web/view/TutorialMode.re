@@ -9,7 +9,7 @@ open Poly;
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    spec: Tutorial.spec, // The spec that the model will be reset to on ResetExercise
+    spec: Tutorial.spec, // The spec that the model will be reset to on ResetTutorial
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
          1. There are two synced cells that have the same internal `editor` model
@@ -39,19 +39,31 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
 
-  let persist = (exercise: t, ~instructor_mode: bool) => {
+  /* Instructor mode decides what is shown and can be edited, not what is
+     saved. Hidden tests still as the lesson has them are left to the lesson,
+     so that its later changes to them are seen. */
+  let persist = (exercise: t) => {
+    let text = PersistentZipper.to_string;
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, _)) =>
-         Tutorial.is_editable(pos, ~instructor_mode)
+    |> List.filter(~f=((pos, editor: Editor.t)) =>
+         pos != Tutorial.HiddenTests
+         || text(editor.state.zipper)
+         != text(exercise.spec.hidden_tests.tests)
        )
     |> List.map(~f=((pos, editor: Editor.t)) =>
          (pos, editor.state.zipper |> PersistentZipper.persist)
        );
   };
 
-  let unpersist = (~instructor_mode, positioned_zippers, spec) => {
-    let spec = Tutorial.unpersist(~instructor_mode, positioned_zippers, spec);
-    of_spec(~instructor_mode, spec);
+  let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
+    let saved = Tutorial.unpersist(positioned_zippers, spec);
+    /* The editors hold the saved work; `spec` stays the lesson's own, which
+       is what a reset restores. */
+    let exercise = of_spec(~settings, ~instructor_mode, saved);
+    {
+      ...exercise,
+      spec,
+    };
   };
 
   let all_tests_passed = (exercise: t) => {

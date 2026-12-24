@@ -19,44 +19,39 @@ module G = IdTagged.FreshGrammar.Exp;
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   G.(
     list_lit(
-      List.map(
-        ~f=
-          fields =>
-            parens(
-              tuple(
-                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
-              ),
-            ),
-        rows,
+      List.map(rows, ~f=fields =>
+        parens(
+          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+        )
       ),
     )
   );
 
 let live_renderer =
-  switch (RichProbeRegistry.find("table")) {
+  switch (RichProbeRegistry.find("card")) {
   | Some(r) => r
-  | None => failwith("table renderer not registered")
+  | None => failwith("card renderer not registered")
   };
 
-let table_exp = mk_table([[("x", G.int(1)), ("y", G.int(2))]]);
+let card_exp = CardSyntax.card_to_exp((Hearts, Ace));
 
 let initial_pm =
-  switch (live_renderer.init_model(Sort.Exp, table_exp)) {
+  switch (live_renderer.init_model(Sort.Exp, card_exp)) {
   | Some(pm) => pm
-  | None => failwith("init_model should succeed on a valid table")
+  | None => failwith("init_model should succeed on a valid card")
   };
 
 /* `update_model` only mutates if the cast succeeds — so an observed
-   menu_state change after a roundtrip proves the witness survived. */
-let menu_state_after = (pm, action) =>
+   mode change after a roundtrip proves the witness survived. */
+let mode_after = (pm, action): CardRenderer.mode =>
   live_renderer.update_model(pm, action)
   |> live_renderer.sexp_of_model_payload
-  |> TableRenderer.model_of_sexp
-  |> (m => m.menu_state);
+  |> CardRenderer.model_of_sexp
+  |> (m => m.mode);
 
-let show_menu_action =
-  ShowMenu(2)
-  |> TableRenderer.sexp_of_action
+let flip_action =
+  SetMode(Flipped)
+  |> CardRenderer.sexp_of_action
   |> live_renderer.action_payload_of_sexp;
 
 let registry_tests = [
@@ -83,7 +78,7 @@ let registry_tests = [
         initial_pm
         |> RichProbeRegistry.sexp_of_packed_model
         |> RichProbeRegistry.packed_model_of_sexp;
-      check(string, "id", "table", RichProbe.renderer_id_of_model(pm2));
+      check(string, "id", "card", RichProbe.renderer_id_of_model(pm2));
     },
   ),
   test_case(
@@ -96,13 +91,12 @@ let registry_tests = [
         initial_pm
         |> RichProbeRegistry.sexp_of_packed_model
         |> RichProbeRegistry.packed_model_of_sexp;
-      switch (menu_state_after(pm2, show_menu_action)) {
-      | Some((2, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
-      | _ =>
-        fail(
-          "expected Some((2, Menu.opened)) after applying ShowMenu(2) to sexp-decoded model",
-        )
-      };
+      check(
+        bool,
+        "flips the sexp-decoded model",
+        true,
+        Poly.equal(CardRenderer.Flipped, mode_after(pm2, flip_action)),
+      );
     },
   ),
   test_case(
@@ -128,20 +122,19 @@ let registry_tests = [
         initial_pm
         |> RichProbeRegistry.yojson_of_packed_model
         |> RichProbeRegistry.packed_model_of_yojson;
-      switch (menu_state_after(pm2, show_menu_action)) {
-      | Some((2, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
-      | _ =>
-        fail(
-          "expected Some((2, Menu.opened)) after applying ShowMenu(2) to yojson-decoded model",
-        )
-      };
+      check(
+        bool,
+        "flips the yojson-decoded model",
+        true,
+        Poly.equal(CardRenderer.Flipped, mode_after(pm2, flip_action)),
+      );
     },
   ),
   test_case(
     "sexp action round-trip is idempotent",
     `Quick,
     () => {
-      let s1 = RichProbeRegistry.sexp_of_packed_action(show_menu_action);
+      let s1 = RichProbeRegistry.sexp_of_packed_action(flip_action);
       let pa2 = RichProbeRegistry.packed_action_of_sexp(s1);
       let s2 = RichProbeRegistry.sexp_of_packed_action(pa2);
       check(
@@ -157,16 +150,15 @@ let registry_tests = [
     `Quick,
     () => {
       let pa2 =
-        show_menu_action
+        flip_action
         |> RichProbeRegistry.sexp_of_packed_action
         |> RichProbeRegistry.packed_action_of_sexp;
-      switch (menu_state_after(initial_pm, pa2)) {
-      | Some((2, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
-      | _ =>
-        fail(
-          "expected Some((2, Menu.opened)) after applying sexp-decoded action",
-        )
-      };
+      check(
+        bool,
+        "flips the sexp-decoded action",
+        true,
+        Poly.equal(CardRenderer.Flipped, mode_after(initial_pm, pa2)),
+      );
     },
   ),
   test_case(
@@ -179,6 +171,73 @@ let registry_tests = [
         RichProbeRegistry.Unknown_renderer("does_not_exist"),
         () =>
         ignore(RichProbeRegistry.packed_model_of_sexp(bogus))
+      );
+    },
+  ),
+  /* Tables › Rich Probes: a three-row table is four rows tall, within
+     the inline cap, but its column menus and + respond only in the
+     drawer (rich content in a sample chip is inert) */
+  test_case(
+    "a short table lives in the drawer",
+    `Quick,
+    () => {
+      let table = Option.value_exn(RichProbeRegistry.find("table"));
+      let three =
+        mk_table([
+          [("x", G.int(1))],
+          [("x", G.int(2))],
+          [("x", G.int(3))],
+        ]);
+      let rows = Option.value_exn(table.drawer_rows(Sort.Exp, three));
+      check(bool, "fits the cap", true, rows <= ProbeProj.inline_rows_cap);
+      check(bool, "the table", true, ProbeProj.in_drawer(table, rows));
+      check(
+        bool,
+        "another view of that height",
+        false,
+        ProbeProj.in_drawer(
+          Option.value_exn(RichProbeRegistry.find("card")),
+          rows,
+        ),
+      );
+    },
+  ),
+  /* The table applies to no value here (none was evaluated). Kept active
+     with its drawer closed, it would draw nowhere once the value became a
+     table, and the sample menu would offer `Hide table` */
+  test_case(
+    "closing the drawer drops the table even with no table to show",
+    `Quick,
+    () => {
+      let info: ProjectorBase.info = {
+        id: Id.mk(),
+        syntax: [],
+        statics: None,
+        dynamics: None,
+        elaborated: None,
+        utility: ProjectorInfo.utility,
+      };
+      let after_closing = (rid: string): option(string) => {
+        let model =
+          ProbeProj.model_string_for_renderer(rid)
+          |> Option.value_exn
+          |> Sexplib.Sexp.of_string
+          |> ProbeProj.M.model_of_sexp;
+        let close =
+          ProbeProj.M.action_of_sexp(
+            ProbeProj.sexp_of_action(SetDrawerMode(false)),
+          );
+        ProbeProj.M.update(model, info, close)
+        |> ProbeProj.M.sexp_of_model
+        |> Sexplib.Sexp.to_string
+        |> ProbeProj.renderer_of_model_string;
+      };
+      check(option(string), "table dropped", None, after_closing("table"));
+      check(
+        option(string),
+        "a view that fits inline stays",
+        Some("card"),
+        after_closing("card"),
       );
     },
   ),

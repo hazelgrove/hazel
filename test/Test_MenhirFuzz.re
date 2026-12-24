@@ -99,7 +99,11 @@ let arb_fuzzed = {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen;
+    let rec core_exp = st => {
+      let exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen(st);
+      QCheck_Util.outside_menhir_grammar(exp) ? core_exp(st) : exp;
+    };
+    let* core_exp = core_exp;
     let+ choices = array_size(int_bound(24), int_bound(4));
     (print_core(core_exp), choices);
   };
