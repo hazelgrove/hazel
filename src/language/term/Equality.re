@@ -964,7 +964,7 @@ let equality_keeping =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(Alphas.empty, Alphas.empty), xs1, xs2) =>
       Some(Alphas.empty)
     | (MultiHole(_), _) => None
     };
@@ -1001,7 +1001,7 @@ let equality_keeping =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
       true
     | (MultiHole(_), _) => false
     };

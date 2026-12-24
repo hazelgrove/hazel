@@ -2065,6 +2065,39 @@ let lexeme_edit_test =
     },
   );
 
+/* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
+let test_malformed_type_pattern_edit = () => {
+  let exp = parse_exp("let f = typfun a b -> 1 in f");
+  let edited =
+    Exp.map_term(
+      ~f_tpat=
+        (continue, t: TPat.t) =>
+          switch (t.term) {
+          | Var(x) when TyVar.equal(x, TyVar.of_written("b")) => {
+              ...t,
+              term: Var(TyVar.of_written("c")),
+            }
+          | Var(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => continue(t)
+          },
+      exp,
+    );
+  let (before, _, incr) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (reused, _, _) = eval_incr(~prev=incr, edited);
+  /* As text: the comparison of terms is what is tested. */
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(string, "the result has the new name", show(fresh), show(reused));
+};
+
 /* fast_equal_with_annotations_remembering answers what
    fast_equal_with_annotations does, whatever it was asked before. The programs
    are versions of one, so that expressions in them share ids, as they do in the
@@ -2367,6 +2400,35 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
   check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
 };
 
+/* Casting a stuck call's argument to labels (let.show_labels) re-evaluates
+ * the already-computed argument value, so its inner program ids must not be
+ * cached in place at the call site. */
+let test_labeled_call_argument_value_edit = () => {
+  let direct =
+    parse_exp(
+      {|let mk = fun z -> (z, 2) in
+let f = fun (a=(x : Int, y : Int)) -> x + y in
+(f : ?)(mk(10))|},
+    );
+  check_edit(
+    ~expected="22",
+    direct,
+    replace_int_lit(~from=10, ~to_=20, direct),
+  );
+  let closure_arg =
+    parse_exp(
+      {|let mk = fun z -> fun y -> z + y in
+let v = mk(10) in
+let f = fun (a=g : Int -> Int) -> g(1) in
+(f : ?)(v)|},
+    );
+  check_edit(
+    ~expected="21",
+    closure_arg,
+    replace_int_lit(~from=10, ~to_=20, closure_arg),
+  );
+};
+
 /* Replaces the annotation written `from` by `to_`, keeping its id. */
 let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
   let typ = (s: string): Typ.t =>
@@ -2402,6 +2464,33 @@ let test_ascription_edit = () => {
     ~expected={|"ss"|},
     exp,
     replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* A double ascription whose inner type is recursive and whose meet is a
+ * sole-labeled tuple must evaluate the inner ascription first, so that
+ * editing the recursive type invalidates the inner expression's cache entry. */
+let test_recursive_double_ascription_edit = () => {
+  let exp =
+    parse_exp(
+      {|type T = (a=(Int, ?, [T])) in (a=(?, ?, [])) : T : (a=(?, Bool, ?))|},
+    );
+  let edited = replace_annotation(~from="Int", ~to_="String", exp);
+  let (before, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(
+    string,
+    "incremental matches fresh",
+    show(fresh),
+    show(incremental),
   );
 };
 
@@ -3349,6 +3438,11 @@ let tests = (
       test_quoted_variables_are_free,
     ),
     lexeme_edit_test,
+    test_case(
+      "Editing a piece of a malformed type pattern re-evaluates it",
+      `Quick,
+      test_malformed_type_pattern_edit,
+    ),
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
     float_literal_edit_test(~from=-0.0, ~to_=0.0),
@@ -3383,9 +3477,19 @@ let tests = (
       test_projected_function_value_edit,
     ),
     test_case(
+      "A call casting its argument to labels does not cache the argument in place",
+      `Quick,
+      test_labeled_call_argument_value_edit,
+    ),
+    test_case(
       "Editing an ascription re-evaluates what it is pushed into",
       `Quick,
       test_ascription_edit,
+    ),
+    test_case(
+      "Editing a recursive inner ascription under a labeled tuple ascription invalidates reuse",
+      `Quick,
+      test_recursive_double_ascription_edit,
     ),
     test_case(
       "Editing a pattern's annotation re-evaluates what reads its variables",

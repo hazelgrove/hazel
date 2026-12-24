@@ -211,14 +211,17 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* Nor may it undo that no value is lifted at a recursive type (below).
          At what the two meet at, one would be, so the inner one goes first:
          the outer one is for the tuple it gives, or waits as long as it is
-         stuck. */
+         stuck. When not recursive, returning None lets Transition evaluate
+         the inner Asc first so the evaluator records its pushed type on e'. */
       let is_lifted_at = ty =>
         Option.is_some(
           LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
         );
       !phys_equal(t'_unrolled, t') && is_lifted_at(met)
-        ? transition(~recursive, e)
-          |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+        ? recursive
+            ? transition(~recursive, e)
+              |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+            : None
         : Some(
             recur(
               IdTagged.fast_copy(
