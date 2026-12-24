@@ -191,12 +191,9 @@ let create_worker:
   ref(Worker.create);
 
 let rec setup_worker_message_handler = worker => {
+  /* Queued events from a retired worker must not interfere with a scheduled
+   * retry or its successor. */
   let is_current = () => Option.exists(worker_ref^, ~f=phys_equal(worker));
-  /* A queued error from a retired worker must not fail its successor. */
-  let fail = message =>
-    if (is_current()) {
-      fail_worker(message);
-    };
   /* A brief failure to load worker.js fires onerror before any Ack arrives;
    * retry with backoff before failing cells, using the same retry budget as
    * missing Acks. Errors after Ack or once retries are exhausted fail cells. */
@@ -219,36 +216,38 @@ let rec setup_worker_message_handler = worker => {
     });
   worker##.onmessage :=
     Dom.handler(evt => {
-      /* Stop the latency clock first thing, before any decode/benchmark. */
-      let now = Util.JsUtil.precise_timestamp();
-      switch (Active.decode_response(evt##.data)) {
-      /* `exn` is extensible; any decoding failure leaves an unusable response
-       * with no trustworthy request_id, so every exception must fail the worker. */
-      | exception exn => fail(decode_error("response", exn))
-      | ServerMessage.DecodeError(message) => fail(message)
-      | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-      | ServerMessage.Stream({ request_id, key, update }) =>
-        with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
-        )
-      | ServerMessage.Result(result) as msg =>
-        with_latest(
-          result.request_id,
-          latest => {
-            clear_timeouts();
-            latest_request := None;
-            /* Hand the result off first; benchmarking the other encodings
-             * can take tens of ms and must not delay evaluation latency. */
-            latest.callbacks.on_result(result.response);
-            WorkerMetrics.record_response(result.request_id, msg);
-            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-          },
-        )
-      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+      if (is_current()) {
+        /* Stop the latency clock first thing, before any decode/benchmark. */
+        let now = Util.JsUtil.precise_timestamp();
+        switch (Active.decode_response(evt##.data)) {
+        /* `exn` is extensible; any decoding failure leaves an unusable response
+         * with no trustworthy request_id, so every exception must fail the worker. */
+        | exception exn => fail_worker(decode_error("response", exn))
+        | ServerMessage.DecodeError(message) => fail_worker(message)
+        | ServerMessage.Ack({ request_id }) =>
+          /* Liveness only — reuse tinting arrives next via ReusePlan. */
+          with_latest(request_id, _ => clear_timer(ack_timeout_id))
+        | ServerMessage.ReusePlan({ request_id, initial }) =>
+          with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        | ServerMessage.Stream({ request_id, key, update }) =>
+          with_latest(request_id, latest =>
+            latest.callbacks.on_stream(key, update)
+          )
+        | ServerMessage.Result(result) as msg =>
+          with_latest(
+            result.request_id,
+            latest => {
+              clear_timeouts();
+              latest_request := None;
+              /* Hand the result off first; benchmarking the other encodings
+               * can take tens of ms and must not delay evaluation latency. */
+              latest.callbacks.on_result(result.response);
+              WorkerMetrics.record_response(result.request_id, msg);
+              EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
+            },
+          )
+        | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+        };
       };
       Js._true;
     });

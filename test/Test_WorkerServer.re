@@ -1309,6 +1309,90 @@ let test_retired_worker_errors_ignored = () =>
     },
   );
 
+let test_retired_worker_ack_does_not_cancel_retry = () =>
+  test_case(
+    "Late Ack from a retired worker does not cancel retry or successor Ack deadline",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      module Js = Js_of_ocaml.Js;
+      with_fake_browser(env => {
+        let replies = ref([]);
+        Client.request(
+          [("a", supersede_value())],
+          ~on_result=r => replies := replies^ @ r,
+          ~on_timeout=_ => fail("unexpected timeout"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+        );
+        let w1 = List.hd_exn(env.workers^);
+        let req_id =
+          switch (Client.latest_request^) {
+          | Some(latest) => latest.request.request_id
+          | None => fail("expected in-flight request")
+          };
+        /* Pre-Ack onerror retires w1 and schedules a backoff retry in ack_timeout_id. */
+        dispatch_worker_event(w1.js, "onerror", Js.Unsafe.obj([||]));
+        /* A queued Ack from retired w1 must not cancel the scheduled retry timer. */
+        deliver_worker_data(
+          w1.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Ack({ request_id: req_id }),
+          ),
+        );
+        let retry_timer =
+          switch (
+            List.find(env.timers^, ~f=t =>
+              Float.(t.delay_ms < float_of_int(Client.eval_timeout_ms))
+            )
+          ) {
+          | Some(t) => t
+          | None => fail("late Ack from retired worker cancelled retry timer")
+          };
+        retry_timer.callback();
+        let w2 = List.nth_exn(env.workers^, 1);
+        /* A late Ack from retired w1 must not clear w2's cold-start Ack deadline. */
+        deliver_worker_data(
+          w1.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Ack({ request_id: req_id }),
+          ),
+        );
+        check(
+          bool,
+          "successor cold-start Ack deadline still armed",
+          true,
+          List.exists(env.timers^, ~f=t => Float.equal(t.delay_ms, 15000.)),
+        );
+        deliver_worker_data(
+          w2.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Result({
+              request_id: req_id,
+              response: [("a", Ok((parse("1"), EvaluatorState.empty)))],
+              eval_time,
+            }),
+          ),
+        );
+        switch (replies^) {
+        | [("a", Ok(_))] => ()
+        | [("a", Error(ProgramResult.Timeout))] =>
+          fail("expected Ok after retry, got Timeout")
+        | [("a", Error(ProgramResult.EvaulatorError(err)))] =>
+          fail(
+            "expected Ok after retry, got EvaluatorError: "
+            ++ EvaluatorError.show(err),
+          )
+        | [("a", Error(ProgramResult.UnknownException(msg)))] =>
+          fail("expected Ok after retry, got UnknownException: " ++ msg)
+        | []
+        | [_, _, ..._]
+        | [(_, _)] => fail("expected a single reply for cell a")
+        };
+      });
+    },
+  );
+
 let test_worker_decode_failures = () =>
   test_case(
     "Worker decode failures reach every waiting cell without a timeout",
@@ -1916,6 +2000,7 @@ let tests = [
       test_request_uses_cold_deadline_when_creating_worker(),
       test_worker_onerror_retries_before_failing(),
       test_retired_worker_errors_ignored(),
+      test_retired_worker_ack_does_not_cancel_retry(),
       test_worker_decode_failures(),
     ],
   ),
