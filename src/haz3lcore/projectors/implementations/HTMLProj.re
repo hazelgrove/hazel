@@ -109,9 +109,7 @@ module M: Projector = {
         Node.div(
           ~attrs=[
             Attr.classes(["html-proj-wrapper"]),
-            /* Keys typed into the HTML's own inputs are not edits to the
-               program. */
-            Attr.on_keydown(_ => Effect.Stop_propagation),
+            HazelDOM.keep_keys,
           ],
           [HazelDOM.render({ HazelDOM.inject: inject }, html)],
         ),

@@ -80,10 +80,9 @@ let segment = (src: string): Segment.t =>
   | None => fail("Failed to parse: " ++ src)
   };
 
-/* Draws src under the projector. Returns what is drawn inside the
-   projector's box, and the syntax each SetSyntax it sends carries,
-   latest first. */
-let view = (src: string): (H.t, ref(list(Segment.t))) => {
+/* Draws src under the projector. Returns the projector's box, and the
+   syntax each SetSyntax it sends carries, latest first. */
+let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
   let sent = ref([]);
   let model =
     switch (HTMLProj.M.init(Exp(parse(src)))) {
@@ -135,7 +134,13 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
     },
     core_settings: CoreSettings.on,
   };
-  switch (H.unsafe_convert_exn(HTMLProj.M.view(args).inline)) {
+  (H.unsafe_convert_exn(HTMLProj.M.view(args).inline), sent);
+};
+
+/* What is drawn inside the projector's box, and the rewrites sent. */
+let view = (src: string): (H.t, ref(list(Segment.t))) => {
+  let (box, sent) = boxed(src);
+  switch (box) {
   | Element({ children: [drawn], _ }) => (drawn, sent)
   /* The box holds exactly what HazelDOM draws. */
   | Element(_)
@@ -254,7 +259,57 @@ let commit_tests = [
   ),
 ];
 
+/* Whether a keydown on the projector's box stops there, by the keys held
+   and whether its target is a text field. */
+let key_stopped = (~ctrl, ~meta, ~text_field): bool => {
+  let (box, _) = boxed({|Div([], [Input([])])|});
+  let stopped = ref(false);
+  let target =
+    Js_of_ocaml.Js.Unsafe.obj([|
+      (
+        "matches",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js.bool(text_field)),
+        ),
+      ),
+    |]);
+  /* Fields set directly: the keydown helper puts in a target of its own,
+     which has no `matches`. */
+  let field = (name, v) => (name, Js_of_ocaml.Js.Unsafe.inject(v));
+  H.trigger(
+    box,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      field("ctrlKey", Js_of_ocaml.Js.bool(ctrl)),
+      field("metaKey", Js_of_ocaml.Js.bool(meta)),
+      field("target", target),
+      field(
+        "stopPropagation",
+        Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+      ),
+    ],
+  );
+  stopped^;
+};
+
+/* Keys held, a text field aimed at or not, and whether the key stays in
+   the box. Undo must reach the editor while a button or slider has focus;
+   a text field keeps its own. */
+let key_table: list((string, bool, bool, bool, bool)) = [
+  ("a plain key", false, false, false, true),
+  ("Ctrl+Z on a control", true, false, false, false),
+  ("Cmd+Z on a control", false, true, false, false),
+  ("Ctrl+Z in a text field", true, false, true, true),
+];
+
+let key_tests =
+  List.map(key_table, ~f=((name, ctrl, meta, text_field, stays)) =>
+    test_case(name, `Quick, () =>
+      check(bool, "stays in the box", stays, key_stopped(~ctrl, ~meta, ~text_field))
+    )
+  );
+
 let tests = (
   "HTMLProj",
-  init_tests @ typing_tests @ draw_tests @ commit_tests,
+  init_tests @ typing_tests @ draw_tests @ commit_tests @ key_tests,
 );
