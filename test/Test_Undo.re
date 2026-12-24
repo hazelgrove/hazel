@@ -1278,11 +1278,7 @@ let tests = (
                   Settings.Store.serialize(settings_of(m)),
                 );
               check_settings("import took effect", imported, after);
-              check_settings(
-                "there is nothing to undo",
-                imported,
-                apply_with_scheduled(after, undo),
-              );
+              check(int, "there is nothing to undo", 0, undo_len(after));
             },
         );
       },
@@ -2041,7 +2037,6 @@ let tests = (
                     label,
                     leaves
                       ? [
-                          "MODE",
                           ScratchMode.Persist.slide_key("scratch", name),
                           ScratchMode.Persist.meta_key("scratch"),
                         ]
