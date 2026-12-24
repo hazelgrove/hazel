@@ -21,6 +21,7 @@ module Model = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
+    cached_pinned: option(list(Id.t)), /* The call that the last run was to look for */
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
@@ -44,6 +45,7 @@ module Model = {
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
+    cached_pinned: None,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
@@ -71,6 +73,7 @@ module Model = {
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
+        cached_pinned: None,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
@@ -257,11 +260,13 @@ module Update = {
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~is_edited: bool,
+        ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
         {
           cached_settings,
           elab,
           cached_targets,
+          cached_pinned,
           result,
           dynamics,
           incr_eval,
@@ -285,6 +290,33 @@ module Update = {
         statics.targets,
         cached_targets,
       );
+    /* Every run looks for the call pinned as it starts. A pin starts none,
+     * unless a run that did not look has finished without a sample of its call:
+     * one that was under way when it was pinned. */
+    let is_unknown = (pinned: option(list(Id.t))) =>
+      switch (Calc.get_value(result)) {
+      | ProgramResult.ResultOk({ state, _ }) =>
+        !
+          Shown.of_run(
+            {
+              ...Sample.Focus.init,
+              pinned,
+            },
+            EvaluatorState.get_probes(state),
+          ).
+            has_pinned_call
+      | ProgramResult.ResultFail(_)
+      | ProgramResult.ResultPending(_) => false
+      };
+    let pinned =
+      Option.equal(List.equal(Id.equal), pinned, cached_pinned)
+      || !(
+           Calc.is_new(settings)
+           || Calc.is_new(elab)
+           || Calc.is_new(targets)
+         )
+      && !is_unknown(pinned)
+        ? Calc.OldValue(cached_pinned) : NewValue(pinned);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -298,6 +330,7 @@ module Update = {
         EvalInfo.of_info_map(
           ~probe_all=Calc.get_value(settings).probe_all,
           ~targets=Calc.get_value(targets),
+          ~pinned=?Calc.get_value(pinned),
           statics.info_map,
         )
       );
@@ -307,7 +340,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc _ = pinned;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -518,6 +552,7 @@ module Update = {
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,
+        cached_pinned: pinned |> Calc.get_value,
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,

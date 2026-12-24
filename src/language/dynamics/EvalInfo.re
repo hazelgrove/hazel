@@ -5,12 +5,15 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
   | ProbeAll
-  | ProbeTargets(SubexpProbeTargets.t);
+  /* with the pinned call, if it is made within the subexpression */
+  | ProbeTargets(SubexpProbeTargets.t, option(list(Id.t)));
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
   | (ProbeAll, ProbeAll) => true
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
+  | (ProbeTargets(a, pin_a), ProbeTargets(b, pin_b)) =>
+    SubexpProbeTargets.equal(a, b)
+    && Option.equal(List.equal(Id.equal), pin_a, pin_b)
   | (ProbeAll, ProbeTargets(_))
   | (ProbeTargets(_), ProbeAll) => false
   };
@@ -25,12 +28,14 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets, /* IDs of expressions/patterns to sample */
+  pinned: option(list(Id.t)) /* A call to look for (Sample.Focus.pinned) */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  pinned: None,
 };
 
 let find_opt = (id: Id.t, map: t): option(entry) =>
@@ -53,28 +58,67 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool =>
+  switch (map.pinned) {
+  | Some([id, ...callers]) =>
+    Id.equal(id, app_id)
+    && List.equal(Id.equal, callers, CallStack.ids_of_stack(stack))
+  | Some([])
+  | None => false
+  };
+
+/* The application that the top level makes to come to the pinned call, and what
+ * it is in. */
+let around_pinned =
+    (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
+    : Id.Map.t(unit) =>
+  Option.bind(pinned, ~f=List.last)
+  |> Option.bind(~f=id =>
+       Id.Map.find(info_map, id)
+       |> Option.map(~f=info => [id, ...Info.ancestors_of(info)])
+     )
+  |> Option.value(~default=[])
+  |> List.fold_left(~init=Id.Map.empty, ~f=(ids, id) =>
+       Id.Map.set(ids, ~key=id, ~data=())
+     );
+
 let of_info_map =
-    (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
+    (
+      ~probe_all: bool,
+      ~targets: Sample.targets,
+      ~pinned: option(list(Id.t))=?,
+      info_map: StaticsBase.Map.t,
+    )
     : t => {
-  statics:
-    Id.Map.filter_map(info_map, ~f=info =>
-      switch (info) {
-      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => None
-      }
-    ),
-  targets,
+  let around_pinned = around_pinned(pinned, info_map);
+  {
+    statics:
+      Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+        switch (info) {
+        | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+          Some({
+            elab_term,
+            co_ctx,
+            probe_targets:
+              probe_all
+                ? ProbeAll
+                : ProbeTargets(
+                    probe_targets,
+                    Id.Map.mem(around_pinned, id) ? pinned : None,
+                  ),
+          })
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
+        }
+      ),
+    targets,
+    pinned,
+  };
 };

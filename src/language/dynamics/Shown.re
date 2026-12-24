@@ -25,11 +25,13 @@ module CalleeKey = {
 };
 
 /* The calls of a run: those that a sample was taken in or beneath, or that one
- * is the result of. */
+ * is the result of; and after them, by uid, those that only the run's word for
+ * the pinned call tells of (Sample.mk_pinned). */
 type run = {
   top: call,
   callees: Hashtbl.t((int, Id.t), call),
   calls: array(call), /* by uid */
+  n_sampled: int,
   samples: Id.Map.t(list((Sample.t, call))), /* each line's */
   /* Whether a call is one of a function with probed lines, also if it did not
      come to any. Library functions (map, fold_left) and unprobed helpers have
@@ -97,6 +99,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
     );
   };
   let fns = Hash_set.create((module Id.Key));
+  let pinned = ref([]);
   let samples =
     Id.Map.map(
       all,
@@ -104,6 +107,9 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
         List.filter_map(~f=(s: Sample.t) =>
           switch (s.origin) {
           | Print => None
+          | Pin =>
+            pinned := Option.to_list(Sample.call_of(s)) @ pinned^;
+            None;
           | Probe =>
             let c = call_of(s.call_stack);
             c.entered = min(c.entered, s.step_start);
@@ -114,6 +120,8 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
           }
         ),
     );
+  let n_sampled = n^;
+  List.iter(pinned^, ~f=stack => ignore(call_of(stack)));
   let calls = Array.of_list_rev(calls^);
   for (uid in Array.length(calls) - 1 downto 1) {
     let c = calls[uid];
@@ -132,6 +140,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
     top,
     callees,
     calls,
+    n_sampled,
     samples,
     has_lines: c => Option.exists(c.frame.fn_def_id, ~f=Hash_set.mem(fns)),
   };
@@ -242,7 +251,9 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
      pinned call's (they clicked another sample of its line, which shows them
      all). Where you are is the focus bar's position, but never above the first
      such call: the lines of those are hidden. */
-  let calls_that_ran = calls_on(run, calls);
+  let is_told_of = c =>
+    c.uid < run.n_sampled || List.exists(pinned_path, ~f=p => p.uid == c.uid);
+  let calls_that_ran = List.take_while(calls_on(run, calls), ~f=is_told_of);
   let n_outside =
     switch (pinned) {
     | None => Some(0)

@@ -43,7 +43,8 @@ type t = {
   /* the focus has the chosen sample, or a call that ran: the clicked one, or the
      one where the bar stands, or at the top level one that is remembered */
   is_on_something: bool,
-  /* the pinned call ran, if there is one */
+  /* the pinned call ran, if there is one: by a sample, or by the run's word
+     (Sample.mk_pinned) */
   has_pinned_call: bool,
 };
 

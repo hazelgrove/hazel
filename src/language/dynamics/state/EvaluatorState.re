@@ -252,6 +252,19 @@ let update =
             Option.fold(arg, ~init=state, ~f=(state, arg) =>
               record_enter(state, call_stack, ~frame=Some(frame), arg)
             );
+          let state =
+            EvalInfo.is_pinned(app_id, call_stack, eval_info)
+              ? record_event(
+                  state,
+                  ObsTrace.Minted(
+                    Sample.mk_pinned(
+                      ~step=state.step_count,
+                      ~frame,
+                      call_stack,
+                    ),
+                  ),
+                )
+              : state;
           (CallStack.add_entry(call_stack, frame), state);
         | RecordPartialArg(arg) => (
             call_stack,

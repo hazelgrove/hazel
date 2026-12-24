@@ -144,6 +144,7 @@ module Update = {
         },
         ~queue_worker,
         ~is_edited,
+        ~pinned=editor.editor.state.zipper.refractors.sample_focus.pinned,
         editor |> CodeEditable.Model.get_statics,
         result,
       );

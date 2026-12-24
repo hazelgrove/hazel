@@ -44,6 +44,8 @@ type session = {
   mutable undo: list((state, bool)),
   mutable redo: list((state, bool)),
   mutable steps: list(string),
+  /* the ids of all programs so far */
+  mutable known: Id.Map.t(unit),
   /* the probes that a request of the user's waits for, before the pass */
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
@@ -63,6 +65,14 @@ type step =
   | Ask(Id.t)
   | Toggle_probe
   | Other;
+
+/* What was deleted and typed again has other ids, but a result kept from before
+   (IncrEval compares without them) has samples of the call as it was. */
+let is_retyped = (s: session, call: list(Id.t)): bool =>
+  List.exists(call, ~f=id =>
+    Id.Map.mem(s.known, id)
+    && !Id.Map.mem(s.now.cell.editor.statics.info_map, id)
+  );
 
 let live = (s: session): Live.t => {
   queued: ref(s.now.queued),
@@ -91,25 +101,85 @@ let outer_part = (n, call: list(Id.t)) =>
   List.drop(call, List.length(call) - n);
 
 /* Slow and plain: a call ran if a sample was taken in or beneath it, or is
-   its result. The top level always did, also when a run stopped before its
-   first sample. */
+   its result. */
+let has_sample = (dynamics: Dynamics.Map.t, call: list(Id.t)): bool =>
+  Id.Map.exists(
+    dynamics,
+    ~f=
+      List.exists(~f=(s: Sample.t) => {
+        let stack = ids(s.call_stack);
+        switch (s.origin) {
+        /* what a print shows is no probe's sample */
+        | Print
+        | Pin => false
+        | Probe =>
+          List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
+          || Option.is_some(s.frame)
+          && List.equal(Id.equal, [s.syntax_id, ...stack], call)
+        };
+      }),
+  );
+
+/* The top level always did, also when a run stopped before its first sample.
+   Of the pinned call, and those that lead to it, the run itself says so. */
 let ran = (ed: editor, call: list(Id.t)): bool =>
   List.is_empty(call)
-  || Id.Map.exists(
-       ed.dynamics,
-       ~f=
-         List.exists(~f=(s: Sample.t) => {
-           let stack = ids(s.call_stack);
-           switch (s.origin) {
-           /* what a print shows is no probe's sample */
-           | Print => false
-           | Probe =>
-             List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
-             || Option.is_some(s.frame)
-             && List.equal(Id.equal, [s.syntax_id, ...stack], call)
-           };
-         }),
+  || has_sample(ed.dynamics, call)
+  || Option.exists(ed.z.refractors.sample_focus.pinned, ~f=pinned =>
+       List.is_suffix(pinned, ~suffix=call, ~equal=Id.equal)
+       && Id.Map.exists(
+            ed.dynamics,
+            ~f=
+              List.exists(~f=(s: Sample.t) =>
+                switch (s.origin) {
+                | Pin => List.equal(Id.equal, call_of(s), pinned)
+                | Print
+                | Probe => false
+                }
+              ),
+          )
      );
+
+let program = (cell: Web.CellEditor.Model.t): Exp.t =>
+  cell.editor.statics.elaborated;
+
+/* Whether a program makes a call, whatever the probes: from a run of its own,
+   from scratch, with every expression probed. Only of one that finishes. */
+let latest_calls: ref(option((Exp.t, Dynamics.Map.t))) = ref(None);
+let makes = (program: Exp.t, call: list(Id.t)): bool => {
+  let samples =
+    switch (latest_calls^) {
+    | Some((of_, samples)) when phys_equal(of_, program) => samples
+    | Some(_)
+    | None =>
+      let targets = ref(Sample.no_targets);
+      let probe = (continue, e: Exp.t): Exp.t => {
+        targets :=
+          Id.Map.set(
+            targets^,
+            ~key=Exp.rep_id(e),
+            ~data=Sample.empty_capture_spec,
+          );
+        continue(e);
+      };
+      ignore(TermBase.Exp.map_term(~f_exp=probe, program));
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=1_000_000,
+          ~eval_info=EvalInfo.of_targets(targets^),
+          ~env=Builtins.env_init,
+          program,
+        )
+      ) {
+      | LimitedCompleted((_, state)) =>
+        let samples = EvaluatorState.get_probes(state);
+        latest_calls := Some((program, samples));
+        samples;
+      | StepLimitExceeded => fail("a program that finished is endless")
+      };
+    };
+  has_sample(samples, call);
+};
 
 /* Where you are; or the clicked call, where a call was clicked on the line where
    it is called. */
@@ -265,7 +335,8 @@ module Law = {
       |> List.concat
       |> List.filter_map(~f=(s: Sample.t) =>
            switch (s.origin) {
-           | Print => None
+           | Print
+           | Pin => None
            | Probe =>
              let call =
                List.fold_right(s.call_stack, ~init=top, ~f=(f, c) =>
@@ -598,6 +669,10 @@ let check_step = (s: session, step: step, before: state) => {
   let focus = Live.focus(t);
   let request = Live.request(t);
   let run = run(s.now.cell);
+  s.known =
+    Id.Map.fold(ed.info_map, ~init=s.known, ~f=(~key, ~data as _, known) =>
+      Id.Map.set(known, ~key, ~data=())
+    );
   let promise = (msg, ok) => check(bool, msg, true, ok);
 
   let live_probes = probes(s.now.cell);
@@ -794,10 +869,10 @@ let check_step = (s: session, step: step, before: state) => {
     )
       when Option.is_none(focus.pinned) =>
     promise(
-      "a pin ends only with its probe, or its call in a finished run",
+      "a pin ends only with its probe, or when the program no longer makes its call",
       (
         switch (run) {
-        | Finished(_) => !ran(ed, pinned)
+        | Finished(_) => !makes(program(s.now.cell), pinned)
         | Stopped
         | Unsettled => false
         }
@@ -824,7 +899,13 @@ let check_step = (s: session, step: step, before: state) => {
   };
   switch (run, focus.pinned) {
   | (Finished(_), Some(pinned)) =>
-    promise("the pinned call ran", ran(ed, pinned));
+    promise(
+      "the program makes the pinned call",
+      makes(program(s.now.cell), pinned)
+      || is_retyped(s, pinned)
+      && has_sample(ed.dynamics, pinned),
+    );
+    promise("and the run says so", ran(ed, pinned));
     /* with the focus on it, or on a call around it */
     if (List.is_suffix(pinned, ~suffix=focused_call(focus), ~equal=Id.equal)
         && List.is_suffix(focus.calls, ~suffix=pinned, ~equal=Id.equal)) {
@@ -1654,7 +1735,13 @@ let in_argument = (s: session) => {
     && List.length(stack) >= List.length(call)
     && !List.is_suffix(stack, ~suffix=call, ~equal=Id.equal);
   };
-  let all = Live.editor(live(s)).dynamics |> Id.Map.data |> List.concat;
+  let all =
+    Live.editor(live(s)).dynamics
+    |> Id.Map.data
+    |> List.concat
+    |> List.filter(~f=(sample: Sample.t) =>
+         Sample.equal_origin(sample.origin, Probe)
+       );
   if (Option.is_none(Live.focus(live(s)).pinned)) {
     sample(s, sample =>
       Option.is_some(sample.frame)
@@ -1768,6 +1855,63 @@ let clear_all = (s: session) => {
   act(s, Clear_all, "clear all", Probe(RemoveAll));
   check(bool, "no probes", true, List.is_empty(probes(s.now.cell)));
   check(bool, "and no focus", false, has_focus(Live.focus(live(s))));
+};
+
+/* Pin the call around a line that Auto Probe shows at the caret, go to look at
+   other definitions, and come back: the pin is there all the while. */
+let pin_and_look_elsewhere = (s: session) => {
+  let settle = () => {
+    refresh(s);
+    answer(s, `Finish);
+  };
+  let pinned = () => Live.focus(live(s)).pinned;
+  set_mode(~mode=Caret, s);
+  let (row, col) = random_place(s);
+  caret(s, row, col);
+  settle();
+  if (Option.is_none(pinned())) {
+    Option.iter(
+      sample(s, sample => !List.is_empty(sample.call_stack)),
+      ~f=((_, sample)) =>
+      act(
+        s,
+        By_hand,
+        "pin the call around "
+        ++ Test_Evaluator_Probes.format_sample_value(sample.value),
+        Project(SampleFocus(TogglePin(enclosing_call(sample)))),
+      )
+    );
+  };
+  Option.iter(
+    pinned(),
+    ~f=call => {
+      /* unless it is of what was there before the program was retyped */
+      let stays = msg =>
+        switch (run(s.now.cell)) {
+        | Finished(_) when !makes(program(s.now.cell), call) => ()
+        | Finished(_)
+        | Stopped
+        | Unsettled =>
+          check(
+            option(list(testable(Id.pp, Id.equal))),
+            msg,
+            Some(call),
+            pinned(),
+          )
+        };
+      for (_ in 0 to int(s, 3)) {
+        let (row, col) = random_place(s);
+        caret(s, row, col);
+        if (int(s, 3) > 0) {
+          settle();
+        };
+        stays("the pin stays when the caret goes elsewhere");
+      };
+      caret(s, row, col);
+      settle();
+      stays("and when it comes back");
+    },
+  );
 };
 
 let is_call = (sample: Sample.t) => Option.is_some(sample.frame);
@@ -1925,6 +2069,7 @@ let session = (~seed, ~steps, code) => {
     undo: [],
     redo: [],
     steps: [],
+    known: Id.Map.empty,
     requested: [],
     mode: All,
     rng: Random.State.make([|seed|]),
@@ -1947,6 +2092,15 @@ let session = (~seed, ~steps, code) => {
       };
       for (_ in 1 to steps) {
         step(s);
+      };
+      refresh(s);
+      answer(s, `Finish);
+      /* after the steps, so that a seed's are the same as without */
+      for (_ in 1 to 3) {
+        pin_and_look_elsewhere(s);
+        for (_ in 1 to 4) {
+          step(s);
+        };
       };
       refresh(s);
       answer(s, `Finish);

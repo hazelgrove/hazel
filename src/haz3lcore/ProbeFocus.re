@@ -66,7 +66,8 @@
  *     (in any way in which that would end a pin)
  *   - no probes are left, or the probes are cleared
  * A call is in a run if a sample was taken in it or beneath it, or is its
- * result; an application that comes to no call, as a constructor's or one whose
+ * result, or if it is or leads to the pinned call and the run made that; an
+ * application that comes to no call, as a constructor's or one whose
  * argument does not match, is none. One that an edit makes a call of another
  * function stays the focused one; one that it makes no call at all is gone.
  *
@@ -79,7 +80,9 @@
  *
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
  * focus or takes away the probe of the pinned call, when no probes are left, or
- * when the pinned call is not in a finished run. It does not matter how
+ * when a finished run did not make the pinned call. The run itself says whether
+ * it did (Sample.mk_pinned), so it does not matter where the probes are: a call
+ * without any in it keeps its pin. It does not matter how
  * the probe is taken away (ProbePerform.changing_probes): switched off, hidden,
  * replaced by the type or by another probe on its line, or gone with Auto Probe
  * when that is turned off. But Auto Probe following the caret to another

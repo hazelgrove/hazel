@@ -29,7 +29,8 @@ module Env: {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
-  | Print;
+  | Print
+  | Pin;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int,
@@ -59,6 +60,9 @@ let mk:
     capture_spec
   ) =>
   t;
+/* That a run has made the pinned call, which it says also if no probe looks. Of
+   no line: its id is no probe's. */
+let mk_pinned: (~step: int, ~frame: CallStack.frame, CallStack.t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 module Map: {

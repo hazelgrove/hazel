@@ -10,6 +10,7 @@ module Model: {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
     cached_targets: Util.Calc.saved(Language.Sample.targets),
+    cached_pinned: option(list(Language.Id.t)),
     result:
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
@@ -62,6 +63,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~is_edited: bool,
+      ~pinned: option(list(Language.Id.t)),
       Haz3lcore.CachedStatics.t,
       Model.t
     ) =>

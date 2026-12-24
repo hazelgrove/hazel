@@ -98,7 +98,8 @@ module Env = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
-  | Print; /* Print statements for probes study */
+  | Print /* Print statements for probes study */
+  | Pin; /* See mk_pinned */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
@@ -150,6 +151,21 @@ let mk =
   step_start,
   step_end,
 };
+
+/* That a run has made the pinned call, which it says also if no probe looks. Of
+ * no line: its id is no probe's. */
+let mk_pinned = (~step: int, ~frame: CallStack.frame, stack: CallStack.t): t =>
+  mk(
+    ~origin=Pin,
+    ~frame=Some(frame),
+    ~step_start=step,
+    ~step_end=step,
+    Id.invalid,
+    Tuple([]) |> DHExp.fresh,
+    Environment.empty,
+    stack,
+    empty_capture_spec,
+  );
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;

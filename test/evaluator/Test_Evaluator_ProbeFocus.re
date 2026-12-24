@@ -695,6 +695,42 @@ module Live = {
     check(focus_testable, msg, focus(expected), focus(t));
 };
 
+/* rows: 1 a, 2 a * 2, 5 b, 6 b * 3, 8 r, 9 s */
+let two_functions = "let f(x) =\nlet a = x + 1 in\na * 2\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(5) in\nlet s = g(1) in\nr + s";
+
+/* A cell where Auto Probe follows the caret. */
+module At_caret = {
+  let mode = Haz3lcore.AutoProbe.Caret;
+  /* what follows leaves the runs that wait in t alone */
+  let from = (t: Live.t): Live.t => {
+    ...t,
+    queued: ref(t.queued^),
+  };
+  let act = (action, t) => Live.act(~autoprobe_mode=mode, action, from(t));
+  let finish = t => Live.finish(~autoprobe_mode=mode, from(t));
+  let move = (row, col) => act(Move(Point(Live.point(row, col), None)));
+  /* the caret in f, on the first of its lines */
+  let in_f = (~row=1, code) => Live.load(code) |> move(row, 5) |> finish;
+  /* or unpin */
+  let pin = call => act(Project(SampleFocus(TogglePin(call))));
+  let retype = (~row, ~from, ~until, text, t) => {
+    let point = Live.point;
+    let t =
+      t
+      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
+      |> act(Destruct(Local(Left, ByChar)));
+    String.to_list(text)
+    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+  };
+  let has_pin = (msg, call, t) =>
+    check(
+      option(list(testable(Id.pp, Id.equal))),
+      msg,
+      call,
+      Live.focus(t).pinned,
+    );
+};
+
 /* `f(1)` run once, then edited to `f(1) + f(2)` with a focus request on
    its probe, as adding or focusing one leaves it. */
 let run_then_edit = (~queued) => {
@@ -2963,6 +2999,147 @@ classify(5)|},
       },
     ),
     test_case(
+      "A pin set inside a function stays when the caret goes to another",
+      `Quick,
+      () => {
+        let t = At_caret.in_f(two_functions);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let pinned = At_caret.pin(call, t);
+        check(int, "a pin starts no run", 0, List.length(pinned.queued^));
+        let in_g = pinned |> At_caret.move(5, 5);
+        At_caret.has_pin("before the run", Some(call), in_g);
+        let in_g = At_caret.finish(in_g);
+        At_caret.has_pin("in g", Some(call), in_g);
+        Live.shows(in_g, [(5, "⍟"), (6, "⍟")]);
+        check(
+          list(option(string)),
+          "the bar names the pinned call",
+          [Some("f")],
+          {
+            let ed = Live.editor(in_g);
+            Shown.of_run(ed.z.refractors.sample_focus, ed.dynamics).bar
+            |> List.map(~f=(f: CallStack.frame) => f.name);
+          },
+        );
+        /* an edit there runs f(5) no more than it must */
+        let edited =
+          in_g
+          |> At_caret.retype(~row=5, ~from=12, ~until=14, "20")
+          |> At_caret.finish;
+        At_caret.has_pin("g edited", Some(call), edited);
+        let back = edited |> At_caret.move(1, 5) |> At_caret.finish;
+        At_caret.has_pin("back in f", Some(call), back);
+        Live.shows(back, [(1, "6"), (2, "12")]);
+        /* unpinned in g, no probe tells of f(5), and the focus is g's */
+        let unpinned = in_g |> At_caret.pin(call);
+        check(int, "nor does unpinning", 0, List.length(unpinned.queued^));
+        At_caret.has_pin("unpinned", None, unpinned);
+        Live.shows(unpinned, [(5, "11"), (6, "33")]);
+      },
+    ),
+    test_case(
+      "A pin ends with its call, also where no probe looks",
+      `Quick,
+      () => {
+        /* rows: 0 c, 2 a, 3 a * 2, 6 b, 7 b * 3, 9 r */
+        let t =
+          At_caret.in_f(
+            ~row=2,
+            "let c = true in\nlet f(x) =\nlet a = x + 1 in\na * 2\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = if c then f(5) else 0 in\nlet s = g(1) in\nr + s",
+          );
+        let call = enclosing_call(Live.sample(2, 0, t));
+        let in_g =
+          t |> At_caret.pin(call) |> At_caret.move(6, 5) |> At_caret.finish;
+        At_caret.has_pin("in g", Some(call), in_g);
+        let set_c = (~from, ~until, value) =>
+          At_caret.retype(~row=0, ~from, ~until, value);
+        let off = in_g |> set_c(~from=8, ~until=12, "false");
+        At_caret.has_pin("until the next result", Some(call), off);
+        /* the call is back before any run was without it */
+        let on = t =>
+          t |> set_c(~from=8, ~until=13, "true") |> At_caret.finish;
+        At_caret.has_pin("no run was without it", Some(call), on(off));
+        let gone = At_caret.finish(off);
+        At_caret.has_pin("c is false", None, gone);
+        At_caret.has_pin("an ended pin does not come back", None, on(gone));
+        /* the call deleted: typed again, it is another one */
+        let deleted =
+          in_g |> At_caret.retype(~row=9, ~from=18, ~until=22, "7");
+        At_caret.has_pin("f(5) deleted", None, At_caret.finish(deleted));
+        At_caret.has_pin(
+          "f(5) typed anew",
+          None,
+          in_g
+          |> At_caret.retype(~row=9, ~from=18, ~until=22, "f(5)")
+          |> At_caret.finish,
+        );
+        /* with another argument it is the same */
+        At_caret.has_pin(
+          "f(6)",
+          Some(call),
+          in_g
+          |> At_caret.retype(~row=9, ~from=20, ~until=21, "6")
+          |> At_caret.finish,
+        );
+      },
+    ),
+    test_case(
+      "A call pinned while a run is under way that does not look for it",
+      `Quick,
+      () => {
+        let t = At_caret.in_f(two_functions);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        /* the run for g's lines has started, and those of f are still known */
+        let in_g = t |> At_caret.move(5, 5);
+        let pinned = At_caret.pin(call, in_g);
+        check(int, "one run", 1, List.length(pinned.queued^));
+        let t = At_caret.finish(pinned);
+        At_caret.has_pin("it does not say", Some(call), t);
+        check(int, "so another looks", 1, List.length(t.queued^));
+        let t = At_caret.finish(t);
+        At_caret.has_pin("the call was made", Some(call), t);
+        check(int, "and no more", 0, List.length(t.queued^));
+        /* the same, with the call deleted */
+        let t =
+          At_caret.in_f(two_functions)
+          |> At_caret.retype(~row=8, ~from=8, ~until=12, "7");
+        let t = At_caret.pin(call, t) |> At_caret.finish |> At_caret.finish;
+        At_caret.has_pin("the call was not made", None, t);
+        check(int, "and that is all", 0, List.length(t.queued^));
+      },
+    ),
+    test_case(
+      "A result kept from a run without the pin does not end it",
+      `Quick,
+      () => {
+        let t = At_caret.in_f(two_functions);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let in_g =
+          t |> At_caret.pin(call) |> At_caret.move(5, 5) |> At_caret.finish;
+        /* unpinned, f(5) evaluated with a probe, and then with none: its result
+           is kept, and nothing says that the call was made */
+        let without =
+          in_g
+          |> At_caret.pin(call)
+          |> At_caret.move(1, 5)
+          |> At_caret.finish
+          |> At_caret.move(5, 5)
+          |> At_caret.finish;
+        At_caret.has_pin("unpinned", None, without);
+        /* undo brings back the pin, with what the last run kept */
+        let restored = {
+          ...without,
+          cell: {
+            ...without.cell,
+            editor: in_g.cell.editor,
+          },
+        };
+        let t = restored |> Live.pass(~autoprobe_mode=Caret);
+        let t = List.is_empty(t.queued^) ? t : At_caret.finish(t);
+        At_caret.has_pin("the pin", Some(call), t);
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {
@@ -3595,7 +3772,7 @@ classify(5)|},
       },
     ),
     test_case(
-      "A print does not keep a pin whose call has no probes left",
+      "A pin stays when the last probe in its call is taken away",
       `Quick,
       () => {
         let off = Haz3lcore.AutoProbe.Off;
@@ -3630,10 +3807,11 @@ classify(5)|},
           Option.is_some(Live.focus(pinned).pinned),
         );
         let t = pinned |> probe(2, 5) |> Live.finish(~autoprobe_mode=off);
+        /* the program makes the call as before, and the user has not ended it */
         check(
           bool,
-          "and not when no probe is left in it",
-          false,
+          "also when no probe is left in it",
+          true,
           Option.is_some(Live.focus(t).pinned),
         );
       },
