@@ -58,17 +58,29 @@ let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
   | _ => None
   };
 
-/* The msg a payload event makes: the handler applied to the payload. */
+/* A handler runs inside the browser's event, so past this it is dropped. */
+let handler_step_limit = 100000;
+
+/* The msg a payload event makes: the handler applied to the payload. A
+   handler that loops would freeze the editor, so one that runs past
+   handler_step_limit makes none. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   try(
-    Ok(
-      fst(
-        Evaluator.evaluate(
-          ~env=Builtins.env_init,
-          Exp.ap(Forward, handler, payload),
-        ),
-      ),
-    )
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=handler_step_limit,
+        ~env=Builtins.env_init,
+        Exp.ap(Forward, handler, payload),
+      )
+    ) {
+    | LimitedCompleted((msg, _)) => Ok(msg)
+    | StepLimitExceeded =>
+      Error(
+        "ran more than "
+        ++ string_of_int(handler_step_limit)
+        ++ " steps, too long to run in the editor",
+      )
+    }
   ) {
   | exn => Error(Exn.to_string(exn))
   };

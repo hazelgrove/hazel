@@ -303,24 +303,29 @@ let namespace_tests =
     )
   );
 
-/* Handlers, payloads, and the msgs they make. */
-let dispatch_table: list((string, DHExp.t, string)) =
+/* Handlers, payloads, and the msgs they make. None: the handler makes no
+   msg, so its event dispatches nothing. */
+let dispatch_table: list((string, DHExp.t, option(string))) =
   IdTagged.FreshGrammar.Exp.[
-    ({|fun s -> int_of_string(s) + 1|}, string("41"), "42"),
-    ({|fun s -> s ++ "!"|}, string("hi"), {|"hi!"|}),
-    ({|fun (x, y) -> x * y|}, tuple([int(6), int(7)]), "42"),
+    ({|fun s -> int_of_string(s) + 1|}, string("41"), Some("42")),
+    ({|fun s -> s ++ "!"|}, string("hi"), Some({|"hi!"|})),
+    ({|fun (x, y) -> x * y|}, tuple([int(6), int(7)]), Some("42")),
+    /* It never returns, and is stopped at the step limit. */
+    ({|fun s -> let loop = fun x -> loop(x) in loop(s)|}, string("x"), None),
   ];
 
 let dispatch_tests =
   List.map(dispatch_table, ~f=((handler, payload, expected)) =>
     test_case(handler, `Quick, () =>
       check(
-        result(Test_Evaluator_Prelude.dhexp_typ, string),
+        option(Test_Evaluator_Prelude.dhexp_typ),
         "msg",
-        Ok(Test_Evaluator_Prelude.parse_and_evaluate(expected)),
-        HazelDOM.msg_of(
-          Test_Evaluator_Prelude.parse_and_evaluate(handler),
-          payload,
+        Option.map(expected, ~f=Test_Evaluator_Prelude.parse_and_evaluate),
+        Result.ok(
+          HazelDOM.msg_of(
+            Test_Evaluator_Prelude.parse_and_evaluate(handler),
+            payload,
+          ),
         ),
       )
     )

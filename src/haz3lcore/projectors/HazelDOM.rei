@@ -7,7 +7,7 @@ open Language;
 type t = {inject: DHExp.t => Ui_effect.t(unit)};
 
 /* The msg a payload event makes: the handler applied to the payload,
-   evaluated; an error if evaluation raises. */
+   evaluated; an error if evaluation raises or runs past a step limit. */
 let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
 
 /* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
