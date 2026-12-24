@@ -202,6 +202,57 @@ let test_e_let_pair = () => {
   );
 };
 
+/* The variable rules ask for a variable, even if the context says the type of
+   something else. */
+let test_var_rules = () =>
+  List.iter(
+    [(Rule.T_Var, ":"), (S_Var, "=>")],
+    ~f=((rule, judge)) => {
+      let step = (verdict, e) =>
+        verdict(
+          rule,
+          "[" ++ e ++ " : Num] |- " ++ e ++ " " ++ judge ++ " Num",
+          [],
+        );
+      step(correct, "x");
+      step(wrong, "1");
+    },
+  );
+
+/* A blank binder of a type is not yet right, but can be filled in. */
+let test_blank_type_binder = () => {
+  let e = (term: Drv.Exp.term) => Drv.Exp.fresh(term);
+  let num: Drv.Typ.t = Drv.Typ.fresh(Num);
+  let blank: Drv.TPat.t = IdTagged.fresh(Hole(EmptyHole): Drv.TPat.term);
+  let entails = t => e(Entail(e(Ctx([])), e(Type(t))));
+  let res =
+    RuleVerify.verify(
+      RuleSpec.of_spec(TV_Rec),
+      (entails(Drv.Typ.fresh(Rec(blank, num))), [entails(num)]),
+    );
+  check(bool, "not correct", false, List.is_empty(res));
+  check(
+    bool,
+    "partly correct",
+    true,
+    RuleVerify.all_partial_correct(res) |> Option.is_some,
+  );
+};
+
+/* What the student sees of a side condition that extends the context. */
+let test_binding_side_condition = () =>
+  check(
+    list(string),
+    "side condition",
+    ["gamma'=(x:t_def)::gamma"],
+    RuleSpec.of_spec(T_Let).tests
+    |> List.map(~f=test =>
+         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         |> Printer.of_segment(~holes="?", _)
+         |> String.filter(~f=c => !Char.equal(c, ' '))
+       ),
+  );
+
 let test_roll_open_type = () => {
   let t = "(rec a -> (c + rec c -> a))";
   let unrolled = binder => "(c + rec " ++ binder ++ " -> " ++ t ++ ")";
@@ -209,6 +260,26 @@ let test_roll_open_type = () => {
   wrong(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("c")]);
   correct(T_Unroll, "|- unroll(z) : " ++ unrolled("d"), ["|- z : " ++ t]);
   wrong(T_Unroll, "|- unroll(z) : " ++ unrolled("c"), ["|- z : " ++ t]);
+
+  /* Unrolling replaces the variable in every form of type. */
+  List.iter(
+    [
+      (a => "(" ++ a ++ " -> Num)", "(Num -> Num)"),
+      (a => "(Num * " ++ a ++ ")", "(Num * Num)"),
+    ],
+    ~f=((body, unchanged)) => {
+      let t = "(rec a -> " ++ body("a") ++ ")";
+      let step = (verdict, unrolled) =>
+        verdict(
+          Rule.T_Unroll,
+          "|- unroll(z) : " ++ unrolled,
+          ["|- z : " ++ t],
+        );
+      step(correct, body(t));
+      step(wrong, body("a"));
+      step(wrong, unchanged);
+    },
+  );
 };
 
 let test_contexts = () => {
@@ -354,6 +425,29 @@ let test_bound_names = () => {
   let body = "(fun (y : Num) -> x + y)";
   step(correct, body, "(fun (z : Num) -> y + z)");
   step(wrong, body, "(fun (z : Bool) -> y + z)");
+
+  /* A binder with an annotation is not one without. */
+  let body = "(fun (u : Num) -> x)";
+  step(correct, body, "(fun (w : Num) -> y)");
+  step(wrong, body, "(fun w -> y)");
+  step(wrong, "(fun u -> x)", "(fun (w : Num) -> y)");
+
+  /* Substitution reaches into every form. */
+  List.iter(
+    [
+      a => "(-" ++ a ++ ")",
+      a => "(if " ++ a ++ " then 1 else 2)",
+      a => "(if True then " ++ a ++ " else " ++ a ++ ")",
+      a => a ++ ".fst",
+      a => a ++ ".snd",
+      a => "roll(" ++ a ++ ")",
+      a => "unroll(" ++ a ++ ")",
+    ],
+    ~f=form => {
+      step(correct, form("x"), form("y"));
+      step(wrong, form("x"), form("x"));
+    },
+  );
 
   /* The same between a premise and the conclusion. */
   let applied = f =>
@@ -1096,7 +1190,18 @@ let tests = (
     test_case("A_Case_GT checks the branches", `Quick, test_a_case_gt),
     test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
-    test_case("unrolling an open type", `Quick, test_roll_open_type),
+    test_case("unrolling a type", `Quick, test_roll_open_type),
+    test_case("the variable rules take a variable", `Quick, test_var_rules),
+    test_case(
+      "a blank type binder is partly correct",
+      `Quick,
+      test_blank_type_binder,
+    ),
+    test_case(
+      "a side condition that binds, as shown",
+      `Quick,
+      test_binding_side_condition,
+    ),
     test_case("names of bound variables", `Quick, test_bound_names),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
     test_case(
