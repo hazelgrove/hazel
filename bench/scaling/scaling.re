@@ -53,7 +53,10 @@ type stage =
   | MoveStart
   | MoveEnd
   | SelectToStart
-  | SelectToEnd;
+  | SelectToEnd
+  /* Pasting the family's size in items at the caret of one of
+     Families.pastes, given by its name */
+  | Paste(string);
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -70,6 +73,7 @@ let stage_name = (stage: stage): string =>
   | MoveEnd => "move to end"
   | SelectToStart => "select to start"
   | SelectToEnd => "select to end"
+  | Paste(name) => "paste into " ++ name
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -86,7 +90,8 @@ let expected = (stage: stage): float =>
   | MoveStart
   | MoveEnd
   | SelectToStart
-  | SelectToEnd => 1.
+  | SelectToEnd
+  | Paste(_) => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
@@ -268,9 +273,9 @@ let with_caret_at =
 };
 
 /* The work of selecting all of a program, of formatting it with the caret at
-   its end and with all of it selected, and of taking the caret or a selection
-   from one end of it to the other. */
-let measure_actions = (text: string): list((stage, int)) => {
+   its end and with all of it selected, of taking the caret or a selection
+   from one end of it to the other, and of pasting N items into small ones. */
+let measure_actions = (text: string, n: int): list((stage, int)) => {
   let at_end = EditorWork.zipper_of(text);
   let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, int) => {
     let syntax = CachedSyntax.init(zipper);
@@ -304,6 +309,21 @@ let measure_actions = (text: string): list((stage, int)) => {
     (MoveEnd, snd(perform(Move(End), at_start))),
     (SelectToStart, snd(perform(Select(Resize(Start)), at_end))),
     (SelectToEnd, snd(perform(Select(Resize(End)), at_start))),
+    ...List.map(
+         ({ before, after, items }: Families.paste) => {
+           let rec left = (k, z) =>
+             k == 0
+               ? z : left(k - 1, Option.get(Move.local(ByChar, Left, z)));
+           let z =
+             left(
+               String.length(after),
+               Option.get(Parser.to_zipper(~root=Exp, before ++ after)),
+             );
+           let (_, work) = perform(Paste(items(n)), z);
+           (Paste(before ++ "|" ++ after), work);
+         },
+         Families.pastes,
+       ),
   ];
 };
 
@@ -410,7 +430,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
   switch (family.edit_after) {
   | Some(edit_after) => measure_stages(edit_after(n), text)
-  | None => measure_actions(text)
+  | None => measure_actions(text, n)
   };
 };
 
