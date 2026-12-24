@@ -1,0 +1,8 @@
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083-dev.log:FAIL Pattern completion does not offer a hole marker
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083-dev.log:   Expected: `None'
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083-dev.log:   Received: `Some "ole"'
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083-dev.log:4 failures! in 7.280s. 114 tests run.
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083u-dev.log:FAIL let: a free variable named $hole is not a hole
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083u-dev.log:   Expected: `["x"]'
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083u-dev.log:   Received: `[]'
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3083u-dev.log:2 failures! in 1.254s. 61 tests run.

@@ -1,0 +1,31 @@
+diff --git a/test/Test_TyDi.re b/test/Test_TyDi.re
+index cca36cc588..797fba7321 100644
+--- a/test/Test_TyDi.re
++++ b/test/Test_TyDi.re
+@@ -808,6 +808,26 @@ let pattern_tests = (
+       ~code="let fo¦ = 1 in foo + ?",
+       ~expect=Some("o"),
+     ),
++    tydi_test(
++      ~name="RECHECK function parameter",
++      ~code="fun $h¦ -> ?",
++      ~expect=None,
++    ),
++    tydi_test(
++      ~name="RECHECK case rule",
++      ~code="case 1 | $h¦ => ? end",
++      ~expect=None,
++    ),
++    tydi_test(
++      ~name="RECHECK hole in a nested scope",
++      ~code="let $h¦ = 1 in let y = ? in y",
++      ~expect=None,
++    ),
++    tydi_test(
++      ~name="RECHECK bare dollar",
++      ~code="let $¦ = 1 in ?",
++      ~expect=None,
++    ),
+   ],
+ );
+ 
