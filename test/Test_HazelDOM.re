@@ -263,6 +263,46 @@ let render_tests =
     )
   );
 
+/* The namespace of the last of a path of tags from the page down, decided
+   at each step as the renderer decides it. */
+let namespace_at = (path: list(string)): string =>
+  switch (
+    List.fold(
+      path,
+      ~init=(HazelDOM.Html, HazelDOM.Html),
+      ~f=((_, parent), tag) => {
+        let ns = HazelDOM.namespace_of(~parent, tag);
+        (ns, HazelDOM.kids_namespace(ns, tag));
+      },
+    )
+  ) {
+  | (HazelDOM.Html, _) => "HTML"
+  | (HazelDOM.Svg, _) => "SVG"
+  };
+
+/* Paths of tags, and the namespace the last is made in. Made in the wrong
+   one, an element draws nothing. */
+let namespace_table: list((list(string), string)) = [
+  (["svg"], "SVG"),
+  (["svg", "filter", "feGaussianBlur"], "SVG"),
+  (["svg", "rect", "animate"], "SVG"),
+  (["svg", "a"], "SVG"),
+  (["a"], "HTML"),
+  (["div", "a"], "HTML"),
+  (["title"], "HTML"),
+  (["svg", "title"], "SVG"),
+  (["svg", "foreignObject"], "SVG"),
+  (["svg", "foreignObject", "div"], "HTML"),
+  (["svg", "foreignObject", "svg", "circle"], "SVG"),
+];
+
+let namespace_tests =
+  List.map(namespace_table, ~f=((path, expected)) =>
+    test_case(String.concat(~sep=" > ", path), `Quick, () =>
+      check(string, "namespace", expected, namespace_at(path))
+    )
+  );
+
 /* Handlers, payloads, and the msgs they make. */
 let dispatch_table: list((string, DHExp.t, string)) =
   IdTagged.FreshGrammar.Exp.[
@@ -704,6 +744,7 @@ let tests = (
   @ typing_tests
   @ eval_tests
   @ render_tests
+  @ namespace_tests
   @ dispatch_tests
   @ event_tests
   @ livelit_tests

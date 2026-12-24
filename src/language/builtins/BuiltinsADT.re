@@ -274,8 +274,9 @@ module HTML = {
         /* Breaks */
         ("Br", None),
         ("Hr", Some(attrs_only())),
-        /* Any other tag: Node(tag, attrs, children). SVG tags are made in
-           the SVG namespace. */
+        /* Any other tag: Node(tag, attrs, children). Made in the SVG
+           namespace from an svg down, but not inside a foreignObject, as
+           the browser's parser makes it (HazelDOM.namespace_of). */
         ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
       ]),
     );
