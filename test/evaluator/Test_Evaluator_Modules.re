@@ -237,6 +237,14 @@ let test_module_of_one_value =
         "1",
         {|let x : (a={ let y : Int }, b=Int) = ({ let y = 1 }, 2) in x.a.y|},
       );
+      parse_and_evaluate_test(
+        "(m={ let x = 1 })",
+        {|(({ let x = 1 } : ?) : (m = { let x : Int }))|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let f = fun (m = x : { let a : Int }) -> x.a in let g : ? = f in g({ let a = 1 })|},
+      );
     },
   );
 

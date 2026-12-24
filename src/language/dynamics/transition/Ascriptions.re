@@ -220,6 +220,8 @@ let rec is_cast_callable = (d: DHExp.t): bool =>
 let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   switch (DHExp.term_of(d)) {
   | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
+  | Module(items) =>
+    Mod.value_bindings(items) |> Option.map(~f=List.map(~f=snd))
   | ListLit(ds) => Some(ds)
   | Cons(d1, d2) => Some([d1, d2])
   | Atom(_)
@@ -268,7 +270,6 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BinOp(_)
   | Match(_)
   | TupleExtension(_)
-  | Module(_)
   | ModuleExp(_) => None
   }
 and is_function = (d: DHExp.t): bool =>
