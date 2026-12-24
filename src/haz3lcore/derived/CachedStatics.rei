@@ -7,6 +7,7 @@ type t = {
   warning_ids: list(Language.Id.t),
   completion: option(MakeTerm.completion_snapshot),
   targets: Language.Sample.targets,
+  probe_ids: Util.Id.Map.t(unit),
 };
 let empty: t;
 let compute_targets:

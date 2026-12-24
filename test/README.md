@@ -194,6 +194,10 @@ It holds steps and nodes for:
   (`typed_rows`), which should cross as itself rather than be copied (#2679):
   a copy costs no extra steps, so only its node budget would catch it.
 
+It also holds the editor to no nodes, and no new statics, for a caret move and
+for a key pressed while statics waits, at 100 and at 400 bindings, with and
+without `probe_all`: work at every key that nothing needs.
+
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
