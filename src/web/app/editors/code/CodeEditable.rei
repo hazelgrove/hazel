@@ -148,6 +148,7 @@ module View: {
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
+      ~menu_takes: ContextMenu.command => bool=?,
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,

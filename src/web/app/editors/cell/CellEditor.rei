@@ -5,6 +5,7 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
+  let with_editor: (Haz3lcore.Editor.t, t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -21,7 +22,13 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
-  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  type mode =
+    | Editable
+    | ReadOnly
+    | ProveOnly;
+  let menu_takes: (mode, ContextMenu.command) => bool;
+  let update:
+    (~settings: Settings.t, ~mode: mode=?, t, Model.t) => Updated.t(Model.t);
   /* The run that the result's dynamics come from; Unsettled also while an
      edit's deferred statics are waiting. */
   let run: Model.t => Language.Dynamics.run;
@@ -58,6 +65,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~mode: Update.mode=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

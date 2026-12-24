@@ -34,6 +34,9 @@ module Update: {
     | MoveToNextExercise
     | MoveToPrevExercise
     | Change_report_view;
+  /* What a student's or instructor's cell at this position takes. */
+  let cell_mode:
+    (~instructor_mode: bool, Tutorial.pos) => CellEditor.Update.mode;
   let update:
     (~settings: Settings.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);
