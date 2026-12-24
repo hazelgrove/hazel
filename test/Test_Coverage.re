@@ -682,18 +682,50 @@ case x
 end|},
   );
 
-/* The Menhir parser reads no negative float patterns, so these parse
-   with the editor's parser. */
-let has_redundant_arm = (name, src, expected) =>
-  test_case(name, `Quick, () =>
-    check(
-      bool,
-      src,
-      expected,
-      statics(parse_exp(src))
-      |> collect_errors
-      |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
-    )
+/* Which branches of [src]'s only match are redundant, counted from 1. The
+   Menhir parser reads no negative float patterns, so these parse with the
+   editor's parser. */
+let redundant_branches = (name, src, expected: list(int)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let map = statics(exp);
+      let matches = ref([]);
+      let _: Exp.t =
+        Exp.map_term(
+          ~f_exp=
+            (continue, e) => {
+              switch (Exp.term_of(e)) {
+              | Match(_, rules) => matches := [rules, ...matches^]
+              /* only matches have branches */
+              | _ => ()
+              };
+              continue(e);
+            },
+          exp,
+        );
+      let is_redundant = ((p, _)) =>
+        switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+        | Some(info) =>
+          List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+        | None => fail("no info for " ++ Pat.show(p))
+        };
+      switch (matches^) {
+      | [rules] =>
+        check(
+          list(int),
+          src,
+          expected,
+          List.filter_mapi(rules, ~f=(i, rule) =>
+            is_redundant(rule) ? Some(i + 1) : None
+          ),
+        )
+      | [] => fail("no match in " ++ src)
+      | [_, _, ..._] => fail("several matches in " ++ src)
+      };
+    },
   );
 
 /* The distinct witnesses that [src]'s inexhaustive matches report. A term's
@@ -1030,20 +1062,95 @@ let exhaustive_column_tests =
     ),
   ];
 
+/* An arm is redundant only "if that branch will never be matched no matter how
+   the pattern holes are filled" (Yuan et al., Theorem 4.10): its own holes
+   count as wildcards, and an arm with a hole covers nothing for later ones. */
+let holes_redundancy_tests =
+  [
+    ("a hole before", "case 5 | ? => 1 | 5 => 2 | _ => 3 end", []),
+    (
+      "a hole before, in a column that another arm covers",
+      "case (5, true) | (?, true) => 1 | (_, false) => 2 | (5, true) => 3 | _ => 4 end",
+      [],
+    ),
+    (
+      "the same without the arm that covers the column",
+      "case (5, true) | (?, true) => 1 | (5, true) => 3 | _ => 4 end",
+      [],
+    ),
+    (
+      "a hole before, in a constructor's argument",
+      "type T = A + B((Int, Bool)) in case A | B((?, true)) => 1 | A => 2 | B((_, false)) => 3 | B((3, true)) => 4 | B(_) => 5 end",
+      [],
+    ),
+    (
+      "a hole before, and an arm that covers alone",
+      "case (true, 5) | (true, ?) => 1 | (_, 5) => 2 | (true, 5) => 3 | _ => 4 end",
+      [3],
+    ),
+    ("only the arm itself", "case 5 | _ => 1 | ? => 2 end", [2]),
+    (
+      "only the arm itself, after arms that cover together",
+      "case true | true => 1 | false => 2 | ? => 3 end",
+      [3],
+    ),
+    ("both", "case 5 | ? => 1 | ? => 2 end", []),
+    /* a label hole (3419/F2) */
+    (
+      "a label hole before",
+      "fun (t : ?) -> case t | (?=_, b=_) => 1 | (a=_, b=_) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "a label hole before, and an arm that covers alone",
+      "fun (t : (a=Int, b=Int)) -> case t | (?=_, b=_) => 1 | (a=_, b=_) => 2 | (a=1, b=_) => 3 end",
+      [3],
+    ),
+    (
+      "a label hole in a constructor's argument",
+      "type T = A + B(?) in fun (t : T) -> case t | A => 1 | B((?=_, b=_)) => 2 | B((a=_, b=_)) => 3 | B(_) => 4 end",
+      [],
+    ),
+    (
+      "a label hole before, at a known type",
+      "case (a=1, b=2) | (?=_, b=_) => 1 | (a=_, b=_) => 2 end",
+      [],
+    ),
+    /* a label that may not be the value's, whose type is not known */
+    (
+      "another label before",
+      "fun (t : ?) -> case t | (a=1) => 1 | (b=1) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "other labels before",
+      "fun (t : ?) -> case t | (a=_, b=_) => 1 | (c=_, d=_) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "the same label before, in each place",
+      "fun (t : (?, ?)) -> case t | (b=_, _) => 1 | (_, b=_) => 2 | _ => 3 end",
+      [],
+    ),
+  ]
+  |> List.map(~f=((name, src, expected)) =>
+       redundant_branches("Redundancy with holes: " ++ name, src, expected)
+     );
+
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */
 let sint_in_int_column =
-  has_redundant_arm(
+  redundant_branches(
     "Constructor of another type: SInt in an Int column",
     "use SInt in fun x : (Int, Bool) -> case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 let void_column_redundant =
-  has_redundant_arm(
+  redundant_branches(
     "Redundant arm before a column of a type with no values",
     "fun v : Void -> case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
-    true,
+    [3],
   );
 
 /* A recursive type can unroll to a type other than a sum. */
@@ -1072,50 +1179,50 @@ let recursive_non_sum_tests =
   ];
 
 let floats_signed_zeros =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: -0.0 is a different arm from 0.0",
     "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 let floats_signed_zero_redundant =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: a repeated -0.0 is redundant",
     "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
-    true,
+    [2],
   );
 
 /* In a later column, 0.0 and -0.0 key different submatrices. */
 let floats_signed_zeros_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: (-0.0, true) is a different arm from (0.0, true)",
     "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 /* Coverage keys a later column by bits too, not by a 12-digit
    `string_of_float`. */
 let floats_twelve_digits_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: floats that agree to 12 digits are different arms",
     "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 let floats_ints_unknown =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: 0.0 is a different arm from 0 under ? in one column",
     "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 /* Under `?`, int and float arms key different submatrices, so 0 and 0.0
    don't merge: (0.0, true) reaches arm 3. */
 let floats_ints_unknown_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: 0.0 is a different arm from 0 under ?",
     "let x : ? = ? in case x | (0, true) => 1 | (0.0, false) => 2 | (0.0, true) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 let floats_non_exhaustive =
@@ -2123,6 +2230,7 @@ let tests = (
   @ foreign_ctr_no_row_tests
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
+  @ holes_redundancy_tests
   @ exhaustive_column_tests
   @ recursive_non_sum_tests,
 );

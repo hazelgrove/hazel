@@ -6,7 +6,11 @@
      why not: a failed cast, or a label that is still a hole. At type `?` it
      ends in some value, unless one of type `?` has not got what is asked of
      it.
-   - Coverage: an arm marked Redundant never gives the result.
+   - Coverage: an arm marked Redundant never gives the result, whatever the label
+     holes of the arms' tuples are filled with. Those of types in the arms are
+     left as they are, as a label there may give one to the tuples beside it in a
+     list. With more than two holes to fill, whose fillings are many, only the
+     program as it is is run.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
    - Filling: if a program with a label hole gives a finished value, every
@@ -367,6 +371,36 @@ let soundness = (~stops=false, src: string): verdict => {
   };
 };
 
+/* The value of a program without errors, whatever its form; None if it has
+   some */
+let result = (src: string): option(Exp.t) => {
+  let (map, elab) = statics(parse_exp(src));
+  has_errors(map) ? None : Some(evaluate(elab));
+};
+
+/* Every way to fill the label holes of a program, or only those of entries
+   that start with one of `values`. If they are [~one_hole], they are filled
+   with one label. */
+let rec fills = (~one_hole=false, ~values=[""], src: string): list(string) => {
+  let fill =
+    one_hole
+      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
+  let hole = v => "?=" ++ v;
+  switch (
+    List.find(values, ~f=v => String.is_substring(src, ~substring=hole(v)))
+  ) {
+  | None => [src]
+  | Some(v) =>
+    List.concat_map(["a", "b", "c", "_"], ~f=label =>
+      fills(
+        ~one_hole,
+        ~values,
+        fill(src, ~pattern=hole(v), ~with_=label ++ "=" ++ v),
+      )
+    )
+  };
+};
+
 /* Which arms of its case are marked Redundant */
 let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
   let redundant = ref([]);
@@ -395,33 +429,64 @@ let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
 
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
-  let src =
+  let program = arms =>
     Printf.sprintf(
       "let f = fun (x : %s) -> case x %s end in f(%s : ?)",
       ty,
-      String.concat(
-        ~sep=" ",
-        List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
-      ),
+      arms,
       arg,
     );
+  let arms =
+    String.concat(
+      ~sep=" ",
+      List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
+    );
+  let src = program(arms);
   let exp = parse_exp(src);
   let (map, elab) = statics(exp);
   if (has_errors(map)) {
     SaysNothing;
   } else {
-    let result = evaluate(elab);
-    let runs = i =>
-      switch (Exp.strip_wrappers(result).term) {
+    let runs = (v, i) =>
+      switch (Exp.strip_wrappers(v).term) {
       | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(i))
       | _ => false
       };
+    let redundant = marked_arms(map, exp);
+    let marked_and_run = v =>
+      List.findi(redundant, ~f=(i, marked) => marked && runs(v, i));
+    /* The variables of the arms' tuples, which no type starts with */
+    let values = ["p", "q"];
+    let holes =
+      List.sum((module Int), values, ~f=v =>
+        List.length(
+          String.substr_index_all(
+            arms,
+            ~may_overlap=false,
+            ~pattern="?=" ++ v,
+          ),
+        )
+      );
+    let filled =
+      List.exists(redundant, ~f=Fn.id) && holes > 0 && holes <= 2
+        ? List.map(fills(~values, arms), ~f=program) : [];
+    let results =
+      [(src, Some(evaluate(elab)))]
+      @ List.map(filled, ~f=src => (src, result(src)));
     switch (
-      List.findi(marked_arms(map, exp), ~f=(i, marked) => marked && runs(i))
+      List.find_map(results, ~f=((src', v)) =>
+        Option.bind(v, ~f=marked_and_run)
+        |> Option.map(~f=((i, _)) => (src', i))
+      )
     ) {
-    | Some((i, _)) =>
+    | Some((src', i)) =>
       Fails(
-        Printf.sprintf("`%s` marks arm %d Redundant, and runs it", src, i),
+        Printf.sprintf(
+          "`%s` marks arm %d Redundant, and `%s` runs it",
+          src,
+          i,
+          src',
+        ),
       )
     | None => Holds
     };
@@ -458,13 +523,6 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
   } else {
     Fails(Printf.sprintf("`%s` gives %s, not %d", src, show(v), taken));
   };
-};
-
-/* The value of a program without errors, whatever its form; None if it has
-   some */
-let result = (src: string): option(Exp.t) => {
-  let (map, elab) = statics(parse_exp(src));
-  has_errors(map) ? None : Some(evaluate(elab));
 };
 
 /* If the first program gives a finished value, so does the second, and the
@@ -618,25 +676,13 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Every way to fill the label holes of a program, or, if they are [~one_hole], to
-   fill that. A fill that repeats a label leaves a mark, so what is said of it is
-   nothing. */
+/* A fill that repeats a label leaves a mark, so what is said of it is
+   nothing. With [~one_hole] all label holes are filled alike. */
 let filling = (~one_hole=false, src: string): verdict => {
-  let fill =
-    one_hole
-      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
-  let rec fills = src =>
-    switch (String.substr_index(src, ~pattern="?=")) {
-    | None => [src]
-    | Some(_) =>
-      List.concat_map(["a", "b", "c", "_"], ~f=label =>
-        fills(fill(src, ~pattern="?=", ~with_=label ++ "="))
-      )
-    };
   let verdicts =
     switch (result(src)) {
     | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
+      List.map(fills(~one_hole, src), ~f=gives_the_same(~holes=true, src))
     | Some(_)
     | None => []
     };
@@ -2801,6 +2847,13 @@ let tests = (
           ),
       list_arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
+    ),
+    /* 3419: the last arm was marked, and ran */
+    holds("Two arms with one label in either place leave others", () =>
+      coverage(["(b=p0, p1)", "(p0, b=p1)", "_"], "(a=1, c=1)", "(?, ?)")
+    ),
+    holds("A label hole may be filled with another label", () =>
+      coverage(["(?=p0, b=p1)", "(a=p0, b=p1)", "_"], "(a=1, b=1)", "?")
     ),
     /* 2782/F130: the second arm was marked, and ran */
     holds("What one element is said to be is not known of the next", () =>
