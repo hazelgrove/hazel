@@ -32,17 +32,6 @@ let on_one_line = (text: string): string =>
   |> List.filter(~f=word => !String.is_empty(word))
   |> String.concat(~sep=" ");
 
-/* The number that tells a shadowed type apart comes from its id. */
-let without_tags = (text: string): string =>
-  switch (String.split(text, ~on='~')) {
-  | [] => text
-  | [first, ...rest] =>
-    String.concat([
-      first,
-      ...List.map(rest, ~f=s => "~" ++ String.lstrip(s, ~drop=Char.is_digit)),
-    ])
-  };
-
 let value_of = (exp: Exp.t): string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
   |> Haz3lcore.ExpToSegment.exp_to_segment(
@@ -68,8 +57,7 @@ let split_error = (error: string): (string, string) =>
   | (Some(i), Some(_)) => (
       String.slice(error, String.length("Error in term:"), i) |> on_one_line,
       String.drop_prefix(error, i + String.length("\nNature of error: "))
-      |> on_one_line
-      |> without_tags,
+      |> on_one_line,
     )
   | _ => Alcotest.fail("Not an error as printed: " ++ error)
   };
