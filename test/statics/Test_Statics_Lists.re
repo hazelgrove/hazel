@@ -43,5 +43,138 @@ let tests = (
       {|[1, ""]|},
       Some(list(unknown(Internal))),
     ),
+    test_case(
+      "unrefined list pattern keeps unlabeled tuple expectation",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp({|let [(_=x, _=y)] = (1, 2) :: [("a", "b")] in x|});
+        let s = statics(exp);
+        let pat_info =
+          Language.Id.Map.fold(
+            s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Tuple(_), _ }, _ } as info) =>
+              Some(info)
+            | _ => acc
+            }
+          )
+          |> Option.value_exn;
+        let has_only_unlabeled =
+          switch (pat_info.ana.term) {
+          | Prod(entries) =>
+            List.for_all(
+              entries,
+              ~f=
+                fun
+                | Unlabeled(_) => true
+                | Labeled(_) => false,
+            )
+          | _ => false
+          };
+        check(
+          Alcotest.bool,
+          "ana stays unlabeled (Int, Int), not (_=Int, _=Int)",
+          true,
+          has_only_unlabeled,
+        );
+      },
+    ),
+    test_case(
+      "unrefined cons pattern keeps empty-hole expectation",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            {|fun (t : [?]) -> case t | (x :: xs) => x | _ => ? end|},
+          );
+        let s = statics(exp);
+        let x_info =
+          Language.Id.Map.fold(
+            s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Var("x"), _ }, _ } as info) =>
+              Some(info)
+            | _ => acc
+            }
+          )
+          |> Option.value_exn;
+        let is_empty_hole =
+          switch (x_info.ana.term) {
+          | Unknown(Hole(EmptyHole)) => true
+          | _ => false
+          };
+        check(
+          Alcotest.bool,
+          "x ana keeps Unknown(Hole(EmptyHole)) instead of Unknown(Internal)",
+          true,
+          is_empty_hole,
+        );
+      },
+    ),
+    test_case(
+      "unrefined list pattern with ascription keeps parens ana and type infos",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            {|fun (t : [((Int, Bool))]) -> case t | [(x : (Int, Bool))] => x | _ => (1, true) end|},
+          );
+        let s = statics(exp);
+        let asc_info =
+          Language.Id.Map.fold(
+            s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Asc(_, _), _ }, _ } as info) =>
+              Some(info)
+            | _ => acc
+            }
+          )
+          |> Option.value_exn;
+        let is_parens =
+          switch (asc_info.ana.term) {
+          | Parens(_) => true
+          | _ => false
+          };
+        check(Alcotest.bool, "asc ana keeps Parens wrapper", true, is_parens);
+        let ann_atom_count =
+          Language.Id.Map.fold(
+            s, ~init=0, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({ user_term: { term: Atom(Int), _ }, _ }) => acc + 1
+            | _ => acc
+            }
+          );
+        check(
+          Alcotest.int,
+          "both Int type annotations (in t and in x) have InfoTyp entries",
+          2,
+          ann_atom_count,
+        );
+      },
+    ),
+    test_case(
+      "unrefined list pattern with multihole keeps multihole child infos",
+      `Quick,
+      () => {
+        let exp = parse_exp({|let [1 2] = [1] in 0|});
+        let s = statics(exp);
+        let atom_pat_count =
+          Language.Id.Map.fold(
+            s, ~init=0, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Atom(Int(_)), _ }, _ }) =>
+              acc + 1
+            | _ => acc
+            }
+          );
+        check(
+          Alcotest.int,
+          "multihole element tiles inside unrefined list pattern have infos",
+          2,
+          atom_pat_count,
+        );
+      },
+    ),
   ],
 );
