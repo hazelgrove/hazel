@@ -426,15 +426,32 @@ let walks = [
         ~f=src =>
         ignore(of_source(src): int)
       );
-      ignore(
-        compare(
-          "a closure",
-          evaluate(
-            snd(statics("let a = Some(1) in fun (x : Option(Int)) -> a")),
+      let closure =
+        Exp.fresh(
+          Closure(
+            Environment.of_list([("a", parse("Some(1)"))]),
+            parse("a"),
           ),
-        ): int,
-      );
+        );
+      check(bool, "a closure", true, compare("a closure", closure) > 3);
     },
+  ),
+  /* So statics keeping the info of an object says nothing new of a program. */
+  test_case("no type object is in two places of a shipped program", `Quick, () =>
+    List.iter(
+      Lazy.force(programs),
+      ~f=((file, exp)) => {
+        let seen = ObjectTable.create();
+        let twice = ref(0);
+        let f_typ = (continue, ty: Typ.t) => {
+          Option.is_some(ObjectTable.find(seen, ty))
+            ? incr(twice) : ObjectTable.set(seen, ty, ());
+          continue(ty);
+        };
+        ignore(Exp.map_term(~f_typ, exp));
+        check(int, file, 0, twice^);
+      },
+    )
   ),
   /* Of an object in two places, statics has what it has of two objects. */
   test_case(
