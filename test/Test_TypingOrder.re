@@ -2957,6 +2957,9 @@ let tests = [
           "1 # a \"b\n c # + \"# d\" # e",
           "(`a b` = 1, `c\n = 2) + `d",
           "\"é ^^ ⟦1⟧ \\n\" ++ \"\"",
+          "# step #\xef\xb8\x8f\xe2\x83\xa31 #",
+          "\"a\"\xcc\x81b\"",
+          "`a`\xcc\x81b`",
         ],
       )
     @ List.map(
