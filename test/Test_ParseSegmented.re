@@ -48,11 +48,22 @@ let same_as_to_zipper_with_holes = text => {
   );
 };
 
-/* A split lands just after the operand: 100 characters, then a space. The
-   next piece begins with a token whose mold depends on its left neighbour. */
-let split_text = after => String.make(100, 'a') ++ " " ++ after;
+/* A long operand, then a token whose mold depends on its left neighbour, in
+   a text that is cut: the cut must happen, or the case says nothing about
+   cuts. */
+let split_text = after => {
+  let text = "1 + " ++ String.make(100, 'a') ++ " " ++ after ++ " + 1";
+  let pieces = Haz3lcore.Parser.to_pieces(~root=Exp, text);
+  check(
+    bool,
+    "the text is cut",
+    true,
+    Option.exists(pieces, ~f=p => List.length(p) > 1),
+  );
+  text;
+};
 let split_case = (name, after) =>
-  test_case("a split before " ++ name, `Quick, () =>
+  test_case("a cut, then " ++ name, `Quick, () =>
     same_as_to_zipper_with_holes(split_text(after))
   );
 
@@ -120,7 +131,7 @@ let same_terms = (text, by_char, segmented) =>
    case keeps it that way. */
 let to_term_split_case = (name, after) =>
   test_case(
-    "to_term, a split before " ++ name,
+    "to_term, a cut, then " ++ name,
     `Quick,
     () => {
       let text = split_text(after);
@@ -142,7 +153,7 @@ let to_term_split_case = (name, after) =>
   );
 let splice_paste_split_case = (name, after) =>
   test_case(
-    "splice_paste, a split before " ++ name,
+    "splice_paste, a cut, then " ++ name,
     `Quick,
     () => {
       let text = split_text(after);
