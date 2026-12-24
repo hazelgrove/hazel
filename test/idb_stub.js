@@ -3,6 +3,20 @@
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
 }
+// An empty page. js_of_ocaml keeps `document` as it is when the test bundle
+// loads, so it has to exist by then for tests to build views that attach
+// listeners to it; a test that needs elements on the page puts them in.
+if (typeof document === "undefined") {
+  globalThis.addEventListener ??= () => {};
+  globalThis.HTMLElement ??= class HTMLElement {};
+  globalThis.document = {
+    addEventListener: () => {},
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    activeElement: null,
+  };
+}
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),
@@ -13,4 +27,11 @@ if (typeof IDBKeyRange === "undefined") {
 }
 if (typeof indexedDB === "undefined") {
   globalThis.indexedDB = {open: () => ({result: null})};
+}
+
+// js_of_ocaml prints with fs.writeSync, which fails with EAGAIN when a pipe is
+// full, rather than waiting, once console.log has made the pipe non-blocking.
+// "run_tests list" prints enough for that. Files have no handle to set.
+for (const stream of [process.stdout, process.stderr]) {
+  stream._handle?.setBlocking?.(true);
 }
