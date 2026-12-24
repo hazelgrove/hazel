@@ -55,13 +55,15 @@ let discarded_argument_test =
           "type Snd(a, b) = b in let x : Snd(T14(Int), Int) = 1 in x",
           "type Snd(a, b) = b in type D = Snd(T14(Int), _) in let x : D(Int) = 1 in x",
         ],
-        ~f=uses =>
-        check(
-          bool,
-          Printf.sprintf("%s takes %d", uses, work(uses)),
-          true,
-          work(uses) < 10_000,
-        )
+        ~f=uses => {
+          let work = work(uses);
+          check(
+            bool,
+            Printf.sprintf("%s takes %d", uses, work),
+            true,
+            work < 10_000,
+          );
+        },
       );
     },
   );
