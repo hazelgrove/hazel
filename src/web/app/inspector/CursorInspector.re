@@ -499,10 +499,6 @@ let common_ok_view =
       switch (syn.term) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       | _ =>
-        let inferred_parts =
-          Option.value_map(inferred_label, ~default=[], ~f=l =>
-            [text(" for label "), label_view(l)]
-          );
         colon_prefix(show_type_colon)
         @ [view_type(syn)]
         @ (
@@ -511,19 +507,17 @@ let common_ok_view =
               span(
                 [text("equals expected type")]
                 @ introduced_labels_parts(~prefix=" by", introduced_labels)
-                @ (reordered ? [text(" after reordering by labels")] : [])
-                @ inferred_parts,
+                @ (reordered ? [text(" after reordering by labels")] : []),
               ),
             ]
           | Some(lifted) =>
             let tail =
               introduced_labels_parts(~prefix="by", introduced_labels)
-              @ (reordered ? [text(" after reordering by labels")] : [])
-              @ inferred_parts;
+              @ (reordered ? [text(" after reordering by labels")] : []);
             [text("equals expected type lifted to"), view_type(lifted)]
             @ (List.is_empty(tail) ? [] : [span(tail)]);
           }
-        );
+        )
       }
     | (_, Ana(Consistent({ ana, syn, _ }))) =>
       let tail =
@@ -564,17 +558,9 @@ let common_ok_view =
     }
   )
   @ (
-    switch (ok, inferred_label) {
-    | (Ana(Consistent({ ana, syn, _ })), _)
-        when Equality.semantic.typ(ana, syn) =>
-      switch (syn.term, inferred_label) {
-      | (Label(_), Some(l)) => [
-          span([text(" for label "), label_view(l)]),
-        ]
-      | _ => []
-      }
-    | (_, None) => []
-    | (_, Some(l)) => [span([text(" for label "), label_view(l)])]
+    switch (inferred_label) {
+    | None => []
+    | Some(l) => [span([text(" for label "), label_view(l)])]
     }
   );
 };
