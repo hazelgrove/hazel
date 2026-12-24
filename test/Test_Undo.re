@@ -255,7 +255,10 @@ let title_case = (label, spec, rename) =>
           | Derivation(ex) => ex.editors.title
           | Theorem(_) => fail("expected a code or derivation exercise")
           }
-        | _ => fail("expected exercise mode")
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => fail("expected exercise mode")
         };
       let m = apply(mk_model(), set(InstructorMode));
       let exercise =
@@ -1403,6 +1406,8 @@ let tests = (
           | Some(e) =>
             switch (Language.Exp.term_of(e)) {
             | Atom(Int(n)) => Util.Bigint.to_string(n)
+            /* The replies below are all int literals, so any other term, of
+               whatever form, is a failure. */
             | _ => fail("expected an int")
             }
           };
