@@ -113,6 +113,7 @@ let known: list(exception_) = {
         "let chain",
         "function chain",
         "type chain",
+        "module chain",
         "nested lets",
         "nested parens",
         "nested annotated lets",
@@ -182,11 +183,8 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
-       fits as 2.6 to 2.7, too much for 2. */
-    hold(3., Statics, ["type chain"]),
-    hold(2., Edit, ["type chain"]),
+    /* Each T_i is looked up through the whole chain of aliases before it. */
+    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

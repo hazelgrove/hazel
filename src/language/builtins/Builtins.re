@@ -55,10 +55,7 @@ let ctx_entries = {
       ctx_entries,
     );
   let resolve =
-    Typ.resolve_vars({
-      ...Ctx.empty,
-      entries: named,
-    });
+    Typ.resolve_vars(Ctx.of_entries(named));
   List.map(
     ~f=
       fun
@@ -82,14 +79,11 @@ let ctx_entries = {
   );
 };
 
-/* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
-   The index relies on this list never changing after this point. */
-let () = Ctx.index_tail(ctx_entries);
+/* Made once: every statics ctx extends it, and shares the names of its entries. */
+let builtins_ctx = Ctx.of_entries(ctx_entries);
 
-let ctx_init: option(Operators.mode) => Ctx.t = use_mode => {
-  use_mode,
-  entries: ctx_entries,
-};
+let ctx_init: option(Operators.mode) => Ctx.t =
+  Ctx.set_use_mode(builtins_ctx);
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
