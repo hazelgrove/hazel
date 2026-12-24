@@ -237,9 +237,15 @@ and go_mod_items =
           | ModRenamed(_, p, e) =>
             binding(env, item, p, e, (p, e) => ModLet(p, e))
           | ModuleMod(mp, e) =>
+            let mp' =
+              TermBase.MPat.map_term(
+                ~f_exp=_ => go(avoid, env),
+                ~f_typ=_ => in_typ(avoid, env),
+                mp,
+              );
             binding(env, item, MPat.to_pat(mp), e, (_, e) =>
-              ModuleMod(mp, e)
-            )
+              ModuleMod(mp', e)
+            );
           | ModVal(x, e) => (
               env,
               {
@@ -254,10 +260,23 @@ and go_mod_items =
                 term: (ModExp(go(avoid, env, e)): Mod.term),
               },
             )
-          | ModType(_, _)
+          | ModType(tp, ty) => (
+              env,
+              {
+                ...item,
+                term: (ModType(tp, in_typ(avoid, env, ty)): Mod.term),
+              },
+            )
+          | MultiHole(_) => (
+              env,
+              TermBase.Mod.map_term(
+                ~f_exp=_ => go(avoid, env),
+                ~f_typ=_ => in_typ(avoid, env),
+                item,
+              ),
+            )
           | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => (env, item)
+          | EmptyHole => (env, item)
           };
         (env', [item', ...acc]);
       },

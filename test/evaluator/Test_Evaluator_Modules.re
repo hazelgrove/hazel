@@ -109,6 +109,31 @@ let test_type_alias =
     )
   });
 
+let test_type_member_proof_of_substituted =
+  test_case(
+    "A proof_of inside a module's type member is substituted when stepping",
+    `Quick,
+    () => {
+    List.iter(
+      [
+        (
+          "{ type P = proof_of 1 == 1 end; let x = 1 }",
+          {|let mk = fun n -> { type P = proof_of n == 1 end; let x = n } in mk(1)|},
+        ),
+        (
+          "{ let x = 1; type P = proof_of 1 == 1 end }",
+          {|{ let x = 1; type P = proof_of x == 1 end }|},
+        ),
+      ],
+      ~f=((expected, src)) =>
+      switch (full_small_step_reduction(elaborate(parse_exp(src)))) {
+      | LimitedCompleted((result, _)) =>
+        check(dhexp_typ, src, parse_exp(expected), result)
+      | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+      }
+    )
+  });
+
 let test_pattern_binding =
   test_case("Pattern binding exports each variable", `Quick, () => {
     parse_and_evaluate_test(
@@ -794,6 +819,7 @@ let tests = (
     test_module_shorthand_under_signature,
     test_sequential_bindings,
     test_type_alias,
+    test_type_member_proof_of_substituted,
     /* Elaborated at the later `B`'s type, the value would be cast to it. */
     test_case(
       "Constructors of a sum named again after they are reused", `Quick, () =>
