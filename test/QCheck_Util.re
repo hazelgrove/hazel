@@ -44,6 +44,10 @@ let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
 
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
    and printed as editable syntax. */
+let core_of_menhir_exp = (menhir_exp: AST.exp): Exp.t =>
+  Conversion.Exp.of_menhir_ast(menhir_exp)
+  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+
 let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
   map(
     ~rev=
@@ -51,24 +55,33 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
         core_exp
         |> Grammar.map_exp_annotation(_ => false)
         |> Conversion.Exp.of_core,
-    (menhir_exp: AST.exp) =>
-      Conversion.Exp.of_menhir_ast(menhir_exp)
-      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
+    core_of_menhir_exp,
     menhir_arb,
   )
   |> set_print(show_core_exp);
+
+/* One draw in five from the first, which is of labels. */
+let or_labeled = (labeled: Gen.t('a), arb: arbitrary('a)): arbitrary('a) =>
+  set_gen(Gen.oneof_weighted([(4, arb.gen), (1, labeled)]), arb);
 
 /**
  * An arbitrary generator for expressions of type `Exp.t`.
  * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
  * for property-based testing.
  */
-let arb_exp = (~minimal_idents: bool, size: int) =>
-  core_exps(AST.arb_exp(~minimal_idents, size));
+let arb_exp = (~minimal_idents: bool, size: int) => {
+  let arb = AST.arb_exp(~minimal_idents, size);
+  let any = AST.gen_exp_sized(~minimal_idents);
+  core_exps(or_labeled(LabeledPrograms.program(~any, size), arb));
+};
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
  * size. */
-let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
+let arb_exp_full = (~size=?, ()) => {
+  let arb = AST.arb_exp_full(~size?, ());
+  let labeled = LabeledPrograms.program(~any=_ => arb.gen, 10);
+  core_exps(or_labeled(labeled, arb));
+};
 
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
@@ -145,6 +158,10 @@ let show_core_typ = typ =>
   |> Printer.of_segment(~holes="?", _);
 
 /* Core types from Menhir ones, like core_exps. */
+let core_of_menhir_typ = (menhir_typ: AST.typ): Typ.t =>
+  Conversion.Typ.of_menhir_ast(menhir_typ)
+  |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh());
+
 let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
   map(
     ~rev=
@@ -152,14 +169,34 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
         core_typ
         |> Grammar.map_typ_annotation(_ => false)
         |> Conversion.Typ.of_core,
-    (menhir_typ: AST.typ) =>
-      Conversion.Typ.of_menhir_ast(menhir_typ)
-      |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh()),
+    core_of_menhir_typ,
     menhir_arb,
   )
   |> set_print(show_core_typ);
 
-let arb_typ = (~minimal_idents: bool, size: int) =>
-  core_typs(AST.arb_typ(~minimal_idents, size));
+let labeled_typ =
+  Gen.(LabeledPrograms.gen_ty(2) >>= LabeledPrograms.typ(~near=true));
 
-let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+let arb_typ = (~minimal_idents: bool, size: int) =>
+  core_typs(or_labeled(labeled_typ, AST.arb_typ(~minimal_idents, size)));
+
+let arb_typ_full = (~size=?, ()) =>
+  core_typs(or_labeled(labeled_typ, AST.arb_typ_full(~size?, ())));
+
+/* An expression and a type, which one time in five are a labeled tuple and a
+   type near its own. */
+let arb_exp_and_typ = (~minimal_idents: bool, ~exp: int, ~typ: int) => {
+  let any = AST.gen_exp_sized(~minimal_idents);
+  let e = AST.arb_exp(~minimal_idents, exp);
+  let t = AST.arb_typ(~minimal_idents, typ);
+  let gen =
+    or_labeled(LabeledPrograms.exp_and_typ(~any, exp), pair(e, t)).gen;
+  /* The pair gives the shrinker and the printer of both. */
+  pair(core_exps(e), core_typs(t))
+  |> set_gen(
+       Gen.map(
+         ((e, t)) => (core_of_menhir_exp(e), core_of_menhir_typ(t)),
+         gen,
+       ),
+     );
+};

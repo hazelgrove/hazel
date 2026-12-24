@@ -292,6 +292,25 @@ module Law = {
         (2, parens(between(field(e), [","], e))),
         (1, list_of(e)),
         (2, map2((f, x) => f @ ["("] @ x @ [")"], e, e)),
+        (
+          1,
+          map2(
+            (e, l) => e @ [".", l],
+            e,
+            oneof_list(["a", "`a`", "?", "1x"]),
+          ),
+        ),
+        (1, between(e, ["..."], e)),
+        /* a partial application, by position or by label */
+        (
+          1,
+          map3(
+            (f, l, x) => f @ ["("] @ l @ ["_", ","] @ x @ [")"],
+            exp(0),
+            oneof_list([[], ["a", "="], ["_", "="]]),
+            field(e),
+          ),
+        ),
         (4, map2((p, e) => ["fun"] @ p @ ["->"] @ e, p, e)),
         (
           3,

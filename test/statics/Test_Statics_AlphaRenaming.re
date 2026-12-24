@@ -16,6 +16,9 @@ open Test_Statics_Prelude;
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
 
+   Labels are no binders, so they are the same on both sides, though one is
+   written like a variable and one like a type.
+
    Not generated: modules, which modules-ii rewrites, sums and
    constructors, and patterns other than names. */
 
@@ -43,7 +46,9 @@ type typ =
   | Var(names)
   | Arrow(typ, typ)
   | Poly(names, typ)
-  | Rec(names, typ);
+  | Rec(names, typ)
+  /* `(x=t1, T=t2)` */
+  | Labeled(typ, typ);
 
 type exp =
   | One
@@ -63,7 +68,10 @@ type exp =
   | Let(names, typ, exp, exp)
   /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
      [d]. */
-  | LetFun(names, typ, typ, names, exp, exp);
+  | LetFun(names, typ, typ, names, exp, exp)
+  /* `(x=e1, T=e2)` */
+  | Tuple(exp, exp)
+  | Dot(exp, string);
 
 /* Whether statics reads `let x : t = e` as recursive for this [e] (with a
    function annotation), as Exp.is_fun does. */
@@ -72,6 +80,8 @@ let rec is_fun: exp => bool =
   | TypFun(_)
   | Fun(_) => true
   | Asc(e, _) => is_fun(e)
+  | Tuple(e1, e2) => is_fun(e1) && is_fun(e2)
+  | Dot(Tuple(e1, e2), l) => is_fun(String.equal(l, "x") ? e1 : e2)
   | One
   | True
   | Var(_)
@@ -80,16 +90,18 @@ let rec is_fun: exp => bool =
   | TypAp(_)
   | Alias(_)
   | Let(_)
-  | LetFun(_) => false;
+  | LetFun(_)
+  | Dot(_) => false;
 
 /* Whether [d] can be a `let`'s definition. A function would make the
    `let` recursive. A variable is left out because `let x = y` makes [x] a
    type alias whenever a type alias named [y] is in scope, as it would be
    for a module [y] (a gap on dev, which modules-ii removes): renaming the
-   type changes whether [x] is one. */
+   type changes whether [x] is one. The same goes for `y.x`. */
 let defines_let = (d: exp): bool =>
   switch (d) {
-  | Var(_) => false
+  | Var(_)
+  | Dot(_) => false
   | d => !is_fun(d)
   };
 
@@ -107,6 +119,9 @@ module Print = {
     | Poly(a, t) =>
       ParenTyp(PolyType(VarTPat(on(side, a)), typ(side, t)))
     | Rec(a, t) => ParenTyp(RecType(VarTPat(on(side, a)), typ(side, t)))
+    | Labeled(t1, t2) =>
+      let entry = (l, t): AST.typ => TupLabelType(LabelType(l), t);
+      TupleType([entry("x", typ(side, t1)), entry("T", typ(side, t2))]);
     };
 
   let rec exp = (side, e: exp): AST.exp => {
@@ -128,6 +143,10 @@ module Print = {
     | Alias(a, t, e) => ParenExp(TyAlias(tvar(a), typ(t), exp(e)))
     | Let(x, t, d, e) =>
       ParenExp(Let(AscPat(var(x), typ(t)), exp(d), exp(e)))
+    | Tuple(e1, e2) =>
+      let entry = (l, e): AST.exp => TupLabel(Label(l), e);
+      TupleExp([entry("x", exp(e1)), entry("T", exp(e2))]);
+    | Dot(e, l) => ParenExp(Dot(exp(e), Label(l)))
     | LetFun(f, t1, t2, x, d, e) =>
       ParenExp(
         Let(
@@ -273,8 +292,13 @@ let rec typ = (counter, scope, fuel, rs): typ => {
   };
   let poly = binding((a, t) => Poly(a, t));
   let rec_ = binding((a, t) => Rec(a, t));
+  let labeled = some(rs => Labeled(sub(rs), sub(rs)));
   let leaves = [some(leaf), var, var, free];
-  pick(rs, fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_], ~leaf);
+  pick(
+    rs,
+    fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_, labeled],
+    ~leaf,
+  );
 };
 
 /* An expression in [scope]: a function only if [fn], a variable only if
@@ -296,6 +320,15 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
   let typ_ap = some(rs => TypAp(sub(rs), typ(rs)));
+  let label = Gen.oneof_list(["x", "T"]);
+  let tuple = some(rs => Tuple(sub(~fn, rs), sub(~fn, rs)));
+  let dot = some(rs => Dot(sub(rs), label(rs)));
+  /* one that has the field */
+  let field =
+    some(rs => {
+      let entry = sub(~fn, ~var);
+      Dot(Tuple(entry(rs), entry(rs)), label(rs));
+    });
   let typfun =
     some(rs => {
       let a = binder(counter, Type, rs);
@@ -334,6 +367,8 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
       ? [some(leaf), ...vars]
       : List.take(vars, 1)
         @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_, let_fun]
+        @ [tuple, field]
+        @ (var ? [dot] : [])
         @ (fn ? [typfun, typfun, fun_] : []),
     ~leaf,
   );
@@ -358,7 +393,11 @@ module Shrink = {
       <+> (typ(t1) >|= (t1 => Arrow(t1, t2)))
       <+> (typ(t2) >|= (t2 => Arrow(t1, t2)))
     | Poly(a, t) => return(Int) <+> (typ(t) >|= (t => Poly(a, t)))
-    | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)));
+    | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)))
+    | Labeled(t1, t2) =>
+      of_list([Int, t1, t2])
+      <+> (typ(t1) >|= (t1 => Labeled(t1, t2)))
+      <+> (typ(t2) >|= (t2 => Labeled(t1, t2)));
 
   let rec exp: QCheck.Shrink.t(exp) =
     fun
@@ -401,7 +440,12 @@ module Shrink = {
       <+> (typ(t1) >|= (t1 => LetFun(f, t1, t2, x, d, e)))
       <+> (typ(t2) >|= (t2 => LetFun(f, t1, t2, x, d, e)))
       <+> (exp(d) >|= (d => LetFun(f, t1, t2, x, d, e)))
-      <+> (exp(e) >|= (e => LetFun(f, t1, t2, x, d, e)));
+      <+> (exp(e) >|= (e => LetFun(f, t1, t2, x, d, e)))
+    | Tuple(e1, e2) =>
+      of_list([One, e1, e2])
+      <+> (exp(e1) >|= (e1 => Tuple(e1, e2)))
+      <+> (exp(e2) >|= (e2 => Tuple(e1, e2)))
+    | Dot(e, l) => of_list([One, e]) <+> (exp(e) >|= (e => Dot(e, l)));
 };
 
 /* The static errors on a program, each as its kind and the class of the

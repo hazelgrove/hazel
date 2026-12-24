@@ -114,6 +114,14 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
         name,
         name,
       ),
+      map2(
+        (x, y) => {
+          let labeled = sp("(a=%s, %s=%s)", x, x, y);
+          (labeled, labeled);
+        },
+        name,
+        name,
+      ),
       return(("()", "()")),
     ]);
   let rec go = size =>
@@ -128,6 +136,19 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
           map2(
             ((a, a'), (b, b')) =>
               (sp("(%s, %s)", a, b), sp("(%s, %s)", a', b')),
+            smaller,
+            smaller,
+          ),
+        ),
+        (
+          1,
+          map3(
+            (l, (a, a'), (b, b')) =>
+              (
+                sp("(%s=%s, a=%s).%s", l, a, b, l),
+                sp("(%s=%s, a=%s).%s", l, a', b', l),
+              ),
+            name,
             smaller,
             smaller,
           ),

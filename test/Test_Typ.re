@@ -1344,6 +1344,18 @@ let gen_shadowing: QCheck.Gen.t(Typ.t) =
                   self(n / 2),
                 ),
               ),
+              /* labels, one of them written like a variable */
+              (
+                2,
+                map2(
+                  (t1, t2) => {
+                    let labeled = IdTagged.FreshGrammar.Typ.labeled;
+                    Prod([labeled("T", t1), labeled("a", t2)]) |> Typ.temp;
+                  },
+                  self(n / 2),
+                  self(n / 2),
+                ),
+              ),
               (4, binder((tp, body): Typ.term => Poly(tp, body), n)),
               (1, binder((tp, body): Typ.term => Rec(tp, body), n)),
             ]);
@@ -1389,6 +1401,10 @@ let references = (ty: Typ.t): list(reference) => {
     | Arrow(t1, t2) =>
       let left = go(bound, t1);
       left @ go(bound, t2);
+    | Prod(entries) =>
+      List.concat_map(entries, ~f=entry =>
+        go(bound, TupleEntry.value(entry))
+      )
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
@@ -1404,7 +1420,6 @@ let references = (ty: Typ.t): list(reference) => {
     | ProdProjection(_)
     | ProdExtension(_)
     | Sum(_)
-    | Prod(_)
     | Sig(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };

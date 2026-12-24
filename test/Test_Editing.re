@@ -3387,6 +3387,8 @@ let unfinished_forms = [
   ("use Int", " in 1"),
   ("hide 1", " in 2"),
   ("(1", ")"),
+  ("(a=1", ", b=2)"),
+  ("let f(a=x) = x", " in f(a=2)"),
   ("[1", "]"),
   ("{let a = 1", "}"),
 ];

@@ -278,10 +278,7 @@ let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
     ~count=1000,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck_Util.arb_typ(~minimal_idents=true, 10),
-    ),
+    QCheck_Util.arb_exp_and_typ(~minimal_idents=true, ~exp=40, ~typ=10),
     ((e, typ)) => {
       check_pattern_equivalence(~require_comparison=false, e, typ);
       true;
@@ -442,6 +439,21 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
         part(0),
         part(1),
       );
+    /* Written with its labels, as a value of unknown type gets none. */
+    let labeled = {
+      let entries = (t, u) => "(a=" ++ t ++ ", b=" ++ u ++ ")";
+      map2(
+        (t, u) =>
+          {
+            aliases: t.aliases ++ u.aliases,
+            typ: entries(t.typ, u.typ),
+            value: entries(t.value, u.value),
+            other: entries(t.other, u.other),
+          },
+        part(0),
+        part(1),
+      );
+    };
     /* Always named, since that is what puts its constructors in scope. */
     let sum =
       map(
@@ -454,7 +466,14 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
           }),
         part(0),
       );
-    oneof([sum, map(named, part(0)), map(named, list), pair]);
+    oneof([
+      sum,
+      map(named, part(0)),
+      map(named, list),
+      pair,
+      labeled,
+      map(named, labeled),
+    ]);
   };
 };
 
@@ -757,6 +776,14 @@ let recursive_templates = [
   (
     "a module's recursive member",
     "module M = { let sum = fun n -> if n == 0 then {a} else n + sum(n - 1); let k = {b} } in M.sum({c}) + M.k",
+  ),
+  (
+    "a recursive function of labeled arguments",
+    "let f = fun (n=n, acc=x) -> if n == 0 then x else f(acc=x + {b}, n=n - 1) in f(n={c}, acc={a})",
+  ),
+  (
+    "a recursive function that gives a labeled tuple",
+    "let f : Int -> (x=Int, y=Int) = fun n -> if n == 0 then ({a}, {b}) else (x=f(n - 1).x + 1) ... (y=f(n - 1).y) in f({c}).x",
   ),
 ];
 

@@ -114,6 +114,16 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
       sp("let %s : Int -> Bool = fun x -> (%s) in %s", f, def, body),
       sp("let %s : Int = fun x -> (%s) in %s", f, def, body),
       sp("let %s(x: Int): Int = (%s) in %s", f, def, body),
+      sp("let %s = fun (a=x) -> (%s) in %s", f, def, body),
+      sp(
+        "let %s = fun (a=x : Int) -> (%s) + %s(a=x - 1) in %s",
+        f,
+        def,
+        f,
+        body,
+      ),
+      sp("let %s : (a=Int) -> Int = fun x -> (%s) + x.a in %s", f, def, body),
+      sp("let %s : Int -> (a=Int) = fun x -> (%s) in %s", f, def, body),
     ]);
   };
   let two = {
