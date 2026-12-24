@@ -27,15 +27,15 @@ module Update = {
    * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
-    let pin = (m: Model.t) => {
-      let f = m.editor.state.zipper.refractors.sample_focus;
-      (f.pinned_stack, f.pinned_span);
-    };
-    let (stack_b, span_b) = pin(before);
-    let (stack_a, span_a) = pin(u.model);
+    let pin = (m: Model.t) =>
+      m.editor.state.zipper.refractors.sample_focus.pinned;
     let changed =
-      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
-      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+      !
+        Option.equal(
+          List.equal(Language.Id.equal),
+          pin(u.model),
+          pin(before),
+        );
     {
       ...u,
       historic: u.historic || changed,
@@ -47,9 +47,8 @@ module Update = {
    * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
-      : Updated.t(Model.t) =>
-    switch (action) {
-    | Project(SetModel(idx, kind, new_model)) =>
+      : Updated.t(Model.t) => {
+    let set = (idx, kind, new_model, ~drag) => {
       let old_model =
         ProjectorPerform.model_at(
           ~projector_list=before.editor.syntax.projector_list,
@@ -63,9 +62,25 @@ module Update = {
           ...u,
           historic: false,
         }
-      | Some(_)
+      | Some(old_model) => {
+          ...u,
+          drag:
+            Option.map(drag, ~f=id =>
+              Updated.{
+                id,
+                before: old_model,
+                after: new_model,
+              }
+            ),
+        }
       | None => u
       };
+    };
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model, drag)) =>
+      set(idx, kind, new_model, ~drag)
+    | Project(ResetModel(idx, kind, new_model)) =>
+      set(idx, kind, new_model, ~drag=None)
     | Project(
         SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
         SampleFocus(_) |
@@ -93,6 +108,7 @@ module Update = {
     | ToggleLineComment
     | Structural(_) => u
     };
+  };
 
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
@@ -152,6 +168,7 @@ module Update = {
                  SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
                  SetSyntax(_) |
                  SetModel(_) |
+                 ResetModel(_) |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),
@@ -162,8 +179,8 @@ module Update = {
              };
            },
          )
-      |> pin_step(model)
-      |> model_step(action, model);
+      |> model_step(action, model)
+      |> pin_step(model);
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
@@ -241,16 +258,27 @@ module Selection = {
       (
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection as (),
+        /* the one the editor is drawn with */
+        ~takes: ContextMenu.command => bool=_ => true,
         model: Model.t,
       )
       : cursor(Update.t) => {
-    let of_shortcut = ContextualAction.of_shortcut;
-    let action = a => inject(Perform(a));
+    let offers =
+      List.filter_map(~f=((action: Action.t, shortcut)) =>
+        takes(Perform(action))
+          ? Some(
+              ContextualAction.of_shortcut(
+                ~action=inject(Perform(action)),
+                shortcut,
+              ),
+            )
+          : None
+      );
     {
       ...
         CodeWithStatics.Model.get_cursor_info(model)
-        |> map(x => Update.Perform(x)),
-      editor_read_only: false,
+        |> map_opt(a => takes(Perform(a)) ? Some(Update.Perform(a)) : None),
+      editor_read_only: ContextMenu.is_read_only(~takes),
       implied_hole:
         Lazy.from_fun(() =>
           ImpliedHole.at_caret(
@@ -259,86 +287,64 @@ module Selection = {
           )
         ),
     }
-    |> Cursor.with_actions([
-         /* Navigation */
-         of_shortcut(
-           ~action=action(Move(Goal(BindingSiteOfIndicatedVar))),
-           GoToDefinition,
-         ),
-         of_shortcut(
-           ~action=action(Move(Goal(NextProblem(Left)))),
-           GoToPreviousProblem,
-         ),
-         of_shortcut(
-           ~action=action(Move(Goal(NextProblem(Right)))),
-           GoToNextProblem,
-         ),
-         /* Selection */
-         of_shortcut(
-           ~action=action(Select(Term(Current))),
-           SelectCurrentTerm,
-         ),
-         of_shortcut(~action=action(Select(All)), SelectAll),
-         of_shortcut(
-           ~action=action(Select(ToggleFocus)),
-           ToggleSelectionFocus,
-         ),
-         of_shortcut(
-           ~action=action(Select(SetFocus(Left))),
-           SetSelectionFocusLeft,
-         ),
-         of_shortcut(
-           ~action=action(Select(SetFocus(Right))),
-           SetSelectionFocusRight,
-         ),
-         of_shortcut(
-           ~action=action(Select(Resize(Local(Left, ByToken)))),
-           ExtendSelectionLeftByToken,
-         ),
-         of_shortcut(
-           ~action=action(Select(Resize(Local(Right, ByToken)))),
-           ExtendSelectionRightByToken,
-         ),
-         /* Projection */
-         of_shortcut(
-           ~action=action(Project(SetIndicated(Specific(Fold)))),
-           Fold,
-         ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
-         of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
-         of_shortcut(
-           ~action=action(Project(SetIndicated(ChooseLivelit))),
-           Livelit,
-         ),
-         /* Editor tools */
-         of_shortcut(~action=action(Buffer(Set(TyDi))), TydiAssistant),
-         of_shortcut(
-           ~action=inject(Perform(Reparse)),
-           ReparseCurrentEditor,
-         ),
-         of_shortcut(~action=action(Introduce), Introduce),
-         of_shortcut(~action=action(Format(Indent)), ReIndent),
-         of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
-         of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
-       ]);
-  };
-
-  /* Focus the indicated probe (if any) */
-  let focus_indicated_probe = (model: Model.t): option(Update.t) => {
-    let z = model.editor.state.zipper;
-    let refractors =
-      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
-    |> Option.bind(~f=id =>
-         List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
-       )
-    |> Option.map(~f=((idx, _)) =>
-         Update.Perform(Project(Focus(idx, Probe, None)))
+    |> Cursor.with_actions(
+         offers([
+           /* Navigation */
+           (Move(Goal(BindingSiteOfIndicatedVar)), GoToDefinition),
+           (Move(Goal(NextProblem(Left))), GoToPreviousProblem),
+           (Move(Goal(NextProblem(Right))), GoToNextProblem),
+           /* Selection */
+           (Select(Term(Current)), SelectCurrentTerm),
+           (Select(All), SelectAll),
+           (Select(ToggleFocus), ToggleSelectionFocus),
+           (Select(SetFocus(Left)), SetSelectionFocusLeft),
+           (Select(SetFocus(Right)), SetSelectionFocusRight),
+           (
+             Select(Resize(Local(Left, ByToken))),
+             ExtendSelectionLeftByToken,
+           ),
+           (
+             Select(Resize(Local(Right, ByToken))),
+             ExtendSelectionRightByToken,
+           ),
+           /* Projection */
+           (Project(SetIndicated(Specific(Fold))), Fold),
+           (Probe(ToggleManual), Probe),
+           (Probe(ToggleStatics), Statics),
+           (Project(SetIndicated(ChooseLivelit)), Livelit),
+           /* Editor tools */
+           (Buffer(Set(TyDi)), TydiAssistant),
+           (Reparse, ReparseCurrentEditor),
+           (Introduce, Introduce),
+           (Format(Indent), ReIndent),
+           (Format(Spacing), NormalizeSpacing),
+           (Format(Pretty), PrettyPrint),
+         ]),
        );
   };
 
+  let focus_probe =
+      (~takes: ContextMenu.command => bool, idx: int): option(Update.t) => {
+    let focus = Action.Project(Focus(idx, Probe, None));
+    takes(Perform(focus)) ? Some(Update.Perform(focus)) : None;
+  };
+
+  /* Focus the indicated probe (if any) */
+  let focus_indicated_probe =
+      (~takes=_ => true, model: Model.t): option(Update.t) => {
+    let z = model.editor.state.zipper;
+    let refractors =
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
+    |> Option.bind(~f=id =>
+         List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
+       )
+    |> Option.bind(~f=((idx, _)) => focus_probe(~takes, idx));
+  };
+
   /* Focus a probe on the current line (for end-of-line bounce) */
-  let focus_probe_on_row = (model: Model.t): option(Update.t) => {
+  let focus_probe_on_row =
+      (~takes=_ => true, model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
@@ -350,13 +356,11 @@ module Selection = {
            m.last.row == caret_row
          )
     )
-    |> Option.map(~f=((idx, _)) =>
-         Update.Perform(Project(Focus(idx, Probe, None)))
-       );
+    |> Option.bind(~f=((idx, _)) => focus_probe(~takes, idx));
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~selection as (), ~takes, model: Model.t): (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -385,9 +389,9 @@ module Selection = {
         alt: Up,
         _,
       } =>
-      switch (focus_indicated_probe(model)) {
+      switch (focus_indicated_probe(~takes, model)) {
       | Some(_) as result => result
-      | None => focus_probe_on_row(model)
+      | None => focus_probe_on_row(~takes, model)
       }
     /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
     | {
@@ -404,7 +408,7 @@ module Selection = {
             Right,
             Zipper.generalized_neighbors(model.editor.state.zipper),
           ) =>
-      switch (focus_probe_on_row(model)) {
+      switch (focus_probe_on_row(~takes, model)) {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))
       }
@@ -414,7 +418,7 @@ module Selection = {
             Right,
             Zipper.generalized_neighbors(model.editor.state.zipper),
           ) =>
-      switch (focus_probe_on_row(model)) {
+      switch (focus_probe_on_row(~takes, model)) {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))
       }
@@ -443,7 +447,8 @@ module Selection = {
     | k =>
       Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
 
-  let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
+  let handle_key_event =
+      (~selection, ~takes=_ => true, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
      * at the document level by ContextMenuListener while the menu is open,
      * so it doesn't reach this handler. */
@@ -454,8 +459,9 @@ module Selection = {
         model.editor.syntax.projector_list,
       )
     ) {
-    | Some(action) => Some(Update.Perform(Project(action)))
-    | None => handle_key_event(~selection, model, key)
+    | Some(action) when takes(ContextMenu.Perform(Project(action))) =>
+      Some(Update.Perform(Project(action)))
+    | _ => handle_key_event(~selection, ~takes, model, key)
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
@@ -640,6 +646,9 @@ module View = {
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
+        /* what this editor takes: its menu, keys, probes and projectors offer
+           nothing else */
+        ~takes: ContextMenu.command => bool=_ => true,
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
@@ -651,6 +660,12 @@ module View = {
         model: Model.t,
       ) => {
     let selected = EditMode.is_active(edit_mode);
+    let takes =
+      switch (edit_mode) {
+      | ReadOnly => (_ => false)
+      | Editable(_) => takes
+      };
+    let read_only = ContextMenu.is_read_only(~takes);
     let inject =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
@@ -741,6 +756,7 @@ module View = {
         ~handle_key=
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
+              ~takes,
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
               ~zipper=model.editor.state.zipper,
@@ -786,6 +802,7 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~takes,
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -822,6 +839,7 @@ module View = {
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
+        ~read_only,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         (),
@@ -855,6 +873,7 @@ module View = {
           ~dynamics,
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
+          ~read_only,
           ~elaborated=Some(model.statics.elaborated),
           ~error_ids=model.statics.error_ids,
           ~warning_ids=model.statics.warning_ids,
@@ -1198,7 +1217,9 @@ module View = {
           | _ =>
             /* 3. Normal editor key handling:
              *    context menu → projector handoff → Keyboard */
-            switch (Selection.handle_key_event(~selection=(), model, key)) {
+            switch (
+              Selection.handle_key_event(~selection=(), ~takes, model, key)
+            ) {
             | Some(action) =>
               Effect.Many([
                 Effect.Prevent_default,

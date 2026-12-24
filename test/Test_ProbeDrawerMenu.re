@@ -11,8 +11,8 @@ module OpenMenu = Util.OpenMenu;
 let code = {|^^probe([(a=1, b="x"), (a=2, b="y"), (a=3, b="z"),
   (a=4, b="w"), (a=5, b="v"), (a=6, b="u")])|};
 
-/* The probe's statics and its samples, from a real evaluation. */
-let probe_samples = (src: string): (Statics.Info.t, list(Sample.t)) => {
+/* The probe's id, statics and its samples, from a real evaluation. */
+let probe_samples = (src: string): (Id.t, Statics.Info.t, list(Sample.t)) => {
   let (_term, elaborated, info_map, targets) =
     Test_Evaluator_Prelude.parse_with_probes(src);
   let (_, state) =
@@ -24,18 +24,42 @@ let probe_samples = (src: string): (Statics.Info.t, list(Sample.t)) => {
   switch (Id.Map.to_alist(EvaluatorState.get_probes(state))) {
   | [(id, samples)] =>
     switch (Statics.Map.lookup(id, info_map)) {
-    | Some(statics) => (statics, samples)
+    | Some(statics) => (id, statics, samples)
     | None => fail("no statics for the probe")
     }
   | _ => fail("expected one probe")
   };
 };
 
-let probe_sample = (): (Statics.Info.t, Sample.t) =>
+let probe_sample = (): (Id.t, Statics.Info.t, Sample.t) =>
   switch (probe_samples(code)) {
-  | (statics, [sample]) => (statics, sample)
+  | (id, statics, [sample]) => (id, statics, sample)
   | _ => fail("expected one probe with one sample")
   };
+
+let dynamics_for =
+    (~focus: option(Sample.t)=?, id: Id.t, samples: list(Sample.t))
+    : option(Dynamics.Info.t) => {
+  let sample_focus: Sample.Focus.t =
+    switch (focus) {
+    | Some(s) => {
+        calls: CallStack.ids_of_stack(s.call_stack),
+        index: 0,
+        probe: Some(id),
+        pinned: None,
+      }
+    | None => Sample.Focus.init
+    };
+  let shown = Shown.of_run(sample_focus, Id.Map.singleton(id, samples));
+  Shown.line(id, shown)
+  |> Option.map(~f=(line): Dynamics.Info.t =>
+       {
+         samples,
+         line,
+         shown,
+       }
+     );
+};
 
 let run = (effect: Ui_effect.t(unit)): unit =>
   Ui_effect.Expert.handle(~on_exn=raise, effect);
@@ -46,17 +70,12 @@ let record = (log, a) =>
   Ui_effect.of_sync_fun(() => log := [a, ...log^], ());
 
 let mk_info = (): (ProjectorBase.info, Sample.t) => {
-  let (statics, sample) = probe_sample();
-  let dynamics: Dynamics.Info.t = {
-    samples: [sample],
-    sample_focus: Sample.Focus.init,
-    pinned_interval: None,
-  };
+  let (id, statics, sample) = probe_sample();
   let info: ProjectorBase.info = {
-    id: Id.mk(),
+    id,
     syntax: [],
     statics: Some(statics),
-    dynamics: Some(dynamics),
+    dynamics: dynamics_for(id, [sample]),
     elaborated: None,
     utility: ProjectorInfo.utility,
   };
@@ -89,6 +108,7 @@ let probe_view =
     (
       ~model=table_model,
       ~editor_active=true,
+      ~read_only=false,
       ~locals,
       ~parents,
       info: ProjectorBase.info,
@@ -116,13 +136,22 @@ let probe_view =
       error: false,
       warning: false,
       editor_active,
+      read_only,
     },
     core_settings: CoreSettings.on,
   });
 
 let drawer_node =
-    (~model=table_model, ~editor_active=true, ~locals, ~parents, info) =>
-  probe_view(~model, ~editor_active, ~locals, ~parents, info).below
+    (
+      ~model=table_model,
+      ~editor_active=true,
+      ~read_only=false,
+      ~locals,
+      ~parents,
+      info,
+    ) =>
+  probe_view(~model, ~editor_active, ~read_only, ~locals, ~parents, info).
+    below
   |> Option.value_exn
   |> H.unsafe_convert_exn;
 
@@ -422,6 +451,7 @@ let tests = (
                   error: false,
                   warning: false,
                   editor_active: true,
+                  read_only: false,
                 },
                 core_settings: CoreSettings.on,
               });
@@ -507,7 +537,7 @@ let tests = (
                 Poly.equal(
                   a,
                   ProjectorBase.SampleFocus(
-                    Capture(Sample.capture_of_sample(sample), None),
+                    Capture(Sample.capture_of_sample(sample)),
                   ),
                 )
               ),
@@ -567,18 +597,14 @@ let tests = (
       `Quick,
       () => {
         let many_code = {|let f = fun x -> ^^probe([(a=x, b="x"), (a=x+1, b="y"), (a=x+2, b="z"), (a=x+3, b="w")]) in (f(1), f(2))|};
-        let (statics, samples) = probe_samples(many_code);
+        let (id, statics, samples) = probe_samples(many_code);
+        let s0 = List.nth_exn(samples, 0);
         let s1 = List.nth_exn(samples, 1);
-        let dynamics: Dynamics.Info.t = {
-          samples,
-          sample_focus: Sample.Focus.init,
-          pinned_interval: None,
-        };
         let info: ProjectorBase.info = {
-          id: Id.mk(),
+          id,
           syntax: [],
           statics: Some(statics),
-          dynamics: Some(dynamics),
+          dynamics: dynamics_for(~focus=s0, id, samples),
           elaborated: None,
           utility: ProjectorInfo.utility,
         };
@@ -607,7 +633,7 @@ let tests = (
                   Poly.equal(
                     a,
                     ProjectorBase.SampleFocus(
-                      Capture(Sample.capture_of_sample(s1), None),
+                      Capture(Sample.capture_of_sample(s1)),
                     ),
                   )
                 ),
@@ -636,7 +662,7 @@ let tests = (
                   Poly.equal(
                     a,
                     ProjectorBase.SampleFocus(
-                      Capture(Sample.capture_of_sample(s1), None),
+                      Capture(Sample.capture_of_sample(s1)),
                     ),
                   )
                 ),
@@ -704,18 +730,13 @@ let tests = (
       `Quick,
       () => {
         let env_code = {|let k = 42 in ^^probe([(a=k, b="x"), (a=2, b="y"), (a=3, b="z"), (a=4, b="w")])|};
-        let (statics, samples) = probe_samples(env_code);
+        let (id, statics, samples) = probe_samples(env_code);
         let sample = List.hd_exn(samples);
         let info: ProjectorBase.info = {
-          id: Id.mk(),
+          id,
           syntax: [],
           statics: Some(statics),
-          dynamics:
-            Some({
-              samples,
-              sample_focus: Sample.Focus.init,
-              pinned_interval: None,
-            }),
+          dynamics: dynamics_for(id, samples),
           elaborated: None,
           utility: ProjectorInfo.utility,
         };
@@ -756,6 +777,120 @@ let tests = (
               true,
               Option.is_none(probe_view(~locals, ~parents, no_stat).below),
             );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Right-clicking a table opens its sample's menu while a sample is focused and a value part is folded",
+      `Quick,
+      () => {
+        /* Two calls: one produces a tall non-table list (drawn as a foldable
+           outline in Many mode), the other produces a table. */
+        let mixed_code = {|let f = fun x -> ^^probe(if x == 0 then ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddd"] else [(a=x, b="p"), (a=x+1, b="q"), (a=x+2, b="r"), (a=x+3, b="s")]) in (f(0), f(99))|};
+        let (id, statics, samples) = probe_samples(mixed_code);
+        let table_r = RichProbeRegistry.find("table") |> Option.value_exn;
+        let s_table =
+          List.find_exn(samples, ~f=(s: Sample.t) =>
+            table_r.can_handle(Sort.Exp, s.value)
+          );
+        let info: ProjectorBase.info = {
+          id,
+          syntax: [],
+          statics: Some(statics),
+          dynamics: dynamics_for(~focus=s_table, id, samples),
+          elaborated: None,
+          utility: ProjectorInfo.utility,
+        };
+        let root_list: ValueOutline.path = {
+          up: [],
+          part: Some(List),
+        };
+        let folded_model =
+          ProbeProj.M.update(
+            table_model,
+            info,
+            ProbeProj.M.action_of_sexp(
+              ProbeProj.sexp_of_action(SetFold(root_list, false)),
+            ),
+          );
+        let menu = ProbeProj.sample_menu(info.id, s_table);
+        in_window(Many, () =>
+          with_clean_menu(
+            menu,
+            () => {
+              let locals = ref([]);
+              let parents = ref([]);
+              let drawer =
+                drawer_node(~model=folded_model, ~locals, ~parents, info);
+              check(
+                bool,
+                "sibling list value has a folded summary",
+                true,
+                !List.is_empty(H.select(drawer, ~selector=".summary")),
+              );
+              let live_table =
+                H.select_first_exn(drawer, ~selector=".rich-sample.live");
+              right_click(live_table);
+              check(
+                bool,
+                "opens focused table sample's menu",
+                true,
+                OpenMenu.is_open(menu),
+              );
+              let text =
+                drawer_node(~model=folded_model, ~locals, ~parents, info)
+                |> H.select_first_exn(
+                     ~selector=".sample-context-menu.dropdown-active",
+                   )
+                |> H.inner_text;
+              check(
+                bool,
+                "offers Hide table",
+                true,
+                String.is_substring(text, ~substring="Hide table"),
+              );
+              check(
+                bool,
+                "shows focused sample's env (99)",
+                true,
+                String.is_substring(text, ~substring="99"),
+              );
+            },
+          )
+        );
+      },
+    ),
+    test_case(
+      "Read-only drawer leaves right-click to the editor and omits the close button",
+      `Quick,
+      () => {
+        let (info, sample) = mk_info();
+        let menu = ProbeProj.sample_menu(info.id, sample);
+        with_clean_menu(
+          menu,
+          () => {
+            let locals = ref([]);
+            let parents = ref([]);
+            let drawer =
+              drawer_node(~read_only=true, ~locals, ~parents, info);
+            check(
+              int,
+              "no close button in read-only drawer",
+              0,
+              List.length(H.select(drawer, ~selector=".rich-drawer-close")),
+            );
+            let node = H.select_first_exn(drawer, ~selector=".rich-sample");
+            check(
+              bool,
+              "no pointerdown handler on read-only rich sample",
+              true,
+              switch (right_click(node)) {
+              | () => false
+              | exception _ => true
+              },
+            );
+            check(bool, "menu stays closed", false, OpenMenu.is_open(menu));
           },
         );
       },

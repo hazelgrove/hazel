@@ -34,13 +34,23 @@ module IdTag: {
       secondary_runs
     ) =>
     t;
-  let rep_id: t => option(Util.Id.t);
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
+  let replace_temp: t => t;
+  let rep_id: t => Util.Id.t;
+  [@deriving eq]
+  type mask_entry = {
+    tile: option(int),
+    present: list(int),
+    prefixes: list((int, int, bool)),
+  };
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    masks: list((list(int), list((int, int)))),
+    masks: list(mask_entry),
+    nullary_ap: bool,
+    leading_plus: bool,
   };
-  let annotation_entry_of: t => annotation_entry;
+  let annotation_entry_of: (~leading_plus: bool=?, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -69,7 +79,9 @@ let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
-let annotation_entry_of: t('a) => annotation_entry;
+/* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
+let annotation_entry_of: (~leading_plus: bool=?, t('a)) => annotation_entry;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
   (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
   bool;
@@ -83,6 +95,16 @@ module FreshGrammar: {
   let default_annotation: option(IdTag.t) => IdTag.t;
   module DrvGrammar: {
     let placeholder: (~ann: IdTag.t=?, unit) => DrvGrammar.any_t(IdTag.t);
+  };
+  module Label: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
+    let label: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
+    let explicit_non_label:
+      (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.label_t(IdTag.t);
   };
   module Exp: {
     type t = Grammar.exp_t(IdTag.t);
@@ -134,13 +156,26 @@ module FreshGrammar: {
     let tuple:
       (~ann: IdTag.t=?, list(Grammar.exp_t(IdTag.t))) =>
       Grammar.exp_t(IdTag.t);
-    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.exp_t(IdTag.t);
-    let label: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
-    let tup_label:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+    let tuple_entries:
+      (
+        ~ann: IdTag.t=?,
+        list(Grammar.tuple_entry(IdTag.t, Grammar.exp_t(IdTag.t)))
+      ) =>
       Grammar.exp_t(IdTag.t);
+    let label_lit: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let labeled:
+      (
+        ~ann: IdTag.t=?,
+        ~label_ann: IdTag.t=?,
+        string,
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.exp_t(IdTag.t));
+    let labeled':
+      (~ann: IdTag.t=?, Grammar.label_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.exp_t(IdTag.t));
     let dot:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.label_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
     let tuple_extension:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
@@ -316,11 +351,24 @@ module FreshGrammar: {
     let tuple:
       (~ann: IdTag.t=?, list(Grammar.pat_t(IdTag.t))) =>
       Grammar.pat_t(IdTag.t);
-    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.pat_t(IdTag.t);
-    let label: (~ann: IdTag.t=?, string) => Grammar.pat_t(IdTag.t);
-    let tup_label:
-      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.pat_t(IdTag.t)) =>
+    let tuple_entries:
+      (
+        ~ann: IdTag.t=?,
+        list(Grammar.tuple_entry(IdTag.t, Grammar.pat_t(IdTag.t)))
+      ) =>
       Grammar.pat_t(IdTag.t);
+    let label_lit: (~ann: IdTag.t=?, string) => Grammar.pat_t(IdTag.t);
+    let labeled:
+      (
+        ~ann: IdTag.t=?,
+        ~label_ann: IdTag.t=?,
+        string,
+        Grammar.pat_t(IdTag.t)
+      ) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.pat_t(IdTag.t));
+    let labeled':
+      (~ann: IdTag.t=?, Grammar.label_t(IdTag.t), Grammar.pat_t(IdTag.t)) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.pat_t(IdTag.t));
     let parens:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t)) => Grammar.pat_t(IdTag.t);
     let projector:
@@ -356,17 +404,30 @@ module FreshGrammar: {
     let prod:
       (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
+    let prod_entries:
+      (
+        ~ann: IdTag.t=?,
+        list(Grammar.tuple_entry(IdTag.t, Grammar.typ_t(IdTag.t)))
+      ) =>
+      Grammar.typ_t(IdTag.t);
+    let labeled:
+      (
+        ~ann: IdTag.t=?,
+        ~label_ann: IdTag.t=?,
+        string,
+        Grammar.typ_t(IdTag.t)
+      ) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.typ_t(IdTag.t));
+    let labeled':
+      (~ann: IdTag.t=?, Grammar.label_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.tuple_entry(IdTag.t, Grammar.typ_t(IdTag.t));
     let prod_projection:
-      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.label_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
     let prod_extension:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
     let label: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
-    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
-    let tup_label:
-      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
-      Grammar.typ_t(IdTag.t);
     let parens:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
     let projector:

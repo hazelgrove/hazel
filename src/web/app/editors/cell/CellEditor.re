@@ -22,6 +22,18 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
+  /* The cell with [editor] as its main editor, keeping the cell's calculated
+     statics, dynamics and context menu. Modes that keep a cell's text
+     separately from the cell use this to run an action on their own text
+     against the cell's statics. */
+  let with_editor = (editor: Editor.t, model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      editor,
+    },
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -56,15 +68,81 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  let update = (~settings, action, model: Model.t) => {
+  let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
+    Option.is_some(
+      editor.editor.state.zipper.refractors.pending_probe_cursor,
+    );
+
+  /* What a cell takes from the user. */
+  type mode =
+    | Editable
+    | ReadOnly
+    | ProveOnly; /* ReadOnly, except that its theorems can be proved */
+
+  let rec takes_result_action = (mode, action: EvalResult.Update.t): bool =>
+    switch (mode) {
+    | Editable => true
+    | ReadOnly => EvalResult.Update.applies_to_read_only(action)
+    | ProveOnly =>
+      switch (action) {
+      | TheoremsAction(_) => true
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | UpdateResult(_)
+      | UpdateStreamingEval(_)
+      | MergeStreamingEval(_) =>
+        EvalResult.Update.applies_to_read_only(action)
+      | Answer(_, action) => takes_result_action(mode, action)
+      }
+    };
+
+  /* What a cell takes on its main editor: its menu, keys, probes and
+     projectors, the palette and the inspector offer nothing else. */
+  let takes = (mode, command: ContextMenu.command): bool =>
+    switch (mode) {
+    | Editable => true
+    | ReadOnly
+    | ProveOnly => CodeSelectable.Update.takes_command(command)
+    };
+
+  /* A cell that is not [Editable] takes only selection actions (see
+     CodeSelectable) on its main editor. What a cell does not take is quietly
+     ignored. An action on the main editor runs against the cell's calculated
+     statics, so statics-driven moves (go to definition, next problem) work. */
+  let update =
+      (~settings, ~mode=Editable, action, model: Model.t): Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        CodeEditable.Update.update(~settings, action, model.editor);
+        switch (mode) {
+        | Editable =>
+          CodeEditable.Update.update(~settings, action, model.editor)
+        | ReadOnly
+        | ProveOnly =>
+          /* Tab has nothing to accept or put down here, which leaves its move
+             to the next problem. Mapped here and not in CodeSelectable, whose
+             other users (results, steppers) are not cells. */
+          let selection_action =
+            switch (action) {
+            | TAB =>
+              Some(CodeSelectable.Update.Move(Goal(NextProblem(Right))))
+            | Perform(_)
+            | ContextMenu(_)
+            | DebugConsole(_) => CodeSelectable.Update.convert_action(action)
+            };
+          switch (selection_action) {
+          | Some(action) =>
+            CodeSelectable.Update.update(~settings, action, model.editor)
+          | None => Updated.return_quiet(model.editor)
+          };
+        };
       {
         ...model,
         editor,
       };
+    | ResultAction(action) when !takes_result_action(mode, action) =>
+      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(
@@ -80,10 +158,7 @@ module Update = {
         );
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
-      let needs_recalc =
-        Option.is_some(
-          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
-        );
+      let needs_recalc = has_pending_cursor(model.editor);
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -94,6 +169,11 @@ module Update = {
       };
     };
   };
+
+  /* The run that the result's dynamics come from, for the program as it now
+     is. While an edit's statics are deferred, so is the re-run with them. */
+  let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -107,7 +187,10 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
+    /* First pass: calculate editor with current dynamics. These may be from
+       before an edit, or lack a probe that this very pass adds, and only the
+       result's calculation below can tell: this pass settles nothing. */
+    let was_outdated = editor.statics.outdated;
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -117,11 +200,14 @@ module Update = {
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
+        ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
+    /* A failed result brings no new dynamics to ask for a second pass. */
+    let result_arrived = Util.Calc.is_new(result.result);
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -143,28 +229,38 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    /* Second pass: if there's a pending focus, pending_probe_cursor waiting
-       for dynamics, or dynamics changed since the first pass */
-    let has_pending_focus =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
-      );
-    let has_pending_cursor =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.pending_probe_cursor,
-      );
+    let run =
+      run({
+        editor,
+        result,
+      });
+    /* While statics are left behind by an edit no run counts, and catching up
+       may start none: the last one is then of this program after all. */
+    let statics_caught_up = was_outdated && !editor.statics.outdated;
+    /* Second pass: if there is something that this run settles, dynamics changed
+       since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor || dynamics_changed;
+      ProbeFocus.is_due(
+        ~run,
+        ~autoprobe_mode,
+        ~info_map=editor.statics.info_map,
+        ~dynamics=EvalResult.Model.dynamics(result),
+        editor.editor.state.zipper,
+      )
+      || dynamics_changed
+      || result_arrived
+      || statics_caught_up;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
+          ~run,
           ~is_dynamic_term=false,
           editor,
         );
@@ -186,7 +282,13 @@ module Selection = {
     | Result(EvalResult.Selection.t);
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        /* the one [Update.update] is given for this cell */
+        ~mode=Update.Editable,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | MainEditor =>
@@ -194,6 +296,7 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(MainEditor(a)),
           ~selection=(),
+          ~takes=Update.takes(mode),
           model.editor,
         );
       Update.MainEditor(ci);
@@ -225,6 +328,8 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
+        /* the one [Update.update] is given for this cell */
+        ~mode=Update.Editable,
         ~result_kind=?,
         ~locked=false,
         ~lines=false,
@@ -283,6 +388,7 @@ module View = {
                 take_focus: _ => Ui_effect.Ignore,
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
+        ~takes=Update.takes(mode),
         ~overlays=overlays(model.editor.editor),
         ~lines,
         ~cull,

@@ -20,6 +20,10 @@ type deadline_check =
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
 let cancel: unit => unit;
+/* The number that the next request will have. */
+let upcoming_request: unit => int;
+/* Whether the page has cancelled since this request. */
+let is_abandoned: int => bool;
 let get_worker:
   unit =>
   WorkerServer.Js.t(

@@ -5,9 +5,11 @@ module Update: {
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
     | Unselect(option(Util.Direction.t))
-    | Copy;
+    | Copy
+    | ContextMenu(ContextMenu.Model.action);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);
+  let takes_command: ContextMenu.command => bool;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
@@ -17,6 +19,7 @@ module Update: {
       ~ctx: Language.Ctx.t=?,
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~dynamics: Language.Dynamics.Map.t,
+      ~run: Language.Dynamics.run,
       ~is_dynamic_term: bool,
       ~ana: Language.Typ.t=?,
       CodeWithStatics.Model.t

@@ -61,6 +61,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoMod(_))
   | Some(InfoSig(_))
   | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
   | Some(Secondary(_))
   | None => failwith("no expression statics at the projector")
   };
@@ -94,6 +95,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | Sig(_)
   | MPat(_)
   | Drv(_)
+  | Label(_)
   | Any () => None
   };
 
@@ -121,6 +123,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       | Escape(_)
       | EscapeToLineEnd(_)
       | JoinTextLines(_)
+      | ResetModel(_)
       | FocusById(_) => fail("unexpected action from the livelit")
       };
       Ui_effect.Ignore;
@@ -142,6 +145,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       selected: false,
       error: false,
       warning: false,
+      read_only: false,
     },
     core_settings: CoreSettings.on,
   }).

@@ -1039,15 +1039,7 @@ module Update = {
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
-      );
+      EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
       let new_sp =
         ListUtil.put_nth(
           model.current,
@@ -1113,7 +1105,12 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     let cursor =
@@ -1129,6 +1126,8 @@ module Selection = {
       | (Drv(selection), Drv(m)) =>
         let+ a =
           DerivationExerciseMode.Selection.get_cursor_info(
+            ~settings,
+            ~scratch_mode=true,
             ~inject=a => inject(DrvAction(a)),
             ~selection,
             m,

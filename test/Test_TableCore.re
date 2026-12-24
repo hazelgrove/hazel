@@ -300,6 +300,7 @@ let tests = (
               selected: false,
               error: false,
               warning: false,
+              read_only: false,
             },
             core_settings: Language.CoreSettings.on,
           }).
@@ -335,6 +336,7 @@ let tests = (
           "[A, Foo(1), Bar((1, 2))]",
           "[-1, -22]",
           "[(a=1, b=2), (a=1, b=22)]",
+          "[(averylongname=1, b=2), (a=1, b=22)]",
           "[1.5, 2., -10.25]",
           "[true, false]",
         ];

@@ -301,6 +301,38 @@ let fresh_grammar_test = () => {
   );
 };
 
+/* A probe's drawer after each of 200 runs of a program, with a closure in the
+   value: the first is laid out, and the others are known by it, which builds
+   no node. */
+let drawer_test = () => {
+  let value = () =>
+    switch (
+      Test_DynamicTypInfer.first_probe_samples_and_ctx(
+        "let k = 1 in ^^probe((data = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], f = fun x -> x + k))",
+      )
+    ) {
+    | ([s, ..._], _) => s.value
+    | ([], _) => fail("no samples")
+    };
+  let nodes = ref(0);
+  for (_ in 1 to 200) {
+    let value = value();
+    let before = IdTagged.built^;
+    let _: Haz3lcore.ValueOutline.out =
+      Haz3lcore.(
+        ValueOutline.layout(
+          ProjectorInfo.utility,
+          value,
+          ~width=80,
+          ~rows=15,
+          ~folds=ValueOutline.no_folds,
+        )
+      );
+    nodes := nodes^ + IdTagged.built^ - before;
+  };
+  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -311,6 +343,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Drawer of a value with a closure, 200 runs: nodes within budget",
+      `Quick,
+      drawer_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

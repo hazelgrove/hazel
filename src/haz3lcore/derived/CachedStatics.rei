@@ -7,6 +7,9 @@ type t = {
   warning_ids: list(Language.Id.t),
   completion: option(MakeTerm.completion_snapshot),
   targets: Language.Sample.targets,
+  /* The program has been edited since, and the recompute deferred: a run of
+     these statics is not one of the program as it now is. */
+  outdated: bool,
 };
 let empty: t;
 let compute_targets:

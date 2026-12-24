@@ -167,6 +167,7 @@ module Model = {
       (
         p: Base.projector,
         ~editor_active: bool,
+        ~read_only: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~error: bool,
@@ -180,6 +181,7 @@ module Model = {
     warning,
     kind: p.kind,
     editor_active,
+    read_only,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -193,6 +195,7 @@ module Model = {
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
+        ~read_only: bool,
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
@@ -232,6 +235,7 @@ module Model = {
                 p,
                 ~sort=TermData.sort(id, term_data),
                 ~editor_active,
+                ~read_only,
                 ~indicated,
                 ~selection_ids,
                 ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
@@ -266,7 +270,7 @@ let projector_clss =
     (
       ~view_error: bool=false,
       ~id: Id.t,
-      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
+      { kind, sort, indication, selected, error, warning, editor_active, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
@@ -333,6 +337,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | ResetModel(model) => Project(ResetModel(idx, kind, model))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -365,7 +370,13 @@ let offside_wrapper =
   );
 
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
-let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
+let below_wrapper =
+    (
+      font_metrics: FontMetrics.t,
+      origin_col: int,
+      ~rows: option(int),
+      v: Node.t,
+    ) =>
   div(
     ~attrs=[
       Attr.classes(["below-wrapper"]),
@@ -377,9 +388,21 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
       Attr.create(
         "style",
         Printf.sprintf(
-          "position: absolute; top: %fpx; left: %fpx;",
+          "position: absolute; top: %fpx; left: %fpx;%s",
           font_metrics.row_height,
           -. (font_metrics.col_width *. float_of_int(origin_col)),
+          /* in code-line units, as the content is (font_metrics.row_height
+             can differ in the last decimal and show a needless scrollbar),
+             plus the 2px top border (border-box; proj-probe.css) and 1px more
+             that a card takes */
+          switch (rows) {
+          | Some(n) =>
+            Printf.sprintf(
+              " max-height: calc(%d * var(--line-height) * var(--base-font-size) + 3px);",
+              n,
+            )
+          | None => ""
+          },
         ),
       ),
     ],
@@ -514,18 +537,26 @@ let mk_view =
       P.view({
         model: p.model,
         info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
-        },
+        /* A read-only editor would ignore these; not asking for them also
+           spares the projector's own update, which may have effects. */
+        local: a =>
+          if (status.read_only) {
+            Effect.Ignore;
+          } else {
+            let new_model = P.update(p.model, info, a);
+            let drag = DragStep.current^;
+            inject(Project(SetModel(idx, p.kind, new_model, drag)));
+          },
         parent: a =>
           switch (a) {
+          | _ when status.read_only => Effect.Ignore
           | FocusById(id) =>
             let target_idx =
               List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
               |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
+              /* Tab can come from another cell's editor */
               Effect.Many([
                 make_active,
                 inject(Project(Focus(target_idx, Probe, None))),
@@ -615,7 +646,14 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(
+           ~f=
+             below_wrapper(
+               font_metrics,
+               measurement.origin.col,
+               ~rows=views.below_rows,
+             ),
+         )
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

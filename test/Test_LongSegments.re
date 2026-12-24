@@ -48,7 +48,7 @@ let remold_tests =
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Drv(Exp)],
+    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
   );
 
 let concave = Nib.Shape.(concave(), concave());
@@ -65,6 +65,24 @@ let tests = (
           [opening(["fun", "->"]), ...words],
         ],
         Segment.remold(_, Sort.Exp),
+      ),
+    ),
+    safe(
+      "remold labels, and a child with none",
+      on_each(
+        [
+          repeat(() => [tile(["."]), tile(["a"])]),
+          repeat(() =>
+            [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+          ),
+          [Piece.mk_tile(Form.classify_label(Exp, ["(", ")"]), [words])],
+          [tile(["a"]), ...repeat(() => [space(), space()])],
+        ],
+        seg => {
+          ignore(Segment.remold(seg, Sort.Typ));
+          ignore(Segment.remold(seg, Sort.Pat));
+          Segment.remold(seg, Sort.Exp);
+        },
       ),
     ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),

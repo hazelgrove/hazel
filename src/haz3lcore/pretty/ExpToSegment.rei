@@ -42,6 +42,24 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+let parenthesize:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
+let parenthesize_pat:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Pat.t
+  ) =>
+  Language.Pat.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,
@@ -73,6 +91,12 @@ let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
 let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* The term whose forms exp_to_segment prints one for one: with the
+   parentheses it adds, and without what it leaves out. Printing it again, or
+   a part of it, gives the same text. */
+let printed_term:
+  (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) =>
+  Language.Exp.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:

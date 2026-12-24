@@ -924,11 +924,20 @@ let test_read_only_result_action = () => {
       ProgramResult.evaluating,
     ),
   );
-  check_raises(
-    "ToggleStepper is invalid in a read-only cell",
-    Web.Updated.InvalidAction,
-    () =>
-    ignore(send(ToggleStepper))
+  let toggled =
+    Web.DerivationExercise.get_stitched_opt(
+      pos,
+      send(ToggleStepper).model.cells,
+    )
+    |> Option.value_exn;
+  check(
+    bool,
+    "ToggleStepper is ignored in a read-only cell",
+    true,
+    switch (toggled.result.display) {
+    | Evaluation(_) => true
+    | Stepper(_) => false
+    },
   );
 };
 
