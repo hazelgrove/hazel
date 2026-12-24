@@ -20,7 +20,9 @@ let tests = (
               switch (livelit.impl) {
               | LivelitCtx.Builtin({ model_default, _ }) => model_default
               | Defined(_) =>
-                Alcotest.fail("Livelit.livelits are built in: " ++ livelit.name)
+                Alcotest.fail(
+                  "Livelit.livelits are built in: " ++ livelit.name,
+                )
               };
             let expected_eval =
               switch (livelit.name) {

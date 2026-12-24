@@ -233,12 +233,9 @@ let key_tests =
 let init_tests = {
   let started = (program: string, name: string): string => {
     let (_, info) = Test_LivelitProj.info_of_first_projector(program);
-    let ctx = Test_LivelitProj.exp_info(info).ctx;
+    /* The statics at a use, whose ctx has the livelit. */
     let typed = Test_Editing.parse_with_caret("^" ++ name ++ " ¦");
-    switch (Triggers.expand_livelit(~ctx, typed)) {
-    | Some(z) => Printer.of_zipper(~holes="?", z)
-    | None => "not expanded"
-    };
+    Printer.of_zipper(~holes="?", Triggers.insert(~ci=info.statics, typed));
   };
   [
     test_case(
@@ -271,8 +268,8 @@ let init_tests = {
       check(
         string,
         "typed",
-        "not expanded",
-        started(outside("^^livelit(^dbl(1))"), "dbl"),
+        "^dbl",
+        String.strip(started(outside("^^livelit(^dbl(1))"), "dbl")),
       )
     ),
   ];
