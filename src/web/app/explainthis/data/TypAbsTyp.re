@@ -42,7 +42,7 @@ let typabs_typ =
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "A type function (kind `%s`) mapping %s to [*body*](%s). Apply it to %s to get a type; unlike `poly`, it is not the type of a value.",
+        "A type function (kind `%s`) mapping %s to [*body*](%s). Apply it to %s to get the result; unlike `poly`, it is not the type of a value.",
         kind,
         named_links(binders),
         Id.to_string(tbody_id),
