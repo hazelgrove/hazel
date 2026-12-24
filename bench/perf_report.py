@@ -1084,9 +1084,11 @@ def render(report, full=True):
         keys = [k for f in failed for t in f["targets"] for k in TARGETS[t]]
         which = ("" if nothing_compared(report)
                  else " for " + ", ".join(NAME[k] for k in NAME if k in keys))
+        rest = "" if nothing_compared(report) else " in the rest"
+        why = [f["message"] for f in failed]
         lines.append(f"**⚠️ Nothing was measured{which}.** "
-                     + "".join(f"{f['message']}. " for f in failed)
-                     + (f"Significant change in the rest: {'; '.join(sig)}. "
+                     + "".join(f"{m[0].upper()}{m[1:]}. " for m in why)
+                     + (f"Significant change{rest}: {'; '.join(sig)}. "
                         if sig else "") + advisory)
         lines.extend(["", head_line])
         for log in (log for f in failed for log in f["logs"]):
