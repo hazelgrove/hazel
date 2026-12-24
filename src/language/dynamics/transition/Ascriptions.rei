@@ -9,8 +9,8 @@ let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
    (Typ.unfold_recursive); None for a self-loop. */
 let unroll: Typ.t => option(Typ.t);
 
-/* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
-   unrolling and is consistent with nothing. */
+/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
+   unrolling and meets nothing. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 
