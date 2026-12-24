@@ -243,7 +243,7 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
     ~placement=pr.placement,
     ~show_syntax=pr.show_syntax,
     pr.kind,
-    pr.syntax,
+    Segment.close_splices(pr.syntax),
   );
 
 let expand_livelit = (~ctx, z: t): option(t) =>

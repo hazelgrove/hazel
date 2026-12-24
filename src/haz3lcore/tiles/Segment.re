@@ -1470,6 +1470,67 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
+/* The code of each splice as it must be written where the splice's borders do
+   not show, as in text: in parentheses if beside other code it would run into
+   it, as `1, 2` or an unfinished `let` in a table's cell. */
+let rec close_splices = (seg: t): t => {
+  let alone =
+    List.for_all(seg, ~f=
+      fun
+      | Splice(_)
+      | Secondary(_) => true
+      | Tile(_)
+      | Projector(_)
+      | Grout(_) => false
+    );
+  let runs_on = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let loose = (nib: Nib.t) =>
+        switch (nib.shape) {
+        | Concave(prec) => Precedence.compare(prec, Precedence.lab) <= 0
+        | Convex => false
+        };
+      let (l, r) = Tile.nibs(t);
+      !Tile.is_complete(t) || loose(l) || loose(r);
+    | Splice(_)
+    | Projector(_)
+    | Grout(_)
+    | Secondary(_) => false
+    };
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      let content = close_splices(s.content);
+      Piece.Splice({
+        ...s,
+        content:
+          !alone && List.exists(s.content, ~f=runs_on)
+            ? [
+              parenthesize(
+                ~sort=
+                  switch (sort_of(skel(content), content)) {
+                  | sort => sort
+                  /* unfinished code may have no skeleton */
+                  | exception _ => Exp
+                  },
+                content,
+              ),
+            ]
+            : content,
+      });
+    | Tile(t) =>
+      Tile({
+        ...t,
+        children: List.map(t.children, ~f=close_splices),
+      })
+    | Projector(_)
+    | Grout(_)
+    | Secondary(_) => p
+    }
+  );
+};
+
 let unparenthesize = (seg: t): t =>
   switch (seg) {
   | [piece] => Piece.unparenthesize(piece)
