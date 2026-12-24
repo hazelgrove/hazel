@@ -3466,38 +3466,6 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   applied: ObjectTable.create(),
 };
 
-/* Whether two types that are written alike were written by the same names too,
-   and so were their parts. */
-let same_names = (a: t, b: t): bool => {
-  /* The last type that each part of [a] was the same as. */
-  let same_as = ObjectTable.create();
-  let rec go = (a: t, b: t): bool =>
-    phys_equal(a, b)
-    || !has_names(a)
-    && !has_names(b)
-    || Option.exists(ObjectTable.find(same_as, a), ~f=phys_equal(b))
-    || {
-      let same =
-        List.equal(
-          (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-            fast_equal(a.name, b.name)
-            && List.equal(
-                 (a, b) => Equality.syntactic.typ(a, b) && go(a, b),
-                 a.args,
-                 b.args,
-               ),
-          IdTagged.called(a),
-          IdTagged.called(b),
-        )
-        && List.equal(go, parts(a), parts(b));
-      if (same) {
-        ObjectTable.set(same_as, a, b);
-      };
-      same;
-    };
-  go(a, b);
-};
-
 /* Where the normal form of [ty] is kept. */
 let forms_for = (~forms: normal_forms, ~apply: bool, ty: t) =>
   TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
@@ -4154,7 +4122,7 @@ and applied_once =
        argument was written, which what is given has in it. */
     switch (
       List.find(found, ~f=((arg, _)) =>
-        Equality.syntactic.typ(arg, t2) && same_names(arg, t2)
+        equal_with_annotations(arg, t2)
       )
     ) {
     | Some((_, normal)) => Some(normal)

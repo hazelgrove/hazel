@@ -14,9 +14,9 @@ open Language;
 /* How often a type made by [t] was looked at, by whatever goes through it: its
    term is read from the object each time. */
 let looks = ref(0);
-let t = (term: Typ.term): Typ.t => {
+let t = (~called=[], term: Typ.term): Typ.t => {
   open Js_of_ocaml;
-  let ty = Typ.temp(term);
+  let ty = IdTagged.with_called(called, Typ.temp(term));
   ignore(
     Js.Unsafe.meth_call(
       Js.Unsafe.get(Js.Unsafe.global, "Object"),
@@ -97,6 +97,31 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
+  );
+/* `Tag(R)` for the one before, where `type Tag(a) = (Int, a, a)`: what a name
+   was applied to is held by the name too. */
+let named = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+    t(
+      ~called=[
+        {
+          name: Var(TyVar.of_written("Tag")) |> Typ.temp,
+          args: [ty],
+        },
+      ],
+      Prod([Unlabeled(int_ty()), Unlabeled(ty), Unlabeled(ty)]),
+    )
+  );
+/* `Tag(R)` where `type Tag(a) = Int`: only the name holds it. */
+let discarded = (n: int, leaf: Typ.t): Typ.t =>
+  t(
+    ~called=[
+      {
+        name: Var(TyVar.of_written("Tag")) |> Typ.temp,
+        args: [doubled(n, leaf)],
+      },
+    ],
+    Atom(Int),
   );
 /* `rec R -> + A(R1) + B(R2) + C(R)`, of the two before it. */
 let recursive = (n: int, leaf: Typ.t): Typ.t => {
@@ -419,6 +444,10 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ("equality", (a, b) => ignore(Typ.fast_equal(a, b))),
   ("equality as written", (a, b) => ignore(Typ.equal(a, b))),
   (
+    "equality with names",
+    (a, b) => ignore(Typ.equal_with_annotations(a, b)),
+  ),
+  (
     "equality up to names",
     (a, b) => ignore(Typ.equal_up_to_aliases(bound, a, b)),
   ),
@@ -439,6 +468,7 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
     (a, b) => {
       let exp = ty => Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh;
       ignore(Exp.fast_equal(exp(a), exp(b)));
+      ignore(Exp.fast_equal_with_annotations(exp(a), exp(b)));
     },
   ),
 ];
@@ -539,6 +569,8 @@ let shapes = [
   ("labeled", labeled),
   ("signatures", signature),
   ("functions", functions),
+  ("named", named),
+  ("discarded", discarded),
   ("recursive", recursive),
   ("applications", applications),
   ("a family", family(doubled)),
