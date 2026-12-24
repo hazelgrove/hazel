@@ -5866,6 +5866,11 @@ and label_to_info_map =
   };
 };
 
+/* Only a rule knows that what it goes to is applied, or reads what its binders
+   have. */
+let uexp_to_info_map =
+  uexp_to_info_map(~is_ap_head=false, ~reads_binders=false);
+
 /* Outside of a let's passes, every info is wanted. */
 let upat_to_info_map = upat_to_info_map(~only_type=false);
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
