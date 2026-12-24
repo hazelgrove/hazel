@@ -2709,20 +2709,46 @@ let pasted_strings = {
   [
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
     pasted_case(
-      "over two lines: one string, with the line break in it",
+      "over two lines: no string, as typed",
       "let s = \"a\nb\" in s",
-      {|let s = "a\nb" in s|},
+      "let s = \"a\nb\" in s",
     ),
     /* 2888/F55 */
     pasted_case(
       "over two lines, from Windows",
       "let s = \"a\r\nb\" in s",
-      {|let s = "a\nb" in s|},
+      "let s = \"a\nb\" in s",
     ),
     pasted_case(
       "over two lines, from an old Mac",
       "let s = \"a\rb\" in s",
+      "let s = \"a\nb\" in s",
+    ),
+    pasted_case(
+      "with an escaped line break, as the editor writes it",
       {|let s = "a\nb" in s|},
+      {|let s = "a\nb" in s|},
+    ),
+    Alcotest.test_case("read alike when loaded", `Quick, () =>
+      List.iter(
+        [
+          "let s = \"a\nb\" in s",
+          {|let s = "a\nb" in s|},
+          "test true end; \"a; test false end\n\"; test true end",
+          {|"a\"b"|},
+          {|"a\"|},
+        ],
+        ~f=text => {
+          let z =
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+            |> Option.value_exn;
+          Alcotest.(check(EditingPrelude.segment))(
+            text,
+            holes_first(read_whole(text)),
+            holes_first(Zipper.unselect_and_zip(z)),
+          );
+        },
+      )
     ),
   ];
 };
@@ -2741,9 +2767,7 @@ let agent_wrote = text =>
         )
         |> Result.ok
         |> Option.value_exn;
-      /* A string goes over one line. */
-      let text =
-        Util.StringUtil.(text |> unix_linebreaks |> escape_linebreaks);
+      let text = Util.StringUtil.unix_linebreaks(text);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(read_whole(text)),
