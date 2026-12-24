@@ -15,8 +15,11 @@ type entry = {
      expression made of it, before the ones around it label it, name it or
      put something else at its id. */
   program_term: Exp.t,
-  /* The names program_term reads. Not Info's co_ctx, for the same reason. */
-  free_vars: list(Var.t),
+  /* The names that what is recorded for program_term depends on: those it
+     reads, and those that the probes inside capture. Probes take theirs from
+     the co_ctx of what the user wrote, which has names that program_term
+     does not: a module used only for a type of it, say. */
+  names: list(Var.t),
   probe_targets,
 };
 
@@ -101,7 +104,13 @@ let of_info_map =
      evaluated there. */
   let terms: ref(Id.Map.t(option((Exp.t, String.Set.t)))) =
     ref(Id.Map.empty);
+  let captured = (e: Exp.t): list(Var.t) =>
+    switch (Id.Map.find(targets, Exp.rep_id(e))) {
+    | Some({ refs }) => List.map(refs, ~f=(b: Binding.t) => b.name)
+    | None => []
+    };
   Exp.iter_with_free_vars(
+    ~also_reads=captured,
     program,
     ~f=(program_term, names) => {
       let id = Exp.rep_id(program_term);
@@ -134,7 +143,7 @@ let of_info_map =
           ~f=((program_term, names), probe_targets) =>
           {
             program_term,
-            free_vars: Set.to_list(names),
+            names: Set.to_list(names),
             probe_targets,
           }
         )

@@ -223,11 +223,14 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
 let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
   Maps.StringMap.equal(equal_provenance, a, b);
 
-/* `$e` and `$v` in the pattern of a filter stand for any expression and any
- * value. They are not read from the environment, so they have no provenance. */
-let is_runtime_dependency = (name: string): bool =>
-  !String.equal(name, "$e") && !String.equal(name, "$v");
-
+/* The map for these names only. Where an expression is evaluated in its place,
+ * the map has the names that the environment has: it starts with those, and
+ * each step that binds a name there records its pattern (RecordPatMatch). So a
+ * name missing here is not bound, and an entry holds only while that stays so:
+ * equal_reuse_map tells a missing name from one that is there. Such names are
+ * variables that nothing binds, `$e` and `$v` in the pattern of a filter, and
+ * names from the co_ctx that a probe captures: `$hole`, or that of a recursive
+ * definition at the definition itself. */
 let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
   List.fold_left(
     ~f=
@@ -239,14 +242,6 @@ let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
     ~init=empty_reuse_map,
     vars,
   );
-
-/* The same, if the map has every name that is read. */
-let reuse_map_for_vars =
-    (reuse_map: reuse_map, vars: list(Var.t)): option(reuse_map) =>
-  List.for_all(vars, ~f=name =>
-    !is_runtime_dependency(name) || Maps.StringMap.mem(reuse_map, name)
-  )
-    ? Some(restrict_to_vars(reuse_map, vars)) : None;
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
@@ -361,10 +356,12 @@ let reuse_check =
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
-  let* current_reuse_map = reuse_map_for_vars(reuse_map, info.free_vars);
   let* () =
     Option.some_if(
-      equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
+      equal_reuse_map(
+        entry.prev_reuse_map,
+        restrict_to_vars(reuse_map, info.names),
+      ),
       (),
     );
 

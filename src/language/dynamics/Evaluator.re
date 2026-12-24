@@ -473,7 +473,7 @@ let rec evaluate =
         | None => Trampoline.return(final_value)
         | Some({
             program_term: prev_elab,
-            free_vars,
+            names,
             probe_targets: prev_probe_targets,
             _,
           }) =>
@@ -482,7 +482,7 @@ let rec evaluate =
             prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
-                IncrEval.restrict_to_vars(reuse_map, free_vars),
+                IncrEval.restrict_to_vars(reuse_map, names),
               ),
             prev_probe_targets,
             value:

@@ -1720,9 +1720,8 @@ let test_toplevel_cast_edit = () => {
  * builtin's name among those it reads. The builtin is bound in `Builtins.env_init`,
  * never via a let/pattern, so its name has no provenance entry unless the
  * reuse_map is seeded from the environment. Before that seeding,
- * `reuse_map_for_vars` returned None for any expression that reads a builtin,
- * so the subexpression could NEVER be reused — and neither could anything
- * downstream of it.
+ * an expression that reads a builtin could NEVER be reused — and neither could
+ * anything downstream of it.
  *
  *   Run 1: n = string_length("hello"), _ = 55, n   -> 5
  *   Run 2: edit the unrelated `_ = 55` literal to 77.
@@ -2663,6 +2662,106 @@ let test_quoted_variables_are_free = () => {
   );
 };
 
+/* An explicit probe captures bindings listed in its `refs_in` (from `co_ctx`),
+ * which may include names absent from the elaborated expression's own free
+ * variables (module type projections like `M.T`, or outer names discarded
+ * inside a module whose id sits on its lowered export tuple). Editing such a
+ * binding must invalidate the probe's entry so its captured environment stays
+ * fresh, while probe-only refs absent from the environment (like an unshadowed
+ * recursive binder name) must not block reuse. */
+let test_explicit_probe_captured_bindings_stay_fresh = () => {
+  let first_id = (pred, exp) => {
+    let found = ref(None);
+    ignore(
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            if (Option.is_none(found^) && pred(e.term)) {
+              found := Some(Exp.rep_id(e));
+            };
+            continue(e);
+          },
+        exp,
+      ),
+    );
+    Option.value_exn(found^);
+  };
+  let check_probed_edit = (src, pred) => {
+    let exp = parse_exp(src);
+    let probe_id = first_id(pred, exp);
+    let probes = {
+      all: false,
+      own: [probe_id],
+    };
+    check_samples(
+      ~probes_before=probes,
+      ~probes_after=probes,
+      exp,
+      replace_int_lit(~from=1, ~to_=9, exp),
+    );
+  };
+  check_probed_edit(
+    "module M = { let a = 1; type T = Int } in let x = (2 : M.T) in x",
+    fun
+    | Asc(_) => true
+    /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "module M = { let a = 1; type T = Int } in let f = fun (x : Int) -> (x : M.T) in f(2)",
+    fun
+    | Asc(_) => true
+    /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "let a = 1 in let m = { let _ = a + 1; let z = 2 } in m.z",
+    fun
+    | Module(_) => true
+    /* Only the module is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  /* An unshadowed recursive function with an explicit probe still reuses on an
+     unrelated edit (its `co_ctx` still names `f`, which is not in `reuse_map`). */
+  let rec_exp =
+    parse_exp(
+      "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in let k = 77 in (f(2), k)",
+    );
+  let fun_id =
+    first_id(
+      fun
+      | Fun(_) => true
+      /* Only the function is the probe target, whatever other forms exist. */
+      | _ => false,
+      rec_exp,
+    );
+  let probes = {
+    all: false,
+    own: [fun_id],
+  };
+  let prepare = e => {
+    let (im, el) = statics_and_elab(e);
+    (el, eval_info_with_probes(probes, e, im, el));
+  };
+  let (el1, ei1) = prepare(rec_exp);
+  let (_, st1) =
+    Evaluator.evaluate(~eval_info=ei1, ~env=Builtins.env_init, el1);
+  let (el2, ei2) = prepare(replace_int_lit(~from=77, ~to_=78, rec_exp));
+  let plan =
+    ReusePass.reuse_pass(
+      ~prev=st1.incr_eval,
+      ~eval_info=ei2,
+      ~env=Builtins.env_init,
+      el2,
+    );
+  check(
+    bool,
+    "explicitly probed recursive fun reuses after unrelated edit",
+    true,
+    directly_reused(fun_id, plan),
+  );
+};
+
 /* Renaming a let-bound type function changes the name stamped onto the
  * elaborated TypFun; Equality must compare it when ignore_function_names is
  * false, or incremental evaluation reuses the TypFun with the old name. */
@@ -2716,6 +2815,11 @@ let tests = (
       "Renaming a type function updates its name in incremental eval",
       `Quick,
       test_typfun_rename_invalidates_reuse,
+    ),
+    test_case(
+      "Explicit probes keep captured bindings fresh after edits",
+      `Quick,
+      test_explicit_probe_captured_bindings_stay_fresh,
     ),
     test_case(
       "With all probes on, a label edit keeps each sample",

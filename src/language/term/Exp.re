@@ -881,12 +881,21 @@ let written_apart =
  * A derivation quotation reads the variables quoted in it, which `map_term`
  * does not visit.
  *
+ * `also_reads` gives names that an expression reads beyond those written in
+ * it. They count as free in it, and the binders around it bind them.
+ *
  * Other non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
+let iter_with_free_vars =
+    (
+      ~also_reads: t => list(Var.t)=_ => [],
+      ~f: (t, String.Set.t) => unit,
+      e: t,
+    )
+    : unit => {
   /* The names found so far in the expression being walked. */
   let free = ref(String.Set.empty);
   let rec f_exp = (f, cont, e: t): t => {
@@ -949,6 +958,7 @@ let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ignore(cont(e))
     };
+    free := List.fold(also_reads(e), ~init=free^, ~f=Set.add);
     f(e, free^);
     free := Set.union(outer, free^);
     e;
