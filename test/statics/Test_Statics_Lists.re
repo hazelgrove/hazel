@@ -128,7 +128,13 @@ let tests = (
           Language.Id.Map.fold(
             s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
             switch (info) {
-            | InfoPat({ user_term: { term: Asc(_, _), _ }, _ } as info) =>
+            /* that of x, and not that of t */
+            | InfoPat(
+                {
+                  user_term: { term: Asc({ term: Var("x"), _ }, _), _ },
+                  _,
+                } as info,
+              ) =>
               Some(info)
             | _ => acc
             }
