@@ -4549,6 +4549,57 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_sig_base_type_item_not_exported =
+  Alcotest.test_case(
+    "A signature type item naming a base type is not exported as a required member",
+    `Quick,
+    () => {
+      let prog = "type S = { type Int = Bool; let x : Int } in let m : S = { type Int = Bool; let x = 1 } in m.x";
+      let marks = marks_of(prog);
+      Alcotest.(check(bool))(
+        "no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+      Alcotest.(check(int))(
+        "only the two TPatShadowsType marks",
+        2,
+        List.length(marks),
+      );
+    },
+  );
+
+let test_proof_of_binding_scoping =
+  Alcotest.test_case(
+    "proof_of types resolve pattern, function-sugar, ModuleExp, and unit-tuple bindings like statics",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "let m = { type T = Int } in fun (p : proof_of ((fun (m : { type T = Bool }, x : m.T) -> x)({ type T = Bool }, true)) end) -> p",
+          "let m = { type T = Int } in fun (p : proof_of (let f(x : m.T)(m : { type T = Bool }) : m.T = true in f(1)({ type T = Bool })) end) -> p",
+          "let m = { type T = () } in type P = proof_of (let m = (() : m.T) in true) end in let m = { type T = Int } in fun (p : P) -> p",
+        ],
+        ~f=prog =>
+        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
+      );
+      List.iter(
+        [
+          "let m = { type T = Bool } in fun (p : proof_of ((fun (m : { type T = Int }, x : m.T) -> x)({ type T = Int }, true)) end) -> p",
+          "module M = { type T = Int } in fun (p : proof_of (module M = fun x -> (1 : M.T) in true) end) -> p",
+        ],
+        ~f=prog =>
+        Alcotest.(check(bool))(prog, true, !List.is_empty(marks_of(prog)))
+      );
+    },
+  );
+
 let test_dependent_tuple_pattern_path_does_not_escape =
   Alcotest.test_case(
     "A path m.T in a tuple pattern leaves scope for def_ana, coverage, Fun elaboration, and Theorem",
@@ -5172,6 +5223,8 @@ let tests = (
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
     test_dependent_tuple_pattern_path_does_not_escape,
+    test_proof_of_binding_scoping,
+    test_sig_base_type_item_not_exported,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

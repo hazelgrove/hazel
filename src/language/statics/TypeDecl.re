@@ -59,7 +59,8 @@ let without_lookalikes =
 type sig_item_closed =
   | Item(Sig.t)
   | Duplicate(Sig.member)
-  | NotAName;
+  | NotAName
+  | BaseType;
 
 type sig_item_scope = {
   written: Sig.t,
@@ -73,7 +74,8 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
        switch (scope.closed) {
        | Item(item) => Some(item)
        | Duplicate(_)
-       | NotAName => None
+       | NotAName
+       | BaseType => None
        }
      )
   |> ClosedSig.of_items;
@@ -198,7 +200,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
   let members =
     List.filter_map(declarations, ~f=((item: Sig.t, declares)) =>
       switch (item.term) {
-      | SigType(_) => Option.map(declares, ~f=fst)
+      | SigType(_) =>
+        Option.bind(declares, ~f=((name, _)) =>
+          Ctx.is_base_typ(TyVar.of_written(name)) ? None : Some(name)
+        )
       | SigLet(_)
       | SigModule(_)
       | Invalid(_)
@@ -256,6 +261,14 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       | SigType(tp, def) =>
         switch (resolve(ctx, tp, def)) {
         | None => value()
+        | Some(decl) when Ctx.is_base_typ(decl.written) => (
+            (ctx, siblings),
+            {
+              written,
+              closed: BaseType,
+              ctx,
+            },
+          )
         | Some(decl) =>
           let label = TyVar.of_written(TyVar.written(decl.written));
           let typ = refer(decl.typ);

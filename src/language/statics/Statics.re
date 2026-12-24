@@ -5631,7 +5631,8 @@ and resolved_utyp_to_info_map =
        item that binds nothing is marked where it is written. */
     let marks = (closed: TypeDecl.sig_item_closed): list(Mark.t) =>
       switch (closed) {
-      | Item(_) => []
+      | Item(_)
+      | BaseType => []
       | Duplicate(member) => [SigDuplicateMember(member)]
       | NotAName => [SigLetNotAName]
       };
@@ -5650,7 +5651,8 @@ and resolved_utyp_to_info_map =
                   switch (scope.closed) {
                   | Item(item) => Sig.member_of_item(item)
                   | Duplicate(_)
-                  | NotAName => None
+                  | NotAName
+                  | BaseType => None
                   },
                 ),
             scopes,
