@@ -855,6 +855,10 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
   | ImportAll =>
     switch (page.file, a.exported) {
     | (Some(file), Some((scratch, open_, chats, icons))) =>
+      /* a link still in the address is opened again, beside the import */
+      let link =
+        ShareLink.in_address()
+          ? Option.map(a.before_link, ~f=((_, _, link)) => link) : None;
       act(page, Globals(FinishImportAll(Some(file))));
       click(page);
       /* its slides are others, though of the same names */
@@ -899,9 +903,8 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
             icons,
           },
         });
-      switch (a.before_link) {
-      /* a link still in the address is opened again, beside the import */
-      | Some((_, _, link)) when ShareLink.in_address() =>
+      switch (link) {
+      | Some(link) =>
         place_link(
           {
             ...a,
@@ -909,7 +912,7 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
           },
           link,
         )
-      | _ => a
+      | None => a
       };
     | (_, _) => a
     }
@@ -1169,6 +1172,15 @@ let law = (name, speed, ~count, places: Lazy.t(list(place))) =>
     },
   );
 
+/* The smallest of the sessions that have failed. */
+let failed_once = [
+  ("a reply on a link's slide", [OpenOwnLink, Reply]),
+  ("a setting while a link is open", [OpenLink(1, 4), Toggle]),
+  /* its code is then stored where its conversation was */
+  ("undoing a rename to \"<name>:agent\"", [Reply, Rename(6), Undo]),
+  ("an import beside a link", [ExportAll, OpenLink(2, 2), ImportAll]),
+];
+
 let tests = (
   "SaveUndoLaw",
   [
@@ -1179,5 +1191,10 @@ let tests = (
       quick_places,
     ),
     law("and with lessons and exercises", `Slow, ~count=20, all_places),
+    ...List.map(failed_once, ~f=((name, ops)) =>
+         test_case(name, `Quick, () =>
+           ignore(holds(Lazy.force(quick_places), ops): bool)
+         )
+       ),
   ],
 );
