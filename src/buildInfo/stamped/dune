@@ -1,6 +1,8 @@
 (library
  (name buildInfoStamped)
- (implements buildInfo))
+ (implements buildInfo)
+ (preprocess
+  (pps ppx_fuse_fun)))
 
 (rule
  (targets BuildInfo.ml)

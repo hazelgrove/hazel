@@ -7,4 +7,6 @@
  (name buildInfo)
  (wrapped false)
  (virtual_modules BuildInfo)
- (default_implementation buildInfoStamped))
+ (default_implementation buildInfoStamped)
+ (preprocess
+  (pps ppx_fuse_fun)))
