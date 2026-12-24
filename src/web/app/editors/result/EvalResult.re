@@ -440,10 +440,11 @@ module Update = {
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
+              let exp = DHExp.as_shown(exp);
               Some((
                 exp,
                 exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+              ));
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join

@@ -984,11 +984,193 @@ let poly_equal_tests = [
   ),
 ];
 
+let show_exp = (e: Exp.t): string =>
+  Haz3lcore.(
+    ExpToSegment.exp_to_segment(
+      ~settings={
+        ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+        show_ascriptions: true,
+      },
+      e,
+    )
+    |> Printer.of_segment(~holes="?")
+  );
+
+let eval_shown = (src: string): string => {
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+  let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (_, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  result |> DHExp.as_shown |> show_exp;
+};
+
+let eval_probe_sample = (src: string): Sample.t => {
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+  let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info_map, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets = Test_Evaluator_Prelude.targets_of_zipper(z, info_map);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elab,
+    );
+  let samples =
+    EvaluatorState.get_probes(state)
+    |> Sample.Map.fold((_, ss, acc) => ss @ acc, _, []);
+  List.hd_exn(samples);
+};
+
+let as_shown_tests = [
+  test_case(
+    "as_shown drops _= in finished multi-entry tuple values",
+    `Quick,
+    () => {
+      check(
+        string,
+        "typed tuple value",
+        "(a=1, 2)",
+        eval_shown("let p : (a=Int, Int) = (1, _=2) in p"),
+      );
+      check(
+        string,
+        "list of tuples",
+        "[(a=1, 2), (a=3, 4)]",
+        eval_shown("let xs : [(a=Int, Int)] = [(1, _=2), (3, _=4)] in xs"),
+      );
+      check(
+        string,
+        "nested tuples",
+        "(a=(x=1, 2), 3)",
+        eval_shown("let p : (a=(x=Int, Int), Int) = ((1, _=2), _=3) in p"),
+      );
+      check(
+        string,
+        "nested inside single-entry tuple",
+        "(_=(1, 2))",
+        eval_shown("(_=(1, _=2))"),
+      );
+      check(
+        string,
+        "inside constructor value",
+        "A(1, 2)",
+        eval_shown("type T = + A((Int, Int)) in A((1, _=2))"),
+      );
+    },
+  ),
+  test_case(
+    "as_shown keeps _= in singleton and unfinished terms",
+    `Quick,
+    () => {
+      check(string, "singleton tuple", "(_=1)", eval_shown("(_=1)"));
+      check(string, "hole in tuple", "(1, _=?)", eval_shown("(1, _=?)"));
+      check(
+        string,
+        "label hole in tuple",
+        "(?=1, _=2)",
+        eval_shown("(?=1, _=2)"),
+      );
+      check(
+        string,
+        "hole around tuple",
+        "?(1, _=2)",
+        eval_shown("?((1, _=2))"),
+      );
+      check(
+        string,
+        "stuck cast around tuple",
+        "(a=1, _=2):(a=Int, b=Int)",
+        eval_shown("let p : (a=Int, b=Int) = (1, _=2) in p"),
+      );
+      check(
+        string,
+        "stuck cast inside tuple",
+        "(1, _=2:Bool)",
+        eval_shown("(1, _=(2 : Bool))"),
+      );
+      /* Unfinished expression, as in an intermediate stepper line */
+      let unstepped =
+        Exp.tuple_entries([
+          Unlabeled(Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1))),
+          Labeled(
+            IdTagged.IdTag.fresh(),
+            Language.Label.temp(ExplicitNonlabel),
+            Exp.int(2),
+          ),
+        ]);
+      check(exp, "unstepped tuple", unstepped, DHExp.as_shown(unstepped));
+      /* Function body is unevaluated program code */
+      let fn_with_tuple =
+        Exp.fn(
+          Pat.var("x"),
+          Exp.tuple_entries([
+            Unlabeled(Exp.var("x")),
+            Labeled(
+              IdTagged.IdTag.fresh(),
+              Language.Label.temp(ExplicitNonlabel),
+              Exp.int(2),
+            ),
+          ]),
+          None,
+          None,
+        );
+      check(
+        exp,
+        "function body untouched",
+        fn_with_tuple,
+        DHExp.as_shown(fn_with_tuple),
+      );
+    },
+  ),
+  test_case(
+    "as_shown applies to probe samples, chips, and drawers",
+    `Quick,
+    () => {
+      let utility = Haz3lcore.ProjectorInfo.utility;
+      let s =
+        eval_probe_sample("let p : (a=Int, Int) = (1, _=2) in ^^probe(p)");
+      check(
+        string,
+        "ProbeText.format_value",
+        "(a=1, 2)",
+        Haz3lcore.ProbeText.format_value(s.value),
+      );
+      let (chip_seg, _) =
+        Haz3lcore.ProbeUtil.abbreviated_seg_of(utility, 50, s.value);
+      check(
+        string,
+        "ProbeUtil.abbreviated_seg_of",
+        "(a=1, 2)",
+        utility.seg_to_string(chip_seg),
+      );
+      let stuck =
+        eval_probe_sample("let p : (a=Int, b=Int) = (1, _=2) in ^^probe(p)");
+      check(
+        string,
+        "stuck cast in ProbeText keeps _=",
+        "(a=1, _=2)",
+        Haz3lcore.ProbeText.format_value(stuck.value),
+      );
+      let (stuck_chip, _) =
+        Haz3lcore.ProbeUtil.abbreviated_seg_of(utility, 50, stuck.value);
+      check(
+        string,
+        "stuck cast in ProbeUtil keeps _=",
+        "(a=1, _=2)",
+        utility.seg_to_string(stuck_chip),
+      );
+    },
+  ),
+];
+
 let tests = (
   "DHExp",
   strip_tests
   @ assign_name_tests
   @ ty_subst_tests
   @ ty_comparable_tests
-  @ poly_equal_tests,
+  @ poly_equal_tests
+  @ as_shown_tests,
 );

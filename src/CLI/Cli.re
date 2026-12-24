@@ -28,7 +28,7 @@ let run_hazel = path => {
   let program = read_input(path);
   let parsed = parse_program(program);
   let evaluated = Run.evaluate(parsed);
-  print_endline(Print.print(evaluated));
+  print_endline(Print.print(Language.DHExp.as_shown(evaluated)));
 };
 
 /* Code indentation is recomputed by the pretty printer; a multiline

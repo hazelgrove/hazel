@@ -383,3 +383,106 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (ModuleExp(_), _) => None
   };
 };
+
+/* A finished value has no holes, redexes, or stuck casts. In one, an explicit
+   `_=v` on a tuple of two or more entries carries no meaning and is dropped for
+   display; `(_=v)` keeps it, and anything not finished yet keeps it as written. */
+let as_shown = (d: t): t => {
+  let rec is_finished_ascribed_fn = (d: t): bool =>
+    switch (term_of(d)) {
+    | Closure(_, d) => is_finished_ascribed_fn(d)
+    | BuiltinFun(_) => true
+    | DeferredAp(fn, args) => is_finished_deferred_ap(fn, args)
+    | _ => false
+    }
+  and is_finished_deferred_ap = (fn: t, args: list(TupleEntry.t(t))): bool =>
+    Option.is_some(go(fn))
+    && List.for_all(args, ~f=e =>
+         !TupleEntry.label_unknown(e)
+         && (
+           is_deferral(TupleEntry.value(e))
+           || Option.is_some(go(TupleEntry.value(e)))
+         )
+       )
+  and go = (d: t): option(t) => {
+    let rewrap = (term: term): t => {
+      ...d,
+      term,
+    };
+    switch (term_of(d)) {
+    | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
+    | Tuple([entry]) =>
+      let+ v = go(TupleEntry.value(entry));
+      rewrap(Tuple([TupleEntry.map(_ => v, entry)]));
+    | Tuple(es) =>
+      let+ es' =
+        OptUtil.traverse(
+          fun
+          | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v) =>
+            Option.map(go(v), ~f=v => Grammar.Unlabeled(v))
+          | Labeled(eq, l, v) =>
+            Option.map(go(v), ~f=v => Grammar.Labeled(eq, l, v))
+          | Unlabeled(v) => Option.map(go(v), ~f=v => Grammar.Unlabeled(v)),
+          es,
+        );
+      rewrap(Tuple(es'));
+    | ListLit(ds) =>
+      let+ ds' = OptUtil.traverse(go, ds);
+      rewrap(ListLit(ds'));
+    | Ap(dir, { term: Constructor(name, _), _ } as con, arg)
+        when !String.is_prefix(name, ~prefix="$") =>
+      let+ arg' = go(arg);
+      rewrap(Ap(dir, con, arg'));
+    | Closure(ce, inner) =>
+      let+ inner' = go(inner);
+      rewrap(Closure(ce, inner'));
+    | DeferredAp(fn, args) =>
+      is_finished_deferred_ap(fn, args) ? Some(d) : None
+    | Atom(_)
+    | Fun(_)
+    | TypFun(_)
+    | BuiltinFun(_)
+    | LabelLit(_)
+    | DrvQuote(_)
+    | ProofObject(_) => Some(d)
+    | Constructor(name, _) =>
+      String.is_prefix(name, ~prefix="$") ? None : Some(d)
+    | Asc(inner, { term: Arrow(_), _ }) when is_finished_ascribed_fn(inner) =>
+      Some(d)
+    | Asc(_)
+    | Cons(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  };
+  Option.value(go(d), ~default=d);
+};

@@ -370,6 +370,7 @@ let collect_print_entries =
   |> List.map(~f=sample => {
        let value_str =
          sample.Sample.value
+         |> DHExp.as_shown
          |> ExpToSegment.exp_to_segment(
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),

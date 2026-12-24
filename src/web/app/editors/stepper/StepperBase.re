@@ -748,7 +748,9 @@ and Stepper: {
         and.calc expr = expr
         and.calc _ctx = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> DHExp.as_shown
+        |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
       };
     let info_map =
       info_map
@@ -819,7 +821,7 @@ and Stepper: {
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
-        ~stitch=_ => Calc.get_value(expr),
+        ~stitch=_ => Calc.get_value(expr) |> DHExp.as_shown,
         Calc.get_value(editor),
       );
 

@@ -57,6 +57,7 @@ let print =
          )
       |> List.map(~f=sample =>
            sample.Language.Sample.value
+           |> Language.DHExp.as_shown
            |> ExpToSegment.exp_to_segment(
                 ~settings=
                   ExpToSegment.Settings.of_core(
