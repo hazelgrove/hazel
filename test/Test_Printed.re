@@ -663,8 +663,7 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
-/* The law's own comparison of readings, which it once had from `Equality`
-   alone. */
+/* `Equality` alone finds the two types of each pair equal. */
 let law_tells_sums_apart =
   test_case("the law compares every entry of a sum", `Quick, () =>
     List.iter(
