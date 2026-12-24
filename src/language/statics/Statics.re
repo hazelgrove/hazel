@@ -121,6 +121,7 @@ type checked_items = {
   items: list(Mod.t),
   members: list(Sig.t), /* exported, each typed outside the module */
   checked: list(Var.t), /* value members checked against the signature on their item */
+  /* type members defined otherwise than the signature declares */
   mismatched_types: list(Var.t),
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
@@ -3612,13 +3613,22 @@ and uexp_to_info_map =
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
-                 sees. Inconsistent definitions are marked on the definition. */
-              let (mismatched, m) =
-                switch (Sig.find_type_def(expected_with(redefined), label)) {
+                 sees. */
+              let differs_from = expected =>
+                switch (Sig.find_type_def(expected, label)) {
                 | Some(expected)
                     when
                       exported
-                      && !Typ.is_consistent(a.ctx_scope, decl.typ, expected) => (
+                      && !Typ.is_consistent(a.ctx_scope, decl.typ, expected) =>
+                  Some(expected)
+                | Some(_)
+                | None => None
+                };
+              /* Marked on the definition, unless one marked before it may be
+                 all that makes it differ. */
+              let (marked, m) =
+                switch (differs_from(expected_with(redefined))) {
+                | Some(expected) => (
                     [label],
                     add_info(
                       IdTagged.ids(def),
@@ -3637,12 +3647,15 @@ and uexp_to_info_map =
                       m,
                     ),
                   )
-                | Some(_)
                 | None => ([], m)
                 };
+              /* Marked or not, the module as a whole does not report it. */
+              let mismatched =
+                Option.is_some(differs_from(expected_as_declared))
+                  ? [label] : marked;
               let (c, m) =
                 go_rest(
-                  ~redefined=mismatched @ redefined,
+                  ~redefined=marked @ redefined,
                   ~ctx=a.ctx_scope,
                   ~siblings=
                     exported
