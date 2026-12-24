@@ -119,3 +119,5 @@ module type ExpressionStatics = {
     ) =>
     (Info.exp, Exp.t, Map.t);
 };
+/* m; e: a bind when m is an action by its type (JS(T) or ST(s, T)), else Seq */
+let seq_elab: (Ctx.t, Typ.t, Exp.t, Exp.t) => Exp.term;

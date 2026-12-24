@@ -196,6 +196,38 @@ let unrolled_consistent = (ctx: Ctx.t, ty_rec: Typ.t, ty: Typ.t): bool =>
   | None => false
   };
 
+/* (#2873's review, bug 6) Whether a value the action builtins made, by its
+   internal constructor (BuiltinsAct), is one of the Named type [name]: a
+   cell is a Cell or a CellIn, an action a JS or an ST, an object's handle
+   an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
+   for any other value under the wrong type. */
+/* the constructors of a livelit's UpdateCmd (BuiltinsADT.update_cmd) */
+let update_cmd_constructors = [
+  "Pure",
+  "Bind",
+  "NewSplice",
+  "SetSplice",
+  "NewForeign",
+  "SetForeign",
+  "GetForeign",
+];
+
+let internal_fits = (c: string, name: string): bool =>
+  switch (name) {
+  | "Cell"
+  | "CellIn" => String.equal(c, "%Cell")
+  | "JS"
+  | "ST" =>
+    List.mem(
+      ["%Pure", "%Bind", "%Get", "%Set", "%Each", "%Fields", "%New"],
+      c,
+      ~equal=String.equal,
+    )
+  | "Obj" => String.is_prefix(c, ~prefix="%obj:")
+  | "Floats32In" => String.is_prefix(c, ~prefix="%arr:")
+  | _ => false
+  };
+
 /* A recursive push through a value known to have the type gives it back
    without walking it (has_type). */
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) =>
@@ -238,6 +270,21 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+    /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) are
+       consistent (Typ.meet): a JS computation (an internal constructor the
+       action builtins made) passes a cast to UpdateCmd, and a command (an
+       UpdateCmd constructor) a cast to JS, each as it is, for the livelit
+       runner to walk */
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), _)
+    | (Constructor(c, _), _)
+        when
+          String.is_prefix(c, ~prefix="%")
+          && Option.is_some(Typ.update_cmd_payload(t_resolved)) =>
+      internal_fits(c, "JS") ? Some(e) : None
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named("JS", _))
+    | (Constructor(c, _), Named("JS", _))
+        when List.mem(update_cmd_constructors, c, ~equal=String.equal) =>
+      Some(e)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
         IdTagged.fast_copy(
@@ -593,6 +640,14 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
             unrolled_consistent(ctx, ct, t' |> Typ.temp)
           ) =>
       Some(e)
+    /* a cell or an action the builtins made (an internal constructor,
+       %Cell, %Get, %Bind, ...) under Cell(T) or JS(T): the parameter is erased here, so it passes a cast
+       between consistent ones as it is, but only under its own kind of
+       Named type (internal_fits): a cell under JS(T) is stuck, a cast error */
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named(name, _))
+    | (Constructor(c, _), Named(name, _))
+        when String.is_prefix(c, ~prefix="%") =>
+      internal_fits(c, name) ? Some(e) : None
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),

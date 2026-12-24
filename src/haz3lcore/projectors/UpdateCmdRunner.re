@@ -43,6 +43,18 @@ let mk_foreign_ref = (id: string, v: DHExp.t): DHExp.t =>
     Exp.tuple([Exp.string(id), v]),
   );
 
+/* a run of JS(T) that could not take its next step (at a hole): the
+   evaluator leaves it as the builtin's call */
+let rec stopped = (v: DHExp.t): bool =>
+  switch (v.term) {
+  | Asc(inner, _)
+  | Closure(_, inner)
+  | Parens(inner) => stopped(inner)
+  | Ap(Forward, { term: BuiltinFun(name), _ }, _) =>
+    String.equal(name, BuiltinsAct.run_js_name)
+  | _ => false
+  };
+
 let rec run_cmd =
         (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) =>
   switch (of_constructor_raw(d)) {
@@ -157,7 +169,65 @@ let rec run_cmd =
     | _ => Error("malformed foreign_get: expected a ref and a continuation")
     }
 
+  /* (Matthew and Cyrus, 12-24) A JS(T) computation, which runs only here,
+     in a livelit's init and update. It generalizes the commands above: a
+     JS bind's first part may be one of them (new_splice, foreign_set, ...),
+     and a command's continuation may answer a JS computation, so the tree
+     is walked as one, each node by what it is. */
+  | Some(("%Pure", v)) => Ok((v, []))
+
+  | Some(("%Bind", body)) =>
+    switch (of_tuple(body)) {
+    | Some([m, k]) =>
+      switch (run_cmd(m)) {
+      | Error(_) as e => e
+      | Ok((x, done_)) => resume(~done_, k, x)
+      }
+    | _ => Error("malformed bind: expected an action and a continuation")
+    }
+
+  /* each(i, j, f): f(i), then each(i + 1, j, f), walked here (not by the
+     builtin) so that f's turns may be commands too */
+  | Some(("%Each", body)) =>
+    switch (of_tuple(body)) {
+    | Some([i, j, f]) =>
+      switch (of_int(i), of_int(j)) {
+      | (Some(i'), Some(j')) => each(~done_=[], i', j', f)
+      | _ => Error("each: expected two Ints")
+      }
+    | _ => Error("malformed each: expected (Int, Int, a function)")
+    }
+
+  /* any other action (a cell's read or write, an object's fields, a new
+     array): the builtin that runs JS(T) does it, on the evaluator the
+     continuations run on */
+  | Some((name, _)) when String.is_prefix(name, ~prefix="%") =>
+    switch (
+      safe_evaluate(
+        Exp.ap(Forward, Exp.builtin_fun(BuiltinsAct.run_js_name), d),
+      )
+    ) {
+    | Error(e) => Error("an action: " ++ e)
+    | Ok(v) when stopped(v) => Error("an action stopped: " ++ name)
+    | Ok(v) => Ok((v, []))
+    }
+
   | Some((name, _)) => Error("not an UpdateCmd command: " ++ name)
+  }
+
+/* each(i, j, f) from turn i on */
+and each = (~done_, i: int, j: int, f: DHExp.t) =>
+  if (i >= j) {
+    Ok((Exp.tuple([]), done_));
+  } else {
+    switch (safe_evaluate(Exp.ap(Forward, f, Exp.int(i)))) {
+    | Error(e) => Error("each: " ++ e)
+    | Ok(turn) =>
+      switch (run_cmd(turn)) {
+      | Error(_) as e => e
+      | Ok((_, did)) => each(~done_=done_ @ did, i + 1, j, f)
+      }
+    };
   }
 
 /* A command's answer, handed to its continuation, which returns the next
@@ -177,12 +247,19 @@ and resume = (~done_, k: DHExp.t, x: DHExp.t) =>
 let run = (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) => {
   Stdlib.Hashtbl.reset(foreign_now);
   let r =
-    switch (run_cmd(d)) {
-    | Ok(_) as ok =>
-      Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
-      ok;
-    | Error(_) as e => e
-    };
+    /* a transaction (BuiltinsAct): a JS computation's writes to arrays and
+       objects are undone if the run fails halfway, as its splice and
+       foreign effects are never applied */
+    BuiltinsAct.transaction(() =>
+      switch (run_cmd(d)) {
+      | Ok(_) as ok =>
+        Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
+        ok;
+      | Error(_) as e =>
+        BuiltinsAct.note_stop();
+        e;
+      }
+    );
   Stdlib.Hashtbl.reset(foreign_now);
   r;
 };

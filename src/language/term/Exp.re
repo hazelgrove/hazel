@@ -838,7 +838,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
       switch (ty.term) {
       | Var(x) => Var(moved(walk, binders, x))
       | (
-          Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Named(_) | Arrow(_) |
+          Sum(_) |
           Prod(_) |
           ExplicitNonlabel |
           Label(_) |

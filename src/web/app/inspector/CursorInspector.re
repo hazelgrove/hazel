@@ -694,6 +694,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)

@@ -432,6 +432,12 @@ type typ =
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
+  /* a parameterized builtin type applied, Cell(T) or JS(()) (Language.Typ.parameterized).
+     Not generated, like `BinHoleTPat`: only a few names make one. */
+  | [@weight 0] NamedType(
+      [@gen not_generated] string,
+      [@gen not_generated] list(typ),
+    )
 and sumterm =
   | Variant([@gen Constructor.gen] string, option(typ))
   /* No distinct surface syntax — prints as the inner typ. Menhir classifies
@@ -1933,6 +1939,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | FloatType
         | BoolType
         | NatType => return(TupleType([]))
+        | NamedType(_, ts) => of_list(ts)
         | Sig(items) =>
           Shrink.list(items, ~shrink=shrink_sig_item)
           >|= ((items: list(sig_item)) => Sig(items))

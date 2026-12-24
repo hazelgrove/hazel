@@ -701,6 +701,7 @@ and Typ: {
         | TypeMember(_)
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
+        | Named(name, ts) => Named(name, List.map(~f=typ_map_term, ts))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) => Prod(List.map(~f=typ_map_term, xs))

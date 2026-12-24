@@ -194,6 +194,9 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | ProdProjection(a, b) => all(16, [a, b])
   | ProdExtension(a, b) => all(17, [a, b])
   | TypeMember(name) => Some(combine(18, [of_string(name)]))
+  | Named(name, ts) =>
+    let+ hs = Option.all(List.map(ts, ~f=hash));
+    combine(19, [of_string(name), ...hs]);
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None

@@ -130,6 +130,25 @@ let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
 );
 let parse_and_evaluate = (s: string) => evaluate(elaborate(parse_exp(s)));
 
+/* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's init and
+   update, by the builtin BuiltinsAct.run_js_name, which no program can name.
+   The action tests' programs write run_act(m) where a run goes: as_runner
+   reads that name as the internal builtin, standing in for the livelit
+   runner, so each program's answer is as it was. */
+let as_runner = (e: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Var("run_act") =>
+      let term: Exp.term = BuiltinFun(BuiltinsAct.run_js_name);
+      {
+        ...e,
+        term,
+      };
+    | _ => continue(e)
+    };
+  TermBase.Exp.map_term(~f_exp, e);
+};
+
 let parse_and_evaluate_test =
     (
       ~msg: option(string)=?,

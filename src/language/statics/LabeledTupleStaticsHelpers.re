@@ -216,6 +216,7 @@ let shape_mismatch_message =
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | ExplicitNonlabel

@@ -374,6 +374,7 @@ let rec refined_where_consistent =
     | (
         Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
         List(_) |
+        Named(_) |
         Sum(_) |
         ExplicitNonlabel |
         Label(_) |
@@ -558,7 +559,8 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   /* Two forms that differ conflict as a whole. */
   | (
       Tuple(_) | ListLit(_) | Cons(_),
-      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
+      Prod(_) | List(_) | Named(_) | TupLabel(_) | Arrow(_) | Atom(_) |
+      DrvQuoteTy(_) |
       Var(_) |
       Sum(_) |
       ExplicitNonlabel |
@@ -816,6 +818,11 @@ let rec misfit_part =
       | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
         go(inner, ana)
       | (List(ann), List(ana)) => go(ann, ana)
+      | (Named(ann_name, anns), Named(ana_name, anas))
+          when
+            String.equal(ann_name, ana_name)
+            && List.length(anns) == List.length(anas) =>
+        only(List.map2_exn(anns, anas, ~f=go))
       | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
         only([go(ann_in, ana_in), go(ann_out, ana_out)])
       | (TupLabel(ann_label, ann), TupLabel(ana_label, ana))
@@ -839,7 +846,9 @@ let rec misfit_part =
          projections/extensions, projectors, signatures, and proof types, are
          marked whole. Type application should be added with #2254. */
       | (
-          List(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) | Rec(_) | Poly(_) |
+          List(_) | Named(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) |
+          Rec(_) |
+          Poly(_) |
           Unknown(_) |
           Atom(_) |
           DrvQuoteTy(_) |
@@ -1199,3 +1208,21 @@ module type ExpressionStatics = {
     ) =>
     (Info.exp, Exp.t, Map.t);
 };
+
+/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e with m an
+   action by its type, JS(T), elaborates as bind(m, fun _ -> e), whatever its
+   form: an action in an if, from a helper, or a scoped one was taken for a Seq
+   by its form (ActSugar.is_action) and silently dropped. Here, not in
+   Statics.uexp_to_info_map's Seq case: js_of_ocaml makes that one function of
+   every case, and each local any case adds is in every call's frame, so the
+   check's locals there made every level of the statics' recursion deeper.
+   Gnome world's Items module, which had compiled within a browser's stack (984
+   KB), then needed over 984 (node/items-check.mjs). A scoped action, ST(s, T),
+   binds the same way: bind_in builds the same %Bind as bind, and its type
+   applications are erased when run. */
+let seq_elab = (ctx: Ctx.t, m_ty: Typ.t, m: Exp.t, e: Exp.t): Exp.term =>
+  switch (Typ.weak_head_normalize(ctx, m_ty).term) {
+  | Named("JS", [_])
+  | Named("ST", [_, _]) => ActSugar.seq_bind(m, e)
+  | _ => Seq(m, e)
+  };

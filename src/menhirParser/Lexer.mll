@@ -176,6 +176,8 @@ rule token =
     | "/" { DIVIDE }
     | "**" {POWER}
     | "<" { LESS_THAN}
+    (* the action syntax: c := v, one token, as the editor lexes it (and `<-` above, for let x <- m in e) *)
+    | ":=" { COLON_EQUAL }
     | "<=" { LESS_THAN_EQUAL }
     | ">" { GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }

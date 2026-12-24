@@ -176,6 +176,7 @@ module Ctr = {
     | Sig(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Named(_)
     | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
@@ -457,6 +458,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Sig(_)
     /* A stuck path (`m.T`) is an abstract type: opaque, like a variable. */
     | TypeMember(_)
@@ -598,6 +600,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Sig(_)
     | TypeMember(_)
     | ProdProjection(_)
@@ -665,6 +668,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Sig(_)
     | TypeMember(_)
     | ProdProjection(_)

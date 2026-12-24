@@ -134,6 +134,7 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | ExplicitNonlabel
@@ -250,6 +251,7 @@ let bound_qualified_aps =
              | DrvQuoteTy(_)
              | Var(_)
              | List(_)
+             | Named(_)
              | Arrow(_)
              | Sum(_)
              | Prod(_)
