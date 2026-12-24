@@ -319,6 +319,23 @@ let cuts = [
       );
     },
   ),
+  /* 41 parts, and 320 parens around one object. */
+  test_case(
+    "parens are no part of a type's length",
+    `Quick,
+    () => {
+      let in_parens =
+        List.fold(List.init(8, ~f=Fn.id), ~init=int_ty(), ~f=(ty, _) =>
+          t(Parens(ty))
+        );
+      check(
+        bool,
+        "shown whole",
+        false,
+        is_cut(Typ.pretty_print(tuple(List.init(40, ~f=_ => in_parens)))),
+      );
+    },
+  ),
   test_case(
     "what goes into a program is never cut",
     `Quick,
