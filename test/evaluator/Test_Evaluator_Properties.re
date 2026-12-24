@@ -680,6 +680,7 @@ let check_incremental_against_fresh =
         check(testable, msg, e_fresh, e_incr);
         check_same_samples(
           msg,
+          edited,
           EvaluatorState.get_probes(state_fresh),
           EvaluatorState.get_probes(state_incr),
         );
