@@ -651,9 +651,34 @@ and uexp_to_info_map =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
+    let entry_beside =
+      Option.bind(beside, ~f=({ says, is_all }) =>
+        List.fold([l, ...inner_labels], ~init=Some(says), ~f=(ty, label) =>
+          Option.bind(ty, ~f=ty =>
+            switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty)) {
+            | Some((_, l', field_ty))
+                when LabeledTuple.equal_label(label, l') =>
+              Some(field_ty)
+            | Some(_)
+            | None => None
+            }
+          )
+        )
+        |> Option.map(~f=says =>
+             {
+               says,
+               is_all,
+             }
+           )
+      );
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
     let (entry, entry_elab, m) =
-      go(~ana=entry_ty, Exp.fresh(Exp.term_of(uexp)), m);
+      go(
+        ~ana=entry_ty,
+        ~beside=entry_beside,
+        Exp.fresh(Exp.term_of(uexp)),
+        m,
+      );
     let entry = {
       ...entry,
       user_term: uexp,

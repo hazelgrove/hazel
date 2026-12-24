@@ -218,6 +218,20 @@ let tests = (
       ],
     ),
     gives(
+      "Lifted into a singleton labeled tuple",
+      [
+        (
+          "let t : (k=$) = (k=x) in let l : [(k=?)] = [t, S((1, true))] in "
+          ++ "case l | [_, (k=y)] => y | _ => N end",
+          labeled,
+        ),
+        (
+          "let t : (k=$) = (k=x) in let y : (k=?) = if false then t else S((1, true)) in y",
+          "(k=S(a=1, b=true))",
+        ),
+      ],
+    ),
+    gives(
       ~marks=1,
       "An argument that does not fit is marked",
       [("[x, S(3)] == []", "false")],
