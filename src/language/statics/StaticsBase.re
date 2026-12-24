@@ -72,7 +72,9 @@ module Map = {
 
   /* Where the label of a projection in a type is declared: for `T` in `M.T`
      the item of the module's signature, and for `x` in `R.x` the entry's own
-     label. The parent holds what is projected from. */
+     label. The parent holds what is projected from. A label the path goes on
+     from is a module's if there is one, and the last one a type's
+     (Typ.projected_from). */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     let* (name, ctx) =
       switch (info) {
@@ -81,35 +83,49 @@ module Map = {
       /* Only the label of a projection names a declaration elsewhere. */
       | _ => None
       };
-    let* carrier =
+    let* (carrier, goes_on) =
       switch (parent_ci_of(m, Info.id_of(info))) {
-      | Some(InfoTyp({ ty: { term: ProdProjection(carrier, _), _ }, _ })) =>
-        Some(carrier)
+      | Some(
+          InfoTyp({
+            ty: { term: ProdProjection(carrier, _), _ },
+            expects,
+            _,
+          }),
+        ) =>
+        Some((carrier, TypExpectation.equal(expects, ProductExpected)))
       /* A label beside no projection, as in `(x=Int)`, declares itself. */
       | _ => None
       };
     let* id =
       switch (Typ.path_sig(ctx, carrier)) {
       | Some(items) =>
-        List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
-          switch (item.term) {
-          | SigType(tp, _)
-              when
-                Option.exists(TPat.head_name_of(tp), ~f=x =>
-                  String.equal(TyVar.written(x), name)
-                ) =>
-            Some(TPat.rep_id(tp))
-          | SigModule(p)
-              when Option.exists(MPat.name(p), ~f=String.equal(name)) =>
-            MPat.name_id(p)
-          | SigType(_)
-          | SigModule(_)
-          | SigLet(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => None
-          }
-        )
+        let declared = (~as_module) =>
+          List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
+            switch (item.term) {
+            | SigType(tp, _)
+                when
+                  !as_module
+                  && Option.exists(TPat.head_name_of(tp), ~f=x =>
+                       String.equal(TyVar.written(x), name)
+                     ) =>
+              Some(TPat.rep_id(tp))
+            | SigModule(p)
+                when
+                  as_module
+                  && Option.exists(MPat.name(p), ~f=String.equal(name)) =>
+              MPat.name_id(p)
+            | SigType(_)
+            | SigModule(_)
+            | SigLet(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => None
+            }
+          );
+        Option.first_some(
+          goes_on ? declared(~as_module=true) : None,
+          declared(~as_module=false),
+        );
       | None =>
         let* entries = Typ.path_prod(ctx, carrier);
         List.find_map(entries, ~f=(entry: TupleEntry.t(Typ.t)) =>
