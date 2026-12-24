@@ -220,7 +220,7 @@ let tests = (
       },
     ),
     /* A context rebuilt rather than extended shares no list with the old
-       one: the bindings are counted, as they always were. */
+       one: the added bindings are counted from the two lengths. */
     test_case(
       "added_bindings: a rebuilt ctx",
       `Quick,
