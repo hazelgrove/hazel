@@ -8183,12 +8183,19 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
             },
           );
     let plain = IdTagged.with_names(Unnamed);
-    /* By the name alone, which is smaller than what it is defined as, if that
-       is called the same in all its parts. */
-    let by_name = (name: IdTagged.IdTag.called): option(t) => {
+    /* By the first of [called] alone, which is smaller than what it is defined
+       as, if that is called the same in all its parts, and is defined by the
+       rest of [called]: an argument that a definition has no use for is only
+       there. */
+    let by_name = (called: list(IdTagged.IdTag.called)): option(t) => {
+      let* name = List.hd(called);
       let named = applied(name);
+      let same_called = (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+        same_as_called(a.name, b.name)
+        && List.equal(same_as_called, a.args, b.args);
       Option.some_if(
         equal_up_to_aliases(ctx, named, ty)
+        && List.equal(same_called, chain_of(ctx, named), called)
         && same_as_called(plain(head(named)), plain(written_out)),
         named,
       );
@@ -8197,11 +8204,10 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
     switch (names) {
     | Unnamed => written_out(Unnamed)
     | Named(called) =>
-      List.hd(called)
-      |> Option.bind(~f=by_name)
+      by_name(called)
       |> Option.value_or_thunk(~default=() => written_out(names))
     | Disagree({ among, shared }) =>
-      switch (List.hd(shared) |> Option.bind(~f=by_name)) {
+      switch (by_name(shared)) {
       | Some(named) =>
         IdTagged.with_names(
           Disagree({

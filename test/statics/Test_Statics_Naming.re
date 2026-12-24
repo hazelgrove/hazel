@@ -753,6 +753,19 @@ let together_tests = [
     "[Option(Pair(Int))]",
   ),
   together(
+    "The names of an argument that the type has no use for",
+    ~said=
+      "One and Two are two names for Tag(Int); Age and Tag(One) are two names for Int",
+    "type Tag(a) = Int in type Age = Int in type One = Tag(Int) in type Two = Tag(Tag(One)) in let one : One = 1 in let two : Two = 2 in let tag : Tag(Age) = 3 in",
+    [
+      "[one, two, tag]",
+      "[two, tag] @ [one]",
+      "[one] @ [two, tag]",
+      "tag :: [two, one]",
+    ],
+    "[Tag(Int)]",
+  ),
+  together(
     "The names cannot be read here",
     "let it = (type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in [a, s]) in",
     ["it"],
