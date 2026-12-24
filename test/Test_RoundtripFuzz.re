@@ -103,8 +103,11 @@ let roundtrips = (seg: Segment.t): bool => {
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
+  let parses_again =
+    Poly.equal(MakeTerm.go_impl(~masks, result.completed_seg).term, term);
   let ok =
-    Segment.deep_tile_complete(result.completed_seg)
+    parses_again
+    && Segment.deep_tile_complete(result.completed_seg)
     && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
@@ -115,6 +118,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ "\"";
     let why =
       (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
+      ++ (parses_again ? "" : " IDS")
       ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
