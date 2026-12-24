@@ -364,6 +364,8 @@ let test_marshal_traversal_rollback = (): test_case(_) =>
       switch (WorkerServer.MarshalNegZero.to_string(input)) {
       | exception (Failure(msg)) =>
         check(string, "getter raised", "traversal", msg)
+      /* `to_string` returns a `string` (not a variant); any returned payload
+       * means the expected traversal exception was absent. */
       | _ => fail("expected the traversal to raise")
       };
       let (first, second, _) = input;
@@ -410,6 +412,8 @@ let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
           "expected Invalid_argument or Failure on closure, got "
           ++ Exn.to_string(exn),
         )
+      /* `to_string` returns a `string` (not a variant); any returned payload
+       * means the expected exception was absent. */
       | _ => fail("expected MarshalNegZero.to_string to raise on closure")
       };
       check_float_bits(
