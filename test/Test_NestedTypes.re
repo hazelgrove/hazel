@@ -459,6 +459,28 @@ let cuts = [
         [],
         differing(~ctx, named, written),
       );
+      /* A name above that level, for a type that goes on below it. */
+      let ctx =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("D"),
+          Id.mk(),
+          doubled(8, int_ty()),
+        );
+      let named = tuple([t(Var(TyVar.of_written("D"))), deep()]);
+      let written = tuple([doubled(8, int_ty()), deep()]);
+      check(
+        list(string),
+        "a name for a deep type",
+        [],
+        differing(~ctx, written, named),
+      );
+      check(
+        list(string),
+        "the deep type itself",
+        [],
+        differing(~ctx, named, written),
+      );
     },
   ),
 ];
