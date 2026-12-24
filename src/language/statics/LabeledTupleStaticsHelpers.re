@@ -583,22 +583,23 @@ let shape_mismatch_message =
 /* The labels written anywhere in a type */
 let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
   let names = ref([]);
-  let _ =
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty) => {
-          switch (ty.term) {
-          | Prod(entries) =>
-            names :=
-              names^
-              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
-          | _ => ()
-          };
-          continue(ty);
-        },
-      ty,
-    );
-  List.stable_dedup(names^, ~compare=String.compare);
+  TypWalk.each(
+    ty =>
+      switch (Typ.term_of(ty)) {
+      | Prod(entries) =>
+        List.iter(entries, ~f=entry =>
+          switch (TupleEntry.known_label_name(entry)) {
+          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
+            names := [name, ...names^]
+          | Some(_)
+          | None => ()
+          }
+        )
+      | _ => ()
+      },
+    ty,
+  );
+  List.rev(names^);
 };
 
 let hidden_label_message =

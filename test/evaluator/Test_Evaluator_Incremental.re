@@ -1769,6 +1769,38 @@ let test_cast_partial_application_reuse = () => {
   check(dhexp_typ, "an edit of the argument given counts", expected, r3);
 };
 
+/* So is a constructor that is bound to a name, at type arguments or not. */
+let test_cast_constructor_reuse = () =>
+  List.iter(
+    [
+      "let f : poly a -> a -> Option(a) = Some in let r = f@<Int>(10) in let _ = 55 in r",
+      "let f = Some@<Int> in let r = f(10) in let _ = 55 in r",
+      "type T = + C(Int) in let f = C in let r = f(10) in let _ = 55 in r",
+      "type T(a) = + C(a, b=Int) in let f = C@<Int>(1, _) in let r = f(10) in let _ = 55 in r",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let body =
+        switch (exp.term) {
+        | TyAlias(_, _, body) => body
+        | _ => exp
+        };
+      let call = nth_top_level_rhs(1, body);
+      let (r1, _, incr1) = eval_incr(exp);
+      let (r2, _, _, plan2) =
+        eval_incr_with_plan(
+          ~prev=incr1,
+          replace_int_lit(~from=55, ~to_=77, exp),
+        );
+      check(dhexp_typ, "result unchanged", r1, r2);
+      check(bool, src, true, directly_reused(Exp.rep_id(call), plan2));
+      let edited = replace_int_lit(~from=10, ~to_=11, exp);
+      let (expected, _, _) = eval_incr(edited);
+      let (r3, _, _) = eval_incr(~prev=incr1, edited);
+      check(dhexp_typ, "an edit of the argument counts", expected, r3);
+    },
+  );
+
 /* A type alias has the elaboration of its body, here a cast one. The entry
  * found by the cast's id is the body's, not the alias's, which also uses M.
  * Which of the two comes first depends on their ids, so it is asked of many. */
@@ -2515,6 +2547,11 @@ let tests = (
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
+    ),
+    test_case(
+      "What uses a constructor bound to a name is reused",
+      `Quick,
+      test_cast_constructor_reuse,
     ),
     test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",

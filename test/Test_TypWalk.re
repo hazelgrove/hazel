@@ -219,6 +219,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ),
   ("names not bound", ty => ignore(Typ.unbound_to_unknown(ctx, ty))),
   ("tokens", ty => ignore(Typ.forget_tokens(ty))),
+  ("a type as shown", ty => ignore(Typ.as_shown(ty))),
   (
     "type functions that are applied",
     ty => ignore(Typ.apply_written_abs(ty)),
@@ -384,6 +385,21 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ),
   ("a meet", (a, b) => ignore(Typ.meet(bound, a, b))),
   ("precision", (a, b) => ignore(Typ.is_more_precise(bound, a, b))),
+  (
+    "a label that a message does not show",
+    (a, b) => {
+      let with_entry = (entry, ty) =>
+        t(Prod([entry, Grammar.Unlabeled(ty)]));
+      let closed = Parens(t(Unknown(Internal))) |> Typ.temp;
+      ignore(
+        LabeledTupleStaticsHelpers.hidden_label_message(
+          bound,
+          ~ana=with_entry(TupleEntry.labeled("l", int_ty()), a),
+          [with_entry(Grammar.Unlabeled(closed), b)],
+        ),
+      );
+    },
+  ),
   (
     "equality of expressions",
     (a, b) => {

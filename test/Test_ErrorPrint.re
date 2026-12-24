@@ -100,6 +100,45 @@ let unknown_entry_tests = (
         ++ "unexpected label a; no labels were expected",
       )
     ),
+    test_case("types with parameters", `Quick, () =>
+      List.iter(
+        ~f=((src, message)) => check_has(src, message),
+        [
+          (
+            "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
+            ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
+            "Expecting type S(Int) but got inconsistent type R(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let x : Option(((?), Int)) = None in "
+            ++ "let y : Option((l=Int, Int)) = x in y",
+            "Expecting type Option((l=Int, Int)) but got inconsistent type "
+            ++ "Option((?, Int)); missing label l",
+          ),
+          /* A recursive family, at an argument and in its definition */
+          (
+            "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
+            ++ "let y : L((l=?, Int)) = N in [x, y]",
+            "Expecting elements to have consistent types but got types: "
+            ++ "L((?, Int)), L((l=?, Int)); missing label l",
+          ),
+          (
+            "type L(a) = + N + C((?), a, L(a)) in "
+            ++ "type K(a) = + N + C(l=?, a, K(a)) in "
+            ++ "let x : L(Int) = N in let y : K(Int) = x in y",
+            "Expecting type K(Int) but got inconsistent type L(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let f : poly a -> ((?), a) -> a = ? in "
+            ++ "let g : poly b -> (l=Int, b) -> b = f in g",
+            "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
+            ++ "type poly a -> (?, a) -> a; missing label l",
+          ),
+        ],
+      )
+    ),
     test_case(
       "a mismatch of the types themselves says nothing more", `Quick, () =>
       check(
