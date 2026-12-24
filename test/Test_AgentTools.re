@@ -5157,6 +5157,37 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
+      "syntax projector target of a member is its definition",
+      `Quick,
+      () => {
+        let code = "let m = { let x = 1; type T = Int; module N = { let y = 2 } } in m";
+        let z = mk_zipper(code);
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        let target = path =>
+          HighLevelNodeMap.path_to_syntax_projector_target_id_opt(
+            node_map,
+            path,
+          )
+          |> Option.bind(~f=Id.Map.find(info_map))
+          |> Option.map(~f=info =>
+               Language.Cls.show(Language.Info.cls_of(info))
+             );
+        List.iter(
+          ~f=
+            ((path, expected)) =>
+              check(option(string), path, Some(expected), target(path)),
+          [
+            ("m/x", "Number literal"),
+            ("m/T", "Base type"),
+            ("m/N", "Module expression"),
+            ("m/N/y", "Number literal"),
+          ],
+        );
+      },
+    ),
+    test_case(
       "update_definition on a member",
       `Quick,
       () => {
