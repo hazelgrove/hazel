@@ -812,6 +812,35 @@ let binding_tests = [
       Info.get_binding_site(exp_where(infos("1"), is_atom)),
     )
   ),
+  test_case(
+    "get_binding_site: InfoLabel returns label_site only for Label",
+    `Quick,
+    () => {
+      let site = Id.mk();
+      let mk = (l: Label.t) =>
+        Info.InfoLabel({
+          user_term: l,
+          cls: Label(Label.cls_of_term(l.term)),
+          ctx: Ctx.empty,
+          ancestors: [],
+          marks: [],
+          dot_labels: [],
+          label_site: Some(site),
+        });
+      check(
+        option(id),
+        "named label",
+        Some(site),
+        Info.get_binding_site(mk(Label.temp(Label("x")))),
+      );
+      check(
+        option(id),
+        "empty hole label",
+        None,
+        Info.get_binding_site(mk(Label.temp(EmptyHole))),
+      );
+    },
+  ),
 ];
 
 let typ_expectation_tests = [

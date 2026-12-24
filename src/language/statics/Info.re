@@ -535,30 +535,98 @@ let get_binding_site = (info: t): option(Id.t) => {
   let ctr_site = (ctx, name) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
     | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
+    | Some(_)
+    | None =>
       /* Fallback: capitalized names (modules) parse as Constructor
          but bind as VarEntry via the Constructor-to-Var fallback */
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
-    ctr_site(ctx, name)
-  /* A Var where a constructor is expected is that constructor's own
-     binding site in a sum, not a reference to a type variable */
-  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
-      when typ_is_constructor_expected(typ_info) =>
-    None
-  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoExp({ user_term: { term, _ }, ctx, _ }) =>
+    switch (term) {
+    | Var(name) =>
+      let* entry = Ctx.lookup_var(ctx, name);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+    | Constructor(name, _) => ctr_site(ctx, name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    }
+  | InfoTyp({ user_term: { term, _ }, ctx, _ } as typ_info) =>
+    switch (term) {
+    /* A Var where a constructor is expected is that constructor's own
+       binding site in a sum, not a reference to a type variable */
+    | Var(_) when typ_is_constructor_expected(typ_info) => None
+    | Var(name) =>
+      let* id = Ctx.lookup_tvar_id(ctx, name);
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    }
   /* The member in a module path (M.x, M.T); None for any other label */
-  | InfoLabel({ label_site, _ }) => label_site
-  | InfoExp(_)
-  | InfoTyp(_) => None
+  | InfoLabel({ user_term: { term, _ }, label_site, _ }) =>
+    switch (term) {
+    | Label(_) => label_site
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ExplicitNonlabel => None
+    }
   | InfoPat({ user_term: { term, _ }, ctx, _ }) =>
     switch (term) {
     | Constructor(name, _) => ctr_site(ctx, name)
