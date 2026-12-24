@@ -1194,6 +1194,60 @@ let test_module_sig_rechecked_unresolved =
     {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
   );
 
+let test_module_exp_alias_sig_checked =
+  reports_errors(
+    1,
+    "module M : S checks M's definition when S is a type alias",
+    {|type S = { let x : Int } in module M : S = { let x = true } in M.x + 1|},
+  );
+
+let test_module_exp_var_sig_checked =
+  reports_errors(
+    1,
+    "module M : { let x : T } = m checks m against the resolved T",
+    {|type T = Int in let m = { let x = true } in module M : { let x : T } = m in M.x + 1|},
+  );
+
+let test_module_exp_sig_not_captured_by_own_type =
+  Alcotest.test_case(
+    "module M : { let x : T } is not captured by M's own type T",
+    `Quick,
+    () => {
+      let count = src =>
+        src |> parse_exp |> statics |> errors |> List.length;
+      Alcotest.check(
+        Alcotest.int,
+        "valid member against outer T",
+        0,
+        count(
+          {|type T = Int in module M : { let x : T } = { type T = Bool; let x = 1 } in M.x + 1|},
+        ),
+      );
+      Alcotest.check(
+        Alcotest.int,
+        "wrong member against outer T",
+        1,
+        count(
+          {|type T = Int in module M : { let x : T } = { type T = Bool; let x = true } in M.x + 1|},
+        ),
+      );
+    },
+  );
+
+let test_let_sig_unbound_type_reported_once =
+  reports_errors(
+    1,
+    "An unbound type in a let module signature is not re-reported as a bad token",
+    {|let m : { let x : T } = { let x = 1 } in m|},
+  );
+
+let test_nested_module_exp_linear =
+  reports_errors(
+    0,
+    "Deeply nested module expressions do not re-analyze definitions exponentially",
+    {|module M1 = (module M2 = (module M3 = (module M4 = (module M5 = (module M6 = (module M7 = (module M8 = (module M9 = (module M10 = (module M11 = (module M12 = (module M13 = (module M14 = (module M15 = (module M16 = (module M17 = (module M18 = { let x = 1 } in M18) in M17) in M16) in M15) in M14) in M13) in M12) in M11) in M10) in M9) in M8) in M7) in M6) in M5) in M4) in M3) in M2) in M1.x|},
+  );
+
 /* The signature's [T] is the outer one, Int, but it is read in the
    module's scope, where the module's own [T], Bool, captures it: false
    errors. Part 1 reports only the item the signature does not declare
@@ -1375,6 +1429,11 @@ let tests = (
     test_let_of_variable_is_not_a_type_alias,
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
+    test_module_exp_alias_sig_checked,
+    test_module_exp_var_sig_checked,
+    test_module_exp_sig_not_captured_by_own_type,
+    test_let_sig_unbound_type_reported_once,
+    test_nested_module_exp_linear,
     test_sig_annotation_not_captured_by_module_item,
     test_module_param_base_typ_not_bound,
   ],

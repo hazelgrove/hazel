@@ -3183,14 +3183,7 @@ and uexp_to_info_map =
           )
         | _ => m
         };
-      let def_ana =
-        switch (pat.term) {
-        | Asc(_, typ) => typ
-        | _ => syn
-        };
-      let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
-      let moduleexp_elab =
-        ModuleHelpers.moduleexp_elab(~def_elab_direct, expanded_elab);
+      let moduleexp_elab = ModuleHelpers.moduleexp_elab(expanded_elab);
       add(
         ~elab_term=moduleexp_elab,
         ~elab_syn_ty=expanded_info.elab_syn_ty,
