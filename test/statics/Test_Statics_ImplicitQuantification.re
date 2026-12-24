@@ -2065,7 +2065,7 @@ let y : O.I.T = ? in y|},
             id
             ++ {|let f : a -> a = let _ = (module N = { type t = Int } in let a = N in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
             /* That of anything else is not. */
-            "let n = 1 in " ++ used("let a = n in let _ : [a] = []"),
+            "let n = 1 in " ++ used("let _ = (let a = n in ([] : [a]))"),
             /* Uses in the types of signatures and in propositions count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),
