@@ -194,6 +194,14 @@ Places are those of the program as written, inside and after a fold or a probe.
   hazel: p.hz:1:9: test failed (and 1 more test did not pass)
   [1]
 
+A probe inside another form is counted too.
+
+  $ run test 'let x = ^^probe(^^fold(1)) in test false end'
+  Test Results: All tests failing 
+  FAIL [line 1]: test false end
+  hazel: p.hz:1:31: test failed
+  [1]
+
 `hazel analyze` finds the same errors, and exits the same way.
 
   $ run analyze 'let x = 1 in x'

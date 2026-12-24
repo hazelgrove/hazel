@@ -1,14 +1,29 @@
 open Util;
 open Poly;
 
-let remove_projector: Piece.t => Segment.t =
-  fun
-  | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
+/* The segment as it is printed: projectors and probes spelled out as their
+   invocations, at every depth, as Segment.to_string does. */
+let rec spelled_out = (refractors, segment: Segment.t): Segment.t => {
+  let (refractors, segment) =
+    Triggers.refractor_seg_to_seg(refractors, segment);
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Projector(pr) =>
+        spelled_out(refractors, Triggers.projector_to_invoke(pr))
+      | Tile(t) => [
+          Tile({
+            ...t,
+            children: List.map(~f=spelled_out(refractors), t.children),
+          }),
+        ]
+      | (Grout(_) | Secondary(_)) as piece => [piece],
+    segment,
+  );
+};
 
-let measured_no_projectors = (segment: Segment.t) =>
-  segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
+let measured_no_projectors = (~refractors=[], segment: Segment.t) =>
+  spelled_out(refractors, segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {

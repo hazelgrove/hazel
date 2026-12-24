@@ -102,12 +102,11 @@ let check_program = (path: string): checked => {
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
     /* Positions are of the program as written, where projectors and probes
        are spelled out as their invocations. */
-    let (_, written) =
-      Haz3lcore.Triggers.refractor_seg_to_seg(
-        zipper.refractors.manuals,
+    let measured =
+      Haz3lcore.Printer.measured_no_projectors(
+        ~refractors=zipper.refractors.manuals,
         segment,
       );
-    let measured = Haz3lcore.Printer.measured_no_projectors(written);
     let (info_map, elaborated) = Run.statics_and_elab(term);
     let errors =
       Diagnostic.errors(~source, ~path, ~info_map, measured, segment);
