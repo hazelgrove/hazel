@@ -898,7 +898,18 @@ let decide =
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(Invalid | EmptyHole | MultiHole)
+    /* Not classes of a signature item. */
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | MPat(_)
+    | Label(_) => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
