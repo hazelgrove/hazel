@@ -2176,18 +2176,20 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          | (
-              Defensive,
-              [
+          | (Defensive, [kid]) =>
+            let { left, right } = sides(kid);
+            switch (looser(left, right), kid) {
+            | (Some(loosest), _) =>
+              loosest >= beside ? [enclose(kid)] : kids
+            | (
+                None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Typ({ term: Parens(_) | Prod([]), _ }),
-              ],
-            ) => kids
-          | (Defensive, [kid]) =>
-            let loosest = external_precedence(kid);
-            loosest == Precedence.max || loosest >= beside
-              ? [enclose(kid)] : kids;
+              ) => kids
+            /* a name: bare, it would be the label */
+            | (None, _) => [enclose(kid)]
+            };
           | (Defensive | Structural, _) => kids
           },
         ),
