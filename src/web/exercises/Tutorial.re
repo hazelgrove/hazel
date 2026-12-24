@@ -299,15 +299,11 @@ let export_transitionary_module = (_module_name, { eds, _ }: state) => {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, PersistentZipper.t));
 
-let unpersist = (~instructor_mode, positioned_zippers, spec: spec): spec => {
+let unpersist = (positioned_zippers, spec: spec): spec => {
   let lookup = (pos, default) =>
-    if (is_editable(pos, ~instructor_mode)) {
-      positioned_zippers
-      |> (l => List.Assoc.find(l, pos, ~equal=Poly.equal))
-      |> Option.value_map(~default, ~f=PersistentZipper.unpersist(~root=Exp));
-    } else {
-      default;
-    };
+    positioned_zippers
+    |> (l => List.Assoc.find(l, pos, ~equal=Poly.equal))
+    |> Option.value_map(~default, ~f=PersistentZipper.unpersist(~root=Exp));
   let your_impl = lookup(YourImpl, spec.your_impl);
   let hidden_tests_tests = lookup(HiddenTests, spec.hidden_tests.tests);
   {
