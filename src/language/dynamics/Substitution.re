@@ -95,6 +95,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
            recursive let is no exception: its definition is elaborated to a
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
         | Match(e, cases) =>

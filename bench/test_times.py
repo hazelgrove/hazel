@@ -29,12 +29,7 @@ MODULE_LIMIT_S = 30
 # What is over a limit for now: name -> (seconds, reason). It may grow to
 # KNOWN_SLACK times its seconds. The scaling check's list is `known` in
 # bench/scaling/scaling.re.
-KNOWN_TESTS = {
-    "Evaluator.Properties › A branch cast to a type alias gives the branch's value":
-        (10.5, "over the limit when it was introduced"),
-    "SidebarDefaults › importing a log from Exercises keeps the destination sidebar":
-        (8.5, "near the limit, and takes twice as long after some tests as after others"),
-}
+KNOWN_TESTS = {}
 KNOWN_MODULES = {}
 KNOWN_SLACK = 1.5
 # The seconds held to the limits are those of the faster of GitHub's machines,
