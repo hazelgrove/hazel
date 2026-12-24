@@ -1636,13 +1636,10 @@ and uexp_to_info_map =
           (info, elab_term, m);
         | None =>
           let elab_term = Constructor(ctr, Some(None)) |> rewrap;
-          /* A free constructor's type is a placeholder: being free is what
-             keeps it from fitting ana. */
           add(
             ~elab_term,
             ~elab_syn_ty=syn_res,
             ~marks=marks_res,
-            ~mark_mismatch=false,
             ~co_ctx=CoCtx.empty,
             m,
           );
@@ -3144,6 +3141,8 @@ and uexp_to_info_map =
     let (e, _, m_types) = go(~ana=syn, ~only_type=true, uexp, Map.empty);
 
     switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
+    | _ when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
+      autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     | Entries([entry])
         when
           Typ.may_line_up(ana_entry, entry)
@@ -4016,8 +4015,8 @@ and upat_to_info_map =
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~rule_ty=syn_ctr,
         ~marks=cms_ctr,
-        /* A free constructor's type is a placeholder: being free is what
-           keeps it from fitting ana. */
+        /* A missing argument is what keeps the arrow type from fitting
+           ana. */
         ~mark_mismatch=List.is_empty(cms_ctr),
         ~ctx,
         ~constraint_=Coverage.Constraint.Ap(ctr, None),
@@ -4139,6 +4138,9 @@ and upat_to_info_map =
         let (e, _, _) = go(~only_type=true, ~ana=syn, ~ctx, upat, Map.empty);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
+        | _ when LabeledTupleStaticsHelpers.is_constructed_pat(upat) =>
+          let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
+          (info, elab, m);
         | Entries([entry])
             when
               Typ.may_line_up(ana_entry, entry)

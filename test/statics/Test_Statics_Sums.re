@@ -527,6 +527,60 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    /* Issue #1612: a free constructor is an error, so like any other error
+       it synthesizes the unknown type. It used to synthesize a sum
+       containing itself, which then defined it for whatever was checked
+       against that type, here the other occurrence. */
+    reports_errors(
+      2,
+      "free constructor bound to itself",
+      {|let Undefined = Undefined in 1|},
+    ),
+    reports_errors(
+      2,
+      "free constructor matched against itself",
+      {|case Undefined | Undefined => 1 end|},
+    ),
+    reports_errors(
+      1,
+      "free constructor in a branch does not clash with the other branch",
+      {|if true then false else Undefined|},
+    ),
+    /* A constructor that only the type inside a singleton label declares is
+       free when synthesized, and is still lifted under the label. So is its
+       application. */
+    fully_consistent_typecheck(
+      "constructor lifted into a singleton labeled tuple",
+      {|let x : (a=(+A+B)) = A in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor branches lifted into a singleton labeled tuple",
+      {|let x : (a=(+A+B)) = if true then A else B in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor pattern lifted into a singleton labeled tuple",
+      {|let x : (a=(+A+B)) = (a=A) in case x | A => 1 | B => 2 end|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor application lifted into a singleton labeled tuple",
+      {|let x : (a=(+A(Int))) = A(1) in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor application pattern lifted into a singleton labeled tuple",
+      {|let x : (a=(+A(Int))) = (a=A(1)) in case x | A(n) => n end|},
+      Some(int()),
+    ),
+    /* A module's name is written as a constructor is, and a module may be the
+       tuple itself */
+    fully_consistent_typecheck(
+      "module that is the singleton labeled tuple is not lifted",
+      {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
+      Some(int()),
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
