@@ -55,7 +55,7 @@ let regrout_affix:
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
-let settle: (~was: t, t, Sort.t) => t;
+let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;

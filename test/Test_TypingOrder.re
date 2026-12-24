@@ -772,6 +772,16 @@ let delimiter_taken = (case: case): bool => {
       );
     };
   };
+  /* The `=` of a label is no delimiter of the brackets around it: it is there by
+     itself, whether they are open or not. But the form does not get it past a
+     later delimiter of its own that was there first: `let x` and `in a, b = a`. */
+  let is_label_eq = (~owner: token, t: token) =>
+    String.equal(t.word, "=")
+    && List.is_empty(words_in(["let", "type", "module"], [owner]));
+  let out_of_reach = (~opener: token, ~own: token, rest, t: token) =>
+    List.exists(rest, ~f=(d: token) =>
+      own.start < d.start && d.start < t.start && precedes(d, opener)
+    );
   let held_by_two_around = (~opener: token, ~own: token) =>
     List.count(forms, ~f=({ tokens, _ }) =>
       switch (tokens) {
@@ -805,6 +815,9 @@ let delimiter_taken = (case: case): bool => {
                | [owner, ..._] =>
                  List.exists(words_in([own.word], tokens), ~f=t =>
                    takes(~opener, ~own, ~owner, ~t)
+                   || is_label_eq(~owner, t)
+                   && !out_of_reach(~opener, ~own, rest, t)
+                   && takes(~opener, ~own, ~owner=t, ~t)
                  )
                }
              )
@@ -1050,6 +1063,25 @@ let known_exceptions: list(exception_) = [
           [1, 3, 2],
         ),
         (Entering, In_segment("test")),
+      ),
+      (
+        example(
+          node(
+            E,
+            "(%e, b = %e)",
+            [
+              node(
+                E,
+                "let %p = %e in %e",
+                [leaf(P, "x"), leaf(E, "1"), leaf(E, "1")],
+              ),
+              leaf(E, "2"),
+            ],
+          ),
+          ["(let ", "x = 1 in 1", ", b = 2)"],
+          [1, 3, 2],
+        ),
+        (Entering, In_segment("let")),
       ),
     ],
   },
@@ -2661,6 +2693,12 @@ let in_any_order = [
   entered_case(["a : ", "+ A(a) + B"], [2, 1]),
   /* A symbol that another joins for a while. */
   entered_case(["let (x, x) ", "= a in a"], [2, 1]),
+  /* A keyword typed right before its own delimiter, with a label's `=` later. */
+  entered_case(["(a ", "= let x = a ", "in a, b = a)"], [1, 3, 2]),
+  entered_case(["(a ", "= type t = a ", "in a, types = a)"], [1, 3, 2]),
+  entered_case(["(let ", "x = a ", "in a, b = a)"], [3, 1, 2]),
+  entered_case(["if 1 ", "then a else 1"], [2, 1]),
+  entered_case(["hint a test a ", "end"], [2, 1]),
   /* Two symbols that make one, with a hole between them. */
   entered_case(["fix _ ", "-", "> 1"], [3, 2, 1]),
   entered_case(["test 1::1 ", "end"], [2, 1]),
@@ -2752,6 +2790,26 @@ let pasted_strings = {
     ),
   ];
 };
+
+/* Read whole, the inside of a string, a comment or a quoted label is typed at
+   once (Parser.next_keys); so also one never closed, with all that follows. */
+let read_at_once = text =>
+  Alcotest.test_case(
+    "read at once, as key by key: " ++ String.escaped(text),
+    `Quick,
+    () => {
+      let keys = Token.to_list(text);
+      let z =
+        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      Alcotest.(check(EditingPrelude.segment))(
+        text,
+        holes_first(
+          Zipper.unselect_and_zip(~erase_buffer=true, Option.value_exn(z)),
+        ),
+        holes_first(read_whole(text)),
+      );
+    },
+  );
 
 /* 2888/F56: what the agent writes is read as if typed. */
 let agent_wrote = text =>
@@ -2890,6 +2948,17 @@ let tests = [
     "Typing Order: Pieces In Any Order",
     in_any_order
     @ pasted_strings
+    @ List.map(
+        ~f=read_at_once,
+        [
+          "let s = \"a (\nb\" in let x = 1 in\nlet y = 2 in s",
+          {|{ let s = "a\"b"; let x = 1 }|},
+          "let s = # 1 \"a\" ` in\nlet y = 2 in s",
+          "1 # a \"b\n c # + \"# d\" # e",
+          "(`a b` = 1, `c\n = 2) + `d",
+          "\"é ^^ ⟦1⟧ \\n\" ++ \"\"",
+        ],
+      )
     @ List.map(
         ~f=agent_wrote,
         [
