@@ -2052,6 +2052,9 @@ let y : O.I.T = ? in y|},
             ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) -> x) in id in f@<Bool>(true)|},
             id
             ++ {|let f : a -> a = let m = (let a = { type T = Int } in (1 : a.T)) in id in f@<Bool>(true)|},
+            /* A module's name is a type's in what follows it. */
+            id
+            ++ {|let f : a -> a = let _ = (module a = { type T = Int } in let _ : a = ? in 1) in id in f@<Bool>(true)|},
             /* Uses in the types of signatures and in propositions count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),
@@ -2239,6 +2242,62 @@ let y : O.I.T = ? in y|},
           Printf.sprintf("took %.2f s", dt),
           true,
           Float.(dt < 1.0),
+        );
+      },
+    ),
+    test_case(
+      "a variable of the annotation never means an outer type of its name",
+      `Quick,
+      () => {
+        let programs = [
+          (
+            "type a = (t = Int) in let f : poly a -> a -> a = let x : a.t = 1 in fun (y : a) -> let _ = x + 1 in y in f",
+            ["Expected a tuple type, found type a"],
+          ),
+          (
+            "let a = { type T = Int } in let f : poly a -> a -> a = let x : a.T = 1 in fun (y : a) -> y in f",
+            ["Expected a tuple type, found type a"],
+          ),
+          (
+            "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
+            [
+              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> a' -> String",
+            ],
+          ),
+          (
+            "type a = Int in let f : poly a, b -> a -> b -> a = typfun c -> fun (x : a) -> fun y -> x + 1 in f",
+            [
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly c -> ? -> ? -> Int",
+              "Type variable a is called c in this definition",
+            ],
+          ),
+          (
+            "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
+            [
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> b' -> String",
+            ],
+          ),
+          (
+            "let f : poly a -> a -> a = typfun Int -> fun (x : a) -> x in f",
+            ["Can't shadow type Int"],
+          ),
+          (
+            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, k = 1, m = 2) in p",
+            [
+              "Expecting a tuple of 2 elements but got 3 elements",
+              "Unexpected label k; expecting labels l, m",
+            ],
+          ),
+          (
+            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, l = 1, m = 2) in p",
+            ["Duplicate label"],
+          ),
+        ];
+        check(
+          list(pair(string, list(string))),
+          "what each says",
+          programs,
+          List.map(programs, ~f=((src, _)) => (src, messages(src))),
         );
       },
     ),

@@ -530,12 +530,16 @@ let rec written_type = (p: Pat.t): Typ.t =>
 let rec annotated_parts =
         (ty: Typ.t, def: Exp.t): list((Exp.t, list((TyVar.t, Id.t)))) =>
   switch (Typ.strip_wrappers(ty).term, Exp.strip_wrappers(def).term) {
-  | (Prod(tys), Tuple(es)) when List.length(tys) == List.length(es) =>
+  | (Prod(tys), Tuple(es)) when List.length(tys) <= List.length(es) =>
+    /* Those too many, by their labels if they have any, come last. */
+    let too_many = List.length(es) - List.length(tys);
+    let nothing = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
+    let tys = tys @ List.init(too_many, ~f=_ => nothing);
     TupleEntry.(arrange(~place=Typ.label_claim, ~entry=term_claim, tys, es))
     |> List.map2_exn(tys, _, ~f=(ty, e) =>
          annotated_parts(TupleEntry.value(ty), TupleEntry.value(e))
        )
-    |> List.concat
+    |> List.concat;
   /* one definition */
   | _ => [(def, outermost(ty))]
   };
@@ -565,31 +569,52 @@ and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
     |> Names.remove(head)
   | None => Names.union(names_in(Typ(def)), after)
   }
-/* [line], which annotates [def] with [ty], and [def] */
-and names_in_line = (line: Any.t, ty: Typ.t, def: Exp.t): Names.t =>
+/* [line], which binds [names] and annotates [def] with [ty], and [def], with the
+   names in what comes after them: there, the name of a module written with types
+   is a type's too (ModuleHelpers.definition_type_exports). */
+and names_from_def =
+    (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
+    : Names.t => {
+  let is_type =
+    switch (Exp.strip_wrappers(def).term) {
+    | Module(items) =>
+      List.exists(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModType(_)
+        | ModuleMod(_) => true
+        | _ => false
+        }
+      )
+    /* What another form exports is for the ctx to say. */
+    | _ => false
+    };
+  let bound = is_type ? List.map(names, ~f=TyVar.of_written) : [];
   List.fold(
     annotated_parts(ty, def),
-    ~init=names_in(line),
+    ~init=Names.(union(names_in(line), diff(after, of_list(bound)))),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
     |> Names.diff(_, Names.of_list(List.map(variables, ~f=fst)))
     |> Names.union(names)
-  )
+  );
+}
+and names_from_let = (p, def, after) =>
+  names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
+and names_from_module = (mp: MPat.t, def, after) => {
+  let ty =
+    switch (mp.term) {
+    | Asc(_, t) => t
+    | _ => Unknown(Internal) |> Typ.temp
+    };
+  names_from_def(MPat(mp), MPat.names(mp), ty, def, after);
+}
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
     ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
-  | Pat(_)
-  | TPat(_)
-  | Typ(_)
-  | Rul(_)
-  | Mod(_)
-  | Sig(_)
-  | MPat(_)
-  | Label(_)
-  | Drv(_)
-  | Any(_) => compute_names_in(part)
+  /* Any other is as small as a line. */
+  | _ => compute_names_in(part)
   }
 and compute_names_in = (part: Any.t): Names.t => {
   let found = ref(Names.empty);
@@ -600,20 +625,16 @@ and compute_names_in = (part: Any.t): Names.t => {
     | TyAlias(tp, def, body) =>
       add(names_from_type(tp, def, names_in(Exp(body))))
     | Let(p, def, body) =>
-      add(names_in_line(Pat(p), written_type(p), def));
-      add(names_in(Exp(body)));
-    | ModuleExp({ term: Asc(_, t), _ } as mp, def, body) =>
-      add(names_in_line(MPat(mp), t, def));
-      add(names_in(Exp(body)));
-    | Asc(def, t) => add(names_in_line(Typ(t), t, def))
+      add(names_from_let(p, def, names_in(Exp(body))))
+    | ModuleExp(mp, def, body) =>
+      add(names_from_module(mp, def, names_in(Exp(body))))
+    | Asc(def, t) => add(names_from_def(Typ(t), [], t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
         | ModType(tp, def) => names_from_type(tp, def, after)
-        | ModLet(p, def) =>
-          Names.union(names_in_line(Pat(p), written_type(p), def), after)
-        | ModuleMod({ term: Asc(_, t), _ } as mp, def) =>
-          Names.union(names_in_line(MPat(mp), t, def), after)
+        | ModLet(p, def) => names_from_let(p, def, after)
+        | ModuleMod(mp, def) => names_from_module(mp, def, after)
         /* No other item binds a type name or is annotated. */
         | _ => Names.union(names_in(Mod(item)), after)
         }
@@ -630,9 +651,6 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
-    /* `m` in `m.t` is a module. */
-    | ProdProjection(m, _) when is_name(m) => ()
-    | ProofOf(e) => add(names_in(Exp(e)))
     | Sig(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
@@ -925,30 +943,37 @@ let names_in_term = (~ctx: Ctx.t, ~scope: scope, tp: TPat.t): list(TyVar.t) => {
 
 let call_otherwise =
     (ctx: Ctx.t, scope: scope, ~expected: TPat.t, written: TPat.t): Ctx.t =>
-  switch (List.zip(TPat.binders_of(expected), TPat.binders_of(written))) {
-  | Unequal_lengths => ctx
-  | Ok(pairs) =>
-    List.fold(pairs, ~init=ctx, ~f=(ctx, (b, by)) =>
-      switch (name_here(ctx, scope, b), TPat.tyvar_of_utpat(by)) {
-      | (Some(name), Some(called)) when !TyVar.equal(name, called) =>
+  List.foldi(
+    TPat.binders_of(expected),
+    ~init=ctx,
+    ~f=(i, ctx, b) => {
+      let called =
+        List.nth(TPat.binders_of(written), i)
+        |> Option.bind(~f=TPat.tyvar_of_utpat);
+      switch (name_here(ctx, scope, b)) {
+      | Some(name) when !Option.equal(TyVar.equal, Some(name), called) =>
+        let taken = x => Option.is_some(Ctx.lookup_tvar(ctx, x));
         Ctx.extend_tvar(
           ctx,
           {
-            name:
-              TyVar.fresh(
-                ~taken=x => Option.is_some(Ctx.lookup_tvar(ctx, x)),
-                name,
-              ),
+            name: TyVar.fresh(~taken, name),
             in_term: name,
-            id: TPat.rep_id(by),
-            kind: Called(TyVar.written(called)),
+            id: TPat.rep_id(written),
+            kind:
+              switch (called) {
+              | Some(x) when !Ctx.is_base_typ(x) => Called(TyVar.written(x))
+              /* not called anything yet */
+              | Some(_)
+              | None => Singleton(Unknown(Internal) |> Typ.temp)
+              },
             typ_kind: Unknown,
           },
-        )
-      | (Some(_) | None, Some(_) | None) => ctx
-      }
-    )
-  };
+        );
+      | Some(_)
+      | None => ctx
+      };
+    },
+  );
 
 /* [own] comes first: what an item of a module binds itself is matched with
    the `poly` of its signature's line as a written `typfun` would be. */

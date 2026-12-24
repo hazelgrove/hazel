@@ -265,7 +265,8 @@ variable is `b`, and `a` is an error that says so (`Ctx.Called`).
 A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
 the name of the `poly` into scope, unless the `poly` is the annotation's
 outermost. So renaming a variable in the type of `twice : (poly a -> a -> a) ->
-(Int, Bool)` never changes a program elsewhere.
+(Int, Bool)` never changes the types or the result of a program elsewhere. (The
+error for a name that is not bound may have another hint.)
 
 What meets in several files:
 

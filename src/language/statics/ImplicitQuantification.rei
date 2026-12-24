@@ -86,7 +86,7 @@ let written_type: Pat.t => Typ.t;
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`
    calls otherwise cannot be named by the annotation's name, which means nothing
-   else there either. */
+   else there either. It is `?` where the `typfun` is unfinished. */
 let call_otherwise: (Ctx.t, scope, ~expected: TPat.t, TPat.t) => Ctx.t;
 
 /* Whether an implicit `typfun` in ctx binds a variable called this that cannot be
