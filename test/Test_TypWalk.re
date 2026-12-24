@@ -405,7 +405,12 @@ let resolved =
   )
   @ [
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
-      ignore(Typ.to_member_refs(~siblings=[(x, "T")], doubled(n, var())))
+      ignore(
+        Typ.to_member_refs(
+          ~siblings=[(x, TypeRoot("T"))],
+          doubled(n, var()),
+        ),
+      )
     ),
     at_once(
       ~count=looks,
@@ -416,7 +421,8 @@ let resolved =
           t(
             TypeMember({
               up: 0,
-              path: ["T"],
+              root: TypeRoot("T"),
+              path: [],
             }),
           );
         let items = [

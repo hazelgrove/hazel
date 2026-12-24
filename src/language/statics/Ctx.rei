@@ -94,9 +94,11 @@ let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
    innermost whose binder has that name in the term, under the name statics
    gave it. None when no binder in scope has it. */
 let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
-/* The same for the root of a path (`x` in `x.T`), which may be a value: the
-   newest of either. */
-let lookup_root_in_term: (t, TyVar.t) => option(TyVar.t);
+/* The same for the root of a path (`x` in `x.T`), which may be a value. A value
+   and a type of one name are both in scope: it is the later of the two, but
+   neither hides the other where only that one [leads] on. */
+let lookup_root_in_term:
+  (~leads: entry => bool, t, TyVar.t) => option(TyVar.t);
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;

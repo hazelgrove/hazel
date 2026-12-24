@@ -61,6 +61,8 @@ let has_unknown_type: t => bool;
    first item of a name and kind is the member; a later one declares nothing, so
    the name goes on meaning the first. */
 let declarations: list(t) => list((t, option((string, TyVar.t))));
+/* Whether what an item declares is a type, not a value. */
+let declares_type: t => bool;
 let value_names: list(member) => list(string);
 let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and

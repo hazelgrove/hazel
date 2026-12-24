@@ -293,6 +293,11 @@ let bind_var:
   ) =>
   (Ctx.t, TyVar.t);
 
+/* Bind [name] only as what a type's path starts at: an expression does not find
+   it. */
+let bind_path_root:
+  (Ctx.t, ~name: string, ~id: Id.t, ~typ: t) => (Ctx.t, TyVar.t);
+
 /* One binder list to compare the bodies of two binding forms under where ctx is
    in scope, each form given as its binder and body, with both bodies renamed to
    it. The second form's binders are kept where they can be. None when the forms
@@ -519,9 +524,11 @@ let resolved_items:
 
 /* [to_member_refs(~siblings, ty)]: [ty], the type of an item of a signature,
    with each mention of a type or a module in [siblings], given as the name it
-   is bound as and its label, made a reference to the member by where it is:
+   is bound as and what it is called, made a reference to the member by where it
+   is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let to_member_refs: (~siblings: list((TyVar.t, string)), t) => t;
+let to_member_refs:
+  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
 let member_as_written: Grammar.member_ref => t;

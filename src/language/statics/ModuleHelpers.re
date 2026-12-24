@@ -94,6 +94,9 @@ let root_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
       }),
     ) =>
     switch (Ctx.newest_tvar_or_var(ctx_root, x)) {
+    /* A member that has run is no variable. */
+    | Some(`Var({ name, _ }))
+        when Option.is_none(Ctx.lookup_var(ctx_root, TyVar.written(name))) => CoCtx.empty
     | Some(`Var(_)) =>
       CoCtx.singleton(
         TyVar.written(x),
@@ -275,7 +278,7 @@ let exported_type =
     (
       ~inner: Ctx.t,
       ~outer: Ctx.t,
-      ~siblings: list((TyVar.t, string)),
+      ~siblings: list((TyVar.t, Grammar.member_root)),
       ty: Typ.t,
     )
     : Typ.t => {

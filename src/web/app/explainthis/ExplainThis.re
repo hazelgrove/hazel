@@ -1815,7 +1815,7 @@ let decide =
           TyVar.written(v),
         ),
       )
-    | TypeMember({ path: [name], _ }) =>
+    | TypeMember({ root: TypeRoot(name), path: [], _ }) =>
       get_message(TerminalTyp.var(~is_variable=false, name))
     | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)

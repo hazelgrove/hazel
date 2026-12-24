@@ -1007,8 +1007,7 @@ and Typ: {
     | Deferral => ExplicitNonlabelType
     | Var(x) => TypVar(Language.TyVar.written(x))
     /* The syntax has no form for it: it reads as in the signature. */
-    | TypeMember({ path: [], _ }) => UnknownType(EmptyHole)
-    | TypeMember({ path: [root, ...path], _ }) =>
+    | TypeMember({ root: ValueRoot(root) | TypeRoot(root), path, _ }) =>
       List.fold_left(path, ~init=AST.TypVar(root), ~f=(left, label) =>
         AST.ProdProjection(left, TypVar(label))
       )

@@ -10,14 +10,22 @@ type deferral_position_t =
   | InApNth(int)
   | OutsideAp;
 /* A reference from an item of a closed signature to a member of a signature
-   around it, by where the member is: at [path] in the signature [up]
-   signatures out, 0 being the item's own. For the item of `y` in
+   around it, by where the member is: the one [root] names in the signature [up]
+   signatures out, 0 being the item's own, or, by [path], a type in that. For
+   the item of `y` in
    `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
-   `this.T` and `this.I.U`. A member is known by its label, so it means the
-   same in every copy of the signature, and no name can capture it. */
+   `this.T` and `this.I.U`. A member is known by its label and by being a value
+   or a type, as those have names of their own, so it means the same in every
+   copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_root =
+  | ValueRoot(string)
+  | TypeRoot(string);
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_ref = {
   up: int,
+  root: member_root,
   path: list(string),
 };
 
@@ -755,7 +763,12 @@ module Factory:
         ) =>
         tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
       let type_member:
-        (~ann: DefaultAnnotation.t=?, ~up: int=?, list(string)) =>
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~up: int=?,
+          ~path: list(string)=?,
+          member_root
+        ) =>
         typ_t(DefaultAnnotation.t);
       let sig_:
         (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
@@ -1125,7 +1138,9 @@ module UnitGrammar: {
     let labeled':
       (~ann: unit=?, label_t(unit), typ_t(unit)) =>
       tuple_entry(unit, typ_t(unit));
-    let type_member: (~ann: unit=?, ~up: int=?, list(string)) => typ_t(unit);
+    let type_member:
+      (~ann: unit=?, ~up: int=?, ~path: list(string)=?, member_root) =>
+      typ_t(unit);
     let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
       (~ann: unit=?, typ_t(unit), label_t(unit)) => typ_t(unit);

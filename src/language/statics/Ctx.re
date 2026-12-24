@@ -229,33 +229,60 @@ let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
     |> Option.map(~f=(v: tvar_entry) => v.name)
   );
 
-/* The newest type or value [x] may be as the root of a path. */
-let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) => {
-  let entry =
+/* What [x] may be as the root of a path: the newest type and the newest value of
+   the name, the later one first, unless only the other is one that [leads] on. */
+let lookup_root_in_term =
+    (~leads: entry => bool, ctx: t, x: TyVar.t): option(TyVar.t) => {
+  let type_ =
     fun
-    | TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v.name)
-    | VarEntry({ name, _ })
+    | TVarEntry(v) as entry when TyVar.equal(v.in_term, x) =>
+      Some((v.name, entry))
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  let value =
+    fun
+    | VarEntry({ name, _ }) as entry
         when
           switch (TyVar.as_written(x)) {
           | Some(written) => String.equal(TyVar.written(name), written)
           | None => TyVar.equal(name, x)
           } =>
-      Some(name)
+      Some((name, entry))
     | VarEntry(_)
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
-  lookup_first(
-    ctx,
-    ~entry,
-    ~index=ix => {
-      let written = TyVar.written(x);
-      /* The index does not say which of a type and a value came first, but
-         most names are neither. */
-      Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
-        ? List.find_map(ix.tail, ~f=entry) : None;
-    },
-  );
+  let first = entry =>
+    lookup_first(
+      ctx,
+      ~entry,
+      ~index=ix => {
+        let written = TyVar.written(x);
+        /* The index does not say which of a type and a value came first, but
+           most names are neither. */
+        Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
+          ? List.find_map(ix.tail, ~f=entry) : None;
+      },
+    );
+  let of_either = entry =>
+    switch (type_(entry)) {
+    | Some((name, entry)) => Some((name, entry, value))
+    | None =>
+      value(entry)
+      |> Option.map(~f=((name, entry)) => (name, entry, type_))
+    };
+  switch (first(of_either)) {
+  | None => None
+  | Some((name, entry, _)) when leads(entry) => Some(name)
+  | Some((name, _, of_other)) =>
+    switch (first(of_other)) {
+    | Some((other, entry)) when leads(entry) => Some(other)
+    | Some(_)
+    | None => Some(name)
+    }
+  };
 };
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
@@ -277,14 +304,24 @@ let get_id: entry => Id.t =
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
+/* Whether an expression finds the binding by [name]. */
+let binds_value = (v: var_entry, name: string): bool =>
+  String.equal(TyVar.written(v.name), name)
+  && (
+    switch (TyVar.site(v.name)) {
+    | Some(PathRoot(_)) => false
+    | Some(Builtin | Binder(_))
+    | None => true
+    }
+  );
+
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
+      | VarEntry(v) when binds_value(v, name) => Some(v)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -323,8 +360,7 @@ let newest_var_or_ctr =
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(`Var(v))
+      | VarEntry(v) when binds_value(v, name) => Some(`Var(v))
       | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
         Some(`Ctr(c))
       | VarEntry(_)

@@ -35,7 +35,7 @@ let exported_type:
   (
     ~inner: Ctx.t,
     ~outer: Ctx.t,
-    ~siblings: list((TyVar.t, string)),
+    ~siblings: list((TyVar.t, Grammar.member_root)),
     Typ.t
   ) =>
   Typ.t;

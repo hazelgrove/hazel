@@ -176,8 +176,22 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
-  | TypeMember({ up, path }) =>
-    Some(combine(27, [of_int(up), ...List.map(path, ~f=of_string)]))
+  | TypeMember({ up, root, path }) =>
+    let (kind, name) =
+      switch (root) {
+      | ValueRoot(name) => (0, name)
+      | TypeRoot(name) => (1, name)
+      };
+    Some(
+      combine(
+        27,
+        [
+          of_int(up),
+          of_int(kind),
+          ...List.map([name, ...path], ~f=of_string),
+        ],
+      ),
+    );
   | Sig(Closed(items)) =>
     let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
     combine(28, hs);

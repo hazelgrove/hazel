@@ -2633,7 +2633,10 @@ let sig_tests = {
                     st("T", a),
                     sv(
                       "f",
-                      F.Typ.poly(F.TPat.var("a"), F.Typ.type_member(["T"])),
+                      F.Typ.poly(
+                        F.TPat.var("a"),
+                        F.Typ.type_member(TypeRoot("T")),
+                      ),
                     ),
                   ]),
                 ),
@@ -2659,7 +2662,7 @@ let sig_tests = {
           check(
             typ,
             "closed",
-            cs([st("T", ti), sv("x", F.Typ.type_member(["T"]))]),
+            cs([st("T", ti), sv("x", F.Typ.type_member(TypeRoot("T")))]),
             closed,
           );
           check(
@@ -2722,7 +2725,10 @@ let sig_tests = {
           check(
             typ,
             "closed",
-            cs([st("T", rec_t), sv("x", F.Typ.type_member(["T"]))]),
+            cs([
+              st("T", rec_t),
+              sv("x", F.Typ.type_member(TypeRoot("T"))),
+            ]),
             close(ctx, sg([st("T", pair_t), sv("x", F.Typ.var("T"))])),
           );
         },
@@ -2740,7 +2746,7 @@ let sig_tests = {
             "closed",
             cs([
               sm("P", cs([st("U", ti)])),
-              sv("y", F.Typ.type_member(["P", "U"])),
+              sv("y", F.Typ.type_member(~path=["U"], ValueRoot("P"))),
             ]),
             close(ctx, sg([sm("P", sg([st("U", ti)])), sv("y", p_u)])),
           );
@@ -2783,7 +2789,10 @@ let sig_tests = {
             cs([
               st(
                 "T",
-                cs([st("T", ti), sv("x", F.Typ.type_member(["T"]))]),
+                cs([
+                  st("T", ti),
+                  sv("x", F.Typ.type_member(TypeRoot("T"))),
+                ]),
               ),
             ]),
             close(ctx, sg([st("T", inner)])),
@@ -4286,7 +4295,7 @@ let member_site_tests = {
               let site =
                 switch (TyVar.site(x)) {
                 | Some(Binder(id)) => Some(id)
-                | Some(Builtin)
+                | Some(Builtin | PathRoot(_))
                 | None => None
                 };
               found := [site, ...found^];
@@ -4619,7 +4628,7 @@ let binder_property_tests = {
             },
           );
         List.concat(List.rev(found));
-      | TypeMember({ up, path: [label] }) => [
+      | TypeMember({ up, root: TypeRoot(label), _ }) => [
           switch (
             List.nth(members, up)
             |> Option.bind(~f=List.Assoc.find(~equal=String.equal, _, label))
@@ -4628,18 +4637,10 @@ let binder_property_tests = {
           | None => Dangling(up)
           },
         ]
-      /* A path is its root: a type member, or else a module, which shows as it
-         was written. */
-      | TypeMember({ up, path: [root, _, ..._] }) => [
-          switch (
-            List.nth(members, up)
-            |> Option.bind(~f=List.Assoc.find(~equal=String.equal, _, root))
-          ) {
-          | Some(n) => Own(n)
-          | None => Free(TyVar.of_written(root))
-          },
+      /* A path is its root. A module shows as it was written. */
+      | TypeMember({ root: ValueRoot(root), _ }) => [
+          Free(TyVar.of_written(root)),
         ]
-      | TypeMember({ path: [], _ })
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)

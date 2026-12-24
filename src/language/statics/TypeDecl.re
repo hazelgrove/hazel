@@ -35,7 +35,7 @@ let without_lookalikes =
     (
       ctx: Ctx.t,
       ~members: list(string),
-      ~siblings: list((TyVar.t, string)),
+      ~siblings: list((TyVar.t, Grammar.member_root)),
       ty: Typ.t,
     )
     : Typ.t => {
@@ -221,7 +221,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       /* The bindings for the items after this one. */
       let after = ctx =>
         switch (declares) {
-        | Some((label, name)) => (ctx, [(name, label), ...siblings])
+        | Some((label, name)) =>
+          let root: Grammar.member_root =
+            Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
+          (ctx, [(name, root), ...siblings]);
         | None => (ctx, siblings)
         };
       let value = () => {

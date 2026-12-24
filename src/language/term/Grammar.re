@@ -15,14 +15,22 @@ type deferral_position_t =
   | OutsideAp;
 
 /* A reference from an item of a closed signature to a member of a signature
-   around it, by where the member is: at [path] in the signature [up]
-   signatures out, 0 being the item's own. For the item of `y` in
+   around it, by where the member is: the one [root] names in the signature [up]
+   signatures out, 0 being the item's own, or, by [path], a type in that. For
+   the item of `y` in
    `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
-   `this.T` and `this.I.U`. A member is known by its label, so it means the
-   same in every copy of the signature, and no name can capture it. */
+   `this.T` and `this.I.U`. A member is known by its label and by being a value
+   or a type, as those have names of their own, so it means the same in every
+   copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_root =
+  | ValueRoot(string)
+  | TypeRoot(string);
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_ref = {
   up: int,
+  root: member_root,
   path: list(string),
 };
 
@@ -1109,10 +1117,12 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         (~ann=?, l, t)
         : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
       Labeled(default_annotation(ann), l, t);
-    let type_member = (~ann=?, ~up=0, path): typ_t(DefaultAnnotation.t) => {
+    let type_member =
+        (~ann=?, ~up=0, ~path=[], root): typ_t(DefaultAnnotation.t) => {
       term:
         TypeMember({
           up,
+          root,
           path,
         }),
       annotation: default_annotation(ann),

@@ -342,25 +342,88 @@ let test_value_used_as_module_path_mark =
     | _ => false,
   );
 
-/* The root is the newest binding of its name, so a value bound after a
-   labeled-tuple alias of the same name is the root, as for a signature
-   alias: `pt.x` must not fall to `?` unreported (#2493 review). */
-let test_value_shadowing_tuple_alias_roots_path =
-  single_mark_test(
-    "A value bound after a tuple alias of its name roots the type path",
-    {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = true in a|},
-    fun
-    | Language.Mark.TypWantModule({ name: "pt", _ }) => true
-    | _ => false,
+/* A value and a type of one name are both in scope: a path starts at the later,
+   unless only the other has types or entries. */
+let test_value_and_type_of_one_name_root_paths =
+  Alcotest.test_case(
+    "Neither a value nor a type hides the other from a path", `Quick, () =>
+    List.iter(
+      [
+        (
+          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = 1 in a|},
+          0,
+        ),
+        (
+          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = true in a|},
+          1,
+        ),
+        (
+          {|type m = { type T = Int } in let m = 1 in let a : m.T = m in a|},
+          0,
+        ),
+        (
+          {|let m = { type T = Int } in type m = Bool in let a : m.T = 1 in let b : m = true in a|},
+          0,
+        ),
+        /* Where both have it, it is the later one's. */
+        (
+          {|let m = { type T = Int } in type m = { type T = Bool } in let a : m.T = 1 in a|},
+          1,
+        ),
+        (
+          {|type m = { type T = Bool } in let m = { type T = Int } in let a : m.T = 1 in a|},
+          0,
+        ),
+        /* A value does hide another. */
+        (
+          {|let m = { type T = Int } in let m = 1 in let a : m.T = 1 in a|},
+          1,
+        ),
+      ],
+      ~f=((program, n)) =>
+      Alcotest.(check(int))(program, n, List.length(marks_of(program)))
+    )
   );
 
-let test_value_shadowing_tuple_alias_hides_its_labels =
-  single_mark_test(
-    "A tuple alias shadowed by a value offers no labels to its path",
-    {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.z = true in a|},
-    fun
-    | Language.Mark.TypWantModule({ name: "pt", _ }) => true
-    | _ => false,
+/* A module and a type of one name in one signature. The body's `M.T` is the
+   later one's, and stays it wherever the member is read. */
+let test_module_and_type_member_of_one_name =
+  Alcotest.test_case(
+    "A module and a type of one name are two members", `Quick, () =>
+    List.iter(
+      [
+        (
+          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M.T = 42 } in if X.y then 1 else 2|},
+          1,
+        ),
+        (
+          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M.T = 42 } in X.y + 1|},
+          0,
+        ),
+        (
+          {|let b : Bool = ({ let m = 1; type m = { type T = Int }; let y : m.T = 42 }).y in b|},
+          1,
+        ),
+        (
+          {|let b : Int = ({ let m = 1; type m = { type T = Int }; let y : m.T = 42 }).y in b|},
+          0,
+        ),
+        (
+          {|let b : Int = ({ type m = { type T = Int }; let m = 1; let y : m.T = 42 }).y in b|},
+          0,
+        ),
+        (
+          {|type S = { module M : { type T = Bool }; type M = { type T = Int }; let y : M.T } in let x : S = { module M = { type T = Bool }; type M = { type T = Int }; let y = 42 } in x.y + 1|},
+          0,
+        ),
+        (
+          {|type S = { type M = { type T = Int }; module M : { type T = Bool }; let y : M.T } in let x : S = { module M = { type T = Bool }; type M = { type T = Int }; let y = true } in x.y && true|},
+          0,
+        ),
+      ],
+      ~f=((program, n)) =>
+      Alcotest.(check(int))(program, n, List.length(marks_of(program)))
+    )
   );
 
 /* Each place in an expression where a type stands, or a pattern with one,
@@ -3028,22 +3091,50 @@ let test_unannotated_component_keeps_definition_type =
 
 /* The stepper leaves a module as `[ModVal x; ModLet y]` after binding x;
    re-analysis types x by its value. */
-let test_evaluated_member_keeps_its_type =
+/* The value of a module's evaluated member is in the later items already. A name
+   there that is still a variable is another binding's. */
+let test_evaluated_member_binds_no_value =
   Alcotest.test_case(
-    "An evaluated binding's member has its value's type",
+    "An evaluated member is a member, and no variable of the items after it",
     `Quick,
     () => {
       module F = Language.IdTagged.FreshGrammar;
-      let exp =
-        F.Exp.module_([
-          Language.Mod.fresh(ModVal("x", F.Exp.int(1))),
-          F.Mod.mod_let(F.Pat.var("y"), F.Exp.var("x")),
-        ]);
-      Alcotest.check(
-        Alcotest.option(testable_typ),
-        "closed signature",
-        Some(expected_typ(sig_([val_("x", int()), val_("y", int())]))),
-        Language.Statics.Map.ty_of(Language.Exp.rep_id(exp), statics(exp)),
+      let member = (x, e) => Language.Mod.fresh(ModVal(x, parse_exp(e)));
+      let checks = (name, expected, ~around=Fn.id, items) => {
+        let exp = F.Exp.module_(items);
+        let map = statics(around(exp));
+        Alcotest.(check(list(string)))(
+          name ++ ", its errors",
+          [],
+          errors(map)
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Language.Mark.Variants.to_name),
+        );
+        Alcotest.check(
+          Alcotest.option(testable_typ),
+          name,
+          Some(expected_typ(sig_(expected))),
+          Language.Statics.Map.ty_of(Language.Exp.rep_id(exp), map),
+        );
+      };
+      checks(
+        "a value",
+        [val_("x", int()), val_("y", int())],
+        [member("x", "1"), F.Mod.mod_let(F.Pat.var("y"), F.Exp.int(1))],
+      );
+      checks(
+        "a builtin of the member's name",
+        [val_("string_length", int()), val_("y", arrow(string(), int()))],
+        [
+          member("string_length", "1"),
+          member("y", "fun (s : String) -> string_length(s)"),
+        ],
+      );
+      checks(
+        "a variable of the member's name",
+        ~around=e => F.Exp.let_(F.Pat.var("x"), F.Exp.bool(true), e),
+        [val_("x", int()), val_("y", bool())],
+        [member("x", "1"), F.Mod.mod_let(F.Pat.var("y"), F.Exp.var("x"))],
       );
     },
   );
@@ -3093,7 +3184,7 @@ let test_folded_sig_pattern_checked_alike =
 
 let test_evaluated_module_binding_leaves_earlier_members =
   Alcotest.test_case(
-    "An evaluated module binding leaves the types of the members before it",
+    "A type's path starts at the evaluated module before it",
     `Quick,
     () => {
       module F = Language.IdTagged.FreshGrammar;
@@ -3101,19 +3192,26 @@ let test_evaluated_module_binding_leaves_earlier_members =
       let exp =
         F.Exp.module_([
           modval("P", parse_exp("{ type T = Int }")),
-          modval("f", parse_exp("fun (y : P.T) -> y")),
+          modval("a", parse_exp("(1 : P.T)")),
+          modval("b", parse_exp("(true : P.T)")),
           modval("P", parse_exp("{ type T = Bool }")),
-          F.Mod.mod_let(F.Pat.var("z"), parse_exp("f(true)")),
+          modval("c", parse_exp("(true : P.T)")),
         ]);
-      Alcotest.(check(bool))(
-        "f(true) is Bool against the first P's T",
-        true,
-        switch (statics(exp) |> errors |> List.concat_map(~f=snd)) {
-        | [ExpectationMismatch({ ana, syn, _ })] =>
-          String.equal(Language.Typ.pretty_print(ana), "P.T")
-          && typ_equal(syn, bool())
-        | _ => false
-        },
+      Alcotest.(check(list(string)))(
+        "only b, a Bool at the first P's T",
+        ["P.T vs Bool"],
+        statics(exp)
+        |> errors
+        |> List.concat_map(~f=snd)
+        |> List.map(
+             ~f=
+               fun
+               | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+                 Language.Typ.pretty_print(ana)
+                 ++ " vs "
+                 ++ Language.Typ.pretty_print(syn)
+               | mark => Language.Mark.Variants.to_name(mark),
+           ),
       );
     },
   );
@@ -4107,7 +4205,8 @@ let test_sig_items_carry_their_members =
             Language.Typ.temp(
               TypeMember({
                 up: 0,
-                path: ["T"],
+                root: TypeRoot("T"),
+                path: [],
               }),
             ),
           ),
@@ -4941,8 +5040,8 @@ let tests = (
     test_type_member_as_value_dot_message,
     test_submodule_not_found_mark,
     test_value_used_as_module_path_mark,
-    test_value_shadowing_tuple_alias_roots_path,
-    test_value_shadowing_tuple_alias_hides_its_labels,
+    test_value_and_type_of_one_name_root_paths,
+    test_module_and_type_member_of_one_name,
     test_unknown_typed_root_is_not_an_error,
     test_path_root_goes_to_its_module,
     test_member_path_of_shadowing_parameter,
@@ -5097,7 +5196,7 @@ let tests = (
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,
     test_unannotated_component_keeps_definition_type,
-    test_evaluated_member_keeps_its_type,
+    test_evaluated_member_binds_no_value,
     test_error_meet_compares_members_in_their_own_scope,
     test_meet_ignores_member_order,
     test_sig_module_member_roots_path,

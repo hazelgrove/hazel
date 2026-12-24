@@ -3267,7 +3267,9 @@ and uexp_to_info_map =
         let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) => (entry.name, label))
+            |> Option.map(~f=(entry: Ctx.var_entry) =>
+                 (entry.name, Grammar.ValueRoot(label))
+               )
           );
         let (c, m) =
           go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
@@ -3330,7 +3332,7 @@ and uexp_to_info_map =
                 ~ctx,
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
-                ~siblings: list((TyVar.t, string)),
+                ~siblings: list((TyVar.t, Grammar.member_root)),
                 items: list(Mod.t),
                 m,
               )
@@ -3450,7 +3452,9 @@ and uexp_to_info_map =
                 go_rest(
                   ~ctx=a.ctx_scope,
                   ~siblings=
-                    exported ? [(decl.name, label), ...siblings] : siblings,
+                    exported
+                      ? [(decl.name, Grammar.TypeRoot(label)), ...siblings]
+                      : siblings,
                   m,
                 );
               let co_ctx = CoCtx.union([a.typ_refs, c.co_ctx]);
@@ -3498,6 +3502,17 @@ and uexp_to_info_map =
               let (co_ctx, m) =
                 type_item_to_info_map(~ctx, ~ancestors, tpat, def, m);
               let (c, m) = go_rest(~ctx, ~siblings, m);
+              /* One without a name yet may be any member, as a hole item. */
+              let c =
+                switch (tpat.term) {
+                | EmptyHole
+                | MultiHole(_) => with_item(c, item, EmptyHole)
+                | Var(_)
+                | Invalid(_)
+                | Param(_)
+                | Parens(_)
+                | Tuple(_) => c
+                };
               let co_ctx = CoCtx.union([co_ctx, c.co_ctx]);
               let m =
                 add_item(
@@ -3542,20 +3557,22 @@ and uexp_to_info_map =
             );
           | ModVal(x, e) =>
             let (e, e_elab, m) = go(~ctx, ~ancestors, ~ana=syn, e, m);
+            /* Its value is in the later items already, so its name there is
+               any other binding's of it. Only a path of types, `x.T`, still
+               starts at it. */
             let (ctx_rest, name) =
-              Typ.bind_var(
+              Typ.bind_path_root(
                 ctx,
                 ~name=x,
                 ~id=Mod.rep_id(item),
                 ~typ=e.elab_syn_ty,
-                (),
               );
             let (c, m) =
               go_rest(
                 ~ctx=ctx_rest,
                 ~siblings=
                   List.mem(exported_by(item).values, x, ~equal=String.equal)
-                    ? [(name, x), ...siblings] : siblings,
+                    ? [(name, Grammar.ValueRoot(x)), ...siblings] : siblings,
                 m,
               );
             let co_ctx =
