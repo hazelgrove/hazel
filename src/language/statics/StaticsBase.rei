@@ -25,8 +25,12 @@ module Map: {
 };
 let set_marks_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
 let append_mark_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
-let set_label_sort_exp: (Map.t, Exp.t, bool) => Map.t;
-let set_dot_labels_exp: (Map.t, Exp.t, list(string)) => Map.t;
+let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
+/* append_mark_exp for whichever sort `any` is; sorts without marks on their
+   info are left alone */
+let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
+/* append_mark_exp for a type; None if it has no info of its own */
+let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 let map_m:
   (('a, Map.t) => Core.Tuple2.t('b, Map.t), list('a), Map.t) =>
   Core.Tuple2.t(list('b), Map.t);
@@ -41,13 +45,10 @@ let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
-let ana_skip_explicit_nonlabel: Typ.t => Typ.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
   (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
-let mark_misfit_ascription:
-  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 /* Both expand the type at most once: apply to it, then to each part. */
@@ -58,16 +59,8 @@ let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
     ~analyze:
-      (
-        ~ctx: Ctx.t,
-        ~ana: Typ.t,
-        ~duplicate_bindings: list(string),
-        Pat.t,
-        Map.t
-      ) =>
-      (Info.pat, Pat.t, Map.t),
+      (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
     ~ctx: Ctx.t,
-    ~duplicate_bindings: list(string)=?,
     list(Pat.t),
     list(Typ.t),
     Map.t
@@ -107,8 +100,6 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?,
       ~inferred_label: option(string)=?,
-      ~label_sort: bool=?,
-      ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
       ~written_size: int=?,
       Map.t
