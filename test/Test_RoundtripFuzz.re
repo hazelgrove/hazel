@@ -282,9 +282,7 @@ let type_string = (name: string, s: string): Zipper.t =>
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
      piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
+   And by QCHECK_SEED:
    - 25: `(`, and `e le` on the next line: completion closes the `(` at once
      and reads `e` as an operator (so it did before 2888). */
 
@@ -358,6 +356,27 @@ let actions_case = (name, actions: list(Action.t)) =>
 /* The same, from the int list the fuzzer reports. */
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
+
+/* A missing delimiter implies a hole, which is not printed; the whitespace
+   and comments the user typed beside it are. The caret first steps past the
+   empty program's hole, so the text lands between that hole and the closer. */
+let beside_implied_hole = (name, text) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        text
+        |> String.to_list
+        |> List.map(~f=c => Action.Insert(String.make(1, c)))
+        |> List.fold_left(
+             ~f=apply,
+             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
+           );
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Alcotest.(check(bool))(name, true, roundtrips(seg));
+    },
+  );
 
 /* A text whose characters are typed in the order given by their places in it,
    for what depends on the order. */
@@ -621,6 +640,13 @@ let replay_regressions = (
     replay_case(
       "crossed synthesized delimiters",
       [991440, 65530, 6, 750450, 84640],
+    ),
+    beside_implied_hole("space before an orphan closer", " )"),
+    beside_implied_hole("line before an orphan closer", "\n]"),
+    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
+    replay_case(
+      "prefix witness right after an orphan closer",
+      [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
     ),
     /* From fuzz seeds 123 and 208 */
     replay_case(
