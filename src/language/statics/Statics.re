@@ -3638,13 +3638,19 @@ and upat_to_info_map =
       /* Second pass: re-analyze each element against the refined element
          type so that pattern-variable bindings in sibling positions (e.g.
          `x` in `[false, x]`) pick up the refined type in their context.
-         The first pass is for the types alone. So it can stand in for this one
-         only under only_type, if nothing was refined. */
-      let refined_mode =
-        refine_lists
-          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
-            |> Option.value(~default=mode)
-          : mode;
+         The first pass is for the types alone, so it can stand in for this one
+         only under only_type, if nothing was refined. Otherwise this one always
+         runs: work up to the square of the depth of nested list patterns. If
+         nothing was refined it takes `mode` itself, as the meet loses what
+         fast_equal does not see (a hole's source, parentheses, a label `_`). */
+      let refined_mode = {
+        let refined =
+          refine_lists
+            ? Typ.meet_all(~empty=unknown, ctx, tys_first)
+              |> Option.value(~default=mode)
+            : mode;
+        Typ.fast_equal(refined, mode) ? mode : refined;
+      };
       let (ctx, tys, m, infos, ps_elabs, constraints) =
         if (only_type && Typ.fast_equal(refined_mode, mode)) {
           (
@@ -3735,11 +3741,13 @@ and upat_to_info_map =
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. As for lists, the first
-         pass can stand in for this one only under only_type. */
+         pass can stand in for this one only under only_type, and this one takes
+         `inner_ty` itself if nothing was refined. */
+      let is_refined = !Typ.fast_equal(refined_inner, inner_ty);
       let (hd, hd_elab, m) =
-        only_type && Typ.fast_equal(refined_inner, inner_ty)
+        only_type && !is_refined
           ? (hd_first, hd_first_elab, m_first)
-          : go(~ctx, ~ana=refined_inner, hd, m);
+          : go(~ctx, ~ana=is_refined ? refined_inner : inner_ty, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=refined_tail, tl, m);
       let hd_constraint =
