@@ -183,7 +183,7 @@ let equal_projection = (a: projection, b: projection): bool =>
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) => IdTagged.IdTag.equal_with_names(t1, t2)
+  | (Ascribed(t1), Ascribed(t2)) => Equality.same_with_names((), t1, t2)
   | (TupleIndex(_), _)
   | (ListIndex(_), _)
   | (ConsHead, _)

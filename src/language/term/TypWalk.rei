@@ -56,7 +56,9 @@
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
+     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace (two
+     terms are compared by Equality.same_annotations, and types with the names
+     they were written by by same_with_names: each pair once, [visit_pair]), the
      types of a program in Statics. For a name given to something at run time
      there is Typ.pretty_print_short. */
 

@@ -2200,12 +2200,7 @@ module SteadyValues = {
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        List.equal(
-          IdTagged.IdTag.equal_annotation_entry,
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
     below
     && IdTagged.IdTag.equal_annotation_entry(

@@ -495,6 +495,32 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
       ignore(StaticsBase.at_unknown(bound, ~ana=b, hole, in_module));
     },
   ),
+  /* What an incremental evaluation asks of an elaborated program, and of the
+     type of a pattern (IncrEval.reuse_check). */
+  (
+    "equality with annotations",
+    (a, b) => {
+      let exp = ty => Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh;
+      ignore(Typ.fast_equal_with_annotations(a, b));
+      ignore(Exp.fast_equal_with_annotations(exp(a), exp(b)));
+    },
+  ),
+  (
+    "equality with names",
+    (a, b) => {
+      let named = arg =>
+        int_ty()
+        |> IdTagged.with_called([
+             {
+               name: var(),
+               args: [arg],
+             },
+           ]);
+      ignore(Equality.same_with_names((), a, b));
+      ignore(Equality.same_with_names((), named(a), named(b)));
+      ignore(Typ.fast_equal_with_annotations(named(a), named(b)));
+    },
+  ),
   (
     "equality of expressions",
     (a, b) => {

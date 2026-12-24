@@ -56,7 +56,16 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+/* Without [f_typ], a type is listed at each place it is in, however often: two
+   terms are compared by [same_annotations]. */
+let annotation_trace:
+  (~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?, Any.t) =>
+  list(IdTagged.annotation_entry);
+/* For two that are equal but for their annotations: whether they have the same
+   [annotation_trace]. */
+let same_annotations: (Any.t, Any.t) => bool;
+/* IdTagged.IdTag.equal_with_names, each pair of objects once. */
+let same_with_names: (unit, Typ.t, Typ.t) => bool;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
 let semantic_with_annotations: equality;

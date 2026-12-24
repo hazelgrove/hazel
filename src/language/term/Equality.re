@@ -1400,7 +1400,8 @@ let ignoring_ascriptions =
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
    for every sort, and an edit from one name of a type to another. */
-let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+let annotation_trace =
+    (~f_typ=?, any: Any.t): list(IdTagged.annotation_entry) => {
   let acc = ref([]);
   let f = (continue, t: IdTagged.t(_)) => {
     acc := [IdTagged.annotation_entry_of(t), ...acc^];
@@ -1427,7 +1428,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     TermBase.Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      ~f_typ=Option.value(f_typ, ~default=f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
@@ -1440,6 +1441,148 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
   acc^;
 };
 
+/* [ty] with a hole for each of its [TypWalk.parts]: what is left of it is as
+   small as it is written, whatever its parts are. */
+let part_hole: Typ.t = {
+  term: Unknown(Internal),
+  annotation: IdTagged.IdTag.temp(),
+};
+let without_parts: Typ.t => Typ.t = TypWalk.map_parts(_ => part_hole);
+let all_parts = (same: (Typ.t, Typ.t) => bool, a: Typ.t, b: Typ.t): bool =>
+  List.equal(same, TypWalk.parts(a), TypWalk.parts(b));
+
+/* Two types that are the same as they are written and by the names that they and
+   their parts were written by (IdTagged.called), and so are the arguments of
+   those names: IdTagged.IdTag.equal_with_names, with each pair of objects
+   compared once. */
+let same_with_names = (): ((Typ.t, Typ.t) => bool) => {
+  let visits = TypWalk.visits();
+  let rec go = (a: Typ.t, b: Typ.t): bool =>
+    phys_equal(a, b)
+    || TypWalk.visit_pair(visits, a, b, () =>
+         Grammar.equal_typ_t(
+           (a: IdTagged.IdTag.t, b: IdTagged.IdTag.t) =>
+             called(a.called, b.called),
+           without_parts(a),
+           without_parts(b),
+         )
+         && all_parts(go, a, b)
+       )
+  and called =
+      (a: list(IdTagged.IdTag.called), b: list(IdTagged.IdTag.called)) =>
+    phys_equal(a, b)
+    || List.equal(
+         (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+           go(a.name, b.name) && List.equal(go, a.args, b.args),
+         a,
+         b,
+       );
+  go;
+};
+
+/* Whether [a] and [b], which are equal but for their annotations, have the same
+   ones where these are shown: the same [annotation_trace]. A trace lists a type
+   at each place it is in, and the types of an elaborated program are one object
+   in many, 2^n for `type R1 = (R0, R0) in type R2 = (R1, R1) in …`. So the types
+   are left out of the traces here, and each pair of them is compared once. */
+let same_annotations = (a: Any.t, b: Any.t): bool => {
+  let same_entries = List.equal(IdTagged.IdTag.equal_annotation_entry);
+  /* The trace without the types, and those, in order. */
+  let trace_and_types = (any: Any.t) => {
+    let types = ref([]);
+    let trace =
+      annotation_trace(
+        ~f_typ=
+          (_, ty) => {
+            types := [ty, ...types^];
+            ty;
+          },
+        any,
+      );
+    (trace, types^);
+  };
+  let visits = TypWalk.visits();
+  let same_with_names = same_with_names();
+  let same_called = (a: Typ.t, b: Typ.t) =>
+    List.equal(
+      (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+        same_with_names(a.name, b.name)
+        && List.equal(same_with_names, a.args, b.args),
+      IdTagged.called(a),
+      IdTagged.called(b),
+    );
+  let nameless = (ty: Typ.t): Typ.t =>
+    List.is_empty(IdTagged.called(ty))
+      ? ty
+      : {
+        ...ty,
+        annotation: {
+          ...ty.annotation,
+          called: [],
+        },
+      };
+  /* Whether anything but the type and its parts has an annotation. */
+  let has_other_nodes = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Atom(_)
+    | Var(_)
+    | TypeMember(_)
+    | Label(_)
+    | Deferral
+    | DrvQuoteTy(_)
+    | Unknown(Internal | SynSwitch | Hole(Invalid(_) | EmptyHole))
+    | List(_)
+    | Arrow(_)
+    | Parens(_)
+    | Projector(_)
+    | TypTuple(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Sum(_) => false
+    | Prod(entries) =>
+      List.exists(
+        entries,
+        ~f=
+          fun
+          | Grammar.Labeled(_) => true
+          | Unlabeled(_) => false,
+      )
+    | Unknown(Hole(MultiHole(_)))
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | ProdProjection(_)
+    | ProofOf(_)
+    | Sig(_) => true
+    };
+  let rec same_types = (a: Typ.t, b: Typ.t): bool =>
+    phys_equal(a, b)
+    || TypWalk.visit_pair(visits, a, b, () =>
+         same_called(a, b)
+         && (
+           has_other_nodes(a) || has_other_nodes(b)
+             ? same_entries(
+                 annotation_trace(Typ(nameless(without_parts(a)))),
+                 annotation_trace(Typ(nameless(without_parts(b)))),
+               )
+             : IdTagged.IdTag.equal_annotation_entry(
+                 IdTagged.annotation_entry_of(nameless(a)),
+                 IdTagged.annotation_entry_of(nameless(b)),
+               )
+         )
+         && all_parts(same_types, a, b)
+       );
+  switch (a, b) {
+  | (Typ(a), Typ(b)) => same_types(a, b)
+  /* Every other sort holds types only in it. */
+  | _ =>
+    let (trace_a, types_a) = trace_and_types(a);
+    let (trace_b, types_b) = trace_and_types(b);
+    same_entries(trace_a, trace_b)
+    && List.equal(same_types, types_a, types_b);
+  };
+};
+
 /* Lift any Equality.equality record so every sort also compares
    display-significant annotations ([annotation_trace]).
    Recompute/caching gates comparing terms must use an annotation-aware
@@ -1448,12 +1591,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
       (wrap, cmp, a, b) =>
-    IdTagged.with_annotation_trace(
-      ~trace=x => annotation_trace(wrap(x)),
-      ~eq=cmp,
-      a,
-      b,
-    );
+    cmp(a, b) && same_annotations(wrap(a), wrap(b));
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),

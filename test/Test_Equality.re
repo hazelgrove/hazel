@@ -12,6 +12,107 @@ let label_pat = (l, x) => Pat.tuple_entries([Pat.labeled(l, Pat.var(x))]);
 let parse = (text: string): TermBase.Exp.t =>
   Haz3lcore.Parser.to_term(~root=Exp, text) |> Option.value_exn;
 
+/* Equality.same_annotations compares each pair of types once, and has to say
+   what comparing all the annotations, one after the other, says: of a term and a
+   copy of it, in which one node may have another annotation. */
+let same_annotations_law = {
+  /* [exp] with new ids, and the annotation of its [at]th node changed by [how]. */
+  let changed = (exp: TermBase.Exp.t, at: int, how: int): TermBase.Exp.t => {
+    let seen = ref(0);
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, x) => {
+      let here = seen^ == at;
+      incr(seen);
+      let x: IdTagged.t(_) = continue(x);
+      let annotation: IdTagged.IdTag.t =
+        !here
+          ? x.annotation
+          : (
+            switch (how) {
+            | 0 => {
+                ...x.annotation,
+                lexeme: Some("other"),
+              }
+            | 1 => {
+                ...x.annotation,
+                incomplete: [
+                  (
+                    Id.invalid,
+                    {
+                      present: [0],
+                      prefixes: [],
+                    },
+                  ),
+                ],
+              }
+            | _ => {
+                ...x.annotation,
+                called: [
+                  {
+                    name: Typ.var("Name"),
+                    args: [Typ.int()],
+                  },
+                ],
+              }
+            }
+          );
+      {
+        Annotated.term: x.term,
+        annotation,
+      };
+    };
+    TermBase.Exp.map_term(
+      ~f_exp=f,
+      ~f_typ=f,
+      ~f_pat=f,
+      Language.Exp.replace_all_ids(exp),
+    );
+  };
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="the same annotations, each pair of types looked at once",
+      ~count=300,
+      QCheck.(
+        triple(
+          pair(QCheck_Util.arb_exp_full(), QCheck_Util.arb_typ_full()),
+          int_bound(30),
+          int_bound(2),
+        )
+      ),
+      (((exp, ty), at, how)) => {
+        let exp = Exp.asc(exp, ty);
+        /* The changes of one node, and of another: [at] can be none. */
+        let copies = [
+          exp,
+          changed(exp, at, how),
+          changed(exp, at, how),
+          changed(exp, at + 1, how),
+          changed(exp, at, (how + 1) mod 3),
+        ];
+        let written_out = (a, b) =>
+          List.equal(
+            IdTagged.IdTag.equal_annotation_entry,
+            Equality.annotation_trace(a),
+            Equality.annotation_trace(b),
+          );
+        List.for_all(copies, ~f=a =>
+          List.for_all(copies, ~f=b =>
+            Bool.equal(
+              Equality.same_annotations(Exp(a), Exp(b)),
+              written_out(Exp(a), Exp(b)),
+            )
+          )
+        );
+      },
+    ),
+  );
+};
+
 let tests = (
   "Equality",
   [
@@ -1248,5 +1349,6 @@ let tests = (
         ),
       )
     ),
+    same_annotations_law,
   ],
 );
