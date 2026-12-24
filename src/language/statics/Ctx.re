@@ -63,6 +63,10 @@ type named = {
   ctr_is_newest: bool,
 };
 
+/* How many entries a lookup goes through, at most, before it asks for the names
+   of the rest (`names_of`). */
+let stride = 16;
+
 /* The newest entry of each name among some entries. */
 type names = {
   terms: Maps.StringMap.t(named),
@@ -75,25 +79,32 @@ type names = {
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  size: int // how many entries
+  size: int, // how many entries
+  /* How many of the newest a lookup goes through, fewer than a stride. They are
+     counted from what the ctx was made of, so that the builtins, which every
+     program looks up, are all found by name. */
+  recent: int,
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
+  recent: 0,
 };
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
   entries: [entry, ...ctx.entries],
   size: ctx.size + 1,
+  recent: (ctx.recent + 1) mod stride,
 };
 
 let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
   size: List.length(entries),
+  recent: 0,
 };
 
 let no_names: names = {
@@ -148,13 +159,10 @@ let add_name = (entry: entry, names: names): names => {
   };
 };
 
-/* A lookup goes through the newest entries, as far as the first list of entries
-   whose length is a multiple of this, and has the rest from that list's names. */
-let stride = 16;
-
-/* The names of such lists, each made when a lookup first asks for it, from
-   those of the list a stride shorter. A ctx nobody looks up in costs nothing,
-   and those that extend one list share its names, for as long as it is in use.
+/* The names of the entries past the recent ones, made when a lookup first asks
+   for them, from those of the list a stride shorter. A ctx nobody looks up in
+   costs nothing, and those that extend one list share its names, for as long as
+   it is in use.
 
    Outside the ctx, because a ctx is part of the key by which Statics.mk
    remembers its answers, under polymorphic compare: what depends on the lookups
@@ -174,7 +182,7 @@ let rec names_of = (entries: list(entry)): names =>
     )
   };
 
-/* A ctx is written without its size. */
+/* A ctx is written as its entries, without the counts of them. */
 module Written = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -244,7 +252,7 @@ let lookup_first =
     | []
     | [_, ..._] => older(names_of(entries))
     };
-  go(ctx.entries, ctx.size mod stride);
+  go(ctx.entries, ctx.recent);
 };
 
 let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
@@ -373,7 +381,7 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) => {
       | None => []
       }
     };
-  go(ctx.entries, ctx.size mod stride);
+  go(ctx.entries, ctx.recent);
 };
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>

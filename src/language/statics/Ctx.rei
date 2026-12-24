@@ -39,14 +39,15 @@ type entry =
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
-/* Private, as the size has to agree with the entries: build one with `extend`
-   and the functions below. It is written without its size. */
+/* Private, as the counts have to agree with the entries: build one with `extend`
+   and the functions below. It is written without them. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode),
     entries: list(entry),
     size: int,
+    recent: int,
   };
 let empty: t;
 /* The ctx of these entries, the newest first. */
