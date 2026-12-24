@@ -40,3 +40,5 @@ let forget_line: Zipper.t => Zipper.t;
 let toggle_pin_call: (Zipper.t, list(Util.Id.t)) => Zipper.t;
 let reset: Zipper.t => Zipper.t;
 let go: (Zipper.t, Action.sample_focus) => Zipper.t;
+/* Probes have moved to other terms: the focus and a request that waits go along. */
+let move_probes: (~f: Language.Id.t => Language.Id.t, Zipper.t) => Zipper.t;

@@ -495,7 +495,8 @@ let printarium = (~explain_this_inject, ~editor) =>
 let probearium =
     (~globals: Globals.t, ~explain_this_inject, ~editor: CodeEditable.Model.t) => {
   let z = editor.editor.state.zipper;
-  let indicated_id = Indicated.index(z);
+  let indicated_id =
+    ProbeTargets.indicated(~info_map=editor.statics.info_map, z);
   let indicated_has_manual =
     Option.exists(indicated_id, ~f=id =>
       List.exists(~f=((rid, _)) => rid == id, z.refractors.manuals)

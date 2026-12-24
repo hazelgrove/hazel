@@ -87,6 +87,37 @@ let set_pending_probe =
 let move_by_hand = (z: Zipper.t, f): Zipper.t =>
   update(z, f) |> clear_pending_probe_cursor;
 
+/* Probes have moved to other terms, and the focus and a request with them. */
+let move_probes = (~f: Id.t => Id.t, z: Zipper.t): Zipper.t => {
+  let { sample_focus, pending_probe_cursor, _ }: Refractors.t = z.refractors;
+  let moves = id => !Id.equal(id, f(id));
+  let request_moves =
+    Option.exists(
+      pending_probe_cursor, ~f=({ ids, _ }: Refractors.pending_probe_cursor) =>
+      List.exists(ids, ~f=moves)
+    );
+  Option.exists(sample_focus.probe, ~f=moves) || request_moves
+    ? Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          sample_focus: {
+            ...sample_focus,
+            probe: Option.map(sample_focus.probe, ~f),
+          },
+          pending_probe_cursor:
+            Option.map(
+              pending_probe_cursor,
+              ~f=(request: Refractors.pending_probe_cursor) =>
+              {
+                ...request,
+                ids: List.map(request.ids, ~f),
+              }
+            ),
+        }
+      )
+    : z;
+};
+
 let runs_through = (calls: list(Id.t), call: list(Id.t)): bool =>
   List.is_suffix(calls, ~suffix=call, ~equal=Id.equal);
 

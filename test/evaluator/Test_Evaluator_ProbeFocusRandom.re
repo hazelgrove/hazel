@@ -614,7 +614,12 @@ let check_step = (s: session, step: step, before: state) => {
     List.filter(live_probes, ~f=id =>
       has_followed || !mem(probes(before.cell), id)
     );
-  let caret_line = Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z);
+  let caret_line =
+    Haz3lcore.ProbePerform.caret_line(
+      ~syntax=ed.syntax,
+      ~info_map=ed.info_map,
+      ed.z,
+    );
   let none = {
     focus,
     lost: false,
