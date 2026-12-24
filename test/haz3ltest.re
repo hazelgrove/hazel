@@ -186,7 +186,7 @@ let suites =
     @ [Test_TermData.tests]
     @ [Test_CaretReveal.tests]
     @ [Test_CtorShadowing.tests]
-    @ [Test_LivelitProj.tests]
+    @ [Test_LivelitProj.tests, Test_LivelitModules.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
