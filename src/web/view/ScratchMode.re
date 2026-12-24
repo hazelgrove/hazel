@@ -364,7 +364,7 @@ module Persist = {
       | (false, Code({ agent, _ })) =>
         save_agent_if_changed(prefix, sp.name, agent, ~may_wait=false)
       | (false, Drv(_))
-      | (true, _) => ()
+      | (true, Code(_) | Drv(_)) => ()
       }
     );
 
