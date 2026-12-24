@@ -326,7 +326,8 @@ let apply_theme_at_startup = (): unit => {
           !ColorConfiguration.is_committed(source)
           && String.equal(cached_key, key)
           && !List.is_empty(vars) => vars
-    | _ => ColorConfiguration.theme_of_slide(source)
+    | Some(_)
+    | None => ColorConfiguration.theme_of_slide(source)
     };
   paint_theme(~key, vars);
 };
