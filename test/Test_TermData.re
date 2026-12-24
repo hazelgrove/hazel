@@ -305,7 +305,10 @@ let click_in_selection_measurements = () => {
     Web.CodeEditable.View.click_in_selection(
       ~selection=[],
       ~measured,
-      { row: 0, col: 0 },
+      {
+        row: 0,
+        col: 0,
+      },
     ),
   );
   check(
@@ -315,7 +318,10 @@ let click_in_selection_measurements = () => {
     Web.CodeEditable.View.click_in_selection(
       ~selection,
       ~measured,
-      { row: 0, col: 2 },
+      {
+        row: 0,
+        col: 2,
+      },
     ),
   );
   check(
@@ -325,22 +331,46 @@ let click_in_selection_measurements = () => {
     Web.CodeEditable.View.click_in_selection(
       ~selection,
       ~measured,
-      { row: 0, col: 20 },
+      {
+        row: 0,
+        col: 20,
+      },
     ),
   );
   let missing_first = {
     ...measured,
     tiles: Id.Map.remove(measured.tiles, first_id),
   };
-  check(
-    bool,
-    "unmeasured selection piece returns false",
-    false,
-    Web.CodeEditable.View.click_in_selection(
-      ~selection,
-      ~measured=missing_first,
-      { row: 0, col: 2 },
-    ),
+  let last_id = Haz3lcore.Piece.id(List.last_exn(selection));
+  let missing_last = {
+    ...measured,
+    tiles: Id.Map.remove(measured.tiles, last_id),
+  };
+  let missing_both = {
+    ...measured,
+    tiles:
+      Id.Map.remove(measured.tiles, first_id) |> Id.Map.remove(_, last_id),
+  };
+  List.iter(
+    [
+      ("first", missing_first),
+      ("last", missing_last),
+      ("both", missing_both),
+    ],
+    ~f=((label, partial)) =>
+    check(
+      bool,
+      "unmeasured " ++ label ++ " selection piece returns false",
+      false,
+      Web.CodeEditable.View.click_in_selection(
+        ~selection,
+        ~measured=partial,
+        {
+          row: 0,
+          col: 2,
+        },
+      ),
+    )
   );
   let broken_first = {
     ...measured,
@@ -356,7 +386,10 @@ let click_in_selection_measurements = () => {
     Web.CodeEditable.View.click_in_selection(
       ~selection,
       ~measured=broken_first,
-      { row: 0, col: 2 },
+      {
+        row: 0,
+        col: 2,
+      },
     )
     |> ignore
   );
@@ -384,6 +417,97 @@ let missing_lookup_error_messages = () => {
     Failure("find_shards: id: " ++ Id.to_string(id)),
     () =>
     Measured.find_shards(tile, Measured.empty) |> ignore
+  );
+};
+
+let find_p_opt_all_piece_kinds = () => {
+  let syntax = syntax_from_string("1 + + ^^fold(2)");
+  let measured = syntax.measured;
+  let pieces = syntax.segment;
+  let secondary =
+    List.find_map(pieces, ~f=p =>
+      switch (p) {
+      | Haz3lcore.Piece.Secondary(w) => Some(w)
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => None
+      }
+    )
+    |> Option.value_exn;
+  let grout =
+    List.find_map(pieces, ~f=p =>
+      switch (p) {
+      | Haz3lcore.Piece.Grout(g) => Some(g)
+      | Tile(_)
+      | Secondary(_)
+      | Projector(_) => None
+      }
+    )
+    |> Option.value_exn;
+  let tile =
+    List.find_map(pieces, ~f=p =>
+      switch (p) {
+      | Haz3lcore.Piece.Tile(t) => Some(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => None
+      }
+    )
+    |> Option.value_exn;
+  let projector =
+    List.find_map(pieces, ~f=p =>
+      switch (p) {
+      | Haz3lcore.Piece.Projector(pr) => Some(pr)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_) => None
+      }
+    )
+    |> Option.value_exn;
+  let check_piece = (label, piece) => {
+    check(
+      bool,
+      label ++ " is found in measured map",
+      true,
+      Measured.find_p_opt(piece, measured)
+      == Some(Measured.find_p(piece, measured)),
+    );
+    check(
+      bool,
+      label ++ " is absent from empty map",
+      true,
+      Measured.find_p_opt(piece, Measured.empty) == None,
+    );
+  };
+  check_piece("secondary", Secondary(secondary));
+  check_piece("grout", Grout(grout));
+  check_piece("tile", Tile(tile));
+  check_piece("projector", Projector(projector));
+  check(
+    bool,
+    "find_w agrees with find_p_opt",
+    true,
+    Some(Measured.find_w(secondary, measured))
+    == Measured.find_p_opt(Secondary(secondary), measured),
+  );
+  check(
+    bool,
+    "find_g agrees with find_p_opt",
+    true,
+    Some(Measured.find_g(grout, measured))
+    == Measured.find_p_opt(Grout(grout), measured),
+  );
+  check_raises(
+    "find_w raises on missing secondary",
+    Failure("find_w: id: " ++ Id.to_string(secondary.id)),
+    () =>
+    Measured.find_w(secondary, Measured.empty) |> ignore
+  );
+  check_raises(
+    "find_g raises on missing grout",
+    Failure("find_g: id: " ++ Id.to_string(grout.id)),
+    () =>
+    Measured.find_g(grout, Measured.empty) |> ignore
   );
 };
 
@@ -428,6 +552,11 @@ let tests = (
       "missing lookup failure messages avoid double spaces",
       `Quick,
       missing_lookup_error_messages,
+    ),
+    test_case(
+      "find_p_opt and raising lookups cover all piece kinds",
+      `Quick,
+      find_p_opt_all_piece_kinds,
     ),
   ],
 );

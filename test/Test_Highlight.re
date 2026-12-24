@@ -172,5 +172,40 @@ let tests = (
         rows(parse("\n  1 + 2")),
       )
     ),
+    test_case(
+      "Inline projector uses its measured span",
+      `Quick,
+      () => {
+        let z =
+          switch (Parser.to_zipper(~root=Exp, "^^fold(1 + 2)")) {
+          | Some(z) => z
+          | None => fail("Failed to parse inline projector")
+          };
+        let syntax = CachedSyntax.init(z);
+        let row_spans =
+          Web.Highlight.rows_of_segment(
+            ~measured=syntax.measured,
+            ~shape_map=syntax.shape_map,
+            ~shape_init=Some(Convex),
+            syntax.segment,
+          )
+          |> List.map(~f=((m: Measured.measurement, _)) =>
+               (m.origin.row, m.origin.col, m.last.col)
+             );
+        let projector =
+          switch (syntax.segment) {
+          | [Projector(p)] => p
+          | _ => fail("expected a single fold projector")
+          };
+        let m =
+          Measured.find_pr_opt(projector, syntax.measured) |> Option.value_exn;
+        check(
+          list(triple(int, int, int)),
+          "projector highlight matches measured span",
+          [(m.origin.row, m.origin.col, m.last.col)],
+          row_spans,
+        );
+      },
+    ),
   ],
 );
