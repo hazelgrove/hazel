@@ -6,7 +6,9 @@ let capped_undo_stack_size = 250;
    restore. Restoring one rebuilds the state's syntax (marked stale) and
    statics (missing), so entries drop them. The newest few keep their
    evaluation results, so undoing recent edits doesn't re-evaluate; older
-   entries drop those too. */
+   entries drop those too, except what is shown without being calculated
+   again: test results (EvalResult.Model.drop_results) and the editor of a
+   proof step with an open box (StepperBase.Stepper.drop_caches). */
 let entries_with_results = 8;
 
 let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
