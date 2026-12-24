@@ -1,0 +1,956 @@
+open Haz3lcore;
+open Language;
+open Web;
+
+/* Random sessions on programs with splices, the regions of client code inside
+ * a projector (a livelit's fields, a table's cells). A splice's editor is a
+ * window on the program's one zipper, so every action goes through the page's
+ * own update (History.Update, as in Test_Undo): keys through the editor's own
+ * key handler, clicks as the views send them, in the splice's coordinates in
+ * a splice and in the program's outside.
+ *
+ * After each step the laws below are checked. A step is written so that it
+ * means something in any state, which lets QCheck drop steps when shrinking.
+ *
+ *   SPLICE_HUNT=2000 QCHECK_SEED=7 bash test/run_node.sh test 'SpliceHunt'
+ *
+ * runs that many sessions against every law and prints the smallest session
+ * found for each different failure (SPLICE_LAWS=undo,caret for some laws). */
+
+/* PROGRAMS */
+
+/* A livelit with two spliced fields, one with a list of them, both without
+   dependence on the view, which needs no browser to be laid out. */
+let two = "let ^two = {
+type Model = (lo=SpliceRef, hi=SpliceRef);
+type Action = Int;
+type Expansion = Int;
+let init =
+  do lo <- new_splice((IntT, Some(IntLit(0)))) in
+  do hi <- new_splice((IntT, Some(IntLit(9)))) in
+  Pure((lo=lo, hi=hi));
+let update = fun m : Model -> fun a : Action -> Pure(m);
+let view = fun m : Model -> Pure(Html.text(\"\"));
+let expand = Macro(fun m : Model ->
+  (quote fun lo -> fun hi -> lo + hi end, [m.lo, m.hi]));
+let shape = Inline(9)
+} in\n";
+let many = "let ^many = {
+type Model = (refs=[SpliceRef], n=Int);
+type Action = Int;
+type Expansion = Int;
+let init =
+  do a <- new_splice((IntT, Some(IntLit(1)))) in
+  Pure((refs=[a], n=1));
+let update = fun m : Model -> fun a : Action -> Pure(m);
+let view = fun m : Model -> Pure(Html.text(\"\"));
+let expand = Macro(fun m : Model -> (quote 1 end, []));
+let shape = Inline(9)
+} in\n";
+
+let programs = [|
+  ("table", "let x = 1 in\n^^table([(a=x, b=2), (a=3, b=4)])"),
+  ("table in code", "let t = ^^table([(a=1, b=2)]) in\nt"),
+  (
+    "table in a table",
+    "let x = 1 in\n^^table([(a=^^table([(c=x), (c=2)]), b=3)])",
+  ),
+  (
+    "two tables",
+    "let x = 1 in\n(^^table([(a=x, b=2)]), ^^table([(a=3, b=4)]))",
+  ),
+  ("livelit", two ++ "let x = 1 in\n^^livelit(^two((lo=(x), hi=(2)))) + x"),
+  (
+    "livelit in a livelit",
+    two
+    ++ "let x = 1 in\n^^livelit(^two((lo=(0), hi=(^^livelit(^two((lo=(x), hi=(2))))))))",
+  ),
+  (
+    "livelit's list",
+    many ++ "let x = 1 in\n^^livelit(^many((refs=[(x), (2), (3)], n=1)))",
+  ),
+  (
+    "livelit in a table",
+    two
+    ++ "let x = 1 in\n^^table([(a=^^livelit(^two((lo=(x), hi=(2)))), b=3)])",
+  ),
+  (
+    "table in a livelit",
+    two
+    ++ "let x = 1 in\n^^livelit(^two((lo=(^^table([(a=x, b=2)])), hi=(2))))",
+  ),
+  (
+    "livelit, syntax shown",
+    two ++ "let x = 1 in\n^^livelit_syntax(^two((lo=(x), hi=(2)))) + x",
+  ),
+|];
+
+/* STEPS */
+
+type step =
+  | Key(string)
+  | Shift(string)
+  | Ctrl(string)
+  /* the n-th splice, and a place in it */
+  | Click(int, int, int)
+  | Drag(int, int, int)
+  | Click_out(int, int)
+  | Drag_out(int, int)
+  | Undo
+  | Redo
+  | Copy
+  | Cut
+  | Paste
+  /* text copied elsewhere */
+  | Paste_text(string)
+  | Probe
+  | Format(int)
+  | Project(int)
+  | Eye(int);
+
+let show_step =
+  fun
+  | Key(k) => String.equal(k, " ") ? "Space" : k
+  | Shift(k) => "Shift+" ++ k
+  | Ctrl(k) => "Ctrl+" ++ k
+  | Click(n, r, c) => Printf.sprintf("click(splice %d, %d:%d)", n, r, c)
+  | Drag(n, r, c) => Printf.sprintf("drag(splice %d, %d:%d)", n, r, c)
+  | Click_out(r, c) => Printf.sprintf("click(%d:%d)", r, c)
+  | Drag_out(r, c) => Printf.sprintf("drag(%d:%d)", r, c)
+  | Undo => "Undo"
+  | Redo => "Redo"
+  | Copy => "Copy"
+  | Cut => "Cut"
+  | Paste => "Paste"
+  | Paste_text(s) => Printf.sprintf("paste %S", s)
+  | Probe => "Probe"
+  | Format(0) => "Format(Indent)"
+  | Format(1) => "Format(Spacing)"
+  | Format(_) => "Format(Pretty)"
+  | Project(0) => "Project(Table)"
+  | Project(1) => "Project(Fold)"
+  | Project(_) => "Project(remove)"
+  | Eye(n) => Printf.sprintf("eye(%d)", n);
+
+/* SESSIONS */
+
+type session = {
+  mutable now: History.Model.t,
+  mutable clipboard: string,
+  /* what each undo and each redo should give back, latest first */
+  mutable undo: list(string),
+  mutable redo: list(string),
+};
+
+exception Broken(string, string);
+let broken = (law, how) => raise(Broken(law, how));
+
+let editor = (m: History.Model.t): CodeEditable.Model.t =>
+  Page.Update.get_editor(m.current);
+let zipper = (m): Zipper.t => editor(m).editor.state.zipper;
+let segment = (z: Zipper.t): Segment.t =>
+  Zipper.unselect_and_zip(~erase_buffer=true, z);
+let text = (z: Zipper.t): string => MarkerParse.to_text(z);
+/* everything undo restores of an editor: text, ids, caret, selection, probes */
+let whole = (z: Zipper.t): string =>
+  Zipper.sexp_of_t(z) |> Sexplib.Sexp.to_string;
+
+let editors_of = (scratchpad): Editors.Model.t =>
+  Scratch({
+    current: 0,
+    scratchpads: [scratchpad],
+  });
+
+let base: Lazy.t(History.Model.t) =
+  lazy({
+    let editors = editors_of(ScratchMode.Scratchpad.blank_code("Splices"));
+    {
+      current: {
+        globals: Globals.Model.init(),
+        editors,
+        explain_this: ExplainThisModel.init,
+        selection: Editors.Selection.default_selection(editors),
+      },
+      undo_stack: [],
+      redo_stack: [],
+    };
+  });
+
+let calculate = (~is_edited, m) => {
+  CodeWithStatics.StaticsDebounce.force_on_next := is_edited;
+  History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited,
+    ~dynamics=false,
+    m,
+  );
+};
+
+let parse = (text): Zipper.t =>
+  switch (PersistentZipper.parse_text(~source="splices", ~root=Exp, text)) {
+  | Some(z) => z
+  | None => Alcotest.fail("does not parse: " ++ text)
+  };
+
+let parsed = Array.map(programs, ~f=((_, program)) => lazy(parse(program)));
+
+let start = (program: int): session => {
+  let m = Lazy.force(base);
+  let z = Lazy.force(parsed[program]);
+  let cell = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+  let editors =
+    editors_of(
+      ScratchMode.Scratchpad.mk_code(~name="Splices", ~editor=cell, ()),
+    );
+  let m = {
+    ...m,
+    current: {
+      ...m.current,
+      editors,
+    },
+  };
+  {
+    now: calculate(~is_edited=true, m),
+    clipboard: "",
+    undo: [],
+    redo: [],
+  };
+};
+
+let update = (m, action: Page.Update.t) =>
+  History.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    m,
+  );
+
+/* Nothing happens if the editor refuses, as for a caret already at the end. */
+let act = (s: session, a: CodeEditable.Update.t): unit => {
+  let action: Page.Update.t = Editors(Scratch(CellAction(MainEditor(a))));
+  switch (update(s.now, action)) {
+  | exception (Action.Failure.Exception(_)) => ()
+  | exception Updated.InvalidAction => ()
+  | u =>
+    if (u.historic) {
+      s.undo = [whole(zipper(s.now)), ...s.undo];
+      s.redo = [];
+    };
+    s.now =
+      u.recalculate ? calculate(~is_edited=u.is_edit, u.model) : u.model;
+  };
+};
+let perform = (s, a: Action.t) => act(s, Perform(a));
+
+let key = (~shift=Util.Key.Up, ~ctrl=Util.Key.Up, k): Util.Key.t => {
+  key: D(k),
+  code: "",
+  sys: PC,
+  shift,
+  meta: Up,
+  ctrl,
+  alt: Up,
+  target_tag: None,
+  target_id: None,
+};
+let press = (s, k: Util.Key.t) =>
+  CodeEditable.Selection.handle_key_event(~selection=(), editor(s.now), k)
+  |> Option.iter(~f=act(s));
+
+/* As CodeEditable's copy_selection. */
+let copy = (s: session) => {
+  let z = zipper(s.now);
+  let segment = Printer.copied_segment(z);
+  let manuals = z.refractors.manuals;
+  let full = Printer.of_segment(~refractors=manuals, segment);
+  let str = Zipper.trim_selected_text(~printed=segment, z, full);
+  let probed =
+    List.exists(Segment.ids(segment), ~f=id =>
+      List.exists(manuals, ~f=((id', _)) => Id.equal(id, id'))
+    );
+  if (String.equal(str, full) && !probed) {
+    Parser.set_segment_cache(Some(segment), str);
+  };
+  s.clipboard = str;
+};
+let paste = (s: session, str) =>
+  perform(s, Paste(Parser.prepare_clipboard(zipper(s.now), str)));
+
+let nth = (xs, n) =>
+  List.is_empty(xs) ? None : List.nth(xs, n mod List.length(xs));
+
+let travel = (s: session, back: bool) => {
+  let (from, action: Page.Update.t) =
+    back ? (s.undo, Globals(Undo)) : (s.redo, Globals(Redo));
+  let was = whole(zipper(s.now));
+  switch (update(s.now, action)) {
+  | exception Updated.InvalidAction =>
+    if (!List.is_empty(from)) {
+      broken("undo", "nothing to go back to after an edit");
+    }
+  | u =>
+    switch (from) {
+    | [] => broken("undo", "went back with nothing to go back to")
+    | [expected, ...rest] =>
+      let got = zipper(u.model);
+      if (!String.equal(whole(got), expected)) {
+        broken("undo", (back ? "undo gives " : "redo gives ") ++ text(got));
+      };
+      if (back) {
+        s.undo = rest;
+        s.redo = [was, ...s.redo];
+      } else {
+        s.redo = rest;
+        s.undo = [was, ...s.undo];
+      };
+      s.now = calculate(~is_edited=true, u.model);
+    }
+  };
+};
+
+let run = (s: session, step: step): unit => {
+  let splice = n =>
+    nth(
+      List.map(
+        Segment.splices(segment(zipper(s.now))), ~f=(sp: Base.splice) =>
+        sp.id
+      ),
+      n,
+    );
+  let point = (row, col): Util.Point.t => {
+    row,
+    col,
+  };
+  switch (step) {
+  | Key(k) => press(s, key(k))
+  | Shift(k) => press(s, key(~shift=Down, k))
+  | Ctrl(k) => press(s, key(~ctrl=Down, k))
+  | Click(n, r, c) =>
+    Option.iter(splice(n), ~f=id =>
+      perform(s, Move(SplicePoint(id, point(r, c))))
+    )
+  | Drag(n, r, c) =>
+    Option.iter(splice(n), ~f=id =>
+      perform(s, Select(Resize(SplicePoint(id, point(r, c)))))
+    )
+  | Click_out(r, c) => perform(s, Move(Point(point(r, c), None)))
+  | Drag_out(r, c) =>
+    perform(s, Select(Resize(Point(point(r, c), None))))
+  | Undo => travel(s, true)
+  | Redo => travel(s, false)
+  | Copy => copy(s)
+  | Cut =>
+    copy(s);
+    perform(s, Destruct(Local(Right, ByChar)));
+  | Paste => paste(s, s.clipboard)
+  | Paste_text(str) => paste(s, str)
+  | Probe => perform(s, Probe(ToggleManual))
+  | Format(0) => perform(s, Format(Indent))
+  | Format(1) => perform(s, Format(Spacing))
+  | Format(_) => perform(s, Format(Pretty))
+  | Project(0) => perform(s, Project(SetIndicated(Specific(Table))))
+  | Project(1) => perform(s, Project(SetIndicated(Specific(Fold))))
+  | Project(_) => perform(s, Project(RemoveIndicated))
+  | Eye(n) =>
+    switch (List.length(editor(s.now).editor.syntax.projector_list)) {
+    | 0 => ()
+    | l => perform(s, Project(ToggleSyntax(n mod l)))
+    }
+  };
+};
+
+/* THE LAWS */
+
+/* All pieces of a segment in the order of the text, with their ids; a splice
+   that is `hidden` without what is in it. */
+let rec pieces = (~hidden=_ => false, seg: Segment.t): list((Id.t, string)) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => [
+        (
+          t.id,
+          String.concat(~sep="_", Tile.label(t))
+          ++ "/"
+          ++ String.concat(List.map(t.shards, ~f=string_of_int)),
+        ),
+        ...List.concat_map(t.children, ~f=pieces(~hidden)),
+      ]
+    | Grout({ id, shape: Convex }) => [(id, "?")]
+    | Grout({ id, shape: Concave }) => [(id, "~")]
+    | Secondary(w) => [(w.id, Haz3lcore.Secondary.get_string(w.content))]
+    | Projector(p) => [
+        (p.id, ProjectorCore.Kind.name(p.kind)),
+        ...pieces(~hidden, p.syntax),
+      ]
+    | Splice(s) => [
+        (s.id, "splice"),
+        ...hidden(s.id) ? [] : pieces(~hidden, s.content),
+      ]
+    }
+  );
+let show_pieces = ps => String.concat(~sep=" ", List.map(ps, ~f=snd));
+let equal_pieces =
+  List.equal(((i, a), (j, b)) => Id.equal(i, j) && String.equal(a, b));
+
+/* Two lists of pieces without what they begin and end with alike. */
+let differing = (x, y) => {
+  let same = ((i, a), (j, b)) => Id.equal(i, j) && String.equal(a, b);
+  let rec skip = (x, y) =>
+    switch (x, y) {
+    | ([p, ...x], [q, ...y]) when same(p, q) => skip(x, y)
+    | _ => (x, y)
+    };
+  let (x, y) = skip(x, y);
+  let (x, y) = skip(List.rev(x), List.rev(y));
+  (List.rev(x), List.rev(y));
+};
+
+let rec projectors = (seg: Segment.t): list(Base.projector) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Projector(p) => [p, ...projectors(p.syntax)]
+    | Splice(s) => projectors(s.content)
+    | Tile(t) => List.concat_map(t.children, ~f=projectors)
+    | Grout(_)
+    | Secondary(_) => []
+    }
+  );
+
+let around_caret = (z: Zipper.t): list(Id.t) =>
+  List.map(z.relatives.ancestors, ~f=((a, _)) => Ancestor.id(a));
+
+/* Typing, deleting, pasting and cutting change the program at the caret
+   only. */
+let is_local_edit =
+  fun
+  | Key(_)
+  | Shift(_)
+  | Ctrl(_)
+  | Cut
+  | Paste
+  | Paste_text(_) => true
+  | Click(_)
+  | Drag(_)
+  | Click_out(_)
+  | Drag_out(_)
+  | Undo
+  | Redo
+  | Copy
+  | Probe
+  | Format(_)
+  | Project(_)
+  | Eye(_) => false;
+/* Format works on the whole program, but may change spaces only. */
+let is_format =
+  fun
+  | Format(_) => true
+  | _ => false;
+
+let law_apart = (step, before: Zipper.t, after: Zipper.t) => {
+  let (b, a) = (segment(before), segment(after));
+  let solid = ps =>
+    List.filter(ps, ~f=((_, s)) =>
+      !List.mem([" ", "\n", "", "?", "~"], s, ~equal=String.equal)
+    );
+  let same = (what, x, y) =>
+    if (!equal_pieces(x, y)) {
+      let texts = List.map(~f=snd);
+      let same_text = List.equal(String.equal, texts(x), texts(y));
+      let (x, y) = differing(x, y);
+      broken(
+        "apart",
+        what
+        ++ (same_text ? " (ids only): " : ": ")
+        ++ show_pieces(x)
+        ++ " BECOMES "
+        ++ show_pieces(y),
+      );
+    };
+  if (is_format(step)) {
+    same("format changes code", solid(pieces(b)), solid(pieces(a)));
+  } else if (is_local_edit(step)) {
+    switch (Zipper.splice_context(before)) {
+    | Some(id) =>
+      let hidden = Id.equal(id);
+      same(
+        "edit in a splice changes the outside",
+        pieces(~hidden, b),
+        pieces(~hidden, a),
+      );
+    | None => ()
+    };
+    /* what the caret was not in is as it was, if it is still there */
+    let ours = around_caret(before);
+    let now = projectors(a);
+    List.iter(projectors(b), ~f=p =>
+      if (!List.mem(ours, p.id, ~equal=Id.equal)) {
+        switch (List.find(now, ~f=q => Id.equal(q.id, p.id))) {
+        | None => ()
+        | Some(q) =>
+          same(
+            "edit elsewhere changes a projector",
+            pieces(p.syntax),
+            pieces(q.syntax),
+          )
+        };
+      }
+    );
+  };
+};
+
+let sorted = ids => List.sort(ids, ~compare=Id.compare);
+
+let law_statics = (m: History.Model.t) => {
+  let st = editor(m).statics;
+  let settings = {
+    ...m.current.globals.settings.core,
+    dynamics: false,
+  };
+  let fresh =
+    CachedStatics.init(
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      zipper(m),
+    );
+  let same = (what, x, y) =>
+    if (!List.equal(Id.equal, sorted(x), sorted(y))) {
+      broken(
+        "statics",
+        Printf.sprintf(
+          "%s: %d in the editor, %d in the program",
+          what,
+          List.length(x),
+          List.length(y),
+        ),
+      );
+    };
+  same("errors", st.error_ids, fresh.error_ids);
+  same("warnings", st.warning_ids, fresh.warning_ids);
+  same("terms", Id.Map.keys(st.info_map), Id.Map.keys(fresh.info_map));
+};
+
+/* One key of the editor, without the page. */
+let step_with = (m: History.Model.t) => {
+  let ed = editor(m);
+  let settings = m.current.globals.settings.core;
+  let syntax = CachedSyntax.init(zipper(m));
+  (a, z: Zipper.t) =>
+    Perform.go(
+      ~settings,
+      ~statics=ed.statics,
+      ~syntax,
+      ~root=Exp,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+    |> Result.ok;
+};
+let unselected = m => Zipper.unselect(Buffer.buffer_clear(zipper(m)));
+let same_place = (a: Zipper.t, b: Zipper.t) =>
+  Zipper.equal_caret(a.caret, b.caret)
+  && Relatives.equal(a.relatives, b.relatives);
+let place = (z: Zipper.t) =>
+  Option.is_some(Zipper.splice_context(z))
+    ? "in a splice" : "outside the splices";
+
+/* A livelit's model, shown as text by its eye, is read-only (Perform). */
+let in_shown_model = (z: Zipper.t): bool => {
+  let rec go = (ancestors: Ancestors.t) =>
+    switch (ancestors) {
+    | [(Splice(_), _), (Projector(p), _), ..._] =>
+      p.show_syntax && ProjectorKind.equal(p.kind, Livelit)
+    | [(Splice(_), _), ..._]
+    | [] => false
+    | [_, ...rest] => go(rest)
+    };
+  go(z.relatives.ancestors);
+};
+
+/* The arrows lead from the caret to both ends of the program, out of every
+   splice on the way; and a letter can be typed where the caret is. */
+let law_caret = (m: History.Model.t) => {
+  let go = step_with(m);
+  let z0 = unselected(m);
+  let most = 4 * String.length(text(z0)) + 50;
+  let walk = (name, a: Action.t, at_end) => {
+    let rec next = (n, z) =>
+      if (n > most) {
+        broken("caret", name ++ " never ends " ++ place(z));
+      } else {
+        switch (go(a, z)) {
+        | Some(z') when !same_place(z, z') => next(n + 1, z')
+        | _ =>
+          if (!at_end(z)) {
+            broken("caret", name ++ " stops " ++ place(z));
+          }
+        };
+      };
+    next(0, z0);
+  };
+  let at_end = (side, z: Zipper.t) =>
+    List.is_empty(z.relatives.ancestors)
+    && List.is_empty(side(z.relatives.siblings));
+  walk("Left", Move(Local(Left, ByChar)), at_end(fst));
+  walk("Right", Move(Local(Right, ByChar)), at_end(snd));
+  if (Option.is_none(go(Insert("x"), z0)) && !in_shown_model(z0)) {
+    broken("caret", "nothing can be typed " ++ place(z0));
+  };
+};
+
+/* Up and Down lead out of a splice too. */
+let law_vertical = (m: History.Model.t) => {
+  let go = step_with(m);
+  let z0 = unselected(m);
+  let most = 2 * String.count(text(z0), ~f=Char.equal('\n')) + 100;
+  let walk = (name, d: Action.vertical) => {
+    let rec next = (n, z: Zipper.t) =>
+      switch (go(Move(Vertical(d, ByChar)), z)) {
+      | Some(z') when !same_place(z, z') =>
+        n > most
+          ? broken("vertical", name ++ " never ends " ++ place(z))
+          : next(n + 1, z')
+      | _ =>
+        if (Option.is_some(Zipper.splice_context(z))) {
+          broken("vertical", name ++ " stops in a splice");
+        }
+      };
+    next(0, z0);
+  };
+  walk("Up", Up);
+  walk("Down", Down);
+};
+
+let splice_texts = (z: Zipper.t): list(string) =>
+  Segment.splices(segment(z))
+  |> List.map(~f=(s: Base.splice) =>
+       String.strip(MarkerParse.seg_to_text(s.content))
+     );
+
+let law_reread = (m: History.Model.t) => {
+  let z = zipper(m);
+  let (x, y) = (splice_texts(z), splice_texts(parse(text(z))));
+  if (!List.equal(String.equal, x, y)) {
+    let show = String.concat(~sep=" | ");
+    broken(
+      "reread",
+      "[" ++ show(x) ++ "] comes back as [" ++ show(y) ++ "]",
+    );
+  };
+};
+
+/* No id twice, but for the parts of one unfinished form. */
+let law_ids = (m: History.Model.t) => {
+  let seen = Stdlib.Hashtbl.create(100);
+  List.iter(
+    pieces(segment(zipper(m))),
+    ~f=((id, what)) => {
+      if (List.mem(
+            Stdlib.Hashtbl.find_all(seen, id),
+            what,
+            ~equal=String.equal,
+          )) {
+        broken("ids", "two pieces have one id: " ++ what);
+      };
+      Stdlib.Hashtbl.add(seen, id, what);
+    },
+  );
+};
+
+let all_laws = [
+  "apart",
+  "undo",
+  "statics",
+  "caret",
+  "vertical",
+  "reread",
+  "ids",
+  "raise",
+];
+
+/* The first law that a session breaks, how, and after how many steps. */
+let first_broken =
+    (~laws, (program, steps): (int, list(step)))
+    : option((string, string, int)) => {
+  let on = law => List.mem(laws, law, ~equal=String.equal);
+  let count = ref(0);
+  Parser.segment_cache := None;
+  let checked = f =>
+    switch (f()) {
+    | () => None
+    | exception (Broken(law, how)) =>
+      on(law) ? Some((law, how, count^)) : None
+    | exception exn => Some(("raise", Exn.to_string(exn), count^))
+    };
+  let s = start(program);
+  let check = (law, f) =>
+    if (on(law)) {
+      f(s.now);
+    };
+  /* the laws of the program alone, when it is another than before */
+  let last = ref([]);
+  let laws_now = () => {
+    let now = pieces(segment(zipper(s.now)));
+    if (!equal_pieces(now, last^)) {
+      last := now;
+      check("ids", law_ids);
+      check("statics", law_statics);
+      check("reread", law_reread);
+    };
+    check("caret", law_caret);
+    check("vertical", law_vertical);
+  };
+  let rec go = steps =>
+    switch (steps) {
+    | [] => None
+    | [step, ...rest] =>
+      incr(count);
+      let result =
+        checked(() => {
+          let before = zipper(s.now);
+          run(s, step);
+          check("apart", now => law_apart(step, before, zipper(now)));
+          laws_now();
+        });
+      switch (result) {
+      | Some(_) => result
+      | None => go(rest)
+      };
+    };
+  switch (checked(laws_now)) {
+  | Some(_) as result => result
+  | None => go(steps)
+  };
+};
+
+/* GENERATORS */
+
+let chars = [
+  "x",
+  "1",
+  "2",
+  "y",
+  "+",
+  "*",
+  ",",
+  "(",
+  ")",
+  "[",
+  "]",
+  " ",
+  "\"",
+  "=",
+  "?",
+  "|",
+  "-",
+  ">",
+  ":",
+  "#",
+];
+let texts = [
+  "1 + 2",
+  "(1, 2)",
+  "x",
+  "let y = 2 in y",
+  "let y = ",
+  "case x | 1 => 2 end",
+  "(",
+  "1\n+ 2",
+  "[(a=1, b=2)]",
+  "^^table([(a=x, b=2)])",
+  "",
+];
+let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+let plain =
+  arrows
+  @ ["ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Backspace"]
+  @ ["Backspace", "Delete", "Delete", "Enter", "Tab", "F12"];
+let shifted = arrows @ ["Home", "End", "Tab", "Backspace"];
+let controlled = [
+  "ArrowLeft",
+  "ArrowRight",
+  "Backspace",
+  "Delete",
+  "Home",
+  "End",
+  "a",
+  "d",
+  "/",
+  "]",
+  "[",
+];
+
+let gen_step: QCheck.Gen.t(step) =
+  QCheck.Gen.(
+    oneof_weighted([
+      (14, map(c => Key(c), oneof_list(chars))),
+      (14, map(k => Key(k), oneof_list(plain))),
+      (8, map(k => Shift(k), oneof_list(shifted))),
+      (5, map(k => Ctrl(k), oneof_list(controlled))),
+      (9, map3((n, r, c) => Click(n, r, c), 0 -- 7, 0 -- 1, 0 -- 8)),
+      (4, map3((n, r, c) => Drag(n, r, c), 0 -- 7, 0 -- 1, 0 -- 8)),
+      (3, map2((r, c) => Click_out(r, c), 0 -- 16, 0 -- 40)),
+      (1, map2((r, c) => Drag_out(r, c), 0 -- 16, 0 -- 40)),
+      (5, return(Undo)),
+      (3, return(Redo)),
+      (2, return(Copy)),
+      (2, return(Cut)),
+      (4, return(Paste)),
+      (3, map(t => Paste_text(t), oneof_list(texts))),
+      (2, return(Probe)),
+      (2, map(n => Format(n), 0 -- 2)),
+      (2, map(n => Project(n), 0 -- 2)),
+      (1, map(n => Eye(n), 0 -- 3)),
+    ])
+  );
+
+let show_session = ((program, steps)) =>
+  fst(programs[program])
+  ++ ": "
+  ++ String.concat(~sep=", ", List.map(steps, ~f=show_step));
+
+let arb_session: QCheck.arbitrary((int, list(step))) =
+  QCheck.make(
+    ~print=show_session,
+    ~shrink=
+      ((p, steps), yield) =>
+        QCheck.Shrink.list(steps, steps => yield((p, steps))),
+    QCheck.Gen.(
+      pair(0 -- (Array.length(programs) - 1), list_size(1 -- 25, gen_step))
+    ),
+  );
+
+/* HUNTING */
+
+/* What tells one failure from another: the law, and how it is broken without
+   the program's own text. */
+let kind_of = (law, how) =>
+  law
+  ++ ": "
+  ++ (
+    switch (law) {
+    | "raise" => String.prefix(how, 120)
+    | "statics"
+    | "apart"
+    | "ids" => List.hd_exn(String.split(how, ~on=':'))
+    | "reread"
+    | "undo" => ""
+    | _ => how
+    }
+  );
+
+/* Fewer steps, as long as the failure is of the same kind. */
+let smallest = (~laws, ~kind, (program, steps)) => {
+  let fails = steps =>
+    switch (first_broken(~laws, (program, steps))) {
+    | Some((law, how, n)) when String.equal(kind_of(law, how), kind) =>
+      Some(List.take(steps, n))
+    | _ => None
+    };
+  let rec drop = (size, at, steps) =>
+    if (at >= List.length(steps)) {
+      size <= 1 ? steps : drop(size / 2, 0, steps);
+    } else {
+      let fewer = List.take(steps, at) @ List.drop(steps, at + size);
+      switch (fails(fewer)) {
+      | Some(steps) => drop(size, at, steps)
+      | None => drop(size, at + size, steps)
+      };
+    };
+  drop(max(1, List.length(steps) / 2), 0, steps);
+};
+
+let env = name => Stdlib.Sys.getenv_opt(name);
+
+/* Alcotest keeps what a test prints, so the findings go to a file. */
+let hunt = (count: int) => {
+  let out =
+    Stdlib.open_out(
+      Option.value(env("SPLICE_OUT"), ~default="splice-hunt.txt"),
+    );
+  let say = fmt =>
+    Printf.ksprintf(
+      line => {
+        Stdlib.output_string(out, line ++ "\n");
+        Stdlib.flush(out);
+      },
+      fmt,
+    );
+  let laws =
+    switch (env("SPLICE_LAWS")) {
+    | Some(l) => String.split(l, ~on=',')
+    | None => all_laws
+    };
+  let seed =
+    Option.value_map(env("QCHECK_SEED"), ~default=42, ~f=int_of_string);
+  let rand = Stdlib.Random.State.make([|seed|]);
+  /* how often each kind was met, and the length of its smallest session */
+  let found = Stdlib.Hashtbl.create(20);
+  let steps_run = ref(0);
+  for (i in 1 to count) {
+    let (p, steps) =
+      QCheck.Gen.generate1(~rand, QCheck.get_gen(arb_session));
+    steps_run := steps_run^ + List.length(steps);
+    let began = Stdlib.Sys.time();
+    switch (first_broken(~laws, (p, steps))) {
+    | None => ()
+    | Some((law, how, n)) =>
+      let kind = kind_of(law, how);
+      let (times, best) =
+        Option.value(
+          Stdlib.Hashtbl.find_opt(found, kind),
+          ~default=(0, Int.max_value),
+        );
+      /* shrinking a few of each kind is enough */
+      let best =
+        if (times >= 3) {
+          best;
+        } else {
+          let steps = smallest(~laws, ~kind, (p, List.take(steps, n)));
+          let size = List.length(steps);
+          if (size < best) {
+            let how =
+              switch (first_broken(~laws, (p, steps))) {
+              | Some((_, how, _)) => how
+              | None => "?"
+              };
+            say(
+              "FOUND [%s] %s\n      %s",
+              law,
+              String.tr(how, ~target='\n', ~replacement='/'),
+              show_session((p, steps)),
+            );
+          };
+          min(size, best);
+        };
+      Stdlib.Hashtbl.replace(found, kind, (times + 1, best));
+    };
+    let took = Stdlib.Sys.time() -. began;
+    if (Float.(took > 10.)) {
+      say("SLOW %.0f s: %s", took, show_session((p, steps)));
+    };
+    if (i mod 50 == 0) {
+      say("... %d sessions, %.0f s", i, Stdlib.Sys.time());
+    };
+  };
+  say("DONE seed %d: %d sessions, %d steps", seed, count, steps_run^);
+  Stdlib.Hashtbl.iter(
+    (kind, (times, _)) => say("KIND %5d x %s", times, kind),
+    found,
+  );
+  Stdlib.close_out(out);
+};
+
+let hunt_tests = (
+  "SpliceHunt",
+  [
+    Alcotest.test_case("hunt", `Quick, () =>
+      Option.iter(env("SPLICE_HUNT"), ~f=n => hunt(int_of_string(n)))
+    ),
+  ],
+);
