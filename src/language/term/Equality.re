@@ -979,8 +979,17 @@ let equality =
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
     | (Arrow(_, _), _) => false
+    /* Sums: does not normalize the types. ConstructorMap.equal compares
+       two sums as sets of variants and pairs only the first entry of each
+       constructor, so in a sum that repeats one (malformed, as
+       `A(Int) + A(Bool)`) it never compares the later payloads. Under
+       ~annotations the entries are compared as written, in order and
+       repeats included, as the annotation trace visits every payload: an
+       edit inside the second `A`'s payload is seen. Entries equal in
+       order are equal as sets too. */
+    | (Sum(variants1), Sum(variants2)) when annotations =>
+      ConstructorMap.equal_ordered(typ', variants1, variants2)
     | (Sum(variants1), Sum(variants2)) =>
-      /* Does not normalize the types. */
       ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>

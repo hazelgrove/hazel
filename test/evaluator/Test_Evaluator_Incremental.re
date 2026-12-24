@@ -2034,6 +2034,88 @@ let slider_new_ids_test =
     },
   );
 
+/* A sum type that repeats a constructor (malformed, and marked so):
+ * ConstructorMap.equal pairs only the first entry of each constructor, so an
+ * edit to the annotations inside the second `A`'s payload once read as
+ * unchanged to the one-walk check (2673/F26). The let's ascription carries
+ * the alias's definition into the elaboration, where the trace check sees
+ * the edit too, so the program must be re-evaluated. */
+let repeated_constructor_edit_test =
+  test_case(
+    "an edit inside a repeated constructor's second payload invalidates reuse",
+    `Quick,
+    () => {
+      let relex = (arg: Typ.t): Typ.t => {
+        ...arg,
+        annotation: {
+          ...arg.annotation,
+          lexeme: Some("Int"),
+        },
+      };
+      /* A lexeme on the second entry's payload: an edit to its annotations
+         only, every id kept. */
+      let relex_second = (e: Exp.t): Exp.t =>
+        Exp.map_term(
+          ~f_typ=
+            (continue, t: Typ.t) =>
+              switch (t.term) {
+              | Sum([a, Variant(c, ann, Some(arg)), ...rest]) =>
+                let b = ConstructorMap.Variant(c, ann, Some(relex(arg)));
+                continue({
+                  ...t,
+                  term: Sum([a, b, ...rest]),
+                });
+              | _ => continue(t)
+              },
+          e,
+        );
+      let src = "type T = A(Int) + A(Int) in let x : T = A(1) in x";
+      let exp1 = parse_exp(src);
+      let exp2 = relex_second(exp1);
+      check(
+        bool,
+        "the trace check sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      check(
+        bool,
+        "the one-walk check sees the edit",
+        false,
+        Exp.fast_equal_hashed_with_annotations(exp1, exp2),
+      );
+      let renewed = Exp.replace_all_ids(exp1);
+      check(
+        bool,
+        "the same term with new ids: the one-walk check",
+        true,
+        Exp.fast_equal_hashed_with_annotations(exp1, renewed),
+      );
+      let (_, elab1) = statics_and_elab(exp1);
+      let (_, elab2) = statics_and_elab(exp2);
+      check(
+        bool,
+        "the elaboration keeps the edit",
+        false,
+        Exp.fast_equal_with_annotations(elab1, elab2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(elab1);
+      check(
+        bool,
+        "the unchanged program reuses the root",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      check(
+        bool,
+        "the edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -2470,6 +2552,7 @@ let tests = (
     one_walk_lexemes_test,
     one_walk_corners_test,
     slider_new_ids_test,
+    repeated_constructor_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
     float_literal_edit_test(~from=-0.0, ~to_=0.0),
