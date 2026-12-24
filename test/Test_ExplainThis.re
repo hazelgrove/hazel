@@ -1065,6 +1065,155 @@ let float_spelling = () =>
     },
   );
 
+let number_literal_spelling = () => {
+  let exp_doc = (src: string): ET.doc =>
+    info_map_of(src)
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_exn(~f=(d: ET.doc) =>
+         switch (d.form.id) {
+         | Web.ExplainThisForm.IntExp
+         | Web.ExplainThisForm.SIntExp
+         | Web.ExplainThisForm.NatExp
+         | Web.ExplainThisForm.FloatExp => true
+         | _ => false
+         }
+       );
+  let pat_doc = (src: string): ET.doc =>
+    info_map_of(src)
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_exn(~f=(d: ET.doc) =>
+         switch (d.form.id) {
+         | Web.ExplainThisForm.IntPat
+         | Web.ExplainThisForm.SIntPat
+         | Web.ExplainThisForm.FloatPat => true
+         | _ => false
+         }
+       );
+  let fun_or_let_explanation = (src: string): string =>
+    info_map_of(src)
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_map_exn(~f=(d: ET.doc) =>
+         switch (d.form.id) {
+         | Web.ExplainThisForm.FunctionExp(Int | SInt | Float)
+         | Web.ExplainThisForm.LetExp(Int | SInt | Float) =>
+           Some(d.explanation)
+         | _ => None
+         }
+       );
+  let form_text = (d: ET.doc) =>
+    Printer.of_segment(~holes="?", d.form.syntactic_form);
+  let check_number = (number, expected) => {
+    let e_doc = exp_doc(number);
+    Alcotest.(check(string))(
+      number ++ " exp heading",
+      expected,
+      form_text(e_doc),
+    );
+    let p_doc = pat_doc("case 1 | " ++ number ++ " => 1 | _ => 2 end");
+    Alcotest.(check(string))(
+      number ++ " pat heading",
+      expected,
+      form_text(p_doc),
+    );
+    Alcotest.(check(bool))(
+      number ++ " pat explanation names " ++ expected,
+      true,
+      String.is_substring(
+        p_doc.explanation,
+        ~substring="`" ++ expected ++ "`",
+      ),
+    );
+    let f_exp = fun_or_let_explanation("fun " ++ number ++ " -> 1");
+    Alcotest.(check(bool))(
+      number ++ " fun explanation names " ++ expected,
+      true,
+      String.is_substring(f_exp, ~substring="`" ++ expected ++ "`"),
+    );
+    let l_exp = fun_or_let_explanation("let " ++ number ++ " = 1 in 1");
+    Alcotest.(check(bool))(
+      number ++ " let explanation names " ++ expected,
+      true,
+      String.is_substring(l_exp, ~substring="`" ++ expected ++ "`"),
+    );
+  };
+  check_number("0.00000000000000000001", "0.00000000000000000001");
+  check_number("0.10", "0.10");
+  check_number("100000000000000000000", "100000000000000000000");
+  let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
+  check_number(long_int, "12345678900000000000…0000000009876543210");
+  let long_float = "0." ++ String.make(57, '0') ++ "1";
+  check_number(long_float, "0.000000000000000000…0000000000000000001");
+  /* Without a lexeme (synthetic terms), canonical spelling (never scientific
+     notation) is used for int, sint, nat, and float, in both exp and pat. */
+  let check_synthetic_exp = (label, atom, expected) => {
+    let e: Exp.t = IdTagged.fresh(Atom(atom): Exp.term);
+    let d =
+      statics(e)
+      |> Id.Map.data
+      |> List.concat_map(~f=swept_docs)
+      |> List.find_exn(~f=(d: ET.doc) =>
+           switch (d.form.id) {
+           | Web.ExplainThisForm.IntExp
+           | Web.ExplainThisForm.SIntExp
+           | Web.ExplainThisForm.NatExp
+           | Web.ExplainThisForm.FloatExp => true
+           | _ => false
+           }
+         );
+    Alcotest.(check(string))(label, expected, form_text(d));
+  };
+  let check_synthetic_pat = (label, atom, expected) => {
+    let p: Pat.t = IdTagged.fresh(Atom(atom): Pat.term);
+    let e: Exp.t =
+      IdTagged.fresh(
+        Fun(p, IdTagged.fresh(Atom(Int(Bigint.one)): Exp.term), None, None): Exp.term,
+      );
+    let d =
+      statics(e)
+      |> Id.Map.data
+      |> List.concat_map(~f=swept_docs)
+      |> List.find_exn(~f=(d: ET.doc) =>
+           switch (d.form.id) {
+           | Web.ExplainThisForm.IntPat
+           | Web.ExplainThisForm.SIntPat
+           | Web.ExplainThisForm.FloatPat => true
+           | _ => false
+           }
+         );
+    Alcotest.(check(string))(label ++ " heading", expected, form_text(d));
+    Alcotest.(check(bool))(
+      label ++ " explanation",
+      true,
+      String.is_substring(d.explanation, ~substring="`" ++ expected ++ "`"),
+    );
+  };
+  check_synthetic_exp(
+    "synthetic float exp 1e-20",
+    Float(1e-20),
+    "0.00000000000000000001",
+  );
+  check_synthetic_pat(
+    "synthetic float pat 1e-20",
+    Float(1e-20),
+    "0.00000000000000000001",
+  );
+  check_synthetic_exp("synthetic sint exp", SInt(42), "42");
+  check_synthetic_pat("synthetic sint pat", SInt(42), "42");
+  check_synthetic_exp(
+    "synthetic nat exp",
+    Nat(Bigint.of_string("100000000000000000000")),
+    "100000000000000000000",
+  );
+  check_synthetic_pat(
+    "synthetic nat pat",
+    Nat(Bigint.of_string("100000000000000000000")),
+    "100000000000000000000",
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -1085,6 +1234,10 @@ let tests = (
     ),
     Alcotest.test_case("explanations spell floats in full", `Quick, () =>
       float_spelling()
+    ),
+    Alcotest.test_case(
+      "number literals show as written and shorten in the middle", `Quick, () =>
+      number_literal_spelling()
     ),
     coverage_case,
     pairing_case,

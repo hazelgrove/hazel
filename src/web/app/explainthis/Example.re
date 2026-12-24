@@ -113,3 +113,16 @@ let mk_example = str =>
 
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
+
+/* A literal as it is written in the program, a long one shortened in the
+   middle: how many digits it has tells its size, so both ends are shown. */
+let literal_text = (any: Language.Any.t): string => {
+  let s =
+    any
+    |> ExpToSegment.any_to_segment(
+         ~settings=ExpToSegment.Settings.editable(~inline=true),
+       )
+    |> Printer.of_segment(~holes="?", _);
+  String.length(s) <= 40
+    ? s : String.prefix(s, 20) ++ Token.ellipsis ++ String.suffix(s, 19);
+};
