@@ -977,13 +977,17 @@ let written_apart =
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars = (e: t): list(Var.t) => {
+let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
   let found = ref([]);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) =>
       if (!List.mem(bound, x, ~equal=String.equal)) {
+        found := [x, ...found^];
+      }
+    | BuiltinFun(x) =>
+      if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
       }
     | Fun(p, body, t, _) =>
@@ -1068,7 +1072,6 @@ let free_vars = (e: t): list(Var.t) => {
     | ListConcat(_)
     | UnOp(_)
     | BinOp(_)
-    | BuiltinFun(_)
     | TupleExtension(_)
     | Asc(_)
     | ModuleExp(_) => ignore(cont(e))
@@ -1082,38 +1085,61 @@ let free_vars = (e: t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
+let free_vars = free_vars_with(~include_builtins=false);
+
 /* The items of a module as `let`, `module` and `type` items that read as they
    mean: a renamed binder shows its label, and so does an evaluated binding
-   whose name a later item uses for something else. */
+   whose name a later item uses for something else (including a builtin, which
+   prints as its bare name). A single right-to-left pass keeps the cost linear
+   in the number of items. */
 let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
-  let rec go = (items: list(Mod.t)) =>
-    switch (items) {
-    | [] => []
-    | [{ term: ModRenamed(labels, p, e), _ } as item, ...rest] => [
-        {
-          ...item,
-          term: Mod.renamed_as_written(labels, p, e),
-        },
-        ...go(rest),
-      ]
-    | [{ term: ModVal(x, e), _ } as item, ...[_, ..._] as rest] =>
-      let used = free_vars(fresh(Module(rest)));
-      let is_used = x => List.mem(used, x, ~equal=String.equal);
-      let rec unused = x => is_used(x) ? unused(Var.next_name(x)) : x;
-      [
-        is_used(x)
-          ? {
+  let (out, _) =
+    List.fold(
+      List.rev(items),
+      ~init=([], String.Set.empty),
+      ~f=((acc, used_after), item: Mod.t) => {
+        let item' =
+          switch (item.term) {
+          | ModRenamed(labels, p, e) => {
+              ...item,
+              term: Mod.renamed_as_written(labels, p, e),
+            }
+          | ModVal(x, e) when Set.mem(used_after, x) =>
+            let rec unused = x =>
+              Set.mem(used_after, x) ? unused(Var.next_name(x)) : x;
             let x' = unused(x);
             {
               ...item,
               term:
                 Mod.renamed_as_written([(x', x)], Pat.fresh(Var(x')), e),
             };
-          }
-          : item,
-        ...go(rest),
-      ];
-    | [item, ...rest] => [item, ...go(rest)]
-    };
-  go(items);
+          | ModVal(_)
+          | ModLet(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => item
+          };
+        let used_after =
+          switch (item.term) {
+          | ModVal(_, _) => used_after
+          | ModLet(_)
+          | ModRenamed(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            List.fold(Mod.bound_names(item), ~init=used_after, ~f=Set.remove)
+          };
+        let used_here =
+          free_vars_with(~include_builtins=true, fresh(Module([item])));
+        let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
+        ([item', ...acc], used_after);
+      },
+    );
+  out;
 };

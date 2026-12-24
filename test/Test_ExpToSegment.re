@@ -163,6 +163,40 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    /* A later member's BuiltinFun prints as its bare name, so an earlier
+       ModVal of the same name must step aside to avoid reading as capture. */
+    test_case(
+      "An evaluated module member shadowing a builtin used later prints renamed",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("string_length", Exp.int(1))),
+            Language.Mod.fresh(
+              ModVal(
+                "y",
+                Exp.fn(
+                  Pat.var("s"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun("string_length"),
+                    Exp.var("s"),
+                  ),
+                  None,
+                  None,
+                ),
+              ),
+            ),
+          ]);
+        check(
+          string,
+          "printed without capture",
+          "{ let (string_length=string_length') = 1; let y = fun s -> string_length(s) }",
+          print_seg(exp_to_segment(m)),
+        );
+      },
+    ),
     test_case(
       "Literals",
       `Quick,
