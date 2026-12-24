@@ -50,14 +50,14 @@ module StoreTutorialKey: {
   let import: string => unit;
 };
 module Store: {
-  let save_exercise: (TutorialMode.Model.t, ~instructor_mode: bool) => unit;
+  let save_exercise: TutorialMode.Model.t => unit;
   let init_exercise:
     (~settings: 'a, Tutorial.p(Haz3lcore.Zipper.t), ~instructor_mode: bool) =>
     TutorialMode.Model.t;
   let load_exercise:
     (Haz3lcore.Id.t, ~default: unit => TutorialMode.Model.persistent) =>
     TutorialMode.Model.persistent;
-  let save: (Model.t, ~instructor_mode: bool) => unit;
+  let save: Model.t => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: unit => Model.persistent;

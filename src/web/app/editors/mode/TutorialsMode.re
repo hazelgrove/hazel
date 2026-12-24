@@ -99,9 +99,9 @@ module StoreTutorialKey =
     let key = Store.CurrentTutorial;
   });
 module Store = {
-  let save_exercise = (exercise: TutorialMode.Model.t, ~instructor_mode) => {
+  let save_exercise = (exercise: TutorialMode.Model.t) => {
     let key = Tutorial.id_of(exercise.editors);
-    let value = TutorialMode.Model.persist(exercise, ~instructor_mode);
+    let value = TutorialMode.Model.persist(exercise);
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -115,7 +115,7 @@ module Store = {
     let key = Tutorial.id_of(spec);
     let exercise =
       TutorialMode.Model.of_spec(spec, ~settings, ~instructor_mode);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreTutorialKey.save(key);
     exercise;
   };
@@ -131,8 +131,8 @@ module Store = {
       });
     S.load();
   };
-  let save = (model: Model.t, ~instructor_mode) => {
-    save_exercise(Model.get_current(model), ~instructor_mode);
+  let save = (model: Model.t) => {
+    save_exercise(Model.get_current(model));
     let key = List.nth_exn(TutorialSettings.lessons, model.current).id;
     StoreTutorialKey.save(key);
   };
@@ -154,7 +154,8 @@ module Store = {
       exercise_data,
     };
   };
-  /* An export holds every lesson's programs, saved or not. */
+  /* An export holds every lesson's programs, saved or not; a student's holds
+     only those a student can edit. */
   let export = (~settings, ~instructor_mode) =>
     {
       cur_exercise: StoreTutorialKey.load(),
@@ -165,8 +166,13 @@ module Store = {
               let default = () =>
                 Lazy.force(lesson.spec)
                 |> TutorialMode.Model.of_spec(~settings, ~instructor_mode)
-                |> TutorialMode.Model.persist(~instructor_mode);
-              (lesson.id, load_exercise(lesson.id, ~default));
+                |> TutorialMode.Model.persist;
+              let programs =
+                load_exercise(lesson.id, ~default)
+                |> List.filter(~f=((pos, _)) =>
+                     Tutorial.is_editable(pos, ~instructor_mode)
+                   );
+              (lesson.id, programs);
             },
           TutorialSettings.lessons,
         ),
@@ -193,7 +199,6 @@ module Store = {
                  _,
                  Lazy.force(lesson.spec),
                ),
-            ~instructor_mode,
           );
         },
       exercise_export.exercise_data,
@@ -304,15 +309,15 @@ module Update = {
       }
       |> return(~historic=false);
     | ExportModule =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_exercise_module(model);
       model |> return_quiet;
     | ExportSubmission =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_submission(~globals);
       model |> return_quiet;
     | ExportTransitionary =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_transitionary(model);
       model |> return_quiet;
     };

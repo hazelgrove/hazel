@@ -4,18 +4,13 @@ module Model: {
     spec: Tutorial.spec,
     editors: Tutorial.p(Haz3lcore.Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
-    /* Saved hidden tests that were not loaded, instructor mode being off.
-       `persist` writes them back as they were. */
-    unloaded_tests: Tutorial.persistent_tutorial_mode,
   };
   let of_spec:
     (~settings: 'a, ~instructor_mode: bool, Tutorial.p(Haz3lcore.Zipper.t)) =>
     t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
-  let persist:
-    (t, ~instructor_mode: bool) =>
-    list((Tutorial.pos, Haz3lcore.PersistentZipper.t));
+  let persist: t => list((Tutorial.pos, Haz3lcore.PersistentZipper.t));
   let unpersist:
     (
       ~instructor_mode: bool,

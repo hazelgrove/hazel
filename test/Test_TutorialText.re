@@ -115,40 +115,82 @@ let reset_restores_the_lesson = () => {
   );
 };
 
-let instructor_tests_survive = () => {
+/* Work saved in one mode, then edited in the other and saved, is all there in
+   either mode. Only instructor mode can edit the hidden tests. */
+let work_survives_toggling = (~first: bool, ()) => {
   HazelDB.kv_clear();
-  let settings = Language.CoreSettings.on;
   let lesson = List.nth_exn(TutorialSettings.lessons, 1);
-  let tests = "test 1 == 1 end";
-  let load = (~instructor_mode) =>
-    TutorialsMode.Model.unpersist(
-      ~settings,
-      ~instructor_mode,
-      TutorialsMode.Store.load(),
-    )
-    |> TutorialsMode.Model.get_current;
-  let save = TutorialsMode.Store.save_exercise(~instructor_mode=true);
-  TutorialMode.Model.unpersist(
-    ~settings,
-    ~instructor_mode=true,
-    [(Tutorial.HiddenTests, Haz3lcore.PersistentZipper.of_text(tests))],
-    Lazy.force(lesson.spec),
-  )
-  |> save;
   TutorialsMode.StoreTutorialKey.save(lesson.id);
-  /* Entered with instructor mode off; saved before and after turning it on. */
-  let student = load(~instructor_mode=false);
-  TutorialsMode.Store.save_exercise(~instructor_mode=false, student);
-  save(student);
-  check(
-    string,
-    "the saved hidden tests",
-    tests,
-    Haz3lcore.MarkerParse.to_text(
-      load(~instructor_mode=true).editors.hidden_tests.tests.state.zipper,
-    ),
+  let text = (editor: Haz3lcore.Editor.t) =>
+    Haz3lcore.MarkerParse.to_text(editor.state.zipper);
+  let load = (~instructor_mode) =>
+    TutorialsMode.Store.load()
+    |> TutorialsMode.Model.unpersist(
+         ~settings=Language.CoreSettings.on,
+         ~instructor_mode,
+       )
+    |> TutorialsMode.Model.get_current;
+  let edit = (~instructor_mode, ~impl, ~tests) => {
+    let exercise = load(~instructor_mode);
+    let put = (selection, source, editors) =>
+      Tutorial.put_main_editor(
+        ~selection,
+        editors,
+        Haz3lcore.Editor.Model.mk(
+          Haz3lcore.PersistentZipper.from_backup_text(source, ~root=Exp),
+          ~root=Exp,
+        ),
+      );
+    let editors = put(YourImpl, impl, exercise.editors);
+    TutorialsMode.Store.save_exercise({
+      ...exercise,
+      editors: instructor_mode ? put(HiddenTests, tests, editors) : editors,
+    });
+  };
+  let own_tests =
+    text(load(~instructor_mode=false).editors.hidden_tests.tests);
+  edit(~instructor_mode=first, ~impl="1", ~tests="test 1 == 1 end");
+  edit(~instructor_mode=!first, ~impl="2", ~tests="test 2 == 2 end");
+  let expected = !first ? "test 2 == 2 end" : "test 1 == 1 end";
+  List.iter(
+    [false, true],
+    ~f=instructor_mode => {
+      let exercise = load(~instructor_mode);
+      check(string, "implementation", "2", text(exercise.editors.your_impl));
+      check(
+        string,
+        "hidden tests",
+        expected,
+        text(exercise.editors.hidden_tests.tests),
+      );
+      check(
+        bool,
+        "not the lesson's",
+        false,
+        String.equal(expected, own_tests),
+      );
+    },
   );
   HazelDB.kv_clear();
+};
+
+let unchanged_tests_are_left_to_the_lesson = () => {
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  let exercise =
+    TutorialMode.Model.of_spec(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=true,
+      Lazy.force(lesson.spec),
+    );
+  check(
+    bool,
+    "only the implementation is saved",
+    true,
+    switch (TutorialMode.Model.persist(exercise)) {
+    | [(Tutorial.YourImpl, _)] => true
+    | _ => false
+    },
+  );
 };
 
 let reset_opens_the_first_lesson = () => {
@@ -294,9 +336,19 @@ let tests = [
         reset_restores_the_lesson,
       ),
       test_case(
-        "instructor mode never overwrites hidden tests it did not load",
+        "work saved as a student survives toggling",
         `Quick,
-        instructor_tests_survive,
+        work_survives_toggling(~first=false),
+      ),
+      test_case(
+        "work saved as an instructor survives toggling",
+        `Quick,
+        work_survives_toggling(~first=true),
+      ),
+      test_case(
+        "unchanged hidden tests are not saved",
+        `Quick,
+        unchanged_tests_are_left_to_the_lesson,
       ),
       test_case(
         "resetting all opens the first lesson",

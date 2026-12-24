@@ -101,7 +101,7 @@ let tutorial_work_round_trips = () => {
     [(Tutorial.YourImpl, Haz3lcore.PersistentZipper.of_text(work))],
     Lazy.force(lesson.spec),
   )
-  |> TutorialsMode.Store.save_exercise(~instructor_mode=false);
+  |> TutorialsMode.Store.save_exercise;
   TutorialsMode.StoreTutorialKey.save(lesson.id);
   let all = export();
   let exported =
@@ -129,6 +129,52 @@ let tutorial_work_round_trips = () => {
       current: 2,
     }),
   );
+};
+
+/* Saved hidden tests stay in the store in either mode, but only an
+   instructor's export holds them. */
+let hidden_tests_are_exported_to_instructors_only = () => {
+  HazelDB.kv_clear();
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  TutorialMode.Model.unpersist(
+    ~settings,
+    ~instructor_mode=true,
+    [
+      (
+        Tutorial.HiddenTests,
+        Haz3lcore.PersistentZipper.of_text("test 1 == 1 end"),
+      ),
+    ],
+    Lazy.force(lesson.spec),
+  )
+  |> TutorialsMode.Store.save_exercise;
+  let lessons_with_tests = (~instructor_mode) =>
+    TutorialsMode.Store.export(~settings, ~instructor_mode)
+    |> Sexplib.Sexp.of_string
+    |> TutorialsMode.Store.exercise_export_of_sexp
+    |> (data => data.exercise_data)
+    |> List.filter_map(~f=((id, programs)) =>
+         List.exists(programs, ~f=((pos, _)) =>
+           switch (pos) {
+           | Tutorial.HiddenTests => true
+           | YourImpl => false
+           }
+         )
+           ? Some(Haz3lcore.Id.to_string(id)) : None
+       );
+  check(
+    list(string),
+    "a student's export",
+    [],
+    lessons_with_tests(~instructor_mode=false),
+  );
+  check(
+    list(string),
+    "an instructor's export",
+    [Haz3lcore.Id.to_string(lesson.id)],
+    lessons_with_tests(~instructor_mode=true),
+  );
+  HazelDB.kv_clear();
 };
 
 module CM = ConfigurationMode;
@@ -312,6 +358,11 @@ let tests = (
       "tutorial work survives export + import before Tutorial is opened",
       `Quick,
       tutorial_work_round_trips,
+    ),
+    test_case(
+      "only an instructor's tutorial export holds hidden tests",
+      `Quick,
+      hidden_tests_are_exported_to_instructors_only,
     ),
     test_case(
       "configuration survives export + import",

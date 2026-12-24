@@ -201,7 +201,7 @@ module Store = {
       ScratchMode.Persist.save_current("doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
-      TutorialsMode.Store.save(~instructor_mode, m);
+      TutorialsMode.Store.save(m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
       ExercisesMode.Store.save(~instructor_mode, m);
