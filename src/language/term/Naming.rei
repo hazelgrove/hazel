@@ -11,8 +11,8 @@
    - a name it was written by, the outermost that can be read there: `T`,
      `M.T`, `Tag(Int)`
    - the name it has, if that can be
-   - another name of that name: `U` where `type U = T`, `P.T` where `P` has
-     `type T = A.T`
+   - another name of that name: `B.T` for `A.T` where `module B = A`, `U` where
+     `type U = T`, `P.T` where `P` has `type T = A.T`
    - what it is defined as, the names in it as they are there.
    A variable that stands for no type has only its name: Typ.show_vars_in tags
    it where another has that name. In an argument that a type does not depend

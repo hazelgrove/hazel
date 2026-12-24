@@ -592,19 +592,25 @@ and uexp_to_info_map =
   };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
-     pattern leaves open taken from [ana_pat]: the signature's expectation
-     on the binding when it is a module item. [ctx_scope] binds the pattern
+     pattern leaves open taken from [expectation], the signature's on the
+     binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        ~ana_pat: option(Typ.t)=None,
+        ~expectation: option(ModuleHelpers.pat_expectation)=None,
         p: Pat.t,
         def: Exp.t,
         m,
       )
       : (let_binding, Map.t) => {
+    let written_def = def;
+    let (ana_pat, declared) =
+      switch (expectation) {
+      | Some({ ty, names }) => (Some(ty), names)
+      | None => (None, [])
+      };
     let is_ascribed =
       switch (Pat.strip_wrappers(p).term) {
       | Asc(_) => true
@@ -916,7 +922,15 @@ and uexp_to_info_map =
         def,
         def_elab,
         ty_p,
-        ctx_scope: p_scope.ctx,
+        ctx_scope:
+          ModuleNames.note(
+            m,
+            ~ctx,
+            ~scope=p_scope.ctx,
+            ~declared,
+            p,
+            written_def,
+          ),
         is_rec,
       },
       m,
@@ -3124,13 +3138,16 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Match(scrut, rules) =>
-      let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+    | Match(scrut_exp, rules) =>
+      let (scrut, scrut_elab, m) = go(~ana=syn, scrut_exp, m);
       let (ps, es) = List.unzip(rules);
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let ps' = List.map(~f=binder_info(~ana=scrut.elab_syn_ty), ps);
 
-      let p_ctxs = List.map(~f=Info.pat_ctx, ps');
+      let p_ctxs =
+        List.map2_exn(ps, ps', ~f=(p, info) =>
+          ModuleNames.note(m, ~ctx, ~scope=Info.pat_ctx(info), p, scrut_exp)
+        );
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),
@@ -3513,17 +3530,12 @@ and uexp_to_info_map =
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
-        let ana_pat =
-          Option.map(
-            ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
-            expectation,
-          );
         let checked =
           Option.value_map(
             expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
             List.map(~f=Mod.label(item), e.names)
           );
-        let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
         let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)

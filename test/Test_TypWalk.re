@@ -520,6 +520,7 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
+              stands_for: None,
             }),
           );
         let leaf =
