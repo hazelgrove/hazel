@@ -588,24 +588,28 @@ let retype = (ctx: t, ~init: 'acc, ~f): t => {
     | [e, ...rest] =>
       let (acc, typ) = f(acc, e);
       let e' =
-        switch (typ, e) {
-        | (Some(typ), VarEntry(v)) =>
-          VarEntry({
-            ...v,
-            typ,
-          })
-        | (Some(typ), ConstructorEntry(c)) =>
-          ConstructorEntry({
-            ...c,
-            typ,
-          })
-        | (Some(typ), TVarEntry({ kind: Singleton(_), _ } as v)) =>
-          TVarEntry({
-            ...v,
-            kind: Singleton(typ),
-          })
-        | (Some(_), TVarEntry({ kind: Abstract, _ }) | LivelitEntry(_))
-        | (None, _) => e
+        switch (typ) {
+        | None => e
+        | Some(typ) =>
+          switch (e) {
+          | VarEntry(v) =>
+            VarEntry({
+              ...v,
+              typ,
+            })
+          | ConstructorEntry(c) =>
+            ConstructorEntry({
+              ...c,
+              typ,
+            })
+          | TVarEntry({ kind: Singleton(_), _ } as v) =>
+            TVarEntry({
+              ...v,
+              kind: Singleton(typ),
+            })
+          | TVarEntry({ kind: Abstract, _ })
+          | LivelitEntry(_) => e
+          }
         };
       let kept = phys_equal(e, e');
       let rest' = go(acc, rest);
