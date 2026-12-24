@@ -98,8 +98,6 @@ module Update: {
   let export_scratch_slide: Model.t => unit;
   let share_link: Scratchpad.t => option(ShareLink.t);
   let encode_scratch_slide: Model.t => unit;
-  let prompt_slide_name:
-    (~error: string=?, ~is_free: string => bool, string) => option(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =
     | NewCode
