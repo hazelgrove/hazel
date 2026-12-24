@@ -83,6 +83,27 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Label(tm) => IdTagged.ids(tm)
   | Any () => [];
 
+/* The ids of the tiles of any's form, which are drawn together when the caret
+   is at one of them: its own, and for a tuple also its entries' `=` tiles.
+   Without repeats, as the `=` of a tuple of one entry is also its own. */
+let form_ids = (any: t): list(Id.t) =>
+  (
+    switch (any) {
+    | Exp(tm) => Exp.info_ids(tm)
+    | Pat(tm) => Pat.info_ids(tm)
+    | Typ(tm) => Typ.info_ids(tm)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => ids(any)
+    }
+  )
+  |> List.stable_dedup(~compare=Id.compare);
+
 // Terms may consist of multiple tiles, eg the commas in an n-tuple,
 // the rules of a case expression + the surrounding case-end tile,
 // the list brackets tile coupled with the elem-separating commas.
@@ -107,6 +128,21 @@ let rep_id =
   | MPat(tm) => IdTagged.rep_id(tm)
   | Label(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
+
+let value_at_label = (id: Id.t, any: t): option(t) =>
+  switch (any) {
+  | Exp({ term: Tuple(entries) | DeferredAp(_, entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Exp(v))
+  | Pat({ term: Tuple(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Pat(v))
+  | Typ({ term: Prod(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Typ(v))
+  /* No other term has entries */
+  | _ => None
+  };
 
 let value_at_eq = (id: Id.t, any: t): option(t) =>
   switch (any) {

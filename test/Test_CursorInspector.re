@@ -1012,6 +1012,36 @@ let tests = (
               named("c"),
               "Label c not found in tuple's labels: a b",
             ),
+            (
+              "(1, 2).a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "().a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "[(1, 2)].a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "module M = { let y = 1 } in M.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
+            (
+              "module M = { } in M.x",
+              named("x"),
+              "Member x not found: this module has no members",
+            ),
+            (
+              "module M = { module N = { let y = 1 } } in M.N.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
             ("(?=1)", is_term(EmptyHole), "Fillable by any label"),
             (
               "(_=1)",
