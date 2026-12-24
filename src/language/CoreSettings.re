@@ -68,7 +68,6 @@ type t = {
      elaboration inserts (ImplicitQuantification / polymorphic constructors),
      dimmed. Off hides them: `a -> a` rather than `poly a -> a -> a`, and
      `Some(1)` rather than `Some@<Int>(1)`. */
-  [@sexp.default false] [@yojson.default false]
   show_implicit_quantifiers: bool,
   /* "Character-level mouse". When false (default), a mouse drag does
    * smart-rounded selection (char inside the starting token, whole-token
