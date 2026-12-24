@@ -214,43 +214,101 @@ let move_to_id =
   go(z);
 };
 
-/* The same selection, taken in one step. The far endpoint is normally a
-   sibling of the caret, and growing to it moves over the siblings up to it
-   and no others. When it is not (a shard of a tile the selection cuts
-   through), the walk does it. */
+/* The same selection as restore_selection_by_walking takes, in one pass. It
+   takes the pieces off as Relatives.pop does, but with both sides of the
+   caret held nearest first, and puts the tiles among them back together once
+   at the end rather than after each piece. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
   let { focus, first, last, cursor_edge } = anchor_info;
-  let (pre, suf) = z.relatives.siblings;
-  let split =
+  let (grow_direction: Direction.t, target) =
     switch (cursor_edge) {
-    | Right =>
-      List.rev(pre)
-      |> List.findi(~f=(_, p) => piece_matches(p, first))
-      |> Option.map(~f=((i, _)) => {
-           let (left, content) =
-             ListUtil.split_n(List.length(pre) - i - 1, pre);
-           (content, (left, suf));
-         })
-    | Left =>
-      suf
-      |> List.findi(~f=(_, p) => piece_matches(p, last))
-      |> Option.map(~f=((i, _)) => {
-           let (content, right) = ListUtil.split_n(i + 1, suf);
-           (content, (pre, right));
-         })
+    | Right => (Left, first)
+    | Left => (Right, last)
     };
-  switch (split) {
-  | Some((content, siblings)) => {
+  /* The shards taken so far of each tile, in order: what the piece at the
+     growing end has once its tile is put back together. */
+  let taken = ref(Id.Map.empty);
+  let reaches = (p: Piece.t): bool => {
+    let p: Piece.t =
+      switch (p) {
+      | Tile(t) =>
+        let shards =
+          Id.Map.find(taken^, t.id) |> Option.value(~default=[]);
+        let shards =
+          switch (grow_direction) {
+          | Left => t.shards @ shards
+          | Right => shards @ t.shards
+          };
+        taken := Id.Map.set(taken^, ~key=t.id, ~data=shards);
+        Tile({
+          ...t,
+          shards,
+        });
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      };
+    piece_matches(p, target);
+  };
+  /* [content] is nearest the growing end first. */
+  let finish = (pre_rev, suf, ancestors, content): Zipper.t => {
+    let content =
+      switch (grow_direction) {
+      | Left => content
+      | Right => List.rev(content)
+      };
+    {
       ...z,
       selection: Selection.mk(~focus, Segment.reassemble(content)),
       relatives: {
-        ...z.relatives,
-        siblings,
+        siblings: (List.rev(pre_rev), suf),
+        ancestors,
       },
-    }
-  | None => restore_selection_by_walking(z, anchor_info)
+    };
   };
+  let rec grow =
+          (pre_rev, suf, ancestors: Ancestors.t, content: Segment.t): Zipper.t => {
+    let side: Segment.t =
+      switch (grow_direction) {
+      | Left => pre_rev
+      | Right => suf
+      };
+    switch (side, ancestors) {
+    | ([p, ...side], _) =>
+      let (p, pre_rev, suf) =
+        switch (grow_direction) {
+        | Left =>
+          let (rest, p) = Piece.pop_r(p);
+          (p, List.rev_append(rest, side), suf);
+        | Right =>
+          let (p, rest) = Piece.pop_l(p);
+          (p, pre_rev, rest @ side);
+        };
+      let content = [p, ...content];
+      reaches(p)
+        ? finish(pre_rev, suf, ancestors, content)
+        : grow(pre_rev, suf, ancestors, content);
+    | ([], [(ancestor, (l, r)), ...ancestors]) =>
+      let (anc_l, anc_r) = Ancestor.disassemble(ancestor);
+      grow(
+        pre_rev @ List.rev_append(anc_l, List.rev(l)),
+        suf @ anc_r @ r,
+        ancestors,
+        content,
+      );
+    | ([], []) =>
+      /* No such piece this way: select nothing, from where this ended. */
+      Zipper.unselect(
+        Zipper.set_focus(
+          finish(pre_rev, suf, ancestors, content),
+          grow_direction,
+        ),
+      )
+    };
+  };
+  let (pre, suf) = z.relatives.siblings;
+  grow(List.rev(pre), suf, z.relatives.ancestors, []);
 };
 
 /* A place the caret can rest between two tokens of a segment, held so that
