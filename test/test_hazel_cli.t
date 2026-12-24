@@ -94,7 +94,7 @@ The reason counts the other tests that did not pass.
 Syntax errors, with no tests run:
 
   $ run test 'let x = in in ) test 1 == 1 end'
-  hazel: p.hz:1:16: error: Incomplete: missing ( (and 2 more errors)
+  hazel: p.hz:1:13: error: Variable in is not bound (and 2 more errors)
   [1]
   $ run test 'let x = (1 in test 1 == 1 end'
   hazel: p.hz:1:9: error: Incomplete: missing )
@@ -130,8 +130,8 @@ A type error:
 
 An error in a quoted derivation term:
 
-  $ run test 'let j = of_prop A B end in test true end'
-  hazel: p.hz:1:19: error: Multiple holes in term
+  $ run test 'let j = of_jdmt 1 end in test true end'
+  hazel: p.hz:1:17: error: Expecting terms to have a derivation sort of DrvJdmt but got potential derivation sorts: ALFAExp
   [1]
 
 The reason is one line even when its message quotes the program over two.
@@ -151,6 +151,34 @@ A misused command line is cmdliner's own status:
 
   $ hazel test > out 2> err
   [124]
+
+Errors come in the order of their places, of whatever kind: here a type error,
+then a missing parenthesis.
+
+  $ run test 'let x : Int = true in\nlet y = (1 in test true end'
+  hazel: p.hz:1:15: error: Expecting type Int but got inconsistent type Bool (and 1 more error)
+  [1]
+
+Places are those of the program as written, inside and after a fold or a probe.
+
+  $ run test 'test true end;\n^^fold(test false end)'
+  Test Results: Out of 2 tests, one is failing 
+  FAIL [line 2]: test false end
+  hazel: p.hz:2:8: test failed
+  [1]
+
+  $ run test '^^fold(test true end); test false end'
+  Test Results: Out of 2 tests, one is failing 
+  FAIL [line 1]: test false end
+  hazel: p.hz:1:24: test failed
+  [1]
+
+  $ run test '^^probe(test false end); test 1 == 2 end'
+  Test Results: All tests failing 
+  FAIL [line 1]: test false end
+  FAIL [line 1]: test 1 == 2 end
+  hazel: p.hz:1:9: test failed (and 1 more test did not pass)
+  [1]
 
 `hazel analyze` finds the same errors, and exits the same way.
 

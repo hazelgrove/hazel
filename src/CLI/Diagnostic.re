@@ -105,8 +105,9 @@ let format_diagnostic =
   };
 };
 
-/* Syntax a projector folds away has no position of its own: report it where
-   the editor shows it, at the nearest enclosing term that has one. */
+/* A term with no syntax of its own in `measured`, as parentheses that a
+   projector's invocation stands for, is reported at the nearest enclosing term
+   that has some. */
 let located_id =
     (
       ~info_map: Language.Statics.Map.t,
@@ -200,8 +201,7 @@ let syntax_errors =
 };
 
 /* A term with several ids is in the map once per id, so each diagnostic is
-   kept once per term; two terms under one fold print the same text, and both
-   are kept. */
+   kept once per term; two terms can print the same text, and both are kept. */
 let static_errors =
     (
       ~source: string,
@@ -247,8 +247,10 @@ let errors =
       segment: Haz3lcore.Segment.t,
     )
     : list(error) =>
-  in_source_order(syntax_errors(~source, ~path, measured, segment))
-  @ in_source_order(static_errors(~source, ~path, ~info_map, measured));
+  in_source_order(
+    syntax_errors(~source, ~path, measured, segment)
+    @ static_errors(~source, ~path, ~info_map, measured),
+  );
 
 let format_warning_with_location =
     (

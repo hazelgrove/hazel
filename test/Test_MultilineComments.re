@@ -126,6 +126,14 @@ let tests = (
         ),
       )
     }),
+    run("a backslash does not keep a string open", () => {
+      check(
+        string,
+        "a comment after it keeps its own indentation",
+        "\"\\\" # a\n  b #",
+        Token.trim_leading_code_whitespace("\"\\\" # a\n  b #"),
+      )
+    }),
     run("segment cache distinguishes comment indentation", () => {
       let original = "# a\n  b # 1";
       let changed = "# a\n    b # 1";

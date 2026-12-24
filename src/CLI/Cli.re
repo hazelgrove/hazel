@@ -100,12 +100,14 @@ let check_program = (path: string): checked => {
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    let measured =
-      Haz3lcore.Measured.of_segment(
+    /* Positions are of the program as written, where projectors and probes
+       are spelled out as their invocations. */
+    let (_, written) =
+      Haz3lcore.Triggers.refractor_seg_to_seg(
+        zipper.refractors.manuals,
         segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Util.Id.Map.empty,
       );
+    let measured = Haz3lcore.Printer.measured_no_projectors(written);
     let (info_map, elaborated) = Run.statics_and_elab(term);
     let errors =
       Diagnostic.errors(~source, ~path, ~info_map, measured, segment);
@@ -194,7 +196,7 @@ let analyze_hazel = (show_warnings: bool, path: string): unit => {
 let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
   | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
@@ -229,7 +231,7 @@ let format_test_line =
     : string => {
   /* Get line number */
   let location =
-    switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+    switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
     | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
     | None => "unknown location"
     };

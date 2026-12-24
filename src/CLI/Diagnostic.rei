@@ -13,8 +13,8 @@ type error = {
   /* The message with its source excerpt. */
   report: string,
 };
-/* The program's syntax errors, then its static errors, each in source order.
-   `segment` is the program as written, `info_map` the statics of the program
+/* The program's syntax and static errors, in order of their position.
+   `segment` is the program as parsed, `info_map` the statics of the program
    as completed. */
 let errors:
   (
