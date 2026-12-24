@@ -785,6 +785,15 @@ let roundtrip_tests = (
   [
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
+    roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
+    roundtrip_test(
+      "Type function's binder in parentheses",
+      "typfun (a) -> 1",
+    ),
+    roundtrip_test(
+      "Bound type's binders in parentheses",
+      "fun x : (poly (a) -> rec (b) -> a) -> x",
+    ),
     /* Lexeme preservation: non-canonical spellings and hole tokens
        survive via IdTag.lexeme (audit classes B and A4) */
     roundtrip_test({|Int: leading zeros|}, {|007|}),
