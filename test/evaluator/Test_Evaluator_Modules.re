@@ -722,6 +722,20 @@ let test_hole_items_through_unknown =
           "{ let x = 1 }",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in (m : { let x : Int })|},
         ),
+        /* Undeclared items after the last hole stay after it, even when an
+           earlier undeclared item before the hole makes the module wait. */
+        (
+          "2",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in m.z|},
+        ),
+        (
+          "{ let z = 2 }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m : { let z : Int })|},
+        ),
+        (
+          "{ type U = Int }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
+        ),
         /* However the module comes to the `?`: by its name, as an argument, as a
            result, in a list, in a tuple. */
         (

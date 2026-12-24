@@ -457,7 +457,7 @@ let seal =
          i < last_hole
          && (
            switch (type_name(item)) {
-           | Some(name) => !is_type_member(name)
+           | Some(name) => is_last_of_name(i, name) && !is_type_member(name)
            | None => List.exists(Mod.labels(item), ~f=x => !is_declared(x))
            }
          )
@@ -603,11 +603,34 @@ let seal =
                     };
                   Mod.fresh(ModVal(x, d));
                 });
-           let undeclared =
-             sig_has_hole
-               ? List.filter(bindings, ~f=((x, _)) => !is_declared(x))
-                 |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
-               : [];
+           let (undeclared_before, undeclared_after) =
+             if (sig_has_hole) {
+               let last_val_idx =
+                 List.foldi(items, ~init=String.Map.empty, ~f=(i, acc, item) =>
+                   switch (item.term) {
+                   | ModVal(x, _) => Map.set(acc, ~key=x, ~data=i)
+                   | ModType(_)
+                   | Invalid(_)
+                   | EmptyHole
+                   | MultiHole(_)
+                   | ModLet(_)
+                   | ModRenamed(_)
+                   | ModExp(_)
+                   | ModuleMod(_) => acc
+                   }
+                 );
+               List.filter(bindings, ~f=((x, _)) => !is_declared(x))
+               |> List.partition_map(~f=((x, v)) => {
+                    let item = Mod.fresh(ModVal(x, v));
+                    let before =
+                      Map.find(last_val_idx, x)
+                      |> Option.exists(~f=i => i < last_hole);
+                    before ? Either.First(item) : Either.Second(item);
+                  });
+             } else {
+               ([], []);
+             };
+           let undeclared = undeclared_before @ undeclared_after;
            let type_members =
              Typ.sig_members(s)
              |> List.filter_map(~f=(m: Sig.member) =>
@@ -625,19 +648,31 @@ let seal =
                   | Val(_) => None
                   }
                 );
-           let extra_types =
-             List.filteri(items, ~f=(i, item) =>
+           let (extra_types_before, extra_types_after) =
+             List.filter_mapi(items, ~f=(i, item) =>
                switch (type_name(item)) {
-               | Some(name) => kept_type(i, name) && !is_type_member(name)
-               | None => false
+               | Some(name) when kept_type(i, name) && !is_type_member(name) =>
+                 Some((i < last_hole, item))
+               | Some(_)
+               | None => None
                }
-             );
+             )
+             |> List.partition_map(~f=((before, item)) =>
+                  before ? Either.First(item) : Either.Second(item)
+                );
+           let extra_types = extra_types_before @ extra_types_after;
            /* Where the signature has all that there can be, a hole can
               be no more of it. */
            let holes =
              sig_has_hole ? List.filter(items, ~f=Mod.is_hole_item) : [];
            if (has_undecided) {
-             extra_types @ undeclared @ holes @ type_members @ declared;
+             extra_types_before
+             @ undeclared_before
+             @ holes
+             @ extra_types_after
+             @ type_members
+             @ declared
+             @ undeclared_after;
            } else if (sig_has_hole && has_hole) {
              /* Each stays at its place, before a hole item or after it. */
              let member = (item: Mod.t): option((bool, string)) =>
