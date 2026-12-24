@@ -406,6 +406,30 @@ let module_member_views =
           );
         },
       );
+      /* Parameterized type members show their name, not "Type declaration". */
+      let param_all = infos("{ type Box(a) = (a, a) }");
+      let param_mod =
+        find(param_all, ~f=info =>
+          switch (info) {
+          | InfoMod({ user_term: { term: ModType(_), _ }, _ }) => true
+          | _ => false
+          }
+        );
+      let shown = ref("");
+      ignore(inspect(~text_out=shown, param_mod));
+      check(
+        bool,
+        "parameterized type member shows its name: " ++ shown^,
+        true,
+        String.is_substring(shown^, ~substring="Box"),
+      );
+      check(
+        bool,
+        "parameterized type member does not fall back to class name: "
+        ++ shown^,
+        false,
+        String.is_substring(shown^, ~substring="Type declaration"),
+      );
     },
   );
 

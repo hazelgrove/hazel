@@ -1418,13 +1418,16 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType({ term: Var(name), _ }, _) => code(TyVar.written(name))
+      | ModType(tp, _) =>
+        switch (TPat.alias_head(tp)) {
+        | Some((name, _, _)) => code(TyVar.written(name))
+        | None => text(Cls.show(cls))
+        }
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
       | ModLet(_)
       | ModRenamed(_)
-      | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
       | ModVal(_) =>
