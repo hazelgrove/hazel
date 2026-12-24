@@ -151,6 +151,21 @@ let instructor_tests_survive = () => {
   HazelDB.kv_clear();
 };
 
+let reset_opens_the_first_lesson = () => {
+  HazelDB.kv_clear();
+  TutorialsMode.Store.reset(
+    ~settings=Language.CoreSettings.on,
+    ~instructor_mode=false,
+  );
+  check(
+    string,
+    "current lesson",
+    Haz3lcore.Id.to_string(List.hd_exn(TutorialSettings.lessons).id),
+    Haz3lcore.Id.to_string(TutorialsMode.Store.load().cur_exercise),
+  );
+  HazelDB.kv_clear();
+};
+
 /* The tests of solutions choose their lessons by this. */
 let solution_tests =
   [
@@ -282,6 +297,11 @@ let tests = [
         "instructor mode never overwrites hidden tests it did not load",
         `Quick,
         instructor_tests_survive,
+      ),
+      test_case(
+        "resetting all opens the first lesson",
+        `Quick,
+        reset_opens_the_first_lesson,
       ),
     ],
   ),

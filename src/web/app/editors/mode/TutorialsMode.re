@@ -201,7 +201,6 @@ module Store = {
   };
 
   let reset = (~settings, ~instructor_mode) => {
-    let _ = StoreTutorialKey.reset();
     List.iter(
       ~f=
         (lesson: TutorialText.lesson) => {
@@ -211,6 +210,9 @@ module Store = {
         },
       TutorialSettings.lessons,
     );
+    /* after the loop, which leaves each lesson it saves as the current one */
+    let _ = StoreTutorialKey.reset();
+    ();
   };
 };
 module Update = {
