@@ -27,6 +27,18 @@ fi
 
 TEST_CMD=(node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS")
 
+# Node keeps the bundle's compiled code, which saves each process about a second
+# of its start (Node 22.1 on; older ones ignore this). Kept in _build but outside
+# _build/default, where dune deletes unknown files. Set NODE_COMPILE_CACHE to
+# put it elsewhere, or to nothing to do without.
+if [ -z "${NODE_COMPILE_CACHE+set}" ]; then
+  case "$INSIDE_DUNE" in
+    /*) NODE_COMPILE_CACHE="$(dirname "$INSIDE_DUNE")/node-compile-cache" ;;
+    *) NODE_COMPILE_CACHE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/_build/node-compile-cache" ;;
+  esac
+  export NODE_COMPILE_CACHE
+fi
+
 # The suite is split between processes, one per core up to 16. Each builds the
 # whole list of tests and runs its share (HAZEL_TEST_SHARD, see SuiteShard.rei).
 #

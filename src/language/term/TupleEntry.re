@@ -569,6 +569,17 @@ let value_at_eq = (id: Id.t, entries: list(t('e))): option('e) =>
     entries,
   );
 
+/* The value of the entry whose label has the id */
+let value_at_label = (id: Id.t, entries: list(t('e))): option('e) =>
+  List.find_map(
+    ~f=
+      fun
+      | Grammar.Labeled(_, l, v) =>
+        List.mem(IdTagged.ids(l), id, ~equal=Id.equal) ? Some(v) : None
+      | Unlabeled(_) => None,
+    entries,
+  );
+
 /* The entries with their values replaced, in order */
 let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
   List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));
