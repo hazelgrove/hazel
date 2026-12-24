@@ -38,9 +38,7 @@ let rec strip_value_wrappers = (d: t): t =>
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)

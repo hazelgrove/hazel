@@ -183,13 +183,12 @@ module Option = {
 /* Event payloads for HTML handlers. Labeled, so a handler can project
    e.key or e.ctrl instead of destructuring by position. */
 module Event = {
-  let field = (name: string, ty: Typ.t): Typ.t =>
-    tup_label(label(name), ty);
+  let field = (name: string, ty: Typ.t) => labeled(name, ty);
 
   /* KeyEvent = (key=String, code=String, ctrl=Bool, shift=Bool, alt=Bool,
      meta=Bool) */
   let key: Typ.t =
-    prod([
+    prod_entries([
       field("key", string()),
       field("code", string()),
       field("ctrl", bool()),
@@ -201,7 +200,7 @@ module Event = {
   /* MouseEvent = (x=Float, y=Float, button=Int, ctrl=Bool, shift=Bool,
      alt=Bool, meta=Bool). button: 0 left, 1 middle, 2 right. */
   let mouse: Typ.t =
-    prod([
+    prod_entries([
       field("x", float()),
       field("y", float()),
       field("button", int()),
