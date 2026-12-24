@@ -1276,14 +1276,21 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    /* MakeTerm parses a bare `?` module item as Mod.EmptyHole, not ModExp(?). */
-    | ModItemExp(EmptyHole) => empty_hole()
-    /* An invalid token in module position stays Mod.Invalid (not ModExp), as
-       in MakeTerm. */
-    | ModItemExp(InvalidExp(s)) => invalid(s)
-    /* Any expression can be a member; only the two above have a form of their
-       own in this sort. */
-    | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
+    | ModItemExp(e) =>
+      /* MakeTerm reads a module item that is a `?` or an invalid token as a
+         Mod-sorted hole, not an expression. A DynamicErrorHole or an
+         IndicationExp around it doesn't print. */
+      let rec unwrapped = (e: AST.exp): AST.exp =>
+        switch (e) {
+        | DynamicErrorHole(e, _)
+        | IndicationExp(e) => unwrapped(e)
+        | _ => e
+        };
+      switch (unwrapped(e)) {
+      | EmptyHole => empty_hole()
+      | InvalidExp(s) => invalid(s)
+      | _ => mod_exp(Exp.of_menhir_ast(e))
+      };
     | ModItemModule(mp, e) =>
       module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
