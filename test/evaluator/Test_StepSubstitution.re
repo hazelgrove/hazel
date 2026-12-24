@@ -84,7 +84,8 @@ let rule_form: Transition.step_kind => rule_form =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens => UntestedForm;
+  | RemoveParens
+  | RemoveExplicitNonlabel => UntestedForm;
 
 let first_of = (form: rule_form, s: string): Transition.step_kind =>
   switch (List.find(~f=k => Poly.equal(rule_form(k), form), step_kinds(s))) {
