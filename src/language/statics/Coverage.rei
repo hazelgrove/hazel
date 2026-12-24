@@ -95,17 +95,19 @@ module type UnseenPatternList = {
   type t;
   let empty: t;
   let is_empty: t => bool;
-  let cons_ctr: (Ctr.t, Typ.t, t) => t;
+  let ctr_belongs: (Ctr.t, Typ.t, Ctr.all_ctrs) => bool;
+  let cons_ctr: (Ctr.t, Typ.t, Ctr.all_ctrs, t) => t;
   let cons_wild: t => t;
   let wilds: list(Typ.t) => t;
-  let cons_from_type: (Seen.t, Typ.t, Ctr.t, t) => t;
-  let cons_type_default: (Typ.t, Ctr.t, t) => t;
+  let cons_from_type: (Seen.t, Typ.t, Ctr.all_ctrs, Ctr.t, t) => t;
+  let cons_type_default: (Typ.t, Ctr.all_ctrs, Ctr.t, t) => t;
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
 };
 module UnseenPatternList: UnseenPatternList;
 module Submatrices: {
   type t = {
     ctrs: Ctr.Map.t(Matrix.t),
+    foreign_ctrs: Ctr.Map.t(Matrix.t),
     first_col_exhaustive: bool,
     first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
@@ -120,7 +122,7 @@ module Submatrices: {
   let update_ctrs:
     (Ctr.t, int, list(Matrix.col), Ctr.Map.t(Matrix.t)) =>
     Ctr.Map.t(Matrix.t);
-  let of_matrix: (Matrix.t, Ctr.all_ctrs) => t;
+  let of_matrix: (Matrix.t, Typ.t, Ctr.all_ctrs) => t;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {

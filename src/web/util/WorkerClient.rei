@@ -12,6 +12,7 @@ type latest = {
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));
+let eval_timeout_ms: int;
 let late_slack_ms: float;
 let max_postponements: int;
 type deadline_check =

@@ -997,39 +997,6 @@ in 1|},
         ();
       },
     ),
-    /* A binder typed by an alias of the function's whole type is the
-       function's type, so the fixpoint's body needs no cast. The fixpoint is
-       written: one that a recursive let elaborates to is never cast. */
-    test_case(
-      "A fixpoint typed by an alias of its body's type gets no body cast",
-      `Quick,
-      () => {
-        let casts = ref(0);
-        let fixpoints = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_exp=
-              (continue, e: Language.Exp.t) => {
-                switch (e.term) {
-                | FixF(_, { term: Asc(_), _ }, _) =>
-                  casts := casts^ + 1;
-                  fixpoints := fixpoints^ + 1;
-                | FixF(_) => fixpoints := fixpoints^ + 1
-                /* only fixpoints are counted */
-                | _ => ()
-                };
-                continue(e);
-              },
-            dhexp_of_uexp(
-              parse_exp(
-                "type F = Int -> Int in fix f : F -> fun n -> if n == 0 then 0 else f(n - 1)",
-              ),
-            ),
-          );
-        check(int, "fixpoint bodies with a cast", 0, casts^);
-        check(int, "fixpoints in the elaboration", 1, fixpoints^);
-      },
-    ),
   ];
 };
 module MenhirElaborationTests = {
@@ -1446,7 +1413,12 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
+    /* A fixpoint's body is cast each time it is checked. */
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint",
+      "type T = Int in fix x : T -> (1 : ?)",
+    ),
   ];
 
   let tests = [

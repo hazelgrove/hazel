@@ -314,11 +314,12 @@ let recursive_def: (TPat.t, t) => alias_def;
 
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
-   noise — but leaves every alias compact. This is the right form for the
-   types statics records (elab_syn_ty): they only need to be resolvable in
-   ctx, and expanding them is what made large-sum programs quadratically
-   slow downstream. It is the wrong form for a type inside an elaborated
-   term, which evaluation reads without a ctx: use [normalize]. */
+   noise — but leaves every alias compact. This is the right form for
+   types RECORDED by statics (elab_syn_ty): they only need to be
+   resolvable in ctx, and expanding them is what made large-sum programs
+   quadratically slow downstream. A type embedded in an elaborated term
+   (an ascription, a constructor's type) must be fully normalized instead:
+   the evaluator has no ctx to resolve an alias in. */
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an
