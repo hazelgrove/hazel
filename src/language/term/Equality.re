@@ -1394,6 +1394,42 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
+/* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
+   signature item or expression, which have annotations of their own. */
+let is_of_types = (ty: Typ.t): bool =>
+  switch (ty.term) {
+  | Unknown(Hole(MultiHole(_)))
+  | ProofOf(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | Sig(_) => false
+  | Prod(entries) =>
+    List.for_all(
+      entries,
+      ~f=
+        fun
+        | Grammar.Unlabeled(_) => true
+        | Labeled(_) => false,
+    )
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | TypeMember(_)
+  | Label(_)
+  | Deferral
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Parens(_)
+  | Projector(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProdExtension(_) => true
+  };
+
 /* The annotation of each node of [any], in order, down to the types in it, and
    these types; of a type, those of its own nodes and the types it is made of. */
 let annotations_to_types =
@@ -1477,7 +1513,16 @@ let same_annotations = (a: Any.t, b: Any.t): bool => {
     phys_equal(a, b)
     || TypWalk.visit_pair(same, a, b, () =>
          List.equal(same_called, IdTagged.called(a), IdTagged.called(b))
-         && go(Typ(a), Typ(b))
+         && (
+           /* The walk of [go] builds each node anew. Most types need none. */
+           is_of_types(a) && is_of_types(b)
+             ? IdTagged.IdTag.equal_annotation_entry(
+                 IdTagged.annotation_entry_of(a),
+                 IdTagged.annotation_entry_of(b),
+               )
+               && List.equal(same_type, TypWalk.parts(a), TypWalk.parts(b))
+             : go(Typ(a), Typ(b))
+         )
        )
   and same_called = (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
     List.equal(same_in_name, [a.name, ...a.args], [b.name, ...b.args])
