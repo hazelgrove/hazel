@@ -160,33 +160,42 @@ module Update = {
   /* Every change of the page, by an action or by a step through history, passes
      here, so this is where what leaves it is kept. What is no longer on screen
      is stored, as autosave covers only what is: the code
-     (Editors.Store.save_left), and the chats of every slide loaded. The chats
-     of slides that no longer exist are returned, for the history entry. The
+     (Editors.Store.save_left), and the chats of every slide loaded. The
      instructor mode is that of the page arrived at, whose lessons are saved:
      undoing the toggle must not save them without their instructor-only
-     cells. Import All alone does not pass here: it saves the page first, and
-     its file's slides are then the stored ones. */
+     cells. With `records`, the chats of slides that no longer exist are
+     returned, for the history entry. Import All alone does not pass here: it
+     saves the page first, and its file's slides are then the stored ones. */
   let leave =
-      (~from: Model.state, now: Model.state)
-      : list((string, Agent.Persistent.t)) => {
-    if (!
-          Poly.equal(
-            Editors.Model.chat_slides(from.editors),
-            Editors.Model.chat_slides(now.editors),
-          )) {
-      Editors.Store.save_chats(from.editors);
+      (~records: bool, ~from: Model.state, now: Model.state)
+      : list((string, Agent.Persistent.t)) =>
+    if (phys_equal(from.editors, now.editors)) {
+      [];
+    } else {
+      if (!Editors.Model.same_chat_slides(from.editors, now.editors)) {
+        Editors.Store.save_chats(from.editors);
+      };
+      Editors.Store.save_left(
+        ~instructor_mode=now.globals.settings.instructor_mode,
+        ~from=from.editors,
+        now.editors,
+      );
+      if (now.globals.settings.instructor_mode
+          && !from.globals.settings.instructor_mode) {
+        Editors.Store.save_lessons(now.editors);
+      };
+      let gone =
+        records
+          ? Editors.Model.gone_chats(~from=from.editors, now.editors) : [];
+      /* A mode switch or a reload may read the stored slide list before the
+         next autosave, so it follows the page's at once, with the slide now on
+         screen under its name. */
+      if (!List.is_empty(gone)
+          || !Editors.Model.same_slide_names(from.editors, now.editors)) {
+        Editors.Store.save_slides(now.editors);
+      };
+      gone;
     };
-    Editors.Store.save_left(
-      ~instructor_mode=now.globals.settings.instructor_mode,
-      ~from=from.editors,
-      now.editors,
-    );
-    if (now.globals.settings.instructor_mode
-        && !from.globals.settings.instructor_mode) {
-      Editors.Store.save_lessons(now.editors);
-    };
-    Editors.Model.gone_chats(~from=from.editors, now.editors);
-  };
 
   /* Undo and redo stay within the mode and slide they are asked in: a step
      made elsewhere is refused, and waits until the user is back there. An
@@ -217,7 +226,7 @@ module Update = {
         ...current,
         editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
       };
-      let gone_chats = leave(~from=model.current, current);
+      let gone_chats = leave(~records=true, ~from=model.current, current);
       let left =
         Model.{
           state: slim(entry_state(model.current)),
@@ -308,7 +317,8 @@ module Update = {
           action,
           model.current,
         );
-      let gone_chats = leave(~from=model.current, current.model);
+      let gone_chats =
+        leave(~records=current.historic, ~from=model.current, current.model);
       switch (current.drag, model.undo_stack) {
       | _ when !current.historic => {
           ...current,

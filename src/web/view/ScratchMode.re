@@ -277,9 +277,6 @@ module Persist = {
     !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
-  let is_agent_key = (key: string): bool =>
-    String.is_suffix(key, ~suffix=":agent");
-
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;

@@ -247,7 +247,7 @@ type account = {
   exported: option((list(pad), int, Map.M(Int).t(list(string)), bool)),
   /* What was there before the link in the address, if one is: its slide is
      saved once it is edited or left, and until then is only looked at. */
-  before_link: option((work, at)),
+  before_link: option((work, at, ShareLink.t)),
 };
 
 let pads = (mode: Editors.Model.mode, w: work) =>
@@ -552,7 +552,7 @@ let loaded = (a: account) => {
 /* Another address in place of this one. */
 let forget_link = (a: account): account =>
   switch (a.before_link) {
-  | Some((work, at)) when ShareLink.in_address() => {
+  | Some((work, at, _)) when ShareLink.in_address() => {
       ...a,
       work: {
         ...work,
@@ -567,15 +567,8 @@ let forget_link = (a: account): account =>
     }
   };
 
-let open_link = (page, a: account, link: ShareLink.t): account => {
-  let a = forget_link(a);
-  let a = {
-    ...a,
-    before_link: Some((a.work, a.at)),
-  };
-  page.m = load_anew(~href=ShareLink.url(link), page.m);
-  commit();
-  click(page);
+/* The slide a link opens: one with its name and text, or a new one. */
+let place_link = (a: account, link: ShareLink.t): account => {
   let rec place = (candidate, n) => {
     let next = () => place(Printf.sprintf("%s (%d)", link.name, n), n + 1);
     let p =
@@ -612,6 +605,18 @@ let open_link = (page, a: account, link: ShareLink.t): account => {
       };
     },
   );
+};
+
+let open_link = (page, a: account, link: ShareLink.t): account => {
+  let a = forget_link(a);
+  let a = {
+    ...a,
+    before_link: Some((a.work, a.at, link)),
+  };
+  page.m = load_anew(~href=ShareLink.url(link), page.m);
+  commit();
+  click(page);
+  place_link(a, link);
 };
 
 let current_code = (m: History.Model.t) =>
@@ -787,7 +792,10 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
   | DeleteChat =>
     switch (current_code(page.m)) {
     | None => a
-    | Some((_, code)) when List.length(Util.Id.Map.to_alist(code.agent.chat_system.chat_map)) < 2 => a
+    | Some((_, code))
+        when
+          List.length(Util.Id.Map.to_alist(code.agent.chat_system.chat_map))
+          < 2 => a
     | Some((_, code)) =>
       editors(
         page,
@@ -802,7 +810,11 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
         | Some((_, code)) => marks(Agent.Persistent.persist(code.agent))
         | None => failwith("the slide is gone")
         };
-      if (!List.for_all(left, ~f=List.mem(chat(a, a.at.pad), ~equal=String.equal))) {
+      if (!
+            List.for_all(
+              left,
+              ~f=List.mem(chat(a, a.at.pad), ~equal=String.equal),
+            )) {
         failf("deleting a chat brought another back");
       };
       {
@@ -835,7 +847,10 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
       ...a,
       exported: Some((a.work.scratch, open_, a.chats, a.work.icons)),
       /* it saved what the link opened */
-      before_link: Option.map(a.before_link, ~f=_ => (a.work, a.at)),
+      before_link:
+        Option.map(a.before_link, ~f=((_, _, link)) =>
+          (a.work, a.at, link)
+        ),
     };
   | ImportAll =>
     switch (page.file, a.exported) {
@@ -874,15 +889,28 @@ let run_op = (~places: list(place), page, a: account, op: op): account => {
             here: place_key(page.m),
           }
         };
-      loaded({
-        ...a,
-        at,
-        work: {
-          ...a.work,
-          scratch,
-          icons,
-        },
-      });
+      let a =
+        loaded({
+          ...a,
+          at,
+          work: {
+            ...a.work,
+            scratch,
+            icons,
+          },
+        });
+      switch (a.before_link) {
+      /* a link still in the address is opened again, beside the import */
+      | Some((_, _, link)) when ShareLink.in_address() =>
+        place_link(
+          {
+            ...a,
+            before_link: Some((a.work, a.at, link)),
+          },
+          link,
+        )
+      | _ => a
+      };
     | (_, _) => a
     }
   | OpenLink(n, t) =>

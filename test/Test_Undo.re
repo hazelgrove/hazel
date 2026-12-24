@@ -736,6 +736,15 @@ let import_way_out_test =
               ScratchMode.Persist.load_agent("scratch", "Scratchpad 1")
               |> Option.value_exn;
             check(
+              option(list(string)),
+              "the file's list",
+              Some(["Scratchpad 1", "Imported 2"]),
+              ScratchMode.Persist.load_meta("scratch")
+              |> Option.map(~f=(meta: ScratchMode.Persist.slide_meta) =>
+                   meta.names
+                 ),
+            );
+            check(
               bool,
               "the file's chat",
               true,
@@ -747,6 +756,159 @@ let import_way_out_test =
           },
       );
     },
+  );
+
+/* The slides of the Scratch or Documentation page: their names, and the
+   current one's name, code and chat. */
+let slides_of = (m: History.Model.t): ScratchMode.Model.t =>
+  switch (m.current.editors) {
+  | Scratch(s)
+  | Documentation(s) => s
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("expected slides")
+  };
+let current_slide = (m: History.Model.t) => {
+  let s = slides_of(m);
+  List.nth_exn(s.scratchpads, s.current);
+};
+let current_chat = (m: History.Model.t) =>
+  switch (current_slide(m).kind) {
+  | Code({ agent, _ }) => agent.chat_system.current
+  | Drv(_) => fail("expected code")
+  };
+let current_says = (m: History.Model.t, id, content) =>
+  switch (current_slide(m).kind) {
+  | Code({ agent, _ }) =>
+    Haz3lcore.Id.Map.mem(agent.chat_system.chat_map, id)
+    && ChatSystem.Utils.find_chat(id, agent.chat_system)
+    |> Chat.Utils.linearize
+    |> List.exists(~f=(msg: Message.Model.t) =>
+         String.equal(msg.content, content)
+       )
+  | Drv(_) => false
+  };
+
+/* Runs with empty storage, and with the slide dialogs answered: yes, and
+   "Renamed". */
+let with_slide_dialogs = f => {
+  let saved = HazelDB.cache^;
+  HazelDB.cache := Util.Maps.StringMap.empty;
+  module Js = Js_of_ocaml.Js;
+  let global = Js.Unsafe.global;
+  let confirm: Js.Unsafe.any = Js.Unsafe.get(global, "confirm");
+  let prompt: Js.Unsafe.any = Js.Unsafe.get(global, "prompt");
+  Js.Unsafe.set(global, "confirm", Js.wrap_callback(_ => Js._true));
+  Js.Unsafe.set(
+    global,
+    "prompt",
+    Js.wrap_callback((_, _) => Js.string("Renamed")),
+  );
+  Exn.protect(
+    ~finally=
+      () => {
+        HazelDB.cache := saved;
+        Js.Unsafe.set(global, "confirm", confirm);
+        Js.Unsafe.set(global, "prompt", prompt);
+      },
+    ~f,
+  );
+};
+
+/* Leaves for another mode and comes back, with no autosave in between. */
+let leave_and_return = (m: History.Model.t) => {
+  let (here, there): (EditorMode.t, EditorMode.t) =
+    switch (Editors.Model.mode_of(m.current.editors)) {
+    | Documentation => (Documentation, Scratch)
+    | Scratch
+    | Tutorial
+    | Exercises
+    | Config => (Scratch, Documentation)
+    };
+  apply(apply(m, Editors(SwitchMode(there))), Editors(SwitchMode(here)));
+};
+
+/* The stored slide list is read before the next autosave, so it has to follow
+   every change of the page's. */
+let slide_list_tests =
+  List.map(
+    [
+      ("adding", [], Page.Update.Editors(Scratch(AddSlide))),
+      ("renaming", [], Editors(Scratch(RenameSlide))),
+      (
+        "deleting",
+        [Page.Update.Editors(Scratch(AddSlide))],
+        Editors(Scratch(DeleteSlide)),
+      ),
+      ("deleting the only", [], Editors(Scratch(DeleteSlide))),
+    ],
+    ~f=((label, before, action)) =>
+    test_case(
+      "a mode switch straight after " ++ label ++ " a slide keeps the slides",
+      `Quick,
+      () =>
+      with_slide_dialogs(() => {
+        let m = List.fold(before, ~init=mk_model(), ~f=apply);
+        let m = apply(apply(m, insert("1")), Save);
+        let m = apply(m, action);
+        let back = leave_and_return(m);
+        check(
+          list(string),
+          "names",
+          ScratchMode.Model.scratchpad_names(slides_of(m)),
+          ScratchMode.Model.scratchpad_names(slides_of(back)),
+        );
+        check(string, "code", text_of(m), text_of(back));
+      })
+    )
+  );
+
+/* The reply is under the new name: with the old one in the stored list, coming
+   back would take the old name's chat, and the next autosave keep it. */
+let renamed_reply_test =
+  test_case("a reply after a rename survives leaving the mode", `Quick, () =>
+    with_slide_dialogs(() => {
+      let m = apply(apply(mk_model(), insert("1")), Save);
+      let m = apply(m, Editors(Scratch(RenameSlide)));
+      let id = current_chat(m);
+      let m = apply(m, assistant(llm_reply("Hello", id)));
+      let back = leave_and_return(m);
+      check(string, "name", "Renamed", current_slide(back).name);
+      check(bool, "reply", true, current_says(back, id, "Hello"));
+      let reloaded = leave_and_return(apply(back, Save));
+      check(bool, "reply saved", true, current_says(reloaded, id, "Hello"));
+    })
+  );
+
+let undo_rename_tests =
+  List.map(
+    [("Scratch", None), ("Documentation", Some(EditorMode.Documentation))],
+    ~f=((label, mode)) =>
+    test_case("undoing a rename in " ++ label, `Quick, () =>
+      with_slide_dialogs(() => {
+        let m =
+          switch (mode) {
+          | Some(mode) => apply(mk_model(), Editors(SwitchMode(mode)))
+          | None => mk_model()
+          };
+        let m = apply(m, Save);
+        let name = current_slide(m).name;
+        let id = current_chat(m);
+        let renamed = apply(m, Editors(Scratch(RenameSlide)));
+        let renamed = apply(renamed, assistant(llm_reply("Hello", id)));
+        /* the autosave that followed the reply */
+        let undone = apply(apply(renamed, Save), undo);
+        let check_slide = (step, expected, m) => {
+          check(string, step ++ ": name", expected, current_slide(m).name);
+          check(bool, step ++ ": reply", true, current_says(m, id, "Hello"));
+        };
+        check_slide("undo", name, undone);
+        check_slide("leave and return", name, leave_and_return(undone));
+        let redone = apply(undone, redo);
+        check_slide("redo", "Renamed", redone);
+        check_slide("leave and return", "Renamed", leave_and_return(redone));
+      })
+    )
   );
 
 /* Steppers */
@@ -3891,12 +4053,9 @@ let tests = (
                     check(
                       list(string),
                       label,
+                      /* its list was stored when the slide was added */
                       leaves
-                        ? [
-                            ScratchMode.Persist.slide_key("scratch", name),
-                            ScratchMode.Persist.meta_key("scratch"),
-                          ]
-                          |> List.sort(~compare=String.compare)
+                        ? [ScratchMode.Persist.slide_key("scratch", name)]
                         : [],
                       List.filter(written, ~f=key =>
                         !String.is_suffix(key, ~suffix=":agent")
@@ -4773,6 +4932,8 @@ let tests = (
       ),
     ]
     @ way_out_tests
-    @ [import_way_out_test],
+    @ slide_list_tests
+    @ undo_rename_tests
+    @ [renamed_reply_test, import_way_out_test],
   ),
 );

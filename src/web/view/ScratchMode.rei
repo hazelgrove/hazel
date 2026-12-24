@@ -66,7 +66,6 @@ module Persist: {
   let meta_key: string => string;
   let slide_key: (string, string) => string;
   let agent_key: (string, string) => string;
-  let is_agent_key: string => bool;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
   let save_chats: (string, Model.t) => unit;

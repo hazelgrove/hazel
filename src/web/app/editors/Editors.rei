@@ -18,8 +18,11 @@ module Model: {
   /* `model`, from the undo history, with the header editors of its exercises
      open or closed as they are now; `from` is what the page shows. */
   let with_present_editing: (~from: t, t) => t;
-  /* What is on screen and in memory among the slides that have chats. */
-  let chat_slides: t => (mode, option((int, list((string, bool)))));
+  /* Whether two pages have the same slides with chats on screen and in
+     memory. */
+  let same_chat_slides: (t, t) => bool;
+  /* Whether a mode's list of slides is unchanged. */
+  let same_slide_names: (t, t) => bool;
   /* The slides of `from` that `model`, in the same mode, no longer has, with
      their chats; and `model` with such chats put back. */
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
@@ -61,6 +64,8 @@ module Store: {
   let save_left: (~instructor_mode: bool, ~from: Model.t, Model.t) => unit;
   /* Saves all lessons with their hidden tests. */
   let save_lessons: Model.t => unit;
+  /* The list of slides, and the one on screen. */
+  let save_slides: Model.t => unit;
   /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
   let reset:
