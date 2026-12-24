@@ -144,10 +144,7 @@ let constructors =
              groups,
              by_name
                ? ctrs
-               : ConstructorMap.map(
-                   Option.map(~f=Typ.subst(ty, binder)),
-                   ctrs,
-                 ),
+               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
            );
          });
     | Unknown(_)
