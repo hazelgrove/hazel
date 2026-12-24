@@ -329,13 +329,13 @@ let start = default_model => {
        crashed, and every reload would crash again. Autosave already skips
        saving then (CrashHandling drops actions during an exception). */
     JsUtil.on_page_leave(() =>
-      if (ShareLink.may_save_on_leave(
+      Option.iter(
+        latest_page^,
+        ~f=
+          Page.Store.save_on_leave(
             ~crashed=Option.is_some(CrashHandling.current_exception^),
-          )) {
-        Option.iter(latest_page^, ~f=page =>
-          HazelDB.kv_journal(() => Page.Store.save(page))
-        );
-      }
+          ),
+      )
     );
     /* A held key is only followed while the window has focus */
     JsUtil.on_window_blur(() =>

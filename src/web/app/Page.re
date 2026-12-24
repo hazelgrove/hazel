@@ -110,15 +110,26 @@ module Store = {
     };
   };
 
+  let save_beside_editors = (m: Model.t): unit => {
+    Globals.Model.save(m.globals);
+    ExplainThisModel.Store.save(m.explain_this);
+  };
+
   let save = (~autosave=false, m: Model.t): unit => {
     Editors.Store.save(
       ~autosave,
       ~instructor_mode=m.globals.settings.instructor_mode,
       m.editors,
     );
-    Globals.Model.save(m.globals);
-    ExplainThisModel.Store.save(m.explain_this);
+    save_beside_editors(m);
   };
+
+  let save_on_leave = (~crashed: bool, m: Model.t): unit =>
+    if (ShareLink.may_save_on_leave(~crashed)) {
+      HazelDB.kv_journal(() => save(m));
+    } else if (!crashed) {
+      HazelDB.kv_journal(() => save_beside_editors(m));
+    };
 
   /* An export reads the store, so the page is saved first. */
   let export_submission =

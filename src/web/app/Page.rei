@@ -18,6 +18,9 @@ module Model: {
 module Store: {
   let load: unit => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  /* Journals what is not saved yet, as the page is left. What a link opened is
+     not saved while the link is in the address, but the settings are. */
+  let save_on_leave: (~crashed: bool, Model.t) => unit;
   /* Saves the page, then downloads all that is saved. */
   let export_submission:
     (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
