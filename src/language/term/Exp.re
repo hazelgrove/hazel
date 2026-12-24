@@ -74,6 +74,17 @@ let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
 let fast_equal_with_annotations_remembering = () =>
   Equality.exp_with_annotations_remembering(fast_equal_settings);
 
+/* #2673's comparison, remembering the pairs it compares for as long as the
+   function made here is held. #2673 makes one for the life of the program. */
+let hashed = () =>
+  EqualityHashed.equality(
+    ~hash_shortcut=true,
+    ~annotations=true,
+    fast_equal_settings,
+  ).
+    exp;
+let fast_equal_hashed_with_annotations = hashed();
+
 let temp: term => t = term => {
   term,
   annotation: IdTagged.IdTag.temp(),

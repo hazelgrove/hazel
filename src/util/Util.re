@@ -16,6 +16,7 @@ module StringUtil = StringUtil;
 module AgentPulse = AgentPulse;
 module Tree = Tree;
 module TimeUtil = TimeUtil;
+module ValueHash = ValueHash;
 module WebUtil = WebUtil;
 module JsUtil = JsUtil;
 module FloatingElement = FloatingElement;

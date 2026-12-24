@@ -4,6 +4,7 @@ module Typ = TermBase.Typ;
 module TPat = TermBase.TPat;
 module Rul = TermBase.Rul;
 module Any = TermBase.Any;
+let drv_equal: (Drv.Any.t, Drv.Any.t) => bool;
 type equality = {
   exp: (Exp.t, Exp.t) => bool,
   pat: (Pat.t, Pat.t) => bool,

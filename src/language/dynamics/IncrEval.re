@@ -349,7 +349,43 @@ let update_maps_after_binding =
 
 type same_elab = (Exp.t, Exp.t) => bool;
 
-let same_elab: unit => same_elab = Exp.fast_equal_with_annotations_remembering;
+/* For measuring: which comparison the reuse check makes, by the environment
+   variable HAZEL_REUSE_CHECK. */
+type reuse_check_variant =
+  /* before #3385 and #2673 */
+  | Plain
+  /* #3385 */
+  | Remembering
+  /* #2673: the hash, and pairs remembered as long as the program runs */
+  | Hashed
+  /* the hash, then #3385's memory */
+  | Hash_then_remembering
+  /* #2673, with its pairs remembered for one evaluation */
+  | Hashed_per_evaluation;
+
+let same_elab_of = (variant: reuse_check_variant): same_elab =>
+  switch (variant) {
+  | Plain => Exp.fast_equal_with_annotations
+  | Remembering => Exp.fast_equal_with_annotations_remembering()
+  | Hashed => Exp.fast_equal_hashed_with_annotations
+  | Hash_then_remembering =>
+    let remembering = Exp.fast_equal_with_annotations_remembering();
+    ((a, b) => Util.ValueHash.same(a, b) || remembering(a, b));
+  | Hashed_per_evaluation => Exp.hashed()
+  };
+
+let reuse_check_variant: reuse_check_variant =
+  switch (Stdlib.Sys.getenv_opt("HAZEL_REUSE_CHECK")) {
+  | Some("plain") => Plain
+  | Some("hashed") => Hashed
+  | Some("hash-then-remembering") => Hash_then_remembering
+  | Some("hashed-per-evaluation") => Hashed_per_evaluation
+  | Some("remembering")
+  | None => Remembering
+  | Some(other) => failwith("HAZEL_REUSE_CHECK: " ++ other)
+  };
+
+let same_elab = (): same_elab => same_elab_of(reuse_check_variant);
 
 let reuse_check =
     (

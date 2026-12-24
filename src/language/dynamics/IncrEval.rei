@@ -86,6 +86,14 @@ type same_elab = (Exp.t, Exp.t) => bool;
 
 /* A new one, that remembers nothing yet: for one evaluation and the reuse pass
    before it. */
+type reuse_check_variant =
+  | Plain
+  | Remembering
+  | Hashed
+  | Hash_then_remembering
+  | Hashed_per_evaluation;
+let same_elab_of: reuse_check_variant => same_elab;
+let reuse_check_variant: reuse_check_variant;
 let same_elab: unit => same_elab;
 
 /* The previous run's entry for an expression, if it still holds. `ascribed` is
