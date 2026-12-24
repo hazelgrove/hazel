@@ -7,6 +7,9 @@ type label_status =
 let label_status: t('e) => label_status;
 /* Whether the entry's label is not known yet: a hole or a malformed label */
 let label_unknown: t('e) => bool;
+let is_explicit_nonlabel: t('e) => bool;
+let drop_explicit_nonlabel:
+  (~on_drop: 'e => 'e=?, list(t('e))) => list(t('e));
 
 /* A written label with its `=`, as Labeled holds them; None if none is
    written */
