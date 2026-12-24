@@ -191,36 +191,39 @@ let constructed = (rs): (string, string) => {
   (String.concat(~sep="\n", decls) ++ "\n", sent);
 };
 
+/* `e` with each function in it left out, as a cast wraps it, and any `?` the
+   same. */
+let plain = (e: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Fun(_)
+    | TypFun(_)
+    | BuiltinFun(_)
+    | FixF(_)
+    | Closure(_) => Exp.fresh(Undefined)
+    /* Any other form is data, or holds it. */
+    | _ => continue(e)
+    };
+  let f_typ = (continue, ty: Typ.t) =>
+    switch (ty.term) {
+    | Unknown(_)
+    | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
+    /* Any other type is what its parts are. */
+    | _ => continue(ty)
+    };
+  TermBase.Exp.map_term(~f_exp, ~f_typ, e);
+};
+
 /* The law of what a list carries: a cast to it leaves each element as it is.
    Evaluation takes this on trust, and skips the cast. What a list inside an
    element carries may say more, as a value may, and the cast gives it another
    type. A function is not seen into: a cast wraps it. Any `?` is the same.
    A constructor carries what its argument is of, and the law is the same. */
-let passes = (e: Exp.t, ty: Typ.t): bool => {
-  let plain = e => {
-    let f_exp = (continue, e: Exp.t) =>
-      switch (e.term) {
-      | Fun(_)
-      | TypFun(_)
-      | BuiltinFun(_)
-      | FixF(_)
-      | Closure(_) => Exp.fresh(Undefined)
-      /* Any other form is data, or holds it. */
-      | _ => continue(e)
-      };
-    let f_typ = (continue, ty: Typ.t) =>
-      switch (ty.term) {
-      | Unknown(_) => Typ.temp(Unknown(Internal))
-      /* Any other type is what its parts are. */
-      | _ => continue(ty)
-      };
-    TermBase.Exp.map_term(~f_exp, ~f_typ, e);
-  };
+let passes = (e: Exp.t, ty: Typ.t): bool =>
   Exp.fast_equal_ignoring_list_types(
     plain(Ascriptions.cast(e, ty)),
     plain(e),
   );
-};
 
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
@@ -555,6 +558,109 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
   );
 };
 
+/* A hole, a function or a constructor sent through casts to a recursive type S
+   and a recursive type function T of its form, whose argument grows with each
+   unrolling. However far the two are unrolled, a new instance comes up. */
+let growing = (rs): string => {
+  let f = Printf.sprintf;
+  let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
+  let form = below(5, rs);
+  /* A recursive type is made of its next instance, and says something of a list. */
+  let made = (next, list) =>
+    switch (form) {
+    | 0 => f("(%s, %s)", next, list)
+    | 1 => f("(%s, %s)", list, next)
+    | 2 => f("Int -> (%s, %s)", next, list)
+    | 3 => f("(%s, %s) -> Int", next, list)
+    | _ => f("+ N + C(%s) + D(%s)", next, list)
+    };
+  let grown = one(["T(T(a))", "T([a])", "T((a, a))", "T(Int -> a)"]);
+  let list = () => one(["[Int]", "[?]", "[(Int, ?)]"]);
+  let types =
+    f(
+      "type T(a) = %s in type S = %s in\n",
+      made(grown, one(["[a]", list()])),
+      made("S", list()),
+    );
+  let ty = () => one(["S", "T(Bool)", "T(?)", "T([Int])"]);
+  let casts = List.init(2 + below(3, rs), ~f=_ => ty());
+  let under = one(["%", "? -> %", "% -> ?", "[%]", "(Int, %)"]);
+  let operand = form == 4 ? one(["?", "C(?)", "D([])"]) : "?";
+  let start =
+    switch (under) {
+    | "? -> %"
+    | "% -> ?" => "(fun x -> ?)"
+    | "[%]" => f("[%s]", operand)
+    | "(Int, %)" => f("(1, %s)", operand)
+    | _ => operand
+    };
+  let type_of = ty =>
+    String.substr_replace_all(under, ~pattern="%", ~with_=ty);
+  types
+  ++ List.fold(casts, ~init=start, ~f=(e, ty) =>
+       f("((%s : ?) : %s)", e, type_of(ty))
+     );
+};
+let comes_to_an_end = (src: string): bool => {
+  let (_, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  ignore(Test_Evaluator_Prelude.evaluate(elab): Exp.t);
+  true;
+};
+
+/* A type function sent through two types of its result, each with its variable in
+   it, and applied; and the same with that type written instead, so that no cast
+   is to a variable. */
+let instantiated = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let rec ty = (~depth) =>
+    switch (below(depth == 0 ? 4 : 7, rs)) {
+    | 0 => "Int"
+    | 1 => "?"
+    | 2
+    | 3 => "%"
+    | 4 => f("(%s, %s)", ty(~depth=depth - 1), ty(~depth=depth - 1))
+    | _ => f("[%s]", ty(~depth=depth - 1))
+    };
+  let (first, last) = (ty(~depth=2), ty(~depth=2));
+  let at = print_ty(random_ty(~depth=1, rs));
+  let body = exp(~size=1, random_ty(rs), rs);
+  let with_ = (name, ty) =>
+    String.substr_replace_all(ty, ~pattern="%", ~with_=name);
+  (
+    f(
+      "let f : ? = ((typfun b -> (%s : ?)) : poly b -> %s) in\nlet f : poly a -> %s = f in f@<%s>",
+      body,
+      with_("b", first),
+      with_("a", last),
+      at,
+    ),
+    f(
+      "(((%s : ?) : %s) : ?) : %s",
+      body,
+      with_(at, first),
+      with_(at, last),
+    ),
+  );
+};
+let gives_the_same = ((src, other): (string, string)): bool => {
+  let value = src =>
+    Test_Evaluator_Prelude.evaluate(
+      snd(StandaloneProgram.statics_and_elab(AtOnce.exp(src))),
+    );
+  let (v, other) = (value(src), value(other));
+  Exp.fast_equal(plain(v), plain(other))
+  || QCheck.Test.fail_reportf(
+       "is: %s\nand the other: %s",
+       QCheck_Util.show_core_exp(v),
+       QCheck_Util.show_core_exp(other),
+     );
+};
+let random_law = (~speed_level, ~count, ~print, ~holds, name, gen) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(~name, ~count, QCheck.make(gen, ~print), holds),
+  );
+
 let random_constructed = (~holds, ~speed_level, ~count, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
@@ -798,6 +904,38 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
     random_casts(~speed_level=`Quick, ~count=25, "random casts in a row"),
     random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
+    random_law(
+      ~speed_level=`Quick,
+      ~count=60,
+      ~print=Fn.id,
+      ~holds=comes_to_an_end,
+      "casts to recursive types whose argument grows",
+      growing,
+    ),
+    random_law(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~print=Fn.id,
+      ~holds=comes_to_an_end,
+      "casts to recursive types whose argument grows, more",
+      growing,
+    ),
+    random_law(
+      ~speed_level=`Quick,
+      ~count=40,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same,
+      "casts to a type variable",
+      instantiated,
+    ),
+    random_law(
+      ~speed_level=`Slow,
+      ~count=2000,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same,
+      "casts to a type variable, more",
+      instantiated,
+    ),
     random_constructed(
       ~holds=casts_as_each_part,
       ~speed_level=`Quick,

@@ -18,12 +18,28 @@ open Util.OptUtil.Syntax;
  either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
  when constructing a new expression structure.
  */
+/* What the free variables of the types of a cast are: types that nothing is known
+   of, each its own. Under a `typfun` that is not applied yet, a cast can be to its
+   variable. In the empty context that would be a `?`, which any type agrees with;
+   a cast from `Int` to `b` fails where `b` is String. */
+let with_variables = (tys: list(Typ.t)): Ctx.t =>
+  List.fold(tys, ~init=Ctx.empty, ~f=(ctx, ty) =>
+    List.fold(Typ.free_vars(ty), ~init=ctx, ~f=(ctx, x) =>
+      Typ.bind_apart(ctx, Var(x) |> TPat.temp)
+    )
+  );
+
 /* What two types say together, which has to hold however the label holes of the
-   program are filled: a cast that goes through must still go through then. So
-   types that differ in a label hole do not meet yet, and a cast between them
-   waits. The same hole on both sides is no difference. */
+   program are filled, and whatever its type variables stand for: a cast that goes
+   through must still go through then. So types that differ in a label hole do not
+   meet yet, and a cast between them waits. The same hole on both sides is no
+   difference. */
 let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, Ctx.empty, ty1, ty2);
+  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+
+/* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
+let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
+  Typ.is_more_precise(with_variables([ty1, ty2]), ty1, ty2);
 
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
@@ -44,7 +60,7 @@ let unchanged = (ds: list('a), ds': list('a)): bool =>
    unfolds at `Bool` to `F(T(Int), Bool)`, which unfolds again, so a match
    statics accepts on a `T(Bool)` is not stuck. */
 let unroll = (ty: Typ.t): option(Typ.t) =>
-  Typ.unfold_recursive(Ctx.empty, ty);
+  Typ.unfold_recursive(with_variables([ty]), ty);
 
 /* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
    unrolling and meets nothing. */
@@ -280,8 +296,7 @@ and is_function = (d: DHExp.t): bool =>
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
   | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_for_good(own, ty))
-    && Typ.is_more_precise(Ctx.empty, own, ty)
+    Option.is_some(meet_for_good(own, ty)) && says_all(own, ty)
   | Some(_)
   | None => false
   };
@@ -354,12 +369,17 @@ let holds_list: Typ.t => bool =
    `([] : [Int]) : [?]` is a list of `?`, and `[] : [Int]` is not. A `?` leaves
    a list as it is. A function's argument goes through the casts the other way
    round. The two types are consistent. Where the answer is not plain it is
-   yes: casts taken one by one are always right. */
+   yes: casts taken one by one are always right.
+
+   It is plain where the types are written out. Two that are not the same as
+   written, one of them recursive, are looked into only to see that they are sums.
+   To go on unrolling them need not end: an argument can grow with each, as in
+   `type T(a) = (T([a]), [Int])`, so that no pair comes up again. Typ.meet has
+   ways to decide such types, or to say that it cannot. */
 let overrides = {
   let compare = (first: Typ.t, last: Typ.t): bool => {
-    /* The pairs looked at so far. Each is looked at once: had one answered yes,
-       that would be the answer, and at a pair on the way here, through an
-       unrolling, the two types only repeat. */
+    /* The pairs looked at so far. Each is looked at once, as one type can be in
+       many places of another: had it answered yes, that would be the answer. */
     let seen = Hashtbl.Poly.create();
     let rec go = (~first: Typ.t, ~last: Typ.t): bool =>
       (holds_list(first) || holds_list(last))
@@ -381,8 +401,7 @@ let overrides = {
       switch (Typ.term_of(first), Typ.term_of(last)) {
       | (Unknown(_), _)
       | (_, Unknown(_)) => false
-      | (List(a), List(b)) =>
-        !Typ.is_more_precise(Ctx.empty, b, a) || go(~first=a, ~last=b)
+      | (List(a), List(b)) => !says_all(b, a) || go(~first=a, ~last=b)
       | (Arrow(a1, r1), Arrow(a2, r2)) =>
         go(~first=a2, ~last=a1) || go(~first=r1, ~last=r2)
       | (Prod(tys1), Prod(tys2)) =>
@@ -400,18 +419,16 @@ let overrides = {
         | Misfit => true
         }
       | (Poly(_, first), Poly(_, last)) => go(~first, ~last)
-      /* A constructor keeps what its types say together (refinement). */
-      | (Sum(_), Sum(_)) => false
-      /* Consistent, so a recursive type's unrolling has the other's form. */
-      | (Rec(_), _)
-      | (_, Rec(_)) =>
-        switch (unroll(first), unroll(last)) {
-        | (Some(first), Some(last)) => go(~first, ~last)
-        | (None, _)
-        | (_, None) => true
+      /* Another form, or one that is not written out */
+      | _ =>
+        switch (
+          Option.map(unroll(first), ~f=Typ.term_of),
+          Option.map(unroll(last), ~f=Typ.term_of),
+        ) {
+        /* A constructor keeps what its types say together (refinement). */
+        | (Some(Sum(_)), Some(Sum(_))) => false
+        | (Some(_) | None, Some(_) | None) => true
         }
-      /* Not plain, such as a recursive family at its arguments. */
-      | _ => true
       };
     go(~first, ~last);
   };
@@ -453,8 +470,7 @@ let refinement: (Typ.t, Typ.t) => option(refinement) =
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
-    Typ.is_more_precise(Ctx.empty, ty_con, ty)
-    && !lifts_after_all(~first=ty_con, ~last=ty)
+    says_all(ty_con, ty) && !lifts_after_all(~first=ty_con, ~last=ty)
       ? Same : To(met);
   });
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
@@ -480,7 +496,7 @@ let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
       Option.is_some(meet_for_good(from, ty))
-      && Typ.is_more_precise(Ctx.empty, from, ty)
+      && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
       && !lifts_after_all(~first=from, ~last=ty)
     );

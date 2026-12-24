@@ -433,6 +433,38 @@ f(fun (r : R) -> 1)|},
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),
+  /* Each unrolling makes a new instance: overrides unrolled them without end. */
+  cast_case(
+    "a constructor between recursive types, one of a growing argument",
+    ~expect=
+      "C(?:(rec S -> (N + C(S)+ D((rec T -> (abs a -> (N + C(T(T(a)))+ D(T(Int)))))([Int])))))",
+    {|type T(a) = + N + C(T(T(a))) + D(T(Int)) in
+type S = + N + C(S) + D(T([Int])) in let v : ? = C(?) in (v : T(Bool))|},
+  ),
+  cast_case(
+    "a tuple between recursive types, one of a growing argument",
+    ~expect=
+      "?:(rec S -> (S, [Int])):(rec T -> (abs a -> (T(T(a)), [Int])))(Bool)",
+    {|type T(a) = (T(T(a)), [Int]) in type S = (S, [Int]) in
+let v : S = ? in let u : ? = v in (u : T(Bool))|},
+  ),
+  cast_case(
+    "a list between recursive types, one of a growing argument",
+    ~expect="[[]]",
+    {|type T(a) = [T(T(a))] in type S = [S] in
+let v : S = [[]] in let u : ? = v in (u : T(Bool))|},
+  ),
+  /* A variable is no `?`: the cast to it is not one with the cast before. */
+  cast_case(
+    "a cast to a type variable, at another type",
+    ~expect="1:String",
+    {|let f : poly a -> a = ((typfun b -> 1) : poly b -> Int) in f@<String>|},
+  ),
+  cast_case(
+    "a cast to a type variable, at the type",
+    ~expect="1",
+    {|let f : poly a -> a = ((typfun b -> 1) : poly b -> Int) in f@<Int>|},
+  ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */
   test_case(
