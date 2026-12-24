@@ -1316,67 +1316,152 @@ let test_worker_decode_failures = () =>
        * that cannot be produced by the typed encoders. */
       let event = data =>
         Js.Unsafe.obj([|("data", Js.Unsafe.inject(data))|]);
-      let dispatch = (worker, handler, evt) =>
-        ignore(
-          Js.Unsafe.meth_call(worker, handler, [|Js.Unsafe.inject(evt)|]),
+      let check_failure = (~ack_first=false, expected, send) =>
+        Exn.protect(
+          ~finally=() => Web.EvalMetrics.sync(~enabled=false),
+          ~f=
+            () => {
+              Web.EvalMetrics.sync(~enabled=true);
+              with_fake_browser(env => {
+                let replies = ref([]);
+                let keys = ["a", "b"];
+                Client.request(
+                  List.map(keys, ~f=k => (k, supersede_value())),
+                  ~on_result=results => replies := replies^ @ results,
+                  ~on_timeout=_ => fail("unexpected timeout"),
+                  ~on_ack=_ => fail("unexpected reuse plan"),
+                  ~on_stream=(_, _) => fail("unexpected stream"),
+                );
+                let worker = List.hd_exn(env.workers^);
+                let req_id =
+                  switch (Client.latest_request^) {
+                  | Some(latest) => latest.request.request_id
+                  | None => fail("expected in-flight request")
+                  };
+                let before_row =
+                  List.find_exn(
+                    Web.EvalMetrics.history^, ~f=(r: Web.EvalMetrics.record) =>
+                    r.id == req_id
+                  );
+                let armed_ids = List.map(env.timers^, ~f=t => t.id);
+                check(
+                  int,
+                  "both deadlines armed",
+                  2,
+                  List.length(armed_ids),
+                );
+                if (ack_first) {
+                  deliver_worker_data(
+                    worker.js,
+                    WorkerServer.Active.encode_response(
+                      WorkerServer.ServerMessage.Ack({ request_id: req_id }),
+                    ),
+                  );
+                };
+                send(worker.js);
+                check(bool, "worker terminated", true, worker.terminated^);
+                check(
+                  bool,
+                  "request cleared",
+                  true,
+                  Option.is_none(Client.latest_request^),
+                );
+                check(
+                  int,
+                  "all deadline timers cleared",
+                  0,
+                  List.length(env.timers^),
+                );
+                List.iter(armed_ids, ~f=id =>
+                  check(
+                    bool,
+                    "deadline timer passed to clearTimeout",
+                    true,
+                    List.mem(env.cleared_timers^, id, ~equal=Int.equal),
+                  )
+                );
+                let after_row =
+                  List.find_exn(
+                    Web.EvalMetrics.history^, ~f=(r: Web.EvalMetrics.record) =>
+                    r.id == req_id
+                  );
+                switch (after_row.status) {
+                | Failure => ()
+                | Pending => fail("expected Failure status, got Pending")
+                | Success => fail("expected Failure status, got Success")
+                | Timeout => fail("expected Failure status, got Timeout")
+                };
+                check(
+                  int,
+                  "metrics entries preserved",
+                  before_row.entries,
+                  after_row.entries,
+                );
+                check(
+                  bool,
+                  "metrics req_bytes preserved",
+                  true,
+                  Core.Byte_units.equal(
+                    before_row.req_bytes,
+                    after_row.req_bytes,
+                  ),
+                );
+                check(
+                  bool,
+                  "metrics latency remains None",
+                  true,
+                  Option.is_none(after_row.latency),
+                );
+                check(
+                  bool,
+                  "metrics eval remains None",
+                  true,
+                  Option.is_none(after_row.eval),
+                );
+                check(
+                  bool,
+                  "metrics resp_bytes remains None",
+                  true,
+                  Option.is_none(after_row.resp_bytes),
+                );
+                check(
+                  list(string),
+                  "all cells",
+                  keys,
+                  List.map(replies^, ~f=fst),
+                );
+                List.iter(replies^, ~f=((_, result)) =>
+                  switch (result) {
+                  | Error(ProgramResult.UnknownException(message)) =>
+                    check(
+                      bool,
+                      "diagnostic contains " ++ expected,
+                      true,
+                      String.is_substring(message, ~substring=expected),
+                    )
+                  | _ => fail("expected a decode error")
+                  }
+                );
+              });
+            },
         );
-      let deliver = (worker, data) =>
-        dispatch(worker, "onmessage", event(data));
-      let check_failure = (expected, send) => {
-        let terminated = ref(false);
-        let worker =
-          Js.Unsafe.obj([|
-            (
-              "terminate",
-              Js.Unsafe.inject(Js.wrap_callback(() => terminated := true)),
-            ),
-          |]);
-        Client.setup_worker_message_handler(worker);
-        Client.worker_ref := Some(worker);
-        let replies = ref([]);
-        let callbacks: Client.callbacks = {
-          on_result: results => replies := replies^ @ results,
-          on_timeout: _ => fail("unexpected timeout"),
-          on_ack: _ => fail("unexpected reuse plan"),
-          on_stream: (_, _) => fail("unexpected stream"),
-        };
-        let keys = ["a", "b"];
-        Client.latest_request := Some(latest_of(1, keys, callbacks));
-        send(worker);
-        check(bool, "worker terminated", true, terminated^);
-        check(
-          bool,
-          "request cleared",
-          true,
-          Option.is_none(Client.latest_request^),
-        );
-        check(list(string), "all cells", keys, List.map(replies^, ~f=fst));
-        List.iter(replies^, ~f=((_, result)) =>
-          switch (result) {
-          | Error(ProgramResult.UnknownException(message)) =>
-            check(
-              bool,
-              "diagnostic contains " ++ expected,
-              true,
-              String.is_substring(message, ~substring=expected),
-            )
-          | _ => fail("expected a decode error")
-          }
-        );
-      };
       check_failure("decode the evaluation worker request", worker =>
         WorkerServer.handle_request(
           ~on_evaluate=_ => fail("evaluated a malformed request"),
           ~post=
-            msg => deliver(worker, WorkerServer.Active.encode_response(msg)),
+            msg =>
+              deliver_worker_data(
+                worker,
+                WorkerServer.Active.encode_response(msg),
+              ),
           Js.Unsafe.get(event("\001truncated"), "data"),
         )
       );
       check_failure("decode the evaluation worker response", worker =>
-        deliver(worker, "truncated")
+        deliver_worker_data(worker, "truncated")
       );
-      check_failure("Evaluation worker failed", worker =>
-        dispatch(worker, "onerror", Js.Unsafe.obj([||]))
+      check_failure(~ack_first=true, "Evaluation worker failed", worker =>
+        dispatch_worker_event(worker, "onerror", Js.Unsafe.obj([||]))
       );
     },
   );
