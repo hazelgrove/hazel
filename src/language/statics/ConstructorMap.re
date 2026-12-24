@@ -235,19 +235,10 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
     switch (venn_regions(same_constructor(eq), m1, m2)) {
     | (inter, [], []) =>
       List.for_all(inter, ~f=((x, y)) => equal_entry(x, y))
-    | _ => false
+    | (_, [_, ..._], _)
+    | (_, _, [_, ..._]) => false
     };
   };
-};
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
