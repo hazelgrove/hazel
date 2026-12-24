@@ -155,8 +155,10 @@ let tests = (
     test_case("Let binding duplicate names records both bindings", `Quick, () =>
       first_of(LetForm, "let (x, x) = (1, 2) in x")
       |> check_step(
-           ~kind=LetBind(["x", "x"]),
-           ~justification="substitution for x, x",
+           /* the step that takes off the value's parentheses substitutes in
+              the pattern first, which renames the second binder */
+           ~kind=LetBind(["x", "x'"]),
+           ~justification="substitution for x, x'",
            ~hover_vars=[],
          )
     ),
