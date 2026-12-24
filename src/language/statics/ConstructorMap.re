@@ -235,7 +235,8 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
     switch (venn_regions(same_constructor(eq), m1, m2)) {
     | (inter, [], []) =>
       List.for_all(inter, ~f=((x, y)) => equal_entry(x, y))
-    | _ => false
+    | (_, [_, ..._], _)
+    | (_, _, [_, ..._]) => false
     };
   };
 };
