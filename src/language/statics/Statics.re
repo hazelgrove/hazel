@@ -873,7 +873,14 @@ and uexp_to_info_map =
         def_elab,
         ty_p,
         ctx_scope:
-          ModuleNames.note(m, ~ctx, ~scope=p_scope.ctx, p, written_def),
+          ModuleNames.note(
+            m,
+            ~ctx,
+            ~scope=p_scope.ctx,
+            ~ana=?ana_pat,
+            p,
+            written_def,
+          ),
         is_rec,
       },
       m,

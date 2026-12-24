@@ -11,4 +11,12 @@
    that of a module of its own, the others stand for it; of `(A.I, A)`, the name
    for `A` is the first. */
 let note:
-  (StaticsBase.Map.t, ~ctx: Ctx.t, ~scope: Ctx.t, Pat.t, Exp.t) => Ctx.t;
+  (
+    StaticsBase.Map.t,
+    ~ctx: Ctx.t,
+    ~scope: Ctx.t,
+    ~ana: Typ.t=?,
+    Pat.t,
+    Exp.t
+  ) =>
+  Ctx.t;

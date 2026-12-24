@@ -85,14 +85,41 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
   };
 };
 
-/* The path each variable of [pat] is bound to, in the order they are bound. */
+/* The path each variable of [pat] is bound to, in the order they are bound.
+   A component checked against a signature expectation ([ana] other than
+   SynSwitch) is annotated and makes a module of its own. */
 let rec paths_of_vars =
-        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((TyVar.t, Typ.t)) =>
+        (ctx: Ctx.t, ~ana: Typ.t, pat: Pat.t, named: Typ.t)
+        : list((TyVar.t, Typ.t)) =>
   switch (pat.term, Typ.term_of(named)) {
   | (Var(x), _) =>
-    is_path(named) ? [(TyVar.at(x, Binder(Pat.rep_id(pat))), named)] : []
-  | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(ctx, pat, named)
+    Typ.is_syn_switch(ana) && is_path(named)
+      ? [(TyVar.at(x, Binder(Pat.rep_id(pat))), named)] : []
+  | (Parens(pat) | Projector(_, pat), _) =>
+    paths_of_vars(ctx, ~ana, pat, named)
   | (Tuple(pats), Prod(_)) =>
+    let ana_by_pat =
+      if (Typ.is_syn_switch(ana)) {
+        Id.Map.empty;
+      } else {
+        let ana_labels =
+          LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, pats);
+        let (ana_pats, modes, _) =
+          LabeledTupleStaticsHelpers.match_entries(
+            ctx,
+            ~expected_labels=ana_labels,
+            ana,
+            pats,
+          );
+        List.fold2_exn(
+          ana_pats, modes, ~init=Id.Map.empty, ~f=(acc, (_, pat), mode) =>
+          Id.Map.set(
+            acc,
+            ~key=Pat.rep_id(TupleEntry.value(pat)),
+            ~data=TupleEntry.value(mode),
+          )
+        );
+      };
     let expected_labels =
       LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, named, pats);
     let (pats, named, _) =
@@ -102,8 +129,16 @@ let rec paths_of_vars =
         named,
         pats,
       );
-    List.map2_exn(pats, named, ~f=((_, pat), named) =>
-      paths_of_vars(ctx, TupleEntry.value(pat), TupleEntry.value(named))
+    List.map2_exn(
+      pats,
+      named,
+      ~f=((_, pat), named) => {
+        let pat = TupleEntry.value(pat);
+        let ana =
+          Id.Map.find(ana_by_pat, Pat.rep_id(pat))
+          |> Option.value(~default=ana);
+        paths_of_vars(ctx, ~ana, pat, TupleEntry.value(named));
+      },
     )
     |> List.concat;
   | (Tuple(_), _)
@@ -142,7 +177,14 @@ let rec depth = (path: Typ.t): int =>
   };
 
 let note =
-    (m: StaticsBase.Map.t, ~ctx: Ctx.t, ~scope: Ctx.t, pat: Pat.t, def: Exp.t)
+    (
+      m: StaticsBase.Map.t,
+      ~ctx: Ctx.t,
+      ~scope: Ctx.t,
+      ~ana: Typ.t=Unknown(SynSwitch) |> Typ.temp,
+      pat: Pat.t,
+      def: Exp.t,
+    )
     : Ctx.t => {
   let is_bound = path =>
     Typ.long_path_root(path)
@@ -152,7 +194,7 @@ let note =
   /* A module before those in it, `P` before `P.A`, whatever the order they are
      bound in: they are named by it. */
   let paths =
-    paths_of_vars(ctx, pat, named_by(m, def))
+    paths_of_vars(ctx, ~ana, pat, named_by(m, def))
     |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
          Int.compare(depth(path1), depth(path2))
        );
