@@ -33,6 +33,11 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
+/* The allowed elements and attributes of what a livelit draws. */
+module HTML: {
+  let t: Typ.t;
+  let attr: Typ.t;
+};
 module Shortcut: {
   let key_mod_typ: Typ.t;
   let chord_typ: Typ.t;

@@ -45,17 +45,7 @@ module JsonADT = {
     };
 
   /* Convert a Hazel expression of the JSON ADT type back to Yojson */
-  /* Recursively strip evaluation wrappers (Parens, Closure, etc.)
-     to get to the underlying value term. */
-  let rec strip_wrappers = (exp: Language.Exp.t): Language.Exp.t =>
-    switch (Exp.term_of(exp)) {
-    | Parens(inner)
-    | Closure(_, inner)
-    | Filter(_, inner)
-    | Asc(inner, _)
-    | Projector(_, inner) => strip_wrappers(inner)
-    | _ => exp
-    };
+  let strip_wrappers = DHExp.strip_value_wrappers;
 
   let cls_name = (exp: Language.Exp.t): string =>
     Exp.show_cls(Exp.cls_of_term(Exp.term_of(exp)));
