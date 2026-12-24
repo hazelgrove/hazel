@@ -16,6 +16,27 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, printed and drawn as a label in
+ * the editor is: the style sheets for code give it its font and color, and a
+ * name that needs backticks has them. */
+let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
+  utility.term_to_seg(~inline=true, Label(Label.temp(Label(name))));
+
+/* In code columns */
+let heading_width = (utility: utility, name: LabeledTuple.label): int =>
+  heading_seg(utility, name)
+  |> utility.seg_to_string
+  |> Unicode.Width.columns_of_string;
+
+let heading_view =
+    (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
+  Node.span(
+    ~attrs=[Attr.classes(["column-label"])],
+    [view_seg(Sort.Label, heading_seg(utility, name))],
+  );
+
 /* A column is numeric when every cell is printed as a number: a literal,
  * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can

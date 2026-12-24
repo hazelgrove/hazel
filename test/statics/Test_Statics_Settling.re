@@ -213,7 +213,11 @@ let ascriptions_exp = (name, exp, n) =>
     `Quick,
     () => {
       let (_, elab) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          Lazy.force(exp),
+        );
       let count = ref(0);
       let _ =
         Exp.map_term(
@@ -233,7 +237,7 @@ let ascriptions_exp = (name, exp, n) =>
 
 /* The elaboration of `program` has `n` ascriptions. */
 let ascriptions = (name, program, n) =>
-  ascriptions_exp(name, parse_exp(program), n);
+  ascriptions_exp(name, lazy(parse_exp(program)), n);
 
 /* A binder that conflicts with what is expected in one part still takes
    what is expected of the others. */
@@ -1655,19 +1659,21 @@ let tests = (
     ),
     ascriptions_exp(
       "An annotation does not repeat the ascription inside a projector",
-      Exp.fresh(
-        Asc(
-          Exp.fresh(
-            Projector(
-              {
-                kind: Fold,
-                model: "",
-              },
-              parse_exp("(1, 2)"),
+      lazy(
+        Exp.fresh(
+          Asc(
+            Exp.fresh(
+              Projector(
+                {
+                  kind: Fold,
+                  model: "",
+                },
+                parse_exp("(1, 2)"),
+              ),
             ),
+            T.(prod([int(), int(), int()])),
           ),
-          T.(prod([int(), int(), int()])),
-        ),
+        )
       ),
       1,
     ),
