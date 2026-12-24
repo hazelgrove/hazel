@@ -4,9 +4,9 @@ exception Invalid_mold;
 exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
-let label: t => Label.t;
+let label: t => FormLabel.t;
 let mold: t => Mold.t;
-let has_label: (t, Label.t) => bool;
+let has_label: (t, FormLabel.t) => bool;
 let arity: t => int;
 let token: (t, int) => Token.t;
 let single_token: t => option(Token.t);

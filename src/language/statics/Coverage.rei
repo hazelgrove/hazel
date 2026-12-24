@@ -115,14 +115,15 @@ module Submatrices: {
   let rev: t => t;
   let empty: t;
   let add_redundant_row_if: (bool, int, list(int)) => list(int);
-  let seen: (Matrix.t, Ctr.all_ctrs) => Seen.t;
+  let seen: (~may_miss: Core.Int.Set.t, Matrix.t, Ctr.all_ctrs) => Seen.t;
   let add_row:
     (int, list(Matrix.col), option(Matrix.t)) => option(Matrix.t);
   let add_col: (list('a), 'a) => list('a);
   let update_ctrs:
     (Ctr.t, int, list(Matrix.col), Ctr.Map.t(Matrix.t)) =>
     Ctr.Map.t(Matrix.t);
-  let of_matrix: (Matrix.t, Typ.t, Ctr.all_ctrs) => t;
+  let of_matrix:
+    (~may_miss: Core.Int.Set.t, Matrix.t, Typ.t, Ctr.all_ctrs) => t;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {
