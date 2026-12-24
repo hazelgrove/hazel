@@ -355,11 +355,10 @@ module Persist = {
     };
   };
 
-  /* For when slides are about to leave the page. The page holds the only up to
-     date copy of their chats, which undo does not restore, and autosave may not
-     have run since they changed; it also saves only the current slide. */
-  let save_before_leaving = (prefix: string, model: Model.t): unit => {
-    save_current(prefix, model);
+  /* Save only the chats of loaded slides, without touching the stored slide
+     list or code: used before undo/redo or deleting a slide, when the
+     outgoing page's slides should not overwrite storage. */
+  let save_chats = (prefix: string, model: Model.t): unit =>
     List.iter(model.scratchpads, ~f=(sp: Scratchpad.t) =>
       switch (sp.dormant, sp.kind) {
       | (false, Code({ agent, _ })) =>
@@ -368,6 +367,14 @@ module Persist = {
       | (true, _) => ()
       }
     );
+
+  /* For when slides are about to leave the page on a mode switch. The page
+     holds the only up to date copy of their chats, which undo does not
+     restore, and autosave may not have run since they changed; it also saves
+     only the current slide. */
+  let save_before_leaving = (prefix: string, model: Model.t): unit => {
+    save_current(prefix, model);
+    save_chats(prefix, model);
   };
 
   let load_scratchpad =
@@ -986,10 +993,7 @@ module Update = {
       if (confirmed) {
         WorkerClient.cancel();
         /* undo brings the slide back, with its chats as stored */
-        Persist.save_before_leaving(
-          is_documentation ? "doc" : "scratch",
-          model,
-        );
+        Persist.save_chats(is_documentation ? "doc" : "scratch", model);
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
