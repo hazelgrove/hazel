@@ -268,7 +268,7 @@ let projector_clss =
       ~id: Id.t,
       { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
-  ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
+  ["projector", ProjectorCore.Kind.name(kind), Sort.class_of(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
