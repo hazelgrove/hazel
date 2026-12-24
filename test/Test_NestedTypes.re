@@ -26,8 +26,15 @@ let nest = {
   annotation: "Nest(Int)",
   value: (n, inner) => around(n, "More(", ")", inner),
 };
+/* Which constructor is written first is to change no answer and no time. */
+let nest_last = {
+  ...nest,
+  name: "Nest, End last",
+  def: "type Nest(T) = + More(Nest((T, T))) + End(T) in ",
+};
 let families = [
   nest,
+  nest_last,
   {
     name: "Stuff",
     def: "type Stuff(T) = + Value(T) + Nested(Stuff(Stuff(T))) in ",
@@ -168,13 +175,13 @@ let places: list((string, (family, int) => string)) = [
 
 /* 30 levels written out are a billion parts, so a place that does not cut the
    type, or goes through all it is, does not end. */
-let deep =
-  List.map(places, ~f=((place, show)) =>
+let deep = {
+  let at = (family, (place, show)) =>
     test_case(
-      "30 levels: " ++ place,
+      "30 levels of " ++ family.name ++ ": " ++ place,
       `Quick,
       () => {
-        let length = String.length(show(nest, 30));
+        let length = String.length(show(family, 30));
         check(
           bool,
           Printf.sprintf("%d characters", length),
@@ -182,7 +189,77 @@ let deep =
           0 < length && length < 3000,
         );
       },
-    )
+    );
+  List.map(places, ~f=at(nest)) @ [at(nest_last, List.hd_exn(places))];
+};
+
+/* A meet of two such types looks into `End` before `More`, whichever is written
+   first: `End` tells two types apart at once, and `More` only after as many
+   calls as a meet follows. */
+let orders =
+  test_case(
+    "a meet takes as long with the constructors in either order",
+    `Quick,
+    () => {
+      let def = (~end_last, name, end_, more) => {
+        let entries = [
+          Printf.sprintf("+ End(%s)", end_),
+          Printf.sprintf("+ More(%s(%s))", name, more),
+        ];
+        Printf.sprintf(
+          "type %s(T) = %s in ",
+          name,
+          String.concat(~sep=" ", end_last ? List.rev(entries) : entries),
+        );
+      };
+      let arg = around(20, "D(", ")", "Int");
+      /* Whether Nest and Other meet, and the types looked at for it. */
+      let meets = (~end_last, ~other_last, end_, more) => {
+        let src =
+          "type D(T) = (T, T) in "
+          ++ def(~end_last, "Nest", "T", "(T, T)")
+          ++ def(~end_last=other_last, "Other", end_, more)
+          ++ Printf.sprintf(
+               "let x : Nest(%s) -> Other(%s) = ? in x",
+               arg,
+               arg,
+             );
+        let { ana, ctx, _ }: Info.exp = hole_in(fst(statics(src)));
+        switch (Typ.term_of(ana)) {
+        | Arrow(nest, other) =>
+          let before = TypWalk.work^;
+          let met = Option.is_some(Typ.meet(ctx, nest, other));
+          (met, TypWalk.work^ - before);
+        /* The program annotates a function. */
+        | _ => fail("no function")
+        };
+      };
+      List.iter(
+        [
+          ("the same", "T", "(T, T)", true),
+          ("another End", "[T]", "(T, T)", false),
+          ("another More", "T", "(T, Int)", false),
+        ],
+        ~f=((name, end_, more, expected)) => {
+          let (met, work) =
+            meets(~end_last=false, ~other_last=false, end_, more);
+          check(bool, name, expected, met);
+          List.iter(
+            [(true, true), (true, false), (false, true)],
+            ~f=((end_last, other_last)) => {
+              let (met, work') = meets(~end_last, ~other_last, end_, more);
+              check(bool, name ++ ", in another order", expected, met);
+              check(
+                bool,
+                Printf.sprintf("%s: %d types, then %d", name, work, work'),
+                true,
+                work' <= 2 * work && work <= 2 * work',
+              );
+            },
+          );
+        },
+      );
+    },
   );
 
 /* The nodes built, the types looked at and the characters written, at [n] levels
@@ -867,5 +944,5 @@ let messages =
 
 let tests = (
   "NestedTypes",
-  deep @ growth @ cuts @ walks @ [copied, messages],
+  deep @ [orders] @ growth @ cuts @ walks @ [copied, messages],
 );

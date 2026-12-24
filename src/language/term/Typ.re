@@ -5137,7 +5137,10 @@ and meet_terms =
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
-      let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
+      /* Below a growing call only: before the first one no limit can run out. Not
+         [spend]: it goes through no more than the arguments counted there. */
+      let size = ty => growing > 0 ? size_up_to(max_growing_work, ty) : 0;
+      let+ sm = ConstructorMap.meet(~size, equal, part, sm1, sm2);
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
