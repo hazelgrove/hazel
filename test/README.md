@@ -146,8 +146,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and a second, small executable, `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check. The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts.
+- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure
@@ -193,6 +193,10 @@ It holds steps and nodes for:
 - a list of labeled tuples passed repeatedly through a typed parameter
   (`typed_rows`), which should cross as itself rather than be copied (#2679):
   a copy costs no extra steps, so only its node budget would catch it.
+
+It also holds the editor to no nodes, and no new statics, for a caret move and
+for a key pressed while statics waits, at 100 and at 400 bindings, with and
+without `probe_all`: work at every key that nothing needs.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
