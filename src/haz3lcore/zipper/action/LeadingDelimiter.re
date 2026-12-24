@@ -183,18 +183,43 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
 
 /* Normal typing inside a token cannot change a leading delimiter.
    Inspect both sides of the edit: an opener or a completed rule can
-   change a delimiter on a distant line. At a child boundary the
-   neighboring shard is in the parent, outside the siblings. */
+   change a delimiter on a distant line. Skip whitespace and grout so
+   deleting whitespace after a leading delimiter (merging `in ¦x` or
+   `in\n¦x` into `inx`) still sees the delimiter. At a child boundary
+   the neighboring shard is in the parent, outside the siblings. */
 let touches_delimiter = (z: Zipper.t) => {
+  let rec last_non_ws = (found: option(Piece.t), xs: Segment.t) =>
+    switch (xs) {
+    | [] => found
+    | [Piece.Secondary({ content: Whitespace(_), _ }) | Grout(_), ...rest] =>
+      last_non_ws(found, rest)
+    | [
+        (Tile(_) | Secondary({ content: Comment(_), _ }) | Projector(_)) as p,
+        ...rest,
+      ] =>
+      last_non_ws(Some(p), rest)
+    };
+  let rec first_non_ws = (xs: Segment.t) =>
+    switch (xs) {
+    | [] => None
+    | [Piece.Secondary({ content: Whitespace(_), _ }) | Grout(_), ...rest] =>
+      first_non_ws(rest)
+    | [
+        (Tile(_) | Secondary({ content: Comment(_), _ }) | Projector(_)) as p,
+        ..._,
+      ] =>
+      Some(p)
+    };
   let candidate = (p: option(Piece.t)) =>
     switch (p) {
     | Some(Tile(t)) => Tile.is_multidelimiter(t) || Tile.is_comma(t)
     | Some(Grout(_) | Secondary(_) | Projector(_)) => false
     | None => !List.is_empty(z.relatives.ancestors)
     };
+  let (l, r) = z.relatives.siblings;
   !Selection.is_empty(z.selection)
-  || candidate(Siblings.neighbor(Left, z.relatives.siblings))
-  || candidate(Siblings.neighbor(Right, z.relatives.siblings));
+  || candidate(last_non_ws(None, l))
+  || candidate(first_non_ws(r));
 };
 
 /* Undo a clamped shift only if the same comment is moving back and

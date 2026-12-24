@@ -721,9 +721,9 @@ let rec go =
             | `Other => Some(z)
             }
           );
-      LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-        del_run(z) |> Option.map(~f=maybe_reassoc)
-      )
+      del_run(z)
+      |> Option.map(~f=maybe_reassoc)
+      |> Option.map(~f=after_edit(~edit=Deletion, ~before=z))
       |> return(Cant_destruct);
     | None =>
       let comment_join =
