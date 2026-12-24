@@ -100,6 +100,7 @@ let label_claim: TupleEntry.t(t) => TupleEntry.claim;
    takes none, whatever its type becomes. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
 let map_entry: (t => t, TupleEntry.t(t)) => TupleEntry.t(t);
+let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
    are filled (TupleEntry.line_up) */

@@ -247,6 +247,25 @@ module LetPatternLabels = {
         "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
       ],
     ),
+    /* With a tuple for a binder, the body's label had no error. */
+    marks(
+      "A fix of a type without a label takes none",
+      "let t : ((?), Int) = fix (p) -> (a=1, 2) in t",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    marks(
+      "Also with a tuple for its binder",
+      "let t : ((?), Int) = fix ((x, y)) -> (a=1, 2) in t",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    marks(
+      "And where the binder's own type fits only in part",
+      "let t : ((?), Int) = fix ((x, y) : (?, Bool)) -> (a=1, true) in 0",
+      [
+        "Expecting type Int but got inconsistent type Bool",
+        "Unexpected label a; no labels were expected",
+      ],
+    ),
     /* 2782/F149 */
     marks(
       "Also with a `_` alone",
