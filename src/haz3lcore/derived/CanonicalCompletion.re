@@ -1221,6 +1221,35 @@ let rule_chain_spans =
   go(sk);
 };
 
+/* a complete rule outside any case: a case that lost both its words. The
+   rule's skel takes the level it is on for its scrutinee and arms, so where
+   the case goes is read off the whole level */
+let is_orphaned_rule = (~sort: Sort.t, p: Piece.t): bool =>
+  switch (sort, p) {
+  | (Exp | Any, Tile(t)) => Tile.is_case_rule(t) && Tile.is_complete(t)
+  | (Exp | Any, Grout(_) | Secondary(_) | Projector(_))
+  | (Pat | Typ | TPat | Rul | Mod | Sig | MPat | Drv(_), _) => false
+  };
+let rec has_orphaned_rule = (~sort: Sort.t, seg: Segment.t): bool =>
+  List.exists(
+    ~f=
+      (p: Piece.t) =>
+        is_orphaned_rule(~sort, p)
+        || (
+          switch (p) {
+          | Tile(t) =>
+            List.exists(
+              ~f=((sort, kid)) => has_orphaned_rule(~sort, kid),
+              Tile.sorted_children(t),
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false
+          }
+        ),
+    seg,
+  );
+
 /* Insert pieces before the given indices (computed against the
  * original segment), materialized in one pass. */
 let splice_at_indices =
@@ -2555,7 +2584,10 @@ let closes_member = (seg: Segment.t): bool => {
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
   switch (Segment.incomplete_tiles_deep(item)) {
-  | [] when !has_open_slot(~sort, ~follows, item) => {
+  | []
+      when
+        !has_open_slot(~sort, ~follows, item)
+        && !has_orphaned_rule(~sort, item) => {
       completed_seg: item,
       shard_records: [],
       insertions: [],
@@ -2639,6 +2671,8 @@ and complete_members =
      editor molds a `;` under it Exp-sorted), so the chain is the
      incompleteness's extent, not the member's */
   let mod_semi = List.exists(~f=Piece.is_semi);
+  /* a rule on a member's own level belongs to no case */
+  let rule = List.exists(~f=is_orphaned_rule(~sort=Exp));
   /* an open slot at the item's own member level is not its parts' */
   let own_open = at_members(sort) && !List.is_empty(open_slots(item));
   switch (own_open ? None : ItemSpans.module_item(~root=sort, ~line, item)) {
@@ -2650,7 +2684,9 @@ and complete_members =
         ? ItemSpans.chain_item(~line, item) : None
     ) {
     | Some((items, put, line))
-        when holds_all(items) && !List.exists(~f=mod_semi, items) =>
+        when
+          holds_all(items)
+          && !List.exists(~f=seg => mod_semi(seg) || rule(seg), items) =>
       compose(~sort=Sort.Exp, ~line, items, put)
     | _ => None
     }
@@ -2664,6 +2700,10 @@ and complete_members =
    mid-line */
 and complete_slices =
     (~line=None, ~sort, items: list(Segment.t)): list(completion_result) => {
+  /* an orphaned rule's case can span the level: it completes whole */
+  let items =
+    List.exists(~f=List.exists(~f=is_orphaned_rule(~sort)), items)
+      ? [List.concat(items)] : items;
   let units =
     at_members(sort)
       ? List.fold_left(

@@ -33,7 +33,7 @@ module Broken = {
 
   let rec expression = (r, ~indent, depth): list(token) => {
     let sub = () => expression(r, ~indent, depth - 1);
-    switch (depth <= 0 ? 0 : int(r, 11)) {
+    switch (depth <= 0 ? 0 : int(r, 12)) {
     | 1 => delim("(") @ sub() @ delim(")")
     | 2 => delim("[") @ sub() @ word(", ") @ sub() @ delim("]")
     | 3
@@ -61,6 +61,14 @@ module Broken = {
       @ word(" ")
       @ sub()
     | 9 => sub() @ word(" + ") @ sub()
+    | 11 =>
+      delim("case")
+      @ word(" ")
+      @ sub()
+      @ word(" | 1 => ")
+      @ sub()
+      @ word(" ")
+      @ delim("end")
     | 10 => delim("fun") @ word(" x ") @ delim("->") @ word(" ") @ sub()
     | _ => word(pick(r, ["1", "2", "x"]))
     };
@@ -122,7 +130,21 @@ module Broken = {
       ~equal=String.equal,
     );
 
-  /* a program, and which of its tokens to delete: one or two openers */
+  /* the `end` of the `case` or `test` at [i] */
+  let end_of = (tokens: list(token), i: int): option(int) => {
+    let rec go = (j, depth, ts: list(token)) =>
+      switch (ts) {
+      | [] => None
+      | [{ text: "case" | "test", _ }, ...ts] => go(j + 1, depth + 1, ts)
+      | [{ text: "end", _ }, ...ts] =>
+        depth == 0 ? Some(j) : go(j + 1, depth - 1, ts)
+      | [_, ...ts] => go(j + 1, depth, ts)
+      };
+    go(i + 1, 0, List.drop(tokens, i + 1));
+  };
+
+  /* a program, and which of its tokens to delete: one or two openers, and
+     of a `case` its `end` too, or not */
   let source = (~root, seed: int): (list(token), list(int)) => {
     let r = Stdlib.Random.State.make([|seed|]);
     let tokens = program(r, ~root);
@@ -134,7 +156,17 @@ module Broken = {
       tokens,
       List.is_empty(at)
         ? []
-        : List.init(1 + int(r, 2), ~f=_ => pick(r, at))
+        : List.init(
+            1 + int(r, 2),
+            ~f=_ => {
+              let i = pick(r, at);
+              let both =
+                String.equal(List.nth_exn(tokens, i).text, "case")
+                && Stdlib.Random.State.bool(r);
+              both ? [i, ...Option.to_list(end_of(tokens, i))] : [i];
+            },
+          )
+          |> List.concat
           |> List.dedup_and_sort(~compare=Int.compare),
     );
   };
@@ -331,10 +363,56 @@ let member_two_case =
     )
   );
 
+/* a case that lost both its words: it takes the level its rule is on, not
+   the item its rule is in */
+let orphaned_rules = [
+  ("alone", "", " x | 1 => 2 ", "", "case x | 1 => 2 end"),
+  (
+    "below a `let`",
+    "let f = 1 in\n",
+    " x | 1 => 2 ",
+    "",
+    "case let f = 1 in x | 1 => 2 end",
+  ),
+  (
+    "between `;`s",
+    "a;\n",
+    " x | 1 => 2 ",
+    ";\nb",
+    "case a; x | 1 => 2; b end",
+  ),
+  (
+    "in a definition",
+    "let y = 1 in\nlet f = ",
+    " x | 1 => 2 ",
+    " in\nf",
+    "let y = 1 in let f = case x | 1 => 2 end in f",
+  ),
+];
+let orphaned_rule = ((name, above, rule, below, want)) =>
+  test_case("a rule without its case, " ++ name, `Quick, () =>
+    completes(
+      ~root=Exp,
+      Broken.(
+        deleted(
+          ~root=Exp,
+          word(above)
+          @ delim("case")
+          @ word(rule)
+          @ delim("end")
+          @ word(below),
+          [1, 3],
+        )
+      ),
+      want,
+    )
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
   @ List.map(~f=member_case, member_openers)
+  @ List.map(~f=orphaned_rule, orphaned_rules)
   @ [
     member_two_case,
     law(~speed_level=`Quick, ~count=100),
