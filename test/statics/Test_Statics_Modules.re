@@ -389,12 +389,11 @@ let test_limitation_sig_too_narrow =
     |> parse_exp,
   );
 
-/* Sec 26: Label mismatch with hole type produces no error (limitation) */
-let test_limitation_label_mismatch_hole =
-  fully_consistent_typecheck(
-    "Limitation: label mismatch with hole type has no error",
-    {|let m : { let x : ? } = { let y = 1 } in m|},
-    Some(prod_entries([labeled("x", unknown(Hole(EmptyHole)))])),
+/* Sec 26: The module is not taken for the value of `x` */
+let test_label_mismatch_hole =
+  inconsistent_typecheck(
+    "Label mismatch with hole type",
+    {|let m : { let x : ? } = { let y = 1 } in m|} |> parse_exp,
   );
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -995,6 +994,56 @@ let test_sig_items_do_not_name_types_below =
     {|type S = {let x : T; type T = Bool} in 1|},
   );
 
+/* `module M : S` in a signature: a field, as `let` declares one, whose name may
+   be capitalized. */
+let test_sig_module =
+  fully_consistent_typecheck(
+    "A signature declares a module",
+    {|module M : { module N : { let x : Int }; let y : Bool } = { module N = { let x = 1 }; let y = true } in M.N|},
+    Some(prod_entries([labeled("x", int())])),
+  );
+
+let test_sig_module_as_let =
+  Alcotest.test_case("A signature's module is read like a let", `Quick, () =>
+    List.iter(
+      [
+        ("module n : { let x : Int }", "let n : { let x : Int }"),
+        ("type T = Bool; module n : [T]", "type T = Bool; let n : [T]"),
+        ("module n : ?", "let n : ?"),
+        ("module n", "let n"),
+      ],
+      ~f=((module_, let_)) => {
+        let read = item =>
+          Language.Typ.normalize(
+            Language.Ctx.empty,
+            parse_typ("{ " ++ item ++ "; let y : Int }"),
+          );
+        Alcotest.check(testable_typ, module_, read(let_), read(module_));
+      },
+    )
+  );
+
+let test_sig_module_names_types_above =
+  reports_errors(
+    0,
+    "A signature's module names the types declared above it",
+    {|type T = Int in
+module M : {
+  type T = Bool;
+  module N : { let x : T; type T = String; let y : T }
+} = {
+  module N = { let x = true; let y = "" }
+} in
+(M.N.x && true, M.N.y ++ "")|},
+  );
+
+let test_sig_module_unknown =
+  reports_errors(
+    0,
+    "A module declared without a signature may be any",
+    {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
+  );
+
 let test_sig_shadowing_does_not_capture_outer_poly =
   reports_errors(
     1,
@@ -1021,6 +1070,34 @@ let test_sig_recursive_sig_member =
     1,
     "A signature's type member that is a signature may name itself",
     {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
+  );
+
+let test_sig_shadowed_module_item_not_checked =
+  reports_errors(
+    0,
+    "A module shadowed by a later one of its name is not checked against the signature",
+    {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
+  );
+
+let test_sig_shadowed_let_item_not_checked =
+  reports_errors(
+    0,
+    "A value shadowed by a later one of its name is not checked against the signature",
+    {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
+  );
+
+let test_sig_last_item_checked =
+  reports_errors(
+    1,
+    "The last item of a name is checked against the signature",
+    {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
+  );
+
+let test_name_twice_in_pattern =
+  reports_errors(
+    2,
+    "A name bound twice by one pattern is an error at each, and nowhere else",
+    {|let m = { let (x, x) = (1, 2); let y = 1 } in m.y|},
   );
 
 /* Modules still capture type names in the ways below (known gaps, #2732):
@@ -1214,6 +1291,84 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_module_reordered_members_match_sig =
+  Alcotest.test_case(
+    "A module's members match its signature regardless of order", `Quick, () =>
+    List.iter(
+      [
+        {|module M : { let x : Int; let y : Bool } = { let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module M : { let x : Int; let y : Bool } = { let x = "first"; let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module Outer : { module A : { let x : Int }; module B : { let y : Bool } } = { module B = { let y = true }; module A = { let x = 1 } } in (Outer.A.x, Outer.B.y)|},
+        {|let f = fun (m : { let x : Int; let y : Bool }) -> (m.x, m.y) in f({ let y = true; let x = 1 })|},
+      ],
+      ~f=src =>
+      Alcotest.check(
+        Alcotest.int,
+        src,
+        0,
+        src |> parse_exp |> statics |> errors |> List.length,
+      )
+    )
+  );
+
+let test_name_twice_in_sig =
+  Alcotest.test_case(
+    "A name twice in a signature is an error at the second, whatever it names",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "{ let x : Int; let x : Bool }",
+        "{ let x : Int; module x : { let a : Bool } }",
+        "{ module x : { let a : Bool }; let x : Int }",
+        "{ module x : { let a : Int }; module x : { let a : Bool } }",
+      ],
+      ~f=signature => {
+        let exp =
+          parse_exp("module M : " ++ signature ++ " = { let x = ? } in M");
+        let second = ref([]);
+        ignore(
+          Language.TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, ty) => {
+                switch (ty.term) {
+                | Sig([_, item]) =>
+                  second :=
+                    (
+                      switch (Language.ModuleHelpers.signature_name(item)) {
+                      | Some((_, Pat(p))) => [Language.IdTagged.rep_id(p)]
+                      | Some((_, MPat(mp))) => [
+                          Language.IdTagged.rep_id(mp),
+                        ]
+                      | Some(_)
+                      | None => []
+                      }
+                    )
+                /* Only the signature has two items. */
+                | _ => ()
+                };
+                continue(ty);
+              },
+            exp,
+          ),
+        );
+        Alcotest.(
+          check(
+            list(pair(testable(Util.Id.pp, Util.Id.equal), list(string))),
+          )
+        )(
+          signature,
+          List.map(second^, ~f=id => (id, ["DuplicateLabel"])),
+          statics(exp)
+          |> errors
+          |> List.map(~f=((id, marks)) =>
+               (id, List.map(marks, ~f=Language.Mark.Variants.to_name))
+             ),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1269,7 +1424,7 @@ let tests = (
     test_limitation_extra_member,
     test_limitation_extra_member_multi,
     test_limitation_sig_too_narrow,
-    test_limitation_label_mismatch_hole,
+    test_label_mismatch_hole,
     /* Module keyword tests */
     test_module_keyword_lowercase,
     test_module_keyword_capitalized,
@@ -1337,6 +1492,14 @@ let tests = (
     test_sig_type_members_by_definition,
     test_sig_items_name_types_above,
     test_sig_items_do_not_name_types_below,
+    test_sig_module,
+    test_sig_module_as_let,
+    test_sig_module_names_types_above,
+    test_sig_module_unknown,
+    test_sig_shadowed_module_item_not_checked,
+    test_sig_shadowed_let_item_not_checked,
+    test_sig_last_item_checked,
+    test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
     test_sig_unbound_not_captured_by_later_member,
@@ -1358,5 +1521,7 @@ let tests = (
     test_let_sig_unbound_type_reported_once,
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
+    test_module_reordered_members_match_sig,
+    test_name_twice_in_sig,
   ],
 );

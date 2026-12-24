@@ -1459,6 +1459,7 @@ and resolve_vars_in_sig =
         let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
         (ctx, (SigType(tp, def): TermBase.Sig.term) |> rewrap);
       | SigLet(_)
+      | SigModule(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
@@ -1600,6 +1601,7 @@ let show_vars_in_applied =
         switch (item.term) {
         | SigType(tp, def) => in_decl(ctx, tp, def)
         | SigLet(_)
+        | SigModule(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => (
@@ -1931,7 +1933,8 @@ let written_apart_by =
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | SigLet(_) => []
+        | SigLet(_)
+        | SigModule(_) => []
         }
       )
     | Var(_)
@@ -2471,6 +2474,19 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
+/* As [sig_let_field], for the item `module M : T` or `module M`. */
+let rec sig_module_field =
+        (mp: TermBase.MPat.t): option((Var.t, option(t))) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(name) => Some((name, None))
+  | Asc(mp, typ) =>
+    sig_module_field(mp)
+    |> Option.map(~f=((name, _)) => (name, Some(typ)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
 [@deriving show({ with_path: false })]
 type alias_def =
   | Plain
@@ -2586,21 +2602,24 @@ and sig_fields = (ctx, items: list(TermBase.Sig.t)): list(TupleEntry.t(t)) => {
     List.fold(members, ~init=desugar_sig(ctx, ty), ~f=(ty, (tp, def)) =>
       subst(def, tp, ty)
     );
+  let field = (members, (name, typ)) =>
+    labeled_entry(
+      name,
+      switch (typ) {
+      | Some(typ) => inside(members, typ)
+      | None => Unknown(Internal) |> temp
+      },
+    );
   let (_, fields) =
     List.fold_map(items, ~init=[], ~f=(members, item) =>
       switch (item.term) {
       | SigLet(pat) => (
           members,
-          sig_let_field(pat)
-          |> Option.map(~f=((name, typ)) =>
-               labeled_entry(
-                 name,
-                 switch (typ) {
-                 | Some(typ) => inside(members, typ)
-                 | None => Unknown(Internal) |> temp
-                 },
-               )
-             ),
+          Option.map(sig_let_field(pat), ~f=field(members)),
+        )
+      | SigModule(mp) => (
+          members,
+          Option.map(sig_module_field(mp), ~f=field(members)),
         )
       | SigType(tp, def) => (
           Option.to_list(sig_type_member(tp, desugar_sig(ctx, def)))
@@ -5986,6 +6005,7 @@ let rec print_written = (ty: t): string =>
         )
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
+      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"
@@ -5993,6 +6013,14 @@ let rec print_written = (ty: t): string =>
     "{ "
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
+  }
+and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(x) => x
+  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => "?"
   }
 and ctr_pretty_print =
   fun
