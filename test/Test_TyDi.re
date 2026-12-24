@@ -597,6 +597,21 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_test(
+      ~name="Qualified type: through a second name of the module",
+      ~code="module Mod = { type MyType = Int } in module N = Mod in let x : N.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="Qualified type: one that the signature leaves out",
+      ~code="module Mod : { type T = Int } = { type T = Int; type MyType = Int } in let x : Mod.My¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: one of a sub-module",
+      ~code="module P = { module Mod = { type MyType = Int } } in let x : P.Mod.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label no match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.Z¦",
       ~expect=None,
@@ -662,6 +677,16 @@ let suppression_tests = (
       ~name="Dot position suppresses general suggestions",
       ~code="let m : (x=Int) = (x=1) in let ab = 1 in m.a¦",
       ~expect=None /* "ab" from context is suppressed */
+    ),
+    tydi_test(
+      ~name="Dot position: a member that the signature leaves out",
+      ~code="module M : { let x : Int } = { let abc = 1; let x = abc } in M.a¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Dot position: a member beside those left out, by a second name",
+      ~code="module M : { let abc : Int } = { let abd = 1; let abc = 2 } in module N = M in N.ab¦",
+      ~expect=Some("c"),
     ),
     /* A label is offered only the tuple's labels, so a prefix none of them
        extends gets no suggestion */

@@ -102,6 +102,24 @@ let codes = (names: list(Var.t)): list(part) =>
     ~sep=Text(", "),
   );
 
+/* What there is instead of a name that is not found. The first few of many: the
+   inspector shows a message on one line. */
+let most_listed = 10;
+let some_of =
+    (~sep=[Text(", ")], ~as_part: string => part, names: list(string))
+    : list(part) => {
+  let (listed, others) = List.split_n(names, most_listed);
+  List.concat_mapi(listed, ~f=(i, name) =>
+    (i == 0 ? [] : sep) @ [as_part(name)]
+  )
+  @ (
+    switch (List.length(others)) {
+    | 0 => []
+    | n => [Text(sprintf(" and %d more", n))]
+    }
+  );
+};
+
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
     (what: string, { name, members }: Mark.member_not_found): list(part) =>
@@ -111,10 +129,7 @@ let member_not_found_parts =
     | [] => []
     | [_, ..._] => [
         Text("; its " ++ what ++ "s are "),
-        ...List.intersperse(
-             List.map(~f=m => Label(m), members),
-             ~sep=Text(", "),
-           ),
+        ...some_of(~as_part=m => Label(m), members),
       ]
     }
   );
@@ -180,7 +195,10 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
        @ (
          switch (types) {
          | [] => []
-         | [_, ..._] => [Text("; its types are "), ...codes(types)]
+         | [_, ..._] => [
+             Text("; its types are "),
+             ...some_of(~as_part=t => Code(t), types),
+           ]
          }
        );
      });

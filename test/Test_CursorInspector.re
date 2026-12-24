@@ -511,6 +511,65 @@ let left_out_names =
     },
   );
 
+/* The inspector is one line, whatever the size of a module. */
+let many_members =
+  test_case(
+    "a module of 200 members shows some of them, and how many there are more",
+    `Quick,
+    () => {
+      let items = form =>
+        String.concat(
+          ~sep="; ",
+          List.init(200, ~f=i =>
+            String.substr_replace_all(
+              form,
+              ~pattern="#",
+              ~with_=Int.to_string(i + 1),
+            )
+          ),
+        );
+      let shown = (program, ~is_at) => {
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, find(infos(program), ~f=is_at)));
+        shown^;
+      };
+      let at_label = (name, info: Info.t) =>
+        switch (info) {
+        | InfoLabel({ user_term: { term: Label(l), _ }, _ }) =>
+          String.equal(l, name)
+        | _ => false
+        };
+      let at_type = (info: Info.t) =>
+        switch (info) {
+        | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+          String.equal(TyVar.written(x), "M")
+        | _ => false
+        };
+      let values = "module M = { " ++ items("let v# = 1") ++ " } in ";
+      let types = "module M = { " ++ items("type T# = Int") ++ " } in ";
+      List.iter(
+        [
+          (values ++ "M.v7", at_label("v7")),
+          (values ++ "M.none", at_label("none")),
+          (types ++ "(? : M)", at_type),
+        ],
+        ~f=((program, is_at)) => {
+          let shown = shown(program, ~is_at);
+          check(
+            pair(bool, bool),
+            "the tenth and the number of others, and not the eleventh: "
+            ++ shown,
+            (true, false),
+            (
+              in_order(["10", "and 190 more"], shown),
+              String.is_substring(shown, ~substring="11"),
+            ),
+          );
+        },
+      );
+    },
+  );
+
 let module_path_links =
   test_case(
     "a path links to its module, and one of a module it shadows is written out",

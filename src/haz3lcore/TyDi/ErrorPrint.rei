@@ -17,6 +17,9 @@ let fits_at_written_signature:
   (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => bool;
 let write_signature: string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
+/* The first few of [names], and how many more there are. */
+let some_of:
+  (~sep: list(part)=?, ~as_part: string => part, list(string)) => list(part);
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
 /* The root of a type path (`N` in `N.T`). */

@@ -1600,6 +1600,10 @@ let duplicate_label_view = name =>
 let label_info_view =
     (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
+  let labels_view = labels =>
+    parts_view(
+      Haz3lcore.ErrorPrint.(some_of(~sep=[], ~as_part=l => Label(l), labels)),
+    );
   let is_member =
     List.mem(
       [Cls.Exp(ModuleMember), Typ(ModuleMember), Typ(ModuleRef)],
@@ -1619,14 +1623,14 @@ let label_info_view =
         text(Cls.show(cls) ++ " "),
         label_view(name),
         text(" of a module with members: "),
-        ...List.map(~f=label_view, dot_labels),
+        ...labels_view(dot_labels),
       ])
     | (Label(name), _) =>
       div_ok([
         text("Label "),
         label_view(name),
         text(" of a tuple with labels: "),
-        ...List.map(~f=label_view, dot_labels),
+        ...labels_view(dot_labels),
       ])
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
