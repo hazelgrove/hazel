@@ -40,19 +40,23 @@ type entry =
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
+/* Private, as the counts have to agree with the entries: build one with `extend`
+   and the functions below. It is written without them. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = {
-  use_mode: option(Operators.mode),
-  entries: list(entry),
-};
+type t =
+  pri {
+    use_mode: option(Operators.mode),
+    entries: list(entry),
+    size: int,
+    recent: int,
+  };
 let empty: t;
+/* The ctx of these entries, the newest first. */
+let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Util.Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
-let index_tail: list(entry) => unit;
-/* Whether lookups in CTX reach the indexed tail (for tests). */
-let ends_in_indexed_tail: t => bool;
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
@@ -83,13 +87,12 @@ let result_head_name_of: TermBase.Typ.t => option(TyVar.t);
 /* The entries of a ctx from its newest type entry on: two ctxs for which this
    is one object read every type alike. */
 let type_scope: t => list(entry);
-/* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
-   (physically: a ctx some analysis consed onto it) to the same ctx with
-   that tail swapped for ONTO, and anything else to None. It is for
-   repairing every ctx of an analyzed subtree at once, so the rebuilt
-   prefixes are memoized and shared: mapping them all costs the number of
-   distinct prefix cells, not the sum of their lengths. */
-let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
+/* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
+   analysis consed onto its entries) to ONTO extended by the same entries, and
+   anything else to None. It is for repairing every ctx of an analyzed subtree
+   at once, so the rebuilt ctxs are memoized and shared: mapping them all
+   costs the number of distinct prefix cells, not the sum of their lengths. */
+let retail: (~from: t, ~onto: t, t) => option(t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
@@ -97,6 +100,11 @@ let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
+/* ctx with the types F gives in place of its entries' types (an alias's being
+   its definition), or None to keep one. F goes from the newest entry to the
+   oldest, passing on what it accumulates. */
+let retype:
+  (t, ~init: 'acc, ~f: ('acc, entry) => ('acc, option(TermBase.typ_t))) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 let subtract_prefix: (t, t) => option(t);
 let added_bindings: (t, t) => t;

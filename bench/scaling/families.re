@@ -49,6 +49,19 @@ let type_chain = (n: int): string =>
   )
   ++ Printf.sprintf("v%d", n - 1);
 
+/* module M0 = { let a = 1000 } in module M1 = { let a = M0.a + 1001 } in
+   ... M{n-1}.a */
+let module_chain = (n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "module M%d = { let a = %s%s } in\n",
+      i,
+      i == 0 ? "" : Printf.sprintf("M%d.a + ", i - 1),
+      lit(i),
+    )
+  )
+  ++ Printf.sprintf("M%d.a", n - 1);
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -365,6 +378,12 @@ let all: list(t) = [
   {
     name: "type chain",
     text: type_chain,
+    edit_after: middle_lit,
+    largest: 32,
+  },
+  {
+    name: "module chain",
+    text: module_chain,
     edit_after: middle_lit,
     largest: 32,
   },

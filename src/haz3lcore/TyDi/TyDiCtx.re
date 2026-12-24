@@ -1,17 +1,22 @@
 open TyDiSuggestion;
 open Language;
 
+/* Suggestions are listed from a ctx without shadowed names, but judged in
+ * [scope], the whole ctx of the place, as statics does: a type in it can
+ * mention a shadowed name. */
+
 /* For suggestions in patterns, suggest variables which
  * occur free in that pattern's scope. */
 let free_variables =
-    (expected_ty: Typ.t, ctx: Ctx.t, co_ctx: CoCtx.t): list(TyDiSuggestion.t) => {
+    (~scope: Ctx.t, expected_ty: Typ.t, co_ctx: CoCtx.t)
+    : list(TyDiSuggestion.t) => {
   List.filter_map(
     ~f=
       ((name, entries)) =>
-        switch (Ctx.lookup_var(ctx, name)) {
+        switch (Ctx.lookup_var(scope, name)) {
         | None =>
-          let meet_use_typ = CoCtx.meet(ctx, entries);
-          if (Typ.is_consistent(ctx, expected_ty, meet_use_typ)) {
+          let meet_use_typ = CoCtx.meet(scope, entries);
+          if (Typ.is_consistent(scope, expected_ty, meet_use_typ)) {
             Some({
               content: name,
               strategy: Pat(FromCoCtx(meet_use_typ)),
@@ -26,12 +31,13 @@ let free_variables =
 };
 
 /* For suggestsions in expressions, suggest variables from the ctx */
-let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_variables =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
-          when Typ.is_consistent(ctx, ty_expect, typ) =>
+          when Typ.is_consistent(scope, ty_expect, typ) =>
         Some({
           content: name,
           strategy: Exp(Common(FromCtx(typ))),
@@ -40,12 +46,13 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
     ctx.entries,
   );
 
-let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_livelits =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
       | Ctx.LivelitEntry({ expansion_t, name, _ })
-          when Typ.is_consistent(ctx, ty_expect, expansion_t) =>
+          when Typ.is_consistent(scope, ty_expect, expansion_t) =>
         Some({
           content: "^" ++ name,
           strategy: Exp(Common(FromCtx(expansion_t))),
@@ -55,10 +62,7 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   );
 
 /* Where a constructor is suggested: the strategy its suggestion carries, and
-   the type statics gives a constructor there. That is judged in [scope], the
-   whole ctx of the place, as statics does: the ctx the suggestions are listed
-   from has no shadowed names, which types in it can mention, and lookups in it
-   go through every builtin. */
+   the type statics gives a constructor there, in [scope]. */
 type ctr_position = {
   scope: Ctx.t,
   wrap: strategy_common => strategy,
@@ -106,7 +110,8 @@ let bound_constructors =
   );
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
-let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_aps =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
@@ -116,8 +121,8 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           _,
         })
           when
-            Typ.is_consistent(ctx, ty_expect, ty_out)
-            && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
+            Typ.is_consistent(scope, ty_expect, ty_out)
+            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
           Some({
             content: name ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
@@ -183,19 +188,20 @@ let could_qualify = (~prefix: option(string), name: string): bool =>
   };
 
 let bound_qualified =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+        switch (Typ.normalize(scope, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
             ~f=
               label_ty =>
                 switch (Typ.match_tup_label(label_ty)) {
                 | Some((label, field_ty))
-                    when Typ.is_consistent(ctx, ty_expect, field_ty) =>
+                    when Typ.is_consistent(scope, ty_expect, field_ty) =>
                   Some({
                     content:
                       name ++ "." ++ Token.quote_label_when_necessary(label),
@@ -216,12 +222,13 @@ let bound_qualified =
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+        switch (Typ.normalize(scope, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
             ~f=
@@ -229,8 +236,8 @@ let bound_qualified_aps =
                 switch (Typ.match_tup_label(label_ty)) {
                 | Some((label, { term: Arrow(_, ty_out), _ } as field_ty))
                     when
-                      Typ.is_consistent(ctx, ty_expect, ty_out)
-                      && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
+                      Typ.is_consistent(scope, ty_expect, ty_out)
+                      && !Typ.is_consistent(scope, ty_expect, field_ty) =>
                   Some({
                     content:
                       name
@@ -300,15 +307,15 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
-    bound_variables(ana, ctx)
-    @ bound_livelits(ana, ctx)
-    @ bound_aps(ana, ctx)
-    @ bound_qualified(~prefix?, ana, ctx)
-    @ bound_qualified_aps(~prefix?, ana, ctx)
+    bound_variables(~scope, ana, ctx)
+    @ bound_livelits(~scope, ana, ctx)
+    @ bound_aps(~scope, ana, ctx)
+    @ bound_qualified(~scope, ~prefix?, ana, ctx)
+    @ bound_qualified_aps(~scope, ~prefix?, ana, ctx)
     @ bound_constructors(exp_position(scope), ana, ctx)
     @ bound_constructor_aps(exp_position(scope), ana, ctx)
   | InfoPat({ ana, co_ctx, _ }) =>
-    free_variables(ana, ctx, co_ctx)
+    free_variables(~scope, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
@@ -350,12 +357,12 @@ let suggest_lookahead_variable =
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     let exp_refs = ty =>
-      bound_variables(ty, ctx)
-      @ bound_qualified(~prefix?, ty, ctx)
+      bound_variables(~scope, ty, ctx)
+      @ bound_qualified(~scope, ~prefix?, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
     let exp_aps = ty =>
-      bound_aps(ty, ctx)
-      @ bound_qualified_aps(~prefix?, ty, ctx)
+      bound_aps(~scope, ty, ctx)
+      @ bound_qualified_aps(~scope, ~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
@@ -381,7 +388,7 @@ let suggest_lookahead_variable =
     };
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
-      free_variables(ty, ctx, co_ctx)
+      free_variables(~scope, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
