@@ -209,7 +209,9 @@ let find_p_opt = (p: Piece.t, map): option(measurement) =>
 let found = (name: string, ~msg: string, id: Id.t, m: option('a)): 'a =>
   switch (m) {
   | Some(m) => m
-  | None => failwith(name ++ ": " ++ msg ++ " id: " ++ Id.to_string(id))
+  | None =>
+    let detail = String.is_empty(msg) ? "" : msg ++ " ";
+    failwith(name ++ ": " ++ detail ++ "id: " ++ Id.to_string(id));
   };
 let find_shards = (~msg="", t: Tile.t, map): Shards.t =>
   find_shards_opt(t, map) |> found("find_shards", ~msg, t.id);

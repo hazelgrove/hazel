@@ -362,6 +362,31 @@ let click_in_selection_measurements = () => {
   );
 };
 
+let missing_lookup_error_messages = () => {
+  let syntax = syntax_from_string("1 + 2");
+  let id = term_id_of_label(["+"], syntax);
+  let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
+  let piece = Haz3lcore.Piece.Tile(tile);
+  check_raises(
+    "omitted msg has no double space in find_p",
+    Failure("find_p: id: " ++ Id.to_string(id)),
+    () =>
+    Measured.find_p(piece, Measured.empty) |> ignore
+  );
+  check_raises(
+    "non-empty msg is separated by one space in find_p",
+    Failure("find_p: ctx id: " ++ Id.to_string(id)),
+    () =>
+    Measured.find_p(~msg="ctx", piece, Measured.empty) |> ignore
+  );
+  check_raises(
+    "omitted msg has no double space in find_shards",
+    Failure("find_shards: id: " ++ Id.to_string(id)),
+    () =>
+    Measured.find_shards(tile, Measured.empty) |> ignore
+  );
+};
+
 let tests = (
   "TermData",
   [
@@ -398,6 +423,11 @@ let tests = (
       "click_in_selection handles missing pieces and raises on inconsistent shards",
       `Quick,
       click_in_selection_measurements,
+    ),
+    test_case(
+      "missing lookup failure messages avoid double spaces",
+      `Quick,
+      missing_lookup_error_messages,
     ),
   ],
 );
