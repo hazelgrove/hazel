@@ -928,7 +928,7 @@ and uexp_to_info_map =
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       let elab_term =
         Cons(
-          ascribe_element(ctx, inner_elab_syn_ty, hd_elab, hd.elab_syn_ty),
+          ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
           ascribe(
             ctx,
             Some(List(inner_elab_syn_ty) |> Typ.temp),

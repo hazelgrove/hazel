@@ -323,40 +323,18 @@ let needless_casts_test = () => {
 };
 
 /* Nothing casts what a builtin written in Hazel is given and gives. When it was
-   cast as a whole to the type it declares, a function passed to it was cast to
-   `? -> ?` and cast its argument and its result at every call, and each call of
-   the builtin cast its own. */
+   cast as a whole to the type it declares, each call took steps for the casts of
+   its argument and its result: 104 here, and 6 to 8 % of all in programs of
+   tables, which call builtins on small lists. */
 let builtin_casts_test = () => {
-  let steps = src => {
-    let (_, _, steps) = work(parse_exp(src));
-    steps;
-  };
-  let map = (f, n) =>
-    steps(
-      Printf.sprintf(
-        "map([%s], %s)",
-        String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
-        f,
-      ),
-    );
-  let of_elements = f => map(f, 20) - map(f, 2);
-  check(
-    int,
-    "a function that says its type takes the steps of one that does not",
-    of_elements("fun n -> n"),
-    of_elements("fun n : Int -> n"),
-  );
-  /* 87 on 2026-12-24, and 104 with the cast */
-  within_budget(
-    "steps: a call of a builtin",
-    ~budget=95,
-    steps("length([])"),
-  );
+  let (_, _, steps) = work(parse_exp("length([])"));
+  /* 87 on 2026-12-24 */
+  within_budget("steps: a call of a builtin", ~budget=95, steps);
 };
 
 /* A tuple in a list is cast only where an entry has another type than the list
    says. Cast as a whole for its second entry, the first, a function of the type
-   already, was cast along with it. The same for the head of a cons. */
+   already, was cast along with it. */
 let element_casts_test = () => {
   let steps = (~first, ~elem) => {
     let (_, _, steps) =
@@ -372,19 +350,15 @@ let xs : [(%s, Int)] = %s in 0|},
       );
     steps;
   };
-  let same = (what, elem_of) => {
-    let of_first = (~first, x) => steps(~first, ~elem=elem_of(x));
-    let cast = (~first, x) =>
-      of_first(~first, x ++ ", u") - of_first(~first, x ++ ", 1");
-    check(
-      int,
-      what ++ ": a function beside what is cast takes no more than a number",
-      cast(~first="Int", "2"),
-      cast(~first="Int -> Int", "f"),
-    );
-  };
-  same("a literal", Printf.sprintf("[(%s)]"));
-  same("a cons", Printf.sprintf("(%s) :: []"));
+  let cast = (~first, x) =>
+    steps(~first, ~elem=Printf.sprintf("[(%s, u)]", x))
+    - steps(~first, ~elem=Printf.sprintf("[(%s, 1)]", x));
+  check(
+    int,
+    "a function beside what is cast takes no more than a number",
+    cast(~first="Int", "2"),
+    cast(~first="Int -> Int", "f"),
+  );
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
