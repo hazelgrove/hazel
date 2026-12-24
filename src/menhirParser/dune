@@ -2,12 +2,18 @@
  (name menhirParser)
  (flags
   (:standard -open Core))
- (libraries core language qcheck-alcotest)
+ (libraries core language qcheck-alcotest util)
  (modules AST Conversion Interface Lexer Parser)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (preprocess
-  (pps ppx_sexp_conv ppx_deriving.show ppx_deriving.eq ppx_deriving_qcheck)))
+  (pps
+   ppx_fuse_fun
+   ppx_sexp_conv
+   ppx_deriving.show
+   ppx_deriving.eq
+   ppx_deriving_qcheck)))
 
 (ocamllex Lexer)
 

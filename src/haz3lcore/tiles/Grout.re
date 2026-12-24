@@ -1,12 +1,12 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type shape =
   | Convex
   | Concave;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   id: Id.t,
   shape,
@@ -50,14 +50,6 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Convex, Convex)
   | (Concave, Concave(_)) => false
   | (Convex, Concave(_))
-  | (Concave, Convex) => true
-  };
-
-let fits = (g: t, g': t) =>
-  switch (g.shape, g'.shape) {
-  | (Convex, Convex)
-  | (Concave, Concave) => false
-  | (Convex, Concave)
   | (Concave, Convex) => true
   };
 

@@ -14,7 +14,7 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Tile({shards: [0], _} as t) when Tile.is_case(t) => true
+          | Tile({ shards: [0], _ } as t) when Tile.is_case(t) => true
           | _ => false
           },
       z.relatives.siblings |> fst,
@@ -90,7 +90,7 @@ let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
-  if (spaces == []) {
+  if (List.is_empty(spaces)) {
     z;
   } else {
     Zipper.put_down_seg(Left, spaces, z);
@@ -125,7 +125,7 @@ let insert_shard_core =
     let (form, sort) = Form.classify_label(sort, label);
     let shard =
       Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
-      |> (Direction.equal(delim_d, Right) ? ListUtil.last : List.hd_exn);
+      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
     put_down([Tile(shard)], z);
   };
 };
@@ -141,7 +141,7 @@ let insert_shard =
       ~root,
     )
     : t =>
-  if (Zipper.find_missing_shard(t, z) != None) {
+  if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
     Zipper.put_down_target(d, target, z, ~root);
@@ -156,11 +156,17 @@ let insert_shard =
     );
   };
 
-/* Replace `d`-neighbor shard with a new one based on token `t` */
+/* Replace `d`-neighbor shard with a new one based on token `t`.
+ * `~id` overrides the default id choice (adjacent monotile or fresh);
+ * used by merge_or_noop to keep a tile's id through a shard merge. */
 let replace_shard =
-    (~auto_indent: bool=true, d: Direction.t, t: Token.t, z: t, ~root)
+    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
-  let id = Zipper.adjacent_monotile_or_new_id(d, z);
+  let id =
+    switch (id) {
+    | Some(id) => id
+    | None => Zipper.adjacent_monotile_or_new_id(d, z)
+    };
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
@@ -224,9 +230,9 @@ let replace_shard_inplace =
  * has an enclosing tile/form the caret must not escape. */
 let keep_caret_inside_on_append = (z: t): bool =>
   Option.is_some(Siblings.neighbor(Left, z.relatives.siblings))
-  || z.relatives.ancestors != [];
+  || !List.is_empty(z.relatives.ancestors);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Direction.t, Token.t));
 
 /* This papers over an edge case which needs non-local rematching
@@ -255,16 +261,19 @@ let parens_edge_case = (char: string, z: t): bool =>
   | _ => false
   };
 
-/* Check if the RIGHT sibling (without disassembly) is a complete
- * multi-shard tile. Only block rightward merges (where a new token
- * would steal the leading delimiter of the complete tile and cause
- * shard theft during rescan). Leftward merges (extending the trailing
- * delimiter) are legitimate editing (e.g., typing after `in` to
- * make `inner`). */
-let has_complete_multishard_right_sibling = (z: t): bool =>
+/* Check if the RIGHT sibling (without disassembly) is a multi-shard
+ * tile that has its form's leading delimiter, complete or not
+ * (`let x = 1` before its `in` is typed). Only block rightward merges
+ * (where a new token would steal that delimiter and cause shard theft
+ * during rescan). A tile that lost it starts with a later one, such as
+ * the `=` of a deleted `let`, and `!` typed before that makes `!=`.
+ * Leftward merges (extending the trailing delimiter) are legitimate
+ * editing (e.g., typing after `in` to make `inner`). */
+let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => Tile.is_complete(t) && Tile.arity(t) > 1
-  | _ => false
+  | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.
@@ -280,7 +289,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
       when
         Token.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
   | _ => None
   };
@@ -369,7 +378,7 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a complete multi-shard right
+ * Guarded against merging with a multi-shard right
  * sibling to prevent disassembly and shard theft. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
@@ -377,7 +386,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };
@@ -387,10 +396,31 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
+    /* The merged token takes the place of both neighbors. When they are the
+     * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
+     * the nullary-ap token `()` when its argument is deleted), it keeps that
+     * tile's id, so state keyed on the term's id (e.g. probes) survives. A
+     * longer tile has another shard still holding the id (`if` and `then`
+     * merging into `ifthen` leave `else`), and reassembly would take two
+     * pieces sharing an id for one tile, so there replace_shard picks. */
+    let id =
+      switch (Zipper.generalized_neighbors(z)) {
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when lt.id == rt.id && Tile.arity(lt) == 2 =>
+        Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(_))) => None
+      | (
+          None | Some(Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+        )
+      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+        None
+      };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
-      replace_shard(Right, Token.append(l, r), z, ~root) |> Option.value_exn;
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_regrout(Right, z, ~root);
@@ -627,14 +657,14 @@ let try_wrap_selection =
 let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
-    z.selection.content != []
+    !List.is_empty(z.selection.content)
       ? try_wrap_selection(~auto_indent, char, z, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>
     /* Normal path: normalize char selection then delete (if any) */
     let z =
-      z.selection.content != []
+      !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
@@ -664,7 +694,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
               | None => 0
               };
             } else {
-              Token.leading_spaces(Util.ListUtil.last(lines));
+              Token.leading_spaces(List.last_exn(lines));
             };
           "\n" ++ String.make(indent, ' ');
         } else {

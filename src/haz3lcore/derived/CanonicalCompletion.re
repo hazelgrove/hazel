@@ -104,7 +104,7 @@
 open Util;
 
 /* Record of which shards were originally present in an incomplete tile */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type shard_record = {
   /* partially-typed shards absorbed from prefix tokens */
   prefixes: list(Language.IdTagged.IdTag.shard_prefix),
@@ -133,7 +133,7 @@ let masks_of_records =
   );
 
 /* A single delimiter to be inserted, with hole info */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type delimiter_info = {
   text: string, /* The delimiter token (e.g., "in", "->", ")") */
   trailing_hole: option(Grout.shape), /* A synthesized hole after this delimiter */
@@ -150,7 +150,7 @@ type delimiter_info = {
 
 /* Information about a single insertion point for visualization.
  * Positions are looked up later using the adjacent piece ID. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type insertion = {
   adjacent_id: Id.t, /* ID of piece adjacent to insertion point */
   side: Direction.t, /* Which side of the adjacent piece (Left or Right) */
@@ -169,7 +169,7 @@ let anchor_point = (measured: Measured.t, ins: insertion): option(Point.t) =>
      );
 
 /* Result of completing a segment */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_result = {
   completed_seg: Segment.t,
   shard_records: list(shard_record),
@@ -284,13 +284,13 @@ let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
  * molding under test (a prefix mold beside an operand is exactly what
  * makes regrout insert a concave junction there), so consulting it
  * would beg the question. The nearest real piece decides. */
-let rec operand_to_left = (seg: Segment.t, j: int): bool =>
+let rec operand_to_left = (pieces: array(Piece.t), j: int): bool =>
   j <= 0
     ? false
     : (
-      switch ((List.nth_exn(seg, j - 1): Piece.t)) {
+      switch (pieces[j - 1]) {
       | Secondary(_)
-      | Grout(_) => operand_to_left(seg, j - 1)
+      | Grout(_) => operand_to_left(pieces, j - 1)
       | Projector(_) => true
       | Tile(t) =>
         switch (snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).shape) {
@@ -319,8 +319,7 @@ let is_prefix_witness =
     : bool =>
   switch (p) {
   | Tile(t) =>
-    switch (Tile.single_token(t)) {
-    | Some(tok) =>
+    Option.exists(Tile.single_token(t), ~f=tok =>
       Token.length(tok) < Token.length(shard_text)
       && String.equal(
            String.sub(shard_text, ~pos=0, ~len=Token.length(tok)),
@@ -344,15 +343,14 @@ let is_prefix_witness =
                Form.base_molds([tok]),
              )
       )
-    | None => false
-    }
+    )
   | _ => false
   };
 
 let prefix_of_witness =
     (p: Piece.t, shard: int): option(Language.IdTagged.IdTag.shard_prefix) =>
   switch (p) {
-  | Tile({id, _} as t) when Tile.arity(t) == 1 =>
+  | Tile({ id, _ } as t) when Tile.arity(t) == 1 =>
     Some({
       shard,
       len: Token.length(Tile.token(t, 0)),
@@ -422,13 +420,14 @@ let middle_split_plan =
         && span_fits_sort(right, r_nib.sort)
           ? Some((left, right)) : None;
       };
+      let pieces = Array.of_list(child);
       let indexed = child |> List.mapi(~f=(j, pc) => (j, pc));
       let token_sites =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
              is_prefix_witness(
                ~slot=l_nib.sort,
-               ~operand_left=operand_to_left(child, j),
+               ~operand_left=operand_to_left(pieces, j),
                pc,
                Tile.token(t, m),
              )
@@ -438,7 +437,7 @@ let middle_split_plan =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
              switch (pc) {
-             | Grout({shape: Concave, _}) => legal(j)
+             | Grout({ shape: Concave, _ }) => legal(j)
              | _ => None
              }
            );
@@ -510,10 +509,6 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
   };
 };
 
-/* Fallback: all openers at partition start, later-closer outermost. */
-let leading_from_incomplete = (incomplete: list(Tile.t)): list(Piece.t) =>
-  List.rev(incomplete) |> List.concat_map(~f=leading_shards);
-
 /* === Opener placement ===
  * An opener's position is the start of its closer's LEFT-OPERAND SPAN in
  * the partition skel: the maximal span the completed form absorbs
@@ -537,21 +532,9 @@ let rec skel_leftmost = (sk: Skel.t): int =>
 let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   let in_root = (r: Skel.root) =>
     List.mem(Aba.get_as(r), idx, ~equal=Int.equal);
-  let first_some = opts =>
-    List.fold_left(
-      ~f=
-        (acc, o) =>
-          switch (acc) {
-          | Some(_) => acc
-          | None => o
-          },
-      ~init=None,
-      opts,
-    );
+  let first_some = opts => List.find_map(opts, ~f=Fn.id);
   let search_kids = (r: Skel.root) =>
-    Aba.get_bs(r)
-    |> List.map(~f=k => opener_insertion_index(k, idx))
-    |> first_some;
+    List.find_map(Aba.get_bs(r), ~f=k => opener_insertion_index(k, idx));
   switch (sk) {
   | Op(r) => in_root(r) ? None : search_kids(r)
   | Pre(r, k) =>
@@ -591,16 +574,15 @@ let opener_schedule =
      pass but must respect the others' presence */
   let leading_incomplete =
     incomplete
-    |> List.filter(~f=(t: Tile.t) => Tile.l_shard(t) > 0)
     |> List.filter(~f=(t: Tile.t) =>
-         switch (only) {
-         | None => true
-         | Some(id) => Id.equal(t.id, id)
-         }
+         Tile.l_shard(t) > 0 && Option.for_all(only, ~f=Id.equal(t.id))
        );
   if (List.is_empty(leading_incomplete)) {
     [];
   } else {
+    /* The opener's span can be the whole segment, so List.nth would be
+       quadratic. */
+    let pieces = Array.of_list(subseg);
     let index_of = (t: Tile.t) => {
       let rec go = (i, ps) =>
         switch (ps) {
@@ -666,7 +648,7 @@ let opener_schedule =
               && Tile.is_complete(t)
               && (
                 switch (Tile.nibs(t)) {
-                | ({shape: Nib.Shape.Convex, _}, {shape: Concave(_), _}) =>
+                | ({ shape: Nib.Shape.Convex, _ }, { shape: Concave(_), _ }) =>
                   true
                 | _ => false
                 }
@@ -680,10 +662,12 @@ let opener_schedule =
       let rec go = j =>
         j < b
         && (
-          switch (List.nth(subseg, j)) {
-          | Some(Piece.Secondary(sec)) when Secondary.is_linebreak(sec) =>
-            true
-          | _ => go(j + 1)
+          switch (pieces[j]) {
+          | Secondary(sec) when Secondary.is_linebreak(sec) => true
+          | Secondary(_)
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => go(j + 1)
           }
         );
       go(a + 1);
@@ -699,9 +683,11 @@ let opener_schedule =
         let w = List.fold_left(~f=max, ~init=at, walls) + 1;
         let rec skip = j =>
           j < idx
-            ? switch (List.nth(subseg, j)) {
-              | Some(Piece.Secondary(_)) => skip(j + 1)
-              | _ => j
+            ? switch (pieces[j]) {
+              | Secondary(_) => skip(j + 1)
+              | Grout(_)
+              | Tile(_)
+              | Projector(_) => j
               }
             : j;
         skip(w);
@@ -726,9 +712,11 @@ let opener_schedule =
               ? j : fit(j + 1);
           let rec skip = j =>
             j < idx
-              ? switch (List.nth(subseg, j)) {
-                | Some(Piece.Secondary(_)) => skip(j + 1)
-                | _ => j
+              ? switch (pieces[j]) {
+                | Secondary(_) => skip(j + 1)
+                | Grout(_)
+                | Tile(_)
+                | Projector(_) => j
                 }
               : j;
           let j = fit(at);
@@ -764,9 +752,12 @@ let opener_schedule =
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
-                 switch (List.nth_exn(subseg, j)) {
-                 | Piece.Grout({shape: Concave, _}) => true
-                 | _ => false
+                 switch (pieces[j]) {
+                 | Grout({ shape: Concave, _ }) => true
+                 | Grout({ shape: Convex, _ })
+                 | Tile(_)
+                 | Secondary(_)
+                 | Projector(_) => false
                  }
                )
             |> List.filter(~f=j => {
@@ -807,11 +798,14 @@ let opener_schedule =
         let candidates =
           List.init(max(idx - at, 0), ~f=k => at + k)
           |> List.filter_map(~f=j =>
-               switch (List.nth_exn(subseg, j)) {
-               | Piece.Tile({children: [], _} as t) as pc
+               switch (pieces[j]) {
+               | Tile({ children: [], _ } as t) as pc
                    when Tile.arity(t) == 1 =>
                  Some((j, pc))
-               | _ => None
+               | Tile(_)
+               | Grout(_)
+               | Secondary(_)
+               | Projector(_) => None
                }
              );
         /* single-char candidates need CORROBORATION: a broken keyword
@@ -824,18 +818,23 @@ let opener_schedule =
            Accepted trade (pinned in tests): whole-form deletion where
            the slot held a multihole CONTAINING a var named like the
            prefix eats the var. */
-        let corroborated = (j: int) =>
-          switch (
-            Segment.next_content(~skip=Segment.skip_secondary, subseg, j + 1)
-          ) {
-          | Some((k, Piece.Grout(_))) when k < idx => true
-          | _ => false
-          };
+        let rec corroborated = (j: int) => {
+          let next = j + 1;
+          next < idx
+          && (
+            switch (pieces[next]) {
+            | Secondary(_) => corroborated(next)
+            | Grout(_) => true
+            | Tile(_)
+            | Projector(_) => false
+            }
+          );
+        };
         let matches =
           candidates
           |> List.filter_map(~f=((j, pc)) =>
                switch (pc) {
-               | Piece.Tile({id, _} as t) =>
+               | Piece.Tile({ id, _ } as t) =>
                  let tok = Tile.token(t, 0);
                  (Token.length(tok) >= 2 || corroborated(j))
                  && Token.length(tok) < Token.length(opener_text)
@@ -855,7 +854,7 @@ let opener_schedule =
         | [(j, tok, id)] =>
           let debris =
             switch (List.nth(subseg, j + 1)) {
-            | Some(Piece.Grout({id, shape: Concave})) => Some(id)
+            | Some(Piece.Grout({ id, shape: Concave })) => Some(id)
             | _ => None
             };
           Some((
@@ -908,9 +907,10 @@ let insert_openers =
          (at, idx, leading_shards(t), t.id, act)
        );
   let absorbed = ref([]);
-  let rec splice = (i, ps, sched) =>
+  /* [acc] is the result so far, reversed: a tail call for each piece */
+  let rec splice = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
+    | [] => List.rev_append(acc, ps)
     | [(at, _, openers, tid, act), ...rest] when at == i =>
       switch (act) {
       | ReplaceJunction
@@ -927,22 +927,27 @@ let insert_openers =
         };
         switch (act, ps) {
         | (
-            ReplaceWitness({debris: Some(_), _}),
-            [_, Piece.Grout({shape: Concave, _}), ...ptl],
+            ReplaceWitness({ debris: Some(_), _ }),
+            [_, Piece.Grout({ shape: Concave, _ }), ...ptl],
           ) =>
-          openers @ splice(i + 2, ptl, rest)
-        | (_, [_, ...ptl]) => openers @ splice(i + 1, ptl, rest)
-        | (_, []) => openers @ splice(i, ps, rest)
+          splice(List.rev_append(openers, acc), i + 2, ptl, rest)
+        | (_, [_, ...ptl]) =>
+          splice(List.rev_append(openers, acc), i + 1, ptl, rest)
+        | (_, []) => splice(List.rev_append(openers, acc), i, ps, rest)
         };
-      | Splice => openers @ splice(i, ps, rest)
+      | Splice => splice(List.rev_append(openers, acc), i, ps, rest)
       }
     | _ =>
       switch (ps) {
-      | [] => List.concat_map(~f=((_, _, o, _, _)) => o, sched)
-      | [p, ...ptl] => [p, ...splice(i + 1, ptl, sched)]
+      | [] =>
+        List.rev_append(
+          acc,
+          List.concat_map(~f=((_, _, o, _, _)) => o, sched),
+        )
+      | [p, ...ptl] => splice([p, ...acc], i + 1, ptl, sched)
       }
     };
-  let seg = splice(0, subseg, scheduled);
+  let seg = splice([], 0, subseg, scheduled);
   (seg, absorbed^);
 };
 
@@ -1030,7 +1035,7 @@ let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
                   switch (right) {
                   | [rp, ..._] => Some((Piece.id(rp), Direction.Left))
                   | [] =>
-                    ListUtil.last_opt(left)
+                    List.last(left)
                     |> Option.map(~f=p => (Piece.id(p), Direction.Right))
                   }
                 };
@@ -1060,7 +1065,7 @@ let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
               let k = Tile.child_index_before(t, m);
               switch (List.nth(t.children, k)) {
               | Some(child) =>
-                ListUtil.last_opt(child)
+                List.last(child)
                 |> Option.map(~f=p =>
                      {
                        adjacent_id: Piece.id(p),
@@ -1119,7 +1124,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
         | _ => false
         } =>
     true
-  | Some(Tile({children: [], _} as t)) when Tile.arity(t) == 1 =>
+  | Some(Tile({ children: [], _ } as t)) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     incomplete_acc
     |> List.exists(~f=(it: Tile.t) => {
@@ -1162,8 +1167,11 @@ let partition_segment =
       seg: Segment.t,
     )
     : list((Segment.t, list(Tile.t))) => {
+  /* [parts], the partitions before, last one first, keeps the recursion a tail
+     call: each line of a paste can be a partition. */
   let rec go =
           (
+            parts: list((Segment.t, list(Tile.t))),
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
@@ -1174,7 +1182,7 @@ let partition_segment =
           ) /* indent of first incomplete tile */
           : list((Segment.t, list(Tile.t))) => {
     switch (seg) {
-    | [] => [(List.rev(acc), List.rev(incomplete_acc))]
+    | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     /* Heuristic 1: blank line (two consecutive linebreaks) */
     | [Secondary(w1), Secondary(w2), ...rest]
@@ -1182,11 +1190,19 @@ let partition_segment =
       if (incomplete_before) {
         let current = List.rev([Piece.Secondary(w1), ...acc]);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining =
-          go(rest, [Secondary(w2)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w2)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       } else {
         go(
+          parts,
           rest,
           [Secondary(w2), Secondary(w1), ...acc],
           incomplete_acc,
@@ -1211,10 +1227,19 @@ let partition_segment =
             && !continuation_line(incomplete_acc, rest) =>
         let current = List.rev(acc);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining = go(rest, [Secondary(w)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       | _ =>
         go(
+          parts,
           rest,
           [Secondary(w), ...acc],
           incomplete_acc,
@@ -1227,6 +1252,7 @@ let partition_segment =
 
     | [Secondary(s) as p, ...rest] when Secondary.is_space(s) && !past_indent =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1238,6 +1264,7 @@ let partition_segment =
 
     | [Secondary(_) as p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1254,6 +1281,7 @@ let partition_segment =
         | some => some
         };
       go(
+        parts,
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
@@ -1265,6 +1293,7 @@ let partition_segment =
 
     | [p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1275,7 +1304,7 @@ let partition_segment =
       )
     };
   };
-  go(seg, [], [], false, 0, false, None);
+  go([], seg, [], [], false, 0, false, None);
 };
 
 /* === Orphaned rule chains ===
@@ -1303,8 +1332,9 @@ let rec skel_rightmost = (sk: Skel.t): int =>
 
 let rule_chain_spans =
     (subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+  let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
-    switch (Aba.get_as(r) |> List.map(~f=List.nth_exn(subseg))) {
+    switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
     | [] => None
     | ps =>
       let all_rules =
@@ -1346,17 +1376,18 @@ let splice_at_indices =
     (seg: Segment.t, inserts: list((int, Piece.t))): Segment.t => {
   let sorted =
     List.sort(~compare=((a, _), (b, _)) => compare(a, b), inserts);
-  let rec go = (i, ps, sched) =>
+  let rec go = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
-    | [(at, piece), ...rest] when at == i => [piece, ...go(i, ps, rest)]
+    | [] => List.rev_append(acc, ps)
+    | [(at, piece), ...rest] when at == i =>
+      go([piece, ...acc], i, ps, rest)
     | _ =>
       switch (ps) {
-      | [] => List.map(~f=snd, sched)
-      | [p, ...ptl] => [p, ...go(i + 1, ptl, sched)]
+      | [] => List.rev_append(acc, List.map(~f=snd, sched))
+      | [p, ...ptl] => go([p, ...acc], i + 1, ptl, sched)
       }
     };
-  go(0, seg, sorted);
+  go([], 0, seg, sorted);
 };
 
 let case_wrap_shards = (id: Id.t): (Piece.t, Piece.t) => {
@@ -1378,7 +1409,7 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
     let rec go = (secs, ps) =>
       switch (ps) {
       | [Piece.Secondary(_) as w, ...rest] => go([w, ...secs], rest)
-      | [Piece.Grout({shape: Concave, _}), ...rest] =>
+      | [Piece.Grout({ shape: Concave, _ }), ...rest] =>
         List.rev_append(secs, rest)
       | _ => List.rev_append(secs, ps)
       };
@@ -1411,7 +1442,10 @@ type trailing_site =
 let find_trailing_site =
     (seg: Segment.t, ~cursor: int, t: Tile.t, i: int): option(trailing_site) => {
   let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
-  let n = List.length(seg);
+  /* Every index after the cursor is looked at, so List.nth would be
+     quadratic. */
+  let pieces = Array.of_list(seg);
+  let n = Array.length(pieces);
   let strong_end =
     if (clippable_sort(l_nib.sort) && cursor < n) {
       let (_, tail) = ListUtil.split_n(cursor, seg);
@@ -1440,8 +1474,8 @@ let find_trailing_site =
     |> List.filter(~f=j =>
          is_prefix_witness(
            ~slot=l_nib.sort,
-           ~operand_left=operand_to_left(seg, j),
-           List.nth_exn(seg, j),
+           ~operand_left=operand_to_left(pieces, j),
+           pieces[j],
            shard_text,
          )
        );
@@ -1460,9 +1494,12 @@ let find_trailing_site =
       let legal =
         List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
         |> List.filter(~f=j =>
-             switch (List.nth_exn(seg, j)) {
-             | Piece.Grout({shape: Concave, _}) => true
-             | _ => false
+             switch (pieces[j]) {
+             | Grout({ shape: Concave, _ }) => true
+             | Grout({ shape: Convex, _ })
+             | Tile(_)
+             | Secondary(_)
+             | Projector(_) => false
              }
            )
         |> List.filter(~f=j => {
@@ -1514,7 +1551,7 @@ let place_trailing_shards =
     if (j > floor) {
       switch (List.nth(seg, j - 1)) {
       | Some(Piece.Secondary(_))
-      | Some(Piece.Grout({shape: Concave, _})) =>
+      | Some(Piece.Grout({ shape: Concave, _ })) =>
         back_over_boundary(seg, j - 1, floor)
       | _ => j
       };
@@ -1531,18 +1568,9 @@ let place_trailing_shards =
     | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
-  let wall_position = (seg: Segment.t, ~from: int): option(int) => {
-    let n = List.length(seg);
-    let rec go = j =>
-      if (j >= n) {
-        None;
-      } else if (is_rule_piece(List.nth_exn(seg, j))) {
-        Some(j);
-      } else {
-        go(j + 1);
-      };
-    go(from);
-  };
+  let wall_position = (seg: Segment.t, ~from: int): option(int) =>
+    List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
+    |> Option.map(~f=fst);
   /* the viz anchor must be a piece of the ORIGINAL program: shards
      synthesized earlier in this same fold carry the tile's id, and
      anchoring on one makes the chip render at the tile's visible
@@ -1566,13 +1594,14 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last piece with the tile's id: the leading shards that
+       insert_openers put in before the tile have the same id. */
+    let pos =
+      List.filter_mapi(seg, ~f=(j, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : None
+      )
+      |> List.last;
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,
@@ -1697,19 +1726,19 @@ let place_trailing_shards =
                      Severance avoidance (below) overrides. */
                   let glue =
                     back_over_boundary(seg, List.length(seg), cursor);
-                  let multiline = {
-                    let rec has_lb = j =>
-                      j < glue
+                  let multiline =
+                    List.existsi(seg, ~f=(j, p: Piece.t) =>
+                      j >= cursor
+                      && j < glue
                       && (
-                        switch (List.nth(seg, j)) {
-                        | Some(Piece.Secondary(s))
-                            when Secondary.is_linebreak(s) =>
-                          true
-                        | _ => has_lb(j + 1)
+                        switch (p) {
+                        | Secondary(s) => Secondary.is_linebreak(s)
+                        | Grout(_)
+                        | Tile(_)
+                        | Projector(_) => false
                         }
-                      );
-                    has_lb(cursor);
-                  };
+                      )
+                    );
                   /* hole-minimizing append: a convex-right closer
                      after a span-final trailing operator severs its
                      operand into a hole; when content follows the
@@ -1877,7 +1906,7 @@ let verify_holes =
           ? first_content(ListUtil.split_n(i + 1, sg) |> snd)
           : Option.bind(List.nth(t.children, k), ~f=ch => first_content(ch));
       switch (probe) {
-      | Some(Piece.Grout({shape, id, _})) when fresh(id) => Some(shape)
+      | Some(Piece.Grout({ shape, id, _ })) when fresh(id) => Some(shape)
       | _ => None
       };
     };
@@ -2030,16 +2059,13 @@ let rec complete_segment =
              t,
            )
          )
-      |> List.fold_left(
-           ~f=
-             (best, cand) =>
-               switch (best) {
-               | None => Some(cand)
-               | Some((br, bp, _)) =>
-                 let (r, p, _) = cand;
-                 r < br || r == br && p > bp ? Some(cand) : best;
-               },
-           ~init=None,
+      /* Core's min_elt keeps the first element on a tie, matching the
+         earlier fold; don't swap in something that doesn't. */
+      |> List.min_elt(~compare=((r1, p1, _), (r2, p2, _)) =>
+           switch (Int.compare(r1, r2)) {
+           | 0 => Int.compare(p2, p1)
+           | c => c
+           }
          )
       |> Option.map(~f=((_, _, t)) => t);
     /* per partition: ONE tile (or the wraps) per pass; remaining
@@ -2117,7 +2143,7 @@ let rec complete_segment =
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
               trailing linebreak for blank-line partitions) */
-           let aggregate_anchor = ListUtil.last_opt(subseg);
+           let aggregate_anchor = List.last(subseg);
            let wrap_inserts =
              wraps
              |> List.concat_map(~f=((l_idx, r_idx, id)) => {
@@ -2260,15 +2286,14 @@ let rec complete_segment =
         let was_incomplete = Segment.incomplete_tiles_deep(seg);
         let all_ids = ids_deep(seg);
         let edge_ok = (~right: bool, id: Id.t) =>
-          switch (
-            List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
-          ) {
-          | None => true
-          | Some(t) =>
-            right
-              ? List.mem(t.shards, Tile.arity(t) - 1, ~equal=Int.equal)
-              : List.mem(t.shards, 0, ~equal=Int.equal)
-          };
+          List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
+          |> Option.for_all(~f=(t: Tile.t) =>
+               List.mem(
+                 t.shards,
+                 right ? Tile.arity(t) - 1 : 0,
+                 ~equal=Int.equal,
+               )
+             );
         let measurable = (~right: bool, id: Id.t) =>
           List.exists(~f=Id.equal(id), all_ids) && edge_ok(~right, id);
         /* a consumed witness token is the visible alias of the shard
@@ -2374,52 +2399,38 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let complete_tile_children =
-      (t: Tile.t): (list(Segment.t), list(insertion), list(shard_record)) => {
+  let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
-    |> List.fold_left(
-         ~f=
-           ((segs_acc, ins_acc, rec_acc), (child_sort, child)) => {
-             let result =
-               complete_segment_deep(
-                 ~use_indent_heuristic,
-                 ~only_tile,
-                 ~sort=child_sort,
-                 child,
-               );
-             (
-               segs_acc @ [result.completed_seg],
-               ins_acc @ result.insertions,
-               rec_acc @ result.shard_records,
-             );
-           },
-         ~init=([], [], []),
+    |> List.map(~f=((sort, child)) =>
+         complete_segment_deep(
+           ~use_indent_heuristic,
+           ~only_tile,
+           ~sort,
+           child,
+         )
        );
-  };
 
-  let (seg_with_completed_children, child_insertions, child_records) =
-    List.fold_left(
-      ~f=
-        ((seg_acc, ins_acc, rec_acc), piece) =>
-          switch (piece) {
-          | Piece.Tile(t) =>
-            let (completed_children, tile_insertions, tile_records) =
-              complete_tile_children(t);
-            let new_tile =
-              Piece.Tile({
-                ...t,
-                children: completed_children,
-              });
-            (
-              seg_acc @ [new_tile],
-              ins_acc @ tile_insertions,
-              rec_acc @ tile_records,
-            );
-          | p => (seg_acc @ [p], ins_acc, rec_acc)
-          },
-      ~init=([], [], []),
-      seg,
-    );
+  let (seg_with_completed_children, child_results) =
+    seg
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let results = complete_children(t);
+           let children = List.map(~f=r => r.completed_seg, results);
+           (
+             Piece.Tile({
+               ...t,
+               children,
+             }),
+             results,
+           );
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => (p, [])
+         }
+       )
+    |> List.unzip;
+  let child_results = List.concat(child_results);
 
   let top_result =
     complete_segment(
@@ -2431,8 +2442,12 @@ and complete_segment_deep =
 
   {
     ...top_result,
-    insertions: child_insertions @ top_result.insertions,
-    shard_records: child_records @ top_result.shard_records,
+    insertions:
+      List.concat_map(~f=r => r.insertions, child_results)
+      @ top_result.insertions,
+    shard_records:
+      List.concat_map(~f=r => r.shard_records, child_results)
+      @ top_result.shard_records,
   };
 };
 
@@ -2480,15 +2495,17 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Stdlib.Hashtbl.create(64);
+  let orig_ids = Hash_set.create((module Id.Key));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hashtbl.replace(orig_ids, Piece.id(p), ());
+          Hash_set.add(orig_ids, Piece.id(p));
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
-          | _ => ()
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
           };
         },
       sg,
@@ -2497,7 +2514,7 @@ let derive_insertions =
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hashtbl.mem(orig_ids, t.id)
+    Hash_set.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2534,7 +2551,9 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
-          | p => [(LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p)))]
+          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+            ]
           },
       sg,
     );
@@ -2547,13 +2566,12 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece(p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =
           right
-            ? !List.is_empty(os)
-              && i == List.nth_exn(os, List.length(os) - 1)
+            ? !List.is_empty(os) && i == List.last_exn(os)
             : !List.is_empty(os) && i == List.hd_exn(os);
         qualifies ? Some(t.id) : None;
       };
@@ -2567,7 +2585,8 @@ let derive_insertions =
     switch (l) {
     | LPiece(Secondary(_))
     | LPiece(Grout(_)) => true
-    | _ => !orig
+    | LPiece(Tile(_) | Projector(_))
+    | LShard(_) => !orig
     };
   /* a run separated from its left content by a LINEBREAK lives on a
      later line: anchor on the leaf immediately before it (the
@@ -2590,7 +2609,8 @@ let derive_insertions =
           | None =>
             switch (fst(arr[j])) {
             | LPiece(Secondary(w)) when Secondary.is_linebreak(w) => immediate
-            | _ => walkable(arr[j]) ? go(j - 1) : None
+            | LPiece(Secondary(_) | Grout(_) | Tile(_) | Projector(_))
+            | LShard(_) => walkable(arr[j]) ? go(j - 1) : None
             }
           }
         );
@@ -2626,8 +2646,9 @@ let derive_insertions =
                 let trailing_hole =
                   j + 1 < b
                     ? switch (fst(arr[j + 1])) {
-                      | LPiece(Grout({shape, _})) => Some(shape)
-                      | _ => None
+                      | LPiece(Grout({ shape, _ })) => Some(shape)
+                      | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                      | LShard(_) => None
                       }
                     : None;
                 Some({
@@ -2640,7 +2661,8 @@ let derive_insertions =
                            k =>
                              switch (fst(arr[k])) {
                              | LPiece(Grout(_)) => true
-                             | _ => false
+                             | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                             | LShard(_) => false
                              },
                          List.init(j - a, ~f=k => a + k),
                        ),
@@ -2652,7 +2674,8 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
-              | LPiece(_) => None
+              | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                None
               }
             );
        if (List.is_empty(delims)) {
@@ -2668,7 +2691,8 @@ let derive_insertions =
                   |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
                        sp.token_id
                      )
-                | _ => None
+                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                  None
                 }
               );
          switch (witness_anchor, anchor_left(a), anchor_right(b)) {
@@ -2719,4 +2743,9 @@ let for_editor = (seg: Segment.t): completion_result => {
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
    segment so one edit-state completes once. */
-let for_editor = Core.Memo.general(~cache_size_bound=64, for_editor);
+let for_editor =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=64,
+    for_editor,
+  );

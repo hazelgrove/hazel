@@ -18,6 +18,7 @@ let is_ref = (token: string, sort: Sort.t) =>
    curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=10000,
     (
       (
@@ -134,6 +135,8 @@ let view =
       | (_, Any) => true
       | (Rul, Exp) => true
       | (Exp, Rul) => true
+      /* An expression is an item of a module. */
+      | (Exp, Mod) => true
       /* All Drv(_) sub-sorts (Jdmt/Ctx/Prop/Exp) are treated as mutually
          consistent for highlighting purposes. term_data carries the sort
          the parser assigned (always the collapsed Drv(Exp) for these), so
@@ -146,11 +149,14 @@ let view =
 
   let of_delim = (t: Piece.tile, i: int): t => {
     let sort = sort(t);
+    let token = Tile.token(t, i);
+    /* A hole stands for code of any sort. */
+    let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
     of_delim'((
-      Tile.token(t, i),
+      token,
       Tile.arity(t),
       sort,
-      is_consistent(sort, t),
+      is_hole || is_consistent(sort, t),
       List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),
       Piece.is_infix_delimiter_op_prefix(Tile(t)),
@@ -232,7 +238,7 @@ let view =
             switch (classes(t.id), extras(t.id)) {
             | ([], None) => nodes
             | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
-            | (clss, Some({attrs, after})) => [
+            | (clss, Some({ attrs, after })) => [
                 span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
               ]
             };
