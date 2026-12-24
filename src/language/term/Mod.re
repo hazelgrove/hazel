@@ -374,6 +374,15 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
       );
 };
 
+/* The same of a module that went through `?`, where a hole item can be an item
+   of any name: a member that an item after all of those binds. */
+let member_through_unknown =
+    (items: list(t), name: Var.t): option(TermBase.Exp.t) =>
+  List.rev(items)
+  |> List.take_while(~f=item => !is_hole_item(item))
+  |> List.rev
+  |> member(_, name);
+
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */
 let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>

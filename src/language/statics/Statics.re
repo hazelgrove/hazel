@@ -459,7 +459,9 @@ and uexp_to_info_map =
     let (elab_syn_ty, elab_term) =
       switch (settled) {
       | Some(ty) => (ty, ascribe(ctx, settled, elab_term, elab_syn_ty))
-      | None => (elab_syn_ty, elab_term)
+      | None =>
+        at_unknown(ctx, ~ana, elab_term, elab_syn_ty)
+        |> Option.value(~default=(elab_syn_ty, elab_term))
       };
     /* Every expression's co-context is made here, so no form can leave out
        what its types and patterns use. */
@@ -1644,12 +1646,9 @@ and uexp_to_info_map =
         );
       | DefinedPoly(_) =>
         let ids = List.map(~f=Exp.rep_id, [e1, e2]);
-        let ((es, es_elabs), m) =
-          map_m_go(
-            m,
-            [Unknown(Internal) |> Typ.temp, Unknown(Internal) |> Typ.temp],
-            [e1, e2],
-          );
+        /* Whether functions are in them is asked of their types, so nothing is
+           expected of them, not even `?`. */
+        let ((es, es_elabs), m) = map_m_go(m, [syn, syn], [e1, e2]);
         let tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
         let elab_poly =
           BinOp(op, List.nth_exn(es_elabs, 0), List.nth_exn(es_elabs, 1))

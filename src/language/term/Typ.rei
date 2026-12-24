@@ -193,6 +193,16 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;
 
+/* Whether a signature in it has a hole item, which could declare anything. */
+let has_hole_item: t => bool;
+
+/* `{ ? }`, the type of a module of which nothing is known. */
+let any_module: t;
+let is_any_module: t => bool;
+
+/* Whether a signature other than `{ ? }` is in it. */
+let knows_a_module: t => bool;
+
 /* A binder, or a group of them, and its scope, with each variable that would
    capture one free in what is substituted for [x] in the scope renamed. The
    scope is a type in [subst], and an expression in DHExp.ty_subst: [subst]
@@ -640,6 +650,7 @@ let recursive_def: (TPat.t, t) => alias_def;
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
 /* Each `?` that asks for synthesis made one that is not known */
+let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
 /* REQUIRES NORMALIZED TYPES

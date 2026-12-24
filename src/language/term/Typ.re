@@ -623,6 +623,36 @@ let has_unknown =
     }
   );
 
+let has_hole_item =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Sig(s) => Sig.has_hole_item(Sig.items(s))
+    /* Any other form has one only in its parts. */
+    | _ => false
+    }
+  );
+
+let any_module: t =
+  Sig(Closed(ClosedSig.of_items([Sig.temp(EmptyHole)]))) |> temp;
+
+let is_any_module = (ty: t): bool =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Sig(s) =>
+    let items = Sig.items(s);
+    !List.is_empty(items) && List.for_all(items, ~f=Sig.is_hole);
+  /* No other type is one of modules only. */
+  | _ => false
+  };
+
+let knows_a_module =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Sig(_) => !is_any_module(ty)
+    /* Any other form has one only in its parts. */
+    | _ => false
+    }
+  );
+
 /* The binder [tp], which may be a group `a, b`, and its scope [body], with each
    variable that would capture one free in what is substituted for [x] in the
    scope renamed. A scope is a type here, and an expression in DHExp.ty_subst:

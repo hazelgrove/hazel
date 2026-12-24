@@ -1,6 +1,10 @@
 let transition:
   (~recursive: bool=?, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let transition_multiple: DHExp.t => DHExp.t;
+/* The items of a module with a hole item that went through `?`. It stays in a cast
+   to `{ ? }`: what its members are is known of those after the holes only, as a
+   hole item can be an item of any name. */
+let through_unknown: DHExp.t => option(list(Mod.t));
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);

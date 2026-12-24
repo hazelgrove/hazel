@@ -1244,6 +1244,24 @@ module Transition = (EV: EV_MODE) => {
           })
         | None => Indet
         }
+      | (Label(name), _)
+          when Option.is_some(Ascriptions.through_unknown(d1')) =>
+        switch (
+          Option.bind(
+            Ascriptions.through_unknown(d1'),
+            ~f=Mod.member_through_unknown(_, name),
+          )
+        ) {
+        | Some(v) =>
+          Step({
+            expr: v,
+            side_effects: [],
+            kind: Dot,
+            is_value: true,
+            at: None,
+          })
+        | None => Indet
+        }
       | (Label(name), _) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
         | Matches(Entries(ds)) =>
