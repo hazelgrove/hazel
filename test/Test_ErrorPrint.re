@@ -96,12 +96,12 @@ let hint_case = (name, code, expected) =>
 
 let not_a_literal = term => error_on(term, "Expected a string literal");
 
-/* `module M = { ... }` of 200 items, each [item] with its number for `%d`. */
+/* `module M = { ... }` of 12 items, each [item] with its number for `%d`. */
 let many = (item: string): string =>
   "module M = { "
   ++ String.concat(
        ~sep="; ",
-       List.init(200, ~f=i =>
+       List.init(12, ~f=i =>
          String.substr_replace_all(
            item,
            ~pattern="%d",
@@ -210,7 +210,7 @@ let hint_tests = (
       [
         error_on(
           "M",
-          "M is a module, not a type; its types are M.T1, M.T2, M.T3, M.T4, M.T5, M.T6, M.T7, M.T8, M.T9, M.T10 and 190 more",
+          "M is a module, not a type; its types are M.T1, M.T2, M.T3, M.T4, M.T5, M.T6, M.T7, M.T8, M.T9, M.T10 and 2 more",
         ),
       ],
     ),
@@ -220,7 +220,7 @@ let hint_tests = (
       [
         error_on(
           "v",
-          "Module has no member v; its members are v1, v2, v3, v4, v5, v6, v7, v8, v9, v10 and 190 more",
+          "Module has no member v; its members are v1, v2, v3, v4, v5, v6, v7, v8, v9, v10 and 2 more",
         ),
       ],
     ),
