@@ -117,6 +117,8 @@ and Exp: {
 
   let subst: (t, string, t) => t;
 
+  let subst_pair: ((t, t), (string, string), t) => t;
+
   let eq: (t, t, ~skip_hole: bool) => bool;
 
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
@@ -124,6 +126,8 @@ and Exp: {
   let mem_ctx: (t, list(t)) => bool;
 
   let subset_ctx: (list(t), list(t)) => bool;
+
+  let eq_ctx: (list(t), list(t)) => bool;
 
   let cons_ctx: (list(t), t) => list(t);
 } = {
@@ -214,36 +218,63 @@ and Exp: {
     x |> f_exp(rec_call);
   };
 
-  let rec subst = (v: t, x: string, e: t) => {
+  let rec bound_vars = (p: pat_t): String.Set.t =>
+    switch (IdTagged.term_of(p)) {
+    | Var(x) => String.Set.singleton(x)
+    | Parens(p)
+    | Cast(p, _)
+    | InjL(p)
+    | InjR(p) => bound_vars(p)
+    | Pair(p, q) => Set.union(bound_vars(p), bound_vars(q))
+    | Hole(_)
+    | Quote(_) => String.Set.empty
+    };
+
+  /* Keep the scope of each pattern the same for variable collection,
+     renaming and substitution. Judgments, contexts and holes are opaque. */
+  let rec map_vars = (~var, ~under, e: t): t => {
+    let go = map_vars(~var, ~under);
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let rec is_shadow = (p: pat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | Cast(p, _) => is_shadow(p)
-      | Pair(p1, p2) => is_shadow(p1) || is_shadow(p2)
-      | _ => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
     switch (term) {
-    | Hole(_) => e
-    | Var(x') => String.equal(x', x) ? v : e
-    | Quote(_) => e
-    | Parens(e) => Parens(subst(e)) |> rewrap
-    | Tuple(es) => Tuple(List.map(~f=subst, es)) |> rewrap
-    // Jdmt
+    | Var(y) => var(y, e)
+    | Parens(e) => Parens(go(e)) |> rewrap
+    | Tuple(es) => Tuple(List.map(~f=go, es)) |> rewrap
+    | Neg(e) => Neg(go(e)) |> rewrap
+    | BinOp(op, a, b) => BinOp(op, go(a), go(b)) |> rewrap
+    | If(c, a, b) => If(go(c), go(a), go(b)) |> rewrap
+    | Let(p, def, body) =>
+      let (p, body) = under(p, body);
+      Let(p, go(def), body) |> rewrap;
+    | Fix(p, body) =>
+      let (p, body) = under(p, body);
+      Fix(p, body) |> rewrap;
+    | Fun(p, body) =>
+      let (p, body) = under(p, body);
+      Fun(p, body) |> rewrap;
+    | Ap(a, b) => Ap(go(a), go(b)) |> rewrap
+    | Pair(a, b) => Pair(go(a), go(b)) |> rewrap
+    | PrjL(e) => PrjL(go(e)) |> rewrap
+    | PrjR(e) => PrjR(go(e)) |> rewrap
+    | InjL(e) => InjL(go(e)) |> rewrap
+    | InjR(e) => InjR(go(e)) |> rewrap
+    | Case(e, p, a, q, b) =>
+      let (p, a) = under(p, a);
+      let (q, b) = under(q, b);
+      Case(go(e), p, a, q, b) |> rewrap;
+    | Roll(e) => Roll(go(e)) |> rewrap
+    | Unroll(e) => Unroll(go(e)) |> rewrap
+    | Hole(_)
+    | Quote(_)
     | Val(_)
     | Eval(_)
     | Entail(_)
     | Consistent(_)
     | MatchedArrow(_)
     | MatchedProd(_)
-    | MatchedSum(_) => e
-    // Ctx
+    | MatchedSum(_)
     | Ctx(_)
     | Cons(_)
-    | Concat(_) => e
-    // Prop
+    | Concat(_)
     | Type(_)
     | HasType(_)
     | Syn(_)
@@ -252,41 +283,148 @@ and Exp: {
     | Or(_)
     | Impl(_)
     | Truth
-    | Falsity => e
-    // Typ
-    | NumLit(_) => e
-    | Neg(e) => Neg(subst(e)) |> rewrap
-    | BinOp(op, e1, e2) => BinOp(op, subst(e1), subst(e2)) |> rewrap
+    | Falsity
+    | NumLit(_)
     | True
-    | False => e
-    | If(e1, e2, e3) => If(subst(e1), subst(e2), subst(e3)) |> rewrap
-    | Let(x, e1, e2) => Let(x, subst(e1), subst'(x, e2)) |> rewrap
-    | Fix(x, e) => Fix(x, subst'(x, e)) |> rewrap
-    | Fun(x, e) => Fun(x, subst'(x, e)) |> rewrap
-    | Ap(e1, e2) => Ap(subst(e1), subst(e2)) |> rewrap
-    | Pair(e1, e2) => Pair(subst(e1), subst(e2)) |> rewrap
-    | Triv => e
-    | PrjL(e) => PrjL(subst(e)) |> rewrap
-    | PrjR(e) => PrjR(subst(e)) |> rewrap
-    | InjL(e) => InjL(subst(e)) |> rewrap
-    | InjR(e) => InjR(subst(e)) |> rewrap
-    | Case(e, x, e1, y, e2) =>
-      Case(subst(e), x, subst'(x, e1), y, subst'(y, e2)) |> rewrap
-    | Roll(e) => Roll(subst(e)) |> rewrap
-    | Unroll(e) => Unroll(subst(e)) |> rewrap
+    | False
+    | Triv
     | ExpHole => e
     };
   };
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* Include bound names when choosing a name fresh even under nested
+     binders. Otherwise collect only free variables. */
+  let rec vars = (~include_bound=false, e) => {
+    let names = ref(String.Set.empty);
+    let var = (x, e) => {
+      names := Set.add(names^, x);
+      e;
+    };
+    let under = (p, body) => {
+      let inner = vars(~include_bound, body);
+      let bound = bound_vars(p);
+      let scoped =
+        include_bound ? Set.union(inner, bound) : Set.diff(inner, bound);
+      names := Set.union(names^, scoped);
+      (p, body);
+    };
+    let _ = map_vars(~var, ~under, e);
+    names^;
+  };
+
+  let rename_pat = (p, x, name) =>
+    Pat.map_term(
+      ~f_pat=
+        (continue, p: pat_t) =>
+          switch (IdTagged.term_of(p)) {
+          | Var(y) when String.equal(x, y) => {
+              ...p,
+              term: Var(name),
+            }
+          | Hole(_) => p
+          | Var(_)
+          | Quote(_)
+          | Parens(_)
+          | Cast(_)
+          | InjL(_)
+          | InjR(_)
+          | Pair(_) => continue(p)
+          },
+      ~f_typ=(_, t) => t,
+      p,
+    );
+
+  /* What a variable becomes, and the free variables of that. */
+  type replacement = {
+    by: t => t,
+    free: String.Set.t,
+  };
+
+  /* Replaces the free occurrences of the variables in [map], all at once.
+     Renames a binder that would capture a variable of a replacement; [eq]
+     does not see such renaming. */
+  let rec replace = (map: String.Map.t(replacement), e: t): t => {
+    let var = (y, e) =>
+      switch (Map.find(map, y)) {
+      | Some({ by, _ }) => by(e)
+      | None => e
+      };
+    let under = (p, body) => {
+      let bound = bound_vars(p);
+      let reaching = Set.diff(vars(body), bound);
+      let map = Map.filter_keys(map, ~f=Set.mem(reaching));
+      let free =
+        Map.data(map)
+        |> List.map(~f=({ free, _ }) => free)
+        |> Set.union_list((module String));
+      let taken =
+        Set.union_list(
+          (module String),
+          [bound, free, vars(~include_bound=true, body)],
+        );
+      let rename = ((p, body, taken), y) => {
+        let name = Var.free_name(y, taken);
+        /* A fresh name cannot be captured. Keep the original ids. */
+        let fresh_name = {
+          by: e => {
+            ...e,
+            term: Var(name),
+          },
+          free: String.Set.empty,
+        };
+        let body = replace(String.Map.singleton(y, fresh_name), body);
+        (rename_pat(p, y, name), body, [name, ...taken]);
+      };
+      let (p, body, _) =
+        Set.fold(
+          Set.inter(bound, free),
+          ~init=(p, body, Set.to_list(taken)),
+          ~f=rename,
+        );
+      (p, Map.is_empty(map) ? body : replace(map, body));
+    };
+    map_vars(~var, ~under, e);
+  };
+
+  let replace_with = (v: t): replacement => {
+    by: _ => v,
+    free: vars(v),
+  };
+
+  let subst = (v: t, x: string, e: t): t =>
+    replace(String.Map.singleton(x, replace_with(v)), e);
+
+  let subst_pair = ((v1, v2), (x, y), e: t): t =>
+    replace(
+      String.Map.singleton(x, replace_with(v1))
+      |> Map.set(~key=y, ~data=replace_with(v2)),
+      e,
+    );
+
+  /* [bound] pairs the variables bound around [x] with those bound around
+     [y], the innermost first. */
+  let rec eq_under = (bound, x: t, y: t, ~skip_hole: bool) => {
+    let eq = eq_under(bound, ~skip_hole);
+    let eq_body = ((p1, e1), (p2, e2)) =>
+      Pat.pair_names(p1, p2, ~skip_hole)
+      |> Option.exists(~f=names =>
+           eq_under(names @ bound, e1, e2, ~skip_hole)
+         );
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
     | (_, Hole(_)) when skip_hole => true
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
+    | (Var(v1), Var(v2)) =>
+      switch (
+        List.find(bound, ~f=((b1, b2)) =>
+          String.equal(b1, v1) || String.equal(b2, v2)
+        )
+      ) {
+      | Some((b1, b2)) => String.equal(b1, v1) && String.equal(b2, v2)
+      | None => String.equal(v1, v2)
+      }
     | (Var(_), _) => false
     | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
@@ -358,13 +496,11 @@ and Exp: {
       eq(e1, e1') && eq(e2, e2') && eq(e3, e3')
     | (If(_), _) => false
     | (Let(p1, e11, e12), Let(p2, e21, e22)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e11, e21) && eq(e12, e22)
+      eq(e11, e21) && eq_body((p1, e12), (p2, e22))
     | (Let(_), _) => false
-    | (Fix(p1, e1), Fix(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fix(p1, e1), Fix(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fix(_), _) => false
-    | (Fun(p1, e1), Fun(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fun(p1, e1), Fun(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fun(_), _) => false
     | (Ap(e11, e12), Ap(e21, e22)) => eq(e11, e21) && eq(e12, e22)
     | (Ap(_), _) => false
@@ -382,10 +518,8 @@ and Exp: {
     | (InjR(_), _) => false
     | (Case(e1, x1, e11, y1, e12), Case(e2, x2, e21, y2, e22)) =>
       eq(e1, e2)
-      && Pat.eq(x1, x2, ~skip_hole)
-      && eq(e11, e21)
-      && Pat.eq(y1, y2, ~skip_hole)
-      && eq(e12, e22)
+      && eq_body((x1, e11), (x2, e21))
+      && eq_body((y1, e12), (y2, e22))
     | (Case(_), _) => false
     | (Roll(e1), Roll(e2)) => eq(e1, e2)
     | (Roll(_), _) => false
@@ -396,6 +530,8 @@ and Exp: {
     };
   };
 
+  let eq = eq_under([]);
+
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
     IdTagged.with_annotation_trace(
       ~trace=e => Any.annotation_trace(Exp(e)),
@@ -404,28 +540,15 @@ and Exp: {
       y,
     );
 
-  let rec splice_on_exist = (p, l) =>
-    switch (l) {
-    | [] => []
-    | [hd, ...tl] =>
-      eq(p, hd, ~skip_hole=false) ? l : splice_on_exist(p, tl)
-    };
+  let mem_ctx = (p, ctx) => List.exists(ctx, ~f=eq(p, ~skip_hole=false));
 
-  let mem_ctx = (p, l) => !List.is_empty(splice_on_exist(p, l));
+  let subset_ctx = (ctx1, ctx2) => List.for_all(ctx1, ~f=mem_ctx(_, ctx2));
 
-  let rec subset_ctx = (s, l) =>
-    switch (s, l) {
-    | ([], _) => true
-    | (_, []) => false
-    | ([hd, ...tl], l) =>
-      switch (splice_on_exist(hd, l)) {
-      | [] => false
-      | [_, ...tl'] => subset_ctx(tl, tl')
-      }
-    };
+  let eq_ctx = (ctx1, ctx2) =>
+    subset_ctx(ctx1, ctx2) && subset_ctx(ctx2, ctx1);
 
-  /* Insert [p] into the sorted context [ctx]. Quadratic in the size of
-     [ctx] — fine for the small contexts seen in student derivations. */
+  /* Add [p] to the context [ctx], in place of what [ctx] says about the same
+     expression. The place it gets is only for display: a context is a set. */
   let cons_ctx = (ctx, p) => {
     let cmp = p' => show(p) < show(p');
     let eq = eq(~skip_hole=false);
@@ -434,15 +557,55 @@ and Exp: {
       | (HasType(a, _), HasType(b, _)) => eq(a, b)
       | (Syn(a, _), Syn(b, _)) => eq(a, b)
       | (Ana(a, _), Ana(b, _)) => eq(a, b)
-      | _ => String.equal(show(p), show(p'))
+      | (
+          Hole(_) | Quote(_) | Var(_) | Parens(_) | Tuple(_) | Val(_) | Eval(_) |
+          Entail(_) |
+          Consistent(_) |
+          MatchedArrow(_) |
+          MatchedProd(_) |
+          MatchedSum(_) |
+          Ctx(_) |
+          Cons(_) |
+          Concat(_) |
+          Type(_) |
+          HasType(_) |
+          Syn(_) |
+          Ana(_) |
+          And(_) |
+          Or(_) |
+          Impl(_) |
+          Truth |
+          Falsity |
+          NumLit(_) |
+          Neg(_) |
+          BinOp(_) |
+          True |
+          False |
+          If(_) |
+          Let(_) |
+          Fix(_) |
+          Fun(_) |
+          Ap(_) |
+          Pair(_) |
+          Triv |
+          PrjL(_) |
+          PrjR(_) |
+          InjL(_) |
+          InjR(_) |
+          Case(_) |
+          Roll(_) |
+          Unroll(_) |
+          ExpHole,
+          _,
+        ) =>
+        eq(p, p')
       };
     let rec insert =
       fun
       | [] => [p]
-      | [hd, ...tl] when eq_key(hd) => [p, ...tl]
       | [hd, ...tl] when cmp(hd) => [p, hd, ...tl]
       | [hd, ...tl] => [hd, ...insert(tl)];
-    insert(ctx);
+    ctx |> List.filter(~f=p' => !eq_key(p')) |> insert;
   };
 }
 and Pat: {
@@ -461,6 +624,9 @@ and Pat: {
       t
     ) =>
     t;
+
+  let pair_names:
+    (t, t, ~skip_hole: bool) => option(list((string, string)));
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
@@ -500,31 +666,43 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* The names that two patterns bind, pairwise, if the patterns are equal up
+     to those names. The last is first, as it shadows the others. */
+  let rec pair_names = (x: t, y: t, ~skip_hole: bool) => {
+    let go = pair_names(~skip_hole);
+    let nothing_bound = equal => equal ? Some([]) : None;
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
-    | (_, Hole(_)) when skip_hole => true
+    | (_, Hole(_)) when skip_hole => Some([])
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
-    | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
-    | (Quote(_), _) => false
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
-    | (Var(_), _) => false
-    | (Parens(p1), Parens(p2)) => eq(p1, p2)
-    | (Parens(_), _) => false
+    | (Hole(_), _) => nothing_bound(x == y)
+    | (Quote(s1), Quote(s2)) => nothing_bound(String.equal(s1, s2))
+    | (Quote(_), _) => None
+    | (Var(v1), Var(v2)) => Some([(v1, v2)])
+    | (Var(_), _) => None
+    | (Parens(p1), Parens(p2)) => go(p1, p2)
+    | (Parens(_), _) => None
     | (Cast(p1, t1), Cast(p2, t2)) =>
-      eq(p1, p2) && Typ.eq(t1, t2, ~skip_hole)
-    | (Cast(_), _) => false
-    | (InjL(p1), InjL(p2)) => eq(p1, p2)
-    | (InjL(_), _) => false
-    | (InjR(p1), InjR(p2)) => eq(p1, p2)
-    | (InjR(_), _) => false
-    | (Pair(p1, p2), Pair(p1', p2')) => eq(p1, p1') && eq(p2, p2')
-    | (Pair(_), _) => false
+      Typ.eq(t1, t2, ~skip_hole) ? go(p1, p2) : None
+    | (Cast(_), _) => None
+    | (InjL(p1), InjL(p2)) => go(p1, p2)
+    | (InjL(_), _) => None
+    | (InjR(p1), InjR(p2)) => go(p1, p2)
+    | (InjR(_), _) => None
+    | (Pair(p1, q1), Pair(p2, q2)) =>
+      Option.map2(go(p1, p2), go(q1, q2), ~f=(first, second) =>
+        second @ first
+      )
+    | (Pair(_), _) => None
     };
   };
+
+  let eq = (x, y, ~skip_hole) =>
+    pair_names(x, y, ~skip_hole)
+    |> Option.exists(
+         ~f=List.for_all(~f=((v1, v2)) => String.equal(v1, v2)),
+       );
 }
 and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -590,32 +768,86 @@ and Typ: {
     x |> f_typ(rec_call);
   };
 
-  let rec subst = (v: t, x: string, e: t) => {
+  let bound_var = (tp: tpat_t): option(string) =>
+    switch (IdTagged.term_of(tp)) {
+    | Var(x) => Some(x)
+    | Hole(_)
+    | Quote(_) => None
+    };
+
+  /* Holes are skipped, as [subst] does not look inside them either. */
+  let rec free_vars = (t: t): String.Set.t =>
+    switch (IdTagged.term_of(t)) {
+    | Var(x) => String.Set.singleton(x)
+    | Rec(tp, body) =>
+      Option.fold(bound_var(tp), ~init=free_vars(body), ~f=Set.remove)
+    | Parens(t) => free_vars(t)
+    | Arrow(t1, t2)
+    | Prod(t1, t2)
+    | Sum(t1, t2) => Set.union(free_vars(t1), free_vars(t2))
+    | Hole(_)
+    | Quote(_)
+    | Num
+    | Bool
+    | Unit
+    | TypHole => String.Set.empty
+    };
+
+  /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v].
+     It renames a [rec] binder that would capture a free variable of [v];
+     types are compared up to such renaming (see [eq]). */
+  let rec subst = (v: t, x: string, e: t): t => {
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let is_shadow = (p: tpat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | _ => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
+    let go = subst(v, x);
     switch (term) {
     | Hole(_) => e
     | Quote(_) => e
     | Var(x') => String.equal(x', x) ? v : e
     | Num => e
     | Bool => e
-    | Arrow(t1, t2) => Arrow(subst(t1), subst(t2)) |> rewrap
-    | Prod(t1, t2) => Prod(subst(t1), subst(t2)) |> rewrap
+    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
+    | Prod(t1, t2) => Prod(go(t1), go(t2)) |> rewrap
     | Unit => e
-    | Sum(t1, t2) => Sum(subst(t1), subst(t2)) |> rewrap
-    | Rec(tp, t) => Rec(tp, subst'(tp, t)) |> rewrap
-    | Parens(t) => Parens(subst(t)) |> rewrap
+    | Sum(t1, t2) => Sum(go(t1), go(t2)) |> rewrap
+    | Rec(tp, body) =>
+      switch (bound_var(tp)) {
+      | Some(y) when String.equal(x, y) => e
+      | Some(y)
+          when Set.mem(free_vars(v), y) && Set.mem(free_vars(body), x) =>
+        let taken = Set.union(free_vars(v), free_vars(body));
+        let name = Var.free_name(y, Set.to_list(taken));
+        let body = subst(IdTagged.fresh(Var(name): term), y, body);
+        let tp: tpat_t = {
+          ...tp,
+          term: Var(name),
+        };
+        Rec(tp, go(body)) |> rewrap;
+      | Some(_)
+      | None => Rec(tp, go(body)) |> rewrap
+      }
+    | Parens(t) => Parens(go(t)) |> rewrap
     | TypHole => e
     };
   };
 
   let fresh: term => t = IdTagged.fresh;
+
+  /* Put the bodies of [rec a1. a2] and [rec b1. b2] under one binder name, so
+     [eq] and [glb] can compare or combine them. Returns the name and the two
+     renamed bodies. Keeps [a1] when that cannot capture anything ([a1] is not
+     free in [b2]), so the result stays readable; otherwise renames both
+     bodies to a fresh name. */
+  let align_rec_binders =
+      (a1: string, a2: t, b1: string, b2: t): (string, t, t) =>
+    if (String.equal(a1, b1)) {
+      (a1, a2, b2);
+    } else if (!Set.mem(free_vars(b2), a1)) {
+      (a1, a2, subst(fresh(Var(a1)), b1, b2));
+    } else {
+      let rep = Id.mk() |> Id.show;
+      let rep_var = fresh(Var(rep));
+      (rep, subst(rep_var, a1, a2), subst(rep_var, b1, b2));
+    };
 
   let rec eq = (x: t, y: t, ~skip_hole: bool) => {
     let eq = eq(~skip_hole);
@@ -642,8 +874,8 @@ and Typ: {
     | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
     | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
-      let rep_id = fresh(Var(Id.mk() |> Id.show));
-      eq(subst(rep_id, a1, a2), subst(rep_id, b1, b2));
+      let (_, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      eq(a2, b2);
     | (Rec(_), _) => false
     | (Parens(t1), Parens(t2)) => eq(t1, t2)
     | (Parens(_), _) => false
@@ -654,8 +886,12 @@ and Typ: {
 
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
-    | _ when eq(t1, t2, ~skip_hole=false) => t1
+    | (Parens(t1), _) => glb(t1, t2)
+    | (_, Parens(t2)) => glb(t1, t2)
+    /* [?] says nothing about a type, so the bound of [?] with any type, of
+       whatever constructor, is that type: [?] is the identity of [glb]. */
     | (TypHole, _) => t2
+    /* The same identity on the other side. */
     | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       Arrow(glb(t11, t21), glb(t12, t22)) |> fresh
@@ -663,7 +899,21 @@ and Typ: {
       Prod(glb(t11, t21), glb(t12, t22)) |> fresh
     | (Sum(t11, t12), Sum(t21, t22)) =>
       Sum(glb(t11, t21), glb(t12, t22)) |> fresh
-    | _ => Hole(Invalid("Glb Failure")) |> fresh
+    /* Take the glb of the bodies under a common binder (see
+       [align_rec_binders]). A [rec] whose binder is not a [Var] (a hole or a
+       quote) falls through to failure below: student terms always have [Var]
+       binders. */
+    | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
+      let (x, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      Rec(IdTagged.fresh(Var(x): tpat_term), glb(a2, b2)) |> fresh;
+    | _ when eq(t1, t2, ~skip_hole=false) => t1
+    | (
+        Hole(_) | Quote(_) | Var(_) | Num | Bool | Arrow(_) | Prod(_) | Unit |
+        Sum(_) |
+        Rec(_),
+        _,
+      ) =>
+      Hole(Invalid("Glb Failure")) |> fresh
     };
   };
 }

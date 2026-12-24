@@ -45,6 +45,15 @@ type failure =
 
 exception Unreachable;
 
+/* Whether two occurrences of a spec-side variable matched the same thing. */
+let agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    Drv.Exp.eq_ctx(ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+  };
+
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
    - spec-side [Var(name)]s are looked up in [map] and either bound, or
@@ -66,7 +75,7 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     switch (Map.find(map, s)) {
     | Some((_, syntax') as specced') => (
         map,
-        Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+        agree(syntax, syntax')
           ? res : [NotEqual(specced, specced'), ...res],
       )
     | None => (Map.set(map, ~key=s, ~data=specced), res)
@@ -267,18 +276,67 @@ let go_test = (map: map, test: test): option(failure) => {
     | UnboxNumLit(_) => raise(Unreachable)
     | UnboxExpVar({ term: LookUpExp(s), _ }) =>
       let specced = lookup(s);
-      switch (Drv.Exp.term_of(exp_of_specced(specced))) {
-      | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, Exp(Var))))
-      };
+      let rec f = e =>
+        switch (Drv.Exp.term_of(e)) {
+        | Var(s) => s
+        | Parens(e) => f(e)
+        | Hole(_)
+        | Quote(_)
+        | Tuple(_)
+        | Val(_)
+        | Eval(_)
+        | Entail(_)
+        | Consistent(_)
+        | MatchedArrow(_)
+        | MatchedProd(_)
+        | MatchedSum(_)
+        | Ctx(_)
+        | Cons(_)
+        | Concat(_)
+        | Type(_)
+        | HasType(_)
+        | Syn(_)
+        | Ana(_)
+        | And(_)
+        | Or(_)
+        | Impl(_)
+        | Truth
+        | Falsity
+        | NumLit(_)
+        | Neg(_)
+        | BinOp(_)
+        | True
+        | False
+        | If(_)
+        | Let(_)
+        | Fix(_)
+        | Fun(_)
+        | Ap(_)
+        | Pair(_)
+        | Triv
+        | PrjL(_)
+        | PrjR(_)
+        | InjL(_)
+        | InjR(_)
+        | Case(_)
+        | Roll(_)
+        | Unroll(_)
+        | ExpHole => raise(Failure(FailUnbox(specced, Exp(Var))))
+        };
+      f(exp_of_specced(specced));
     | UnboxExpVar(_) => raise(Unreachable)
     | UnboxPatVar({ term: LookUpPat(s), _ }) =>
       let specced = lookup(s);
       let rec f = p =>
         switch (Drv.Pat.term_of(p)) {
         | Var(s) => s
+        | Parens(p)
         | Cast(p, _) => f(p)
-        | _ => raise(Failure(FailUnbox(specced, Pat(Var))))
+        | Hole(_)
+        | Quote(_)
+        | InjL(_)
+        | InjR(_)
+        | Pair(_) => raise(Failure(FailUnbox(specced, Pat(Var))))
         };
       f(pat_of_specced(specced));
     /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
@@ -294,22 +352,58 @@ let go_test = (map: map, test: test): option(failure) => {
       raise(Unreachable)
     | UnboxTypVar({ term: LookUpTyp(s), _ }) =>
       let specced = lookup(s);
-      switch (Drv.Typ.term_of(typ_of_specced(specced))) {
-      | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, Typ(Var))))
-      };
+      let rec f = t =>
+        switch (Drv.Typ.term_of(t)) {
+        | Var(s) => s
+        | Parens(t) => f(t)
+        | Hole(_)
+        | Quote(_)
+        | Num
+        | Bool
+        | Arrow(_)
+        | Prod(_)
+        | Unit
+        | Sum(_)
+        | Rec(_)
+        | TypHole => raise(Failure(FailUnbox(specced, Typ(Var))))
+        };
+      f(typ_of_specced(specced));
     | UnboxTypVar(_) => raise(Unreachable)
     | UnboxTPatVar({ term: LookUpTPat(s), _ }) =>
       let specced = lookup(s);
       switch (Drv.TPat.term_of(tpat_of_specced(specced))) {
       | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, TPat(Var))))
+      | Hole(_)
+      | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh
+    | Binds({ term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
+      let (spec_x, _) as specced_x = lookup(x);
+      let specced_t = lookup(t);
+      let t = typ_of_specced(specced_t);
+      let rec name = p =>
+        switch (Drv.Pat.term_of(p)) {
+        | Var(x) => x
+        | Parens(p) => name(p)
+        | Cast(p, ann) =>
+          Drv.Typ.eq(ann, t, ~skip_hole=false)
+            ? name(p)
+            : raise(Failure(NotEqual((spec_x, Typ(ann)), specced_t)))
+        | Hole(_)
+        | Quote(_)
+        | InjL(_)
+        | InjR(_)
+        | Pair(_) => raise(Failure(FailUnbox(specced_x, Pat(Var))))
+        };
+      let x = name(pat_of_specced(specced_x));
+      HasType(Var(x) |> Drv.Exp.fresh, t) |> Drv.Exp.fresh;
+    | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
     | Subst(e, p, e') => Drv.Exp.subst(go(e), go(p), go(e'))
+    | SubstPair((v1, v2), (x, y), e) =>
+      Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
     | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
     | Neg(e) => Bigint.neg(go(e))
@@ -328,8 +422,7 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotLt(a, b) => Bigint.(go(a) >= go(b))
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) =>
-      List.equal(Drv.Exp.eq(~skip_hole=false), go(a), go(b))
+    | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
@@ -341,6 +434,68 @@ let go_test = (map: map, test: test): option(failure) => {
 
 type res = list(failure);
 
+/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+   matching in a bipartite graph, found by augmenting paths. */
+let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
+  let qs = Array.of_list(qs);
+  let owner = Array.create(~len=Array.length(qs), None);
+  /* Gives [p] a free one, or one whose owner can move to another. */
+  let rec place = (tried, p) =>
+    Array.existsi(qs, ~f=(i, q) =>
+      !tried[i]
+      && fits(p, q)
+      && {
+        tried[i] = true;
+        let is_free =
+          switch (owner[i]) {
+          | None => true
+          | Some(p') => place(tried, p')
+          };
+        if (is_free) {
+          owner[i] = Some(p);
+        };
+        is_free;
+      }
+    );
+  List.for_all(ps, ~f=p =>
+    place(Array.create(~len=Array.length(qs), false), p)
+  );
+};
+
+/* Whether filling the holes can make two contexts equal as sets. Any number
+   of hypotheses can be filled to be the same as one without holes in the
+   other context. Each of the rest needs a partner of its own there. (If each
+   side can be matched into the other, one matching does both.)
+
+   A yes is always right. A no is right unless both contexts have hypotheses
+   with holes; then two of one context might be filled to be the same as one
+   with a hole in the other, as in [?, ?] and [?], and this says no. */
+let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+  let distinct =
+    List.fold(~init=[], ~f=(ctx, p) =>
+      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+    );
+  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
+  let fits_in = (ctx, ctx') => {
+    let complete = List.filter(ctx', ~f=is_complete);
+    ctx
+    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
+    |> each_has_own(~fits, _, ctx');
+  };
+  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
+};
+
+/* [agree], but for holes. */
+let could_agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    fillable_ctx(ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole=true)
+  };
+
 /* If this failure corresponds to a "partially correct" outcome — i.e. the
    user's syntax contains a hole in the position we were trying to match —
    return the [specced] that locates the hole. Otherwise return [None]. */
@@ -350,7 +505,7 @@ let partial_correct_specced: failure => option(specced) =
   | FailUnbox((_, syntax) as specced, _) =>
     DrvTerm.Any.is_hole(syntax) ? Some(specced) : None
   | NotEqual((_, syntax1) as specced1, (_, syntax2) as specced2) =>
-    DrvTermBase.Any.eq(syntax1, syntax2, ~skip_hole=true)
+    could_agree(syntax1, syntax2)
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None

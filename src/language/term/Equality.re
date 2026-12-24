@@ -33,7 +33,7 @@ module Any = TermBase.Any;
    names, whatever their ids and whitespace. What only the printer shows
    ([IdTagged.annotation_entry]) is compared here, as [annotation_trace] does
    not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
-   compares holes by id and renames [rec] binders. */
+   compares holes by id, and terms up to the names of bound variables. */
 let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   DrvGrammar.equal_any_t(
     (a, b) =>
@@ -84,6 +84,14 @@ module Alphas = {
      conflict. Call sites walking patterns left-to-right pass the later
      binders on the left, so later binders shadow earlier ones. */
   let combine: (t('a), t('a)) => t('a) = (@);
+
+  /* The pairs for the same comparison with its sides exchanged. */
+  let swap = (alphas: t('a)): t('a) =>
+    List.map(alphas, ~f=((x, y)) => (y, x));
+
+  /* Every binder is paired with a variable of the same name. */
+  let is_literal = (~equal: ('a, 'a) => bool, alphas: t('a)): bool =>
+    List.for_all(alphas, ~f=((x, y)) => equal(x, y));
 };
 
 type settings = {
@@ -116,6 +124,103 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
+/* What a definition's form says about the names it is bound to. */
+type def_shape =
+  | Functions(int) // that many functions, which can call themselves
+  | Module(list(TermBase.Mod.t))
+  | Name(string) // whatever that name is bound to
+  | Other;
+
+/* [Exp] is built on this module, so this cannot use
+   [Exp.get_num_of_functions], which it follows but for a function selected
+   from a tuple literal, `(a=fun x -> x).a`. Looks through the wrappers that
+   [settings] ignore, so that a definition has the same shape without them. */
+let rec def_shape = (settings: settings, e: Exp.t): def_shape =>
+  switch (e |> Annotated.term_of) {
+  | Parens(e)
+  | Projector(_, e) => def_shape(settings, e)
+  | Asc(e, _) when settings.ignore_ascriptions => def_shape(settings, e)
+  | DynamicErrorHole(e, _) when settings.ignore_dynamic_errors =>
+    def_shape(settings, e)
+  | Filter(_, e) when settings.ignore_filters => def_shape(settings, e)
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_) => Functions(1)
+  | Asc(e, _)
+  | TupLabel(_, e) => is_function(settings, e) ? Functions(1) : Other
+  | Tuple(es) =>
+    List.for_all(es, ~f=is_function(settings))
+      ? Functions(List.length(es)) : Other
+  | Module(items) => Module(items)
+  | Var(x)
+  | Constructor(x, _) => Name(x)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ListLit(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | ModuleExp(_) => Other
+  }
+and is_function = (settings, e: Exp.t): bool =>
+  switch (def_shape(settings, e)) {
+  | Functions(n) => n == 1
+  | Module(_)
+  | Name(_)
+  | Other => false
+  };
+
+/* The variables in scope in two definitions, which bind [bound]. They can
+   call themselves if each is as many functions as its pattern names (see
+   [is_recursive] in Statics). */
+let alphas_in_defs =
+    (
+      settings,
+      ~bound: Alphas.t(string),
+      alphas_exp: Alphas.t(string),
+      def1: (Pat.t, Exp.t),
+      def2: (Pat.t, Exp.t),
+    )
+    : Alphas.t(string) => {
+  let is_recursive = ((p, e)) =>
+    switch (FunctionPat.get_num_of_vars(p), def_shape(settings, e)) {
+    | (Some(num_vars), Functions(n)) => n > 0 && n == num_vars
+    | (None, _)
+    | (_, Module(_) | Name(_) | Other) => false
+    };
+  is_recursive(def1) && is_recursive(def2)
+    ? Alphas.combine(bound, alphas_exp) : alphas_exp;
+};
+
 let equality =
     (
       {
@@ -137,7 +242,7 @@ let equality =
         free_var_handler,
         env1,
         env2,
-      }: settings,
+      } as settings: settings,
     )
     : equality => {
   if (!closures_by_id) {
@@ -158,7 +263,6 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
-    let mod' = mod_(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
@@ -294,11 +398,40 @@ let equality =
       }
     | (Fun(_), _) => false
     | (Let(p1, e1, e2), Let(p2, e3, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
+      switch (FunctionPat.detect(p1), FunctionPat.detect(p2)) {
+      | (Some(f1), Some(f2)) =>
+        funlet(~exp_alpha, alphas_exp, alphas_typ, (f1, e1), (f2, e3))
+        |> Option.exists(~f=name =>
+             exp(Alphas.combine(name, alphas_exp), alphas_typ, e2, e4)
+           )
+      | (None, None) =>
+        switch (pat'(p1, p2)) {
+        | Some(alphas_exp') =>
+          exp(
+            alphas_in_defs(
+              settings,
+              ~bound=alphas_exp',
+              alphas_exp,
+              (p1, e1),
+              (p2, e3),
+            ),
+            alphas_typ,
+            e1,
+            e3,
+          )
+          && exp(
+               Alphas.combine(alphas_exp', alphas_exp),
+               Alphas.combine(
+                 module_types(alphas_exp, alphas_typ, alphas_exp', e1, e3),
+                 alphas_typ,
+               ),
+               e2,
+               e4,
+             )
+        | None => false
+        }
+      | (Some(_), None)
+      | (None, Some(_)) => false
       }
     | (Let(_, _, _), _) => false
     | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
@@ -446,8 +579,7 @@ let equality =
     | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
     | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
-      List.length(items1) == List.length(items2)
-      && List.for_all2_exn(items1, items2, ~f=mod')
+      mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
       switch (mpat(alphas_exp, alphas_typ, mp1, mp2)) {
@@ -455,7 +587,10 @@ let equality =
         exp'(def1, def2)
         && exp(
              Alphas.combine(alphas_exp', alphas_exp),
-             alphas_typ,
+             Alphas.combine(
+               module_types(alphas_exp, alphas_typ, alphas_exp', def1, def2),
+               alphas_typ,
+             ),
              body1,
              body2,
            )
@@ -466,8 +601,9 @@ let equality =
     | (DrvQuote(_, _), _) => false
     };
   }
-  /* ModLet and SigLet names become labels, so they compare literally:
-     `pat` without alpha-renaming. */
+  /* Ordinary ModLet and SigLet names become labels, so they compare literally:
+     `pat` without alpha-renaming. Returns the names bound, each paired
+     with itself. */
   and pat_names_equal =
       (
         alphas_exp: Alphas.t(string),
@@ -475,10 +611,144 @@ let equality =
         p1: Pat.t,
         p2: Pat.t,
       )
+      : option(Alphas.t(string)) =>
+    pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2)
+  /* Module items bind left to right (a module desugars to nested lets, see
+     [ModuleHelpers.wrap_item]), so each item is compared under the names
+     bound by the items before it. */
+  and mod_items =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        items1: list(TermBase.Mod.t),
+        items2: list(TermBase.Mod.t),
+      )
       : bool =>
-    Option.is_some(
-      pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2),
-    )
+    switch (items1, items2) {
+    | ([], []) => true
+    | ([m1, ...rest1], [m2, ...rest2]) =>
+      switch (mod_binds(alphas_exp, alphas_typ, m1, m2)) {
+      | Some((bound_exp, bound_typ)) =>
+        mod_items(
+          Alphas.combine(bound_exp, alphas_exp),
+          Alphas.combine(bound_typ, alphas_typ),
+          rest1,
+          rest2,
+        )
+      | None => false
+      }
+    | ([], [_, ..._])
+    | ([_, ..._], []) => false
+    }
+  /* The type name that a module bound to [bound] adds, if both definitions
+     have types. Equal definitions can differ in that: Statics looks for the
+     types of `K` in `module N = K` among type names only, so an outer
+     `type K` can give it some. Statics gives types only to a single name
+     (see [ModuleHelpers.single_bound_var]). */
+  and module_types =
+      (
+        alphas_exp,
+        alphas_typ,
+        bound: Alphas.t(string),
+        def1: Exp.t,
+        def2: Exp.t,
+      )
+      : Alphas.t(TyVar.t) =>
+    switch (bound) {
+    | [(x, y)]
+        when
+          has_types(alphas_exp, alphas_typ, def1)
+          && has_types(
+               Alphas.swap(alphas_exp),
+               Alphas.swap(alphas_typ),
+               def2,
+             ) =>
+      Alphas.singleton(TyVar.of_written(x), TyVar.of_written(y))
+    | []
+    | [_, ..._] => Alphas.empty
+    }
+  /* Whether a module defined as [def] has types, so that its name is also
+     the name of a type. The names bound around it are on the left of the
+     alphas. A name bound outside the terms compared is taken to have types,
+     as nothing here says. */
+  and has_types =
+      (alphas_exp, alphas_typ: Alphas.t(TyVar.t), def: Exp.t): bool =>
+    switch (def_shape(settings, def)) {
+    | Module(items) => items_have_types(alphas_exp, alphas_typ, items)
+    | Name(x) =>
+      List.exists(alphas_typ, ~f=((y, _)) =>
+        TyVar.equal(TyVar.of_written(x), y)
+      )
+      || !List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
+    | Functions(_)
+    | Other => false
+    }
+  /* See [ModuleHelpers.collect_type_exports]: a submodule's types count, but
+     not those of a module bound by `let`. */
+  and items_have_types =
+      (alphas_exp, alphas_typ, items: list(TermBase.Mod.t)): bool =>
+    switch (items) {
+    | [] => false
+    | [item, ...rest] =>
+      /* An item compared with itself binds its names on the left too. */
+      let rest_under = names =>
+        items_have_types(
+          Alphas.combine(
+            Option.value(names, ~default=Alphas.empty),
+            alphas_exp,
+          ),
+          alphas_typ,
+          rest,
+        );
+      switch (item |> Annotated.term_of) {
+      | ModType(_, _) => true
+      | ModuleMod(mp, def) =>
+        has_types(alphas_exp, alphas_typ, def)
+        || rest_under(mpat(alphas_exp, alphas_typ, mp, mp))
+      | ModLet(p, _) =>
+        let p =
+          switch (FunctionPat.detect(p)) {
+          | Some((fn, _, _)) => fn
+          | None => p
+          };
+        rest_under(pat_names_equal(alphas_exp, alphas_typ, p, p));
+      | ModExp(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => rest_under(None)
+      };
+    }
+  /* Compare two functions defined with the shorthand (see [FunctionPat]).
+     Returns their names, which is all the definitions bind. As in the `fun`s
+     they are sugar for, each parameter, the return type and the body are
+     under the function's own name and the parameters before them. */
+  and funlet =
+      (
+        ~exp_alpha: bool,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        ((fn1, args1, ret_ty1), e1),
+        ((fn2, args2, ret_ty2), e2),
+      )
+      : option(Alphas.t(string)) =>
+    pat_with(~exp_alpha, alphas_exp, alphas_typ, fn1, fn2)
+    |> Option.filter(~f=name =>
+         List.length(args1) == List.length(args2)
+         && OptUtil.fold_left_opt(
+              (alphas, (p1, p2)) =>
+                pat(alphas, alphas_typ, p1, p2)
+                |> Option.map(~f=Alphas.combine(_, alphas)),
+              List.zip_exn(args1, args2),
+              Alphas.combine(name, alphas_exp),
+            )
+         |> Option.exists(~f=alphas =>
+              (
+                ignore_ascriptions
+                || Option.equal(typ(alphas, alphas_typ), ret_ty1, ret_ty2)
+              )
+              && exp(alphas, alphas_typ, e1, e2)
+            )
+       )
   and mod_ =
       (
         alphas_exp: Alphas.t(string),
@@ -486,35 +756,78 @@ let equality =
         m1: TermBase.Mod.t,
         m2: TermBase.Mod.t,
       )
-      : bool => {
+      : bool =>
+    mod_binds(alphas_exp, alphas_typ, m1, m2) |> Option.is_some
+  /* Compare two module items. On success, returns the expression and type
+     names they bind, for the items after them. Every name a module item
+     binds becomes a label of the module (`M.x`, `M.T`, `M.N`), so binder
+     names are compared literally, never up to alpha-renaming. */
+  and mod_binds =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        m1: TermBase.Mod.t,
+        m2: TermBase.Mod.t,
+      )
+      : option((Alphas.t(string), Alphas.t(TyVar.t))) => {
     let exp' = exp(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
-    let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
-    let mpat' = (mp1, mp2) =>
-      Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
+    let nothing_bound = Some((Alphas.empty, Alphas.empty));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
-    | (EmptyHole, EmptyHole) => true
-    | (EmptyHole, _) => false
-    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
-    | (Invalid(_), _) => false
-    | (MultiHole(xs1), MultiHole(xs2)) =>
-      List.length(xs1) == List.length(xs2)
-      && List.for_all2_exn(xs1, xs2, ~f=any')
-    | (MultiHole(_), _) => false
-    /* ModLet pattern names become labels (like labeled tuples),
-       so compare literally, not with alpha-equiv. */
+    | (EmptyHole, EmptyHole) => nothing_bound
+    | (EmptyHole, _) => None
+    | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) => nothing_bound
+    | (Invalid(_), _) => None
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
+    | (MultiHole(_), _) => None
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
-      pat_names_equal(alphas_exp, alphas_typ, p1, p2) && exp'(e1, e2)
-    | (ModLet(_, _), _) => false
+      switch (FunctionPat.detect(p1), FunctionPat.detect(p2)) {
+      | (Some(f1), Some(f2)) =>
+        funlet(~exp_alpha=false, alphas_exp, alphas_typ, (f1, e1), (f2, e2))
+        |> Option.map(~f=name => (name, Alphas.empty))
+      | (None, None) =>
+        pat_names_equal(alphas_exp, alphas_typ, p1, p2)
+        |> Option.filter(~f=bound =>
+             exp(
+               alphas_in_defs(
+                 settings,
+                 ~bound,
+                 alphas_exp,
+                 (p1, e1),
+                 (p2, e2),
+               ),
+               alphas_typ,
+               e1,
+               e2,
+             )
+           )
+        |> Option.map(~f=bound =>
+             (bound, module_types(alphas_exp, alphas_typ, bound, e1, e2))
+           )
+      | (Some(_), None)
+      | (None, Some(_)) => None
+      }
+    | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
-      tpat'(tp1, tp2) && typ'(t1, t2)
-    | (ModType(_, _), _) => false
-    | (ModExp(e1), ModExp(e2)) => exp'(e1, e2)
-    | (ModExp(_), _) => false
-    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
-      mpat'(mp1, mp2) && exp'(e1, e2)
-    | (ModuleMod(_, _), _) => false
+      tpat(tp1, tp2)
+      |> Option.filter(~f=Alphas.is_literal(~equal=TyVar.equal))
+      |> Option.filter(~f=bound =>
+           typ(alphas_exp, Alphas.combine(bound, alphas_typ), t1, t2)
+         )
+      |> Option.map(~f=bound => (Alphas.empty, bound))
+    | (ModType(_, _), _) => None
+    | (ModExp(e1), ModExp(e2)) when exp'(e1, e2) => nothing_bound
+    | (ModExp(_), _) => None
+    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) when exp'(e1, e2) =>
+      mpat(alphas_exp, alphas_typ, mp1, mp2)
+      |> Option.filter(~f=Alphas.is_literal(~equal=String.equal))
+      |> Option.map(~f=bound =>
+           (bound, module_types(alphas_exp, alphas_typ, bound, e1, e2))
+         )
+    | (ModuleMod(_, _), _) => None
     };
   }
   and pat =
@@ -645,10 +958,10 @@ let equality =
     | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
-      let* alphas1 = pat'(p1, p3);
-      let* alphas2 = pat'(p2, p4);
-      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
-      Some(Alphas.combine(alphas2, alphas1));
+      /* The head should be a constructor. A name there binds nothing (see
+         [Pat.bindings]), so it is compared literally. */
+      let* _ = pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p3);
+      pat'(p2, p4);
     | (Ap(_, _), _) => None
     };
   }
@@ -756,6 +1069,9 @@ let equality =
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
+      /* Statics and Typ.desugar_sig do not currently scope SigType or SigLet
+         over later signature items, so compare each item under the enclosing
+         alphas rather than threading binders across items. */
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
     | (Sig(_), _) => false
@@ -772,7 +1088,6 @@ let equality =
       )
       : bool => {
     let typ' = typ(alphas_exp, alphas_typ);
-    let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
@@ -783,12 +1098,14 @@ let equality =
       List.length(xs1) == List.length(xs2)
       && List.for_all2_exn(xs1, xs2, ~f=any')
     | (MultiHole(_), _) => false
-    /* SigLet names become labels, like ModLet */
+    /* SigLet and SigType names become labels, so compare them literally. */
     | (SigLet(p1), SigLet(p2)) =>
-      pat_names_equal(alphas_exp, alphas_typ, p1, p2)
+      pat_names_equal(alphas_exp, alphas_typ, p1, p2) |> Option.is_some
     | (SigLet(_), _) => false
     | (SigType(tp1, t1), SigType(tp2, t2)) =>
-      tpat'(tp1, tp2) && typ'(t1, t2)
+      tpat(tp1, tp2)
+      |> Option.exists(~f=Alphas.is_literal(~equal=TyVar.equal))
+      && typ'(t1, t2)
     | (SigType(_, _), _) => false
     };
   }

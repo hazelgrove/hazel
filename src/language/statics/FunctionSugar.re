@@ -36,48 +36,7 @@ open Grammar;
    that statics on the desugared form populates the info map under the
    user's original ids. */
 
-/* Match an `Ap` spine headed by `Var(f)`.
-
-   For the nullary form `f()`, the parser tags the empty tuple with
-   `Id.nullary_ap_flag` so it can be distinguished from a 0-tuple
-   literal. We replace that placeholder with a real deterministic id
-   so each argument pattern is well-formed once it becomes a `Fun`
-   parameter. */
-let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
-  let rec go = (pat, args) =>
-    switch (IdTagged.term_of(pat)) {
-    | Ap(fn, arg) =>
-      let arg =
-        Id.is_nullary_ap_flag(IdTagged.ids(arg))
-          ? (Tuple([]): Pat.term)
-            |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
-          : arg;
-      go(fn, [arg, ...args]);
-    /* A name annotated with the function's type, as module lowering
-       writes it for a member with a signature. */
-    | Var(_)
-    | Asc({ term: Var(_), _ }, _) =>
-      switch (args) {
-      | [] => None
-      | _ => Some((pat, args))
-      }
-    | _ => None
-    };
-  go(pat, []);
-};
-
-/* Detect whether a let-binder has the form `f(args)…` or
-   `f(args): Ret`, returning the function name pattern, argument
-   pattern, and optional return-type annotation. */
-let detect = (pat: Pat.t): option((Pat.t, list(Pat.t), option(Typ.t))) => {
-  let (inner_pat, ret_ty) =
-    switch (IdTagged.term_of(pat)) {
-    | Asc(inner, ret_ty) => (inner, Some(ret_ty))
-    | _ => (pat, None)
-    };
-  match_inner_binder(inner_pat)
-  |> Option.map(~f=((fn, args)) => (fn, args, ret_ty));
-};
+let detect = FunctionPat.detect;
 
 /* Build the desugared expression:
 

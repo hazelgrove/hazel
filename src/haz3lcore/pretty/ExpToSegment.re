@@ -1969,6 +1969,10 @@ let rec drv_formula_to_pretty
     let+ e = go(e, Exp)
     and+ t = go(t, Typ);
     [mk_form(Parens, id, [e @ [mk_form(TypeAsc, id, [])] @ t])];
+  | Binds(x, t) =>
+    let+ x = go(x, Exp)
+    and+ t = go(t, Typ);
+    [mk_form(Parens, id, [x @ [mk_form(TypeAsc, id, [])] @ t])];
   | Type(t) =>
     let+ t = go(t, Typ);
     [mk_form(Valid, id, [t])];
@@ -1981,6 +1985,16 @@ let rec drv_formula_to_pretty
     and+ x = go(x, Pat)
     and+ e' = go(e', Exp);
     [mk_form(Subst, id, [e, x])] @ e';
+  | SubstPair((e1, e2), (x, y), e') =>
+    let+ e1 = go(e1, Exp)
+    and+ e2 = go(e2, Exp)
+    and+ x = go(x, Pat)
+    and+ y = go(y, Pat)
+    and+ e' = go(e', Exp);
+    let pair = (~sort, l, r) => l @ [mk_form(~sort, Comma, id, [])] @ r;
+    let values = pair(~sort=Drv(Exp), e1, e2);
+    let vars = pair(~sort=Drv(Pat), x, y);
+    [mk_form(Subst, id, [values, vars])] @ e';
   | Ctx(ctx) => go(ctx, Ctx)
   | Cons(e, ctx) =>
     let+ e = go(e, Prop)
