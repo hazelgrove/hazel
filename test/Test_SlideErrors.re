@@ -232,7 +232,8 @@ let complaint = (~meant: meant, src: string): option(string) => {
   };
 };
 
-let docs_have_the_errors_meant = () => {
+/* The slides in the folder `only`, or all */
+let docs_have_the_errors_meant = (~only=?, ()) => {
   /* from the repository's root, or from _build/default/test under dune */
   let root =
     switch (
@@ -258,7 +259,11 @@ let docs_have_the_errors_meant = () => {
   );
   let complaints =
     List.filter_map(
-      slides,
+      List.filter(slides, ~f=slide =>
+        Option.for_all(only, ~f=folder =>
+          String.is_prefix(slide, ~prefix=folder ++ "/")
+        )
+      ),
       ~f=slide => {
         let meant =
           List.find(meant, ~f=m => String.equal(m.slide, slide))
@@ -283,9 +288,15 @@ let docs_have_the_errors_meant = () => {
 let tests = (
   "SlideErrors",
   [
+    /* Of the folders, this one uses the most of the language. */
+    test_case(
+      "the reference slides have the errors meant",
+      `Quick,
+      docs_have_the_errors_meant(~only="reference"),
+    ),
     test_case(
       "the documentation's programs have the errors meant",
-      `Quick,
+      `Slow,
       docs_have_the_errors_meant,
     ),
   ],
