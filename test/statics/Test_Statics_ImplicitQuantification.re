@@ -2055,6 +2055,17 @@ let y : O.I.T = ? in y|},
             /* A module's name is a type's in what follows it. */
             id
             ++ {|let f : a -> a = let _ = (module a = { type T = Int } in let _ : a = ? in 1) in id in f@<Bool>(true)|},
+            /* So is a second name for one, wherever the module is (2955/F47). */
+            "module N = { type t = Int; let x = 1 } in "
+            ++ id
+            ++ {|let f : a -> a = let _ = (let a = N in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
+            "module N = { type t = Int } in "
+            ++ id
+            ++ {|let f : a -> a = let _ = (module b = N in let a = b in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let _ = (module N = { type t = Int } in let a = N in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
+            /* That of anything else is not. */
+            "let n = 1 in " ++ used("let a = n in let _ : [a] = []"),
             /* Uses in the types of signatures and in propositions count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),

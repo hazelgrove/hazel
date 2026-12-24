@@ -556,61 +556,75 @@ let rec annotated_parts =
   | _ => [(def, outermost(ty))]
   };
 
+/* Type names, each with the variable, if any, that `let a = m` has it from: `a`
+   is then the name of a type if `m` is a module with types. */
 module Names =
   Stdlib.Set.Make({
-    type t = TyVar.t;
-    let compare = TyVar.compare;
+    type t = (TyVar.t, option(string));
+    let compare = Poly.compare;
   });
+let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
+  Names.filter(((x, _)) => !List.mem(bound, x, ~equal=TyVar.equal), names);
 
 /* The names in an expression, which depend on it alone: it is asked for them
    again for each definition that it is nested in, and for each curried `poly`
    around it. */
 let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
 
+/* Whether an item gives its module a type. */
+let has_type = (item: Mod.t): bool =>
+  switch (item.term) {
+  | ModType(_)
+  | ModuleMod(_) => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | ModLet(_)
+  | ModExp(_) => false
+  };
+
 /* The type names in [body] that neither [tp] nor anything in it binds. */
 let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
-  Names.diff(names_in(body), Names.of_list(TPat.tyvars_of(tp)))
+  except(names_in(body), TPat.tyvars_of(tp))
 /* `type tp = def`, with the names in what comes after it */
 and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
   switch (TPat.head_of(tp)) {
   | Some((head, _, params)) =>
     List.fold(params, ~init=names_in(Typ(def)), ~f=(names, param) =>
-      Names.diff(names, Names.of_list(TPat.tyvars_of(param)))
+      except(names, TPat.tyvars_of(param))
     )
     |> Names.union(after)
-    |> Names.remove(head)
+    |> except(_, [head])
   | None => Names.union(names_in(Typ(def)), after)
   }
 /* [line], which binds [names] and annotates [def] with [ty], and [def], with the
-   names in what comes after them: there, the name of a module written with types
-   is a type's too (ModuleHelpers.definition_type_exports). */
+   names in what comes after them: there, the name of a module with types is a
+   type's too (ModuleHelpers.definition_type_exports). */
 and names_from_def =
     (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
     : Names.t => {
-  let is_type =
-    switch (Exp.strip_wrappers(def).term) {
-    | Module(items) =>
-      List.exists(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModType(_)
-        | ModuleMod(_) => true
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | ModLet(_)
-        | ModExp(_) => false
-        }
-      )
-    /* What another form exports is for the ctx to say. */
-    | _ => false
+  let from_def = (x, (name, from)) =>
+    if (String.equal(Option.value(from, ~default=TyVar.written(name)), x)) {
+      switch (Exp.strip_wrappers(def).term) {
+      | Module(items) when List.exists(items, ~f=has_type) => None
+      | Var(m)
+      | Constructor(m, _) => Some((name, Some(m)))
+      /* no module, or one without types */
+      | _ => Some((name, None))
+      };
+    } else {
+      Some((name, from));
     };
-  let bound = is_type ? List.map(names, ~f=TyVar.of_written) : [];
+  let after =
+    List.fold(names, ~init=after, ~f=(after, x) =>
+      Names.filter_map(from_def(x), after)
+    );
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.(union(names_in(line), diff(after, of_list(bound)))),
+    ~init=Names.union(names_in(line), after),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
-    |> Names.diff(_, Names.of_list(List.map(variables, ~f=fst)))
+    |> except(_, List.map(variables, ~f=fst))
     |> Names.union(names)
   );
 }
@@ -707,7 +721,7 @@ and compute_names_in = (part: Any.t): Names.t => {
   };
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
-    | Var(x) => add(Names.singleton(x))
+    | Var(x) => add(Names.singleton((x, None)))
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
@@ -1053,6 +1067,11 @@ let call_otherwise =
     },
   );
 
+/* As ModuleHelpers.definition_type_exports has it for a name. */
+let is_module_with_types = (ctx: Ctx.t, m: string): bool =>
+  Option.is_some(Ctx.lookup_var(ctx, m))
+  && Ctx.is_alias(ctx, TyVar.of_written(m));
+
 /* [own] comes first: what an item of a module binds itself is matched with
    the `poly` of its signature's line as a written `typfun` would be. */
 let wrap_exp =
@@ -1095,8 +1114,10 @@ let wrap_exp =
           && List.exists(
                others,
                ~f=other => {
-                 let used = names_in(other);
-                 List.exists(names, ~f=Names.mem(_, used));
+                 let is_used = ((x, from)) =>
+                   List.mem(names, x, ~equal=TyVar.equal)
+                   && !Option.exists(from, ~f=is_module_with_types(ctx));
+                 Names.exists(is_used, names_in(other));
                },
              );
         };
