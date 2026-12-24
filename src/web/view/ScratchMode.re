@@ -451,33 +451,12 @@ module Persist = {
     );
   };
 
+  /* Not a slide that was deleted or renamed. */
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    /* Not the records: undo rebuilds them around the present chats, which
-       have a gate of their own (save_agent_if_changed). */
-    let same = (a: Scratchpad.t, b: Scratchpad.t) =>
-      phys_equal(a, b)
-      || String.equal(a.name, b.name)
-      && (
-        switch (a.kind, b.kind) {
-        | (Code(a), Code(b)) =>
-          phys_equal(a.editor, b.editor) && phys_equal(a.agent, b.agent)
-        | (Drv(a), Drv(b)) => phys_equal(a, b)
-        | (Code(_), Drv(_))
-        | (Drv(_), Code(_)) => false
-        }
-      );
-    Store.off_screen_unsaved(
-      ~same,
-      ~from=(from.current, from.scratchpads),
-      (to_.current, to_.scratchpads),
-    )
-    |> List.iter(~f=save_slide(~autosave=false, prefix));
-    /* Undo can go back to before the slide was first opened: its placeholder
-       will be hydrated from the store. */
     let left = List.nth_exn(from.scratchpads, from.current);
-    if (List.exists(to_.scratchpads, ~f=sp =>
-          sp.dormant && String.equal(sp.name, left.name)
-        )) {
+    let is_left = (sp: Scratchpad.t) => String.equal(sp.name, left.name);
+    if (List.exists(to_.scratchpads, ~f=is_left)
+        && !is_left(List.nth_exn(to_.scratchpads, to_.current))) {
       save_slide(~autosave=false, prefix, left);
     };
   };

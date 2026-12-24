@@ -319,11 +319,9 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
-      ~from=(from.current, from.exercises),
-      (to_.current, to_.exercises),
-    )
-    |> List.iter(~f=save_exercise);
+    if (from.current != to_.current) {
+      save_exercise(Model.get_current(from));
+    };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;

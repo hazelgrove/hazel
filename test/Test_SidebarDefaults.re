@@ -829,6 +829,7 @@ let import_log_from =
           current: page,
           undo_stack: [],
           redo_stack: [],
+          tail: None,
         },
         future_log: [],
         past_log: [],

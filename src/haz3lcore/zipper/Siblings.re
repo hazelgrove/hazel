@@ -20,8 +20,19 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_fst(~f=List.concat)
   |> Tuple2.map_snd(~f=List.concat);
 
+let ptr_eq = ((l, r): t, (l', r'): t): bool =>
+  Segment.ptr_eq(l, l') && Segment.ptr_eq(r, r');
+
+/* Segment.keep on each side */
+let keep = (~old as (pre, suf): t, (pre', suf'): t): t => (
+  Segment.keep(~old=pre, pre'),
+  Segment.keep(~old=suf, suf'),
+);
+
 let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
-  Segment.remold(zip(sibs), s) |> unzip(List.length(pre));
+  Segment.remold(zip(sibs), s)
+  |> unzip(List.length(pre))
+  |> keep(~old=sibs);
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
@@ -70,12 +81,12 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
  * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
+let rescan = ((pre, suf) as sibs: t): t => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
   let n = List.length(pre);
   let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
+  ListUtil.split_n(n, combined) |> keep(~old=sibs);
 };
 
 let regrout = ((pre, suf): t) => {

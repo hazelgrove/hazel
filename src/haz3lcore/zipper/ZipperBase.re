@@ -114,23 +114,32 @@ let sibs_with_sel =
 module MapPiece = {
   type updater = Piece.t => Segment.t;
 
+  /* Identity-preserving: a piece, segment or tile with nothing changed
+     beneath it comes back as the same object, so layers that key on piece
+     identity (Segment.ptr_eq) see only what the updater actually changed.
+
+     Contract for updaters: return [p] itself (the same object) for a piece
+     you leave alone; an equal-but-fresh copy counts as a change, which is
+     safe but loses the sharing. Order: the pass is depth first and
+     interleaved, f(p0), then the children of the pieces f(p0) returned,
+     then f(p1), and so on, so an updater must not depend on seeing every
+     piece of a segment before any recursion into children. */
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f));
+    let out = List.concat_map(seg, ~f=p => List.map(f(p), ~f=of_piece(f)));
+    Segment.ptr_eq(out, seg) ? seg : out;
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
-    | Tile(t) => Tile(of_tile(f, t))
+    | Tile(t) =>
+      let t' = of_tile(f, t);
+      phys_equal(t', t) ? piece : Tile(t');
     | Grout(_)
     | Projector(_)
     | Secondary(_) => piece
     };
   }
-  and of_tile = (f: updater, t: Tile.t): Tile.t => {
-    {
-      ...t,
-      children: List.map(~f=of_segment(f), t.children),
-    };
-  };
+  and of_tile = (f: updater, t: Tile.t): Tile.t =>
+    Tile.map_children(of_segment(f), t);
 
   let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
     of_segment(f, fst(sibs)),
@@ -187,7 +196,11 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
+    let sibs =
+      switch (ListUtil.split_last_opt(l)) {
+      | Some((init, last)) => (init @ f(last), r)
+      | None => (l, r)
+      };
     put_siblings(sibs, z);
   };
 
@@ -204,9 +217,12 @@ module MapPiece = {
     /* This applies the function to the piece in the zipper having id id, and
      * then replaces the id of the resulting piece with the idea of the old
      * piece, ensuring that the root id remains stable. This function assumes
-     * the cursor is not inside the piece to be updated. This is optimized to
-     * be O(1) when the piece is directly to the left or right of the cursor,
-     * otherwise it is O(|zipper|) */
+     * the cursor is not inside the piece to be updated. The function is
+     * applied to that piece alone when it is directly beside the cursor:
+     * O(1) to the right, O(|left siblings|) to the left (the left siblings
+     * are a list whose last piece is the neighbour), and the siblings on
+     * the other side are kept as the same list. Otherwise it is
+     * O(|zipper|) */
     if (left_sib_has_id(z, id)) {
       update_left_sib(f, z);
     } else if (right_sib_has_id(z, id)) {

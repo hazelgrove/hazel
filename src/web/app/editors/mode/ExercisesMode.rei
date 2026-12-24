@@ -85,8 +85,7 @@ module Store: {
     ) =>
     Model.persistent_exercise;
   let save: Model.t => unit;
-  /* Saves what went off screen or changed there when `from` became the
-     given model. */
+  /* Saves the exercise that left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;

@@ -106,11 +106,11 @@ module Store = {
     StoreTutorialKey.save(key);
   };
   let save_left = (~from: Model.t, to_: Model.t, ~instructor_mode) =>
-    Store.off_screen_unsaved(
-      ~from=(from.current, from.exercises),
-      (to_.current, to_.exercises),
-    )
-    |> List.iter(~f=save_exercise(~instructor_mode));
+    if (from.current != to_.current) {
+      save_exercise(Model.get_current(from), ~instructor_mode);
+    };
+  let save_all = (model: Model.t, ~instructor_mode) =>
+    List.iter(model.exercises, ~f=save_exercise(~instructor_mode));
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;

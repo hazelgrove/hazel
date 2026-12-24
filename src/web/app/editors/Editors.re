@@ -148,13 +148,19 @@ module Model = {
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
+  let editor_key: t => string = {
+    /* The name too: after a deletion another slide has the same index. */
+    let scratchpad_key = (m: ScratchMode.Model.t) =>
+      string_of_int(m.current)
+      ++ ":"
+      ++ List.nth_exn(m.scratchpads, m.current).name;
     fun
-    | Scratch(m) => "scratch:" ++ string_of_int(m.current)
-    | Documentation(m) => "documentation:" ++ string_of_int(m.current)
+    | Scratch(m) => "scratch:" ++ scratchpad_key(m)
+    | Documentation(m) => "documentation:" ++ scratchpad_key(m)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+  };
 
   /* The open scratchpad's name and program, to tell whether an action edited
      it. Caret moves and completion suggestions change neither. */
@@ -358,7 +364,9 @@ module Store = {
     };
   };
 
-  /* What leaves the screen is saved. Autosave covers only what is on screen,
+  /* The slide that leaves the screen is saved. No other can differ from what
+     is stored: an action changes only the slide it is on, and undo and redo
+     stay on the slide of the step (History.same_slide). Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: History.leave. */
   let save_left = (~instructor_mode, ~from: Model.t, to_: Model.t) =>
     if (!phys_equal(from, to_)) {
@@ -381,6 +389,18 @@ module Store = {
         ) =>
         save(~instructor_mode, from)
       };
+    };
+
+  /* For when instructor mode is turned on: a lesson left while it was off is
+     stored without its hidden tests, which the page still has. */
+  let save_lessons = (model: Model.t) =>
+    switch (model) {
+    | Model.Tutorial(m) =>
+      TutorialsMode.Store.save_all(~instructor_mode=true, m)
+    | Model.Scratch(_)
+    | Model.Documentation(_)
+    | Model.Exercises(_)
+    | Model.Config(_) => ()
     };
 
   /* See ScratchMode.Persist.save_chats. */
@@ -527,20 +547,20 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 

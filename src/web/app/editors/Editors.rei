@@ -59,6 +59,8 @@ module Store: {
   let save: (~autosave: bool=?, ~instructor_mode: bool, Model.t) => unit;
   /* Saves what left the screen when `from` became the given model. */
   let save_left: (~instructor_mode: bool, ~from: Model.t, Model.t) => unit;
+  /* Saves all lessons with their hidden tests. */
+  let save_lessons: Model.t => unit;
   /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
   let reset:

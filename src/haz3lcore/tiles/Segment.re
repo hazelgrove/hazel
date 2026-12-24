@@ -147,6 +147,57 @@ let convex_grout =
 
 let snoc = (tiles, tile) => tiles @ [tile];
 
+/* Sharing check: the same list, or the same objects element for element. */
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || List.length(a) == List.length(b)
+  && List.for_all2_exn(a, b, ~f=phys_equal);
+
+/* What a pass made of `old`, with every piece it left alone given back as the
+   object it was in `old`, and with the longest tail of `old` that is left
+   alone given back as the same list. So a pass that changes nothing returns
+   `old`, and one that changes a piece makes new only that piece and the list
+   up to it.
+
+   Only pointers are compared, never contents: a pass may take a piece apart
+   and put its tile, grout or secondary back in a new Piece constructor, but a
+   tile it wants kept must come back as the same tile (Tile.map_children).
+
+   The two lists are walked from the right in step. They differ where a pass
+   replaced a piece, which keeps its id, or added or dropped a grout; past any
+   other difference the pieces are returned as the pass made them. */
+let keep = (~old: t, seg: t): t => {
+  let same = (p: Piece.t, q: Piece.t): bool =>
+    phys_equal(p, q)
+    || (
+      switch (p, q) {
+      | (Tile(a), Tile(b)) => phys_equal(a, b)
+      | (Grout(a), Grout(b)) => phys_equal(a, b)
+      | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+      | (Projector(a), Projector(b)) => phys_equal(a, b)
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
+      }
+    );
+  /* the nonempty tails of a list, shortest first */
+  let rec tails = (acc, seg: t) =>
+    switch (seg) {
+    | [] => acc
+    | [_, ...tl] => tails([seg, ...acc], tl)
+    };
+  let rec go = (acc: t, olds: list(t), rev_seg: t): t =>
+    switch (rev_seg, olds) {
+    | ([], _) => acc
+    | ([p, ...ps], [[q, ...tl] as tail, ...olds]) when same(p, q) =>
+      go(phys_equal(tl, acc) ? tail : [q, ...acc], olds, ps)
+    | ([p, ...ps], [[q, ..._], ...olds])
+        when Id.equal(Piece.id(p), Piece.id(q)) =>
+      go([p, ...acc], olds, ps)
+    | (_, [[Grout(_), ..._], ...olds]) => go(acc, olds, rev_seg)
+    | ([p, ...ps], _) => go([p, ...acc], olds, ps)
+    };
+  phys_equal(old, seg) ? seg : go([], tails([], old), List.rev(seg));
+};
+
 /* The shape at the caret's end of an affix on its [d] side; [r] is the shape
    at the other end, and the answer if no piece has one. */
 let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
@@ -192,11 +243,13 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     | forms =>
       forms
       |> List.map(~f=((form, sort)) =>
-           {
-             ...t,
-             form,
-             sort,
-           }
+           t.form == form && t.sort == sort
+             ? t
+             : {
+               ...t,
+               form,
+               sort,
+             }
          )
       |> (
         fun
@@ -207,29 +260,33 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
       )
       |> List.hd
     };
-  let remolded_mold = Tile.mold(remolded);
-  let orig_mold = Tile.mold(t);
-  let children =
-    List.fold_right(
-      ~f=
-        ((l, child, r), children) => {
-          let child =
-            if (l
-                + 1 == r
-                && List.nth_exn(remolded_mold.in_, l)
-                != List.nth_exn(orig_mold.in_, l)) {
-              remold(child, List.nth_exn(remolded_mold.in_, l));
-            } else {
-              child;
-            };
-          [child, ...children];
-        },
-      Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
-      ~init=[],
-    );
-  {
-    ...remolded,
-    children,
+  if (phys_equal(remolded, t)) {
+    t;
+  } else {
+    let remolded_mold = Tile.mold(remolded);
+    let orig_mold = Tile.mold(t);
+    let children =
+      List.fold_right(
+        ~f=
+          ((l, child, r), children) => {
+            let child =
+              if (l
+                  + 1 == r
+                  && List.nth_exn(remolded_mold.in_, l)
+                  != List.nth_exn(orig_mold.in_, l)) {
+                keep(
+                  ~old=child,
+                  remold(child, List.nth_exn(remolded_mold.in_, l)),
+                );
+              } else {
+                child;
+              };
+            [child, ...children];
+          },
+        Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
+        ~init=[],
+      );
+    Tile.with_children(children, remolded);
   };
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
@@ -934,7 +991,7 @@ module Trim = {
 let rec regrout = ((l, r), seg) => {
   let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
-  Trim.to_seg(trim) @ tl;
+  keep(~old=seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
     (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
@@ -950,15 +1007,9 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
-          let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+          let t' =
+            Tile.map_children(regrout(Nib.Shape.(concave(), concave())), t);
+          let p = phys_equal(t', t) ? p : Piece.Tile(t');
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -990,19 +1041,26 @@ let rec reassemble = (seg: t): t => {
       switch (Aba.trim(split_by_matching(t.id, seg))) {
       | None => finish()
       | Some((seg_l, match, seg_r)) =>
-        let t = Tile.reassemble(match);
-        let children = List.map(~f=reassemble, t.children);
-        let children = inner_regrout(children);
-        let p =
-          Tile.to_piece({
-            ...t,
-            children,
-          });
-        go([[p], seg_l, ...done_], seg_r);
+        let t =
+          switch (match) {
+          /* one group of shards: there is nothing to join */
+          | ([t], []) => t
+          | _ => Tile.reassemble(match)
+          };
+        let t =
+          Tile.map_children(
+            child =>
+              regrout(
+                (Nib.Shape.concave(), Nib.Shape.concave()),
+                reassemble(child),
+              ),
+            t,
+          );
+        go([[Tile.to_piece(t)], seg_l, ...done_], seg_r);
       }
     };
   };
-  go([], seg);
+  keep(~old=seg, go([], seg));
 };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
@@ -1158,7 +1216,7 @@ let rescan = (seg: t): t => {
           };
         }
       };
-    go([], seg);
+    keep(~old=seg, go([], seg));
   };
 };
 
@@ -1274,19 +1332,24 @@ let split_space_run = (seg: t): (list(Piece.t), t) => {
 };
 
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. Identity-preserving: a tile whose
+   children all come back as the same objects is kept, and so is a segment
+   whose pieces all do (see ZipperBase.MapPiece). */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let out =
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
@@ -1572,9 +1635,3 @@ module SecondaryCollection = {
     | Skel.Nonconvex_segment => Id.Map.empty
     };
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);

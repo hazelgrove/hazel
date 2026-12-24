@@ -78,8 +78,7 @@ module Persist: {
   let last_agent_save_ts: Core.Hashtbl.t(string, float);
   /* `~autosave` spaces out the saves of a conversation in progress. */
   let save_current: (~autosave: bool=?, string, Model.t) => unit;
-  /* Saves what went off screen or changed there when `from` became the
-     given model. */
+  /* Saves the slide that left the screen when `from` became the given model. */
   let save_left: (string, ~from: Model.t, Model.t) => unit;
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:

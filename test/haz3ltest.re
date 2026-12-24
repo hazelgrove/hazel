@@ -76,6 +76,8 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_SaveLeft.tests,
+      Test_UndoStep.tests,
+      Test_UndoPlaces.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
@@ -114,6 +116,8 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
+      Test_EditSharing.tests,
       Test_TypHash.tests,
       Test_CodeScroll.tests,
     ]

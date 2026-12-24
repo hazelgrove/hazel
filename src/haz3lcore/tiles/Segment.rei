@@ -13,6 +13,12 @@ let incomplete_tiles_deep: t => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
+/* The same objects element for element. */
+let ptr_eq: (t, t) => bool;
+/* What a pass made of `old`, with the pieces it left alone given back as the
+   objects they were in `old`. Returns `old` itself if the pass changed
+   nothing. Compares pointers only. */
+let keep: (~old: t, t) => t;
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
@@ -89,4 +95,3 @@ module SecondaryCollection: {
   type secondary_map = Util.Id.Map.t(secondary_runs);
   let collect: t => secondary_map;
 };
-let ptr_eq: (t, t) => bool;

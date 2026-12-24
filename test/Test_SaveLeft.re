@@ -16,6 +16,7 @@ let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
+    ~now=Test_Undo.tick(),
     action,
     m,
   ).
@@ -108,9 +109,8 @@ let leaving_an_exercise = kind => {
   );
 };
 
-/* The redo goes from a third exercise to the second, where the undo was made,
-   and brings back the edit to the first: off screen before and after. */
-let redo_elsewhere =
+/* What undo and redo change is stored too, once its exercise is left. */
+let undone_then_left =
   with_clean_store(() => {
     let i = index_of_kind(`Code);
     let m =
@@ -121,18 +121,19 @@ let redo_elsewhere =
           answer(`Code),
           paste,
           exercise(i + 1),
+          exercise(i),
           undo,
           exercise(i + 2),
         ],
       );
     check(bool, "undone", false, marked(exported(all => all.exercise)));
-    let _: History.Model.t = run(m, redo);
+    let _: History.Model.t =
+      run_all(m, [exercise(i), redo, exercise(i + 1)]);
     check(bool, "redone", true, marked(exported(all => all.exercise)));
   });
 
-/* Undo to before a slide was first opened leaves a placeholder for it, to be
-   filled from the store: from the slide as undone, not as autosaved. */
-let undo_past_opening =
+/* The slide as undone, not as autosaved. */
+let undo_then_another_slide =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
     let stored = () =>
@@ -142,12 +143,11 @@ let undo_past_opening =
     let m =
       run_all(open_in(Documentation), [paste, slide(1), paste, Save]);
     check(bool, "saved", true, stored());
-    let _: History.Model.t = run_all(m, [undo, undo]);
+    let _: History.Model.t = run_all(m, [undo, slide(0)]);
     check(bool, "the undone edit is gone from the store", false, stored());
   });
 
-/* Undoing the switch takes the second mode off the screen. */
-let undo_of_a_mode_switch =
+let undo_then_another_mode =
   with_clean_store(() => {
     let m =
       run_all(
@@ -155,7 +155,7 @@ let undo_of_a_mode_switch =
         [switch_mode(Tutorial), lesson_cell, paste, Save],
       );
     check(bool, "saved", true, marked(exported(all => all.tutorial)));
-    let _: History.Model.t = run_all(m, [undo, undo]);
+    let _: History.Model.t = run_all(m, [undo, switch_mode(Documentation)]);
     check(
       bool,
       "the undone edit is gone from the store",
@@ -573,7 +573,7 @@ let mode_menu_value = (m: History.Model.t): option(string) => {
   };
 };
 
-let mode_menu_follows_undo =
+let mode_menu_follows_the_mode =
   with_clean_store(() => {
     let m = run(open_in(Scratch), switch_mode(Documentation));
     check(
@@ -584,9 +584,9 @@ let mode_menu_follows_undo =
     );
     check(
       option(string),
-      "after undo",
+      "and back",
       Some("Scratch"),
-      mode_menu_value(run(m, undo)),
+      mode_menu_value(run(m, switch_mode(Scratch))),
     );
   });
 
@@ -662,9 +662,9 @@ let tests = (
         all.configuration
       ),
     ),
-    quick("redo elsewhere saves what it redoes", redo_elsewhere),
-    quick("undo past a slide's first opening", undo_past_opening),
-    quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick("leaving after undo and redo", undone_then_left),
+    quick("leaving a slide after undo", undo_then_another_slide),
+    quick("leaving a mode after undo", undo_then_another_mode),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick(
@@ -696,6 +696,6 @@ let tests = (
       "a share link keeps the text at its conversation's key",
       share_link_keeps_the_text_at_its_conversation_key,
     ),
-    quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
+    quick("the mode menu shows the mode", mode_menu_follows_the_mode),
   ],
 );

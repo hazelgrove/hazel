@@ -53,9 +53,9 @@ module Store: {
     ) =>
     TutorialMode.Model.persistent;
   let save: (Model.t, ~instructor_mode: bool) => unit;
-  /* Saves what went off screen or changed there when `from` became the
-     given model. */
+  /* Saves the lesson that left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t, ~instructor_mode: bool) => unit;
+  let save_all: (Model.t, ~instructor_mode: bool) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
