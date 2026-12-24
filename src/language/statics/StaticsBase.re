@@ -1078,6 +1078,70 @@ let rec ascribe_argument =
     };
   };
 
+/* Casts to `ty` as ascribe does, for what goes into a list of `ty`. Of a tuple
+   that is written out only the entries of another type are cast, as in
+   ascribe_argument, if it is then of the type `ty`: a list says of its elements
+   what they are, so nothing is left for a cast at the list. Applied to the type
+   once and the result to each element. */
+let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let whole = ascribe(ctx, Some(ty));
+  let entries = ty =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries(tys) => Some(tys)
+    | MayBeTuple
+    | NoTuple => None
+    };
+  let of_entries =
+    lazy(
+      Option.map(entries(ty), ~f=tys =>
+        (
+          tys,
+          List.map(tys, ~f=ty => ascribe_element(ctx, TupleEntry.value(ty))),
+        )
+      )
+    );
+  let rec cast = (d, t) =>
+    if (is_same_typ(ctx, ty, t)) {
+      d;
+    } else {
+      let (term, rewrap) = Exp.unwrap(d);
+      switch (term) {
+      | Parens(d) => Parens(cast(d, t)) |> rewrap
+      | Projector(data, d) => Projector(data, cast(d, t)) |> rewrap
+      | Tuple(es) =>
+        switch (entries(t), Lazy.force(of_entries)) {
+        | (Some(ts), Some((tys, casts)))
+            when
+              List.length(es) == List.length(ts)
+              && List.length(ts) == List.length(tys)
+              && is_same_typ(
+                   ctx,
+                   ty,
+                   Prod(
+                     List.map2_exn(ts, tys, ~f=(t, ty) =>
+                       TupleEntry.map(_ => TupleEntry.value(ty), t)
+                     ),
+                   )
+                   |> Typ.temp,
+                 ) =>
+          let ts = List.map(ts, ~f=TupleEntry.value);
+          Tuple(
+            List.map2_exn(
+              es, List.zip_exn(ts, casts), ~f=(entry, (t, cast)) =>
+              TupleEntry.map(cast(_, t), entry)
+            ),
+          )
+          |> rewrap;
+        /* Other labels, or an order, that only a cast gives it */
+        | (Some(_) | None, Some(_) | None) => whole(d, t)
+        }
+      /* Nothing else that is written out has entries. */
+      | _ => whole(d, t)
+      };
+    };
+  cast;
+};
+
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
    one that is not applied where it stands, where statics casts the argument, is

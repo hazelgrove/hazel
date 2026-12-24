@@ -5,6 +5,12 @@ open BuiltinsADT;
 
 // NOTE[Matt]: All Hazel builtin functions MUST BE FIXPOINTS even if they are not recursive
 // to ensure that the environments are handled correctly.
+// They are not elaborated, and nothing casts their results (BuiltinsUtil.imp_of_builtin).
+// So a list that one makes is given the element type that `ret` declares, if not `?`.
+
+/* A pair, as `zip` puts it into a list. A function, so each use mints its own
+   ids. */
+let pair_typ = () => prod([unknown(Internal), unknown(Internal)]);
 
 /* A group of `group_on_key`: the key and its elements. A function, so each use
    mints its own ids. */
@@ -271,25 +277,11 @@ let builtins =
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
-                      list_lit(
-                        ~ty=
-                          Typ.prod([
-                            Typ.unknown(Internal),
-                            Typ.unknown(Internal),
-                          ]),
-                        [],
-                      ),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      list_lit(
-                        ~ty=
-                          Typ.prod([
-                            Typ.unknown(Internal),
-                            Typ.unknown(Internal),
-                          ]),
-                        [],
-                      ),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([
@@ -297,6 +289,7 @@ let builtins =
                         Pat.cons(Pat.var("y"), Pat.var("ys")),
                       ]),
                       cons(
+                        ~ty=pair_typ(),
                         tuple([var("x"), var("y")]),
                         ap(
                           Forward,
@@ -517,6 +510,7 @@ let builtins =
                   bin_op(Int(GreaterThan), var("start"), var("stop")),
                   list_lit(~ty=Typ.int(), []),
                   cons(
+                    ~ty=Typ.int(),
                     var("start"),
                     ap(
                       Forward,
@@ -574,6 +568,8 @@ let builtins =
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
+                              ~ty=
+                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
                               tuple([var("index"), var("x")]),
                               ap(
                                 Forward,
@@ -2411,17 +2407,7 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (
-                      Pat.list_lit([]),
-                      list_lit(
-                        ~ty=
-                          Typ.prod([
-                            Typ.unknown(Internal),
-                            Typ.unknown(Internal),
-                          ]),
-                        [],
-                      ),
-                    ),
+                    (Pat.list_lit([]), list_lit(~ty=pair_typ(), [])),
                     (
                       Pat.cons(
                         Pat.tuple([Pat.var("k"), Pat.var("v")]),
@@ -2435,6 +2421,7 @@ let builtins =
                           tuple([var("xs"), var("key")]),
                         ),
                         cons(
+                          ~ty=pair_typ(),
                           tuple([var("k"), var("v")]),
                           ap(
                             Forward,
@@ -3267,6 +3254,7 @@ let go: ([?], [?], [?]) -> [?] =
                                     var("key"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([
                                       var("k"),
                                       list_concat(
@@ -3277,6 +3265,7 @@ let go: ([?], [?], [?]) -> [?] =
                                     var("acc_tail"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([var("k"), var("g")]),
                                     ap(
                                       Forward,

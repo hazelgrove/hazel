@@ -851,7 +851,12 @@ and uexp_to_info_map =
         | Some(_)
         | None => meet_ty
         };
-      let ds = List.map2_exn(es_elabs, syn_tys, ~f=ascribe(ctx, meet_ty));
+      let ds =
+        switch (meet_ty) {
+        | Some(ty) =>
+          List.map2_exn(es_elabs, syn_tys, ~f=ascribe_element(ctx, ty))
+        | None => es_elabs
+        };
       let list_syn_ty =
         List(
           meet_syn_types(
@@ -923,7 +928,7 @@ and uexp_to_info_map =
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       let elab_term =
         Cons(
-          ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
+          ascribe_element(ctx, inner_elab_syn_ty, hd_elab, hd.elab_syn_ty),
           ascribe(
             ctx,
             Some(List(inner_elab_syn_ty) |> Typ.temp),
