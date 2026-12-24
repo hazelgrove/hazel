@@ -274,6 +274,30 @@ let tests = (
         ],
       )
     ),
+    test_case("A sum has a space on both sides of each plus", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            check(
+              string,
+              text,
+              "1:(" ++ text ++ ")",
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(
+                    Parser.to_term("1 : (" ++ text ++ ")", ~root=Exp),
+                  ),
+                ),
+              ),
+            ),
+        [
+          "+ B + C(Int) + N",
+          "B + C(Int) + N",
+          "C(Int) + B + D(Int) + N",
+          "+ A + B + C",
+        ],
+      )
+    ),
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
