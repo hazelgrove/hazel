@@ -722,6 +722,329 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   ack_retries: 0,
 };
 
+/* Fake timers and Worker constructor for testing WorkerClient under Node. */
+type fake_worker = {
+  js:
+    Js_of_ocaml.Js.t(
+      Js_of_ocaml.Worker.worker(
+        WorkerServer.Active.request,
+        WorkerServer.Active.response,
+      ),
+    ),
+  terminated: ref(bool),
+  posted: ref(list(WorkerServer.Active.request)),
+};
+
+type fake_timer = {
+  id: int,
+  delay_ms: float,
+  callback: unit => unit,
+};
+
+type fake_browser = {
+  workers: ref(list(fake_worker)),
+  timers: ref(list(fake_timer)),
+  cleared_timers: ref(list(int)),
+};
+
+let make_fake_worker = (): fake_worker => {
+  module Js = Js_of_ocaml.Js;
+  let terminated = ref(false);
+  let posted = ref([]);
+  let js =
+    Js.Unsafe.obj([|
+      (
+        "terminate",
+        Js.Unsafe.inject(Js.wrap_callback(() => terminated := true)),
+      ),
+      (
+        "postMessage",
+        Js.Unsafe.inject(Js.wrap_callback(msg => posted := posted^ @ [msg])),
+      ),
+    |]);
+  {
+    js,
+    terminated,
+    posted,
+  };
+};
+
+let dispatch_worker_event = (worker, handler, evt) => {
+  module Js = Js_of_ocaml.Js;
+  ignore(Js.Unsafe.meth_call(worker, handler, [|Js.Unsafe.inject(evt)|]));
+};
+
+let deliver_worker_data = (worker, data) => {
+  module Js = Js_of_ocaml.Js;
+  let evt = Js.Unsafe.obj([|("data", Js.Unsafe.inject(data))|]);
+  dispatch_worker_event(worker, "onmessage", evt);
+};
+
+let with_fake_browser = (~on_create=?, f: fake_browser => unit): unit => {
+  module Client = Web.WorkerClient;
+  module Js = Js_of_ocaml.Js;
+  let g = Js.Unsafe.global;
+  let orig_set_timeout = Js.Unsafe.get(g, "setTimeout");
+  let orig_clear_timeout = Js.Unsafe.get(g, "clearTimeout");
+  let orig_create_worker = Client.create_worker^;
+  let next_timer_id = ref(0);
+  let env = {
+    workers: ref([]),
+    timers: ref([]),
+    cleared_timers: ref([]),
+  };
+  let set_timeout =
+    Js.wrap_callback((cb, delay) => {
+      incr(next_timer_id);
+      let id = next_timer_id^;
+      let callback = () => ignore(Js.Unsafe.fun_call(cb, [||]));
+      env.timers :=
+        env.timers^
+        @ [
+          {
+            id,
+            delay_ms: Js.float_of_number(delay),
+            callback,
+          },
+        ];
+      id;
+    });
+  let clear_timeout =
+    Js.wrap_callback(id => {
+      env.cleared_timers := env.cleared_timers^ @ [id];
+      env.timers := List.filter(env.timers^, ~f=t => t.id != id);
+    });
+  Js.Unsafe.set(g, "setTimeout", set_timeout);
+  Js.Unsafe.set(g, "clearTimeout", clear_timeout);
+  Client.cancel();
+  Client.worker_ref := None;
+  Client.create_worker :=
+    (
+      name => {
+        switch (on_create) {
+        | Some(hook) => hook(name)
+        | None => ()
+        };
+        let w = make_fake_worker();
+        env.workers := env.workers^ @ [w];
+        w.js;
+      }
+    );
+  Exn.protect(
+    ~f=() => f(env),
+    ~finally=
+      () => {
+        Client.cancel();
+        Client.worker_ref := None;
+        Client.create_worker := orig_create_worker;
+        Js.Unsafe.set(g, "setTimeout", orig_set_timeout);
+        Js.Unsafe.set(g, "clearTimeout", orig_clear_timeout);
+      },
+  );
+};
+
+let test_worker_onerror_retries_before_failing = () =>
+  test_case(
+    "Worker onerror before Ack retries before failing cells",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      module Js = Js_of_ocaml.Js;
+      /* 1. Transient load failure: onerror before Ack retries and succeeds. */
+      with_fake_browser(env => {
+        let replies = ref([]);
+        Client.request(
+          [("a", supersede_value())],
+          ~on_result=r => replies := replies^ @ r,
+          ~on_timeout=_ => fail("unexpected timeout"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+        );
+        let w1 = List.hd_exn(env.workers^);
+        let req_id =
+          switch (Client.latest_request^) {
+          | Some(latest) => latest.request.request_id
+          | None => fail("expected in-flight request")
+          };
+        dispatch_worker_event(w1.js, "onerror", Js.Unsafe.obj([||]));
+        check(bool, "first worker terminated", true, w1.terminated^);
+        check(
+          bool,
+          "worker_ref cleared",
+          true,
+          Option.is_none(Client.worker_ref^),
+        );
+        check(
+          int,
+          "cells did not fail on first error",
+          0,
+          List.length(replies^),
+        );
+        switch (Client.latest_request^) {
+        | Some(latest) =>
+          check(int, "ack_retries incremented", 1, latest.ack_retries)
+        | None => fail("request was dropped instead of retrying")
+        };
+        /* Fire the scheduled retry timer (the shorter non-20s timer). */
+        let retry_timer =
+          List.find_exn(env.timers^, ~f=t =>
+            Float.(t.delay_ms < float_of_int(Client.eval_timeout_ms))
+          );
+        retry_timer.callback();
+        check(
+          int,
+          "replacement worker created",
+          2,
+          List.length(env.workers^),
+        );
+        let w2 = List.nth_exn(env.workers^, 1);
+        check(
+          int,
+          "request re-posted to replacement",
+          1,
+          List.length(w2.posted^),
+        );
+        check(
+          bool,
+          "cold-start ack deadline armed on retry",
+          true,
+          List.exists(env.timers^, ~f=t => Float.equal(t.delay_ms, 15000.)),
+        );
+        deliver_worker_data(
+          w2.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Ack({ request_id: req_id }),
+          ),
+        );
+        deliver_worker_data(
+          w2.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Result({
+              request_id: req_id,
+              response: [("a", Ok((parse("1"), EvaluatorState.empty)))],
+              eval_time,
+            }),
+          ),
+        );
+        switch (replies^) {
+        | [("a", Ok(_))] => ()
+        | [("a", Error(ProgramResult.Timeout))] =>
+          fail("expected Ok after retry, got Timeout")
+        | [("a", Error(ProgramResult.EvaulatorError(err)))] =>
+          fail(
+            "expected Ok after retry, got EvaluatorError: "
+            ++ EvaluatorError.show(err),
+          )
+        | [("a", Error(ProgramResult.UnknownException(msg)))] =>
+          fail("expected Ok after retry, got UnknownException: " ++ msg)
+        | []
+        | [_, _, ..._]
+        | [(_, _)] => fail("expected a single reply for cell a")
+        };
+      });
+      /* 2. Persistent error exhausts retries and fails cells. */
+      with_fake_browser(env => {
+        let replies = ref([]);
+        Client.request(
+          [("a", supersede_value())],
+          ~on_result=r => replies := replies^ @ r,
+          ~on_timeout=_ => fail("unexpected timeout"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+        );
+        for (attempt in 1 to 3) {
+          let w = List.last_exn(env.workers^);
+          dispatch_worker_event(w.js, "onerror", Js.Unsafe.obj([||]));
+          check(
+            int,
+            Printf.sprintf("attempt %d does not fail cells yet", attempt),
+            0,
+            List.length(replies^),
+          );
+          let retry_timer =
+            List.find_exn(env.timers^, ~f=t =>
+              Float.(t.delay_ms < float_of_int(Client.eval_timeout_ms))
+            );
+          retry_timer.callback();
+        };
+        let final_worker = List.last_exn(env.workers^);
+        dispatch_worker_event(
+          final_worker.js,
+          "onerror",
+          Js.Unsafe.obj([||]),
+        );
+        switch (replies^) {
+        | [("a", Error(ProgramResult.UnknownException(msg)))] =>
+          check(
+            bool,
+            "exhausted retries report worker failure",
+            true,
+            String.is_substring(msg, ~substring="Evaluation worker failed"),
+          )
+        | [("a", Ok(_))] =>
+          fail("expected worker failure after exhausting retries, got Ok")
+        | [("a", Error(ProgramResult.Timeout))] =>
+          fail(
+            "expected worker failure after exhausting retries, got Timeout",
+          )
+        | [("a", Error(ProgramResult.EvaulatorError(err)))] =>
+          fail(
+            "expected worker failure after exhausting retries, got EvaluatorError: "
+            ++ EvaluatorError.show(err),
+          )
+        | []
+        | [_, _, ..._]
+        | [(_, _)] => fail("expected a single reply for cell a")
+        };
+      });
+      /* 3. An error after Ack fails immediately without retrying. */
+      with_fake_browser(env => {
+        let replies = ref([]);
+        Client.request(
+          [("a", supersede_value())],
+          ~on_result=r => replies := replies^ @ r,
+          ~on_timeout=_ => fail("unexpected timeout"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+        );
+        let w = List.hd_exn(env.workers^);
+        let req_id =
+          switch (Client.latest_request^) {
+          | Some(latest) => latest.request.request_id
+          | None => fail("expected in-flight request")
+          };
+        deliver_worker_data(
+          w.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Ack({ request_id: req_id }),
+          ),
+        );
+        dispatch_worker_event(w.js, "onerror", Js.Unsafe.obj([||]));
+        switch (replies^) {
+        | [("a", Error(ProgramResult.UnknownException(msg)))] =>
+          check(
+            bool,
+            "post-Ack error fails immediately",
+            true,
+            String.is_substring(msg, ~substring="Evaluation worker failed"),
+          )
+        | [("a", Ok(_))] =>
+          fail("expected immediate worker failure after Ack, got Ok")
+        | [("a", Error(ProgramResult.Timeout))] =>
+          fail("expected immediate worker failure after Ack, got Timeout")
+        | [("a", Error(ProgramResult.EvaulatorError(err)))] =>
+          fail(
+            "expected immediate worker failure after Ack, got EvaluatorError: "
+            ++ EvaluatorError.show(err),
+          )
+        | []
+        | [_, _, ..._]
+        | [(_, _)] => fail("expected a single reply for cell a")
+        };
+      });
+    },
+  );
+
 let test_worker_decode_failures = () =>
   test_case(
     "Worker decode failures reach every waiting cell without a timeout",
@@ -1233,6 +1556,7 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_worker_onerror_retries_before_failing(),
       test_worker_decode_failures(),
     ],
   ),

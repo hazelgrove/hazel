@@ -180,17 +180,37 @@ let fail_worker = message => {
   };
 };
 
-let setup_worker_message_handler = worker => {
+let error_retry_base_ms = 500;
+
+let create_worker:
+  ref(string => Js.t(Worker.worker(Active.request, Active.response))) =
+  ref(Worker.create);
+
+let rec setup_worker_message_handler = worker => {
+  let is_current = () => Option.exists(worker_ref^, ~f=phys_equal(worker));
   /* A queued error from a retired worker must not fail its successor. */
   let fail = message =>
-    if (Option.exists(worker_ref^, ~f=phys_equal(worker))) {
+    if (is_current()) {
       fail_worker(message);
     };
-  /* Older workers may throw on an unfamiliar encoding before sending an Ack.
-   * A script load failure can also fire this event without a message field. */
+  /* A brief failure to load worker.js fires onerror before any Ack arrives;
+   * retry with backoff before failing cells, using the same retry budget as
+   * missing Acks. Errors after Ack or once retries are exhausted fail cells. */
   worker##.onerror :=
     Dom.handler(_ => {
-      fail("Evaluation worker failed. Try reloading the page.");
+      if (is_current()) {
+        switch (latest_request^) {
+        | Some(latest)
+            when
+              Option.is_some(ack_timeout_id^)
+              && latest.ack_retries < max_ack_retries =>
+          retire_worker();
+          schedule_error_retry(latest);
+        | Some(_)
+        | None =>
+          fail_worker("Evaluation worker failed. Try reloading the page.")
+        };
+      };
       Js._true;
     });
   worker##.onmessage :=
@@ -226,47 +246,25 @@ let setup_worker_message_handler = worker => {
       };
       Js._true;
     });
-};
-
-let init_worker
-    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
-    () => {
-  let worker = Worker.create(name);
+}
+and init_worker = (): Js.t(Worker.worker(Active.request, Active.response)) => {
+  let worker = create_worker^(name);
   setup_worker_message_handler(worker);
   worker;
-};
-
-let get_worker = () =>
+}
+and get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
     w;
-  };
-
-let restart_worker = (): unit => {
+  }
+and restart_worker = (): unit => {
   retire_worker();
   worker_ref.contents = Some(init_worker());
-};
-
-/* Wall-clock cap for the whole request (including ACK wait). On expiry the
- * worker is terminated so a runaway eval cannot keep a core busy after the
- * UI has already shown Timeout. */
-let start_eval_timeout = latest => {
-  clear_timer(eval_timeout_id);
-  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
-    with_latest(
-      latest.request.request_id,
-      latest => {
-        restart_worker();
-        fail_latest(latest);
-      },
-    )
-  );
-};
-
-let rec start_ack_timeout = (~cold_start, latest) => {
+}
+and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
   set_deadline(ack_timeout_id, ~delay_ms=duration, () =>
@@ -284,6 +282,47 @@ let rec start_ack_timeout = (~cold_start, latest) => {
         post_evaluate(get_worker(), latest.request);
         start_ack_timeout(~cold_start=true, latest);
       }
+    )
+  );
+}
+and schedule_error_retry = (latest: latest) => {
+  let retry = latest.ack_retries + 1;
+  let latest = {
+    ...latest,
+    ack_retries: retry,
+  };
+  latest_request := Some(latest);
+  let delay_ms = error_retry_base_ms lsl (retry - 1);
+  clear_timer(ack_timeout_id);
+  ack_timeout_id :=
+    Some(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(() =>
+          with_latest(
+            latest.request.request_id,
+            latest => {
+              post_evaluate(get_worker(), latest.request);
+              start_ack_timeout(~cold_start=true, latest);
+            },
+          )
+        ),
+        Js.float(float_of_int(delay_ms)),
+      ),
+    );
+};
+
+/* Wall-clock cap for the whole request (including ACK wait). On expiry the
+ * worker is terminated so a runaway eval cannot keep a core busy after the
+ * UI has already shown Timeout. */
+let start_eval_timeout = latest => {
+  clear_timer(eval_timeout_id);
+  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
+    with_latest(
+      latest.request.request_id,
+      latest => {
+        restart_worker();
+        fail_latest(latest);
+      },
     )
   );
 };
