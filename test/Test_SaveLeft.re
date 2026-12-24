@@ -262,6 +262,66 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
+/* The file has no documentation, so what is open there stays, with the edit
+   made just before, and so does the mode. */
+let import_all_keeps_what_the_file_lacks =
+  with_clean_store(() => {
+    let file =
+      {
+        ...
+          Export.mk_all(
+            ~core_settings=Language.CoreSettings.on,
+            ~instructor_mode=false,
+            ~log="",
+          ),
+        documentation: "",
+        configuration: "",
+      }
+      |> Export.yojson_of_all
+      |> Yojson.Safe.to_string;
+    /* Not a color scheme, so the import applies no theme: that needs a
+       document, which Node has not. */
+    ConfigurationMode.StoreConfig.save((
+      0,
+      [
+        (
+          ConfigurationMode.Model.persistence_key(ColorScheme),
+          Some(
+            CellEditor.Model.from_persistent_zipper(
+              ~root=Exp,
+              {
+                zipper: "",
+                backup_text: "1",
+              },
+            ),
+          ),
+        ),
+      ],
+    ));
+    let m =
+      run_all(
+        open_in(Tutorial),
+        [
+          switch_mode(Documentation),
+          MakeActive(Scratch(Cell(MainEditor))),
+          paste,
+          Globals(FinishImportAll(Some(file))),
+        ],
+      );
+    check(
+      string,
+      "mode",
+      "Documentation",
+      Editors.Model.mode_string(m.current.editors),
+    );
+    check(
+      bool,
+      "the edit is stored",
+      true,
+      marked(exported(all => all.documentation)),
+    );
+  });
+
 let mode_menu_value = (m: History.Model.t): option(string) => {
   let menu =
     Editors.View.top_bar(
@@ -378,6 +438,10 @@ let tests = (
       hidden_tab_then_export,
     ),
     quick("undo of the instructor toggle", undo_of_instructor_toggle),
+    quick(
+      "Import All saves the page first",
+      import_all_keeps_what_the_file_lacks,
+    ),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],
 );
