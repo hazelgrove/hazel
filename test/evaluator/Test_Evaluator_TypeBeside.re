@@ -258,6 +258,22 @@ let tests = (
         ),
       ],
     ),
+    /* Outside of the if, S is of a type without a parameter. */
+    test_case(
+      "A constructor of a type declared inside, with a name used outside",
+      `Quick,
+      () =>
+      check(
+        pair(int, string),
+        "S is of the inner type",
+        (0, two),
+        outcome(
+          "type Z = + S(Int) in if true then "
+          ++ "(type O(t) = + N + S(t) in let x : O((a=Int, b=Bool)) = S((1, true)) in "
+          ++ "[x, S((1, true))]) else []",
+        ),
+      )
+    ),
     /* Another type with a constructor of that name */
     test_case("A constructor of another type takes nothing", `Quick, () =>
       check(

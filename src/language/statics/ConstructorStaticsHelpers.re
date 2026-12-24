@@ -488,13 +488,14 @@ type openness =
   | OpenWithin;
 
 let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
-  let is_open = part =>
+  let is_open = (ctx, part) =>
     switch (openness(ctx, part)) {
     | Settled => false
     | OpenConstructor
     | OpenWithin => true
     };
-  let within = parts => List.exists(parts, ~f=is_open) ? OpenWithin : Settled;
+  let within = (~ctx=ctx, parts) =>
+    List.exists(parts, ~f=is_open(ctx)) ? OpenWithin : Settled;
   switch (e.term) {
   | Constructor(_)
   | Ap(_)
@@ -504,7 +505,7 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
       switch (Ctx.newest_var_or_ctr(ctx, name)) {
       | Some(`Ctr({ typ, _ })) => is_poly(typ) ? OpenConstructor : Settled
       /* A type declared around it, inside the expression that is asked about,
-         may have it. */
+         may have it (TyAlias below). */
       | None => OpenConstructor
       | Some(`Var(_)) => Settled
       }
@@ -523,11 +524,13 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
   | Match(_)
   | Let(_)
   | Theorem(_)
-  | TyAlias(_)
   | Use(_)
   | Seq(_)
   | Filter(_)
   | ModuleExp(_) => within(LabeledTupleStaticsHelpers.value_positions(e))
+  /* Any constructor in the body may be of the type declared here, also one that
+     has the name of another in ctx. */
+  | TyAlias(_, _, body) => within(~ctx=Ctx.empty, [body])
   /* Their types do not depend on what is expected of them, or are not known. */
   | Invalid(_)
   | EmptyHole
