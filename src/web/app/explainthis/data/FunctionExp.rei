@@ -10,28 +10,13 @@ let functions_multi_hole:
 let functions_wild:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let functions_int:
-  (
-    ~lexeme: option(string),
-    ~pat_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t,
-    ~i: Bigint.t
-  ) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
   ExplainThisForm.group;
 let functions_sint:
-  (
-    ~lexeme: option(string),
-    ~pat_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t,
-    ~i: int
-  ) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
   ExplainThisForm.group;
 let functions_float:
-  (
-    ~lexeme: option(string),
-    ~pat_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t,
-    ~f: float
-  ) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~f: string) =>
   ExplainThisForm.group;
 let functions_bool:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~b: bool) =>

@@ -12,56 +12,20 @@ let wild_pat: form = {
   };
 };
 
-let sintlit_pat = (~lexeme=?, i: int): form => {
-  let literal = number_literal(~lexeme?, SInt(i));
-  {
-    id: SIntPat,
-    syntactic_form: [literal |> pat],
+let number_pat = (id: form_id, n: string): group =>
+  singleton({
+    id,
+    syntactic_form: [pat(n)],
     colorings: [],
     expandable_id: None,
     explanation:
       sprintf(
         "Only expressions with value `%s` match the *`%s` pattern*.",
-        literal,
-        literal,
+        n,
+        n,
       ),
     examples: [],
-  };
-};
-
-let intlit_pat = (~lexeme=?, i: Bigint.t): form => {
-  let literal = number_literal(~lexeme?, Int(i));
-  {
-    id: IntPat,
-    syntactic_form: [literal |> pat],
-    colorings: [],
-    expandable_id: None,
-    explanation:
-      sprintf(
-        "Only expressions with value `%s` match the *`%s` pattern*.",
-        literal,
-        literal,
-      ),
-    examples: [],
-  };
-};
-
-let floatlit_pat = (~lexeme=?, f: float): form => {
-  let literal = number_literal(~lexeme?, Float(f));
-  {
-    id: FloatPat,
-    syntactic_form: [literal |> pat],
-    colorings: [],
-    expandable_id: None,
-    explanation:
-      sprintf(
-        "Only expressions with value `%s` match the *`%s` pattern*.",
-        literal,
-        literal,
-      ),
-    examples: [],
-  };
-};
+  });
 
 let boollit_pat = (b: bool): form => {
   id: BoolPat,
@@ -134,13 +98,9 @@ let wild: group = {
   forms: [wild_pat],
 };
 
-let intlit = (~lexeme=?, i: Bigint.t): group =>
-  singleton(intlit_pat(~lexeme?, i));
-let sintlit = (~lexeme=?, i: int): group =>
-  singleton(sintlit_pat(~lexeme?, i));
-
-let floatlit = (~lexeme=?, f: float): group =>
-  singleton(floatlit_pat(~lexeme?, f));
+let intlit = number_pat(IntPat);
+let sintlit = number_pat(SIntPat);
+let floatlit = number_pat(FloatPat);
 
 let boollit = (b: bool): group => singleton(boollit_pat(b));
 

@@ -839,6 +839,7 @@ let decide =
     };
   };
 
+  let lit = Example.literal_text;
   switch (info) {
   | Some(InfoMod({ cls, _ })) =>
     switch (cls) {
@@ -891,17 +892,12 @@ let decide =
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
-      | Atom(Int(i)) =>
-        get_message(TerminalExp.int_exps(~lexeme=?exp.annotation.lexeme, i))
-      | Atom(SInt(i)) =>
-        get_message(TerminalExp.sint_exps(~lexeme=?exp.annotation.lexeme, i))
-      | Atom(Float(f)) =>
-        get_message(
-          TerminalExp.float_exps(~lexeme=?exp.annotation.lexeme, f),
-        )
+      | Atom(Int(_)) => get_message(TerminalExp.int_exps(lit(Exp(exp))))
+      | Atom(SInt(_)) => get_message(TerminalExp.sint_exps(lit(Exp(exp))))
+      | Atom(Float(_)) =>
+        get_message(TerminalExp.float_exps(lit(Exp(exp))))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
-      | Atom(Nat(i)) =>
-        get_message(TerminalExp.nat_exps(~lexeme=?exp.annotation.lexeme, i))
+      | Atom(Nat(_)) => get_message(TerminalExp.nat_exps(lit(Exp(exp))))
       | ListLit(terms) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
@@ -949,34 +945,23 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_wild(~pat_id, ~body_id),
           )
-        | Atom(SInt(i)) =>
+        | Atom(SInt(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_sint(
-              ~lexeme=pat.annotation.lexeme,
-              ~pat_id,
-              ~body_id,
-              ~i,
-            ),
+            FunctionExp.functions_sint(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Int(i) | Nat(i)) =>
+        | Atom(Int(_) | Nat(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_int(
-              ~lexeme=pat.annotation.lexeme,
-              ~pat_id,
-              ~body_id,
-              ~i,
-            ),
+            FunctionExp.functions_int(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float(_)) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_float(
-              ~lexeme=pat.annotation.lexeme,
               ~pat_id,
               ~body_id,
-              ~f,
+              ~f=lit(Pat(pat)),
             ),
           )
         | Atom(Bool(b)) =>
@@ -1143,38 +1128,20 @@ let decide =
             ~fallback=basic,
             LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
           )
-        | Atom(Int(i) | Nat(i)) =>
+        | Atom(Int(_) | Nat(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_int(
-              ~lexeme=pat.annotation.lexeme,
-              ~def_id,
-              ~pat_id,
-              ~i,
-              ~body_id,
-            ),
+            LetExp.lets_int(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(SInt(i)) =>
+        | Atom(SInt(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_sint(
-              ~lexeme=pat.annotation.lexeme,
-              ~def_id,
-              ~pat_id,
-              ~i,
-              ~body_id,
-            ),
+            LetExp.lets_sint(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_float(
-              ~lexeme=pat.annotation.lexeme,
-              ~def_id,
-              ~pat_id,
-              ~f,
-              ~body_id,
-            ),
+            LetExp.lets_float(~def_id, ~pat_id, ~f=lit(Pat(pat)), ~body_id),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1501,12 +1468,10 @@ let decide =
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
-    | Atom(Int(i) | Nat(i)) =>
-      get_message(TerminalPat.intlit(~lexeme=?pat.annotation.lexeme, i))
-    | Atom(SInt(i)) =>
-      get_message(TerminalPat.sintlit(~lexeme=?pat.annotation.lexeme, i))
-    | Atom(Float(f)) =>
-      get_message(TerminalPat.floatlit(~lexeme=?pat.annotation.lexeme, f))
+    | Atom(Int(_) | Nat(_)) =>
+      get_message(TerminalPat.intlit(lit(Pat(pat))))
+    | Atom(SInt(_)) => get_message(TerminalPat.sintlit(lit(Pat(pat))))
+    | Atom(Float(_)) => get_message(TerminalPat.floatlit(lit(Pat(pat))))
     | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)
