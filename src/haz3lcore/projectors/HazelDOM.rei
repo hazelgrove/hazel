@@ -32,3 +32,13 @@ let kids_namespace: (namespace, string) => namespace;
 
 /* Anything that is not a value of type HTML draws as a marked hole. */
 let render: (t, DHExp.t) => Node.t;
+
+/* Whether a key typed in the box around what a livelit or projector
+   draws reaches the editor: only a shortcut (Ctrl or Cmd held) aimed
+   anywhere but a text field (a textarea, a text input, a contenteditable
+   element) does. A slider is no text field, so Ctrl+Z after a drag undoes
+   it. */
+let reaches_editor: (~shortcut: bool, ~in_text_field: bool) => bool;
+
+/* For that box: stops every key that reaches_editor keeps out. */
+let keep_keys: Attr.t;

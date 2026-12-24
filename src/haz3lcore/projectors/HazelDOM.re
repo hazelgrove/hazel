@@ -524,3 +524,38 @@ and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
 
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+
+/* Whether a key event is aimed at a field whose text the user edits,
+   which has shortcuts of its own, as its undo. :read-write is exactly
+   those: no range, checkbox, button, submit, file or hidden input, and no
+   contenteditable=false. */
+let in_text_field = (evt): bool =>
+  Js_of_ocaml.Js.(
+    to_bool(
+      Unsafe.meth_call(
+        Unsafe.get(evt, "target"),
+        "matches",
+        [|
+          Unsafe.inject(
+            string(
+              "textarea:read-write, input:read-write, [contenteditable]:read-write",
+            ),
+          ),
+        |],
+      ),
+    )
+  );
+
+/* Keys typed into a drawn control stay out of the editor, but a shortcut
+   (Ctrl or Cmd held) reaches it: after a drag a slider keeps focus, and
+   Ctrl+Z must still undo the drag. A text field keeps its own shortcuts,
+   as its undo. */
+let reaches_editor = (~shortcut: bool, ~in_text_field: bool): bool =>
+  shortcut && !in_text_field;
+
+let keep_keys: Attr.t =
+  Attr.on_keydown(evt => {
+    let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
+    reaches_editor(~shortcut, ~in_text_field=in_text_field(evt))
+      ? Effect.Ignore : Effect.Stop_propagation;
+  });
