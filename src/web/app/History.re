@@ -15,6 +15,9 @@ let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
   syntax: Lazy.force(CodeWithStatics.Model.stale_syntax),
 };
 
+/* Dropping results keeps what is shown without being calculated again: test
+   results (EvalResult.Model.drop_results) and the editor of a proof step with
+   an open box (StepperBase.Stepper.drop_caches). */
 let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
