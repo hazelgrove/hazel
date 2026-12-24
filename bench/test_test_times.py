@@ -108,6 +108,9 @@ class Limits(unittest.TestCase):
         for slow in (tt.REFERENCE_RATE / 2, None):
             self.assertEqual(self.run_limits({"S › a": 19}, rate=slow)[0], 0)
             self.assertEqual(self.run_limits({"S › a": 21}, rate=slow)[0], 1)
+        # its own seconds and the limit they are held to
+        self.assertIn("it takes 21.0 s of processor time, over the limit of 20 s",
+                      self.run_limits({"S › a": 21}, rate=None)[1])
         # a module's steps count together
         code, text = self.run_limits({}, {"t/M.cmo": ["d", 11], "t/M.cmo.js": ["d", 20],
                                           "t/N.cmo": ["d", None]})
@@ -119,6 +122,8 @@ class Limits(unittest.TestCase):
         self.assertEqual(self.run_limits({"S › a": 17}, known=known), (
             0, "No test is over 10 s, no module over 30 s.\n"))
         self.assertEqual(self.run_limits({"S › a": 19}, known=known)[0], 1)
+        # the slack for an unknown speed makes no entry stale
+        self.assertNotIn("::warning", self.run_limits({"S › a": 5}, known=known, rate=None)[1])
         for tests in ({"S › a": 2}, {"S › b": 2}):
             code, text = self.run_limits(tests, known=known)
             self.assertEqual(code, 0)

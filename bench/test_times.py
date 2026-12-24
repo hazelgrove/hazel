@@ -217,10 +217,11 @@ def module_times(steps):
     return modules
 
 
-def over(times, limit, known):
-    """What is over its limit, and the entries of `known` nothing needs."""
+def over(times, limit, known, slack):
+    """What is over `slack` times its limit, and the entries of `known` nothing
+    needs."""
     def allowed(name):
-        return known[name][0] * KNOWN_SLACK if name in known else limit
+        return slack * (known[name][0] * KNOWN_SLACK if name in known else limit)
     return ({n: s for n, s in times.items() if s > allowed(n)},
             [n for n in known if times.get(n, 0) < STALE_SHARE * limit])
 
@@ -229,20 +230,21 @@ def limits(args):
     with open(args.numbers) as f:
         data = json.load(f)
     own_rate = rate(data["run"])
-    factor = own_rate / REFERENCE_RATE if own_rate else 1 / UNCOUNTED_SLACK
+    factor = own_rate / REFERENCE_RATE if own_rate else 1
     failed = False
-    for what, times, limit, known, todo in (
+    for what, times, limit, known, slack, todo in (
             ("test", {n: s * factor for n, s in data["run"]["tests"].items()}, TEST_LIMIT_S, KNOWN_TESTS,
+             1 if own_rate else UNCOUNTED_SLACK,
              "Mark it `Slow (the nightly run has it) or lower its count."),
-            ("module", module_times(data["build"]["steps"]), MODULE_LIMIT_S, KNOWN_MODULES,
+            ("module", module_times(data["build"]["steps"]), MODULE_LIMIT_S, KNOWN_MODULES, 1,
              "Split a large list of tests into several values.")):
-        slow, stale = over(times, limit, known)
+        slow, stale = over(times, limit, known, slack)
         for name, seconds in slow.items():
             failed = True
             doing = "running" if what == "test" else "compiling"
-            speed = " at the speed of GitHub's faster machines" if what == "test" else ""
+            speed = " at the speed of GitHub's faster machines" if what == "test" and own_rate else ""
             print(f"::error title=One {what} is too slow::{name}: {doing} it takes "
-                  f"{seconds:.1f} s of processor time{speed}, over the limit of {limit} s. {todo} If it has to stay, "
+                  f"{seconds:.1f} s of processor time{speed}, over the limit of {slack * limit} s. {todo} If it has to stay, "
                   f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason.")
         for name in stale if times else []:
             print(f"::warning title=Stale exception::{name} no longer needs its entry in "
