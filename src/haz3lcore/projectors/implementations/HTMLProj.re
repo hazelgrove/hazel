@@ -20,7 +20,7 @@ let is_element = (name: string): bool =>
 
 /* An HTML constructor, alone or applied. A test of the syntax alone, as
    init sees no types: a mistyped argument, as in Text(1), is for the
-   statics to report, and draws as a marked hole. */
+   statics to report, and the box says it cannot draw it (not_html). */
 let is_html = (e: Exp.t): bool =>
   switch (HazelDOM.constructor_of(e)) {
   | Some((name, _)) => is_element(name)
@@ -54,6 +54,16 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
   | Error(err) => Error(err)
+  };
+
+/* Why syntax init took can still not be drawn: it has an HTML
+   constructor's name, but not the form of HTML's, as a constructor of the
+   program's own named Div would not. */
+let not_html = (html: Exp.t): string =>
+  switch (HazelDOM.constructor_of(html)) {
+  | Some((name, _)) =>
+    "This " ++ name ++ " is not HTML's " ++ name ++ ", so it cannot be drawn"
+  | None => "This is not HTML, so it cannot be drawn"
   };
 
 /* The HTML the projector holds. Its syntax always makes a term, since an
@@ -143,13 +153,23 @@ module M: Projector = {
           };
         | Error(why) => local(Refused("The msg wrote nothing: " ++ why))
         };
-      View.mk(
-        ~error=Option.is_some(model),
-        Node.div(
-          ~attrs=[Attr.classes(["html-proj-wrapper"]), HazelDOM.keep_keys],
-          Option.to_list(Option.map(model, ~f=message))
-          @ [HazelDOM.render({ HazelDOM.inject: inject }, html)],
-        ),
-      );
+      switch (HazelDOM.read({ HazelDOM.inject: inject }, html)) {
+      | Some(drawn) =>
+        View.mk(
+          ~error=Option.is_some(model),
+          Node.div(
+            ~attrs=[Attr.classes(["html-proj-wrapper"]), HazelDOM.keep_keys],
+            Option.to_list(Option.map(model, ~f=message)) @ [drawn],
+          ),
+        )
+      | None =>
+        View.mk(
+          ~error=true,
+          Node.div(
+            ~attrs=[Attr.classes(["html-proj-wrapper"])],
+            [message(not_html(html))],
+          ),
+        )
+      };
     };
 };

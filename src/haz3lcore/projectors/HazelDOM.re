@@ -567,6 +567,9 @@ and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
 
+let read = (dom: t, d: DHExp.t): option(Node.t) =>
+  read_elem(dom, ~parent=Html, d);
+
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly
    those: no range, checkbox, button, submit, file or hidden input, and no
