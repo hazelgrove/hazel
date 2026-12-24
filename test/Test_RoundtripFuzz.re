@@ -268,9 +268,7 @@ let type_string = (s: string): Zipper.t =>
      piece-level diff needed to attribute.
    And by QCHECK_SEED:
    - 25: `(`, and `e le` on the next line: completion closes the `(` at once
-     and reads `e` as an operator (so it did before 2888).
-   - 1: `?:l e?|?+?` loses `|`, as `type t = l e?|? in 1` did before 2888,
-     which reads the `?` after the `|` as a type here too. */
+     and reads `e` as an operator (so it did before 2888). */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -301,6 +299,8 @@ let typed_regressions = (
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
+    /* From fuzz seed 4: it was printed with a second `(` */
+    typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),
     /* From fuzz seeds 108, 110 and 116: a hole's pieces after a `:` */
     typed_case("stranded paren and operator at typ", ":? ?(>"),
@@ -360,6 +360,30 @@ let beside_implied_hole = (name, text) =>
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
+  );
+
+/* A text whose characters are typed in the order given by their places in it,
+   for what depends on the order. */
+let in_order_case = (name, text, order) =>
+  actions_case(
+    name,
+    List.folding_map(
+      order,
+      ~init=([], 0),
+      ~f=((typed, caret), i) => {
+        let place = List.count(typed, ~f=j => j < i);
+        let d: Util.Direction.t = place < caret ? Left : Right;
+        let moves =
+          List.init(Int.abs(place - caret), ~f=_ =>
+            Action.Move(Local(d, ByChar))
+          );
+        (
+          ([i, ...typed], place + 1),
+          moves @ [Action.Insert(String.make(1, text.[i]))],
+        );
+      },
+    )
+    |> List.concat,
   );
 
 /* Typing `inserted` in the middle, between `before` and `after`, holds the
@@ -573,6 +597,20 @@ let retyped_regressions = (
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
+    /* From fuzz seeds 1, 19 and 7, and one of CI's: operators beside the holes
+       of a type were lost */
+    typed_case("| between the pieces of a type", "type t = l e?|? in 1"),
+    in_order_case("| after a type's hole", ": |ll=]", [2, 0, 1, 6, 5, 3, 4]),
+    in_order_case(
+      "two operators in a type's parentheses",
+      ":(+*l [",
+      [2, 0, 1, 6, 5, 3, 4],
+    ),
+    in_order_case(
+      ", and + after a : in a type's parentheses",
+      ":(| :+,l",
+      [4, 5, 7, 6, 0, 2, 1, 3],
+    ),
     replay_case("glom () over stray grout", [637940, 260237, 440440, 0]),
     replay_case("nested orphan closers", [637940, 260237, 440490, 242670]),
     replay_case(
