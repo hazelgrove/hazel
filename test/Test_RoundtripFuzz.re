@@ -142,6 +142,92 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
+/* Edits around labels, from programs that have some: what comes before and
+   after a label is typed and deleted, and parts are selected and wrapped. */
+let label_programs = [|
+  "(a=1, b=2)",
+  "e.a",
+  "f(a=x).b",
+  "a=1",
+  "let t : T.a = ? in t",
+  "let (a=x, b=y) : (a=Int, b=T) = e in x",
+  "case x | (a=y) => y | A => 1 end",
+  "{ let a = 1; .b }",
+  "let t : { let a : (b=Int); type T = (c=Int) } = ? in t",
+  "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
+|];
+/* Those that make or unmake a label come often. */
+let label_chars =
+  Array.of_list(
+    List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
+    @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
+  );
+let label_edit = (n: int): list(Action.t) => {
+  let k = n / 14;
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (n mod 14) {
+  | 0
+  | 1
+  | 2
+  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
+  | 4 => [Insert(" ")]
+  | 5
+  | 6 => [Move(Local(d, ByToken))]
+  | 7 => [Move(Local(d, ByChar))]
+  | 8 => [Select(Resize(Local(d, ByToken)))]
+  | 9
+  | 10
+  | 11
+  | 12 =>
+    let opener = List.nth_exn(["(", "{", "["], k / 2 mod 3);
+    [Select(Resize(Local(d, ByToken))), Insert(opener)];
+  | _ => [Destruct(Local(d, ByChar))]
+  };
+};
+let fuzz_labels =
+  QCheck.Test.make(
+    ~name="editor-action fuzz: a tile molded as a label is read as one",
+    ~count=800,
+    /* the program, how many tokens from its end the caret starts, and edits */
+    QCheck.(
+      triple(
+        int_bound(Array.length(label_programs) - 1),
+        int_bound(24),
+        list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      )
+    ),
+    ((start, left, ns)) => {
+      let actions =
+        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+        @ List.concat_map(ns, ~f=label_edit);
+      let z =
+        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
+      let final = List.fold_left(~f=apply, ~init=z, actions);
+      /* After an unmatched closing delimiter the zipper takes a parent's sort
+         from what is before it, and a program molded as a whole does not:
+         `1 : ?)(e.b)` is a call there. */
+      let has_unmatched_closer =
+        EditingPrelude.find_tiles(
+          t => !List.mem(t.shards, 0, ~equal=Int.equal),
+          Zipper.zip(final),
+        )
+        |> (closers => !List.is_empty(closers));
+      switch (
+        has_unmatched_closer ? [] : EditingPrelude.misread_label_tiles(final)
+      ) {
+      | [] => true
+      | tiles =>
+        QCheck.Test.fail_reportf(
+          "%s, after %s: `%s` has %s",
+          label_programs[start],
+          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          EditingPrelude.print_seg(Zipper.zip(final)),
+          String.concat(~sep="; ", tiles),
+        )
+      };
+    },
+  );
+
 let fuzz_roundtrip =
   QCheck.Test.make(
     ~name="editor-action fuzz: completion roundtrip on reachable states",
@@ -211,6 +297,8 @@ let typed_regressions = (
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
+    typed_case("infix op left of a lone =", "?+?=?"),
+    typed_case("orphan closer left of a lone =", "?]=?"),
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
@@ -308,6 +396,9 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Fuzz",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip)],
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip),
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
+    ],
   ),
 ];

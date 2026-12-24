@@ -27,8 +27,6 @@ type exp = {
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
-  dot_labels: list(string),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
@@ -48,7 +46,6 @@ type pat = {
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
@@ -99,6 +96,16 @@ type mpat = {
   ancestors,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type label = {
+  user_term: Label.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+  /* Available labels when in dot-access position */
+  dot_labels: list(string),
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
   id: Util.Id.t,
   cls: Cls.t,
@@ -115,6 +122,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoLabel(label)
   | Secondary(secondary);
 let sort_of: t => Sort.t;
 let refine_sort_from_mold:
