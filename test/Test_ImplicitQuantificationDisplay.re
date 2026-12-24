@@ -785,6 +785,34 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "a function keeps its name in the result without its inserted typfun",
+      `Quick,
+      () => {
+        let result = (~show_implicit_quantifiers, code) =>
+          H.inner_text(render_eval_result(~show_implicit_quantifiers, code));
+        List.iter(
+          [
+            {|let f : a -> a = fun x -> x in f|},
+            {|let f(x : a) = x in f|},
+            {|let f : poly a -> a -> a = fun x -> x in f|},
+            {|let f : a -> a = fun x -> f@<a>(x) in f|},
+          ],
+          ~f=code =>
+          List.iter([false, true], ~f=show_implicit_quantifiers =>
+            check(
+              bool,
+              code,
+              true,
+              String.is_substring(
+                result(~show_implicit_quantifiers, code),
+                ~substring="<f",
+              ),
+            )
+          )
+        );
+      },
+    ),
+    test_case(
       "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
       `Quick,
       () => {

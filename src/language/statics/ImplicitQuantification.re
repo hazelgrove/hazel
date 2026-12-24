@@ -1233,8 +1233,10 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
 
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
-    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
+  /* What is bound to `f` is called `f` on the outermost abstraction only. */
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
+    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+    Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
     let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
     {
