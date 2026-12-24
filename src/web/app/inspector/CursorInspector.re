@@ -111,10 +111,17 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let view_any = (~globals, any: Any.t) =>
-  any
-  |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
-  |> code_box_container;
+let view_any = (~globals, ~settings=code_view_settings, any: Any.t) =>
+  any |> CodeViewable.view_any(~globals, ~settings) |> code_box_container;
+
+/* A term of the program with just the parentheses it is written with */
+let view_written =
+  view_any(
+    ~settings={
+      ...code_view_settings,
+      parenthesization: Structural,
+    },
+  );
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
@@ -1321,7 +1328,7 @@ let named_view =
   | _ when !List.is_empty(label.marks) => None
   | Projection(InfoExp({ user_term, cls, message, _ } as info)) =>
     Some([
-      view_any(~globals, Exp(user_term)),
+      view_written(~globals, Exp(user_term)),
       exp_view(~globals, cls, message, info),
     ])
   | Projection(InfoTyp({ cls, marks, message, ctx, warnings, _ })) =>
