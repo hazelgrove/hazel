@@ -400,6 +400,118 @@ let key_nodes_test = () => {
   );
 };
 
+/* What the highlight on waiting code costs while an evaluation runs, counted
+   for each batch of results the page gets, on a chain of n definitions. Over
+   the whole run each part of the program is walked once, when it is finished;
+   and a batch places again and draws only what it finished or what the screen
+   shows. Drawing all that waits, in each batch, froze the page for seconds
+   on 2,000 lines. */
+let waiting_highlight_test = () => {
+  let rows = 40;
+  let run = n => {
+    let z = EditorWork.zipper_of(EditorWork.let_chain(n));
+    let statics = EditorWork.statics(z);
+    let syntax = EditorWork.syntax(z, statics);
+    let draw = waiting =>
+      Web.PendingCode.to_draw(
+        ~syntax,
+        ~visible=Some((n / 2, n / 2 + rows - 1)),
+        ~show_active=true,
+        waiting,
+      );
+    let waiting = EvalWorklist.pending_ids(statics.info_map);
+    check(
+      bool,
+      Printf.sprintf("%d definitions wait", n),
+      true,
+      Id.Map.length(waiting) >= n,
+    );
+    ignore(draw(waiting));
+    let evaluation =
+      Evaluator.start_yielding_evaluation(
+        ~eval_info=
+          EvalInfo.of_info_map(
+            ~probe_all=false,
+            ~targets=Sample.no_targets,
+            statics.info_map,
+          ),
+        ~env=Builtins.env_init,
+        statics.elaborated,
+      );
+    let rec go = (~seen, ~batches, ~walked, ~most_drawn, waiting, evaluation) => {
+      let slice = Evaluator.run_yielding_slice(~step_budget=100, evaluation);
+      let batch = Evaluator.drain_streaming_outbox(evaluation);
+      let walked =
+        walked
+        + List.length(
+            IncrEval.newly_finished_ids(
+              ~finished=seen.IncrEval.completed,
+              batch.completed,
+            ),
+          );
+      let left =
+        EvalWorklist.remove_streamed_ids(~finished=seen, batch, waiting);
+      let before = Web.PendingCode.moved^;
+      let drawn = draw(left);
+      check(
+        int,
+        "a batch places again only what it finished",
+        Id.Map.length(waiting) - Id.Map.length(left),
+        Web.PendingCode.moved^ - before,
+      );
+      let most_drawn = max(most_drawn, List.length(drawn.inactive));
+      let seen = IncrEval.merge_outbox(batch, seen);
+      switch (slice) {
+      | EvaluationYielded(evaluation) =>
+        go(
+          ~seen,
+          ~batches=batches + 1,
+          ~walked,
+          ~most_drawn,
+          left,
+          evaluation,
+        )
+      | EvaluationCompleted(_) =>
+        check(int, "nothing waits at the end", 0, Id.Map.length(left));
+        (batches + 1, walked, most_drawn);
+      };
+    };
+    go(
+      ~seen=IncrEval.empty_outbox,
+      ~batches=0,
+      ~walked=0,
+      ~most_drawn=0,
+      waiting,
+      evaluation,
+    );
+  };
+  List.iter(
+    [100, 400],
+    ~f=n => {
+      let (batches, walked, most_drawn) = run(n);
+      check(
+        bool,
+        Printf.sprintf("%d batches for %d definitions", batches, n),
+        true,
+        batches >= n / 10,
+      );
+      /* 12 for each definition: its own and those of its `let` */
+      within_budget(
+        Printf.sprintf("highlight: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 13,
+        walked,
+      );
+      within_budget(
+        Printf.sprintf("highlight: most drawn at once, %d definitions", n),
+        ~what=Nodes,
+        ~budget=rows,
+        most_drawn,
+      );
+    },
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -415,6 +527,11 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
+    ),
+    test_case(
+      "Highlight on waiting code: a batch costs what it finished",
+      `Quick,
+      waiting_highlight_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

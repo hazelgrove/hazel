@@ -58,8 +58,10 @@ let move = (index: t, id: Id.t, ~change): t => {
       by_row:
         List.range(origin.row, last.row, ~stop=`inclusive)
         |> List.fold_left(~init=index.by_row, ~f=(by_row, row) =>
-             IntMap.update(row, places =>
-               Some(change(Option.value(places, ~default=Places.empty))),
+             IntMap.update(
+               row,
+               places =>
+                 Some(change(Option.value(places, ~default=Places.empty))),
                by_row,
              )
            ),
@@ -79,10 +81,12 @@ let update = (index: t, pending: Language.EvalWorklist.t): t =>
        | `Unequal(_) => index
        }
      )
-  |> (index => {
-        ...index,
-        pending,
-      });
+  |> (
+    index => {
+      ...index,
+      pending,
+    }
+  );
 
 /* The index of the editor drawn last. A page with several cells makes it
    again for each. */
@@ -126,9 +130,9 @@ let to_draw =
       List.range(first, last, ~stop=`inclusive)
       |> List.filter_map(~f=row => IntMap.find_opt(row, index.by_row))
       |> List.fold_left(
-           ~init=Places.empty, ~f=Places.add_all(~combine=(~key as _, (), ()) =>
-           ()
-         ))
+           ~init=Places.empty,
+           ~f=Places.add_all(~combine=(~key as _, (), ()) => ()),
+         )
     };
   let is_active = ((origin, last, _)) =>
     switch (active) {

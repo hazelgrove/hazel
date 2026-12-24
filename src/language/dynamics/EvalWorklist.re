@@ -66,8 +66,5 @@ let remove_streamed_ids =
       pending_ids: t,
     )
     : t =>
-  IncrEval.newly_finished_ids(
-    ~finished=finished.completed,
-    stream.completed,
-  )
+  IncrEval.newly_finished_ids(~finished=finished.completed, stream.completed)
   |> List.fold_left(~init=pending_ids, ~f=Id.Map.remove);

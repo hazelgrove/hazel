@@ -1051,9 +1051,11 @@ module View = {
        cull-scope cell); elsewhere every cell renders unculled */
     let culls = Editors.Model.supports_viewport_culling(model.editors);
     rows_drawn :=
-      lazy(
-        culls
-          ? Some(measure_rows(~font_metrics=globals.font_metrics)) : None
+      (
+        lazy(
+          culls
+            ? Some(measure_rows(~font_metrics=globals.font_metrics)) : None
+        )
       );
     let rows = rows_drawn^;
     let editors_globals = {

@@ -169,7 +169,13 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
  * and perhaps a few twice. An entry often lies inside another (every `let` of a
  * chain is in the entry of the one before), so each walk stops where another
  * entry begins, whose own walk covers the rest. Otherwise a chain costs the
- * square of its length, in each batch. */
+ * square of its length, in each batch.
+ *
+ * It relies on an entry coming no later than those around it, as evaluation
+ * gives them. An entry's key counts even if no node of the walk has it: a
+ * module's id is on the tuple after its last member
+ * (ModuleHelpers.module_elab), which is in the module's entry and those around
+ * it but not in its members' entries. */
 let newly_finished_ids =
     (~finished: t('state), stream: t('state)): list(Id.t) => {
   let acc = ref([]);
@@ -177,6 +183,7 @@ let newly_finished_ids =
     Id.Map.mem(stream.entries, id) || Id.Map.mem(finished.entries, id);
   Id.Map.iteri(stream.entries, ~f=(~key as root_id, ~data as entry) =>
     if (!Id.Map.mem(finished.entries, root_id)) {
+      acc := [root_id, ...acc^];
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
         acc := [id, ...acc^];

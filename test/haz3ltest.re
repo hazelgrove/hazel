@@ -144,7 +144,7 @@ let suites =
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
     @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
-    @ [Test_EvalResult.tests]
+    @ [Test_EvalResult.tests, Test_PendingCode.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
