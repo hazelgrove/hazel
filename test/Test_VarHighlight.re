@@ -561,6 +561,7 @@ let sort_classes_bound = [
   "Mod",
   "Sig",
   "MPat",
+  "Label",
 ];
 
 /* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
