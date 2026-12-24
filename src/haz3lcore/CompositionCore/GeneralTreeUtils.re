@@ -46,7 +46,6 @@ let subtree_of =
                   ~co_ctx=pat_info.co_ctx,
                   ~ana=pat_info.ana,
                   ~ancestors=pat_info.ancestors,
-                  ~duplicate_bindings=[],
                   pat,
                   Statics.Map.empty,
                 );
