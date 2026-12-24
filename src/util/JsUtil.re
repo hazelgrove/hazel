@@ -329,32 +329,32 @@ let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
   Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
   |> Js.to_string;
 
-/* The nearest ancestor that overflows vertically and that the user can
- * scroll that way. Overflow alone isn't enough: an `overflow: visible` or
- * `clip` element reports the scrollHeight of what spills out of it, and
- * nobody scrolls an `overflow-y: hidden` one (a cell's code box). */
+/* Whether el overflows vertically and the user can scroll it that way.
+ * Overflow alone isn't enough: an `overflow: visible` or `clip` element
+ * reports the scrollHeight of what spills out of it, and nobody scrolls an
+ * `overflow-y: hidden` one (a cell's code box). */
+let scrolls_vertically = (el: Js.t(Dom_html.element)): bool =>
+  el##.scrollHeight
+  -
+  el##.clientHeight > 1
+  && (
+    switch (computed_overflow(el, "Y")) {
+    | "auto"
+    | "scroll" => true
+    | _ => false
+    }
+  );
+
+/* The nearest ancestor that scrolls vertically. */
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
   | None => None
   | Some(parent_node) =>
     switch (Dom_html.CoerceTo.element(parent_node) |> Js.Opt.to_option) {
-    | Some(parent_element) =>
-      let scroll_height = parent_element##.scrollHeight;
-      let client_height = parent_element##.clientHeight;
-      if (scroll_height
-          - client_height > 1
-          && (
-            switch (computed_overflow(parent_element, "Y")) {
-            | "auto"
-            | "scroll" => true
-            | _ => false
-            }
-          )) {
-        Some(parent_element);
-      } else {
-        find_scroll_container_node(parent_node);
-      };
+    | Some(parent_element) when scrolls_vertically(parent_element) =>
+      Some(parent_element)
+    | Some(_)
     | None => find_scroll_container_node(parent_node)
     }
   };
@@ -565,23 +565,31 @@ let caret_in_view = (): bool =>
     && in_code_scroll;
   };
 
-let scroll_cursor_into_view_if_needed = () =>
-  try({
-    let caret_elem = get_elem_by_id("caret");
-    CodeScroll.scroll_into_view(caret_elem);
-    switch (find_scroll_container(caret_elem)) {
-    | Some(container) => scroll_vertically_into_view(container, caret_elem)
-    | None =>
-      caret_elem##scrollIntoView(
-        Js.Unsafe.obj([|
-          ("block", Js.Unsafe.inject(Js.string("nearest"))),
-          ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-        |]),
-      )
-    };
-  }) {
-  | Assert_failure(_) => ()
+/* find_scroll_container walks up the parents and forces layout on a dirty
+ * frame; the caret's container stays the same from one key to the next. It is
+ * looked for again once it is off the page, holds another editor, or no longer
+ * scrolls. */
+let scroll_container_cache: ref(option(Js.t(Dom_html.element))) =
+  ref(None);
+let connected = (el: Js.t(Dom_html.element)): bool =>
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
+let find_scroll_container_cached =
+    (element: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) => {
+  let valid = (el: Js.t(Dom_html.element)): bool =>
+    connected(el)
+    && Js.to_bool(
+         Js.Unsafe.meth_call(el, "contains", [|Js.Unsafe.inject(element)|]),
+       )
+    && scrolls_vertically(el);
+  switch (scroll_container_cache^) {
+  | Some(el) when valid(el) => Some(el)
+  | Some(_)
+  | None =>
+    let found = find_scroll_container(element);
+    scroll_container_cache := found;
+    found;
   };
+};
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
 let main_scroll_top = (): float =>

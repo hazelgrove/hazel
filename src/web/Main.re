@@ -360,7 +360,11 @@ let start = default_model => {
         );
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
+          /* before FloatingElement.update_all below: a cold reveal scrolls
+             in its AfterLayout read, and a pass runs reads in the order
+             they were scheduled, so floating menus read their rects after
+             the scroll, not one frame stale */
+          CaretReveal.reveal();
         } else {
           ();
         };

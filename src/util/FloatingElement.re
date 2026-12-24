@@ -87,6 +87,10 @@
       The element will be positioned at:
         viewport_top = anchor.getBoundingClientRect().top + local_top
         viewport_left = anchor.getBoundingClientRect().left + local_left
+
+      Positions are read once the browser has laid the frame out
+      (AfterLayout), all of them before any is written, so no layout is
+      forced.
    */
 
 open Js_of_ocaml;
@@ -159,13 +163,13 @@ let rec visible_part =
     Option.both(xs, ys) |> Option.bind(~f=visible_part(~vertical, parent));
   };
 
-/* Update position of a single floating element */
-let update_one = (el: Js.t(Dom_html.element)): unit => {
+/* Read where a floating element goes; the write puts it there */
+let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
   switch (get_data_string(el, "anchor-class")) {
-  | None => ()
+  | None => None
   | Some(anchor_class) =>
     switch (JsUtil.find_ancestor_with_class(el, anchor_class)) {
-    | None => ()
+    | None => None
     | Some(anchor) =>
       let rect = anchor##getBoundingClientRect;
       let spans = (
@@ -209,12 +213,6 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         | None => raw_top
         };
       let shift = viewport_top -. raw_top;
-      let _ =
-        el##.style##setProperty(
-          Js.string("--float-top-shift"),
-          Js.string(sprintf("%fpx", shift)),
-          Js.undefined,
-        );
       /* `anchor-edge-x: right`: line up with the anchor's right edge. */
       let base_left =
         switch (get_data_string(el, "anchor-edge-x")) {
@@ -228,9 +226,9 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
        * #main (Menu.fit_direction); the open-* class names the side taken.
        * A menu wider than either side has its left edge at #main's, as its
        * items start there. */
-      let (viewport_top, viewport_left) =
+      let (viewport_top, viewport_left, open_direction) =
         switch (get_data_string(el, "flip")) {
-        | None => (viewport_top, viewport_left)
+        | None => (viewport_top, viewport_left, None)
         | Some(_) =>
           let height = float_of_int(el##.offsetHeight) +. gap_y;
           let width = float_of_int(el##.offsetWidth) +. gap_x;
@@ -245,7 +243,6 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
                 ~anchor_right=right,
               ),
             );
-          Menu.set_open_class(el, Some(dir));
           (
             switch (dir.vertical) {
             | `Down => viewport_top
@@ -259,6 +256,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
                 Js.to_float(Menu.main_viewport_rect()##.left),
               )
             },
+            Some(dir),
           );
         };
       let visible =
@@ -271,29 +269,47 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           | (_, None) => true
           }
         );
-      el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
-      el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
-      el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
+      Some(
+        () => {
+          let _ =
+            el##.style##setProperty(
+              Js.string("--float-top-shift"),
+              Js.string(sprintf("%fpx", shift)),
+              Js.undefined,
+            );
+          if (Option.is_some(open_direction)) {
+            Menu.set_open_class(el, open_direction);
+          };
+          el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
+          el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
+          el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
+        },
+      );
     }
   };
 };
 
-/* Update all floating elements */
-let update_all = (): unit => {
-  let elements =
-    Dom_html.document##querySelectorAll(Js.string(".floating-fixed"));
-  let len = elements##.length;
-  for (i in 0 to len - 1) {
-    switch (elements##item(i) |> Js.Opt.to_option) {
-    /* One that isn't displayed (a sample's menu in sticky mode, but for the
-     * focused sample's) has no place, and may be one of many. */
-    | Some(el) when el##getClientRects##.length > 0 =>
-      update_one(Js.Unsafe.coerce(el))
-    | Some(_)
-    | None => ()
-    };
+let elements = (): Js.t(Dom.collection(Dom_html.element)) =>
+  Dom_html.document##getElementsByClassName(Js.string("floating-fixed"));
+
+/* Update all floating elements, after this frame's layout */
+let queued = ref(false);
+let update_all = (): unit =>
+  if (! queued^ && elements()##.length > 0) {
+    queued := true;
+    AfterLayout.schedule(() => {
+      queued := false;
+      let els = elements();
+      let writes =
+        List.init(els##.length, ~f=i => Js.Opt.to_option(els##item(i)))
+        |> List.filter_opt
+        /* One that isn't displayed (a sample's menu in sticky mode, but for
+         * the focused sample's) has no place, and may be one of many. */
+        |> List.filter(~f=el => el##getClientRects##.length > 0)
+        |> List.filter_map(~f=measure_one);
+      () => List.iter(~f=write => write(), writes);
+    });
   };
-};
 
 /* Setup scroll listener on #main to update floating elements.
    This ensures floating elements stay positioned correctly during scroll.
