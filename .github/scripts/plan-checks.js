@@ -25,8 +25,9 @@
 // A pull request can be opened after its last push, which then ran without
 // Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
 // base becomes dev; no other check runs then. Coverage runs unless the commit
-// has a Coverage run already, waiting first for the push's CI runs to create
-// theirs or skip it. Not for forks, whose checks are fork-ci.yml's.
+// has a Coverage run already. Opened within seconds of the push, it may get two:
+// the push's run then finds the pull request too, and one more costs less than
+// waiting for it. Not for forks, whose checks are fork-ci.yml's.
 //
 // Outputs are the strings 'true'/'false': checks.yml's run-* inputs, and whether
 // to call coverage.yml.
@@ -123,43 +124,8 @@ async function wantsCoverage({ github, context, core }) {
   }
 }
 
-// How long to wait for a push's CI runs: well over what their plan job takes.
-const POLL_MS = 15000;
-const POLLS = 40;
-
-// Wait until every unfinished push run of ci.yml on `sha` has either created its
-// Coverage job or skipped it. A skipped call of coverage.yml is listed under the
-// caller's name alone, `checks`.
-async function awaitPushRuns({ github, context, core, sha, sleep }) {
-  for (let poll = 0; poll < POLLS; poll++) {
-    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-      ...context.repo,
-      workflow_id: 'ci.yml',
-      head_sha: sha,
-      event: 'push',
-      per_page: 100,
-    });
-    let undecided = false;
-    for (const { id, status } of runs) {
-      if (status === 'completed') continue;
-      const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-        ...context.repo,
-        run_id: id,
-        per_page: 100,
-      });
-      const decided = jobs.some(
-        (j) => j.name === COVERAGE || (j.name === 'checks' && j.conclusion === 'skipped')
-      );
-      if (!decided) undecided = true;
-    }
-    if (!undecided) return;
-    await sleep(POLL_MS);
-  }
-  core.warning(`A push run on ${sha} has not decided on Coverage; not waiting any longer.`);
-}
-
 // Should the pull request event at hand run Coverage?
-async function prWantsCoverage({ github, context, core, attempt, sleep }) {
+async function prWantsCoverage({ github, context, core, attempt }) {
   const { action, changes, pull_request: pr } = context.payload;
   const cameIntoDev =
     action === 'opened' || action === 'reopened' || (action === 'edited' && Boolean(changes?.base));
@@ -185,7 +151,6 @@ async function prWantsCoverage({ github, context, core, attempt, sleep }) {
   }
   if (attempt > 1) return true;
   try {
-    await awaitPushRuns({ github, context, core, sha, sleep });
     const checkRuns = await github.paginate(github.rest.checks.listForRef, {
       ...context.repo,
       ref: sha,
@@ -209,14 +174,12 @@ async function prWantsCoverage({ github, context, core, attempt, sleep }) {
   }
 }
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // Entry point for actions/github-script:
 //   await require('./.github/scripts/plan-checks.js').run({ github, context, core })
-async function run({ github, context, core, env = process.env, sleep = delay }) {
+async function run({ github, context, core, env = process.env }) {
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
   if (context.eventName === 'pull_request') {
-    const wanted = await prWantsCoverage({ github, context, core, attempt, sleep });
+    const wanted = await prWantsCoverage({ github, context, core, attempt });
     const outputs = { 'run-coverage': String(wanted) };
     core.setOutput('run-coverage', outputs['run-coverage']);
     return outputs;

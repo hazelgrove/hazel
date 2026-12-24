@@ -16,10 +16,8 @@ jobs:
     # Forks have fork-ci.yml.
     if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
-    # Longer than the planner waits for the push's run.
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
       checks: read
     outputs:
