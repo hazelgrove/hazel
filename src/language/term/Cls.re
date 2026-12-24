@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   | Drv(Drv.Any.cls)
   | Exp(Exp.cls)
@@ -9,7 +9,8 @@ type t =
   | Secondary(Secondary.cls)
   | Mod(Mod.cls)
   | Sig(Sig.cls)
-  | MPat(MPat.cls);
+  | MPat(MPat.cls)
+  | Label(Label.cls);
 
 let show = (cls: t) =>
   switch (cls) {
@@ -23,6 +24,7 @@ let show = (cls: t) =>
   | Mod(cls) => Mod.show_cls(cls)
   | Sig(cls) => Sig.show_cls(cls)
   | MPat(cls) => MPat.show_cls(cls)
+  | Label(cls) => Label.show_cls(cls)
   };
 
 /* What the parts of a form whose types must meet are called, for messages. */

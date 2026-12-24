@@ -61,13 +61,24 @@ module IntroducePat: Introducable with type t = Pat.t = {
             Some(
               tuple([]) |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
             )
-          | Prod([_, ...ts]) =>
-            let (head_element, head_id) =
-              empty_hole()
-              |> (hole => (hole, List.hd_exn(hole.annotation.ids)));
-
+          /* holes under the product's labels, as for an expression */
+          | Prod([t, ...ts]) =>
+            let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
+              let hole = empty_hole();
+              (
+                switch (TupleEntry.known_label_name(t)) {
+                | Some(l) => labeled(l, hole)
+                | None => Unlabeled(hole)
+                },
+                List.hd_exn(hole.annotation.ids),
+              );
+            };
+            let (head_element, head_id) = tuple_entry(t);
             Some((
-              tuple([head_element, ...List.map(~f=_ => empty_hole(), ts)]),
+              tuple_entries([
+                head_element,
+                ...List.map(~f=t => t |> tuple_entry |> fst, ts),
+              ]),
               head_id,
             ));
           | Sum([Variant(c, _, None)]) =>
@@ -128,13 +139,12 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), false)),
           )
         | Prod([t, ...ts]) =>
-          let tuple_entry = (t: TermBase.Typ.t) => {
+          let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
             let hole = empty_hole();
             (
-              switch (t) {
-              | {term: TupLabel({term: Label(l), _}, _), _} =>
-                tup_label(label(l), hole)
-              | _ => hole
+              switch (TupleEntry.known_label_name(t)) {
+              | Some(l) => labeled(l, hole)
+              | None => Unlabeled(hole)
               },
               List.hd_exn(hole.annotation.ids),
             );
@@ -143,7 +153,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
           let (head_element, head_id) = tuple_entry(t);
 
           Some((
-            tuple([
+            tuple_entries([
               head_element,
               ...List.map(~f=t => t |> tuple_entry |> fst, ts),
             ]),
@@ -275,7 +285,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoExp({
         cls: Exp(EmptyHole),
-        message: Exp(Common(Ana(Consistent({ana, _})))),
+        message: Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -286,7 +296,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoPat({
         cls: Pat(EmptyHole),
-        message: Pat(Common(Ana(Consistent({ana, _})))),
+        message: Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),

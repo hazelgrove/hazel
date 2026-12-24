@@ -9,7 +9,10 @@ let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let ty_int = () => t(Atom(Int));
 let ty_bool = () => t(Atom(Bool));
 let arrow = (a, b) => t(Arrow(a, b));
-let labeled = (l, ty) => t(TupLabel(t(Label(l)), ty));
+let labeled = (l, ty) => Typ.labeled_entry(l, ty);
+let prod = entries => t(Prod(entries));
+let unlabeled = (tys: list(Typ.t)): Typ.t =>
+  prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty)));
 let sum = (cs: list((string, option(Typ.t)))): Typ.t =>
   t(
     Sum(
@@ -24,6 +27,12 @@ let hash = (ty: Typ.t): TypHash.t =>
   | Some(h) => h
   | None => fail("no hash")
   };
+
+/* [n] fields, then [last], then a tuple of [n] such fields again */
+let ends_in_own_start = (n, field: unit => Typ.t, last: Typ.t): Typ.t => {
+  let fields = () => List.init(n, ~f=_ => field());
+  unlabeled(fields() @ [last, unlabeled(fields())]);
+};
 
 let same = (name, a, b) =>
   test_case(
@@ -79,7 +88,7 @@ let corpus_types =
            ) {
            | None => []
            | Some(z) =>
-             let Haz3lcore.MakeTerm.{term, _} =
+             let Haz3lcore.MakeTerm.{ term, _ } =
                Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
              let (info_map, _) =
                Statics.mk(
@@ -91,7 +100,7 @@ let corpus_types =
                info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
                switch (info) {
                | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
-               | InfoPat(p) => [p.ty, p.ana, p.elab_syn_ty, ...acc]
+               | InfoPat(p) => [p.ty, p.ana, p.syn_ty, ...acc]
                | InfoTyp(t) => [t.user_term, ...acc]
                | _ => acc
                }
@@ -103,7 +112,7 @@ let corpus_types =
 
 /* Same hash, the same type up to ids and provenance (Typ.fast_equal). */
 let census = () => {
-  let groups = Stdlib.Hashtbl.create(4096);
+  let groups = Hashtbl.Poly.create(~size=4096, ());
   let collisions = ref([]);
   let tys = Lazy.force(corpus_types);
   tys
@@ -111,8 +120,8 @@ let census = () => {
        switch (TypHash.hash(ty)) {
        | None => ()
        | Some(h) =>
-         switch (Stdlib.Hashtbl.find_opt(groups, h)) {
-         | None => Stdlib.Hashtbl.add(groups, h, ty)
+         switch (Hashtbl.find(groups, h)) {
+         | None => Hashtbl.set(groups, ~key=h, ~data=ty)
          | Some(first) =>
            if (!Typ.fast_equal(first, ty)) {
              collisions := [Typ.show(ty), ...collisions^];
@@ -125,7 +134,7 @@ let census = () => {
     Printf.sprintf(
       "the corpus's types hashed: %d, %d distinct",
       List.length(tys),
-      Stdlib.Hashtbl.length(groups),
+      Hashtbl.length(groups),
     ),
     true,
     List.length(tys) > 1000,
@@ -250,8 +259,8 @@ let tests = (
     ),
     same(
       "a copy with every id replaced",
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
     ),
     same(
       "an unknown's provenance does not count",
@@ -266,14 +275,59 @@ let tests = (
     ),
     differ(
       "different labels",
-      labeled("x", ty_int()),
-      labeled("y", ty_int()),
+      prod([labeled("x", ty_int())]),
+      prod([labeled("y", ty_int())]),
+    ),
+    differ(
+      "a labeled field and an unlabeled one",
+      prod([labeled("x", ty_int())]),
+      prod([Unlabeled(ty_int())]),
     ),
     differ("a list and its element", t(List(ty_int())), ty_int()),
+    /* strudelize's sound.hz: a pair's running hash met its own last
+       part, the same pair, and cancelled to zero */
+    differ(
+      "two tuples that end in a copy of their own first two parts",
+      unlabeled([ty_int(), ty_bool(), unlabeled([ty_int(), ty_bool()])]),
+      unlabeled([ty_bool(), ty_int(), unlabeled([ty_bool(), ty_int()])]),
+    ),
+    /* other shapes that cancelled to zero */
+    differ(
+      "an empty tuple in a tuple, and a field with a tuple of it",
+      unlabeled([unlabeled([])]),
+      unlabeled([ty_int(), unlabeled([ty_int()])]),
+    ),
+    differ(
+      "a tuple's own start before its last field",
+      unlabeled([
+        ty_int(),
+        ty_bool(),
+        unlabeled([ty_int(), ty_bool()]),
+        ty_int(),
+      ]),
+      unlabeled([
+        ty_bool(),
+        ty_int(),
+        unlabeled([ty_bool(), ty_int()]),
+        ty_int(),
+      ]),
+    ),
+    /* a type with no parts is hashed from its tag alone, an int: 1026 for
+       Unknown. A tuple of that many fields
+       must not be confused with that part following them. */
+    differ(
+      "Unknown after 1026 fields, then a copy of them",
+      ends_in_own_start(1026, ty_int, t(Unknown(Internal))),
+      ends_in_own_start(1026, ty_bool, t(Unknown(Internal))),
+    ),
     differ(
       "one more field",
-      t(Prod([ty_int(), ty_bool()])),
-      t(Prod([ty_int(), ty_bool(), ty_int()])),
+      prod([Unlabeled(ty_int()), Unlabeled(ty_bool())]),
+      prod([
+        Unlabeled(ty_int()),
+        Unlabeled(ty_bool()),
+        Unlabeled(ty_int()),
+      ]),
     ),
     {
       let a = TyVar.of_written("a");
@@ -320,6 +374,25 @@ let tests = (
           );
         }
       ),
+    test_case(
+      "a number of parts is not confused with another form's tag",
+      `Quick,
+      () => {
+        /* The tags 7 and 8 are the ints 7080 and 8089. If a number of parts
+           were hashed as its own int, form 7 with 8089 parts and form 8 with
+           7080 would start alike, and the second, placed in the first after
+           the parts they share, would cancel them. */
+        let parts = (n, x) => List.init(n, ~f=_ => TypHash.of_int(x));
+        let h = x => {
+          let shared = parts(7080, x);
+          TypHash.combine(
+            7,
+            shared @ [TypHash.combine(8, shared)] @ parts(1008, 3),
+          );
+        };
+        check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
+      },
+    ),
     test_case(
       "a sum with a projector in it gets no hash, and is still answered",
       `Quick,

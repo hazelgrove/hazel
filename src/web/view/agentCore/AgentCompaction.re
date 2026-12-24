@@ -81,7 +81,7 @@ let send_compaction_request =
           compaction_flight_seq,
         ),
       )
-    | OpenRouter.Model.Error({message, code}) =>
+    | OpenRouter.Model.Error({ message, code }) =>
       let api_error_content =
         "Compaction failed (code " ++ string_of_int(code) ++ "): " ++ message;
       let api_error_message =
@@ -172,7 +172,7 @@ let maybe_start_compaction =
             ),
           ),
         ]
-        @ List.filter_map(~f=Message.Utils.api_message_of_message, dialogue)
+        @ Chat.Utils.api_messages_of_messages(dialogue)
         @ [
           OpenRouter.Message.Utils.mk_user_msg(
             "[Compaction: current Hazel program / workbench snapshot]\n\n"

@@ -19,11 +19,10 @@ let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => 
   Typ.free_vars(typ)
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
-       switch (Ctx.lookup_var(ctx, name)) {
-       | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
-       | None => None
-       }
+       Ctx.lookup_var(ctx, name)
+       |> Option.map(~f=_ =>
+            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
+          )
      )
   |> CoCtx.union;
 };
@@ -36,10 +35,12 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_module_refs_in_typ(ctx, Typ.rep_id(ann), ann),
       collect_pat_type_refs(ctx, p),
     ])
-  | Tuple(ps)
+  | Tuple(ps) =>
+    CoCtx.union(
+      List.map(~f=p => collect_pat_type_refs(ctx, TupleEntry.value(p)), ps),
+    )
   | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     CoCtx.union([
       collect_pat_type_refs(ctx, p1),
@@ -47,7 +48,14 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
     ])
   | Parens(p)
   | Projector(_, p) => collect_pat_type_refs(ctx, p)
-  | _ => CoCtx.empty
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Var(_) => CoCtx.empty
   };
 
 let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
@@ -71,16 +79,21 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
   | Var(n) when String.equal(n, name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(ps)
-  | ListLit(ps) =>
-    ps
+  | Tuple(entries) =>
+    entries
+    |> List.map(~f=TupleEntry.value)
     |> List.find(~f=p =>
          List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
        )
     |> Option.map(~f=pat_for_bound_name(name))
     |> Option.value(~default=pat)
+  | ListLit(ps) =>
+    ps
+    |> List.find(~f=p =>
+         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+       )
+    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
       pat_for_bound_name(name, p1);
@@ -91,17 +104,18 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
     }
   | Parens(inner)
   | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | _ => pat
+  | Var(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => pat
   };
 
-/* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
-   descends an Ap pattern's ARGUMENT (right for constructor patterns,
-   wrong here — it would export the parameters instead of the function). */
 let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  switch (FunctionSugar.detect(pat)) {
-  | Some((f_name, _, _)) => Pat.bound_vars(f_name)
-  | None => Pat.bound_vars(pat)
-  };
+  Pat.bound_vars(FunctionSugar.binder(pat));
 
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
@@ -115,7 +129,7 @@ let item_bound_names = (item: Mod.t): list(Var.t) =>
   };
 
 let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  items |> List.map(~f=item_bound_names) |> List.concat;
+  List.concat_map(items, ~f=item_bound_names);
 
 let value_exports = (items: list(Mod.t)): list(value_export) => {
   let rec go = (items: list(Mod.t)): list(value_export) =>
@@ -179,10 +193,8 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
-         )
+    |> List.map(~f=({ name, _ }) =>
+         TupleEntry.labeled(name, Exp.fresh(Var(name)))
        );
   Exp.fresh(Tuple(fields));
 };
@@ -196,8 +208,8 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
 /* A member's label in its module's type, carrying the id of the binding
    that defines the member, so a path to it (M.x, M.T) can go to its
    definition (Typ.label_site). */
-let member_label = (~site: Id.t, name: Var.t): Typ.t =>
-  IdTagged.fast_copy(site, Label(name) |> Typ.temp);
+let member_label = (~site: Id.t, name: Var.t): Label.t =>
+  IdTagged.fast_copy(site, Label.temp(Label(name)));
 
 /* A type item a module exports: its written name, the id of its binder,
    and the type it stands for. */
@@ -223,8 +235,12 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
     |> snd;
   Prod(
     deduped
-    |> List.map(~f=({name, site, ty}) =>
-         TupLabel(member_label(~site, name), ty) |> Typ.temp
+    |> List.map(~f=({ name, site, ty }) =>
+         Grammar.Labeled(
+           IdTagged.IdTag.temp(),
+           member_label(~site, name),
+           ty,
+         )
        ),
   )
   |> Typ.temp;
@@ -350,14 +366,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
       | EmptyHole
       | MultiHole(_)
       | Wild
-      | ExplicitNonlabel
       | Atom(_)
       | ListLit(_)
       | Constructor(_)
       | Cons(_)
       | Tuple(_)
-      | Label(_)
-      | TupLabel(_)
+      | LabelLit(_)
       | Parens(_)
       | Projector(_)
       | Asc(_) => None
@@ -368,14 +382,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Asc(_) => pat
@@ -415,11 +427,7 @@ let wrap_item =
   };
 
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
-  let ana_labels =
-    switch (ana) {
-    | Some(ana) => extract_ana_labels(ana)
-    | None => []
-    };
+  let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
   {
     expanded:
@@ -437,7 +445,7 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
 let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
-  | Let({term: Asc(p, _), _}, def, body) =>
+  | Let({ term: Asc(p, _), _ }, def, body) =>
     Let(
       strip_module_sig_pats_in_pat(p),
       strip_module_sig_pats(def),
@@ -514,10 +522,10 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat, site}) => {
+    |> List.map(~f=({ name, pat, site }) => {
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ty, ctx: pat_ctx, _}) =>
+           | Some({ ty, ctx: pat_ctx, _ }) =>
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
@@ -525,7 +533,7 @@ let module_actual_type =
                List.filter_map(
                  ~f=
                    fun
-                   | Ctx.TVarEntry({name, _}) => Some(name)
+                   | Ctx.TVarEntry({ name, _ }) => Some(name)
                    | _ => None,
                  Ctx.added_bindings(pat_ctx, ctx).entries,
                );
@@ -536,7 +544,11 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         TupLabel(member_label(~site, name), ty) |> Typ.temp;
+         Grammar.Labeled(
+           IdTagged.IdTag.temp(),
+           member_label(~site, name),
+           ty,
+         );
        });
   Prod(fields) |> Typ.temp;
 };
@@ -557,3 +569,16 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   | _ => strip_module_sig_pats(expanded_elab)
   };
 };
+
+/* Whether e, an expression of a tuple type, is a module: one written out, or
+   its name, which is capitalized (N or M.N) and parsed as a constructor. */
+let rec names_module = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(e) => names_module(e)
+  | Module(_)
+  | Constructor(_) => true
+  | Dot(_, { term: Label(name), _ }) =>
+    String.length(name) > 0 && Char.is_uppercase(name.[0])
+  /* Of any other form, its type alone does not say that it is a module. */
+  | _ => false
+  };

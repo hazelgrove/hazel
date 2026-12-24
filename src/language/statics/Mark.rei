@@ -1,0 +1,94 @@
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type meet_type =
+  | Id
+  | List
+  | PolyEq;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type error_partial_ap =
+  | NoDeferredArgs
+  | ArityMismatch({
+      expected: int,
+      actual: int,
+    });
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type error_builtin =
+  | ToLvsMissingLabelsOnTuple(Typ.t)
+  | ProjectLabelsMissingLabels(list(string))
+  | MissingLabels(list(string))
+  | PivotLabelIsNotString(Typ.t)
+  | ArgumentMustBeTuple
+  | ArgumentMustBeListOfTuples
+  | AtLeast2Arguments
+  | Exactly2Arguments;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type tpat_shadow_src =
+  | BaseTyp
+  | TyAlias
+  | TyVar;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type tpat_var_err =
+  | Other
+  | NotCapitalized;
+/* What a projection looks for its label in: a module's type is a tuple type
+   too, but its fields are called members. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type label_holder =
+  | Tuple
+  | Module;
+
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
+type t =
+  | BuiltinError(error_builtin)
+  | Free(Var.t)
+  | IsBadPartialAp(error_partial_ap)
+  | InexhaustiveMatch(Typ.t, list(t), Grammar.any_t(IdTagged.IdTag.t))
+  | InvalidUseMode({
+      bad_typ: Typ.t,
+      inner_typ: Typ.t,
+    })
+  | BadTrivAp(Typ.t)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
+  | BadOperator(string)
+  | BadLivelitModel(Typ.t)
+  | BadTheorem(Typ.t)
+  | IsLivelitName({
+      name: string,
+      exp_t: Typ.t,
+    })
+  | ExpectationMismatch({
+      ana: Typ.t,
+      syn: Typ.t,
+      /* How many entries the marked tuple is written with, if it is one:
+         syn leaves out those that repeat a label. */
+      written_size: option(int),
+    })
+  | BadToken(string)
+  | BadLabel(Any.t)
+  | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
+  | UnexpectedLabelSort(LabeledTuple.label)
+  | TPatShadowsType(string, tpat_shadow_src)
+  | TPatNotAVar(tpat_var_err)
+  | TypFreeTypeVariable(string)
+  | TypDuplicateConstructor(Constructor.t)
+  | TypWantTypeFoundAp
+  | TypWantProduct(Typ.t)
+  | TypWantConstructorFoundType(Typ.t)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | IsDeferral(Exp.deferral_position)
+  | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
+  | CompareFun(Typ.t)
+  | NoMeet(meet_type, list(Typ.source))
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedStringLiteral
+  | IsMulti
+  | DuplicateLabel(LabeledTuple.label, Typ.t)
+  | DuplicateVar(string, Typ.t);
+let compare: (t, t) => int;
+let highest: list(t) => option(t);
+let is_syntax_error: (Sort.t, list(t)) => bool;

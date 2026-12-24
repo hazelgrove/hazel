@@ -1,0 +1,39 @@
+type unboxed_tfun =
+  | TypFun(TPat.t, Exp.t, option(string));
+[@deriving show({ with_path: false })]
+type unboxed_fun =
+  | Constructor(string)
+  | FunEnv(Pat.t, Exp.t, Environment.t(Exp.t))
+  | FunNoEnv(Pat.t, Exp.t)
+  | BuiltinFun(string)
+  | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
+/* What a labeled projection reaches into: a tuple's entries, or the
+   elements of a list, each projected in turn */
+type projection_target =
+  | Entries(list(TupleEntry.t(DHExp.t)))
+  | Elements(list(DHExp.t));
+type unbox_request('a) =
+  | Atom(Atom.kind('a)): unbox_request('a)
+  | Label: unbox_request(string)
+  /* Positional: indet if any entry may carry a label */
+  | Tuple(int): unbox_request(list(DHExp.t))
+  | TupleEntriesN(int): unbox_request(list(TupleEntry.t(DHExp.t)))
+  | ListLit: unbox_request(list(DHExp.t))
+  | ListLitn(int): unbox_request(list(DHExp.t))
+  | Cons: unbox_request((DHExp.t, DHExp.t))
+  | SumNoArg(string): unbox_request(unit)
+  | SumWithArg(string): unbox_request(DHExp.t)
+  | TypFun: unbox_request(unboxed_tfun)
+  | Fun: unbox_request(unboxed_fun)
+  | TupleElementPivot(LabeledTuple.label)
+    : unbox_request((LabeledTuple.label, list(TupleEntry.t(DHExp.t))))
+  | LabeledTupleProjection(LabeledTuple.label)
+    : unbox_request(projection_target)
+  | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type unboxed('a) =
+  | DoesNotMatch
+  | IndetMatch
+  | Matches('a);
+let ( let* ): (unboxed('a), 'a => unboxed('b)) => unboxed('b);
+let unbox: (unbox_request('a), DHExp.t) => unboxed('a);

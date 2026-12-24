@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
@@ -8,11 +11,11 @@ open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type selection = Editors.Selection.t;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     globals: Globals.Model.t,
     editors: Editors.Model.t,
@@ -21,6 +24,19 @@ module Model = {
   };
 
   let equal = phys_equal;
+
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
 
   let reset = (~font_metrics=?, ()) => {
     let globals = Globals.Model.init(~font_metrics?, ());
@@ -71,7 +87,7 @@ module Update = {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => editor.editor
+      | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
          problem panel reflects errors from Setup only and ignores problems
          inside the derivation trees themselves. */
@@ -81,14 +97,15 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) =>
-      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) => TutorialsMode.Model.get_current(m).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
     | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
@@ -97,7 +114,7 @@ module Update = {
         : list((option(string), list(CodeEditable.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => [(None, [editor.editor])]
+      | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -110,10 +127,7 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (
-          None,
-          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
-        ),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -126,12 +140,12 @@ module Update = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
     | Finish;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
@@ -190,6 +204,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -197,10 +214,17 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
       let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
       {
         ...model,
         globals: {
@@ -295,14 +319,23 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_lessons=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
@@ -326,7 +359,7 @@ module Update = {
           let current = List.nth_exn(model.scratchpads, model.current);
           let (ext, contents) =
             switch (current.kind) {
-            | Code({editor, _}) =>
+            | Code({ editor, _ }) =>
               /* Slides are text-backed: export the committed-.hz form
                  (marker-printed content + one final newline). */
               (
@@ -349,7 +382,7 @@ module Update = {
           let contents =
             Tutorial.export_module(
               current.editors.module_name,
-              {eds: current.editors},
+              { eds: current.editors },
             );
           (filename, contents);
         | Exercises(model) =>
@@ -480,6 +513,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =
@@ -560,19 +600,26 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
           | Some(_) =>
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
           | None =>
             ExplainThis.get_color_map(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
+              ~indicated=Cursor.indicated_id(cursor_info),
               cursor_info.info,
             )
           }
@@ -793,7 +840,7 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
-      Attr.on_blur(_ =>
+      Attr.on_blur_js_of_ocaml(_ =>
         model.globals.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
@@ -939,7 +986,7 @@ module View = {
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
-        {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
+        { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
     let globals = {
@@ -951,14 +998,7 @@ module View = {
       export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
@@ -1048,7 +1088,7 @@ module View = {
             [Editors.Model.mode_string(editors)]
             @ Editors.Model.extra_main_classes(editors),
           ),
-          Attr.on_scroll(on_scroll),
+          Attr.on_scroll_js_of_ocaml(on_scroll),
         ],
         editors_view,
       ),
@@ -1070,6 +1110,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

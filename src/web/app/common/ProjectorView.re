@@ -24,11 +24,13 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
     view: View.t,
   };
-  let cache: Stdlib.Hashtbl.t(Id.t, entry) = Stdlib.Hashtbl.create(64);
+  let cache: Hashtbl.t(Id.t, entry) =
+    Hashtbl.create(~size=64, (module Id.Key));
 
   let lookup =
       (
@@ -42,7 +44,7 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (Stdlib.Hashtbl.find_opt(cache, id)) {
+    switch (Hashtbl.find(cache, id)) {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
@@ -51,6 +53,7 @@ module ViewCache = {
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
+          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -69,21 +72,24 @@ module ViewCache = {
         ~model,
         ~view,
       ) =>
-    Stdlib.Hashtbl.replace(
+    Hashtbl.set(
       cache,
-      id,
-      {
+      ~key=id,
+      ~data={
         statics_map,
         dynamics_map,
         sample_focus,
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(id),
         status,
         model,
         view,
       },
     );
+
+  let clear = () => Hashtbl.clear(cache);
 
   let hits = ref(0);
   let misses = ref(0);
@@ -105,7 +111,7 @@ let filter_by_visibility =
     : list('a) =>
   switch (visible) {
   | None => data
-  | Some({first, last}) =>
+  | Some({ first, last }) =>
     List.filter(
       ~f=
         item => {
@@ -143,25 +149,18 @@ module Model = {
   /* Is projector indicated and if so what side is the caret on? */
   let indication = (p: option(Indicated.piece), id) =>
     switch (p) {
-    | Some({piece: p, side: d, _}) when Id.equal(Piece.id(p), id) =>
+    | Some({ piece: p, side: d, _ }) when Id.equal(Piece.id(p), id) =>
       Some(Direction.toggle(d))
     | _ => None
     };
 
-  /* Find the end of row offset position in grid units. Starts after
-     any quiver offside boxes on the row (RowOffsets registry; quiver
-     renders first) — the extra gap leaves room for probe controls
-     drawn left of the sample chips. */
-  let stack_gap = 2;
+  /* Find the end of row offset position in grid units. */
   let offside_base =
       (~offset: int, measurement: Measured.measurement, measured: Measured.t)
       : int => {
-    let standard = Measured.start_row_width(measurement, measured) + offset;
-    let after_quiver = {
-      let c = RowOffsets.claimed(~row=measurement.origin.row);
-      c == 0 ? 0 : c + stack_gap;
-    };
-    max(standard, after_quiver) - measurement.origin.col;
+    Measured.start_row_width(measurement, measured)
+    + offset
+    - measurement.origin.col;
   };
 
   let mk_status =
@@ -180,6 +179,7 @@ module Model = {
     error,
     warning,
     kind: p.kind,
+    editor_active,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -197,7 +197,7 @@ module Model = {
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
        syntax, so a problem anywhere in it, projectors it folds included, is
        shown at the projector, as next/previous problem finds it. */
@@ -265,12 +265,17 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      {kind, sort, indication, selected, error, warning}: Model.status,
+      ~id: Id.t,
+      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
+  @ (
+    editor_active && Option.is_some(OpenMenu.of_probe(id))
+      ? ["has-open-menu"] : []
+  )
   @ (
     switch (indication) {
     | Some(d) => ["indicated", Direction.show(d)]
@@ -297,14 +302,14 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~id, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the
        * context menu can be shown. */
-      Attr.on_pointerdown(evt =>
+      Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
-        | {button: Right, _} => Effect.Ignore /* Let right-clicks bubble for context menu */
+        | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
@@ -325,6 +330,8 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
+  | JoinTextLines(start, finish, d) =>
+    Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
@@ -363,7 +370,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     ~attrs=[
       Attr.classes(["below-wrapper"]),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
-      Attr.on_scroll(evt => {
+      Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
@@ -380,7 +387,8 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
+    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
@@ -416,7 +424,9 @@ let simple_code =
     };
   div(
     ~attrs=[Attr.class_("code")],
-    [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
+    bare
+      ? code
+      : [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
   );
 };
 
@@ -441,19 +451,28 @@ let flex_code =
       ~font_metrics,
       ~background=?,
       ~text_only=false,
+      ~bare=?,
       ~classes=?,
       sort,
       segment,
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
+    : simple_code(
+        ~background?,
+        ~bare?,
+        ~classes?,
+        font_metrics,
+        sort,
+        segment,
+      );
 };
 
 /* Route top-level metadata to the projector view function. */
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
+      make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       {
@@ -468,19 +487,25 @@ let mk_view =
       }: Model.projector_data,
       projector_list: list(Id.t),
     )
-    : View.t =>
-  switch (
-    ViewCache.lookup(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-    )
-  ) {
+    : View.t => {
+  /* A cached view keeps the same properties, which the vdom differ skips,
+   * hooks included. A checkbox needs its hook run at every patch. */
+  let cached: option(View.t) =
+    switch (p.kind) {
+    | Checkbox => None
+    | _ =>
+      ViewCache.lookup(
+        p.id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~core_settings,
+        ~status,
+        ~model=p.model,
+      )
+    };
+  switch (cached) {
   | Some(view) =>
     ViewCache.hits := ViewCache.hits^ + 1;
     view;
@@ -507,17 +532,22 @@ let mk_view =
               |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
-              inject(Project(Focus(target_idx, Probe, None)))
+              Effect.Many([
+                make_active,
+                inject(Project(Focus(target_idx, Probe, None))),
+              ])
             | None => Effect.Ignore
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
+        view_seg:
+          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
             ~font_metrics,
             ~background?,
             ~classes?,
             ~text_only?,
+            ~bare?,
             sort,
             segment,
           ),
@@ -537,6 +567,7 @@ let mk_view =
     );
     view;
   };
+};
 
 /* Extract and collate different layers of the resulting view
  * in order to stratify z-levels across all projectors */
@@ -547,7 +578,7 @@ let split_views =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~skip_inline: bool,
-      {p, offside_base, measurement, status, _} as projector_data: Model.projector_data,
+      { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
@@ -558,6 +589,7 @@ let split_views =
   let views =
     mk_view(
       inject,
+      make_active,
       font_metrics,
       ~core_settings,
       projector_data,
@@ -645,7 +677,7 @@ let all =
            ),
        )
     |> List.unzip;
-  let overlay_views = List.filter_map(~f=Fn.id, overlay_views);
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "projectors",
@@ -656,9 +688,25 @@ let all =
 
 let move_dir = (key: Key.t): option(Direction.t) =>
   switch (key) {
-  | {key: D("ArrowLeft"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowLeft"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Left)
-  | {key: D("ArrowRight"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowRight"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Right)
   | _ => None
   };
@@ -680,7 +728,7 @@ let key_handoff =
     Siblings.neighbors(editor.state.zipper.relatives.siblings),
   ) {
   | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({id, kind, _})), _)) =>
+  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
@@ -688,7 +736,7 @@ let key_handoff =
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({id, kind, _})))) =>
+  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

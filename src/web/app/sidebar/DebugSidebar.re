@@ -66,7 +66,7 @@ let copy_button = (on_copy: unit => Effect.t(unit)): Node.t =>
     ~attrs=[
       clss(["debug-copy-button"]),
       Attr.title("Copy to clipboard"),
-      Attr.on_click(_ => on_copy()),
+      Attr.on_click_js_of_ocaml(_ => on_copy()),
     ],
     [text({|⧉|})],
   );
@@ -80,10 +80,10 @@ let label_row =
       label: string,
     )
     : Node.t =>
-  div(
-    ~attrs=[clss(["debug-field-label"])],
+  div_c(
+    "debug-field-label",
     chevron
-    @ [span(~attrs=[clss(["debug-field-name"])], [text(label)])]
+    @ [span_c("debug-field-name", [text(label)])]
     @ (
       switch (copy) {
       | None => []
@@ -105,15 +105,12 @@ let section =
     div(
       ~attrs=[
         clss(["debug-section-title"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(title))))
         ),
       ],
       [
-        span(
-          ~attrs=[clss(["debug-section-chevron"])],
-          [text(collapsed ? {|▸|} : {|▾|})],
-        ),
+        span_c("debug-section-chevron", [text(collapsed ? {|▸|} : {|▾|})]),
         text(title),
       ],
     );
@@ -127,17 +124,14 @@ let field_node =
       body: Node.t,
     )
     : Node.t =>
-  div(
-    ~attrs=[clss(["debug-field"])],
-    [
-      label_row(~copy, label),
-      div(~attrs=[clss(["debug-field-value"])], [body]),
-    ],
+  div_c(
+    "debug-field",
+    [label_row(~copy, label), div_c("debug-field-value", [body])],
   );
 
 let field_str = (label: string, body: string): Node.t =>
-  div(
-    ~attrs=[clss(["debug-field"])],
+  div_c(
+    "debug-field",
     [
       label_row(~copy=Some(() => Util.JsUtil.write_clipboard(body)), label),
       pre(~attrs=[clss(["debug-field-value", "raw"])], [text(body)]),
@@ -162,14 +156,14 @@ let field_collapsible =
     span(
       ~attrs=[
         clss(["debug-field-chevron"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(label))))
         ),
       ],
       [text(collapsed ? {|▸|} : {|▾|})],
     );
-  div(
-    ~attrs=[clss(["debug-field"])],
+  div_c(
+    "debug-field",
     [label_row(~chevron=[chevron], ~copy=Some(copy), label)]
     @ (collapsed ? [] : [body()]),
   );
@@ -208,8 +202,8 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(Any.show(any))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
+          : div_c(
+              "debug-field-value",
               [
                 CodeViewable.view_any(
                   ~globals,
@@ -227,41 +221,38 @@ let typ_node = (~globals, typ: Typ.t): Node.t =>
   CodeViewable.view_typ(~globals, ~settings=code_settings, typ);
 
 let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
-  div(
-    ~attrs=[clss(["debug-ctx-row"])],
-    [div(~attrs=[clss(["debug-ctx-name"])], [label])]
+  div_c(
+    "debug-ctx-row",
+    [div_c("debug-ctx-name", [label])]
     @ (
       switch (body) {
       | None => []
-      | Some(b) => [div(~attrs=[clss(["debug-ctx-body"])], [b])]
+      | Some(b) => [div_c("debug-ctx-body", [b])]
       }
     ),
   );
 
 let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ }) =>
     ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
-  | ConstructorEntry({name, typ, _}) =>
+  | ConstructorEntry({ name, typ, _ }) =>
     ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     ctx_row(
       text("type " ++ TyVar.show(name) ++ " ="),
       Some(typ_node(~globals, ty)),
     )
-  | TVarEntry({name, kind: Abstract, _}) =>
+  | TVarEntry({ name, kind: Abstract, _ }) =>
     ctx_row(text("type " ++ TyVar.show(name)), None)
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
 
 let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
   switch (ctx.entries) {
-  | [] => div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
+  | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | entries =>
-    div(
-      ~attrs=[clss(["debug-ctx"])],
-      List.map(~f=ctx_entry_node(~globals), entries),
-    )
+    div_c("debug-ctx", List.map(~f=ctx_entry_node(~globals), entries))
   };
 
 let co_ctx_entry_node =
@@ -270,24 +261,24 @@ let co_ctx_entry_node =
     List.map(
       ~f=
         (e: CoCtx.entry) =>
-          div(
-            ~attrs=[clss(["debug-coctx-use"])],
+          div_c(
+            "debug-coctx-use",
             [text(": "), typ_node(~globals, e.expected_ty)],
           ),
       entries,
     );
-  div(
-    ~attrs=[clss(["debug-coctx-var"])],
-    [div(~attrs=[clss(["debug-ctx-name"])], [text(name)])] @ uses,
+  div_c(
+    "debug-coctx-var",
+    [div_c("debug-ctx-name", [text(name)])] @ uses,
   );
 };
 
 let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
   switch (co_ctx) {
-  | [] => div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
+  | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | _ =>
-    div(
-      ~attrs=[clss(["debug-coctx"])],
+    div_c(
+      "debug-coctx",
       List.map(
         ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
         co_ctx,
@@ -299,16 +290,16 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
    what's displayed in rendered mode (raw mode copies `show`). */
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ }) =>
     name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | ConstructorEntry({name, typ, _}) =>
+  | ConstructorEntry({ name, typ, _ }) =>
     "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     "type "
     ++ TyVar.show(name)
     ++ " = "
     ++ typ_to_text(~settings=code_settings, ty)
-  | TVarEntry({name, kind: Abstract, _}) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Abstract, _ }) => "type " ++ TyVar.show(name)
   | LivelitEntry(_) => "livelit"
   };
 
@@ -356,10 +347,7 @@ let field_ctx = (~globals, ~raw, label: string, ctx: Ctx.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(Ctx.show(ctx))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
-              [ctx_view_rendered(~globals, ctx)],
-            ),
+          : div_c("debug-field-value", [ctx_view_rendered(~globals, ctx)]),
     label,
   );
 
@@ -378,8 +366,8 @@ let field_co_ctx = (~globals, ~raw, label: string, co_ctx: CoCtx.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(CoCtx.show(co_ctx))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
+          : div_c(
+              "debug-field-value",
               [co_ctx_view_rendered(~globals, co_ctx)],
             ),
     label,
@@ -416,9 +404,9 @@ let warnings_str = (warnings: list(Warning.list_item)): string =>
 let label_inference_str = (li: option(Info.label_inference(_))): string =>
   switch (li) {
   | None => "None"
-  | Some(SingletonLabelInference({label, _})) =>
+  | Some(SingletonLabelInference({ label, _ })) =>
     "SingletonLabelInference(" ++ label ++ ")"
-  | Some(MultiLabelInference({reordered, introduced_labels})) =>
+  | Some(MultiLabelInference({ reordered, introduced_labels })) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
@@ -449,11 +437,6 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
         "inferred_label",
         Option.value(info.inferred_label, ~default="None"),
       ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
-      field_str(
-        "dot_labels",
-        "[" ++ String.concat(~sep=", ", info.dot_labels) ++ "]",
-      ),
     ]
   );
 
@@ -467,8 +450,7 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
       field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
-      field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
-      field_typ(~globals, ~raw, "ty (post-fix)", info.ty),
+      field_typ(~globals, ~raw, "ty", info.ty),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
@@ -482,7 +464,6 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
         "inferred_label",
         Option.value(info.inferred_label, ~default="None"),
       ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
     ]
   );
 
@@ -555,6 +536,21 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
     ]
   );
 
+let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
+  section(~globals, "InfoLabel", () =>
+    [
+      field_str("id", id_str(Label.rep_id(l.user_term))),
+      field_str("cls", Cls.show(l.cls)),
+      field_str("marks", marks_str(l.marks)),
+      field_str(
+        "dot_labels",
+        "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
+      ),
+      field_str("ancestors", ancestors_str(l.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", l.ctx),
+    ]
+  );
+
 let drv_view = (~globals, _: DrvInfo.t): list(Node.t) =>
   section(~globals, "InfoDrv", () => [field_str("(see DrvInfo)", "—")]);
 
@@ -567,6 +563,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoMod(m) => mod_view(~globals, ~raw, m)
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
+  | InfoLabel(l) => label_view(~globals, ~raw, l)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };
@@ -671,7 +668,7 @@ let measured_fields =
     (p: Haz3lcore.Piece.t, measured: Haz3lcore.Measured.t): list(Node.t) =>
   switch (Haz3lcore.Measured.find_by_id(Haz3lcore.Piece.id(p), measured)) {
   | None => [field_str("measurement", "(not measured)")]
-  | Some({origin, last}) => [
+  | Some({ origin, last }) => [
       field_str("origin", sprintf("row %d, col %d", origin.row, origin.col)),
       field_str("last", sprintf("row %d, col %d", last.row, last.col)),
     ]
@@ -728,17 +725,17 @@ let syntax_view = (~globals, ~cursor: Cursor.cursor(_)): list(Node.t) => {
 let toggle_bar = (~globals: Globals.t): Node.t => {
   let raw = globals.settings.sidebar.debug_show_raw;
   let on_click = _ => globals.inject_global(Set(Sidebar(ToggleDebugRaw)));
-  div(
-    ~attrs=[clss(["debug-toggle-bar"])],
+  div_c(
+    "debug-toggle-bar",
     [
-      div(
-        ~attrs=[clss(["debug-toggle-label"])],
+      div_c(
+        "debug-toggle-label",
         [text(raw ? "Showing raw internal structure" : "Showing rendered")],
       ),
       div(
         ~attrs=[
           clss(["debug-toggle-button"]),
-          Attr.on_click(on_click),
+          Attr.on_click_js_of_ocaml(on_click),
           Attr.title("Toggle between rendered code and raw `show` output"),
         ],
         [text(raw ? "Show rendered" : "Show raw")],
@@ -757,13 +754,10 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
   div(
     ~attrs=[Attr.id("debug-sidebar"), clss(["panel"])],
     [
-      div(
-        ~attrs=[clss(["panel-title-bar"])],
-        [text("Debug — Cursor Info")],
-      ),
+      div_c("panel-title-bar", [text("Debug — Cursor Info")]),
       toggle_bar(~globals),
-      div(
-        ~attrs=[clss(["panel-body"])],
+      div_c(
+        "panel-body",
         {
           let info_sections =
             switch (cursor.info) {

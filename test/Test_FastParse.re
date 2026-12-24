@@ -10,27 +10,22 @@ open Poly;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module = {
-  let src =
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        [
-          "hazel-programs/docs/livelits/graph-editor.hz",
-          "../hazel-programs/docs/livelits/graph-editor.hz",
-        ],
-      )
-    ) {
-    | Some(p) =>
-      let ic = Stdlib.open_in_bin(p);
-      let n = Stdlib.in_channel_length(ic);
-      let s = Stdlib.really_input_string(ic, n);
-      Stdlib.close_in(ic);
-      Some(s);
-    | None => None
-    };
-  src;
-};
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -58,15 +53,11 @@ let semantic = (name, txt) =>
     `Quick,
     () => {
       let fast_term =
-        switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        FastParse.of_text(~root=Exp, txt)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       let slow_term =
-        switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        Parser.to_segment(txt, ~root=Exp)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       switch (fast_term, slow_term) {
       | (Some(f), Some(s)) =>
         check(
@@ -86,6 +77,36 @@ let semantic = (name, txt) =>
         )
       | _ => fail("a parser rejected: " ++ name)
       };
+    },
+  );
+
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
+let delims_typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
+        );
+      let rec lone = seg =>
+        List.exists(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            List.mem([["("], ["["], ["{"]], Tile.label(t), ~equal=(==))
+            || List.exists(t.children, ~f=lone)
+          | _ => false
+          }
+        );
+      check(
+        bool,
+        "an opening delimiter without its form",
+        false,
+        lone(Zipper.unselect_and_zip(z)),
+      );
     },
   );
 
@@ -111,7 +132,41 @@ let tests = (
       "module with members",
       "let m = {\n  let a = 1;\n\n  let b = fun x, y -> x + y\n} in m",
     ),
+    verbatim(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    semantic(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    test_case("\xc2\xbf as a module binder lands as Grout", `Quick, () =>
+      check(
+        option(string),
+        "printed",
+        Some("module \xc2\xbf = 1 in 2"),
+        FastParse.of_text(~root=Exp, "module \xc2\xbf = 1 in 2")
+        |> Option.map(
+             ~f=Printer.of_segment(~holes="\xc2\xbf", ~refractors=[]),
+           ),
+      )
+    ),
     verbatim("hole", "let x = ? in x"),
+    test_case(
+      "float spellings match by the float they spell",
+      `Quick,
+      () => {
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
+      },
+    ),
     test_case(
       "? lands as explicit tile, \xc2\xbf as Grout",
       `Quick,
@@ -124,7 +179,7 @@ let tests = (
                   pred(p)
                   || (
                     switch (p) {
-                    | Tile({children, _}) => List.exists(~f=go, children)
+                    | Tile({ children, _ }) => List.exists(~f=go, children)
                     | _ => false
                     }
                   ),
@@ -188,6 +243,86 @@ let tests = (
       "type T = (Int, Bool) in let x : T = (1, true) in x",
     ),
     semantic("module with members", "let m = { let a = 1; let b = 2 } in m"),
+    semantic(
+      "a module's last member a hole",
+      "let m = {\n  let a = 1;\n  ?\n} in m",
+    ),
+    semantic(
+      "bare tuples at a member",
+      "let m = {\n  let a, b = 1, 2;\n  let c = a, b\n} in m",
+    ),
+    semantic("a labeled bare tuple at a let", "let a = x=1, y=2 in a.y"),
+    semantic(
+      "a labeled bare tuple at a member",
+      "let m = {\n  let a = x=1, y=2;\n  let b, c = 1, z=3\n} in m",
+    ),
+    semantic(
+      "a member destructuring a labeled tuple",
+      "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",
+    ),
+    test_case(
+      "the typing parser's pieces end at a member's `;`",
+      `Quick,
+      () => {
+        let name = "a_name_long_enough_that_the_typing_parser_splits_its_text_after_it";
+        let src =
+          "let f = fun x ->\n  let "
+          ++ name
+          ++ " = x + 1 in\n  let b = "
+          ++ name
+          ++ " + 2 in\n  b;\nf(1)";
+        let members =
+          List.filter(
+            Option.value_exn(Parser.to_segment(src, ~root=Mod)),
+            ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) => Tile.label(t) == ["let", "="]
+            | _ => false
+            }
+          );
+        check(int, "members", 1, List.length(members));
+      },
+    ),
+    test_case(
+      "at a Mod root the typing parser still splits after a member's `;`",
+      `Quick,
+      () => {
+        let settled = txt =>
+          Parser.to_zipper(~root=Mod, txt)
+          |> Option.value_exn
+          |> Parser.split_settled(~root=Mod)
+          |> Option.map(~f=((seg, _)) =>
+               Printer.of_segment(~holes="?", ~refractors=[], seg)
+             );
+        check(
+          option(string),
+          "after `;`",
+          Some("let a = 1;"),
+          settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "in a definition",
+          None,
+          settled("let a = 1 + "),
+        );
+      },
+    ),
+    delims_typed_in(
+      "a case's scrutinee in parens, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case (a)",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a list, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case [a]",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a module, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case {let b = a}",
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
@@ -209,7 +344,7 @@ let tests = (
             ~f=
               (p: Piece.t) =>
                 switch (p) {
-                | Tile({children, _}) =>
+                | Tile({ children, _ }) =>
                   List.exists(
                     ~f=
                       List.exists(~f=q =>
@@ -310,11 +445,11 @@ let tests = (
           true,
           List.exists(parsed.segment, ~f=(p: Piece.t) =>
             switch (p) {
-            | Tile({children, _}) =>
+            | Tile({ children, _ }) =>
               List.exists(children, ~f=child =>
                 List.exists(child, ~f=(p: Piece.t) =>
                   switch (p) {
-                  | Projector({kind: Slider, _}) => true
+                  | Projector({ kind: Slider, _ }) => true
                   | _ => false
                   }
                 )
@@ -415,19 +550,12 @@ let tests = (
         FastParse.of_text(~root=Mod, "let x = 1") != None,
       )
     }),
-    test_case("graph module chunk: verbatim + fast", `Quick, () => {
-      switch (graph_module) {
-      | None => () /* corpus unreachable (sandboxed) */
-      | Some(src) =>
-        /* the module chunk (the realistic agent insert), without the
-           ^^livelit uses that trail it */
-        let start =
-          Str.search_forward(Str.regexp_string("let ^graph"), src, 0);
-        let stop =
-          Str.search_forward(Str.regexp_string("} in"), src, start) + 4;
-        let src = String.sub(src, ~pos=start, ~len=stop - start) ++ " ?";
+    test_case(
+      "graph module chunk: verbatim + fast",
+      `Quick,
+      () => {
         let t0 = Stdlib.Sys.time();
-        switch (FastParse.of_text(~root=Exp, src)) {
+        switch (FastParse.of_text(~root=Exp, graph_module)) {
         | None => fail("fast path rejected the graph program")
         | Some(seg) =>
           let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
@@ -435,12 +563,12 @@ let tests = (
           check(
             testable(Fmt.string, String.equal),
             "graph module chunk verbatim",
-            src,
+            graph_module,
             print_seg(seg),
           );
           check(bool, "under 250ms", true, ms < 250.);
         };
-      }
-    }),
+      },
+    ),
   ],
 );

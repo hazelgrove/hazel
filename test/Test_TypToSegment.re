@@ -369,7 +369,7 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
       Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
@@ -391,7 +391,7 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
@@ -407,7 +407,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -439,12 +439,13 @@ let count_tests =
         check_count(
           "a pair needs one separator",
           1,
-          Prod([int(), bool()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool())]) |> Typ.temp,
         );
         check_count(
           "a triple needs two separators",
           2,
-          Prod([int(), bool(), string()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool()), Unlabeled(string())])
+          |> Typ.temp,
         );
         check_count("Void prints from rep_id", 1, Sum([]) |> Typ.temp);
         check_count("Int prints from rep_id", 1, int());
@@ -498,7 +499,7 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
     Id.Map.find(shown, id)
-    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )
   );
@@ -528,7 +529,9 @@ let shown_var_tests = [
         list(pair(string, string)),
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
-        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+        printed_vars(
+          Prod([Unlabeled(rec_e), Unlabeled(rec_e)]) |> Typ.temp,
+        ),
       );
     },
   ),
@@ -544,7 +547,10 @@ let shown_var_tests = [
       let instance = (bound, arg) =>
         Poly(
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
-          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          Prod([
+            Unlabeled(arg),
+            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+          ])
           |> Typ.temp,
         )
         |> Typ.temp;
@@ -569,8 +575,10 @@ let shown_var_tests = [
               },
             ),
           Prod([
-            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
-            instance(x, Atom(Int) |> Typ.temp),
+            Unlabeled(
+              instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            ),
+            Unlabeled(instance(x, Atom(Int) |> Typ.temp)),
           ])
           |> Typ.temp,
         ),
@@ -589,7 +597,11 @@ let shown_var_tests = [
         printed_vars(
           Arrow(
             var("T"),
-            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+            Prod([
+              Unlabeled(var("U")),
+              Unlabeled(List(var("T")) |> Typ.temp),
+            ])
+            |> Typ.temp,
           )
           |> Typ.temp,
         ),

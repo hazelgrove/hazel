@@ -9,21 +9,21 @@ open Poly;
  * which documents the simplest way to add a new form. */
 
 let feedback_view = (message, up_active, up_action, down_active, down_action) => {
-  div(
-    ~attrs=[clss(["feedback"])],
+  div_c(
+    "feedback",
     [
-      div(~attrs=[clss(["message"])], [text(message)]),
+      div_c("message", [text(message)]),
       div(
         ~attrs=[
           clss(["option"] @ (up_active ? ["active"] : [])),
-          Attr.on_click(up_action),
+          Attr.on_click_js_of_ocaml(up_action),
         ],
         [text("👍")],
       ),
       div(
         ~attrs=[
           clss(["option"] @ (down_active ? ["active"] : [])),
-          Attr.on_click(down_action),
+          Attr.on_click_js_of_ocaml(down_action),
         ],
         [text("👎")],
       ),
@@ -100,19 +100,20 @@ let highlight =
   let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
     classes,
-    Attr.on_mouseenter(_ =>
+    Attr.on_mouseenter_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
     ),
-    Attr.on_mouseleave(_ =>
+    Attr.on_mouseleave_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
     ),
-    Attr.on_click(_ => globals.inject_global(JumpToTile(id))),
+    Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
   ];
   (Node.span(~attrs, msg), mapping);
 };
 
 let memo_parse =
-  Core.Memo.general(~cache_size_bound=1000, code =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=1000, code =>
     Parser.to_zipper(~root=Exp, String.strip(code))
   );
 
@@ -146,13 +147,9 @@ let mk_translation_doc =
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
     | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
-    | Omd.Link(_, {label, destination, _}) =>
+    | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
-      let id =
-        switch (Id.of_string(destination)) {
-        | Some(id) => id
-        | None => Id.invalid
-        };
+      let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
       let (inner_msg, mapping) =
         highlight(~globals, ~inject, d, id, mapping);
       (List.append(msg, [inner_msg]), mapping);
@@ -260,7 +257,7 @@ let mk_translation_doc =
                     |> CellEditor.Update.calculate(
                          ~settings,
                          ~is_edited=true,
-                         ~stitch=x => x,
+                         ~stitch=Fn.id,
                          ~queue_worker=None,
                        ),
                   );
@@ -319,15 +316,12 @@ let mk_explanation =
   let feedback =
     globals.settings.explainThis.show_feedback
       ? [explanation_feedback_view(~inject, group_id, form_id, model)] : [];
-  (
-    div([div(~attrs=[clss(["explanation-contents"])], msg)] @ feedback),
-    color_map,
-  );
+  (div([div_c("explanation-contents", msg)] @ feedback), color_map);
 };
 
 let expander_deco =
     (
-      ~globals as {font_metrics, _} as globals: Globals.t,
+      ~globals as { font_metrics, _ } as globals: Globals.t,
       ~docs: ExplainThisModel.t,
       ~inject,
       ~options: list((ExplainThisForm.form_id, Segment.t)),
@@ -364,9 +358,11 @@ let expander_deco =
       );
 
     let get_clss = segment =>
-      switch (List.nth_exn(segment, 0)) {
+      switch (List.hd_exn(segment)) {
       | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
-      | _ => []
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => []
       };
 
     let specificity_menu =
@@ -387,7 +383,7 @@ let expander_deco =
               Node.div(
                 ~attrs=[
                   clss(classes),
-                  Attr.on_click(update_group_selection),
+                  Attr.on_click_js_of_ocaml(update_group_selection),
                 ],
                 [code_view],
               );
@@ -423,7 +419,7 @@ let expander_deco =
     Node.div(
       ~attrs=[
         clss(["expandable-target"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           inject(ExplainThisUpdate.SpecificityOpen(!docs.specificity_open))
         ),
       ],
@@ -448,7 +444,7 @@ let example_view =
         ~attrs=[Attr.id("examples")],
         List.mapi(
           ~f=
-            (_, {term, message, sub_id, _}: ExplainThisForm.example) => {
+            (_, { term, message, sub_id, _ }: ExplainThisForm.example) => {
               let feedback =
                 globals.settings.explainThis.show_feedback
                   ? [
@@ -461,8 +457,8 @@ let example_view =
                     ),
                   ]
                   : [];
-              div(
-                ~attrs=[clss(["example"])],
+              div_c(
+                "example",
                 [
                   CellEditor.View.view(
                     ~globals,
@@ -479,15 +475,12 @@ let example_view =
                       |> CellEditor.Update.calculate(
                            ~settings=globals.settings.core,
                            ~is_edited=true,
-                           ~stitch=x => x,
+                           ~stitch=Fn.id,
                            ~queue_worker=None,
                          );
                     },
                   ),
-                  div(
-                    ~attrs=[clss(["explanation"])],
-                    [text(message)] @ feedback,
-                  ),
+                  div_c("explanation", [text(message)] @ feedback),
                 ],
               );
             },
@@ -600,9 +593,9 @@ let decide_deduction =
   let explanation =
     switch (info_deduction) {
     | None => "Deduction Not Available"
-    | Some({res: Correct, _}) => "✅ Correct"
-    | Some({res: Pending(p), _}) => DrvGrading.ExternalError.show(p)
-    | Some({res: PartialCorrect(specced), _}) =>
+    | Some({ res: Correct, _ }) => "✅ Correct"
+    | Some({ res: Pending(p), _ }) => DrvGrading.ExternalError.show(p)
+    | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
           "❓ Correct until stop at a hole %s)",
@@ -611,7 +604,7 @@ let decide_deduction =
       } else {
         "❓ Correct until stop at a hole";
       }
-    | Some({res: Incorrect(failure), _}) =>
+    | Some({ res: Incorrect(failure), _ }) =>
       (
         switch (failure) {
         | Mismatch(expected, actual) =>
@@ -647,13 +640,13 @@ let decide_deduction =
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
                      switch (piece) {
-                     | Tile({children: [], _} as t)
+                     | Tile({ children: [], _ } as t)
                          when
                            switch (Tile.mold(t).nibs) {
-                           | ({shape: Convex, _}, {shape: Convex, _}) =>
+                           | ({ shape: Convex, _ }, { shape: Convex, _ }) =>
                              true
-                           | ({shape: Concave(_), _}, _)
-                           | (_, {shape: Concave(_), _}) => false
+                           | ({ shape: Concave(_), _ }, _)
+                           | (_, { shape: Concave(_), _ }) => false
                            } =>
                        let label = Tile.label(t) |> List.hd_exn;
                        let (_, syntax) = Map.find_exn(map, label);
@@ -729,30 +722,49 @@ let color_map_deduction = (~globals: Globals.t, d: decision_deduction) =>
 /* Both color-map entry points ask the same question of a different doc source:
    run it for its color map, then narrow to one id if the highlight setting says
    so. `harvest` is passed as a thunk so nothing is computed when highlighting is
-   off or the sidebar is collapsed. */
+   off or the sidebar is not visible. */
 let narrow_color_map =
-    (~globals: Globals.t, harvest: unit => ColorSteps.colorMap) =>
-  switch (globals.settings.explainThis.highlight) {
-  | All when globals.settings.sidebar.show => Some(harvest())
-  | One(id) when globals.settings.sidebar.show =>
-    Some(
-      Id.Map.find(harvest(), id)
-      |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
+    (
+      ~globals: Globals.t,
+      ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
+      harvest: unit => ColorSteps.colorMap,
     )
-  | _ => None
+    : option(ColorSteps.colorMap) => {
+  let sidebar_visible =
+    Settings.Model.panel_visible(
+      ~tutorial_reference_available,
+      globals.settings,
+      SidebarModel.Settings.current(~mode, globals.settings.sidebar),
+    );
+  if (!sidebar_visible) {
+    None;
+  } else {
+    switch (globals.settings.explainThis.highlight) {
+    | All => Some(harvest())
+    | One(id) =>
+      Some(
+        Id.Map.find(harvest(), id)
+        |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
+      )
+    | NoHighlight => None
+    };
   };
+};
 
-/* Keys on `sidebar.show` via `narrow_color_map`, the same setting `get_color_map`
-   uses, so collapsing the sidebar stops highlighting for derivation terms and
-   ordinary ones alike. Not `explainThis.show`: nothing toggles it and it defaults
+/* Keys on the current mode's sidebar visibility via `narrow_color_map`, as
+   `get_color_map` does, so hiding the sidebar stops highlighting for derivation
+   terms and ordinary ones alike. Not `explainThis.show`: nothing toggles it and it defaults
    to true, so keying on it would leave derivation highlighting on. */
 let get_color_map_deduction =
     (
       ~globals: Globals.t,
+      ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
       ~explainThisModel: ExplainThisModel.t,
       info_deduction: info_deduction,
     ) =>
-  narrow_color_map(~globals, () =>
+  narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
     fst(
       color_map_deduction(
         ~globals,
@@ -761,8 +773,42 @@ let get_color_map_deduction =
     )
   );
 
+/* The labeled entry whose `=` the cursor is on */
+let entry_at_eq =
+    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
+    : option((Label.t, 'v)) =>
+  List.find_map(
+    ~f=
+      (entry: TupleEntry.t('v)) =>
+        switch (entry, indicated) {
+        | (Labeled(eq, l, v), Some(id))
+            when List.exists(~f=Id.equal(id), eq.ids) =>
+          Some((l, v))
+        | (Labeled(_) | Unlabeled(_), _) => None
+        },
+    entries,
+  );
+
+/* The labeled entry whose `=` tile is indicated. The `=` belongs to its
+   tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
+   the tuple's only tile. */
+let indicated_labeled_entry =
+    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
+    : option((Label.t, 'v)) =>
+  switch (entries) {
+  | [Labeled(_, l, v)] => Some((l, v))
+  | []
+  | [Unlabeled(_)]
+  | [_, _, ..._] => entry_at_eq(~indicated, entries)
+  };
+
 let decide =
-    (~docs: ExplainThisModel.t, info: option(Statics.Info.t)): decision => {
+    (
+      ~docs: ExplainThisModel.t,
+      ~indicated: option(Id.t),
+      info: option(Statics.Info.t),
+    )
+    : decision => {
   let get_specificity_level = group_id =>
     Option.map(
       ~f=(form: ExplainThisForm.form) => form.id,
@@ -785,10 +831,7 @@ let decide =
          the format literal and its arguments sit together. `~explanation`
          overrides it for the few callers that describe a different term. */
       let explanation_msg =
-        switch (explanation) {
-        | Some(msg) => msg
-        | None => doc.explanation
-        };
+        Option.value(explanation, ~default=doc.explanation);
       /* A form carries its own colorings; `~colorings` overrides them for the
          least specific form of a group, which is shared across a family of
          groups and so is not built for this particular call site. */
@@ -831,28 +874,36 @@ let decide =
   };
 
   switch (info) {
-  | Some(InfoMod({cls, _})) =>
+  | Some(InfoMod({ cls, _ })) =>
     switch (cls) {
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
     | _ => Prose("Module item")
     }
-  | Some(InfoSig({cls, _})) =>
+  | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoExp({cls: Mod(ModLet), _})) =>
+  | Some(InfoLabel({ user_term, cls, _ })) =>
+    switch (user_term.term) {
+    | Label(name) => get_message(LabelTerm.labels(name))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ExplicitNonlabel => Prose(Cls.show(cls))
+    }
+  | Some(InfoExp({ cls: Mod(ModLet), _ })) =>
     message_single(ModLetDecl.single)
-  | Some(InfoExp({cls: Mod(ModType), _})) =>
+  | Some(InfoExp({ cls: Mod(ModType), _ })) =>
     message_single(ModTypeDecl.single)
-  | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
+  | Some(InfoExp({ cls: Mod(ModuleMod), _ })) =>
     message_single(ModuleKeywordDecl.single)
-  | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
-  | Some(InfoExp({user_term: term, _})) =>
+  | Some(InfoExp({ cls: Mod(_), _ })) => Prose("Module item")
+  | Some(InfoExp({ user_term: term, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -880,7 +931,6 @@ let decide =
         get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
-      | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
       | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
@@ -990,16 +1040,17 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_var(~pat_id, ~body_id, ~name=var),
           )
-        | Tuple([{term: TupLabel(l, p), _}]) =>
+        | Tuple([Labeled(_, l, p)]) =>
           let group =
             FunctionExp.functions_tuplabel(
-              ~label_id=Pat.rep_id(l),
+              ~label_id=Label.rep_id(l),
               ~label_pat_id=Pat.rep_id(p),
               ~pat_id,
               ~body_id,
             );
           leveled(~fallback=basic, group);
-        | Tuple(elements) =>
+        | Tuple(entries) =>
+          let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
           switch (n) {
           | 2 =>
@@ -1046,48 +1097,57 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | TupLabel(_)
         | Invalid(_)
         | Parens(_)
-        | Label(_)
-        | ExplicitNonlabel
+        | LabelLit(_)
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Label(name) => get_message(LabelTerm.labels(name))
-      | TupLabel(l, e) =>
-        get_message(
-          TupLabelExp.labeled_exps(
-            ~label_id=Exp.rep_id(l),
-            ~exp_id=Exp.rep_id(e),
-          ),
-        )
+      | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(tup, lab) =>
         get_message(
-          DotExp.dot_exp(~lab_id=Exp.rep_id(lab), ~tup_id=Exp.rep_id(tup)),
+          DotExp.dot_exp(
+            ~lab_id=Label.rep_id(lab),
+            ~tup_id=Exp.rep_id(tup),
+          ),
         )
-      | Tuple(terms) =>
-        let n = List.length(terms);
-        let basic = group =>
+      | Tuple(entries) =>
+        switch (indicated_labeled_entry(~indicated, entries)) {
+        /* the cursor is on this labeled entry's `=` */
+        | Some((l, e)) =>
           get_message(
-            ~explanation=TupleExp.tuple_exp_explanation(~n),
-            group,
-          );
-        switch (n) {
-        | 2 =>
-          let exp1_id = nth_rep_id(terms, 0);
-          let exp2_id = nth_rep_id(terms, 1);
-          leveled(~fallback=basic, TupleExp.tuples2(~exp1_id, ~exp2_id, ~n));
-        | 3 =>
-          let exp1_id = nth_rep_id(terms, 0);
-          let exp2_id = nth_rep_id(terms, 1);
-          let exp3_id = nth_rep_id(terms, 2);
-          leveled(
-            ~fallback=basic,
-            TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
-          );
-        | _ => basic(TupleExp.tuples(~n))
-        };
+            TupLabelExp.labeled_exps(
+              ~label_id=Label.rep_id(l),
+              ~exp_id=Exp.rep_id(e),
+            ),
+          )
+        | None =>
+          let terms = List.map(~f=TupleEntry.value, entries);
+          let n = List.length(terms);
+          let basic = group =>
+            get_message(
+              ~explanation=TupleExp.tuple_exp_explanation(~n),
+              group,
+            );
+          switch (n) {
+          | 2 =>
+            let exp1_id = nth_rep_id(terms, 0);
+            let exp2_id = nth_rep_id(terms, 1);
+            leveled(
+              ~fallback=basic,
+              TupleExp.tuples2(~exp1_id, ~exp2_id, ~n),
+            );
+          | 3 =>
+            let exp1_id = nth_rep_id(terms, 0);
+            let exp2_id = nth_rep_id(terms, 1);
+            let exp3_id = nth_rep_id(terms, 2);
+            leveled(
+              ~fallback=basic,
+              TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
+            );
+          | _ => basic(TupleExp.tuples(~n))
+          };
+        }
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
         let pat = bypass_parens_and_annot_pat(pat);
@@ -1123,7 +1183,6 @@ let decide =
             ~fallback=basic,
             LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
           )
-        // TODO Make sure everywhere printing the float literal print it prettier
         | Atom(Float(f)) =>
           leveled(
             ~fallback=basic,
@@ -1170,7 +1229,8 @@ let decide =
             ~fallback=basic,
             LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id),
           )
-        | Tuple(elements) =>
+        | Tuple(entries) =>
+          let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
           /* The middle level describes the tuple generically, so unlike the
              other fallbacks it substitutes its own explanation. */
@@ -1233,9 +1293,7 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | TupLabel(_)
-        | ExplicitNonlabel
-        | Label(_)
+        | LabelLit(_)
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
@@ -1282,42 +1340,57 @@ let decide =
         | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
-        let x_id = IdTagged.rep_id(x);
-        let supplied_id = Id.mk();
-        let deferred_id = {
-          let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-          IdTagged.rep_id(deferral);
-        };
-        /* Unlike every other branch, this one hand-builds its color map rather
-           than deriving it from the explanation's links, so it rides along on
-           the decision. Only the code highlighter reads it; the sidebar renders
-           this doc exactly like any other. */
-        let color_map = {
-          let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-          let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-          let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-          let add = (mapping, arg: Exp.t) => {
-            let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.set(
-              mapping,
-              ~key=arg_id,
-              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-            );
+        /* A partial application's arguments are its own entries, so their
+           `=` tiles are its own: on one, explain the entry, as a tuple does */
+        switch (entry_at_eq(~indicated, args)) {
+        | Some((l, e)) =>
+          get_message(
+            TupLabelExp.labeled_exps(
+              ~label_id=Label.rep_id(l),
+              ~exp_id=Exp.rep_id(e),
+            ),
+          )
+        | None =>
+          let args = List.map(~f=TupleEntry.value, args);
+          let x_id = IdTagged.rep_id(x);
+          let supplied_id = Id.mk();
+          let deferred_id = {
+            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
+            IdTagged.rep_id(deferral);
           };
-          let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-          let mapping = List.fold_left(~f=add, ~init=mapping, args);
-          (mapping, List.length(args) + 1);
-        };
-        switch (
-          get_message(AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id))
-        ) {
-        | Doc(doc) =>
-          Doc({
-            ...doc,
-            color_map: Some(color_map),
-          })
-        | other => other
-        };
+          /* Unlike every other branch, this one hand-builds its color map rather
+             than deriving it from the explanation's links, so it rides along on
+             the decision. Only the code highlighter reads it; the sidebar renders
+             this doc exactly like any other. */
+          let color_map = {
+            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
+            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
+            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
+            let add = (mapping, arg: Exp.t) => {
+              let arg_id = IdTagged.rep_id(arg);
+              Haz3lcore.Id.Map.set(
+                mapping,
+                ~key=arg_id,
+                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
+              );
+            };
+            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
+            let mapping = List.fold_left(~f=add, ~init=mapping, args);
+            (mapping, List.length(args) + 1);
+          };
+          switch (
+            get_message(
+              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
+            )
+          ) {
+          | Doc(doc) =>
+            Doc({
+              ...doc,
+              color_map: Some(color_map),
+            })
+          | other => other
+          };
+        }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
         let then_id = IdTagged.rep_id(then_);
@@ -1327,28 +1400,28 @@ let decide =
         let exp1_id = IdTagged.rep_id(left);
         let exp2_id = IdTagged.rep_id(right);
         get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Filter(Filter({act: (Step, One), pat}), body) =>
+      | Filter(Filter({ act: (Step, One), pat }), body) =>
         message_single(
           FilterExp.filter_pause(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Step, All), pat}), body) =>
+      | Filter(Filter({ act: (Step, All), pat }), body) =>
         message_single(
           FilterExp.filter_debug(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Eval, All), pat}), body) =>
+      | Filter(Filter({ act: (Eval, All), pat }), body) =>
         message_single(
           FilterExp.filter_eval(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Eval, One), pat}), body) =>
+      | Filter(Filter({ act: (Eval, One), pat }), body) =>
         message_single(
           FilterExp.filter_hide(
             ~p_id=Exp.rep_id(pat),
@@ -1448,7 +1521,7 @@ let decide =
       | Projector(_, e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
-  | Some(InfoPat({user_term: term, _})) =>
+  | Some(InfoPat({ user_term: term, _ })) =>
     switch (bypass_parens_pat(term).term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
@@ -1485,34 +1558,44 @@ let decide =
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
     | Var(v) => get_message(TerminalPat.var(v))
-    | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
-    | Label(name) => get_message(LabelTerm.labels(name))
-    | TupLabel(l, p) =>
-      get_message(
-        TupLabelPat.labeled_pats(
-          ~label_id=Pat.rep_id(l),
-          ~pat_id=Pat.rep_id(p),
-        ),
-      )
-    | Tuple(elements) =>
-      let n = List.length(elements);
-      let basic = group =>
-        get_message(~explanation=TuplePat.tuple_pat_explanation(~n), group);
-      switch (n) {
-      | 2 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        leveled(~fallback=basic, TuplePat.tuple2(~elem1_id, ~elem2_id, ~n));
-      | 3 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        let elem3_id = nth_rep_id(elements, 2);
-        leveled(
-          ~fallback=basic,
-          TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-        );
-      | _ => basic(TuplePat.tuple(~n))
-      };
+    | LabelLit(name) => get_message(LabelTerm.labels(name))
+    | Tuple(entries) =>
+      switch (indicated_labeled_entry(~indicated, entries)) {
+      /* the cursor is on this labeled entry's `=` */
+      | Some((l, p)) =>
+        get_message(
+          TupLabelPat.labeled_pats(
+            ~label_id=Label.rep_id(l),
+            ~pat_id=Pat.rep_id(p),
+          ),
+        )
+      | None =>
+        let elements = List.map(~f=TupleEntry.value, entries);
+        let n = List.length(elements);
+        let basic = group =>
+          get_message(
+            ~explanation=TuplePat.tuple_pat_explanation(~n),
+            group,
+          );
+        switch (n) {
+        | 2 =>
+          let elem1_id = nth_rep_id(elements, 0);
+          let elem2_id = nth_rep_id(elements, 1);
+          leveled(
+            ~fallback=basic,
+            TuplePat.tuple2(~elem1_id, ~elem2_id, ~n),
+          );
+        | 3 =>
+          let elem1_id = nth_rep_id(elements, 0);
+          let elem2_id = nth_rep_id(elements, 1);
+          let elem3_id = nth_rep_id(elements, 2);
+          leveled(
+            ~fallback=basic,
+            TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
+          );
+        | _ => basic(TuplePat.tuple(~n))
+        };
+      }
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
@@ -1538,7 +1621,7 @@ let decide =
       // Shouldn't be hit?
       NoDoc
     }
-  | Some(InfoTyp({user_term: term, _} as typ_info)) =>
+  | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
@@ -1591,44 +1674,60 @@ let decide =
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
     | Label(name) => get_message(LabelTerm.labels(name))
-    | TupLabel(l, t) =>
-      get_message(
-        TupLabelTyp.labeled_typs(
-          ~label_id=Typ.rep_id(l),
-          ~typ_id=Typ.rep_id(t),
-        ),
-      )
-    | Prod(elements) =>
-      let n = List.length(elements);
-      let basic = group =>
-        get_message(~explanation=TupleTyp.tuple_typ_explanation(~n), group);
-      switch (n) {
-      /* `tuple0` has a single form, so the selected form is always
-         `tuple0_typ` — there is no other level to fall back to. */
-      | 0 => get_message(TupleTyp.tuple0)
-      | 2 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        leveled(~fallback=basic, TupleTyp.tuple2(~elem1_id, ~elem2_id, ~n));
-      | 3 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        let elem3_id = nth_rep_id(elements, 2);
-        leveled(
-          ~fallback=basic,
-          TupleTyp.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-        );
-      | _ => basic(TupleTyp.tuple(~n))
-      };
+    | Prod(entries) =>
+      switch (indicated_labeled_entry(~indicated, entries)) {
+      /* the cursor is on this labeled entry's `=` */
+      | Some((l, t)) =>
+        get_message(
+          TupLabelTyp.labeled_typs(
+            ~label_id=Label.rep_id(l),
+            ~typ_id=Typ.rep_id(t),
+          ),
+        )
+      | None =>
+        let elements = List.map(~f=TupleEntry.value, entries);
+        let n = List.length(elements);
+        let basic = group =>
+          get_message(
+            ~explanation=TupleTyp.tuple_typ_explanation(~n),
+            group,
+          );
+        switch (elements) {
+        /* `tuple0` has a single form, so the selected form is always
+           `tuple0_typ` — there is no other level to fall back to. */
+        | [] => get_message(TupleTyp.tuple0)
+        | [elem1, elem2] =>
+          leveled(
+            ~fallback=basic,
+            TupleTyp.tuple2(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~n,
+            ),
+          )
+        | [elem1, elem2, elem3] =>
+          leveled(
+            ~fallback=basic,
+            TupleTyp.tuple3(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~elem3_id=Typ.rep_id(elem3),
+              ~n,
+            ),
+          )
+        | _ => basic(TupleTyp.tuple(~n))
+        };
+      }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
     | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
-    | ExplicitNonlabel
-    | ProdExtension(_)
-    | Parens(_)
+    | ProdExtension(_) =>
+      Prose("A product type with the entries of another product type added")
+    /* bypassed above */
+    | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
     | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
@@ -1667,7 +1766,7 @@ let decide =
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     }
-  | Some(InfoDrv({term, _})) =>
+  | Some(InfoDrv({ term, _ })) =>
     let (syntax, msg) =
       switch (term) {
       | Exp(exp) => DrvDoc.exp_form(exp)
@@ -1704,8 +1803,8 @@ let view_doc =
       [syntax |> CodeViewable.view_segment(~globals)],
       (
         [
-          div(
-            ~attrs=[clss(["explanation-contents"])],
+          div_c(
+            "explanation-contents",
             msg |> mk_translation(~globals, ~inject=_ => ()) |> fst,
           ),
         ],
@@ -1713,7 +1812,7 @@ let view_doc =
       ),
       [],
     )
-  | Doc({group, form, options, explanation, colorings, _}) =>
+  | Doc({ group, form, options, explanation, colorings, _ }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
     let root =
@@ -1779,25 +1878,39 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | Prose(_)
   | DrvSyntax(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({color_map: Some(color_map), _}) => color_map
-  | Doc({explanation, _}) =>
+  | Doc({ color_map: Some(color_map), _ }) => color_map
+  | Doc({ explanation, _ }) =>
     snd(mk_translation(~globals, ~inject=_ => (), explanation))
   };
 
 let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>
   div(
     ~attrs=[clss(["section", section_clss])],
-    [div(~attrs=[clss(["section-title"])], [text(title)])] @ contents,
+    [div_c("section-title", [text(title)])] @ contents,
   );
 
 let get_color_map =
-    (~globals: Globals.t, ~explainThisModel: ExplainThisModel.t, info) =>
-  narrow_color_map(~globals, () =>
-    fst(color_map_of(~globals, decide(~docs=explainThisModel, info)))
+    (
+      ~globals: Globals.t,
+      ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
+      ~explainThisModel: ExplainThisModel.t,
+      ~indicated: option(Id.t),
+      info,
+    ) =>
+  narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
+    fst(
+      color_map_of(
+        ~globals,
+        decide(~docs=explainThisModel, ~indicated, info),
+      ),
+    )
   );
 
 type info = {
   cursor: option(Statics.Info.t),
+  /* The indicated tile, which picks a labeled entry out of its tuple */
+  indicated: option(Id.t),
   deduction: info_deduction,
 };
 
@@ -1816,7 +1929,7 @@ let view =
       ~inject,
       ~docs=explainThisModel,
       ~info=info_cursor,
-      decide(~docs=explainThisModel, info_cursor),
+      decide(~docs=explainThisModel, ~indicated=info.indicated, info_cursor),
     );
   let (syn_form_Drv, (explanation_Drv, _), _) =
     view_deduction(
@@ -1829,8 +1942,8 @@ let view =
   div(
     ~attrs=[Attr.id("explain-this")],
     [
-      div(
-        ~attrs=[clss(["header"])],
+      div_c(
+        "header",
         [
           Widgets.toggle(
             ~tooltip="Toggle highlighting",
@@ -1844,17 +1957,17 @@ let view =
     ]
     @ (
       switch (info.deduction) {
-      | Some({rule, _}) => [
+      | Some({ rule, _ }) => [
           section(
             ~section_clss="syntactic-form",
             ~title=
               switch (rule) {
-              | Some({rule, _}) => Rule.show(rule)
+              | Some({ rule, _ }) => Rule.show(rule)
               | None => "Unknown Rule"
               },
             syn_form_Drv @ explanation_Drv,
           ),
-          div(~attrs=[clss(["hline"])], []),
+          div_c("hline", []),
         ]
       | None => []
       }

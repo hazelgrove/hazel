@@ -60,24 +60,23 @@ let pad_ids =
   List.map(~f=replace, truncated);
 };
 
-let necessary_ids: Typ.t => int =
-  ty =>
-    switch (ty.term) {
-    /* "()", "Void" and "{}" print from rep_id */
-    | Prod([]) => 1
-    | Sum([]) => 1
-    | Sig([]) => 1
-    /* one id per separator */
-    | Prod(tys) => List.length(tys) - 1
-    /* one id per variant; the single-variant form prints from rep_id */
-    | Sum(tys) => max(1, List.length(tys))
-    /* rep_id for the braces, then one id per `;` between items */
-    | Sig(items) => max(1, List.length(items))
-    /* one grout id between entries */
-    | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
-    /* every other form prints from rep_id alone */
-    | _ => 1
-    };
+let necessary_ids: Typ.t => int = ty =>
+  switch (ty.term) {
+  /* "()", "Void" and "{}" print from rep_id */
+  | Prod([]) => 1
+  | Sum([]) => 1
+  | Sig([]) => 1
+  /* one id per separator */
+  | Prod(tys) => List.length(tys) - 1
+  /* one id per variant; the single-variant form prints from rep_id */
+  | Sum(tys) => max(1, List.length(tys))
+  /* rep_id for the braces, then one id per `;` between items */
+  | Sig(items) => max(1, List.length(items))
+  /* one grout id between entries */
+  | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
+  /* every other form prints from rep_id alone */
+  | _ => 1
+  };
 
 /* Ids a printed variant consumes. */
 let necessary_variant_ann_ids: ConstructorMap.variant(Typ.t) => int =
@@ -127,23 +126,19 @@ let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
         ),
       )
     | Arrow(t1, t2) => Arrow(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Prod(ts) => Prod(List.map(~f=pad_variant_anns, ts))
+    | Prod(ts) => Prod(List.map(~f=TupleEntry.map(pad_variant_anns), ts))
     | List(t) => List(pad_variant_anns(t))
-    | TupLabel(t1, t2) =>
-      TupLabel(pad_variant_anns(t1), pad_variant_anns(t2))
     | Parens(t) => Parens(pad_variant_anns(t))
     | Rec(tp, t) => Rec(tp, pad_variant_anns(t))
     | Poly(tp, t) => Poly(tp, pad_variant_anns(t))
     | Projector(d, t) => Projector(d, pad_variant_anns(t))
-    | ProdProjection(t1, t2) =>
-      ProdProjection(pad_variant_anns(t1), pad_variant_anns(t2))
+    | ProdProjection(t, l) => ProdProjection(pad_variant_anns(t), l)
     | ProdExtension(t1, t2) =>
       ProdExtension(pad_variant_anns(t1), pad_variant_anns(t2))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
     | Var(_)
     | ProofOf(_)
     | Sig(_) => ty.term

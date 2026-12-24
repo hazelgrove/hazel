@@ -11,7 +11,7 @@
  * Form.get_atomic_form). Declaration order is classification and
  * remolding priority for tokens matching more than one class. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
   | DrvVar
@@ -32,11 +32,11 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr
   | MPatName
+  | LabelName
   | Type
   | InfixDelimiterPrefix;
 
@@ -48,7 +48,7 @@ type atomic_form =
  * prefix `+` = SumSingle). Within a family, (out sort -> mold) is a
  * function, so (family, sort) determines a mold; the family
  * invariants are machine-checked in test/Test_FormId.re. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type family =
   | TypeArrow
   | CellJoin
@@ -155,7 +155,7 @@ type family =
  *   solely for the InfixDelimiterPrefix mechanism (see Form.re's
  *   infix_delimiter_ops_prefixes rationale); never produced by
  *   classification, only by remold shape-fitting. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
   | Tok(Token.t)
@@ -165,7 +165,7 @@ type t =
  * delimiter spelling (editor-side definition rows join their labels
  * from this table). Bracket labels reference the Token constants to
  * keep the open/close pairing single-homed there. */
-let label_of_family: family => Label.t =
+let label_of_family: family => FormLabel.t =
   fun
   | TypeArrow => ["->"]
   | CellJoin => [";"]
@@ -260,7 +260,7 @@ let label_of_family: family => Label.t =
   | ModuleMod => ["module", "="]
   | SigLet => ["let"];
 
-let label_of: t => Label.t =
+let label_of: t => FormLabel.t =
   fun
   | Compound(fam) => label_of_family(fam)
   | Tok(t)
@@ -271,7 +271,7 @@ let label_of: t => Label.t =
  * ["(",")"] is both Parens and Ap), and Tok ids can spell the same
  * tokens as a registered form. */
 let has_label_of = (f: t, fam: family): bool =>
-  Label.equal(label_of(f), label_of_family(fam));
+  FormLabel.equal(label_of(f), label_of_family(fam));
 
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =
