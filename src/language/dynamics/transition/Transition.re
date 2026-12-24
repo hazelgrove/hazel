@@ -871,9 +871,9 @@ module Transition = (EV: EV_MODE) => {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
               |> Option.value_or_thunk(~default=() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
+                   /* Never raised on an elaborated term: Builtins.env_init
+                      only makes a BuiltinFun of a name in forms_init, and
+                      Statics elaborates one of any other name to Invalid. */
                    raise(
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
