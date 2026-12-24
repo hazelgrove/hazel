@@ -64,6 +64,8 @@ module F =
      when there is nothing else to return. */
   let deserialize = (data: string, default: unit => t) =>
     try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       data is unreadable and only the default is left. */
     | _ =>
       print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
       default();
