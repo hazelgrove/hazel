@@ -85,6 +85,10 @@ module Alphas = {
      binders on the left, so later binders shadow earlier ones. */
   let combine: (t('a), t('a)) => t('a) = (@);
 
+  /* The pairs for the same comparison with its sides exchanged. */
+  let swap = (alphas: t('a)): t('a) =>
+    List.map(alphas, ~f=((x, y)) => (y, x));
+
   /* Every binder is paired with a variable of the same name. */
   let is_literal = (~equal: ('a, 'a) => bool, alphas: t('a)): bool =>
     List.for_all(alphas, ~f=((x, y)) => equal(x, y));
@@ -418,7 +422,7 @@ let equality =
           && exp(
                Alphas.combine(alphas_exp', alphas_exp),
                Alphas.combine(
-                 module_types(alphas_exp, alphas_typ, alphas_exp', e1),
+                 module_types(alphas_exp, alphas_typ, alphas_exp', e1, e3),
                  alphas_typ,
                ),
                e2,
@@ -584,7 +588,7 @@ let equality =
         && exp(
              Alphas.combine(alphas_exp', alphas_exp),
              Alphas.combine(
-               module_types(alphas_exp, alphas_typ, alphas_exp', def1),
+               module_types(alphas_exp, alphas_typ, alphas_exp', def1, def2),
                alphas_typ,
              ),
              body1,
@@ -636,14 +640,29 @@ let equality =
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* The type name that a module bound to [bound] adds. Compare the
-     definitions first: [def] is the left one. Statics gives types only to a
-     single name (see [ModuleHelpers.single_bound_var]). */
+  /* The type name that a module bound to [bound] adds, if both definitions
+     have types. Equal definitions can differ in that: Statics looks for the
+     types of `K` in `module N = K` among type names only, so an outer
+     `type K` can give it some. Statics gives types only to a single name
+     (see [ModuleHelpers.single_bound_var]). */
   and module_types =
-      (alphas_exp, alphas_typ, bound: Alphas.t(string), def: Exp.t)
+      (
+        alphas_exp,
+        alphas_typ,
+        bound: Alphas.t(string),
+        def1: Exp.t,
+        def2: Exp.t,
+      )
       : Alphas.t(TyVar.t) =>
     switch (bound) {
-    | [(x, y)] when has_types(alphas_exp, alphas_typ, def) =>
+    | [(x, y)]
+        when
+          has_types(alphas_exp, alphas_typ, def1)
+          && has_types(
+               Alphas.swap(alphas_exp),
+               Alphas.swap(alphas_typ),
+               def2,
+             ) =>
       Alphas.singleton(TyVar.of_written(x), TyVar.of_written(y))
     | []
     | [_, ..._] => Alphas.empty
@@ -786,7 +805,7 @@ let equality =
              )
            )
         |> Option.map(~f=bound =>
-             (bound, module_types(alphas_exp, alphas_typ, bound, e1))
+             (bound, module_types(alphas_exp, alphas_typ, bound, e1, e2))
            )
       | (Some(_), None)
       | (None, Some(_)) => None
@@ -806,7 +825,7 @@ let equality =
       mpat(alphas_exp, alphas_typ, mp1, mp2)
       |> Option.filter(~f=Alphas.is_literal(~equal=String.equal))
       |> Option.map(~f=bound =>
-           (bound, module_types(alphas_exp, alphas_typ, bound, e1))
+           (bound, module_types(alphas_exp, alphas_typ, bound, e1, e2))
          )
     | (ModuleMod(_, _), _) => None
     };

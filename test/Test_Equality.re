@@ -1485,6 +1485,29 @@ let tests = (
       },
     ),
     test_case(
+      "whether a module has types is asked of both sides",
+      `Quick,
+      () => {
+        /* Statics gives N the types of an outer type K, though K is the
+           local module: m.N.T is Int under K and an error under S. */
+        let program = (outer, m) =>
+          parse(
+            "type "
+            ++ outer
+            ++ " = (T=Int) in let "
+            ++ m
+            ++ " = {module K = {}; module N = K} in type U = "
+            ++ m
+            ++ ".N.T in 1",
+          );
+        let eq = Equality.semantic.exp;
+        let (k, s) = (program("K", "m"), program("S", "n"));
+        check(bool, "under K and under S", false, eq(k, s));
+        check(bool, "swapped", false, eq(s, k));
+        check(bool, "both under K", true, eq(k, program("K", "n")));
+      },
+    ),
+    test_case(
       "a module that renames a local one has types if that one has",
       `Quick,
       () => {
