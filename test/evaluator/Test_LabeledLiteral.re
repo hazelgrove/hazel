@@ -7,6 +7,8 @@ open Language;
 open Test_Statics_Prelude;
 module Gen = QCheck.Gen;
 
+let parse_exp = AtOnce.exp;
+
 /* The errors and the result of a program, which runs also with errors */
 let outcome = (src: string): (list(string), string) => {
   let (map, elab) =
@@ -226,9 +228,12 @@ let accepted_by_name = (literal): bool => {
 };
 
 let law = (~print=print, name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=300, QCheck.make(~print, literal), holds),
+  QuickAndSlow.law(
+    ~quick=75,
+    ~count=300,
+    name,
+    QCheck.make(~print, literal),
+    holds,
   );
 
 let tests = (
@@ -376,15 +381,17 @@ let tests = (
         ),
       ],
     ),
-    law(
+  ]
+  @ law(
       "A literal is refused exactly if its labels do not fit",
       refused_if_labels_do_not_fit,
-    ),
-    law(
+    )
+  @ law(
       ~print=pattern_program,
       "So is a pattern",
       pattern_refused_if_labels_do_not_fit,
-    ),
+    )
+  @ [
     Test_LabelMarks.marked(
       "The label of a pattern where another is expected",
       "let (⟦b⟧=x) : (a=(b=Int)) = (a=(b=1)) in x",
@@ -423,6 +430,6 @@ let tests = (
         ("let f : (a=Int) -> Int = fun (a=x) -> x in f(1)", "1"),
       ],
     ),
-    law("The same value with a name is accepted", accepted_by_name),
-  ],
+  ]
+  @ law("The same value with a name is accepted", accepted_by_name),
 );

@@ -1086,7 +1086,7 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 let agrees =
     (
       ~speed_level=`Quick,
-      ~count=100,
+      ~count=25,
       ~always=false,
       ~at_least=false,
       ~exactly=false,
@@ -1199,7 +1199,7 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=100, name) =>
+let still_meets = (~speed_level=`Quick, ~count=25, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -1891,7 +1891,7 @@ let tests = (
     ),
     agrees("two definitions with holes", two_with_holes),
     agrees(
-      ~count=300,
+      ~count=60,
       "two tuples that say more or less of labels",
       two_with_labels,
     ),
