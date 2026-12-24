@@ -300,14 +300,17 @@ module Update = {
           ~selection=pos,
           model.editors,
         );
+      /* Probe actions need the stitched cell's statics and samples. */
+      let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        editor
-        |> CodeEditable.Model.mk
+        {
+          ...cell.editor,
+          editor,
+        }
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
-        probe_edit: CellEditor.Model.is_probe_action(action),
+        probe_edit: CellEditor.Model.preserves_replay_on_edit(action),
         pos,
         editors:
           DerivationExercise.put_main_editor(

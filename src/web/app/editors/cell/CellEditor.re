@@ -49,8 +49,11 @@ module Model = {
 
   /* Probe actions count as edits for autosave. Carry that distinction
      through the next stitch, including cells other than the action target. */
-  let is_probe_action = (action: CodeEditable.Update.t) =>
+  let preserves_replay_on_edit = (action: CodeEditable.Update.t) =>
     switch (action) {
+    /* RemoveAll explicitly hides steps in Scratch, even when the failed
+       test marker survives. Do not restore the selection on stitching. */
+    | Perform(Probe(RemoveAll)) => false
     | Perform(a) =>
       switch (Action.edit_kind(a)) {
       | ProbeEdit => true

@@ -142,7 +142,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
-        probe_edit: CellEditor.Model.is_probe_action(action),
+        probe_edit: CellEditor.Model.preserves_replay_on_edit(action),
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,

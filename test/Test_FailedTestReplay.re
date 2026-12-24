@@ -423,7 +423,7 @@ let stitched_replay = () => {
 
 /* Drive each mode's real action routing. Evaluate the cell locally so the
    test doesn't need a browser worker. */
-let read_only_replay = () => {
+let mode_replay = () => {
   open Web;
   let settings = {
     ...Settings.Model.init,
@@ -433,6 +433,39 @@ let read_only_replay = () => {
   let schedule_action = _ => ();
   let cell = run("test 4 + 1 == 3 end");
   let span = Sample.ref_of_sample(List.hd_exn(samples(cell)));
+  /* Keep the caret on a separate expression in the same editable cell. */
+  let source = run("test 4 + 1 == 3 end; 7");
+  let replay = show(List.hd_exn(samples(source)), source) |> forward;
+  let check_editable = (dispatch, get, model) => {
+    let stitch = (m, is_edited) => {
+      let (probe_edit, editor, cell) = get(m);
+      Cell.Model.with_stitched_editor(~is_edited, ~probe_edit, editor, cell)
+      |> calculate(~edited=is_edited);
+    };
+    let toggle: Updated.t(_) = dispatch(Action.ToggleManual, model);
+    let kept = stitch(toggle.model, toggle.is_edit);
+    check(
+      bool,
+      "a manual probe was added",
+      true,
+      !List.is_empty(zipper(kept).refractors.manuals),
+    );
+    expect("5 == 3", kept);
+    let removed: Updated.t(_) = dispatch(Action.RemoveAll, toggle.model);
+    let closed = stitch(removed.model, removed.is_edit);
+    check(
+      bool,
+      "remove all closes replay",
+      true,
+      Option.is_none(closed.result.probe_steps),
+    );
+    check(
+      bool,
+      "failure marker remains",
+      true,
+      !Id.Map.is_empty(drawers(closed)),
+    );
+  };
   let exercise = (dispatch, get, put, model) => {
     let act = (a, model) => {
       let updated: Updated.t(_) = dispatch(a, model);
@@ -465,6 +498,31 @@ let read_only_replay = () => {
         ~instructor_mode=false,
         List.hd_exn(TutorialSettings.lessons),
       );
+    {
+      let pos = Tutorial.YourImpl;
+      let editor = source.editor.editor;
+      check_editable(
+        (probe, m) =>
+          M.Update.update(
+            ~settings,
+            ~schedule_action,
+            Editor(pos, MainEditor(Perform(Probe(probe)))),
+            m,
+          ),
+        (m: M.Model.t) =>
+          (
+            m.probe_edit,
+            Tutorial.main_editor_of_state(~selection=pos, m.editors),
+            Tutorial.get_stitched(pos, m.cells),
+          ),
+        {
+          ...model,
+          editors:
+            Tutorial.put_main_editor(~selection=pos, model.editors, editor),
+          cells: Tutorial.put_stitched(pos, model.cells, replay),
+        },
+      );
+    };
     let pos = Tutorial.HiddenTests;
     let update = M.Update.update(~settings, ~schedule_action);
     let stepped =
@@ -521,6 +579,41 @@ let read_only_replay = () => {
         ~provided_tests=0,
         ~num_wrong_impls=0,
       );
+    {
+      let pos = CodeExercise.YourImpl;
+      let model =
+        M.Model.of_spec(
+          ~settings=settings.core,
+          ~instructor_mode=false,
+          spec,
+        );
+      let editor = source.editor.editor;
+      check_editable(
+        (probe, m) =>
+          M.Update.update(
+            ~settings,
+            ~schedule_action,
+            Editor(pos, MainEditor(Perform(Probe(probe)))),
+            m,
+          ),
+        (m: M.Model.t) =>
+          (
+            m.probe_edit,
+            CodeExercise.main_editor_of_state(~selection=pos, m.editors),
+            CodeExercise.get_stitched(pos, m.cells),
+          ),
+        {
+          ...model,
+          editors:
+            CodeExercise.put_main_editor(
+              ~selection=pos,
+              model.editors,
+              editor,
+            ),
+          cells: CodeExercise.put_stitched(pos, model.cells, replay),
+        },
+      );
+    };
     let pos = CodeExercise.Prelude;
     ignore(
       exercise(
@@ -544,6 +637,37 @@ let read_only_replay = () => {
   module M = DerivationExerciseMode;
   let spec =
     DerivationExercise.blank_spec(~title="test", ~module_name="Test");
+  {
+    let pos = DerivationExercise.Setup;
+    let model =
+      M.Model.of_spec(~settings=settings.core, ~instructor_mode=false, spec);
+    let editor = source.editor.editor;
+    check_editable(
+      (probe, m) =>
+        M.Update.update(
+          ~settings,
+          ~schedule_action,
+          Editor(pos, MainEditor(Perform(Probe(probe)))),
+          m,
+        ),
+      (m: M.Model.t) =>
+        (
+          m.probe_edit,
+          DerivationExercise.main_editor_of_state(~selection=pos, m.editors),
+          DerivationExercise.get_stitched(pos, m.cells),
+        ),
+      {
+        ...model,
+        editors:
+          DerivationExercise.put_main_editor(
+            ~selection=pos,
+            model.editors,
+            editor,
+          ),
+        cells: DerivationExercise.put_stitched(pos, model.cells, replay),
+      },
+    );
+  };
   let pos = DerivationExercise.Prelude;
   ignore(
     exercise(
@@ -564,7 +688,11 @@ let tests = (
   "FailedTestReplay",
   [
     test_case("Stitched replay lifetime", `Quick, stitched_replay),
-    test_case("Read-only replay routing", `Quick, read_only_replay),
+    test_case(
+      "Replay routing in tutorials and exercises",
+      `Quick,
+      mode_replay,
+    ),
     test_case("Step and undo distinct failed runs", `Quick, replay),
     test_case(
       "Resolve a named function in the drawer",
