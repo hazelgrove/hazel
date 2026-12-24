@@ -1,13 +1,24 @@
-# Checks every branch push (draft PR or not) and every merge-queue entry. Fork
-# PRs go through fork-ci.yml. The queue reports checks only from `merge_group`
-# runs, so its pushed gh-readonly-queue/** branches are ignored here. No `paths`
-# filter: every commit must report the required checks, or PRs stall.
+# Checks every branch push (draft PR or not), except to the working branches
+# listed below, and every merge-queue entry. Fork PRs go through fork-ci.yml.
+# The queue reports checks only from `merge_group` runs, so its pushed
+# gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
+# of a PR must report the required checks, or it stalls. A PR opened after its
+# last push gets Coverage from coverage-pr.yml.
 name: CI
 
 on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
+      # Working branches: no run, so a pull request whose head is one of these
+      # (in this repository) would never get its required checks. Keep the list
+      # in step with deploy.yml.
+      - "finish/**"
+      - "**.partial-*"
+      - "mm/suggested/**"
+      - "tyvars*"
+      - "cut/**"
+      - "small-merge-*"
   merge_group:
 
 concurrency:
@@ -26,7 +37,8 @@ jobs:
   # whose latest completed run on it passed (in the queue before dev moved
   # there, or on another branch) is skipped. Runs still in progress are not
   # waited for. A re-run (attempt 2+) runs everything. `Full tests` is wanted
-  # only in the queue and on dev, to spare the runner limit. The rules live in
+  # only in the queue and on dev, to spare the runner limit; `Coverage` only on
+  # dev and on branches with an open PR into dev. The rules live in
   # .github/scripts/plan-checks.js, tested by Static checks.
   plan:
     name: Plan checks
@@ -35,10 +47,12 @@ jobs:
     permissions:
       contents: read
       checks: read
+      pull-requests: read
     outputs:
       run-static: ${{ steps.plan.outputs.run-static }}
       run-fast: ${{ steps.plan.outputs.run-fast }}
       run-full: ${{ steps.plan.outputs.run-full }}
+      run-coverage: ${{ steps.plan.outputs.run-coverage }}
     steps:
       - name: Checkout the planner
         uses: actions/checkout@v4
@@ -164,11 +178,11 @@ jobs:
             }
 
   # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
-  # tests". Always called, even when the plan reuses every check, so every
-  # run's check suite carries all three names; reused checks show as skipped.
-  # If `plan` fails, every wanted check runs; if `choose-runner` fails, Static
-  # and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full
-  # tests` on demand under the same name.
+  # tests". Always called, even when the plan reuses every check, so every run's
+  # check suite carries all three names; reused checks show as skipped. If `plan`
+  # fails, every wanted check runs; if `choose-runner` fails, Static and Fast run
+  # on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full tests` on demand
+  # under the same name.
   checks:
     needs: [plan, choose-runner]
     if: ${{ always() && !cancelled() }}
@@ -182,4 +196,18 @@ jobs:
         needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
         }}
       runs-on: ${{ needs.choose-runner.result == 'success' && needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
+    secrets: inherit
+
+  # Reports "checks / Coverage", or `checks` alone when skipped. If `plan` fails
+  # it runs only on dev, as the PR lookup is the plan's.
+  coverage:
+    name: checks
+    needs: plan
+    if: >-
+      ${{
+      always() && !cancelled() &&
+      (needs.plan.result == 'success' && needs.plan.outputs.run-coverage == 'true' ||
+      needs.plan.result != 'success' && github.ref == 'refs/heads/dev')
+      }}
+    uses: ./.github/workflows/coverage.yml
     secrets: inherit
