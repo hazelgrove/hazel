@@ -397,12 +397,12 @@ and Exp: {
   };
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=e => Any.annotation_trace(Exp(e)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
+    eq(~skip_hole, x, y)
+    && List.equal(
+         IdTagged.IdTag.equal_annotation_entry,
+         Any.annotation_trace(Exp(x)),
+         Any.annotation_trace(Exp(y)),
+       );
 
   let rec splice_on_exist = (p, l) =>
     switch (l) {
