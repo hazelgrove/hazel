@@ -189,6 +189,80 @@ let note_tests = [
       );
     },
   ),
+  notes_test(
+    "Partially labeled tuple pattern keeps inferred label and closed non-module",
+    "let (y=m, n) = (A, { type T = String; let x : T = \"hi\" }) in",
+    [("m", a), ("n", None)],
+  ),
+  notes_test(
+    "Partially labeled tuple pattern with hole keeps inferred label",
+    "let (y=m, n) = (A, ?) in",
+    [("m", a), ("n", None)],
+  ),
+  test_case(
+    "Partially labeled tuple destructuring does not assign A to the second element",
+    `Quick,
+    () => {
+      let source = {|
+        module A = { type T = Int; let x : T = 1 } in
+        let w = (
+          let (y=m, n) = (A, { type T = String; let x : T = "hi" }) in
+          let v : n.T = "hi" in
+          v
+        ) in
+        w + 1
+      |};
+      let map = statics(parse_exp(source));
+      let w_info =
+        info_where(
+          map,
+          fun
+          | Var("w") => true
+          | _ => false,
+        );
+      check(
+        bool,
+        "w has type String, not A.T",
+        true,
+        Typ.equal(w_info.syn_ty, Atom(String) |> Typ.temp),
+      );
+      check(
+        bool,
+        "w + 1 is marked inconsistent",
+        true,
+        !List.is_empty(w_info.marks),
+      );
+    },
+  ),
+  test_case(
+    "Case with partially labeled tuple pattern does not assign A to the second element",
+    `Quick,
+    () => {
+      let source = {|
+        module A = { type T = Int; let x : T = 1 } in
+        let w = (
+          case (A, { type T = String; let x : T = "hi" })
+          | (y=m, n) => let v : n.T = "hi" in v
+          end
+        ) in
+        w + 1
+      |};
+      let map = statics(parse_exp(source));
+      let w_info =
+        info_where(
+          map,
+          fun
+          | Var("w") => true
+          | _ => false,
+        );
+      check(
+        bool,
+        "w + 1 is marked inconsistent",
+        true,
+        !List.is_empty(w_info.marks),
+      );
+    },
+  ),
 ];
 
 let canonical_tests = [

@@ -47,7 +47,30 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
     ) =>
     named_by(m, e)
   | (Tuple(entries), _) =>
-    Prod(List.map(entries, ~f=TupleEntry.map(named_by(m)))) |> Typ.temp
+    let entry_of = (entry: TupleEntry.t(Exp.t)): TupleEntry.t(Typ.t) => {
+      let e = TupleEntry.value(entry);
+      let ty = named_by(m, e);
+      switch (entry) {
+      | Labeled(eq, l, _) => Labeled(eq, l, ty)
+      | Unlabeled(_) =>
+        switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
+        | Some(InfoExp({ inferred_label: Some(l), _ })) =>
+          TupleEntry.labeled(l, ty)
+        | Some(
+            InfoExp({ inferred_label: None, _ }) | InfoPat(_) | InfoTyp(_) |
+            InfoTPat(_) |
+            InfoDrv(_) |
+            InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => LabeledTupleStaticsHelpers.type_of_unlabeled(e, ty)
+        }
+      };
+    };
+    Prod(List.map(entries, ~f=entry_of)) |> Typ.temp;
   | (
       Var(_) | Constructor(_) | Dot(_) | Asc(_) | Module(_) | Ap(_) |
       DeferredAp(_) |
