@@ -2936,7 +2936,13 @@ and uexp_to_info_map =
         | None => None
         };
       let (b, m) =
-        let_binding(~ctx, ~ana_pat=Option.map(livelit, ~f=snd), binder, def, m);
+        let_binding(
+          ~ctx,
+          ~ana_pat=Option.map(livelit, ~f=snd),
+          binder,
+          def,
+          m,
+        );
       let ctx_body =
         switch (livelit) {
         | Some((name, livelit_sig)) =>

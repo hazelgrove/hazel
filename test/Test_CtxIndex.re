@@ -247,20 +247,8 @@ let tests = (
         "shadowing",
         ctxs_of(
           "shadowing",
-          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in let concat = 2 in Some(concat)",
+          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
         ),
-      )
-    ),
-    /* A module named like a builtin alias that other builtins mention
-       (Attr, which HTML's constructors take) rewrites those entries so
-       they keep meaning the builtin (Typ.extend_tvar). The ctxs after it
-       no longer end in the builtin tail, and are scanned. */
-    test_case("a module shadowing a builtin alias", `Quick, () =>
-      check_ctxs(
-        ~indexed=false,
-        "module shadowing",
-        ctxs_of("module shadowing", "module Attr = { type T = Int } in 1")
-        |> List.filter(~f=ctx => !Ctx.ends_in_indexed_tail(ctx)),
       )
     ),
     /* Ctx.filter_shadowed, which TyDi calls before suggesting, rebuilds

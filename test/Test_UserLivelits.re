@@ -1,5 +1,4 @@
 open Alcotest;
-open Language;
 
 /* Livelits defined in the program, `let ^name = { ... }` (UserLivelit): a
    definition is checked against the Livelit signature at its own types, a
@@ -64,14 +63,14 @@ let statics_cases = [
     "a definition without update",
     def(~update="", "^dbl(3)"),
     [
-      "{ type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 }: Module is missing members: update",
+      "{ type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let view = (fun m -> Pure(Text(\"n\"))); let expand = (fun m -> m * 2) }: Module is missing members required by its signature: update",
     ],
   ),
   (
     "a definition without type Expansion",
     def(~types="type Model = Int; type Action = Int;", "^dbl(3)"),
     [
-      "{ type Model = Int; type Action = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 }: Module is missing members: Expansion",
+      "{ type Model = Int; type Action = Int; let init = Pure(1); let update = (fun m -> (fun a -> Pure(m + a))); let view = (fun m -> Pure(Text(\"n\"))); let expand = (fun m -> m * 2) }: Module is missing members required by its signature: Expansion",
     ],
   ),
   (

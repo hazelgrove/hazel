@@ -6,7 +6,7 @@ Hazel implements a version of the live literals (livelits) mechanism described i
 
 - No parameters
 - No splices
-- No user-defined livelits (only builtins)
+- User-defined livelits, `let ^name = { ... }`, are checked and expand, but the editor does not yet show their GUI (`src/language/statics/UserLivelit.re` has the rules)
 
 ## Overview
 
@@ -14,7 +14,7 @@ A livelit is a live GUI widget which can be inserted into expressions and genera
 
 Each livelit maintains an internal model, which we do not intend clients of the livelit to interact with. When testing a livelit you've created, you can unproject the livelit (by clicking the button on the bottom right of the Hazel UI) and edit this internal model directly.
 
-Livelits live in the typing context, so they can be viewed using the context inspector, but currently there is no way to add new user-defined livelits.
+Livelits live in the typing context, so they can be viewed using the context inspector. A program adds one with `let ^name = { ... }`.
 
 ## Creating a Built-in Livelit
 

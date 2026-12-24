@@ -102,7 +102,10 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
             F.Typ.arrow(F.Typ.var("Action"), cmd("UpdateCmd", model)),
           ),
         ),
-        value("view", F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML")))),
+        value(
+          "view",
+          F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML"))),
+        ),
         value("expand", F.Typ.arrow(model, F.Typ.var("Expansion"))),
         F.Sig.empty_hole(),
       ],
