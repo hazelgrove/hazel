@@ -371,7 +371,7 @@ tupTypeEntry:
     | t = typ { t }
     | WILD { ExplicitNonlabelType }
     | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
-    | hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
+    | hd = tupTypeEntry; COMMA; ts = separated_nonempty_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
 
 %inline sumTerm:
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN  { Variant(i, Some(TupleType(hd :: types))) }
