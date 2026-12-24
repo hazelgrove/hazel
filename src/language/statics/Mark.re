@@ -170,6 +170,8 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
+  /* `let ^x = def` where def is not a module written out, `{ ... }`: on def. */
+  | LivelitDefNotWrittenOut
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -259,6 +261,7 @@ let syntax_mark: t => option(syntax_mark) =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
+  | LivelitDefNotWrittenOut
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 

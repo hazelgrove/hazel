@@ -233,6 +233,9 @@ let event_tests =
 
 let parameter_k = "Variable k is a function's parameter, which has a value only when the function is applied";
 
+/* The statics' message at such a definition, as ErrorPrint prints it. */
+let not_written_out = "Expected a module written out: a livelit is defined by { ... }";
+
 let error_tests = [
   test_case(
     "a definition that uses a function's parameter is not drawn",
@@ -252,6 +255,37 @@ let error_tests = [
         ++ parameter_k
         ++ "')",
         Test_HazelDOM.shape(inline(src)),
+      );
+    },
+  ),
+  test_case(
+    "a use of a livelit whose definition is not written out is not drawn",
+    `Quick,
+    () => {
+      let src = "let ^dbl = 1 in ^^livelit(^dbl(1))";
+      /* The box says what the statics say at the definition. */
+      check(
+        bool,
+        "the statics' message",
+        true,
+        List.exists(
+          ErrorPrint.all(
+            Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(src)),
+          ),
+          ~f=String.is_substring(~substring=not_written_out),
+        ),
+      );
+      let (view, _) = boxed(src);
+      check(bool, "an error box", true, view.error);
+      check(
+        string,
+        "what it says",
+        "div[title="
+        ++ not_written_out
+        ++ ",class=livelit-error]('"
+        ++ not_written_out
+        ++ "')",
+        Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
       );
     },
   ),
@@ -384,8 +418,8 @@ let cache_tests = {
   let defined = (src: string) => {
     let (_, info) = Test_LivelitProj.info_of_first_projector(src);
     switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "dbl")) {
-    | Some({ impl: Defined(def), id, _ }) => (info.statics_at, id, def)
-    | Some({ impl: Builtin(_), _ })
+    | Some({ impl: Defined(Some(def)), id, _ }) => (info.statics_at, id, def)
+    | Some({ impl: Defined(None) | Builtin(_), _ })
     | None => fail("no defined livelit dbl in " ++ src)
     };
   };

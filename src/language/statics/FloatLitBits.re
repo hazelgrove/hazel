@@ -290,7 +290,8 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     switch (impl) {
     | LivelitCtx.Builtin({ model_default, update: _, view: _ }) =>
       exp(acc, model_default)
-    | Defined(def) => exp(acc, def)
+    | Defined(Some(def)) => exp(acc, def)
+    | Defined(None) => acc
     };
   };
 

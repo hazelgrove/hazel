@@ -250,7 +250,14 @@ module M: Projector = {
                 HazelDOM.render({ HazelDOM.inject: send }, html),
               ))
             };
-          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
+          /* The statics' own message for the definition (ErrorPrint's
+             livelit_def_not_written_out_parts, which a projector can't
+             reach), for a use of a livelit it gives no members to run. */
+          | Some({ impl: LivelitCtx.Defined(None), _ }) =>
+            Error(
+              "Expected a module written out: a livelit is defined by { ... }",
+            )
+          | Some({ impl: LivelitCtx.Defined(Some(def)), id: binder, _ }) =>
             switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
             | Some(model_elab) =>
               UserLivelitEval.definition(

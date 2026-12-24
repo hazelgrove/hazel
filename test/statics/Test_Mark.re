@@ -52,6 +52,7 @@ let ordered = (): list(Mark.t) => [
   Redundant,
   ExpectedConstructor,
   ExpectedStringLiteral,
+  LivelitDefNotWrittenOut,
   IsMulti,
   DuplicateLabel("a", Typ.int()),
   DuplicateVar("x", Typ.int()),

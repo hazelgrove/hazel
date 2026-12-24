@@ -233,10 +233,12 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
       switch (ll.impl) {
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
-      | Defined(def) =>
+      | Defined(Some(def)) =>
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
         |> Result.bind(~f=Language.UserLivelitEval.init)
         |> Result.ok
+      /* Not written out: no init to run. */
+      | Defined(None) => None
       };
     let seg = exp_to_seg(model);
     let seg =

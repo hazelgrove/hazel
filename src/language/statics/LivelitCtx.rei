@@ -18,7 +18,7 @@ type view =
   | Html(TermBase.Exp.t);
 /* How a livelit's uses run in the editor: by OCaml, or by the members of
    a definition in the program, `let ^name = def` (UserLivelit), held as
-   def elaborated. */
+   def elaborated, or None if def is not a module written out. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type impl =
   | Builtin({
@@ -26,7 +26,7 @@ type impl =
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
-  | Defined(TermBase.Exp.t);
+  | Defined(option(TermBase.Exp.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,

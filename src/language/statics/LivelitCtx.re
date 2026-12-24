@@ -31,8 +31,9 @@ type impl =
     })
   /* Defined in the program, `let ^name = def` (UserLivelit): def,
      elaborated. Its members init, update and view are Hazel functions,
-     which the editor evaluates (UserLivelitEval). */
-  | Defined(TermBase.Exp.t);
+     which the editor evaluates (UserLivelitEval). None when def is not a
+     module written out, which is marked at def: it has no members to run. */
+  | Defined(option(TermBase.Exp.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
