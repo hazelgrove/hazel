@@ -2769,6 +2769,85 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* Expressions and operator holes inside a type pattern must also be
+         parenthesized and obey show_ascriptions. */
+      prints_with_hole_as(
+        "expression inside a type pattern",
+        "type (if (1 + 2) * 3 then 4 else 5) = Int in ()",
+        Exp.fresh(
+          TyAlias(
+            TPat.fresh(
+              MultiHole([
+                Exp(
+                  Exp.fresh(
+                    If(
+                      Exp.fresh(
+                        BinOp(
+                          Int(Times),
+                          Exp.fresh(BinOp(Int(Plus), int(1), int(2))),
+                          int(3),
+                        ),
+                      ),
+                      int(4),
+                      int(5),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            Typ.fresh(Atom(Int)),
+            unit,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "stranded arrow operator in a type pattern",
+        "type (Int -> Bool) -> String = Int in ()",
+        Exp.fresh(
+          TyAlias(
+            TPat.fresh(
+              MultiHole([
+                Typ(
+                  Typ.fresh(
+                    Arrow(Typ.fresh(Atom(Int)), Typ.fresh(Atom(Bool))),
+                  ),
+                ),
+                Typ(Typ.fresh(Atom(String))),
+              ]),
+            )
+            |> with_op_lexeme("->"),
+            Typ.fresh(Atom(Int)),
+            unit,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        ~settings={
+          ...exp_to_segment_settings,
+          show_ascriptions: false,
+        },
+        "hide ascriptions inside a type pattern",
+        "type (if 1 then 2 else 3) = Int in ()",
+        Exp.fresh(
+          TyAlias(
+            TPat.fresh(
+              MultiHole([
+                Exp(
+                  Exp.fresh(
+                    If(
+                      Exp.fresh(Asc(int(1), Typ.fresh(Atom(Int)))),
+                      int(2),
+                      int(3),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            Typ.fresh(Atom(Int)),
+            unit,
+          ),
+        ),
+      ),
     ],
   );
 };

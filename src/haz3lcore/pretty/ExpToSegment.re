@@ -611,6 +611,8 @@ let rec parenthesize =
     parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_tpat =
+    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_label =
     parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_entry = f =>
@@ -677,7 +679,11 @@ let rec parenthesize =
     )
     |> rewrap
   | TypFun(tp, e, n) =>
-    TypFun(tp, parenthesize(e) |> paren_assoc_at(Precedence.fun_), n)
+    TypFun(
+      parenthesize_tpat(tp),
+      parenthesize(e) |> paren_assoc_at(Precedence.fun_),
+      n,
+    )
     |> rewrap
   | Tuple([Unlabeled(e)]) =>
     // Single-element tuples are printed as (_ = e)
@@ -777,7 +783,7 @@ let rec parenthesize =
     |> rewrap
   | TyAlias(tp, t, e) =>
     TyAlias(
-      tp,
+      parenthesize_tpat(tp),
       parenthesize_typ(t) |> paren_typ_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
@@ -939,7 +945,8 @@ let rec parenthesize =
                 parenthesize(e),
               ),
             )
-          | ModType(tp, t) => rewrap(ModType(tp, parenthesize_typ(t)))
+          | ModType(tp, t) =>
+            rewrap(ModType(parenthesize_tpat(tp), parenthesize_typ(t)))
           | ModExp(e) => rewrap(ModExp(parenthesize(e)))
           | ModuleMod(mp, e) => rewrap(ModuleMod(mp, parenthesize(e)))
           | EmptyHole
@@ -1095,6 +1102,8 @@ and parenthesize_typ =
     : Typ.t => {
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_tpat =
+    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_label =
     parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_entry = f =>
@@ -1194,13 +1203,13 @@ and parenthesize_typ =
     |> rewrap
   | Rec(tp, t) =>
     Rec(
-      tp,
+      parenthesize_tpat(tp),
       parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
     )
     |> rewrap
   | Poly(tp, t) =>
     Poly(
-      tp,
+      parenthesize_tpat(tp),
       parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
     )
     |> rewrap
@@ -1270,7 +1279,7 @@ and parenthesize_tpat =
         ~parenthesization,
         ~show_ascriptions,
         ~show_filters,
-        _ => Precedence.concave_grout,
+        hole_operand_precedence(tpat.annotation, Sort.TPat, xs),
         xs,
       ),
     )
