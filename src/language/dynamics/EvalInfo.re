@@ -55,10 +55,10 @@ let of_targets = (targets: Sample.targets): t => {
 };
 
 /* The probe targets inside each expression of `program`, by its id, from the
-   ids that `program` has. Not from the statics of what the user wrote: a probed
-   expression can be missing here, as relabeling a tuple gives its fields new
-   ids. Terms are compared without their ids, so this is what tells that one is
-   back. None at an id that expressions with different targets share. */
+   ids that `program` has. Not from the statics of what the user wrote, which
+   also has what elaboration leaves out. Terms are compared without their ids,
+   so this is what tells that another expression is probed. None at an id that
+   expressions with different targets share. */
 let probe_targets_in =
     (~targets: Sample.targets, program: Exp.t)
     : Id.Map.t(option(probe_targets)) => {

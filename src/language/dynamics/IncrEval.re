@@ -13,12 +13,12 @@ type projection =
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   /* A value takes the type it is ascribed (Ascriptions). Once the type is
      found equal to a previous run's, that one replaces it (equal_projection). */
   | Ascribed(ref(Typ.t));
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type flag =
   | Clean
   | Dirty;
@@ -176,6 +176,9 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 /* Whether a projection of an entry's reuse map is the one there is now.
  *
+ * A type is compared as those in the program are: a result shows it as it is
+ * written, so types of one meaning are not enough.
+ *
  * [PERF] Every read of a variable asks this of its type, so equal types
  * become one object: the type there is now gives way to the entry's. The
  * other reads then see that it is the same object, and so do those of the
@@ -188,10 +191,10 @@ let equal_projection = (previous: projection, now: projection): bool =>
   | (ConsHead, ConsHead)
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
-  | (TupleLabel(l1), TupleLabel(l2)) => Option.equal(String.equal, l1, l2)
+  | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
   | (Ascribed(t1), Ascribed(t2)) =>
     phys_equal(t1^, t2^)
-    || Typ.fast_equal_with_annotations(t1^, t2^)
+    || Exp.fast_equal_typ_with_annotations(t1^, t2^)
     && {
       t2 := t1^;
       true;
@@ -209,7 +212,7 @@ let equal_projection = (previous: projection, now: projection): bool =>
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.flag, b.flag)
+  && equal_flag(a.flag, b.flag)
   && List.equal(equal_projection, a.path, b.path);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
@@ -269,12 +272,6 @@ let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
     Pat.bound_vars(pat),
   );
 
-let pat_label = (pat: Pat.t): option(string) =>
-  switch (pat.term) {
-  | Label(name) => Some(name)
-  | _ => None
-  };
-
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
@@ -284,8 +281,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Wild
     | Invalid(_)
     | Atom(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_) => []
     | Var(name) => [
         (
@@ -300,7 +296,6 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Parens(p)
     | Projector(_, p) => go(path, p)
     | Asc(p, t) => go([Ascribed(ref(t)), ...path], p)
-    | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -308,8 +303,16 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       }
     | Tuple(ps) =>
       let arity = List.length(ps);
-      List.concat_mapi(ps, ~f=(i, p) =>
-        go([TupleIndex(arity, i), ...path], p)
+      List.concat_mapi(
+        ps,
+        ~f=(i, entry) => {
+          let path = [TupleIndex(arity, i), ...path];
+          switch (entry) {
+          | Grammar.Labeled(_, l, p) =>
+            go([TupleLabel(Label.status(l)), ...path], p)
+          | Unlabeled(p) => go(path, p)
+          };
+        },
       );
     | ListLit(ps) =>
       let arity = List.length(ps);
@@ -372,7 +375,7 @@ let reuse_check =
   let* () =
     Option.some_if(
       Option.equal(
-        Typ.fast_equal_with_annotations,
+        Exp.fast_equal_typ_with_annotations,
         entry.prev_ascribed,
         ascribed,
       ),

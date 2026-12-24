@@ -101,49 +101,37 @@ let analyze_hazel =
         term,
       );
 
-    /* Get errors with their infos for line numbers. A term with several ids
-       is in the map once per id, so each diagnostic is kept once per term;
-       two terms under one fold print the same text, and both are kept. */
-    let formatted_errors =
-      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-        switch (
-          Diagnostic.format_error_with_location(
-            ~source=program,
-            ~path,
-            ~info_map=static_map,
-            measured,
-            info,
-          )
-        ) {
-        | None => acc
-        | Some(err) => [(err, Info.id_of(info)), ...acc]
-        }
+    /* A term is in the map under each of its ids, a large tuple under many, and
+       is formatted once, for the one that stands for it (Map.error_ids). Two
+       terms under one fold print the same text, and both are kept. */
+    let format_each = (format: Info.t => option(string)) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+        Id.equal(id, Info.id_of(info))
+          ? Option.to_list(format(info)) @ acc : acc
       )
-      |> List.dedup_and_sort(~compare=Poly.compare)
-      |> List.map(~f=fst);
+      |> List.sort(~compare=String.compare);
+
+    let formatted_errors =
+      format_each(
+        Diagnostic.format_error_with_location(
+          ~source=program,
+          ~path,
+          ~info_map=static_map,
+          measured,
+        ),
+      );
 
     let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-          switch (
+      show_warnings
+        ? format_each(
             Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
               ~info_map=static_map,
               measured,
-              info,
-            )
-          ) {
-          | None => acc
-          | Some(w) => [(w, Info.id_of(info)), ...acc]
-          }
-        )
-        |> List.dedup_and_sort(~compare=Poly.compare)
-        |> List.map(~f=fst);
-      } else {
-        [];
-      };
+            ),
+          )
+        : [];
 
     let print_diagnostics = (label, items) =>
       switch (items) {

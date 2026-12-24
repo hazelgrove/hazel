@@ -2,8 +2,8 @@ open Language;
 open Haz3lcore;
 
 /* Incremental evaluation against evaluation from scratch after an edit of a
-   type (a type argument, an annotation, an ascription or an alias) or of a
-   number, and with any probes in the two runs. The
+   type (a type argument, an annotation, an ascription or an alias), of a label
+   or of a number, and with any probes in the two runs. The
    programs are generated as text, well typed, small, and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
@@ -11,8 +11,8 @@ open Haz3lcore;
    recursive definitions, derivation terms that quote others, modules of which
    only a type is used, and values that are thrown away. No binder shadows
    another, and a recursive call is on a smaller argument, so that every
-   program terminates. The edit may well make the program ill typed. The law
-   holds all the same. */
+   program terminates. A label can be written `_` or be a hole. The edit may
+   well make the program ill typed. The law holds all the same. */
 
 type ty =
   | Int
@@ -23,7 +23,8 @@ type ty =
   | List(ty)
   | Pair(ty, ty)
   | Arrow(ty, ty)
-  /* a labeled tuple, of one field or more */
+  /* a labeled tuple, of one field or more. A label can also be `_`, for none,
+     or `?`, a hole. */
   | Labeled(list((string, ty)))
   /* a quoted expression of the derivation language */
   | Quoted;
@@ -116,7 +117,10 @@ let bind = (scope: scope, x: string, t: ty): scope => {
   let fields =
     switch (t) {
     | Labeled(fields) =>
-      List.map(fields, ~f=((label, t)) => (x ++ "." ++ label, t))
+      List.filter_map(fields, ~f=((label, t)) =>
+        List.mem(["_", "?"], label, ~equal=String.equal)
+          ? None : Some((x ++ "." ++ label, t))
+      )
     | Int
     | String
     | Bool
@@ -164,7 +168,16 @@ let rec gen_ty = (depth, st): ty =>
     | `Labeled =>
       Labeled(
         pick(
-          [["a"], ["a"], ["a", "b"], ["b", "a"], ["a", "b", "c"]],
+          [
+            ["a"],
+            ["a"],
+            ["a", "b"],
+            ["b", "a"],
+            ["a", "b", "c"],
+            ["?"],
+            ["a", "?"],
+            ["_", "b"],
+          ],
           st,
         )
         |> List.map(~f=label => (label, ty())),
@@ -595,7 +608,7 @@ let with_quotations = (exp: Exp.t): Exp.t => {
         | Ap(
             _,
             { term: Var("of_alfa_exp"), _ },
-            { term: Tuple([a, b]), _ },
+            { term: Tuple([Unlabeled(a), Unlabeled(b)]), _ },
           ) =>
           let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
           {
@@ -657,15 +670,20 @@ let label_changes = [Add_labels, Drop_labels, Rename_labels, Reverse_fields];
 /* `t` changed, if this is a change of it. What is not written anew keeps its
    ids. */
 let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
-  let labeled = (label, t: Typ.t): Typ.t =>
-    Typ.fresh(TupLabel(Typ.fresh(Label(label)), t));
+  let fresh_label = IdTagged.FreshGrammar.Label.label;
+  let labeled = (label, t: Typ.t): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), fresh_label(label), t);
   let fields =
     switch (t.term) {
     | Prod(ts) => ts
     /* Only a tuple has fields, whatever other types there are. */
     | _ => []
     };
-  let labels = List.filter_map(fields, ~f=Typ.match_tup_label);
+  let is_labeled = (entry: TupleEntry.t(Typ.t)) =>
+    switch (entry) {
+    | Labeled(_) => true
+    | Unlabeled(_) => false
+    };
   switch (change) {
   | Write(text) =>
     switch (parse("? : " ++ text).term) {
@@ -679,9 +697,11 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     | _ => failwith("not a type: " ++ text)
     }
   | Add_labels =>
-    switch (fields, labels) {
-    | ([], _) => Some(Typ.fresh(Prod([labeled("a", t)])))
-    | ([_, ..._], []) =>
+    if (List.is_empty(fields)) {
+      Some(Typ.fresh(Prod([labeled("a", t)])));
+    } else if (List.exists(fields, ~f=is_labeled)) {
+      None;
+    } else {
       let names = ["a", "b", "c", "d"];
       List.length(fields) <= List.length(names)
         ? Some({
@@ -690,34 +710,40 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
               Prod(
                 List.map2_exn(
                   List.take(names, List.length(fields)),
-                  fields,
+                  List.map(fields, ~f=TupleEntry.value),
                   ~f=labeled,
                 ),
               ),
           })
         : None;
-    | ([_, ..._], [_, ..._]) => None
     }
   | Drop_labels =>
-    switch (labels) {
-    | [] => None
-    | [(_, only)] when List.length(fields) == 1 => Some(only)
-    | [_, ..._] =>
-      let unlabeled = (t: Typ.t) =>
-        Option.value_map(Typ.match_tup_label(t), ~default=t, ~f=snd);
+    switch (fields) {
+    | [Labeled(_, _, only)] => Some(only)
+    | _ when List.exists(fields, ~f=is_labeled) =>
+      let unlabeled = (entry): TupleEntry.t(Typ.t) =>
+        Unlabeled(TupleEntry.value(entry));
       Some({
         ...t,
         term: Prod(List.map(fields, ~f=unlabeled)),
       });
+    | _ => None
     }
   | Rename_labels =>
-    let renamed = (t: Typ.t): Typ.t =>
-      switch (Typ.match_tup_label(t)) {
-      | Some((label, t)) =>
-        labeled(String.equal(label, "a") ? "b" : "a" ++ label, t)
-      | None => t
+    let renamed = (entry: TupleEntry.t(Typ.t)): TupleEntry.t(Typ.t) =>
+      switch (entry) {
+      | Labeled(_, label, t) =>
+        labeled(
+          switch (Label.name(label)) {
+          | Some("a")
+          | None => "b"
+          | Some(name) => "a" ++ name
+          },
+          t,
+        )
+      | Unlabeled(_) => entry
       };
-    List.is_empty(labels)
+    !List.exists(fields, ~f=is_labeled)
       ? None
       : Some({
           ...t,
@@ -749,18 +775,12 @@ let rec edit_type =
   let visit = (at: option(int)) => {
     count := 0;
     let f_typ = (continue, t: Typ.t) =>
-      switch (t.term) {
-      /* The name of a field is not a type. */
-      | Label(_) => t
-      /* Every type is one to edit, whatever its form. */
-      | _ =>
-        switch (apply_change(change, t)) {
-        | None => continue(t)
-        | Some(changed) =>
-          let here = Option.equal(Int.equal, at, Some(count^));
-          count := count^ + 1;
-          here ? changed : continue(t);
-        }
+      switch (apply_change(change, t)) {
+      | None => continue(t)
+      | Some(changed) =>
+        let here = Option.equal(Int.equal, at, Some(count^));
+        count := count^ + 1;
+        here ? changed : continue(t);
       };
     let rec definitions = (e: Exp.t): Exp.t =>
       switch (e.term) {
@@ -854,6 +874,42 @@ let rec edit_number = (~index: int, ~quoted: bool, exp: Exp.t): Exp.t => {
   };
 };
 
+/* What a label can be replaced by */
+let written_labels: list(Label.term) = [
+  Label("a"),
+  Label("b"),
+  ExplicitNonlabel,
+  EmptyHole,
+];
+
+/* `exp` with one of its labels, in an expression, a pattern or a type or after
+   a dot, replaced by `label`: the one numbered `index`, modulo how many there
+   are, of those that are something else. If there are none, another edit. */
+let edit_label = (~index: int, ~label: Label.term, exp: Exp.t): Exp.t => {
+  let count = ref(0);
+  let visit = (at: option(int)) => {
+    count := 0;
+    let f_label = (_, l: Label.t): Label.t =>
+      if (Label.equal(l, Label.temp(label))) {
+        l;
+      } else {
+        let here = Option.equal(Int.equal, at, Some(count^));
+        count := count^ + 1;
+        here
+          ? {
+            ...l,
+            term: label,
+          }
+          : l;
+      };
+    TermBase.Exp.map_term(~f_label, exp);
+  };
+  ignore(visit(None));
+  count^ > 0
+    ? visit(Some(index mod count^))
+    : edit_type(~index, ~change=Add_labels, ~place=Any_type, exp);
+};
+
 /* Where a probe of its own is: anywhere, or at a module or an ascription of a
    module's type, if there is one. There it captures more than the expression
    reads. */
@@ -923,12 +979,14 @@ let probes_of =
 type edit =
   | Type(int, change, place)
   /* and whether it is one in a derivation term */
-  | Number(int, bool);
+  | Number(int, bool)
+  | Label(int, Label.term);
 
 let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
   | Number(index, quoted) => edit_number(~index, ~quoted, exp)
+  | Label(index, label) => edit_label(~index, ~label, exp)
   };
 
 let show_edit =
@@ -948,7 +1006,9 @@ let show_edit =
       "%s %d replaced by 10",
       quoted ? "quoted number" : "number",
       index,
-    );
+    )
+  | Label(index, label) =>
+    Printf.sprintf("label %d replaced by %s", index, Label.show_term(label));
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
@@ -966,16 +1026,33 @@ let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(35, st)) {
     Number(index, percent(50, st));
+  } else if (percent(30, st)) {
+    Label(index, pick(written_labels, st));
   } else {
     let change = pick(percent(50, st) ? written_changes : label_changes, st);
     Type(index, change, pick([Any_type, Annotation], st));
   };
 };
 
+/* Results compared as they are shown: `_=1` is not `1`, nor is a label hole a
+   malformed label. */
+let testable_as_shown =
+  Alcotest.testable(
+    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+    Equality.(
+      equality({
+        ...semantic_settings,
+        ignore_explicit_unlabelling: false,
+        ignore_unknown_provenance: false,
+      })
+    ).
+      exp,
+  );
+
 let qcheck_incremental_matches_fresh_after_edit =
   QCheck.Test.make(
     ~name=
-      "Incremental eval agrees with fresh eval after an edit of a type or number",
+      "Incremental eval agrees with fresh eval after an edit of a type, label or number",
     ~count=400,
     QCheck.make(
       ~print=
@@ -1000,7 +1077,7 @@ let qcheck_incremental_matches_fresh_after_edit =
       let exp = parse(src);
       Test_Evaluator_Properties.check_incremental_against_fresh(
         ~step_limit=100_000,
-        ~testable=Test_Evaluator_Properties.testable_core_exp,
+        ~testable=testable_as_shown,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
         ~probes_before=probes_of(exp, before),

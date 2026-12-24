@@ -5,7 +5,7 @@ type projection =
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   /* A value takes the type it is ascribed (Ascriptions). A reference, so that
      types found equal can become one object (equal_reuse_map). */
   | Ascribed(ref(Typ.t));
