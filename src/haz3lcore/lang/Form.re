@@ -710,7 +710,7 @@ module Expansion = {
 
   /* Those are `let`, `type`, `module`, `rec`, `poly`, `|`, and those words of
      derivations that are names elsewhere, such as `val`. */
-  let choices: Token.t => list(Label.t) = {
+  let choices: Token.t => list(FormLabel.t) = {
     let sorts = List.map(sorted_expansions, ~f=((_, sort, _, _)) => sort);
     let tbl =
       List.map(sorted_expansions, ~f=((token, _, _, _)) => token)
