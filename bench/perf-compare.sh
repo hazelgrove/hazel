@@ -144,7 +144,8 @@ build() {
   local bundle="$dir/_build/default/bench/$target.bc.js"
   if dune_bundle "$dir" "$target" "$log" &&
     { [ -f "$bundle" ] ||
-      { rm -f "$dir/_build/.db" && dune_bundle "$dir" "$target" "$log"; }; }; then
+      { rm -f "$dir/_build/.db" && dune_bundle "$dir" "$target" "$log" &&
+        [ -f "$bundle" ]; }; }; then
     cp "$bundle" "$OUT/bundles/$side/"
   else
     echo "bench/$target.bc.js did not build on the $log_name:" >&2

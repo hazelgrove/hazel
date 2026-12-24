@@ -82,6 +82,28 @@ class PerfCompare(unittest.TestCase):
         (self.head / "_build/default/bench/perf_incr.bc.js").unlink()
         self.compare()
 
+    def test_missing_bundle_after_retry_reports_build_failure(self):
+        prefix = Path(self.env["OPAM_SWITCH_PREFIX"])
+        executable(
+            prefix / "bin" / "dune",
+            "#!/usr/bin/env bash\n"
+            "set -eu\n"
+            'root="$3" target="${6#./}"\n'
+            'mkdir -p "$root/_build/default/bench"\n'
+            'if [ "$target" != "bench/perf_incr.bc.js" ]; then\n'
+            '  echo built >"$root/_build/default/$target"\n'
+            "fi\n",
+        )
+        result = subprocess.run(
+            ["bash", str(self.head / "bench/perf-compare.sh"), str(self.base)],
+            env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bench/perf_incr.bc.js did not build on the head:", result.stderr)
+        self.assertNotIn("cp:", result.stderr)
+        self.assertTrue(
+            (self.head / "_perf/report/bundles/head/perf_work.bc.js").is_file()
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
