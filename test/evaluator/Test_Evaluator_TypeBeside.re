@@ -265,6 +265,46 @@ let tests = (
         ),
       )
     ),
+    test_case("Shadowed by another type's monomorphic constructor", `Quick, () =>
+      check(
+        pair(int, string),
+        "O1's S takes type arguments from x despite O2's monomorphic S",
+        (0, labeled),
+        outcome(
+          "type O1(t) = + N1 + S(t) in type O2 = + N2 + S(Int) in "
+          ++ "let x : O1((a=Int, b=Bool)) = S((1, true)) in "
+          ++ "let y : O1(?) = if false then x else S((1, true)) in y",
+        ),
+      )
+    ),
+    test_case("Inner type alias exposing a module's constructor", `Quick, () =>
+      check(
+        pair(int, string),
+        "M.O's S takes type arguments from x despite outer monomorphic S",
+        (0, "true"),
+        outcome(
+          "module M = { type O(t) = + N + S(t) } in type A = + S(Int) in "
+          ++ "let x : M.O((a=Int, b=Bool)) = S((1, true)) in "
+          ++ "x == (type T = M.O in S((1, true)))",
+        ),
+      )
+    ),
+    test_case(
+      "Inner parameterized type under outer monomorphic constructor",
+      `Quick,
+      () =>
+      check(
+        pair(int, string),
+        "inner list shares x's type despite outer monomorphic S",
+        (0, two),
+        outcome(
+          "type A = + S(Int) in if true then "
+          ++ "(type O(t) = + N + S(t) in "
+          ++ "let x : O((a=Int, b=Bool)) = S((1, true)) in "
+          ++ "[x, S((1, true))]) else []",
+        ),
+      )
+    ),
     /* The type of an argument is not looked at, so where only that says it, the
        program waits. */
     test_case("Where no type is written, == waits", `Quick, () =>

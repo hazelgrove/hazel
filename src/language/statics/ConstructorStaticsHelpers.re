@@ -499,74 +499,89 @@ type openness =
   | OpenConstructor
   | OpenWithin;
 
-let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
-  let is_open = part =>
-    switch (openness(ctx, part)) {
-    | Settled => false
-    | OpenConstructor
-    | OpenWithin => true
-    };
-  let within = parts => List.exists(parts, ~f=is_open) ? OpenWithin : Settled;
-  switch (e.term) {
-  | Constructor(_)
-  | Ap(_)
-  | DeferredAp(_) =>
-    switch (written_constructor(e)) {
-    | Some(written) =>
-      let name = written_constructor_name(written);
-      switch (Ctx.newest_var_or_ctr(ctx, name)) {
-      | Some(`Ctr({ typ, _ })) => is_poly(typ) ? OpenConstructor : Settled
-      /* A type declared around it, inside the expression that is asked about,
-         may have it. */
-      | None => OpenConstructor
-      | Some(`Var(_)) => Settled
+let openness = (ctx: Ctx.t, e: Exp.t): openness => {
+  let rec go = (~local_type, e: Exp.t): openness => {
+    let is_open = (~local_type=local_type, part) =>
+      switch (go(~local_type, part)) {
+      | Settled => false
+      | OpenConstructor
+      | OpenWithin => true
       };
-    | None => Settled
-    }
-  | Parens(e)
-  | Projector(_, e) => openness(ctx, e)
-  | Tuple(entries) => within(List.map(entries, ~f=TupleEntry.value))
-  | ListLit(es) => within(es)
-  | Cons(e1, e2)
-  | ListConcat(e1, e2) => within([e1, e2])
-  | Fun(_, body, _, _)
-  | TypFun(_, body, _)
-  | FixF(_, body, _) => within([body])
-  | If(_)
-  | Match(_)
-  | Let(_)
-  | Theorem(_)
-  | TyAlias(_)
-  | Use(_)
-  | Seq(_)
-  | Filter(_)
-  | ModuleExp(_) => within(LabeledTupleStaticsHelpers.value_positions(e))
-  /* Their types do not depend on what is expected of them, or are not known. */
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | ProofObject(_)
-  | Forall(_)
-  | TypAp(_)
-  | Test(_)
-  | HintedTest(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_) => Settled
+    let within = (~local_type=local_type, parts) =>
+      List.exists(parts, ~f=is_open(~local_type)) ? OpenWithin : Settled;
+    switch (e.term) {
+    | Constructor(_)
+    | Ap(_)
+    | DeferredAp(_) =>
+      switch (written_constructor(e)) {
+      | Some(written) =>
+        let name = written_constructor_name(written);
+        /* A type declared inside the expression may bind a polymorphic
+           constructor of this name, shadowing an outer monomorphic
+           constructor or variable. */
+        if (local_type) {
+          OpenConstructor;
+        } else {
+          switch (Ctx.newest_var_or_ctr(ctx, name)) {
+          | Some(`Ctr(_)) =>
+            /* An expected type can select an outer polymorphic constructor
+               even when a later monomorphic sum reuses the name. */
+            List.exists(Ctx.lookup_ctrs(ctx, name), ~f=({ typ, _ }) =>
+              is_poly(typ)
+            )
+              ? OpenConstructor : Settled
+          | Some(`Var(_))
+          | None => Settled
+          };
+        };
+      | None => Settled
+      }
+    | Parens(e)
+    | Projector(_, e) => go(~local_type, e)
+    | Tuple(entries) => within(List.map(entries, ~f=TupleEntry.value))
+    | ListLit(es) => within(es)
+    | Cons(e1, e2)
+    | ListConcat(e1, e2) => within([e1, e2])
+    | Fun(_, body, _, _)
+    | TypFun(_, body, _)
+    | FixF(_, body, _) => within([body])
+    | TyAlias(_, _, body) => within(~local_type=true, [body])
+    | If(_)
+    | Match(_)
+    | Let(_)
+    | Theorem(_)
+    | Use(_)
+    | Seq(_)
+    | Filter(_)
+    | ModuleExp(_) => within(LabeledTupleStaticsHelpers.value_positions(e))
+    /* Their types do not depend on what is expected of them, or are not known. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TypAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => Settled
+    };
   };
+  go(~local_type=false, e);
 };
 
 /* Whether [ty] itself (without stripping arrows) denotes a sum declaring
