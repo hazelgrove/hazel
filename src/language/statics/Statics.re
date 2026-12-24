@@ -544,10 +544,11 @@ and uexp_to_info_map =
       };
     let (p_syn, _, _) =
       go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
+    let p_syn_ty = Typ.leave_scope(~inner=p_syn.ctx, ~outer=ctx, p_syn.ty);
     let def_ana =
       switch (ana_pat) {
-      | None => p_syn.ty
-      | Some(expected) => Typ.match_synswitch(p_syn.ty, expected)
+      | None => p_syn_ty
+      | Some(expected) => Typ.match_synswitch(p_syn_ty, expected)
       };
     /* Passes MULTIPLY with let nesting, since each re-analyzes the whole
        definition: every let-bound function took the recursive path's four
@@ -751,7 +752,10 @@ and uexp_to_info_map =
         [];
       } else {
         let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-          Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
+          Coverage.check(
+            [p_constraint],
+            Typ.normalize(p_ana.ctx, p_ana.ty),
+          );
         switch (exhaustiveness) {
         | Exhaustive => []
         | Inexhaustive(unseen_pattern) => [
@@ -2637,8 +2641,8 @@ and uexp_to_info_map =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
-      let elab_syn_ty_fun =
-        Arrow(leave(p.ty), leave(e.elab_syn_ty)) |> Typ.temp;
+      let p_ty = leave(p.ty);
+      let elab_syn_ty_fun = Arrow(p_ty, leave(e.elab_syn_ty)) |> Typ.temp;
       /* Irrefutable patterns exhaust any type: skip the coverage check
          and, more importantly, the deep normalize it requires. */
       let p_constraint = Info.pat_constraint(p);
@@ -2647,7 +2651,7 @@ and uexp_to_info_map =
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], Typ.normalize(ctx, p_ty));
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2656,11 +2660,11 @@ and uexp_to_info_map =
           };
         };
       let elab_term =
-        Fun(p_elab, e_elab, Some(embedded_typ(ctx, p.ty)), n) |> rewrap;
+        Fun(p_elab, e_elab, Some(embedded_typ(ctx, p_ty)), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
-        ~syn_ty=Arrow(leave(p.ty), leave(e.syn_ty)) |> Typ.temp,
+        ~syn_ty=Arrow(p_ty, leave(e.syn_ty)) |> Typ.temp,
         ~marks=marks_fun,
         ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
         ~probe_targets=
@@ -2807,10 +2811,13 @@ and uexp_to_info_map =
           p,
           m,
         );
+      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
+      let elab_syn_ty = leave(e2.elab_syn_ty);
       add(
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~marks=[BadTheorem(e2.elab_syn_ty)],
+        ~elab_syn_ty,
+        ~syn_ty=leave(e2.syn_ty),
+        ~marks=[BadTheorem(elab_syn_ty)],
         ~co_ctx=
           CoCtx.union([
             p'.co_ctx,
@@ -2854,13 +2861,13 @@ and uexp_to_info_map =
       let elab_term =
         FixF(
           p_elab,
-          Asc(e_elab, embedded_typ(ctx, body_ana)) |> Exp.fresh,
+          Asc(e_elab, embedded_typ(p'.ctx, body_ana)) |> Exp.fresh,
           env,
         )
         |> rewrap;
       add(
         ~elab_term,
-        ~elab_syn_ty=p'.syn_ty,
+        ~elab_syn_ty=Typ.leave_scope(~inner=p'.ctx, ~outer=ctx, p'.syn_ty),
         ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=CoCtx.mk(ctx, p''.ctx, e'.co_ctx),
