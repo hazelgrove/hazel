@@ -637,8 +637,20 @@ let step_into_call_stack =
   Move.jump_to_id_indicated(z, jump_target);
 };
 
-let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(Statics.Map.lookup(id, info_map));
+/* An item of a module has no type, but what it defines does: its type probe is
+   there, as its value probe is. */
+let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
+  let typable = id =>
+    Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  switch (Statics.Map.lookup(id, info_map)) {
+  | Some(InfoMod(_)) =>
+    switch (target_subterm_ids(id, info_map)) {
+    | [] => false
+    | targets => List.for_all(~f=typable, targets)
+    }
+  | _ => typable(id)
+  };
+};
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
