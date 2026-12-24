@@ -86,7 +86,8 @@ let incr_eval:
   (
     ~font_metrics: FontMetrics.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
-    ~pending_eval_ids: list(Haz3lcore.Id.t)=?,
+    ~pending_eval_ids: Language.EvalWorklist.t=?,
+    ~visible: Globals.VisibleRows.t=?,
     ~show_active_eval: bool=?,
     ~show_frozen: bool=?,
     Language.EvaluatorState.incr_eval

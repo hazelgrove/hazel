@@ -5,6 +5,9 @@ open Util;
  * and not themselves let/seq chains — plus helpers for clearing ids as
  * their results stream in from the worker. */
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = Id.Map.t(unit);
+
 let is_chain = (exp: Exp.t) =>
   switch (Exp.term_of(exp)) {
   | Let(_)
@@ -51,16 +54,20 @@ let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   | _ => false
   };
 
-let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-    is_top_level_leaf(info_map, id, info) ? [id, ...acc] : acc
+let pending_ids = (info_map: StaticsBase.Map.t): t =>
+  Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+    is_top_level_leaf(info_map, id, info) ? Some() : None
   );
 
 let remove_streamed_ids =
-    (stream: IncrEval.outbox(EvaluatorState.t), pending_ids) => {
-  let completed_ids = IncrEval.visible_ids(stream.completed);
-  List.filter(
-    ~f=id => !List.mem(completed_ids, id, ~equal=Id.equal),
-    pending_ids,
-  );
-};
+    (
+      ~finished: IncrEval.outbox(EvaluatorState.t)=IncrEval.empty_outbox,
+      stream: IncrEval.outbox(EvaluatorState.t),
+      pending_ids: t,
+    )
+    : t =>
+  IncrEval.newly_finished_ids(
+    ~finished=finished.completed,
+    stream.completed,
+  )
+  |> List.fold_left(~init=pending_ids, ~f=Id.Map.remove);

@@ -982,7 +982,8 @@ let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
-      ~pending_eval_ids: list(Id.t)=[],
+      ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
+      ~visible: option(Globals.VisibleRows.t)=?,
       ~show_active_eval: bool=false,
       ~show_frozen: bool=true,
       predicted_reuse: Language.EvaluatorState.incr_eval,
@@ -998,11 +999,6 @@ let incr_eval =
          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
          |> Option.map(~f=range => (id, range))
        );
-  let range_compare = ((_, (o1, l1)), (_, (o2, l2))) =>
-    switch (Point.compare(o1, o2)) {
-    | 0 => Point.compare(l1, l2)
-    | cmp => cmp
-    };
   let outermost = ranged_ids =>
     List.fold_left(
       ~f=
@@ -1021,24 +1017,17 @@ let incr_eval =
     );
   let frozen_ids =
     show_frozen ? Language.IncrEval.frozen_ids(~incr=predicted_reuse) : [];
-  let pending_eval_ranges =
-    pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
-  let active_ids =
-    if (show_active_eval) {
-      List.hd(pending_eval_ranges) |> Option.to_list;
-    } else {
-      [];
-    };
-  let pending_inactive_ranges =
-    pending_eval_ranges
-    |> List.filter(~f=((_, range)) =>
-         !
-           List.exists(
-             ~f=((_, active_range)) => range_eq(active_range, range),
-             active_ids,
-           )
-       );
   let frozen_outermost = frozen_ids |> ranged_ids_of |> outermost;
+  let pending =
+    PendingCode.to_draw(
+      ~syntax,
+      ~visible=
+        Option.map(visible, ~f=(rows: Globals.VisibleRows.t) =>
+          (rows.first, rows.last)
+        ),
+      ~show_active=show_active_eval,
+      pending_eval_ids,
+    );
   div_c(
     "incremental-highlights",
     List.concat_map(
@@ -1048,22 +1037,18 @@ let incr_eval =
       frozen_outermost,
     )
     @ List.concat_map(
-        ~f=
-          ((id, _)) =>
-            color(~syntax, ~font_metrics, ["incremental-pending"], id),
-        pending_inactive_ranges,
+        ~f=color(~syntax, ~font_metrics, ["incremental-pending"]),
+        pending.inactive,
       )
     @ List.concat_map(
         ~f=
-          ((id, _)) =>
-            color(
-              ~syntax,
-              ~font_metrics,
-              ~sweep=true,
-              ["incremental-pending", "incremental-active"],
-              id,
-            ),
-        active_ids,
+          color(
+            ~syntax,
+            ~font_metrics,
+            ~sweep=true,
+            ["incremental-pending", "incremental-active"],
+          ),
+        Option.to_list(pending.active),
       ),
   );
 };

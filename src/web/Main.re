@@ -386,6 +386,12 @@ let start = default_model => {
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
         );
+        /* After a scroll, a resize or another slide, and once what else is
+           drawn has its place */
+        if (Page.View.rows_moved(~font_metrics)) {
+          app_inject(Page.Update.Globals(Redraw))
+          |> Bonsai.Effect.Expert.handle(~on_exn=raise);
+        };
         model.model.current.current.globals.settings.core.statics
           ? Animation.go() : ();
       },

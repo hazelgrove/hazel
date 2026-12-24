@@ -980,6 +980,35 @@ module View = {
       ],
     );
 
+  /* What Globals.rows_on_screen gives in the view drawn last */
+  let rows_drawn: ref(Lazy.t(option(Globals.VisibleRows.t))) =
+    ref(lazy((None: option(Globals.VisibleRows.t))));
+
+  let measure_rows = (~font_metrics: FontMetrics.t): Globals.VisibleRows.t => {
+    let (scroll_top, client_height) =
+      JsUtil.code_viewport_geometry()
+      /* before the first frame: the top of the code */
+      |> Option.value(
+           ~default=(0., float_of_int(Dom_html.window##.innerHeight)),
+         );
+    Globals.VisibleRows.compute(
+      ~scroll_top,
+      ~client_height,
+      ~row_height=font_metrics.row_height,
+      (),
+    );
+  };
+
+  let rows_moved = (~font_metrics: FontMetrics.t): bool =>
+    Lazy.is_val(rows_drawn^)
+    && (
+      switch (Lazy.force(rows_drawn^)) {
+      | Some(_) as drawn =>
+        Globals.VisibleRows.changed(drawn, measure_rows(~font_metrics))
+      | None => false
+      }
+    );
+
   let main_view =
       (
         ~get_log_and: (string => unit) => unit,
@@ -1020,13 +1049,18 @@ module View = {
       );
     /* culling bounds apply only where the mode supports them (one
        cull-scope cell); elsewhere every cell renders unculled */
-    let editors_globals =
-      Editors.Model.supports_viewport_culling(model.editors)
-        ? globals
-        : {
-          ...globals,
-          visible_rows: None,
-        };
+    let culls = Editors.Model.supports_viewport_culling(model.editors);
+    rows_drawn :=
+      lazy(
+        culls
+          ? Some(measure_rows(~font_metrics=globals.font_metrics)) : None
+      );
+    let rows = rows_drawn^;
+    let editors_globals = {
+      ...globals,
+      visible_rows: culls ? globals.visible_rows : None,
+      rows_on_screen: () => Lazy.force(rows),
+    };
     let editors_view =
       Editors.View.view(
         ~globals=editors_globals,

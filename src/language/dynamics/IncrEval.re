@@ -164,6 +164,32 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
   acc^;
 };
 
+/* The surface ids that `stream` finishes, given what `finished` holds already:
+ * the ids `visible_ids` gives for both, less some that it gives for `finished`,
+ * and perhaps a few twice. An entry often lies inside another (every `let` of a
+ * chain is in the entry of the one before), so each walk stops where another
+ * entry begins, whose own walk covers the rest. Otherwise a chain costs the
+ * square of its length, in each batch. */
+let newly_finished_ids =
+    (~finished: t('state), stream: t('state)): list(Id.t) => {
+  let acc = ref([]);
+  let has_entry = id =>
+    Id.Map.mem(stream.entries, id) || Id.Map.mem(finished.entries, id);
+  Id.Map.iteri(stream.entries, ~f=(~key as root_id, ~data as entry) =>
+    if (!Id.Map.mem(finished.entries, root_id)) {
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let id = Exp.rep_id(e);
+        acc := [id, ...acc^];
+        /* the root's own id may be on more than one node */
+        Id.equal(id, root_id) || !has_entry(id) ? continue(e) : e;
+      };
+      let _ = TermBase.Exp.map_term(~f_exp, entry.prev_elab);
+      ();
+    }
+  );
+  acc^;
+};
+
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 

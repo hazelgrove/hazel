@@ -56,6 +56,7 @@ module Model: {
     visible_rows: option(VisibleRows.t),
     settings_filter: string,
     color_highlights: option(ColorSteps.colorMap),
+    rows_on_screen: unit => option(VisibleRows.t),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
