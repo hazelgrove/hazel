@@ -4121,9 +4121,7 @@ and applied_once =
     /* The hash does not tell how a `?` came about, nor by which names the
        argument was written, which what is given has in it. */
     switch (
-      List.find(found, ~f=((arg, _)) =>
-        equal_with_annotations(arg, t2)
-      )
+      List.find(found, ~f=((arg, _)) => equal_with_annotations(arg, t2))
     ) {
     | Some((_, normal)) => Some(normal)
     | None =>
@@ -4609,11 +4607,12 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
-/* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
+/* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
+   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the
    contexts, which showed in the scaling check. */
 let has_projection: t => bool =
-  somewhere(ty =>
+  somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
     | ProdProjection(_) => true
     /* No other form is one. */
@@ -4647,33 +4646,38 @@ let leave_scope =
       map_term(
         ~f_typ=
           (continue, ty) =>
-            TypWalk.visit(visits, ty, () =>
-              switch (term_of(ty)) {
-              | ProdProjection(_) when escapes(ty) =>
-                go(path_definition(inner, ty))
-              | ProdProjection(_)
-              | Unknown(_)
-              | Atom(_)
-              | DrvQuoteTy(_)
-              | Var(_)
-              | List(_)
-              | Arrow(_)
-              | Sum(_)
-              | Prod(_)
-              | Deferral
-              | Label(_)
-              | Parens(_)
-              | Projector(_)
-              | Rec(_)
-              | Poly(_)
-              | TypAbs(_)
-              | TypParamAp(_)
-              | TypTuple(_)
-              | ProofOf(_)
-              | ProdExtension(_)
-              | Sig(_)
-              | TypeMember(_) => continue(ty)
-              }
+            TypWalk.visit(
+              visits,
+              ty,
+              () => {
+                let ty = map_names(~f=go, ty);
+                switch (term_of(ty)) {
+                | ProdProjection(_) when escapes(ty) =>
+                  go(path_definition(inner, ty))
+                | ProdProjection(_)
+                | Unknown(_)
+                | Atom(_)
+                | DrvQuoteTy(_)
+                | Var(_)
+                | List(_)
+                | Arrow(_)
+                | Sum(_)
+                | Prod(_)
+                | Deferral
+                | Label(_)
+                | Parens(_)
+                | Projector(_)
+                | Rec(_)
+                | Poly(_)
+                | TypAbs(_)
+                | TypParamAp(_)
+                | TypTuple(_)
+                | ProofOf(_)
+                | ProdExtension(_)
+                | Sig(_)
+                | TypeMember(_) => continue(ty)
+                };
+              },
             ),
         ty,
       );

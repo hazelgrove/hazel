@@ -518,6 +518,11 @@ let shown_tests = [
     let (ctx, ty) = last(src);
     Alcotest.(check(string))("result", "Int", shown(ctx, ty));
   }),
+  shows(
+    "The argument of a name that discards it, out of the scope of its module",
+    "type Tag(a) = Int in let (a : ?, it) = (module M = { type T = Bool } in let p : ({ let x : Int }, Tag(M.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(Bool)",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
