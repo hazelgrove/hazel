@@ -42,6 +42,7 @@ let of_delim' =
         | _ when Token.is_llm_hole(token) => "llm-waiting"
         | _ when Token.is_explicit_hole(token) => "explicit-hole"
         | _ when Token.is_string(token) => "string-lit"
+        | _ when Token.is_quoted_label(token) => Sort.class_of(Label)
         /* operator-in-progress (`=` toward `=>`): an obligation
            mid-entry, not an inconsistency — same color as other
            incomplete delimiters (was error-red via "Any") */
