@@ -1131,25 +1131,36 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   | MultiHole(_) => (tp, [])
   };
 
-/* The one name a module can be given by a pattern, and where. */
-let rec module_name = (p: TermBase.Pat.t): option((Var.t, Id.t)) =>
-  switch (p.term) {
-  | Var(name) => Some((name, IdTagged.rep_id(p)))
-  | Asc(p, _)
-  | Parens(p)
-  | Projector(_, p) => module_name(p)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Ap(_) => None
+/* The one name a module can be given by a pattern, and where: that of the only
+   variable in it, as statics has it. */
+let module_name = (p: TermBase.Pat.t): option((Var.t, Id.t)) => {
+  let rec names = (p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Var(name) => [(name, IdTagged.rep_id(p))]
+    | Asc(p, _)
+    | Parens(p)
+    | Projector(_, p) => names(p)
+    | Tuple(ps) =>
+      List.concat_map(ps, ~f=entry => names(TupleEntry.value(entry)))
+    | ListLit(ps) => List.concat_map(ps, ~f=names)
+    | Cons(p1, p2) => names(p1) @ names(p2)
+    /* A function's parameter, or a constructor's argument: neither is given
+       the definition. */
+    | Ap(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | Constructor(_)
+    | LabelLit(_) => []
+    };
+  switch (names(p)) {
+  | [name] => Some(name)
+  | []
+  | [_, _, ..._] => None
   };
+};
 let rec module_name_of_mpat = (mp: TermBase.MPat.t): option((Var.t, Id.t)) =>
   switch (mp.term) {
   | Var(name) => Some((name, IdTagged.rep_id(mp)))
