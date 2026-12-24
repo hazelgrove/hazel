@@ -866,6 +866,32 @@ let incremental_literal_edit_nan_test =
     )
   );
 
+/* A cast that goes into a value keeps the value's id. Evaluated again with the
+   cast, `f` replaced the cache entry of its definition, so after an edit every
+   use of `f` had the cast of the one: `5` became `5 : Bool`. */
+let incremental_literal_edit_cast_value_test =
+  test_case(
+    "Incremental eval agrees with fresh eval where one use of a value is cast",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let f = fun y -> y in ((? : (Bool -> Bool) -> Int)(f), (fun z -> (f(z), 6))(5))",
+        "let x = case ? | 1 => fun _:((x=(), (), ())) -> 0 end in x(_, x, 0)(0)",
+      ],
+      ~f=program =>
+      List.iter([0, 1], ~f=literal_index =>
+        check_incremental_against_fresh_after_edit(
+          ~literal_index,
+          ~testable=testable_core_exp,
+          ~msg=program,
+          ~require_comparison=true,
+          parse_exp(program),
+        )
+      )
+    )
+  );
+
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
     fail("Yielding evaluation did not complete");
@@ -1165,6 +1191,7 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
+    incremental_literal_edit_cast_value_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {
