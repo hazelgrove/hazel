@@ -289,7 +289,8 @@ let is_recursive = (ty: Typ.t): bool =>
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
   | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Typ.is_more_precise(Ctx.empty, own, ty)
+    Option.is_some(Typ.meet(~labels_known=true, Ctx.empty, own, ty))
+    && Typ.is_more_precise(Ctx.empty, own, ty)
   | Some(_)
   | None => false
   };

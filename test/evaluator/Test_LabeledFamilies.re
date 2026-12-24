@@ -99,5 +99,70 @@ let tests = (
       "1",
       "let v : ? = abs_int in let w : (a=Int -> Int) = v in w.a(-1)",
     ),
+    Alcotest.test_case(
+      "a constructor function cast to a label hole stays stuck",
+      `Quick,
+      () => {
+        let check_stuck = (label, program) => {
+          let exp = Test_Statics_Prelude.parse_exp(program);
+          let (info_map, elab) =
+            Language.Statics.mk(
+              Language.CoreSettings.on,
+              Language.Builtins.ctx_init(Some(Int)),
+              exp,
+            );
+          Alcotest.(
+            check(
+              list(string),
+              label ++ ": no static errors",
+              [],
+              Haz3lcore.ErrorPrint.all(info_map),
+            )
+          );
+          let (res, _) =
+            Language.Evaluator.evaluate(
+              ~env=Language.Builtins.env_init,
+              elab,
+            );
+          let has_asc = ref(false);
+          let _ =
+            Language.Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  switch (Language.Exp.term_of(e)) {
+                  | Asc(_) => has_asc := true
+                  | _ => ()
+                  };
+                  continue(e);
+                },
+              res,
+            );
+          Alcotest.(
+            check(
+              bool,
+              label ++ ": cast on label hole must not be dropped",
+              true,
+              has_asc^,
+            )
+          );
+        };
+        check_stuck(
+          "monomorphic constructor function",
+          opt
+          ++ "let f : (a=Int) -> O((a=Int)) = S in "
+          ++ "let u : ? = f in "
+          ++ "let g : (?=Int) -> O((?=Int)) = u in "
+          ++ "let v : ? = g in v((a=1))",
+        );
+        check_stuck(
+          "polymorphic constructor function",
+          "type Box(T) = + Box(a=T) in "
+          ++ "let f : poly T -> (a=T) -> Box(T) = Box in "
+          ++ "let u : ? = f in "
+          ++ "let g : poly T -> (?=T) -> Box(T) = u in "
+          ++ "let v : ? = g in v@<Int>((a=1))",
+        );
+      },
+    ),
   ],
 );
