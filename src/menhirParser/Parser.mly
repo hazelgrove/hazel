@@ -34,16 +34,11 @@ let sumterm_of_typ (t : typ) : sumterm =
   | TypVar name -> Variant (name, None)
   | t -> BadEntry t
 
-(* A sum with a leading plus, from what follows the plus: one entry, or a sum
-   without the plus, which this then is. A parenthesized sum is a ParenTyp, so
-   it stays one entry. *)
-let led_by_plus t =
-  match sumterm_of_typ t with
-  | BadEntry (SumTyp _ as sum) -> sum
-  (* The empty sum by name, which the editor takes for the whole. *)
-  | BadEntry VoidType -> give_up ()
-  (* Only a bare inner sum has entries to give; anything else is one entry. *)
-  | entry -> SumTyp [entry]
+(* A sum with a leading plus, from what follows the plus: one entry, or a bare
+   binary sum without a leading plus yet. A sum that already has a leading plus
+   (`+ + A`), or a parenthesized sum, stays one bad entry, matching MakeTerm. *)
+let led_by_plus (t, is_bare_sum) =
+  if is_bare_sum then t else SumTyp [sumterm_of_typ t]
 
 (* Whether a type contains an unparenthesized form looser than `:` in the
    editor (leading `+`, bare `+` sums, `poly`, `rec`, or `⧖`) at its edge
@@ -625,12 +620,14 @@ typAtom:
    chain of holes sits outside everything else: sums, arrows and `...`
    (Test_Menhir's ConcaveMarker group). */
 typ:
-    | t = typ_no_hole { t }
-    | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ t1 t2 }
+    | t = typ_no_hole { fst t }
+    | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ t1 (fst t2) }
 
-/* ProdExtension (`...`) looser than arrow/projection/sum. */
+/* ProdExtension (`...`) looser than arrow/projection/sum.
+   Carries whether the top-level type is a bare binary sum (no leading `+`),
+   so `+ A + B` flattens it while `+ + A` and `+ + A + B` keep it as a bad entry. */
 typ_no_hole:
-    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
+    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { (ProdExtension(left_typ (fst t1), fst t2), false) }
     | t = typ_inner { t } %prec TYP_END
 
 (* A type with no infix operator, sum or binder at its top. *)
@@ -669,23 +666,18 @@ noLeadSumRest:
     | v = noLeadSumTerm; PLUS; rest = noLeadSumRest { v :: rest }
     | t = binderTyp(typ) { [BadEntry t] }
 
-(* The body every typ_inner variant shares; `self` is the variant itself, so
-   recursive positions stay in the same variant, and `outer` is the variant's
-   whole type, `...` and holes included, which a binder's body takes. *)
-%inline typ_core(self, outer):
-    | t = typ_proj { t } %prec TYP_END
-    | t = binderTyp(outer) { t }
-    | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
-
 typ_inner:
-    | t = typ_core(typ_inner, typ) { t }
-    (* A leading plus. What follows is one entry, or a sum without it, whose
-       entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
-    | PLUS; v = appliedVariant { SumTyp([v]) }
-    | PLUS; t = typ_no_hole { led_by_plus t }
+    | t = typ_proj { (t, false) }
+    | t = binderTyp(typ) { (t, false) }
+    | t1 = typ_inner; DASH_ARROW; t2 = typ_inner { (ArrowType(left_typ (fst t1), fst t2), false) }
+    (* A leading plus. What follows is one entry, or a bare sum without it,
+       whose entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`,
+       while `+ + A` and `+ + A + B` keep the inner sum as a bad entry. *)
+    | PLUS; v = appliedVariant { (SumTyp([v]), false) }
+    | PLUS; t = typ_no_hole { (led_by_plus t, false) }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. LR tells the head
        from a plain typ on the PLUS lookahead. *)
-    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest }
+    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { (sum_of h rest, true) }
 
 (* An expression ascription's type: typ without a top-level sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
@@ -703,7 +695,9 @@ exp_asc_body:
     | t1 = exp_asc_body; CONCAVE_HOLE; t2 = exp_asc_typ { hole_typ t1 t2 }
 
 exp_asc_typ_inner:
-    | t = typ_core(exp_asc_typ_inner, exp_asc_body) { t }
+    | t = typ_proj { t } %prec TYP_END
+    | t = binderTyp(exp_asc_body) { t }
+    | t1 = exp_asc_typ_inner; DASH_ARROW; t2 = exp_asc_typ_inner { ArrowType(left_typ t1, t2) }
 
 tupPatEntry:
     | p = pat {p}
