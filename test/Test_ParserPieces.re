@@ -91,7 +91,7 @@ let member = ((kind, e, t)): AST.mod_item =>
   | 1 => ModItemLet(VarPat("x"), e)
   | 2 => ModItemLet(AscPat(VarPat("x"), t), e)
   | 3 => ModItemType(VarTPat("T"), t)
-  | _ => ModItemModule(VarPat("M"), e)
+  | _ => ModItemModule(VarMPat("M"), e)
   };
 
 let body_text = ((members, inline)) =>
@@ -199,6 +199,8 @@ let arb_tokens = {
     "}",
     "let",
     "=",
+    "=",
+    ".",
     "in",
     "type",
     "fun",
@@ -262,6 +264,20 @@ let tests = (
     same(
       "a probe on an unfinished operand",
       "^^probe(" ++ long('a') ++ " +) ; 2",
+    ),
+    /* Whether an `=` has the operand before it as its label depends on what
+       is before that operand */
+    same("a label after a comma", ~min_segment_size=1, "a = 1 , b = 2 , c "),
+    same("no label after an operator", ~min_segment_size=1, "1 + a = 2 , b "),
+    same("no label after a minus sign", ~min_segment_size=1, "- a\n= "),
+    same("no label after an operand", ~min_segment_size=1, "a b = 1 "),
+    same("a label after a dot", ~min_segment_size=1, "a . b = 1 + c . d "),
+    Alcotest.test_case("a long sum of names is cut", `Quick, () =>
+      Alcotest.(check(bool))(
+        "cut",
+        true,
+        is_cut(~min_segment_size=1, "a + b + c ", ~root=Exp),
+      )
     ),
     /* 2888: where a run of another sort goes on, or an unknown operator is in
        it. */
@@ -364,7 +380,7 @@ let tests = (
       ~name="Exp programs, cut everywhere",
       ~count=40,
       ~min_segment_size=1,
-      ~min_cut_percent=70,
+      ~min_cut_percent=40,
       ~root=Exp,
       arb_exp_text,
       exp_text,

@@ -15,9 +15,21 @@ let mixed_labels : (Int, a=String, Float, flag=Bool) = (1, a="String Value", 2.5
 
 type Person = (String, age=Int, favorite_color=String) in
 
-# These labels can be automatically applied based on the type expectation #
+# In a tuple that is written out, labels that are left out are filled in from the type expectation #
 let alice : Person = ("Alice", 22, "Blue") in
 test alice.age == 22 end;
+
+# Where a tuple with a single label is expected, a value without that label is put into one #
+let origin = (x=0, y=0) in
+let start : (point=(x=Int, y=Int)) = origin in
+test start.point.x == 0 end;
+
+# But a tuple written there with labels of its own must have the expected label: #
+# (x=0, y=0) in place of origin is an error, as the label point is missing #
+let end_point : (point=(x=Int, y=Int)) = (point=(x=3, y=4)) in
+# So labels are inferred for tuples as they are written, where a type is expected. #
+# Giving such a tuple a name can change whether it is accepted. #
+# The same is true of the constructors of a sum type. #
 
 # Explicitly Labeled elements are automatically reordered #
 let bob : Person = (age=25, favorite_color="Red", "Bob") in
@@ -34,6 +46,19 @@ let more_people : [Person] = [
   make_person(age=23, "Mallory"),        # Labels Rearranging #
   make_person(consistent_variable_arg)   # Variables with labels #
 ] in
+
+# The arguments left by a partial application are given in the order of the `_`s, or by label #
+let make_aged = make_person(age=_, name=_) in
+let same_people : [Person] = [
+  make_aged(23, "Mallory"),
+  make_aged(name="Mallory", age=23)
+] in
+
+# A single argument left keeps its label too, unless a function of an argument without a label is expected #
+let named_eve = make_person(name="Eve", age=_) in
+let eve : Person = named_eve(age=30) in
+let eve_of_age : Int -> Person = make_person(name="Eve", age=_) in
+let eves : [Person] = map([30, 31], eve_of_age) in
 
 # Labeled args can also be inferred from the type signature #
 let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b in
@@ -122,12 +147,24 @@ let ^^statics(i) =
   omit_all_labels((a=1)) in
 ^^probe(i);
 
+# Only a tuple that is written out gets labels from a type. #
+# A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs #
+^^fold((
+  let with_labels : ? = (y=2, x=1) in
+  let reordered : (x=Int, y=Int) = with_labels in
+  ^^probe(reordered);
+  let without_labels : ? = (1, 2) in
+  let failed_cast : (x=Int, y=Int) = without_labels in
+  ^^probe(failed_cast)
+));
+
 # Static Errors #
 ^^fold((
   type duplicated_label = (a=Int, a=String) in
   let incorrect_sort = (1="hello") in
   let extra_label : (a=String, b=Int, Float) = (a="hello", b=3, c=1.) in
   let bad_projection = extra_label.d in
+  let missing_single_label : (point=(x=Int, y=Int)) = (x=0, y=0) in
   
   let missing_labels =
     select_labels((a=1, b=2, c=3), `a`, `z`);
