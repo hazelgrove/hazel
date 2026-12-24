@@ -376,10 +376,32 @@ let tab_case = (input, expected) =>
     },
   );
 
+/* a page draws all its editors a frame, each with its own program */
+let page_case =
+  test_case(
+    "a page's editors keep their completions",
+    `Quick,
+    () => {
+      let segs =
+        List.init(20, ~f=k =>
+          CorpusUtil.seg_of(Printf.sprintf("let a = %d in (a", k))
+        );
+      let frame = () =>
+        List.map(segs, ~f=CanonicalCompletion.for_editor(~root=Exp));
+      let first = frame();
+      check(
+        bool,
+        "the next frame's are the same",
+        true,
+        List.for_all2_exn(first, frame(), ~f=phys_equal),
+      );
+    },
+  );
+
 let tests = [
   (
     "FrameCompletion",
-    [zips_agree_case, ...engine_seg_cases]
+    [page_case, zips_agree_case, ...engine_seg_cases]
     @ [
       inspector_case("(let x : Int = ¦\nlet y = 2 in y)", "Int"),
       inspector_case("(let f(x : Int) : Bool = ¦\nlet y = 2 in y)", "Bool"),

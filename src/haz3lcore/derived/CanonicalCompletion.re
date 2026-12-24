@@ -2918,18 +2918,28 @@ let complete_items = (~sort, seg: Segment.t): completion_result => {
 
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch: per item, so one edit
-   recompletes one item. The last segment's result is kept: a frame's
-   readers, and re-renders that change no segment, ask for the same one.
+   recompletes one item. The last segments' results are kept: a frame's
+   readers, and re-renders that change no segment, ask for the same ones,
+   one for each editor of a page.
    [root]: the editor's, at which semantics reads the program too, so the
    chips show the `;`s semantics synthesizes */
-let last_for_editor: ref(option((Segment.t, Sort.t, completion_result))) =
-  ref(None);
-let for_editor = (~root: Sort.t, seg: Segment.t): completion_result =>
-  switch (last_for_editor^) {
-  | Some((last, last_root, r))
-      when phys_equal(last, seg) && Sort.equal(last_root, root) => r
-  | _ =>
-    let r = complete_items(~sort=root, seg);
-    last_for_editor := Some((seg, root, r));
+let recent_for_editor: ref(list((Segment.t, Sort.t, completion_result))) =
+  ref([]);
+/* more than a page has editors */
+let max_recent = 64;
+let for_editor = (~root: Sort.t, seg: Segment.t): completion_result => {
+  let asked = ((s, r, _)) => phys_equal(s, seg) && Sort.equal(r, root);
+  switch (recent_for_editor^) {
+  | [(_, _, r) as last, ..._] when asked(last) => r
+  | recent =>
+    let (found, others) = List.partition_tf(recent, ~f=asked);
+    let r =
+      switch (found) {
+      | [(_, _, r), ..._] => r
+      | [] => complete_items(~sort=root, seg)
+      };
+    recent_for_editor :=
+      [(seg, root, r), ...List.take(others, max_recent - 1)];
     r;
   };
+};

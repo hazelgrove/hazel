@@ -83,5 +83,5 @@ let complete_item_uncached:
 /* complete_segment_deep, per item: a complete item comes back physically
    unchanged, and an edit recompletes only its own item */
 let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
-/* [root]: the editor's root sort. The last segment's result is kept */
+/* [root]: the editor's root sort. The last segments' results are kept */
 let for_editor: (~root: Sort.t, Segment.t) => completion_result;
