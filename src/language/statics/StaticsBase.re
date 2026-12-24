@@ -118,20 +118,42 @@ module Map = {
      enclosing `ProdProjection`'s carrier — so we need the map to
      walk to it. Other forms route through the pure
      `Info.get_binding_site`. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+  let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (Info.get_binding_site(info)) {
     | Some(_) as b => b
     | None => label_binding_site(m, info)
     };
 
+  /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
+     of its label: at the label, the caret indicates the projection. */
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (info) {
+    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+      Option.bind(
+        lookup(Label.rep_id(label), m),
+        ~f=own_binding_site_of(m),
+      )
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => own_binding_site_of(m, info)
+    };
+
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
-     itself. Deduplication is handled by accumulating into an `Id.Set`. */
+     itself. Of a projected type only the label is one, not the projection.
+     Deduplication is handled by accumulating into an `Id.Set`. */
   let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
     Id.Map.fold(
       m,
       ~init=Id.Set.singleton(binding_id),
       ~f=(~key as id, ~data as info, acc) =>
-      switch (binding_site_of(m, info)) {
+      switch (own_binding_site_of(m, info)) {
       | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
       | _ => acc
       }

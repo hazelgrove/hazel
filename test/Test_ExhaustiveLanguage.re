@@ -550,10 +550,7 @@ let constructor_map_equal_law = {
       switch (QCheck.Gen.int_range(0, 2, st)) {
       | 0 => m
       | 1 =>
-        ConstructorMap.map_preserving(
-          _ => QCheck.Gen.int_range(0, 1, st),
-          m,
-        )
+        ConstructorMap.map_preserving(_ => QCheck.Gen.int_range(0, 1, st), m)
       | _ => map(st)
       };
     (m, other);
