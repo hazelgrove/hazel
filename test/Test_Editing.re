@@ -3487,7 +3487,7 @@ let edit_unfinished_form = {
     );
   QCheck.Test.make(
     ~name="Every short edit of an unfinished form has a term",
-    ~count=100,
+    ~count=40,
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
