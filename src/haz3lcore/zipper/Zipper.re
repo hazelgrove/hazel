@@ -45,6 +45,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
 let caret_to_start = (z: t): t => {
   ...unzip(~direction=Left, zip(z)),
   refractors: z.refractors,
+  clamped_comments: z.clamped_comments,
 };
 
 let regrout = (d: Direction.t, z: t): t => {

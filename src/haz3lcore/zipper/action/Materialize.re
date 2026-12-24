@@ -8,6 +8,7 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   let z0: Zipper.t = {
     ...Zipper.unzip(~direction=Left, seg),
     refractors: z.refractors,
+    clamped_comments: z.clamped_comments,
   };
   switch (anchor) {
   | Some((p, d)) =>

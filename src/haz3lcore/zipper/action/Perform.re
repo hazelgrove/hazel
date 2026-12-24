@@ -319,6 +319,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
     let z = {
       ...Zipper.unzip(~direction=Left, segment),
       refractors: z.refractors,
+      clamped_comments: z.clamped_comments,
     };
     let z =
       Move.to_point(~measured, ~goal=shift(anchor), z)
