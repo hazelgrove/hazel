@@ -1298,9 +1298,14 @@ and uexp_to_info_map_core =
       let elem = MatchedTyp.list_tolerant(ctx);
       let go_head = (~beside) =>
         go(~ana=head_ana_ty, ~beside=beside_with(~f=elem, beside), hd);
+      /* As in a full pass, but for one thing: the tail tells a head that has a
+         constructor what stands beside it, and so goes first. The type is the
+         head's; only its syn type can then lack what the head says of the
+         tail, which nothing reads of a pass for the type alone. */
+      let beside =
+        only_type ? look_for_constructors([hd], beside) : beside;
       let (hd, hd_elab, tl, tl_elab, m) =
-        if (only_type) {
-          /* The type is the head's, so here the tail goes first and tells it. */
+        if (only_type && has_constructor(beside, hd)) {
           let (tl, tl_elab, m) = go(~ana, ~beside, tl, m);
           let beside =
             beside_with(

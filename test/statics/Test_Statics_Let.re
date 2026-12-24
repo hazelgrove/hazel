@@ -364,6 +364,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map2(sp("(fun %s -> %s)"), name, e),
         map3(sp("(if %s then %s else %s)"), small, small, e),
         map2(sp("[%s, %s]"), small, e),
+        map2(sp("(%s :: [%s])"), small, e),
         map(sp("M.%s"), name),
       ]);
     oneof_weighted([
@@ -979,6 +980,9 @@ let tests = (
   @ List.map(
       ~f=((what, code)) => type_only_agrees(what, code),
       [
+        /* The head's type makes another of the tail. */
+        ("a cons to a labeled head", "let z : (a=?) = 1 in z :: [7]"),
+        ("a cons to a poly", "let z : poly p -> ? = 7 in z :: [7]"),
         /* The definition says the type. */
         ("a let that is not ascribed", "let y = (a=1) in y"),
         ("a let ascribed in part", "let (x : Int, y) = (1, (a=1)) in y"),
