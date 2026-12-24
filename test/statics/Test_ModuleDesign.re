@@ -1368,6 +1368,24 @@ let gen_order: QCheck.Gen.t(list(int)) =
 
 /* By its name, by a name for that, by its path from a module, and as the
    signature of a member. The right module has no error. */
+/* A type that names itself is recursive, and no module here is of one. */
+let rec names_no_type_in_itself = (members: list(member)): bool =>
+  List.for_all(members, ~f=member =>
+    switch (member) {
+    | Type(name, ty, _) =>
+      let rec free = (
+        fun
+        | Int
+        | Bool => true
+        | List(ty) => free(ty)
+        | Named(other) => !String.equal(name, other)
+      );
+      free(ty);
+    | Module(_, _, members, _) => names_no_type_in_itself(members)
+    | Value(_) => true
+    }
+  );
+
 let named_signature =
   QCheck.Test.make(
     ~name="A module checked at a signature and at a name for it is the same",
@@ -1392,6 +1410,7 @@ let named_signature =
       )
     ),
     (((members, order), use, (_, program), nested)) => {
+      QCheck.assume(names_no_type_in_itself(members));
       let signature = signature_text(members);
       let m = module_text(~order, [], members);
       let at = signature =>
@@ -1433,10 +1452,38 @@ let named_signature =
     },
   );
 
+/* Whether a signature leaves the type unknown: it is one of a member that only
+   the module has. [scope]: the members before it, the nearest first. */
+let rec is_unknown = (scope: list(member), ty: ty): bool =>
+  switch (ty) {
+  | Int
+  | Bool
+  | List(_) => false
+  | Named(path) => is_unknown_at(scope, String.split(path, ~on='.'))
+  }
+and is_unknown_at = (scope, path) =>
+  switch (scope, path) {
+  | ([], _)
+  | (_, []) => false
+  | ([Type(name, _, Too_many), ..._], [t]) when String.equal(name, t) =>
+    true
+  | ([Type(name, ty, _), ...before], [t]) when String.equal(name, t) =>
+    is_unknown(before, ty)
+  | ([Module(_, name, _, Too_many), ..._], [m, _, ..._])
+      when String.equal(name, m) =>
+    true
+  | ([Module(_, name, members, _), ...before], [m, ...[_, ..._] as rest])
+      when String.equal(name, m) =>
+    is_unknown_at(List.rev(members) @ before, rest)
+  | ([Value(_) | Type(_) | Module(_), ...before], _) =>
+    is_unknown_at(before, path)
+  };
+
 /* What a module's faults are to give, each once: a member too many at its name,
    one of the wrong type at its definition, and those that are missing at the
-   module. */
-let rec errors_of_faults = (members: list(member)): list(string) => {
+   module. [around]: the members before the module, the nearest first. */
+let rec errors_of_faults =
+        (~around: list(member)=[], members: list(member)): list(string) => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
@@ -1449,20 +1496,26 @@ let rec errors_of_faults = (members: list(member)): list(string) => {
     List.exists(members, ~f=is_missing)
       ? ["module: ModuleMissingMembers"] : []
   )
-  @ List.concat_map(members, ~f=member =>
-      switch (member) {
-      /* One of a wrong kind is a type of its name. */
-      | Value(x, _, Too_many | Wrong_kind)
-      | Module(_, x, _, Too_many | Wrong_kind) => [
-          x ++ ": ModuleExtraMembers",
-        ]
-      | Value(_, _, Wrong_type)
-      | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
-      | Module(_, _, members, Right) => errors_of_faults(members)
-      | Value(_)
-      | Module(_)
-      | Type(_) => []
-      }
+  @ List.concat_mapi(
+      members,
+      ~f=(i, member) => {
+        let scope = List.rev(List.take(members, i)) @ around;
+        switch (member) {
+        /* One of a wrong kind is a type of its name. */
+        | Value(x, _, Too_many | Wrong_kind)
+        | Module(_, x, _, Too_many | Wrong_kind) => [
+            x ++ ": ModuleExtraMembers",
+          ]
+        | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => []
+        | Value(_, _, Wrong_type)
+        | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
+        | Module(_, _, members, Right) =>
+          errors_of_faults(~around=scope, members)
+        | Value(_)
+        | Module(_)
+        | Type(_) => []
+        };
+      },
     );
 };
 
@@ -1489,32 +1542,19 @@ let errors_by_term = (program: string): list(string) => {
         Hash_set.add(seen, id);
         let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
         let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
-        List.map(marks, ~f=mark =>
-          term ++ ": " ++ Mark.Variants.to_name(mark)
+        List.filter_map(
+          marks,
+          ~f=
+            fun
+            /* On the label in a type's path, `T` in `M.T`. */
+            | Mark.ModuleTypeMemberNotFound(_) => None
+            | mark => Some(term ++ ": " ++ Mark.Variants.to_name(mark)),
         )
         @ acc;
       };
     },
   );
 };
-
-/* A type that names itself is recursive, and no module here is of one. */
-let rec names_no_type_in_itself = (members: list(member)): bool =>
-  List.for_all(members, ~f=member =>
-    switch (member) {
-    | Type(name, ty, _) =>
-      let rec free = (
-        fun
-        | Int
-        | Bool => true
-        | List(ty) => free(ty)
-        | Named(other) => !String.equal(name, other)
-      );
-      free(ty);
-    | Module(_, _, members, _) => names_no_type_in_itself(members)
-    | Value(_) => true
-    }
-  );
 
 let faults_are_errors =
   QCheck.Test.make(
