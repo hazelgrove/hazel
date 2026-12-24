@@ -79,6 +79,29 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
+/* A saved program can have a probe on a labeled entry: put it on the value. */
+let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  List.fold_left(
+    ~f=
+      (z, (id, entry)) => {
+        let value_id = ProbeTargets.entry_to_value(id, info_map);
+        Id.equal(id, value_id)
+          ? z
+          : Zipper.update_manuals(
+              manuals =>
+                List.Assoc.add(
+                  List.Assoc.remove(manuals, id, ~equal=Id.equal),
+                  value_id,
+                  entry,
+                  ~equal=Id.equal,
+                ),
+              z,
+            );
+      },
+    ~init=z,
+    z.refractors.manuals,
+  );
+
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
   let row_to_probes =

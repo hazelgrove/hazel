@@ -1,5 +1,6 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
- * collision cleanup, dead-pin drop, ephemeral regeneration, and
+ * probes on entries moved to their values, collision cleanup, dead-pin drop,
+ * ephemeral regeneration, and
  * sample-focus resolution/alignment against the latest dynamics.
  *
  * WHAT A LINE SHOWS (Shown.of_run)
@@ -448,10 +449,10 @@ let editor_effects =
     )
     : Zipper.t =>
   z
-  |> ProbePerform.changing_probes(
-       ~syntax,
-       ~info_map,
-       ProbePerform.remove_colliding_probes(~syntax),
+  |> ProbePerform.changing_probes(~syntax, ~info_map, z =>
+       z
+       |> ProbePerform.move_probes_to_values(~info_map)
+       |> ProbePerform.remove_colliding_probes(~syntax)
      )
   |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map, ~dynamics)
   |> settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
