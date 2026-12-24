@@ -63,6 +63,23 @@ type refinement =
   | Same
   | To(Typ.t);
 
+/* What a constructor's own type and the one it is ascribed say together. Two
+   signatures of which one has a hole item never meet for good, as an item in its
+   place could be a member that the other lacks. Of an argument that is a module its
+   own cast finds out, and waits if it has to ([seal]); so here such signatures only
+   have to meet, and the rest of the two types for good. */
+let meet_of_sums = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
+  if (Typ.has_hole_item(ty_con) || Typ.has_hole_item(ty)) {
+    let* _ =
+      meet_for_good(
+        Typ.hole_signatures_to_unknown(ty_con),
+        Typ.hole_signatures_to_unknown(ty),
+      );
+    Typ.meet(Ctx.empty, ty_con, ty);
+  } else {
+    meet_for_good(ty_con, ty);
+  };
+
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
@@ -84,7 +101,7 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
   let compute = () => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
-    let+ met = meet_for_good(ty_con, ty);
+    let+ met = meet_of_sums(ty_con, ty);
     Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
   };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
@@ -901,10 +918,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | Some(Same)
         | None => None
         };
+      let ascribed = m;
       let m = Option.value_map(refined, ~default=m, ~f=snd);
       switch (ConstructorMap.get_entry(c, m)) {
       | Some(Some(t')) =>
-        let payload' = recur(Asc(payload, t') |> DHExp.fresh);
+        /* A module that goes through a signature with a hole item is cast to that
+           one: what it says together with the constructor's no longer has the
+           hole. */
+        let ty_payload =
+          switch (ConstructorMap.get_entry(c, ascribed)) {
+          | Some(Some(ty)) when Typ.has_hole_item(ty) => ty
+          | Some(_)
+          | None => t'
+          };
+        let payload' = recur(Asc(payload, ty_payload) |> DHExp.fresh);
         let con' =
           switch (refined) {
           | None => con

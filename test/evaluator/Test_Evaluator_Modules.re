@@ -758,6 +758,51 @@ let test_hole_items_through_unknown =
     )
   );
 
+/* As the argument of a constructor a module goes through what it goes through
+   elsewhere, whether the sum's type has a hole or not. */
+let test_modules_in_sums =
+  test_case(
+    "A module in a sum goes through ? and hole items as one outside does",
+    `Quick,
+    () => {
+      let types = {|type S = + A({ let x : Int }) + B(?) in type H = + A({ let x : Int; ? }) + B(Int) in type U = + A(?) + B(Int) in type Y = + A({ let y : Int }) + B(Int) in |};
+      let x = {| | A(m) => m.x | B(_) => 0 end|};
+      List.iter(
+        [
+          /* Statics knows the module, whatever else in the sum is `?`. */
+          (
+            "1",
+            {|let m : S = A({ let x = 1; ? }) in let n : S = m in case n|} ++ x,
+          ),
+          (
+            "1",
+            {|let m : S = A({ let x = 1 }) in let n : ? = m in let k : S = n in case k|}
+            ++ x,
+          ),
+          /* A signature with a hole item. */
+          ("A({ let x = 1 })", {|(A({ let x = 1 }) : H)|}),
+          ("A({ let x = 1 })", {|((A({ let x = 1; let y = 2 }) : H) : S)|}),
+          /* A hole item that went through `?`. */
+          (
+            "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+            {|let n : ? = (A({ let x = 1; ? }) : U) in case (n : S)|} ++ x,
+          ),
+          (
+            "1",
+            {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ x,
+          ),
+          /* No module of the other type. */
+          (
+            "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
+            {|((A({ let x = 1 }) : S) : ?) : Y|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, types ++ program)
+      );
+    },
+  );
+
 /* The items that ran before the one a module is stuck on, and those after the last
    one that runs, mention the names that are in scope where they are. */
 let test_names_in_items_that_do_not_run =
@@ -1116,6 +1161,7 @@ let tests = (
     test_hole_item_stays,
     test_casts_through_unknown,
     test_hole_items_through_unknown,
+    test_modules_in_sums,
     test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
     test_hole_item_annotation_closed,

@@ -345,6 +345,9 @@ module that has a hole item (`Ascriptions.through_unknown`). Where nothing goes
 through `?`, statics has said what the members are: `let m : { let x : Int } = { let
 x = 1; ? } in m.x` is 1, and a member that the module lacks is `?` at its type. A
 member that a hole signature does not declare is as one that went through `?`.
+A module that is a constructor's argument does the same: the sum types only have to
+agree but for signatures with a hole item (`Ascriptions.meet_of_sums`), and the
+argument's own cast decides.
 
 `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized
