@@ -15,9 +15,151 @@ let steps_to = (expected: string, src: string) =>
     full_small_step_reduction(elaborate(parse_exp(src))),
   );
 
+/* Each program has the value, and no static errors. */
+let have_values = (programs: list((string, string))) =>
+  List.iter(
+    programs,
+    ~f=((value, program)) => {
+      let (info_map, elab) =
+        StandaloneProgram.statics_and_elab(parse_exp(program));
+      check(
+        list(string),
+        program ++ ": static errors",
+        [],
+        Haz3lcore.ErrorPrint.all(info_map),
+      );
+      evaluation_test(program, parse_exp(value), elab);
+    },
+  );
+
 let tests = (
   "Evaluator.ImplicitQuantification",
   [
+    test_case(
+      "a signature of one line, bound by a let or inside a module", `Quick, () =>
+      have_values([
+        (
+          "1",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in m.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M = { module N : { let id : a -> a } = { let id = fun x -> x } } in M.N.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M = { module N = { module O : { let id : a -> a } = { let id = fun x -> x } } } in M.N.O.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M : { let n : { let id : a -> a } } = { let n = { let id = fun x -> x } } in M.n.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "let m : { let id : a -> a } = if true then { let id = fun x -> x } else { let id = fun y -> y } in m.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "let m : { let f : (l = a) -> a } = { let f(l = x) = x } in m.f@<Int>(1)",
+        ),
+        (
+          "1",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : (id = poly b -> b -> b) = m in n.id@<Int>(1)",
+        ),
+      ])
+    ),
+    test_case(
+      "a value lifted into a tuple of one label with a quantified type",
+      `Quick,
+      () =>
+      have_values([
+        ("1", "let t : (l = a -> a) = fun x -> x in (t@<Int>).l(1)"),
+        ("1", "let t : (l = a -> a) = (l = fun x -> x) in (t@<Int>).l(1)"),
+        ("1", "let t : (l = poly a -> a -> a) = fun x -> x in t.l@<Int>(1)"),
+        ("1", "let t : (o = (i = a -> a)) = fun x -> x in (t@<Int>).o.i(1)"),
+        (
+          "1",
+          "let t : (l = a -> a) = if true then fun x -> x else (l = fun x -> x) in (t@<Int>).l(1)",
+        ),
+        (
+          "0",
+          "let t : (l = Option(a)) = None in case (t@<Int>).l | None => 0 | Some(n) => n end",
+        ),
+        (
+          "0",
+          "let t : (l = poly a -> Option(a)) = None in case t.l@<Int> | None => 0 | Some(n) => n end",
+        ),
+        (
+          "1",
+          "let id : a -> a = fun x -> x in let t : (l = poly b -> b -> b) = id in t.l@<Int>(1)",
+        ),
+        (
+          "(l=1)",
+          "let id : a -> a = fun x -> x in let t : (l = Int) = id@<(l = Int)>(1) in t",
+        ),
+      ])
+    ),
+    test_case(
+      "fields of quantified types, in the order of the type", `Quick, () =>
+      have_values([
+        (
+          "(1, 3)",
+          "let t : (id = a -> a, n = Int) = (n = 3, id = fun x -> x) in ((t@<Int>).id(1), (t@<Int>).n)",
+        ),
+        (
+          "(1, 3)",
+          "let t : (id = poly a -> a -> a, n = Int) = (n = 3, id = fun x -> x) in (t.id@<Int>(1), t.n)",
+        ),
+        (
+          "(true, 1)",
+          "let f : (l = a, m = b) -> (b, a) = fun (m = x, l = y) -> (x, y) in f@<Int, Bool>(1, true)",
+        ),
+        (
+          "(true, 1)",
+          "let f = fun (x : a, l = y : b) -> (y, x) in f@<Int, Bool>(l = true, 1)",
+        ),
+      ])
+    ),
+    test_case("a partial application of a quantified function", `Quick, () =>
+      have_values([
+        (
+          "1",
+          "let f : (l = a) -> a = fun p -> p.l in let g = f@<Int>(_) in g(1)",
+        ),
+        (
+          "1",
+          "let f : (l = a, m = b) -> a = fun p -> p.l in let g = f@<Int, Bool>(m = _, l = 1) in g(true)",
+        ),
+      ])
+    ),
+    test_case("type functions at quantified arguments", `Quick, () =>
+      have_values([
+        (
+          "1",
+          "type F(x) = (l = x) in let f : F(a -> a) = fun y -> y in (f@<Int>).l(1)",
+        ),
+        (
+          "1",
+          "type F(x) = (l = x) in let f : F(poly a -> a -> a) = fun y -> y in f.l@<Int>(1)",
+        ),
+        (
+          "true",
+          "type F(x) = (l = poly a -> x -> a -> a) in let f : F(b) = fun y -> fun z -> z in (f@<Int>).l@<Bool>(1)(true)",
+        ),
+        (
+          "true",
+          "type F(x) = poly a -> (l = x -> a -> a) in let f : F(b) = fun y -> fun z -> z in ((f@<Int>)@<Bool>).l(1)(true)",
+        ),
+        (
+          "2",
+          "type T(x) = L + N(l = x, k = T(x)) in let size : T(a) -> Int = fun t -> case t | L => 0 | N(l = _, k = r) => 1 + size@<a>(r) end in size@<Int>(N(k = N(1, L), l = 2))",
+        ),
+        (
+          "1",
+          "type S(t) = { let mk : t -> a -> t } in module M : S(Int) = { let mk = fun x -> fun y -> x } in M.mk@<Bool>(1)(true)",
+        ),
+      ])
+    ),
     test_case("a quantified module definition can be instantiated", `Quick, () =>
       parse_and_evaluate_test("[]", {|module m : [a] = [] in m@<Int>|})
     ),

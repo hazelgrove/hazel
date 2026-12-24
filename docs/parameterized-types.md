@@ -331,7 +331,8 @@ displayed (inspector, evaluation results, stepper, and probes).
 
 `typfun` is a keyword everywhere. `poly`, `abs` and `rec` are keywords in
 type positions. So that `abs` reads only as the type-function keyword, the
-integer absolute-value builtin is called `abs_int` (next to `abs_float`).
+integer absolute-value builtin is called `abs_int` (next to `abs_float`). A
+label with one of these names is printed in backticks.
 
 ## Naming
 
@@ -339,7 +340,7 @@ integer absolute-value builtin is called `abs_int` (next to `abs_float`).
 |---|---|---|
 | Type-level: parameterized type applied to args — `Either(Int, Bool)` | `Typ.TypParamAp(typ_t, typ_t)` | "Type parameter application" |
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
-| Deferred argument slot — `_` in `Result(String, _)` | `Typ.ExplicitNonlabel` in a `TypParamAp` argument | "Deferred type argument" |
+| Deferred argument slot — `_` in `Result(String, _)` | `Typ.Deferral`, only a slot of a `TypParamAp` argument | "Deferred type argument" |
 | Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
 | Value-level type abstraction — `typfun a -> e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
 | Binder list — `a, b` in `poly a, b -> t` | `TPat.Tuple(list(tpat_t))` | "Type binder tuple" |
@@ -381,7 +382,8 @@ of the argument:
 - `T(a=Int, b)` → `TypParamAp(T, TypTuple([Prod([a=Int]), b]))` — a labeled
   argument is a tuple of one label, as it is in `T(a=Int)`. So a label is
   never an argument by itself, and `T(a=Int, a=Bool)` repeats none. The
-  explicitly unlabeled `T(_ = Int, b)` still has the argument `Int`.
+  same goes for `T(_ = Int, b)`, whose argument is the tuple `(_ = Int)`, and
+  not `Int`.
 
 `MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
@@ -534,7 +536,8 @@ that is not applied where it stands is elaborated under a cast to its own type,
 cast: other casts go on top of it, and what is left where the constructor is
 called casts the argument (`Ascriptions.cast_function`, `cast_constructor` for a
 `poly`), as for a builtin. That is no step of the program, and this one cast is
-not shown. At runtime a constructor without an argument that is ascribed a more
+not shown. (A partial application has a cast to its own type too. That one is
+shown, as nothing else in the value says what type it has.) At runtime a constructor without an argument that is ascribed a more
 precise type takes that type on: `None : Option(?)` at `Option(Int -> Int)`
 holds functions from there on.
 
@@ -639,6 +642,21 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
   results meets and unfolds them correctly even after the original
   `type List(a) = …` alias has been stripped from the elaboration.
 
+### Labeled tuples
+
+A type function that gives a labeled tuple is one at its arguments: with
+`type Box(a) = (x = a)`, a lone `1` at `Box(Int)` is lifted into `(x = 1)`. A
+recursive type that unrolls to a labeled tuple is one where a tuple is taken
+apart: at `.`, at `...` and by a pattern. But nothing is lifted into it: with
+`type B(a) = (v = [B(a)])`, `(v = [])` is a `B(Int)` and `[]` is not, as
+lifting into `type R = (x = R)` would have no end.
+
+The meet of two tuples lines their entries up by what each says of its label
+(`TupleEntry.line_up_all`), and then meets their types as any others. An entry
+that takes no label takes none for any argument: in `F(?)` with
+`type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
+be labeled (`TupleEntry.map_type`).
+
 ### Loops
 
 A recursive type stands for a type only when it is *contractive*: the head of
@@ -660,8 +678,10 @@ on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
-`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
-used only in part, as in `a.x`, counts as a whole: two types can then be told
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. An
+entry `a.x` of a parameter, or of a variable of a `poly`, is an error and is `?`
+(`Kinding`), as it cannot be known where it is written. A parameter used only in
+part, as in `P(a).x` inside `P`, counts as a whole: two types can then be told
 apart that are the same, never the other way round. Of two arguments
 that do not matter, the meet keeps one if they are the same or the other is `?`,
 and has `?` if not.
@@ -688,12 +708,19 @@ asked too, as it may not be at the arguments it has.
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
+One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
+deferred, which no program has a reason to write.
 
 If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not, and is limited, by all the work it
-takes: pairs, reductions and unrollings (`TypWalk.work`). Past the limit two
+pairs, and this ends. Otherwise it may not. So what is below a function that is
+called again in another pair is limited, by all the work it takes: pairs,
+reductions and unrollings (`TypWalk.work`). Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this.
+there is no simple way to decide this. An argument that does not matter counts
+as one that does where it is inside another argument, as `Ph([b])` in
+`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
+parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
+grows there, the limit is reached.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and

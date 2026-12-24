@@ -24,6 +24,7 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
     view: View.t,
@@ -52,6 +53,7 @@ module ViewCache = {
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
+          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -80,11 +82,14 @@ module ViewCache = {
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(id),
         status,
         model,
         view,
       },
     );
+
+  let clear = () => Hashtbl.clear(cache);
 
   let hits = ref(0);
   let misses = ref(0);
@@ -174,6 +179,7 @@ module Model = {
     error,
     warning,
     kind: p.kind,
+    editor_active,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -262,12 +268,17 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      { kind, sort, indication, selected, error, warning }: Model.status,
+      ~id: Id.t,
+      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
+  @ (
+    editor_active && Option.is_some(OpenMenu.of_probe(id))
+      ? ["has-open-menu"] : []
+  )
   @ (
     switch (indication) {
     | Some(d) => ["indicated", Direction.show(d)]
@@ -294,7 +305,7 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~id, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the
@@ -382,6 +393,7 @@ let simple_code =
     (
       ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~background=false,
+      ~bare=false,
       ~classes=?,
       font_metrics,
       _sort,
@@ -427,7 +439,9 @@ let simple_code =
     };
   div(
     ~attrs=[Attr.class_("code")],
-    [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
+    bare
+      ? code
+      : [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
   );
 };
 
@@ -453,6 +467,7 @@ let flex_code =
       ~font_metrics,
       ~background=?,
       ~text_only=false,
+      ~bare=?,
       ~classes=?,
       sort,
       segment,
@@ -462,6 +477,7 @@ let flex_code =
     : simple_code(
         ~core_settings,
         ~background?,
+        ~bare?,
         ~classes?,
         font_metrics,
         sort,
@@ -473,6 +489,7 @@ let flex_code =
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
+      make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       {
@@ -526,18 +543,23 @@ let mk_view =
               |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
-              inject(Project(Focus(target_idx, Probe, None)))
+              Effect.Many([
+                make_active,
+                inject(Project(Focus(target_idx, Probe, None))),
+              ])
             | None => Effect.Ignore
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
+        view_seg:
+          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
             ~core_settings,
             ~font_metrics,
             ~background?,
             ~classes?,
             ~text_only?,
+            ~bare?,
             sort,
             segment,
           ),
@@ -578,6 +600,7 @@ let split_views =
   let views =
     mk_view(
       inject,
+      make_active,
       font_metrics,
       ~core_settings,
       projector_data,

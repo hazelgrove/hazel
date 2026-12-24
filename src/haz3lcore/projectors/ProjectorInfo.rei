@@ -4,6 +4,10 @@ let seg_settings:
    on and off. */
 let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
+/* The pinned span's step interval, when a sample resolves it. */
+let pinned_interval:
+  (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
+  option((int, int));
 let mk_info:
   (
     ~show_implicit_quantifiers: bool,

@@ -71,6 +71,18 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
 /* built once each: mk_info runs for every projector on every frame */
 let utility_shown = mk_utility(~show_implicit_quantifiers=true);
 let utility_hidden = mk_utility(~show_implicit_quantifiers=false);
+/* The pinned span's step interval, when a sample resolves it. */
+let pinned_interval =
+    (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
+    : option((int, int)) =>
+  switch (sample_focus.pinned_span) {
+  | None => None
+  | Some(r) =>
+    Dynamics.Map.lookup(r.probe_id, dynamics)
+    |> Option.value(~default=[])
+    |> List.find(~f=s => Sample.ref_matches(r, s))
+    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
+  };
 
 let mk_info =
     (
@@ -88,20 +100,11 @@ let mk_info =
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>
-      let pinned_interval =
-        switch (sample_focus.pinned_span) {
-        | None => None
-        | Some(r) =>
-          Dynamics.Map.lookup(r.probe_id, dynamics)
-          |> Option.value(~default=[])
-          |> List.find(~f=s => Sample.ref_matches(r, s))
-          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-        };
       Some({
         samples,
         sample_focus,
-        pinned_interval,
-      });
+        pinned_interval: pinned_interval(~sample_focus, dynamics),
+      })
     | None => None
     },
   elaborated: {

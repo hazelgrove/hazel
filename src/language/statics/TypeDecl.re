@@ -76,7 +76,13 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       let body = Kinding.erase_kind_errors(~any_kind=true, ctx_def, def);
+       let body =
+         Kinding.erase_kind_errors(
+           ~any_kind=true,
+           ~own=[name],
+           ctx_def,
+           def,
+         );
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let typ =
@@ -134,14 +140,13 @@ let constructors =
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
+    | Deferral
     | Var(_)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | List(_)
     | Arrow(_)
-    | TupLabel(_)
     | ProdExtension(_)
     | Prod(_)
     | Poly(_)

@@ -45,7 +45,7 @@ type underdetermined_typ =
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({
       product: option(Typ.t),
-      label: option(Typ.t),
+      label: option(Label.t),
     });
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -60,7 +60,6 @@ type ok_typ =
   | Type(Typ.t)
   /* a type function (arrow kind), where one is allowed */
   | TypeFunction(Typ.t, TypKind.t)
-  | EmptyLabel
   | Default /* show just the class label, no extra message body */
   | TypeUnderdetermined(underdetermined_typ);
 

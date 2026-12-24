@@ -369,6 +369,7 @@ let called_definitions = (program: string): list(string) => {
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoLabel(_)
       | InfoMPat(_)
       | InfoDrv(_)
       | Secondary(_) => None

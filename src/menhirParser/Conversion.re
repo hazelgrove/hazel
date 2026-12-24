@@ -195,16 +195,6 @@ module Operators = {
   };
 };
 
-/* Convert an indicated Pat to an indicated MPat for module name position */
-let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
-  switch (p.term) {
-  | Var(name) => IndicatedG.MPat.var(name)
-  | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
-  | Parens(inner) => mpat_of_pat(inner)
-  | _ => IndicatedG.MPat.empty_hole()
-  };
-};
-
 /* Concave grout (the `⧖` operator-hole marker). Menhir parses a chain
    `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
@@ -228,6 +218,64 @@ module BinHoleChain = {
       };
     go(ast, []);
   };
+
+  /* An item of one sort, for [project] below */
+  let exp_item:
+    Language.Grammar.any_t('a) => option(Language.Grammar.exp_t('a)) =
+    fun
+    | Exp(e) => Some(e)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => None;
+  let pat_item:
+    Language.Grammar.any_t('a) => option(Language.Grammar.pat_t('a)) =
+    fun
+    | Pat(p) => Some(p)
+    | Exp(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => None;
+  let tpat_item:
+    Language.Grammar.any_t('a) => option(Language.Grammar.tpat_t('a)) =
+    fun
+    | TPat(t) => Some(t)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => None;
+  let typ_item:
+    Language.Grammar.any_t('a) => option(Language.Grammar.typ_t('a)) =
+    fun
+    | Typ(t) => Some(t)
+    | Exp(_)
+    | Pat(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => None;
 
   /* MultiHole items, all of the sort [project] accepts -> left-nested
      AST chain; None if they aren't at least two items of that sort */
@@ -257,7 +305,6 @@ module BinHoleChain = {
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
-  let pat_of_mpat: Language.Grammar.mpat_t(bool) => AST.pat;
   let get_indicated_ids:
     IndicatedG.exp => (Language.Exp.t, list(Language.Id.t));
 } = {
@@ -274,29 +321,20 @@ module rec Exp: {
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | Deferral => deferral(InAp)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
-    | ParenExp(TupleExp([TupLabel(_) as tl])) =>
-      parens(tuple([of_menhir_ast(tl)]))
     | ParenExp(e) => parens(of_menhir_ast(e))
     | TupleExp([]) => tuple([])
-    /* singleton labeled tuple `(a=1,)`: MakeTerm reads Tuple([TupLabel]),
-       so pre-empt the singleton unwrap below (which would yield a bare
-       TupLabel and diverge — MenhirParser cases 53/87 pin this) */
-    | TupleExp([TupLabel(_) as tl]) => tuple([of_menhir_ast(tl)])
+    /* singleton labeled tuple `(a=1,)` stays a tuple */
+    | TupleExp([TupLabel(_) as tl]) =>
+      tuple_entries([entry_of_menhir_ast(tl)])
     | TupleExp([e]) => of_menhir_ast(e)
-    | TupleExp(e) => tuple(List.map(~f=of_menhir_ast, e))
+    | TupleExp(e) => tuple_entries(List.map(~f=entry_of_menhir_ast, e))
     | TupleExtension(e1, e2) =>
       tuple_extension(of_menhir_ast(e1), of_menhir_ast(e2))
-    | Label(s) => label(s)
-    | ExplicitNonlabel => explicit_non_label()
-    | TupLabel(e1, e2) => tup_label(of_menhir_ast(e1), of_menhir_ast(e2))
-    | Dot(e1, e2) =>
-      switch (e2) {
-      | Var(s)
-      | Label(s)
-      | Constructor(s, None) => dot(of_menhir_ast(e1), label(s))
-      | EmptyHole => dot(of_menhir_ast(e1), empty_hole())
-      | _ => dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2))]))
-      }
+    | Label(s) => label_lit(s)
+    /* a lone `_` is a deferral, as MakeTerm reads it */
+    | ExplicitNonlabel => deferral(OutsideAp)
+    | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
+    | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -325,24 +363,122 @@ module rec Exp: {
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
-      switch (args) {
-      | TupleExp(l) =>
-        List.mem(l, AST.Deferral, ~equal=Poly.equal)
-          ? deferred_ap(of_menhir_ast(e1), List.map(~f=of_menhir_ast, l))
-          : ap(
-              Language.Operators.Forward,
-              of_menhir_ast(e1),
-              of_menhir_ast(args),
-            )
-      | Deferral => deferred_ap(of_menhir_ast(e1), [args |> of_menhir_ast])
-
-      | _ =>
-        ap(
-          Language.Operators.Forward,
-          of_menhir_ast(e1),
-          of_menhir_ast(args),
-        )
-      }
+      /* As MakeTerm reads it: a `_` argument, labeled or not, makes the
+         application partial, and each such `_` is an InAp deferral */
+      let f = of_menhir_ast(e1);
+      let arg = of_menhir_ast(args);
+      let is_deferral = (e: IndicatedG.exp) =>
+        switch (e.term) {
+        | Language.Grammar.Deferral(_) => true
+        | Tuple(_)
+        | EmptyHole
+        | Invalid(_)
+        | MultiHole(_)
+        | DynamicErrorHole(_)
+        | DeferredAp(_)
+        | Undefined
+        | Var(_)
+        | Let(_)
+        | Theorem(_)
+        | ProofObject(_)
+        | Forall(_)
+        | FixF(_)
+        | TyAlias(_)
+        | TypAp(_)
+        | If(_)
+        | Seq(_)
+        | Test(_)
+        | HintedTest(_)
+        | Filter(_)
+        | Closure(_)
+        | Cons(_)
+        | ListConcat(_)
+        | UnOp(_)
+        | BinOp(_)
+        | TupleExtension(_)
+        | Match(_)
+        | Dot(_)
+        | LivelitName(_)
+        | Fun(_)
+        | TypFun(_)
+        | Use(_)
+        | BuiltinFun(_)
+        | Parens(_)
+        | Projector(_)
+        | Asc(_)
+        | Atom(_)
+        | DrvQuote(_)
+        | LabelLit(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Ap(_)
+        | Module(_)
+        | ModuleExp(_) => false
+        };
+      let in_ap = (e: IndicatedG.exp) =>
+        is_deferral(e) ? deferral(~ann=e.annotation, InAp) : e;
+      let entry_is_deferral = (
+        fun
+        | Language.Grammar.Labeled(_, _, e)
+        | Unlabeled(e) => is_deferral(e)
+      );
+      let entry_in_ap = (
+        fun
+        | Language.Grammar.Labeled(eq, l, e) =>
+          Language.Grammar.Labeled(eq, l, in_ap(e))
+        | Unlabeled(e) => Unlabeled(in_ap(e))
+      );
+      switch (arg.term) {
+      | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(arg)])
+      | Tuple(entries) when List.exists(entries, ~f=entry_is_deferral) => {
+          term: DeferredAp(f, List.map(entries, ~f=entry_in_ap)),
+          annotation: false,
+        }
+      | Tuple(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | DeferredAp(_)
+      | Undefined
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | TypAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | TupleExtension(_)
+      | Match(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Fun(_)
+      | TypFun(_)
+      | Use(_)
+      | BuiltinFun(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_)
+      | Atom(_)
+      | DrvQuote(_)
+      | LabelLit(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Ap(_)
+      | Module(_)
+      | ModuleExp(_) => ap(Language.Operators.Forward, f, arg)
+      };
     | BinExp(e1, op, e2) =>
       bin_op(
         Operators.of_menhir_ast(op),
@@ -362,16 +498,7 @@ module rec Exp: {
       match(d_scrut, d_rules);
     | Asc(e, t) => asc(of_menhir_ast(e), Typ.of_menhir_ast(t))
     | EmptyHole => empty_hole()
-    | BinHole(_) as e =>
-      BinHoleChain.flatten(
-        ~split=
-          fun
-          | AST.BinHole(l, r) => Some((l, r))
-          | _ => None,
-        ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
-        e,
-      )
-      |> multi_hole
+    | BinHole(_) => bin_hole_items(exp) |> multi_hole
     | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
@@ -403,19 +530,137 @@ module rec Exp: {
         term: of_menhir_ast(e).term,
       }
     | Module(items) => module_(List.map(~f=ModItem.of_menhir_ast, items))
-    | ModuleExp(p, e1, e2) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_exp(mp, of_menhir_ast(e1), of_menhir_ast(e2));
+    | ModuleExp(mp, e1, e2) =>
+      module_exp(
+        MPat.of_menhir_ast(mp),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     };
-  };
-
-  let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
-    switch (mp.term) {
-    | Var(name) => VarPat(name)
-    | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
-    | _ => WildPat
+  }
+  and entry_of_menhir_ast =
+      (exp: AST.exp): Language.Grammar.tuple_entry(bool, IndicatedG.exp) =>
+    switch (exp) {
+    /* an indicated labeled entry is indicated at its = */
+    | IndicationExp(inner) =>
+      switch (entry_of_menhir_ast(inner)) {
+      | Labeled(_, l, v) => Labeled(true, l, v)
+      | Unlabeled(v) =>
+        Unlabeled({
+          ...v,
+          annotation: true,
+        })
+      }
+    | TupLabel(l, e) => labeled'(label_of_menhir_ast(l), of_menhir_ast(e))
+    | ParenExp(_)
+    | Atom(_)
+    | Var(_)
+    | LivelitName(_)
+    | Constructor(_)
+    | ListExp(_)
+    | TupleExp(_)
+    | BinExp(_)
+    | UnOp(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Fun(_)
+    | ForallExp(_)
+    | CaseExp(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Dot(_)
+    | ApExp(_)
+    | PipelineExp(_)
+    | FixF(_)
+    | Asc(_)
+    | EmptyHole
+    | BinHole(_)
+    | Filter(_)
+    | BuiltinFun(_)
+    | Undefined
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Deferral
+    | TypFun(_)
+    | Cons(_)
+    | ListConcat(_)
+    | If(_)
+    | InvalidExp(_)
+    | TypAp(_)
+    | DynamicErrorHole(_)
+    | TyAlias(_)
+    | Use(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => Unlabeled(of_menhir_ast(exp))
+    }
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (exp: AST.exp): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHole(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
+      exp,
+    )
+  /* As MakeTerm reads the token in label position */
+  and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
+    switch (exp) {
+    | Var(s)
+    | Label(s)
+    | Constructor(s, None) => IndicatedG.Label.label(s)
+    | ExplicitNonlabel
+    | Deferral => IndicatedG.Label.explicit_non_label()
+    | EmptyHole => IndicatedG.Label.empty_hole()
+    | InvalidExp(s) => IndicatedG.Label.invalid(s)
+    | IndicationExp(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    /* a literal is one token, which MakeTerm keeps as an invalid label */
+    | Atom(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
+    | Undefined => IndicatedG.Label.invalid(Language.Token.undefined)
+    | ParenExp(_)
+    | LivelitName(_)
+    | Constructor(_, Some(_))
+    | ListExp(_)
+    | TupleExp(_)
+    | BinExp(_)
+    | UnOp(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Fun(_)
+    | ForallExp(_)
+    | CaseExp(_)
+    | TupLabel(_)
+    | Dot(_)
+    | ApExp(_)
+    | PipelineExp(_)
+    | FixF(_)
+    | Asc(_)
+    | Filter(_)
+    | BuiltinFun(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | TypFun(_)
+    | Cons(_)
+    | ListConcat(_)
+    | If(_)
+    | TypAp(_)
+    | DynamicErrorHole(_)
+    | TyAlias(_)
+    | Use(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHole(_) => IndicatedG.Label.multi_hole(bin_hole_items(exp))
     };
-  };
 
   let rec of_core = (exp: IndicatedG.exp): AST.exp => {
     switch (exp.term) {
@@ -423,9 +668,9 @@ module rec Exp: {
     | Atom(c) => Atom(c)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
-    | Deferral(InAp) => Deferral
+    | Deferral(InAp | InApNth(_)) => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
-    | Tuple(l) => TupleExp(List.map(~f=of_core, l))
+    | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
     | Theorem(p, e1, e2) =>
@@ -469,10 +714,7 @@ module rec Exp: {
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(es) =>
       BinHoleChain.of_items(
-        ~project=
-          fun
-          | Language.Grammar.Exp(e) => Some(e)
-          | _ => None,
+        ~project=BinHoleChain.exp_item,
         ~conv=of_core,
         ~mk=(l, r) => AST.BinHole(l, r),
         es,
@@ -483,12 +725,10 @@ module rec Exp: {
     | Constructor(s, typ) =>
       Constructor(s, Option.map(~f=Option.map(~f=Typ.of_core), typ))
     | DeferredAp(e, es) =>
-      ApExp(of_core(e), TupleExp(List.map(~f=of_core, es)))
+      ApExp(of_core(e), TupleExp(List.map(~f=entry_of_core, es)))
     | Fun(p, e, _, name_opt) => Fun(Pat.of_core(p), of_core(e), name_opt)
-    | Label(s) => Label(s)
-    | ExplicitNonlabel => ExplicitNonlabel
-    | TupLabel(e1, e2) => TupLabel(of_core(e1), of_core(e2))
-    | Dot(e1, e2) => Dot(of_core(e1), of_core(e2))
+    | LabelLit(s) => Label(s)
+    | Dot(e, l) => Dot(of_core(e), label_of_core(l))
     | Ap(Reverse, f, arg) => PipelineExp(of_core(arg), of_core(f))
     /* The menhir parser grammar has no syntax for derivation terms, so
        converting core DrvQuote values back to the menhir AST is not
@@ -497,9 +737,33 @@ module rec Exp: {
     | Projector(_, e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
-      ModuleExp(pat_of_mpat(mp), of_core(def), of_core(body))
+      ModuleExp(MPat.of_core(mp), of_core(def), of_core(body))
     };
-  };
+  }
+  and entry_of_core =
+      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.exp)): AST.exp =>
+    switch (entry) {
+    | Labeled(_, l, e) => TupLabel(label_of_core(l), of_core(e))
+    | Unlabeled(e) => of_core(e)
+    }
+  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.exp =>
+    switch (l.term) {
+    | Label(s) => Label(s)
+    | ExplicitNonlabel => ExplicitNonlabel
+    | EmptyHole => EmptyHole
+    | Invalid(s) => InvalidExp(s)
+    | MultiHole([Exp(e)]) => of_core(e)
+    /* several terms where a label belongs print back as a chain; terms of
+       another sort have no spelling here, as elsewhere (BinHoleChain) */
+    | MultiHole(es) =>
+      BinHoleChain.of_items(
+        ~project=BinHoleChain.exp_item,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHole(l, r),
+        es,
+      )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
 
   let get_indicated_ids =
       (indicated_exp: IndicatedG.exp): (Language.Exp.t, list(Language.Id.t)) => {
@@ -549,63 +813,27 @@ and Typ: {
     | TypVar(s) => var(s)
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
-    | TupleType([TupLabelType(_) as tl]) => prod([of_menhir_ast(tl)])
+    | TupleType([TupLabelType(_) as tl]) =>
+      prod_entries([entry_of_menhir_ast(tl)])
     | TupleType([t]) => of_menhir_ast(t)
-    | TupleType(ts) => prod(List.map(~f=of_menhir_ast, ts))
+    | TupleType(ts) => prod_entries(List.map(~f=entry_of_menhir_ast, ts))
     | LabelType(s) => label(s)
-    | ExplicitNonlabelType => explicit_non_label()
-    | TupLabelType(t1, t2) =>
-      tup_label(of_menhir_ast(t1), of_menhir_ast(t2))
+    /* a lone `_` is an invalid type, as MakeTerm reads it */
+    | ExplicitNonlabelType => unknown(Hole(Invalid("_")))
+    | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
     | TypParamAp(t1, t2) =>
-      typ_param_ap(of_menhir_ast(t1), of_menhir_ast(t2))
-    /* A labeled argument is a tuple of one label (Typ.arg_of_entry). */
-    | TypTuple(ts) =>
-      typ_tuple(
-        List.map(
-          ~f=
-            fun
-            | AST.TupLabelType(ExplicitNonlabelType, _) as entry =>
-              of_menhir_ast(entry)
-            | TupLabelType(_) as entry => prod([of_menhir_ast(entry)])
-            /* `TupLabelType` is the form of an entry, so no other form is
-               one. */
-            | t => of_menhir_ast(t),
-          ts,
-        ),
-      )
-    | BinHoleTyp(_) as t =>
-      unknown(
-        Hole(
-          MultiHole(
-            BinHoleChain.flatten(
-              ~split=
-                fun
-                | AST.BinHoleTyp(l, r) => Some((l, r))
-                | _ => None,
-              ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
-              t,
-            ),
-          ),
-        ),
-      )
+      typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
+    | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
+    | BinHoleTyp(_) => unknown(Hole(MultiHole(bin_hole_items(typ))))
     | ProdProjection(t1, TypParamAp(TypVar(s), args)) =>
       /* `M.Box(Int)`: the constructor-headed application rule takes
          `Box(Int)` whole, but the projection is the callee, as the editor
          reads it: `(M.Box)(Int)`. */
-      typ_param_ap(
-        prod_projection(of_menhir_ast(t1), label(s)),
-        of_menhir_ast(args),
-      )
+      of_menhir_ast(TypParamAp(ProdProjection(t1, TypVar(s)), args))
     | ProdProjection(t1, t2) =>
-      let t2 =
-        switch (t2) {
-        | TypVar(s) => label(s)
-        | LabelType(s) => label(s)
-        | _ => of_menhir_ast(t2)
-        };
-      prod_projection(of_menhir_ast(t1), t2);
+      prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
       prod_extension(of_menhir_ast(t1), of_menhir_ast(t2))
     | SumTyp(sumterms) =>
@@ -640,7 +868,114 @@ and Typ: {
         term: of_menhir_ast(t).term,
       }
     };
-  };
+  }
+  /* The arguments of an application, each a type of its own: a labeled one is
+     a tuple of one label, as MakeTerm reads it. */
+  and typ_args = (~slot: AST.typ => IndicatedG.typ, args: AST.typ) =>
+    switch (args) {
+    | TypTuple(ts) => typ_tuple(List.map(~f=slot, ts))
+    /* Only a `TypTuple` groups arguments; any other type is one by itself. */
+    | t => slot(t)
+    }
+  /* An argument of `T(…)`, which a bare `_` defers */
+  and param_slot = (arg: AST.typ): IndicatedG.typ =>
+    switch (arg) {
+    | ExplicitNonlabelType => deferral()
+    /* Only a bare `_` defers its slot. */
+    | t => of_menhir_ast(t)
+    }
+  and entry_of_menhir_ast =
+      (typ: AST.typ): Language.Grammar.tuple_entry(bool, IndicatedG.typ) =>
+    switch (typ) {
+    /* an indicated labeled entry is indicated at its = */
+    | IndicationTyp(inner) =>
+      switch (entry_of_menhir_ast(inner)) {
+      | Labeled(_, l, v) => Labeled(true, l, v)
+      | Unlabeled(v) =>
+        Unlabeled({
+          ...v,
+          annotation: true,
+        })
+      }
+    | TupLabelType(l, t) =>
+      labeled'(label_of_menhir_ast(l), of_menhir_ast(t))
+    | ParenTyp(_)
+    | IntType
+    | SIntType
+    | StringType
+    | FloatType
+    | BoolType
+    | NatType
+    | VoidType
+    | SumTyp(_)
+    | UnknownType(_)
+    | TupleType(_)
+    | ArrayType(_)
+    | ArrowType(_)
+    | BinHoleTyp(_)
+    | TypVar(_)
+    | InvalidTyp(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | PolyType(_)
+    | TypAbsType(_)
+    | RecType(_)
+    | ProofOfType(_)
+    | LabelType(_)
+    | ExplicitNonlabelType
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => Unlabeled(of_menhir_ast(typ))
+    }
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (typ: AST.typ): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHoleTyp(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
+      typ,
+    )
+  /* As MakeTerm reads the token in label position */
+  and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
+    switch (typ) {
+    | TypVar(s)
+    | LabelType(s) => IndicatedG.Label.label(s)
+    /* base type names lex as types, but MakeTerm reads them as names */
+    | IntType => IndicatedG.Label.label("Int")
+    | SIntType => IndicatedG.Label.label("SInt")
+    | StringType => IndicatedG.Label.label("String")
+    | FloatType => IndicatedG.Label.label("Float")
+    | BoolType => IndicatedG.Label.label("Bool")
+    | NatType => IndicatedG.Label.label("Nat")
+    | VoidType => IndicatedG.Label.label("Void")
+    | ExplicitNonlabelType => IndicatedG.Label.explicit_non_label()
+    | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
+    | InvalidTyp(s) => IndicatedG.Label.invalid(s)
+    | IndicationTyp(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    | ParenTyp(_)
+    | SumTyp(_)
+    | UnknownType(Internal)
+    | TupleType(_)
+    | ArrayType(_)
+    | ArrowType(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | PolyType(_)
+    | TypAbsType(_)
+    | RecType(_)
+    | ProofOfType(_)
+    | TupLabelType(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHoleTyp(_) => IndicatedG.Label.multi_hole(bin_hole_items(typ))
+    };
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
@@ -650,8 +985,9 @@ and Typ: {
     | Atom(String) => StringType
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
+    | Deferral => ExplicitNonlabelType
     | Var(x) => TypVar(Language.TyVar.written(x))
-    | Prod(ts) => TupleType(List.map(~f=of_core, ts))
+    | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
     | TypParamAp(t1, t2) => TypParamAp(of_core(t1), of_core(t2))
@@ -661,10 +997,7 @@ and Typ: {
     | TypTuple(ts) => TypTuple(List.map(~f=of_core, ts))
     | Unknown(Hole(MultiHole(ts))) =>
       BinHoleChain.of_items(
-        ~project=
-          fun
-          | Language.Grammar.Typ(t) => Some(t)
-          | _ => None,
+        ~project=BinHoleChain.typ_item,
         ~conv=of_core,
         ~mk=(l, r) => AST.BinHoleTyp(l, r),
         ts,
@@ -681,9 +1014,7 @@ and Typ: {
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
-    | ExplicitNonlabel => (ExplicitNonlabelType: AST.typ)
-    | TupLabel(t1, t2) => TupLabelType(of_core(t1), of_core(t2))
-    | ProdProjection(t1, t2) => ProdProjection(of_core(t1), of_core(t2))
+    | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
     | Sum(constructors) =>
@@ -706,7 +1037,30 @@ and Typ: {
     | Projector(_, t) => of_core(t)
     | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
     };
-  };
+  }
+  and entry_of_core =
+      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.typ)): AST.typ =>
+    switch (entry) {
+    | Labeled(_, l, t) => TupLabelType(label_of_core(l), of_core(t))
+    | Unlabeled(t) => of_core(t)
+    }
+  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
+    switch (l.term) {
+    | Label(s) => LabelType(s)
+    | ExplicitNonlabel => ExplicitNonlabelType
+    | EmptyHole => UnknownType(EmptyHole)
+    | Invalid(s) => InvalidTyp(s)
+    | MultiHole([Typ(t)]) => of_core(t)
+    /* as Exp.label_of_core */
+    | MultiHole(ts) =>
+      BinHoleChain.of_items(
+        ~project=BinHoleChain.typ_item,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHoleTyp(l, r),
+        ts,
+      )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
 }
 and TPat: {
   let of_menhir_ast: AST.tpat => IndicatedG.tpat;
@@ -761,15 +1115,36 @@ and TPat: {
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
       BinHoleChain.of_items(
-        ~project=
-          fun
-          | Language.Grammar.TPat(t) => Some(t)
-          | _ => None,
+        ~project=BinHoleChain.tpat_item,
         ~conv=of_core,
         ~mk=(l, r) => AST.BinHoleTPat(l, r),
         ts,
       )
       |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
+  };
+}
+and MPat: {
+  let of_menhir_ast: AST.mpat => Language.Grammar.mpat_t(bool);
+  let of_core: Language.Grammar.mpat_t(bool) => AST.mpat;
+} = {
+  open IndicatedG.MPat;
+  let rec of_menhir_ast = (mp: AST.mpat): Language.Grammar.mpat_t(bool) => {
+    switch (mp) {
+    | InvalidMPat(s) => invalid(s)
+    | EmptyHoleMPat => empty_hole()
+    | VarMPat(x) => var(x)
+    | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
+    };
+  };
+
+  let rec of_core = (mp: Language.Grammar.mpat_t(bool)): AST.mpat => {
+    switch (mp.term) {
+    | Invalid(s) => InvalidMPat(s)
+    | EmptyHole => EmptyHoleMPat
+    | Var(x) => VarMPat(x)
+    | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
+    | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
   };
 }
@@ -781,38 +1156,99 @@ and Pat: {
   let rec of_menhir_ast = (pat: AST.pat): IndicatedG.pat => {
     switch (pat) {
     | InvalidPat(s) => invalid(s)
-    | BinHolePat(_) as p =>
-      BinHoleChain.flatten(
-        ~split=
-          fun
-          | AST.BinHolePat(l, r) => Some((l, r))
-          | _ => None,
-        ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
-        p,
-      )
-      |> multi_hole
+    | BinHolePat(_) => bin_hole_items(pat) |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | TuplePat(pats) => tuple(List.map(~f=of_menhir_ast, pats))
+    | TuplePat(pats) =>
+      tuple_entries(List.map(~f=entry_of_menhir_ast, pats))
     | ParenPat(p) => parens(of_menhir_ast(p))
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
     | WildPat => wild()
-    | LabelPat(s) => label(s)
-    | TupLabelPat(p1, p2) =>
-      tup_label(of_menhir_ast(p1), of_menhir_ast(p2))
+    | LabelPat(s) => label_lit(s)
+    | TupLabelPat(_) => tuple_entries([entry_of_menhir_ast(pat)])
     | ListPat(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | IndicationPat(p) => {
         annotation: true,
         term: of_menhir_ast(p).term,
       }
-    | ExplicitNonlabelPat => explicit_non_label()
+    /* a lone `_` is a wildcard, as MakeTerm reads it */
+    | ExplicitNonlabelPat => wild()
     };
-  };
+  }
+  and entry_of_menhir_ast =
+      (pat: AST.pat): Language.Grammar.tuple_entry(bool, IndicatedG.pat) =>
+    switch (pat) {
+    /* an indicated labeled entry is indicated at its = */
+    | IndicationPat(inner) =>
+      switch (entry_of_menhir_ast(inner)) {
+      | Labeled(_, l, v) => Labeled(true, l, v)
+      | Unlabeled(v) =>
+        Unlabeled({
+          ...v,
+          annotation: true,
+        })
+      }
+    | TupLabelPat(l, p) =>
+      labeled'(label_of_menhir_ast(l), of_menhir_ast(p))
+    | ParenPat(_)
+    | AscPat(_)
+    | EmptyHolePat
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | VarPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | InvalidPat(_)
+    | LabelPat(_)
+    | ExplicitNonlabelPat => Unlabeled(of_menhir_ast(pat))
+    }
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (pat: AST.pat): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHolePat(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
+      pat,
+    )
+  /* As MakeTerm reads the token in label position */
+  and label_of_menhir_ast = (pat: AST.pat): Language.Grammar.label_t(bool) =>
+    switch (pat) {
+    | VarPat(s)
+    | LabelPat(s)
+    | ConstructorPat(s, None) => IndicatedG.Label.label(s)
+    | ExplicitNonlabelPat
+    | WildPat => IndicatedG.Label.explicit_non_label()
+    | EmptyHolePat => IndicatedG.Label.empty_hole()
+    | InvalidPat(s) => IndicatedG.Label.invalid(s)
+    | IndicationPat(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    /* a literal is one token, which MakeTerm keeps as an invalid label */
+    | AtomPat(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
+    | ParenPat(_)
+    | AscPat(_)
+    | ConstructorPat(_, Some(_))
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_) =>
+      IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHolePat(_) => IndicatedG.Label.multi_hole(bin_hole_items(pat))
+    };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
     switch (pat.term) {
     | Invalid(_) => InvalidPat("Invalid")
@@ -820,7 +1256,7 @@ and Pat: {
     | Var(x) => VarPat(x)
     | Constructor(x, ty) =>
       ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
-    | Tuple(l) => TuplePat(List.map(~f=of_core, l))
+    | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
@@ -828,10 +1264,7 @@ and Pat: {
     | Wild => WildPat
     | MultiHole(ps) =>
       BinHoleChain.of_items(
-        ~project=
-          fun
-          | Language.Grammar.Pat(p) => Some(p)
-          | _ => None,
+        ~project=BinHoleChain.pat_item,
         ~conv=of_core,
         ~mk=(l, r) => AST.BinHolePat(l, r),
         ps,
@@ -839,12 +1272,33 @@ and Pat: {
       |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
-    | Label(s) => LabelPat(s)
-    | ExplicitNonlabel => ExplicitNonlabelPat
-    | TupLabel(p1, p2) => TupLabelPat(of_core(p1), of_core(p2))
+    | LabelLit(s) => LabelPat(s)
     | Projector(_, p) => of_core(p)
     };
-  };
+  }
+  and entry_of_core =
+      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.pat)): AST.pat =>
+    switch (entry) {
+    | Labeled(_, l, p) => TupLabelPat(label_of_core(l), of_core(p))
+    | Unlabeled(p) => of_core(p)
+    }
+  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
+    switch (l.term) {
+    | Label(s) => LabelPat(s)
+    | ExplicitNonlabel => ExplicitNonlabelPat
+    | EmptyHole => EmptyHolePat
+    | Invalid(s) => InvalidPat(s)
+    | MultiHole([Pat(p)]) => of_core(p)
+    /* as Exp.label_of_core */
+    | MultiHole(ps) =>
+      BinHoleChain.of_items(
+        ~project=BinHoleChain.pat_item,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        ps,
+      )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
 }
 and ModItem: {
   let of_menhir_ast: AST.mod_item => IndicatedG.mod_;
@@ -869,9 +1323,8 @@ and ModItem: {
          would receive via `wrap_item`'s `ModExp` branch). */
       empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
-    | ModItemModule(p, e) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_mod(mp, Exp.of_menhir_ast(e));
+    | ModItemModule(mp, e) =>
+      module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
   };
 
@@ -880,8 +1333,7 @@ and ModItem: {
     | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
-    | ModuleMod(mp, e) =>
-      ModItemModule(Exp.pat_of_mpat(mp), Exp.of_core(e))
+    | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)

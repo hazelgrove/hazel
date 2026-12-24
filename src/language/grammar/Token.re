@@ -271,11 +271,16 @@ let keywords = [
   "else",
   "hint",
   "module",
-  /* expression-level binder keywords that may be followed by a parenthesized
-     binder list (`typfun (a, b) -> …`); listing them keeps the space before
-     the `(` */
+  /* The words that open a form and may be followed by a parenthesis
+     (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
+  "fix",
   "typfun",
   "forall",
+  "hide",
+  "eval",
+  "pause",
+  "debug",
+  "use",
 ];
 
 /* Keywords reserved only in type position: valid as variables and record
@@ -300,6 +305,7 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     | Mod
     | Sig
     | MPat
+    | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
     }
   );
@@ -447,41 +453,87 @@ let parse_livelit = (str): string =>
     "invalid form";
   };
 
-/* Plain name; `$`-prefixed name (either case); module-qualified name. */
+/* Plain name or `$`-prefixed name (either case) */
+let unqualified_var_pattern =
+  "(^"
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)|(^\\$"
+  ++ name_start_class
+  ++ var_rest_class
+  ++ "*$)";
+let qualified_var_pattern =
+  "(^"
+  ++ uppercase_start
+  ++ var_rest_class
+  ++ "*\\."
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)";
 let var_regexp =
-  unicode_regexp(
-    "(^"
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)|(^\\$"
-    ++ name_start_class
-    ++ var_rest_class
-    ++ "*$)|(^"
-    ++ uppercase_start
-    ++ var_rest_class
-    ++ "*\\."
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)",
-  );
-let is_var = str =>
-  !is_bool(str)
-  && !is_undefined(str)
-  && !is_livelit(str)
-  && !is_wild(str)
-  && unicode_match(var_regexp, str);
+  unicode_regexp(unqualified_var_pattern ++ "|" ++ qualified_var_pattern);
+let unqualified_var_regexp = unicode_regexp(unqualified_var_pattern);
+let is_reserved_atom = str =>
+  is_bool(str) || is_undefined(str) || is_livelit(str) || is_wild(str);
+let is_var = str => !is_reserved_atom(str) && unicode_match(var_regexp, str);
+let is_unqualified_var = str =>
+  !is_reserved_atom(str) && unicode_match(unqualified_var_regexp, str);
 
 /* Constructor / module / type names accept trailing primes (`Result'`). */
 let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
-/* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). Type-position-only keywords (`abs`,
-   `poly`, `rec`) only need quoting in `Typ` sort. */
-let quote_label_when_necessary = (~sort: Sort.t=Exp, l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword_for_sort(sort, l)
+/* The words a form uses as a delimiter that lex as their form where a
+   label of an expression, a pattern or a type belongs, so a label named one
+   prints quoted. Other form words, as val, read back as labels and print
+   bare. A test keeps this in step with FormId.delims, which this module
+   cannot see. */
+let label_breaking_words = [
+  "abs",
+  "case",
+  "debug",
+  "else",
+  "eval",
+  "fix",
+  "forall",
+  "fun",
+  "hide",
+  "hint",
+  "if",
+  "in",
+  "let",
+  "module",
+  "of_alfa_exp",
+  "of_alfa_pat",
+  "of_alfa_tpat",
+  "of_alfa_typ",
+  "of_ctx",
+  "of_jdmt",
+  "of_prop",
+  "pause",
+  "poly",
+  "proof_object",
+  "proof_of",
+  "rec",
+  "test",
+  "then",
+  "theorem",
+  "type",
+  "typfun",
+  "use",
+];
+
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name = t =>
+  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
+
+let quote_label_when_necessary = (l: string): string =>
+  is_label_name(l) && !List.mem(label_breaking_words, l, ~equal=String.equal)
     ? l : label_quote(l);
+
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */

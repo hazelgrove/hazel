@@ -55,9 +55,7 @@ let subtree_of =
       | Fun(_)
       | TypFun(_)
       | Tuple(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | TupLabel(_)
+      | LabelLit(_)
       | Dot(_)
       | LivelitName(_)
       | Var(_)
@@ -90,6 +88,7 @@ let subtree_of =
     | InfoPat(_)
     | InfoTyp(_)
     | InfoTPat(_)
+    | InfoLabel(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
@@ -150,21 +149,23 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   switch (pat.term) {
   | Var(name) => [name]
   | Ap(pat1, pat2)
-  | TupLabel(pat1, pat2)
   | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
   | Parens(pat)
   | Asc(pat, _) => var_names_of_pat(pat)
-  | ListLit(pats)
-  | Tuple(pats) => List.concat_map(~f=var_names_of_pat, pats)
+  | ListLit(pats) => List.concat_map(~f=var_names_of_pat, pats)
+  | Tuple(entries) =>
+    List.concat_map(
+      ~f=entry => var_names_of_pat(TupleEntry.value(entry)),
+      entries,
+    )
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
   | Wild
   | Atom(_)
   | Constructor(_, _)
-  | Label(_)
-  | Projector(_, _)
-  | ExplicitNonlabel => []
+  | LabelLit(_)
+  | Projector(_, _) => []
   };
 };
 
@@ -290,6 +291,7 @@ let name_occurs_within =
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoLabel(_)
       | Secondary(_) => false
       }
     )

@@ -41,6 +41,7 @@ let rec subst = (env, t) => {
   | Poly(xs, _)
   | Abs(xs, _) => map(subst(but(xs)), t)
   | Rec(x, _) => map(subst(but([x])), t)
+  /* No other form binds a variable. */
   | _ => map(subst(env), t)
   };
 };
@@ -53,8 +54,10 @@ let rec head = (~fuel=200, t) =>
     switch (head(~fuel=fuel - 1, f)) {
     | Abs(xs, body) =>
       head(~fuel=fuel - 1, subst(List.zip_exn(xs, args), body))
-    | _ => Hole /* a hole, applied; no other type is, if well kinded */
+    /* A hole, applied: no other type is, if well kinded. */
+    | _ => Hole
     }
+  /* Any other form is its own head. */
   | _ => t
   };
 
@@ -120,6 +123,7 @@ let step = (~precise, (a, b), next) =>
       switch (x, List.Assoc.find(ys, c, ~equal=String.equal)) {
       | (None, Some(None)) => Some([])
       | (Some(x), Some(Some(y))) => Some([(x, y)])
+      /* One has a payload and the other none, or no such constructor. */
       | _ => None
       }
     )
@@ -129,6 +133,7 @@ let step = (~precise, (a, b), next) =>
     let at = (xs, t) =>
       subst(List.mapi(xs, ~f=(i, x) => (x, Const(next + i))), t);
     Some([(at(xs, x), at(ys, y))]);
+  /* Two forms, or one of two sizes. */
   | _ => None
   };
 

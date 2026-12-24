@@ -65,6 +65,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoLabel(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -586,7 +587,6 @@ let g : a -> b -> ? = f in g|},
           ProbeProj.sexp_of_probe_model({
             active_renderer: None,
             drawer_mode: true,
-            dropdown_redraw: 0,
             auto_rich: false,
             rich_off: false,
           })
@@ -1165,6 +1165,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           let view =
             Web.ProjectorView.mk_view(
               _ => Ui_effect.Ignore,
+              Ui_effect.Ignore,
               Web.FontMetrics.init,
               ~core_settings,
               pd,

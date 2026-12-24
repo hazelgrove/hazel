@@ -13,6 +13,10 @@ let group: TermBase.Typ.t => option(list(TermBase.Typ.t));
    multi-argument group, else the argument itself. */
 let slots: TermBase.Typ.t => list(TermBase.Typ.t);
 
+/* A type application's argument with a function applied to each slot. */
+let map_slots:
+  (~f: TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t;
+
 /* Whether any slot of a type application's argument is deferred. */
 let has_deferral: TermBase.Typ.t => bool;
 

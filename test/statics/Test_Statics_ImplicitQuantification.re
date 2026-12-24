@@ -151,7 +151,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a literal", true, Atom(Bool(true))),
     ("a list", true, ListLit([one])),
     ("a cons", true, Cons(one, e)),
-    ("a tuple", true, Tuple([one, e])),
+    ("a tuple", true, Tuple([Unlabeled(one), Unlabeled(e)])),
     ("a function", true, Fun(p, e, None, None)),
     ("a module", true, Module(items)),
     ("a constructor", true, Constructor("None", None)),
@@ -182,13 +182,12 @@ let exp_forms: list((string, bool, Exp.term)) = {
     (
       "a partial application",
       true,
-      DeferredAp(e, [Exp.fresh(Deferral(InAp))]),
+      DeferredAp(e, [Unlabeled(Exp.fresh(Deferral(InAp)))]),
     ),
     ("a deferral", false, Deferral(InAp)),
-    ("a projection", false, Dot(e, Exp.fresh(Label("l")))),
-    ("a label", false, Label("l")),
-    ("a labeled field", false, TupLabel(Exp.fresh(Label("l")), e)),
-    ("no label", false, ExplicitNonlabel),
+    ("a projection", false, Dot(e, Label.temp(Label("l")))),
+    ("a label", false, LabelLit("l")),
+    ("a tuple of one label", true, Tuple([TupleEntry.labeled("l", e)])),
     ("a tuple extension", true, TupleExtension(e, e)),
     ("a concatenation", true, ListConcat(e, e)),
     ("a unary operation", true, UnOp(Int(Minus), one)),
@@ -231,7 +230,9 @@ let typ_forms: list((string, list(string), Typ.t)) = {
   let (a, b, t) = (typ_var("a"), typ_var("b"), typ_var("T"));
   let l = Typ.fresh(Label("l"));
   let sum = args => Typ.fresh(Sum(args));
-  let field = ty => Typ.fresh(TupLabel(l, ty));
+  let prod = tys =>
+    Typ.fresh(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
+  let field = ty => Typ.fresh(Prod([TupleEntry.labeled("l", ty)]));
   [
     ("a variable", ["a"], a),
     ("an uppercase name", [], t),
@@ -239,12 +240,16 @@ let typ_forms: list((string, list(string), Typ.t)) = {
     ("a base type", [], Typ.fresh(Atom(Int))),
     ("a list", ["a"], Typ.fresh(List(a))),
     ("an arrow", ["b", "a"], Typ.fresh(Arrow(b, a))),
-    ("a tuple", ["b", "a"], Typ.fresh(Prod([b, a, b]))),
+    ("a tuple", ["b", "a"], prod([b, a, b])),
     ("parentheses", ["a"], Typ.fresh(Parens(a))),
-    ("a labeled tuple", ["a"], Typ.fresh(Prod([field(a)]))),
+    ("a labeled tuple", ["a"], field(a)),
     ("a label", [], l),
-    ("no label", [], Typ.fresh(ExplicitNonlabel)),
-    ("a projection", ["a"], Typ.fresh(ProdProjection(field(a), l))),
+    ("a deferral", [], Typ.fresh(Deferral)),
+    (
+      "a projection",
+      ["a"],
+      Typ.fresh(ProdProjection(field(a), Label.temp(Label("l")))),
+    ),
     ("an extension", ["a", "b"], Typ.fresh(ProdExtension(a, b))),
     (
       "a sum",
@@ -286,7 +291,7 @@ let typ_forms: list((string, list(string), Typ.t)) = {
       /* a binder scopes over its own body only */
       "a variable free beside a binder of its name",
       ["a"],
-      Typ.fresh(Prod([Typ.fresh(Poly(tpat_var("a"), a)), a])),
+      prod([Typ.fresh(Poly(tpat_var("a"), a)), a]),
     ),
     (
       "a proof",
@@ -299,6 +304,44 @@ let typ_forms: list((string, list(string), Typ.t)) = {
 let tests = (
   "Statics.ImplicitQuantification",
   [
+    test_case("a type alias quantifies nothing", `Quick, () =>
+      List.iter(
+        [
+          "type F(x) = x -> a in let f : F(Int) = fun y -> 2 in f(1)",
+          "type F(x) = (l = x -> a) in let f : F(Int) = fun y -> 2 in f.l(1)",
+        ],
+        ~f=free_a,
+      )
+    ),
+    test_case(
+      "a labeled tuple under an implicit typfun has one type at all its tiles",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp("let t : (l = a -> a, n = Int) = (l = ?, n = 1) in t");
+        let map = statics(exp);
+        switch (exp.term) {
+        | Let(_, def, _) =>
+          let tuple = Exp.strip_wrappers(def);
+          let types =
+            List.map(Exp.info_ids(tuple), ~f=id =>
+              switch (Statics.Map.lookup_exp(id, map)) {
+              | Some(info) => Typ.pretty_print(info.elab_syn_ty)
+              | None => "no info"
+              }
+            );
+          check(
+            list(string),
+            "the types at the comma and at each =",
+            ["poly a -> (l=?, n=Int)"],
+            List.dedup_and_sort(types, ~compare=String.compare),
+          );
+          check(bool, "it has = tiles", true, List.length(types) > 1);
+        /* whatever else a changed parser made of it, the test is void */
+        | _ => fail("not a let")
+        };
+      },
+    ),
     test_case(
       "the forms that get an implicit typfun where a poly is expected",
       `Quick,

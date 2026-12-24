@@ -13,4 +13,5 @@ let kind_of_typ: (Ctx.t, Typ.t) => TypKind.t;
 
    A written type is reduced or normalized only once it has been through here:
    an ill-kinded one may have no normal form. */
-let erase_kind_errors: (~any_kind: bool=?, Ctx.t, Typ.t) => Typ.t;
+let erase_kind_errors:
+  (~any_kind: bool=?, ~own: list(TyVar.t)=?, Ctx.t, Typ.t) => Typ.t;

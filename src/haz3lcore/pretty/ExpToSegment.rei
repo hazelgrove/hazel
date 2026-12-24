@@ -43,6 +43,24 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+let parenthesize:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
+let parenthesize_pat:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Pat.t
+  ) =>
+  Language.Pat.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,

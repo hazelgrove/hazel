@@ -25,14 +25,13 @@ let map_parts = (f: t => t, ty: t): t => {
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
+    | Deferral
     | ProofOf(_)
     | Sig(_)
     | Var(_) => term
     | Parens(ty) => Parens(f(ty))
     | Projector(data, ty) => Projector(data, f(ty))
     | List(ty) => List(f(ty))
-    | TupLabel(label, ty) => TupLabel(label, f(ty))
     | ProdProjection(ty, label) => ProdProjection(f(ty), label)
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
@@ -41,7 +40,7 @@ let map_parts = (f: t => t, ty: t): t => {
     | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
     | Arrow(t1, t2) => Arrow(f(t1), f(t2))
     | TypTuple(tys) => TypTuple(List.map(tys, ~f))
-    | Prod(tys) => Prod(List.map(tys, ~f))
+    | Prod(entries) => Prod(List.map(entries, ~f=TupleEntry.map_type(f)))
     | Sum(sm) =>
       Sum(
         List.map(
@@ -105,9 +104,8 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | ProofOf(_)

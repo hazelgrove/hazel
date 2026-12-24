@@ -42,9 +42,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -90,9 +88,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -143,9 +139,8 @@ let rec is_name = (f: Typ.t): bool =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -159,9 +154,11 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
   | Asc(p, t) => pat_annotations(p) @ [t]
   | Parens(p)
-  | Projector(_, p)
-  | TupLabel(_, p) => pat_annotations(p)
-  | Tuple(ps)
+  | Projector(_, p) => pat_annotations(p)
+  | Tuple(entries) =>
+    List.concat_map(entries, ~f=entry =>
+      pat_annotations(TupleEntry.value(entry))
+    )
   | ListLit(ps) => List.concat_map(~f=pat_annotations, ps)
   | Cons(p1, p2)
   | Ap(p1, p2) => pat_annotations(p1) @ pat_annotations(p2)
@@ -169,11 +166,10 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
+  | LabelLit(_)
   | Constructor(_)
-  | Var(_)
-  | Label(_) => []
+  | Var(_) => []
   };
 
 /* The free quantifiable type variables of [tys], in order of first
@@ -202,14 +198,13 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
+    | Deferral
     | Label(_)
-    | ExplicitNonlabel
     | ProofOf(_)
     | Sig(_) => ()
     | List(t)
     | Parens(t)
-    | Projector(_, t)
-    | TupLabel(_, t) => go(bound, t)
+    | Projector(_, t) => go(bound, t)
     | ProdProjection(t, _) =>
       if (!is_name(t)) {
         go(bound, t);
@@ -223,8 +218,9 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
         go(bound, f);
       };
       go(bound, arg);
-    | TypTuple(ts)
-    | Prod(ts) => List.iter(~f=go(bound), ts)
+    | TypTuple(ts) => List.iter(~f=go(bound), ts)
+    | Prod(entries) =>
+      List.iter(entries, ~f=entry => go(bound, TupleEntry.value(entry)))
     | Sum(variants) =>
       List.iter(
         ~f=
@@ -290,14 +286,12 @@ let rec annotated = (p: Pat.t): annotated =>
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Ap(_) => No_name
   };
 
@@ -320,9 +314,7 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Constructor(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -378,9 +370,7 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Constructor(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -463,15 +453,13 @@ let rec quantify_annotation = (names: list(TyVar.t), p: Pat.t): Pat.t =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Ap(_) => p
   };
 
@@ -568,9 +556,7 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
     | Constructor(_)
     | Fun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -699,9 +685,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Test(_)
   | HintedTest(_) => Inside([Exp(e)])
   /* no terms of their own, but parts of a tuple or an application */
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Deferral(_) => Inside([])
   };
 
@@ -815,9 +799,8 @@ let annotation_binders = (ty: Typ.t): Id.Set.t => {
           | TypTuple(_)
           | Sum(_)
           | Prod(_)
-          | ExplicitNonlabel
+          | Deferral
           | Label(_)
-          | TupLabel(_)
           | Rec(_)
           | Poly(_)
           | ProofOf(_)
@@ -955,9 +938,8 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | ProofOf(_)
   | ProdProjection(_)
@@ -1019,9 +1001,7 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Constructor(_)
   | Fun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -1078,9 +1058,7 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)

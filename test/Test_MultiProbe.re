@@ -341,6 +341,13 @@ x # no probe #|},
 x # no probe #|},
   ),
   test_probe_placement(
+    ~name="Multi-line record of one field - probe its value",
+    ~code={|let x = ( # x #
+  brush = "a" # "a" #
+) in
+x # no probe #|},
+  ),
+  test_probe_placement(
     ~name="Single-line record - probe values not tuplabels",
     ~code={|let x = (a = 1, b = 2) in # a = 1, b = 2 #
 x # no probe #|},

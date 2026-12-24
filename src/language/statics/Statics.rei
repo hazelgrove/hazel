@@ -44,6 +44,9 @@ let upat_to_info_map:
     ~cast_variables: bool=?,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     ~warn_unused: bool=?,
+    /* Whether a list's elements are analyzed again at what they all say of
+       their type; false only for a pattern that is elaborated */
+    ~refine_lists: bool=?,
     Pat.t,
     Map.t
   ) =>

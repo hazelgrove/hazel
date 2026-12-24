@@ -146,6 +146,7 @@ module Typ = {
             InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
             InfoMPat(_) |
+            InfoLabel(_) |
             Secondary(_),
           )
         | None => None
@@ -221,6 +222,7 @@ module Typ = {
     /* nothing says what is expected */
     | InfoTyp(_)
     | InfoTPat(_)
+    | InfoLabel(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
