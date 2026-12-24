@@ -7,6 +7,15 @@ open Language;
 let max_column_length: int;
 let value_view: (utility, (Sort.t, Segment.t) => Node.t, Exp.t) => Node.t;
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, backticks included, drawn as a
+   label in the editor is. */
+let heading_view:
+  (utility, (Sort.t, Segment.t) => Node.t, LabeledTuple.label) => Node.t;
+/* Its width, in code columns. */
+let heading_width: (utility, LabeledTuple.label) => int;
+
 /* One flag per column: every cell is a number literal. */
 let numeric_columns: list(list(Exp.t)) => list(bool);
 /* The `numeric` class for column i's header and cells, when it is numeric. */

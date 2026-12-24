@@ -207,7 +207,7 @@ module Store = {
       | Documentation => Model.Documentation(load_documentation(~settings))
       | Tutorial =>
         Model.Tutorial(
-          TutorialsMode.Store.load(~settings, ~instructor_mode)
+          TutorialsMode.Store.load()
           |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
         )
       | Exercises =>
@@ -230,7 +230,7 @@ module Store = {
       ScratchMode.Persist.save_current("doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
-      TutorialsMode.Store.save(~instructor_mode, m);
+      TutorialsMode.Store.save(m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
       ExercisesMode.Store.save(~instructor_mode, m);
@@ -352,10 +352,7 @@ module Update = {
           Model.Config(Store.load_config(~settings=globals.settings.core))
         | Tutorial =>
           Model.Tutorial(
-            TutorialsMode.Store.load(
-              ~settings=globals.settings.core,
-              ~instructor_mode=globals.settings.instructor_mode,
-            )
+            TutorialsMode.Store.load()
             |> TutorialsMode.Model.unpersist(
                  ~settings=globals.settings.core,
                  ~instructor_mode=globals.settings.instructor_mode,
