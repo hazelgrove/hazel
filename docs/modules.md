@@ -136,7 +136,11 @@ is none.
   binder or application argument seals the extras away. The runtime already
   drops them (see Dynamics).
 - **Abstract type members.** Signatures cannot yet declare `type T` without a
-  definition, so there is no sealing of representations and no path types.
+  definition, so there is no sealing of representations. `type T;` is read as an
+  item that is not finished: `T` is unknown, not hidden.
+- **Second names.** `module N = M` gives `N` the signature of `M`. That `N.T` and
+  `M.T` are one type is known because both definitions are visible, not from the
+  names; hidden types will need it.
 - `open` / `include` (issues #2260, #2261).
 
 ## Architecture
