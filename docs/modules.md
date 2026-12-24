@@ -225,7 +225,11 @@ printing, id collection, counting.
   module's synthesized signature, `{ type T = Int; let x = 1 : T }` having
   type `{ type T = Int; let x : T }`. A member before the body's last
   declaration of a type name has that name expanded, since the signature's
-  member is the later declaration.
+  member is the later declaration. A name from outside that a member has too
+  stays in the type, and is shown as what it stands for
+  (`Naming.called_here`): beside `type T = Bool`, `{ let x : T; type T = Int }` shows as `{ let x : Bool; type T = Int }`.
+  Printed where no context is at hand, a type variable from outside is renamed,
+  never the member (`Typ.written_apart_by`).
 
 ### Statics
 
@@ -256,7 +260,8 @@ After checking:
   is marked on the definition (`Mark.ModuleTypeMemberMismatch`). This uses
   `Typ.is_consistent`, as ordinary type checking does, including alias
   expansion, binder renaming, recursive unfolding and holes. A hole does not
-  excuse an inconsistent part elsewhere in the definition.
+  excuse an inconsistent part elsewhere in the definition. The type is unknown
+  to the members after it, so none is marked for the same difference.
 - `ModuleHelpers.missing_items` gives the module `Mark.ModuleMissingMembers`.
   `mark_extra_members` gives each member that the signature lacks
   `Mark.ModuleExtraMembers` at its name, in the last item that binds it; which

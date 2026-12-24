@@ -225,6 +225,38 @@ let counter = "type Counter = { type T = Int; let start : T; let read : T -> Int
 let two_orders = "type S1 = { type T = Bool; type U = Int; let x : U } in type S2 = { let x : Int; type U = Int; type T = Bool } in ";
 
 let programs = [
+  /* A type member is marked where it is defined otherwise than its signature
+     says. Which was meant is not known, so the members after it may fit either. */
+  test_case("a mismatched type member is marked once", `Quick, () =>
+    List.iter(
+      [
+        "let m : { type T = Bool; let x : T } = { type T = Int; let x : T = 1 } in m.x",
+        "let m : { type T = Bool; let x : T } = { type T = Int; let x = 1 } in m.x",
+        "let m : { type T = Bool; let x : T } = { type T = Int; let x = true } in m.x",
+        "let m : { type T = Bool; type U = [T]; let x : U } = { type T = Int; type U = [T]; let x : U = [1] } in m.x",
+        "let m : { type T = Bool; let n : { type U = T } } = { type T = Int; let n = { type U = T } } in m",
+        "let m : { type T(a) = Bool; let x : T(Int) } = { type T = Int; let x : T = 1 } in m.x",
+      ],
+      ~f=src =>
+      check(
+        bool,
+        "one mark, at the definition of T, in " ++ src,
+        true,
+        switch (marks_of(src)) {
+        | [ModuleTypeMemberMismatch({ name: "T", _ })] => true
+        /* Any other marks, or none. */
+        | _ => false
+        },
+      )
+    )
+  ),
+  /* A module that a function takes has no name outside it, so the type of its
+     member is unknown there. What is wrong then stops at the first cast. */
+  runs(
+    "a value of a type nobody can name stops where it is used",
+    "module A = { type T = Int; let next : T -> T = fun n -> n + 1 } in let start = fun (m : { type T = ?; let start : T }) -> m.start in A.next(start({ type T = Bool; let start = true }))",
+    "let u : ? = true in (u : Int) + 1",
+  ),
   /* What stands where a label has to is read as a type all the same. */
   test_case("a signature in the place of a label", `Quick, () =>
     List.iter(
@@ -400,6 +432,16 @@ let reused_names = {
     one_mismatch(
       "a path that leaves its module's scope means what it did",
       "let x = module M = { type T = Int } in (1 : M.T) in x ++ \"!\"",
+    ),
+    runs(
+      "a member given to a family that is a signature with one of its name",
+      "type F(b) = { type T = Int; let y : b } in let m : { type T = Bool; let x : F(T) } = { type T = Bool; let x = { type T = Int; let y = true } } in m.x.y && true",
+      "true",
+    ),
+    runs(
+      "such a member at the cast of a function's argument",
+      "type F(b) = { type T = Int; let y : b } in let f = fun (m : { type T = Bool; let x : F(T) }) -> m in let u : ? = { type T = Bool; let x = { type T = Int; let y = true } } in f(u).x.y && true",
+      "true",
     ),
     runs(
       "a recursive member beside another type of its sibling's name",

@@ -6,12 +6,16 @@
    tuples, parens inserted as real nodes, every node carrying the ids PadIds
    says printing it consumes, each naming one node. Preparing adds nodes that
    carry tokens of their own, so the ids here name that form, not the type
-   passed in. */
+   passed in.
+
+   [ctx], what is in scope where the type is shown, says what it is called
+   there (Naming.called_here). By default it is what is in scope
+   everywhere, the builtins. */
 
 open Language;
 
 let typ_to_segment:
-  (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t=?, Typ.t) => Base.segment;
 
 /* Print [typ], with how each type variable token it printed shows, by
    the token's id, as [show] (see Typ.show_vars_in) says: [show] gives

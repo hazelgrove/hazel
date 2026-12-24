@@ -130,7 +130,7 @@ let view_any = (~globals, any: Any.t) =>
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
+   [together] (by default just itself; see Naming.show). Each type
    variable the program binds is a link to where it is bound. */
 let view_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
@@ -138,7 +138,7 @@ let view_type =
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
+      ~show=Naming.show(~ctx, tys),
       typ,
     );
   /* The click is the link's alone: a type is also shown inside things that
@@ -569,6 +569,8 @@ let underdetermined_typ_view =
 };
 
 let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
+  let view_definition = (name, ty) =>
+    view_type(~globals, ~ctx=Naming.defining(ctx, name), ty);
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
@@ -617,7 +619,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   | TypeAlias(name, ty_lookup) => [
       view_type(Var(name) |> Typ.fresh),
       text("is equal to"),
-      view_type(ty_lookup),
+      view_definition(name, ty_lookup),
     ]
   | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
@@ -673,7 +675,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Only type functions take type arguments"),
     ]
   | TypParamApplyArityMismatch({ callee, expected, actual, _ }) => [
-      code(Typ.pretty_print(callee)),
+      view_type(callee),
       text(" expects "),
       code(string_of_int(expected)),
       text(" argument" ++ (expected == 1 ? "" : "s") ++ ", got "),

@@ -327,7 +327,7 @@ let paths =
       "a module shadowed by another, a value of the first",
       a
       ++ "let x : A.T = A.start in\nmodule A = { type T = Bool } in\nlet y : A.T = x in\ny",
-      Errors(["x: Expecting type A.T but got inconsistent type A~.T"]),
+      Errors(["x: Expecting type A.T but got inconsistent type Int"]),
     ),
     (
       "a type the module does not have",
@@ -1433,10 +1433,25 @@ let named_signature =
     },
   );
 
+let rec mentions = (names: list(string), ty: ty): bool =>
+  switch (ty) {
+  | Int
+  | Bool => false
+  | List(ty) => mentions(names, ty)
+  | Named(name) => List.mem(names, name, ~equal=String.equal)
+  };
+
 /* What a module's faults are to give, each once: a member too many at its name,
    one of the wrong type at its definition, and those that are missing at the
-   module. */
-let rec errors_of_faults = (members: list(member)): list(string) => {
+   module. Where the module defines a type otherwise than its signature, that is
+   the error, and which of the two its members were meant to be of is not known:
+   what is of the type, one of [redefined], has no error of its own if it comes
+   after it. Such an error is in [possible], the others are in [certain]. */
+type errors_of_faults = {
+  certain: list(string),
+  possible: list(string),
+};
+let errors_of_faults = (members: list(member)): errors_of_faults => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
@@ -1445,25 +1460,63 @@ let rec errors_of_faults = (members: list(member)): list(string) => {
     | Value(_)
     | Module(_)
     | Type(_) => false;
-  (
-    List.exists(members, ~f=is_missing)
-      ? ["module: ModuleMissingMembers"] : []
-  )
-  @ List.concat_map(members, ~f=member =>
-      switch (member) {
-      /* One of a wrong kind is a type of its name. */
-      | Value(x, _, Too_many | Wrong_kind)
-      | Module(_, x, _, Too_many | Wrong_kind) => [
-          x ++ ": ModuleExtraMembers",
-        ]
-      | Value(_, _, Wrong_type)
-      | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
-      | Module(_, _, members, Right) => errors_of_faults(members)
-      | Value(_)
-      | Module(_)
-      | Type(_) => []
-      }
-    );
+  let rec of_members = (~redefined, members) => {
+    let certain = errors => {
+      certain: errors,
+      possible: [],
+    };
+    let (_, errors) =
+      List.fold_map(members, ~init=redefined, ~f=(redefined, member) =>
+        switch (member) {
+        /* One of a wrong kind is a type of its name. */
+        | Value(x, _, Too_many | Wrong_kind)
+        | Module(_, x, _, Too_many | Wrong_kind) => (
+            redefined,
+            certain([x ++ ": ModuleExtraMembers"]),
+          )
+        | Value(_, ty, Wrong_type) when mentions(redefined, ty) => (
+            redefined,
+            {
+              certain: [],
+              possible: ["\"\": ExpectationMismatch"],
+            },
+          )
+        | Value(_, _, Wrong_type)
+        | Module(_, _, _, Wrong_type) => (
+            redefined,
+            certain(["\"\": ExpectationMismatch"]),
+          )
+        | Module(_, _, members, Right) => (
+            redefined,
+            of_members(~redefined, members),
+          )
+        | Type(name, ty, fault) =>
+          let others =
+            List.filter(redefined, ~f=other => !String.equal(name, other));
+          let otherwise =
+            switch (fault) {
+            | Wrong_type
+            | Wrong_kind => true
+            | Right
+            | Missing
+            | Too_many => mentions(redefined, ty)
+            };
+          (otherwise ? [name, ...others] : others, certain([]));
+        | Value(_)
+        | Module(_) => (redefined, certain([]))
+        }
+      );
+    {
+      certain:
+        (
+          List.exists(members, ~f=is_missing)
+            ? ["module: ModuleMissingMembers"] : []
+        )
+        @ List.concat_map(errors, ~f=errors => errors.certain),
+      possible: List.concat_map(errors, ~f=errors => errors.possible),
+    };
+  };
+  of_members(~redefined=[], members);
 };
 
 /* The errors at each term, each as often as it is there. Those on types are left
@@ -1529,7 +1582,7 @@ let faults_are_errors =
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
-      let expected = errors_of_faults(members);
+      let { certain, possible } = errors_of_faults(members);
       let found =
         errors_by_term(
           program(
@@ -1546,11 +1599,19 @@ let faults_are_errors =
         List.dedup_and_sort(at_value, ~compare=String.compare)
         @ List.sort(others, ~compare=String.compare);
       };
-      List.equal(String.equal, sorted(expected), sorted(found))
+      let found = sorted(found);
+      List.exists([certain, certain @ possible], ~f=expected =>
+        List.equal(String.equal, sorted(expected), found)
+      )
       || QCheck.Test.fail_report(
            String.concat(
              ~sep="\n",
-             ["expected:"] @ sorted(expected) @ ["found:"] @ sorted(found),
+             ["expected:"]
+             @ sorted(certain)
+             @ ["or also:"]
+             @ sorted(possible)
+             @ ["found:"]
+             @ found,
            ),
          );
     },

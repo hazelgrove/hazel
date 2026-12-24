@@ -71,6 +71,13 @@ let somewhere: (t => bool, t) => bool;
    members of a closed one bind nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* The variables free in [ty], or in the arguments of a name that it or a part
+   of it was written by (IdTagged.IdTag.called): what a substitution or a
+   renaming has to look at, as it goes into such arguments too, where a variable
+   can be that the type itself has not, as in `Tag(c)` where
+   `type Tag(a) = Int`. */
+let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.
 

@@ -193,6 +193,13 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;
 
+/* As free_vars, with those in the arguments of names (TypWalk). */
+let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
+/* [ty] without the names that it and its parts were written by. What is
+   remembered for a type by its hash has none, as they are not in the hash. */
+let nameless: t => t;
+
 /* A binder, or a group of them, and its scope, with each variable that would
    capture one free in what is substituted for [x] in the scope renamed. The
    scope is a type in [subst], and an expression in DHExp.ty_subst: [subst]
@@ -212,7 +219,8 @@ let avoid_capture:
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    A closed signature's items refer to each other by where they are, never by
-   name, so they are substituted into one by one, and capture nothing. */
+   name, so they are substituted into one by one, and capture no name. A
+   reference in [s] to a member leads out of them to where it did. */
 let subst: (t, TPat.t, t) => t;
 
 /* Substitute `args` for the corresponding `binders` of a multi-binder
@@ -340,6 +348,41 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
+let project: (t, list(string)) => t;
+
+/* [ty], the type of an item of a signature, as it is read inside [by] more
+   signatures: its references to members lead as much further out. */
+let further_in: (~by: int, t) => t;
+
+/* The binding that the written name of a variable means where a ctx is in
+   scope: another than the variable's own, if a later one has its name. */
+let read_in: (Ctx.t, TyVar.t) => option(TyVar.t);
+
+/* A ctx with the variables a binder binds, for reading the type under it. */
+let bind_shown: (Ctx.t, TPat.t) => Ctx.t;
+
+/* What is done with the types in an expression, each where ctx has the names
+   that the expression itself binds above it: [f_binder] gives ctx in the scope
+   of a `typfun`'s name, and [f_decl] a declaration `type tp = def` with ctx
+   below it. */
+type in_exp = {
+  f_typ: (Ctx.t, t) => t,
+  f_binder: (Ctx.t, TPat.t) => Ctx.t,
+  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+};
+let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
+
+/* The name a declaration binds, and its parameters. */
+let head_and_params: TPat.t => (TPat.t, list(TPat.t));
+
+/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+let long_path_root: t => option(TyVar.t);
+
+/* A name or a path as written (`T`, `M.T`), without its tokens; None for any
+   other type. */
+let name_of: t => option(t);
+
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
    use is read as written where it occurs, under ctx and the binders of the
@@ -359,12 +402,14 @@ let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
 let var_of: t => option(TyVar.t);
 
 /* [x], walked by [map], with each type variable printed as a written
-   name, and no binder in [x] printed as a name it does not bind: a binder
-   prints as written unless a variable free in its scope already prints
-   so; then as TyVar.written_apart names it among all of [x]'s. A variable
-   with no binder in [x] prints as written, so two such renamings of one
-   name print alike: the names in scope where [x] is read are not known,
-   and a number could make one of them. [exp_binder] gives the type binder
+   name, and no binder in [x] printed as a name it does not bind. A type
+   member of a signature prints as written. Any other binder does unless a
+   variable free in its scope already prints so, or a member of a signature
+   where it is used does; then as TyVar.written_apart names it among all of
+   [x]'s. A variable with no binder in [x] prints as written, so two such
+   renamings of one name print alike: the names in scope where [x] is read
+   are not known, and a number could make one of them. Only where a member
+   has its name does it print apart, as does an outer signature's member. [exp_binder] gives the type binder
    an expression scopes over all of itself. For printing where no context
    tells renamings apart; a term with no renaming is returned as is. */
 let written_apart_by:

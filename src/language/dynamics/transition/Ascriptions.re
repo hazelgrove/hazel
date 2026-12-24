@@ -63,6 +63,14 @@ type refinement =
   | Same
   | To(Typ.t);
 
+/* A refinement as it is remembered: by hash, so for all types equal to the two,
+   which can have been written by other names. The one it was ascribed is the one
+   at hand, and one made of both has no names. */
+type remembered =
+  | Its_own
+  | As_ascribed
+  | Made(Typ.t);
+
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
@@ -78,24 +86,35 @@ type refinement =
    VALID for good: in the empty context a name means nothing but itself, and
    embedded types have no aliases in them (StaticsBase.embedded_typ). The type of
    a refinement has the ids of the first pair, which are temporary ones. */
-let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(refinement)) =
+let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(remembered)) =
   Hashtbl.Poly.create(~size=64, ());
 let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
   let compute = () => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
-    Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
+    Typ.is_more_precise(Ctx.empty, ty_con, ty)
+      ? Its_own
+      : Typ.fast_equal(met, ty) ? As_ascribed : Made(Typ.nameless(met));
   };
-  switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
-  | (Some(ha), Some(hb)) =>
-    if (Hashtbl.length(refinement_memo) > 4096) {
-      Hashtbl.clear(refinement_memo);
+  let remembered =
+    switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
+    | (Some(ha), Some(hb)) =>
+      if (Hashtbl.length(refinement_memo) > 4096) {
+        Hashtbl.clear(refinement_memo);
+      };
+      Hashtbl.find_or_add(refinement_memo, (ha, hb), ~default=compute);
+    | (None, _)
+    | (_, None) => compute()
     };
-    Hashtbl.find_or_add(refinement_memo, (ha, hb), ~default=compute);
-  | (None, _)
-  | (_, None) => compute()
-  };
+  Option.map(
+    remembered,
+    ~f=
+      fun
+      | Its_own => Same
+      | As_ascribed => To(ty)
+      | Made(met) => To(met),
+  );
 };
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));

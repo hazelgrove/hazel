@@ -435,6 +435,7 @@ let take_step = (step: EvalObj.t) => {
         secondary: empty_secondary,
         incomplete: [],
         lexeme: None,
+        called: [],
       },
   };
   let next_expr =

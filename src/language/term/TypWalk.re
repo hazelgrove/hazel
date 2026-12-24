@@ -71,10 +71,13 @@ let somewhere = (holds: t => bool): (t => bool) => {
 
 /* The free variables of [ty], each once. They are kept for each object of the
    forms that can hold one twice, so what substitutes for a variable can leave alone
-   the parts it is not in. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
+   the parts it is not in. With [in_names], those in the arguments of the names a
+   type was written by as well. */
+let vars_free_in =
+    (~in_names: bool): ((~bound: list(TyVar.t)=?, t) => list(TyVar.t)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
+  let named = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
   let union = (xs, ys) => List.is_empty(ys) ? xs : xs @ without(xs, ys);
@@ -82,6 +85,17 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
   and of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
+    switch (IdTagged.called(ty)) {
+    | [_, ..._] as names when in_names =>
+      ObjectTable.find_or_add(named, ty, () =>
+        List.concat_map(names, ~f=({ args, _ }) => args)
+        |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
+             union(xs, free(arg))
+           )
+      )
+    | _ => free_in_term(ty)
+    }
+  and free_in_term = (ty: t): list(TyVar.t) =>
     switch (ty.term) {
     | Var(x) => [x]
     | Rec(tp, _)
@@ -146,6 +160,8 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
     );
   (~bound=[], ty) => without(bound, free(ty));
 };
+let free_vars = vars_free_in(~in_names=false);
+let mentioned_vars = vars_free_in(~in_names=true);
 
 /* Most types are small, and are gone through in less than it takes to keep
    anything. */
@@ -185,7 +201,7 @@ let rec table_for =
         !
           List.exists(tys, ~f=ty =>
             List.exists(
-              free_vars(ty),
+              mentioned_vars(ty),
               ~f=List.mem(visits.names, ~equal=TyVar.equal),
             )
           ) =>

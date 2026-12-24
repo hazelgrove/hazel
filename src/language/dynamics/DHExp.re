@@ -88,7 +88,7 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
   let collect = typ => {
-    vars := Typ.free_vars(typ) @ vars^;
+    vars := Typ.mentioned_vars(typ) @ vars^;
     typ;
   };
   let _: t =
@@ -122,7 +122,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    let free_in_s = lazy(Typ.free_vars(s));
+    let free_in_s = lazy(Typ.mentioned_vars(s));
     let envs = ref(Id.Map.empty);
     let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
       switch (env) {
@@ -246,12 +246,14 @@ let ty_subst_many =
           arg =>
             List.exists(
               ~f=x => List.mem(names, x, ~equal=TyVar.equal),
-              Typ.free_vars(arg),
+              Typ.mentioned_vars(arg),
             ),
         args,
       )) {
     let taken_base =
-      names @ List.concat_map(args, ~f=Typ.free_vars) @ embedded_ty_vars(exp);
+      names
+      @ List.concat_map(args, ~f=arg => Typ.mentioned_vars(arg))
+      @ embedded_ty_vars(exp);
     let (_, rev_renamed) =
       List.fold_left(
         binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>

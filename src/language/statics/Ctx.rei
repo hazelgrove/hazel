@@ -107,6 +107,7 @@ let lookup_ctr: (t, string) => option(var_entry);
 
 /* Expressions look up written names; resolved type paths use exact names. */
 let lookup_var: (t, string) => option(var_entry);
+let lookup_tvar_named: (t, TyVar.t) => option(tvar_entry);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
 let newest_var_or_ctr:
   (t, string) =>
