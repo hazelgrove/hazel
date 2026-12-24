@@ -305,12 +305,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
