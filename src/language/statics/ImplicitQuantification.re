@@ -521,8 +521,18 @@ let rec written_type = (p: Pat.t): Typ.t =>
   | Projector(_, p) => written_type(p)
   | Tuple(entries) =>
     Prod(List.map(entries, ~f=TupleEntry.map(written_type))) |> Typ.temp
-  /* Any other annotates at most a part of what is defined. */
-  | _ => Unknown(Internal) |> Typ.temp
+  /* These annotate at most a part of what is defined. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | LabelLit(_)
+  | Ap(_) => Unknown(Internal) |> Typ.temp
   };
 
 /* [def], annotated with [ty], in parts that each have variables of their own to
@@ -582,7 +592,11 @@ and names_from_def =
         switch (item.term) {
         | ModType(_)
         | ModuleMod(_) => true
-        | _ => false
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_) => false
         }
       )
     /* What another form exports is for the ctx to say. */
@@ -604,7 +618,10 @@ and names_from_module = (mp: MPat.t, def, after) => {
   let ty =
     switch (mp.term) {
     | Asc(_, t) => t
-    | _ => Unknown(Internal) |> Typ.temp
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_) => Unknown(Internal) |> Typ.temp
     };
   names_from_def(MPat(mp), MPat.names(mp), ty, def, after);
 }
@@ -635,13 +652,54 @@ and compute_names_in = (part: Any.t): Names.t => {
         | ModType(tp, def) => names_from_type(tp, def, after)
         | ModLet(p, def) => names_from_let(p, def, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
-        /* No other item binds a type name or is annotated. */
-        | _ => Names.union(names_in(Mod(item)), after)
+        /* These bind no type name and are not annotated. */
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModExp(_) => Names.union(names_in(Mod(item)), after)
         }
       )
       |> add
-    /* No other form binds a type name or is annotated. */
-    | _ => ignore(continue(e): Exp.t)
+    /* These bind no type name and annotate no definition. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Parens(_)
+    | Projector(_) => ignore(continue(e): Exp.t)
     };
     e;
   };
@@ -655,13 +713,31 @@ and compute_names_in = (part: Any.t): Names.t => {
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigType(tp, def) => names_from_type(tp, def, after)
-        /* No other item binds a type name. */
-        | _ => Names.union(names_in(Sig(item)), after)
+        /* These bind no type name. */
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | SigLet(_) => Names.union(names_in(Sig(item)), after)
         }
       )
       |> add
-    /* No other form binds a type name. */
-    | _ => ignore(continue(t): Typ.t)
+    /* These bind no type name. */
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
     t;
   };
