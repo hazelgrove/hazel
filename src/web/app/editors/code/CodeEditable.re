@@ -27,15 +27,15 @@ module Update = {
    * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
-    let pin = (m: Model.t) => {
-      let f = m.editor.state.zipper.refractors.sample_focus;
-      (f.pinned_stack, f.pinned_span);
-    };
-    let (stack_b, span_b) = pin(before);
-    let (stack_a, span_a) = pin(u.model);
+    let pin = (m: Model.t) =>
+      m.editor.state.zipper.refractors.sample_focus.pinned;
     let changed =
-      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
-      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+      !
+        Option.equal(
+          List.equal(Language.Id.equal),
+          pin(u.model),
+          pin(before),
+        );
     {
       ...u,
       historic: u.historic || changed,
@@ -47,9 +47,8 @@ module Update = {
    * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
-      : Updated.t(Model.t) =>
-    switch (action) {
-    | Project(SetModel(idx, kind, new_model)) =>
+      : Updated.t(Model.t) => {
+    let set = (idx, kind, new_model, ~drag) => {
       let old_model =
         ProjectorPerform.model_at(
           ~projector_list=before.editor.syntax.projector_list,
@@ -63,9 +62,25 @@ module Update = {
           ...u,
           historic: false,
         }
-      | Some(_)
+      | Some(old_model) => {
+          ...u,
+          drag:
+            Option.map(drag, ~f=id =>
+              Updated.{
+                id,
+                before: old_model,
+                after: new_model,
+              }
+            ),
+        }
       | None => u
       };
+    };
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model, drag)) =>
+      set(idx, kind, new_model, ~drag)
+    | Project(ResetModel(idx, kind, new_model)) =>
+      set(idx, kind, new_model, ~drag=None)
     | Project(
         SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
         SampleFocus(_) |
@@ -93,6 +108,7 @@ module Update = {
     | ToggleLineComment
     | Structural(_) => u
     };
+  };
 
   /* Typing and erasing say what they did and where, so that History can put
    * a run of them in one undo step. */
@@ -166,6 +182,7 @@ module Update = {
                  SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
                  SetSyntax(_) |
                  SetModel(_) |
+                 ResetModel(_) |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),
@@ -176,8 +193,8 @@ module Update = {
              };
            },
          )
-      |> pin_step(model)
       |> model_step(action, model)
+      |> pin_step(model)
       |> text_step(action, model);
     switch (action) {
     | Perform(action) =>
@@ -343,7 +360,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )

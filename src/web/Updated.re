@@ -21,6 +21,14 @@ let merge_scroll = (a: scroll, b: scroll): scroll =>
   | (Never, Never) => Never
   };
 
+/* A drag's change of a projector's model. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drag = {
+  id: Util.Id.t,
+  before: string,
+  after: string,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {
   model: 'a,
@@ -29,7 +37,10 @@ type t('a) = {
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
   historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
-  edit: option(UndoStep.edit) // If it is, the typing or erasing that may share an undo step with its neighbors
+  edit: option(UndoStep.edit), // If it is, the typing or erasing that may share an undo step with its neighbors
+  /* What a historic action is part of, if a drag: History makes one step of
+     all its changes. */
+  drag: option(drag),
 };
 
 let ( let* ) = (updated: t('a), f) => {
@@ -57,6 +68,7 @@ let return =
     logged,
     historic,
     edit,
+    drag: None,
   };
 };
 
@@ -77,6 +89,7 @@ let return_quiet =
     logged,
     historic,
     edit: None,
+    drag: None,
   };
 };
 

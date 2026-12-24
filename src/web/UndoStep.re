@@ -214,6 +214,7 @@ let of_action =
       NewlineInString |
       JoinTextLines(_) |
       SetModel(_) |
+      ResetModel(_) |
       Escape(_) |
       EscapeToLineEnd(_),
     )

@@ -83,6 +83,12 @@ module IdTag = {
     lexeme: None,
   };
 
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
+  let replace_temp = (tag: t): t => {
+    ...tag,
+    ids: List.equal(Id.equal, tag.ids, [Id.invalid]) ? [Id.mk()] : tag.ids,
+  };
+
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
   let mk_internal = (ids: list(Id.t)): t => {
@@ -108,31 +114,50 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ ids, _ }: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
 
-  /* Display-significant, id-free projection of an annotation: lexemes
+  /* All that printing reads of an annotation, without its ids: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
-     stuck-application semantics) and shard-provenance masks (typing the
-     `)` of `f(5` completes the tile). Mask ids (tile id, prefix token_id,
-     debris) are omitted so comparison stays id-insensitive, matching
-     structural equality; aligned structure guarantees a mask cannot move
-     between nodes, and the per-node mask list is compared in order. */
+     stuck-application semantics), shard-provenance masks (typing the
+     `)` of `f(5` completes the tile), and what the ids tell but which they
+     are. Leaving ids out keeps comparison id-insensitive, matching
+     structural equality; the per-node mask list is compared in order. */
+  [@deriving eq]
+  type mask_entry = {
+    /* which of the node's ids, and so of its tiles, the mask is for */
+    tile: option(int),
+    present: list(int),
+    /* per typed prefix: (shard, len, whether grout is beside it) */
+    prefixes: list((int, int, bool)),
+  };
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
-    masks: list((list(int), list((int, int)))),
+    /* per incomplete tile */
+    masks: list(mask_entry),
+    /* an empty tuple that is the argument of `f()`, not of `f(())` */
+    nullary_ap: bool,
+    /* a sum type written with one (ConstructorMap.has_leading_plus) */
+    leading_plus: bool,
   };
 
-  let annotation_entry_of = (ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus=false, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
-      List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
-        (
-          m.present,
-          List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
-        )
+      List.map(ann.incomplete, ~f=((id, m: incomplete_mask)) =>
+        {
+          tile:
+            List.findi(ann.ids, ~f=(_, id') => Id.equal(id, id'))
+            |> Option.map(~f=fst),
+          present: m.present,
+          prefixes:
+            List.map(m.prefixes, ~f=(p: shard_prefix) =>
+              (p.shard, p.len, Option.is_some(p.debris))
+            ),
+        }
       ),
+    nullary_ap: Id.is_nullary_ap_flag(ann.ids),
+    leading_plus,
   };
 };
 
@@ -254,22 +279,36 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
 /* Replace invalid temp ids with fresh ids, preserving secondary */
-let replace_temp =
-    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
-    : t('a) => {
+let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
-  annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
-    secondary,
-    incomplete,
-    lexeme,
-  },
+  annotation: IdTag.replace_temp(annotation),
 };
 
 type annotation_entry = IdTag.annotation_entry;
 
-let annotation_entry_of = (t: t(_)): annotation_entry =>
-  IdTag.annotation_entry_of(t.annotation);
+let annotation_entry_of = (~leading_plus=false, t: t(_)): annotation_entry =>
+  IdTag.annotation_entry_of(~leading_plus, t.annotation);
+
+/* Whether the entries of two nodes are equal, but for leading_plus, for which
+   it would need their terms. Hardly any node has a lexeme or
+   a mask, so this makes no entry for the others. */
+let same_annotation_entry =
+    ({ annotation: a, _ }: t(_), { annotation: b, _ }: t(_)): bool =>
+  switch (a, b) {
+  | (
+      { lexeme: None, incomplete: [], _ },
+      { lexeme: None, incomplete: [], _ },
+    ) =>
+    Bool.equal(Id.is_nullary_ap_flag(a.ids), Id.is_nullary_ap_flag(b.ids))
+  | (
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+    ) =>
+    IdTag.equal_annotation_entry(
+      IdTag.annotation_entry_of(~leading_plus=false, a),
+      IdTag.annotation_entry_of(~leading_plus=false, b),
+    )
+  };
 
 /* Pair a structural equality with an in-order annotation trace check so
    lexeme-only and tile-completion-only edits invalidate caches/reuse. */

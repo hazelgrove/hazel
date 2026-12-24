@@ -250,12 +250,28 @@ type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
 
+/* Each Stream costs the page a recalculation and a render, which took far
+ * longer than the evaluation when every slice posted one. So a request's first
+ * is due after first_stream_ms, and a shorter evaluation posts only its Result;
+ * the next are due stream_gap_ms after the one before. */
+let first_stream_ms = 500.;
+let stream_gap_ms = 1000.;
+
+/* What a request has yet to stream. */
+type unposted = {
+  /* from the items that have succeeded; the Result will have it too */
+  finished: list((key, ServerMessage.stream_update)),
+  /* when it is to be posted, with the running item's */
+  due: float,
+};
+
 type running = {
   request_id: int,
   key,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  unposted,
 };
 
 type runtime =
@@ -429,9 +445,31 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
-  let update = Language.Evaluator.drain_streaming_outbox(evaluation);
-  post_stream_update(model, request_id, key, update);
+let flush_stream_update = (model, { request_id, key, evaluation, _ }) =>
+  post_stream_update(
+    model,
+    request_id,
+    key,
+    Language.Evaluator.drain_streaming_outbox(evaluation),
+  );
+
+let stream_if_due = (model, running): running => {
+  let now = JsUtil.precise_timestamp();
+  if (Float.(now < running.unposted.due)) {
+    running;
+  } else {
+    List.iter(running.unposted.finished, ~f=((key, update)) =>
+      post_stream_update(model, running.request_id, key, update)
+    );
+    flush_stream_update(model, running);
+    {
+      ...running,
+      unposted: {
+        finished: [],
+        due: now +. stream_gap_ms,
+      },
+    };
+  };
 };
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
@@ -449,14 +487,8 @@ let post_reuse_plan = (model, request: Request.t) =>
     );
   };
 
-/* Dom_html.window is unavailable in a worker, so go through the global
- * object for setTimeout. */
-let schedule_async = callback =>
-  ignore(
-    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
-  );
-
-let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
+let rec evaluate_next_batch_item =
+        (model, request_id, unposted, completed, remaining) =>
   switch (remaining) {
   | [] =>
     let model = {
@@ -471,6 +503,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
       evaluate_next_batch_item(
         model,
         request_id,
+        unposted,
         [(key, response), ...completed],
         remaining,
       )
@@ -484,6 +517,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             remaining,
             completed,
             evaluation,
+            unposted,
           }),
       };
       model;
@@ -496,15 +530,43 @@ and begin_latest_batch = model =>
       runtime: Idle,
     }
   | Some({ request_id, batch }) =>
-    evaluate_next_batch_item(model, request_id, [], batch)
+    evaluate_next_batch_item(
+      model,
+      request_id,
+      {
+        finished: [],
+        due: JsUtil.precise_timestamp() +. first_stream_ms,
+      },
+      [],
+      batch,
+    )
   }
-and finish_current_item = (model, running, response) =>
+and finish_current_item = (model, running, response) => {
+  let unposted =
+    switch (response) {
+    | Ok(_) => {
+        ...running.unposted,
+        finished: [
+          (
+            running.key,
+            Language.Evaluator.drain_streaming_outbox(running.evaluation),
+          ),
+          ...running.unposted.finished,
+        ],
+      }
+    | Error(_) =>
+      /* the Result will have nothing of it but the error */
+      flush_stream_update(model, running);
+      running.unposted;
+    };
   evaluate_next_batch_item(
     model,
     running.request_id,
+    unposted,
     [(running.key, response), ...running.completed],
     running.remaining,
-  )
+  );
+}
 and plan_latest_batch = model =>
   switch (model.latest_request) {
   | None => {
@@ -541,15 +603,16 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
-      );
-      finish_current_item(model, running, Ok(value));
+      finish_current_item(model, running, Ok(value))
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      let running =
+        stream_if_due(
+          model,
+          {
+            ...running,
+            evaluation,
+          },
+        );
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -560,11 +623,7 @@ and run_scheduled_slice = model => {
       } else {
         let model = {
           ...model,
-          runtime:
-            Running({
-              ...running,
-              evaluation,
-            }),
+          runtime: Running(running),
         };
         model;
       };
@@ -575,7 +634,17 @@ and run_scheduled_slice = model => {
 let install_message_handler = () => {
   let model = ref(initial_model);
 
-  let rec commit = next_model => {
+  /* A slice asks for the next one by a message to itself, and so lets requests
+   * in between. Not by setTimeout(0): browsers make nested timers wait 4 ms, and
+   * a slice can take less than one.
+   *
+   * A request waits for one slice at most: by the HTML Standard all of these
+   * messages come through one queue, in order. In a browser that broke this only
+   * time would be lost: a slice reads the model when it runs, so it drops what
+   * a later request has overtaken. */
+  let channel = Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
+
+  let commit = next_model => {
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle => false
@@ -591,9 +660,11 @@ let install_message_handler = () => {
         }
         : next_model;
     if (should_schedule_slice) {
-      schedule_async(() => commit(run_scheduled_slice(model^)));
+      ignore(channel##.port2##postMessage(0));
     };
   };
+  channel##.port1##.onmessage :=
+    Js.wrap_callback(_ => commit(run_scheduled_slice(model^)));
 
   let on_request = (req: Active.request): unit => {
     let ClientMessage.Evaluate(request) = Active.decode_request(req);

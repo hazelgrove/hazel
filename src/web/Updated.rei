@@ -4,6 +4,14 @@ type scroll =
   | Always
   | IfCaretVisible;
 let merge_scroll: (scroll, scroll) => scroll;
+/* A drag's change of a projector's model. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drag = {
+  id: Util.Id.t,
+  before: string,
+  after: string,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {
   model: 'a,
@@ -13,6 +21,8 @@ type t('a) = {
   logged: bool,
   historic: bool,
   edit: option(UndoStep.edit),
+  /* what a historic action is part of, if a drag */
+  drag: option(drag),
 };
 let ( let* ): (t('a), 'a => 'b) => t('b);
 let return:

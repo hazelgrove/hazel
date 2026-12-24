@@ -21,6 +21,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
+    asked: int,
     display,
     theorems: Theorems.Model.t,
   };
@@ -37,7 +38,11 @@ module Model: {
   let dynamics: t => Language.Dynamics.Map.t;
   let predicted_reuse: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
+  /* The run that `dynamics` come from. */
+  let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => list(Language.Id.t);
+  /* Whether this is the request that the model waits for or was last answered. */
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
   let drop_results: t => t;
@@ -53,6 +58,9 @@ module Update: {
         Language.IncrEval.outbox(Language.EvaluatorState.t),
       )
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* What the worker says to the request of this number: one of the three
+       above. Ignored by a model that did not ask it. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);

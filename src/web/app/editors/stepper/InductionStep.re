@@ -203,6 +203,7 @@ module F =
         ~settings=Calc.get_value(settings),
         ~ctx=Calc.get_value(ctx).ctx,
         ~dynamics=Dynamics.Map.empty,
+        ~run=Unsettled,
         ~is_edited=true,
         ~stitch=Fn.id,
         ~is_dynamic_term=true,

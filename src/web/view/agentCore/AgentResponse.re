@@ -98,6 +98,7 @@ let handle_llm_response =
           logged: acc.logged || step.logged,
           historic: acc.historic || step.historic,
           edit: None,
+          drag: None,
         };
       };
       switch (reply.tool_calls) {

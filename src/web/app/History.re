@@ -235,6 +235,8 @@ module Update = {
         push_entry(
           {
             ...x,
+            /* no longer the drag's, even if redone while it goes on */
+            drag: None,
             model: left,
           },
           destination,
@@ -307,7 +309,30 @@ module Update = {
           model.current,
         );
       let gone_chats = leave(~from=model.current, current.model);
-      if (current.historic) {
+      switch (current.drag, model.undo_stack) {
+      | _ when !current.historic => {
+          ...current,
+          model: {
+            ...model,
+            current: current.model,
+            /* a caret move */
+            tail: Option.is_some(current.edit) ? None : model.tail,
+          },
+        }
+      /* a drag goes on: its step stays, unless it is back where it began */
+      | (Some({ id, after, _ }), [{ drag: Some(first), _ }, ...rest])
+          /* after an undo, the last step may be an earlier one of its own */
+          when Id.equal(id, first.id) && List.is_empty(model.redo_stack) => {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack:
+              String.equal(after, first.before) ? rest : model.undo_stack,
+            redo_stack: [],
+            tail: None,
+          },
+        }
+      | (Some(_) | None, _) =>
         let undo_stack =
           switch (model.undo_stack, model.tail, current.edit) {
           | ([newest, ...older], Some(tail), Some(edit))
@@ -351,16 +376,6 @@ module Update = {
             undo_stack,
             redo_stack: [],
             tail: Option.map(current.edit, ~f=UndoStep.tail(~now)),
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            ...model,
-            current: current.model,
-            /* a caret move */
-            tail: Option.is_some(current.edit) ? None : model.tail,
           },
         };
       };

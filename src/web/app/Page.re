@@ -722,6 +722,7 @@ module Update = {
               ~mode=Editors.Model.mode_of(editors),
               ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
+              ~indicated=Cursor.indicated_id(cursor_info),
               cursor_info.info,
             )
           }
@@ -1142,14 +1143,16 @@ module View = {
 
     /* Closure cursor bar - shows call stack breadcrumbs when probes are active */
     let current_editor = Update.get_editor(model);
-    let indicated_id =
-      Haz3lcore.Indicated.index(current_editor.editor.state.zipper);
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
-        ~refractors=current_editor.editor.state.zipper.refractors,
+        ~shown=
+          Language.Shown.of_run(
+            current_editor.editor.state.zipper.refractors.sample_focus,
+            /* the samples that it was last drawn with */
+            current_editor.editor.syntax.sources.dynamics,
+          ),
         ~info_map=current_editor.statics.info_map,
-        ~indicated_id,
       );
 
     /* Cull only in auto-probe mode (hundreds of probe views) and only for

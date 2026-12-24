@@ -31,11 +31,14 @@ let retired_coverage: ref(list(string)) = ref([]);
 let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
+/* The number of the last request. */
 let next_request_id = ref(0);
+/* The last request there was when the page last cancelled. */
+let last_abandoned = ref(0);
+
+let upcoming_request = (): int => next_request_id^ + 1;
+let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
-/* Set by [cancel] until the next [request]: a result still pending in the
-   model then has no reply coming, and must be requested again. */
-let canceled = ref(false);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 
@@ -139,18 +142,16 @@ let fail_latest = latest => {
 };
 
 /* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when navigating away (slide/exercise switch, undo/redo) so stale
- * stream chunks and results cannot land on the newly shown editor. The
- * worker may still finish the abandoned request; client-side with_latest
- * ignores its messages. A subsequent request() posts Evaluate and the server
- * abandons stale slices. */
+ * Used when another state comes to the page (slide/exercise switch, undo,
+ * redo). A cell that still waits for an earlier request then asks again
+ * (EvalResult). The worker may still finish the abandoned request; client-side
+ * with_latest ignores its messages. A subsequent request() posts Evaluate and
+ * the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;
-  canceled := true;
+  last_abandoned := next_request_id^;
 };
-
-let was_canceled = () => canceled^;
 
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
@@ -318,7 +319,6 @@ let request =
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
     : unit => {
-  canceled := false;
   switch (batch) {
   | [] => ()
   | _ =>
