@@ -235,10 +235,8 @@ let no_errors = (program: string) => {
       Builtins.ctx_init(Some(Int)),
       parse_exp(program),
     );
-  Id.Map.fold(
-    (_, info: Info.t, n) => List.is_empty(Info.marks_of(info)) ? n : n + 1,
-    map,
-    0,
+  Id.Map.fold(map, ~init=0, ~f=(~key as _, ~data as (info: Info.t), n) =>
+    List.is_empty(Info.marks_of(info)) ? n : n + 1
   );
 };
 let review_5_6 = [

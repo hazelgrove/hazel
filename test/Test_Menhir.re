@@ -302,11 +302,12 @@ let named_type_conversion =
     "Named to the menhir AST and back",
     `Quick,
     () => {
-      let t =
-        Conversion.IndicatedG.Typ.named(
-          "Act",
-          [Conversion.IndicatedG.Typ.prod([])],
-        );
+      let module G =
+        Language.Grammar.Factory({
+          type t = bool;
+          let default_value = () => false;
+        });
+      let t = G.Typ.named("Act", [G.Typ.prod([])]);
       let ast = Conversion.Typ.of_core(t);
       Alcotest.check(
         Alcotest.bool,

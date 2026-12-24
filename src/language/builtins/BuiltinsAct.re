@@ -737,13 +737,6 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    name: "to_fixed",
-    arg: Prod([float(), int()]),
-    ret: Atom(String),
-    imp: _ => None,
-    custom_statics: None,
-  },
-  {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
     name: "run_in",
