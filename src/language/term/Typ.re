@@ -4268,12 +4268,13 @@ let path_definition = (ctx: Ctx.t, ty: t): t =>
     weak_head_normalize(ctx, ty)
   );
 
-/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+/* The variable a type path (`m.T`, `m.P.T`, `S(Int).T`) is rooted at. */
 let rec long_path_root = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
   | Var(root) => Some(root)
   | Parens(ty)
   | Projector(_, ty)
+  | TypParamAp(ty, _)
   | ProdProjection(ty, _) => long_path_root(ty)
   | Unknown(_)
   | Atom(_)
@@ -4289,7 +4290,6 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | Rec(_)
   | Poly(_)
   | TypAbs(_)
-  | TypParamAp(_)
   | TypTuple(_)
   | Sig(_)
   | TypeMember(_) => None
@@ -4317,8 +4317,9 @@ let leave_scope =
       |> List.filter_map(
            ~f=
              fun
-             | Ctx.VarEntry({ name, _ }) => Some(name)
-             | TVarEntry(_)
+             | Ctx.VarEntry({ name, _ })
+             | TVarEntry({ name, kind: Singleton(_), _ }) => Some(name)
+             | TVarEntry({ kind: Abstract, _ })
              | ConstructorEntry(_)
              | LivelitEntry(_) => None,
          );
