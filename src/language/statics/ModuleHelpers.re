@@ -495,7 +495,7 @@ let wrap_item =
   | ModuleMod(mp, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(mpat_to_pat(mp), def, body)),
+      Exp.fresh(Let(modlet_pat(ana_labels, mpat_to_pat(mp)), def, body)),
     )
   | EmptyHole =>
     let e: Exp.t =
