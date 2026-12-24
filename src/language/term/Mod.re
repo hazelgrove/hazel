@@ -155,6 +155,8 @@ let renamed_as_written =
               )
             | None => p
             }
+          /* A variable is the only pattern that is itself a binder. Any other
+             has its binders in its parts, where cont goes. */
           | _ => cont(p)
           },
       p,

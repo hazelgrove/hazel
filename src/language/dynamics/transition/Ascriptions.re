@@ -544,7 +544,14 @@ let seal =
       switch (item.term, type_name(item)) {
       | (ModType(_, ty), Some(name)) =>
         Map.set(types, ~key=name, ~data=(i, ty))
-      | (_, _) => types
+      | (ModType(_), None)
+      | (
+          Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
+          ModRenamed(_) |
+          ModExp(_) |
+          ModuleMod(_),
+          _,
+        ) => types
       }
     );
   let type_member = (name, ty) =>

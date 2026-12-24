@@ -589,7 +589,9 @@ and uexp_to_info_map =
       | (Some(num_vars), Some(num_fns))
           when num_vars != 0 && num_vars == num_fns =>
         Some(num_vars)
-      | _ => None
+      | (Some(_), Some(_))
+      | (None, _)
+      | (_, None) => None
       };
     let fn_shaped = Option.is_some(fn_vars);
     let is_recursive = (syn: Typ.t) =>
@@ -602,8 +604,9 @@ and uexp_to_info_map =
         | Prod(syns) when List.length(syns) == num_vars =>
           syns
           |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
-        | _ when arrow_like(norm) => num_vars == 1
-        | _ => false
+        /* Any other type is that of a single definition, which is
+           recursive if it is a function, whatever form its type has. */
+        | _ => num_vars == 1 && arrow_like(norm)
         };
       };
     let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
