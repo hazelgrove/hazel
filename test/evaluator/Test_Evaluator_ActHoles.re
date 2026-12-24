@@ -2,6 +2,11 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* run_act(m) in these programs is the livelit runner's run (as_runner) */
+let parse_exp = (s: string): Exp.t =>
+  as_runner(Test_Evaluator_Prelude.parse_exp(s));
+let parse_and_evaluate = (s: string) => evaluate(elaborate(parse_exp(s)));
+
 /* An action that stops at a hole, and the program evaluated again with the hole
    filled, as the editor evaluates on each edit and a host calls a function again: the store, and the answer, are the
    complete program's. */
@@ -33,7 +38,7 @@ let rec peel = (e: Exp.t): Exp.t =>
 let answer = (r: Exp.t): string =>
   switch (peel(r).term) {
   | Atom(Float(x)) => Printf.sprintf("%g", x)
-  | _ when String.is_substring(Exp.show(r), ~substring="run_act") => "stopped"
+  | _ when String.is_substring(Exp.show(r), ~substring=BuiltinsAct.run_js_name) => "stopped"
   | _ => Exp.show(r)
   };
 
@@ -177,7 +182,7 @@ let test_stepper_status = () => {
   let (h, a) = floats([0.]);
   let m = apply("fun a -> set(cell(a, 0), 5.)", a);
   let run =
-    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun("run_act")), m));
+    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)), m));
   let _ =
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -194,7 +199,7 @@ let test_stepper_refresh = () => {
   let (h, a) = floats([0.]);
   let m = apply("fun a -> set(cell(a, 0), 5.)", a);
   let run =
-    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun("run_act")), m));
+    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)), m));
   let step =
     switch (
       EvaluatorStep.get_status(

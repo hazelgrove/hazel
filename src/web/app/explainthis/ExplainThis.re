@@ -1696,7 +1696,7 @@ let decide =
       )
     | Named("JS", _) =>
       Prose(
-        "`JS(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when the action is run (`run_act`). `pure`, `bind` and `each` build actions from others.",
+        "`JS(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when a livelit's `init` or `update` answers it (anywhere else it is just a value). `pure`, `bind` and `each` build actions from others, and a livelit's commands (`new_splice`, `foreign_set`, ...) can be bound in one.",
       )
     | Named("Obj", _) =>
       Prose(

@@ -2,6 +2,11 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* run_act(m) in these programs is the livelit runner's run (as_runner) */
+let parse_exp = (s: string): Exp.t =>
+  as_runner(Test_Evaluator_Prelude.parse_exp(s));
+let parse_and_evaluate = (s: string) => evaluate(elaborate(parse_exp(s)));
+
 /* Mutable arrays, cells, objects and actions (BuiltinsAct), and the syntax for actions (ActSugar, made by MakeTerm):
      let p <- m in e    bind(m, fun p -> e)
      m; e               bind(m, fun _ -> e), when m is an action by its type (JS(T) or ST(s, T))
@@ -13,7 +18,7 @@ open Test_Evaluator_Prelude;
    so let <- in comes only from text. */
 let parse_text = (s: string): Exp.t =>
   switch (Haz3lcore.FastParse.of_text(~root=Exp, s)) {
-  | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+  | Some(seg) => as_runner(Haz3lcore.MakeTerm.go(seg).term)
   | None =>
     fail(
       "the fast parser bails on "
@@ -281,7 +286,81 @@ let review_5_6 = [
   ),
 ];
 
+/* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's init and
+   update: a program cannot run one itself, and one it answers is a value */
+let errors_in = (program: string): int => {
+  let (map, _) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Test_Evaluator_Prelude.parse_exp(program),
+    );
+  Id.Map.fold(map, ~init=0, ~f=(~key as _, ~data as (info: Info.t), n) =>
+    List.is_empty(Info.marks_of(info)) ? n : n + 1
+  );
+};
+let js_runs_only_in_a_livelit = [
+  test_case("run_act is not a builtin a program can call", `Quick, () => {
+    check(
+      bool,
+      "run_act is unbound",
+      true,
+      Option.is_none(
+        Ctx.lookup_var(Builtins.ctx_init(Some(Int)), "run_act"),
+      ),
+    );
+    check(
+      bool,
+      "a program calling run_act has an error",
+      true,
+      errors_in("run_act(pure(1))") > 0,
+    );
+  }),
+  test_case(
+    "the runner's builtin is not a name a program can write",
+    `Quick,
+    () =>
+    check(
+      bool,
+      "%run_js does not lex as a name",
+      false,
+      String.for_all(BuiltinsAct.run_js_name, ~f=c =>
+        Char.is_alphanum(c) || Char.equal(c, '_')
+      ),
+    )
+  ),
+  test_case(
+    "a JS value at the top level is a value, not run",
+    `Quick,
+    () => {
+      let p = "let a = floats32(1) in let m = set(cell(a, 0), 2.) in (m, peek(a, 0))";
+      let shown =
+        Exp.show(evaluate(elaborate(Test_Evaluator_Prelude.parse_exp(p))));
+      check(
+        bool,
+        p ++ " answers the action, unrun: " ++ shown,
+        true,
+        String.is_substring(shown, ~substring="%Set"),
+      );
+      check(
+        dhexp_typ,
+        "the array is as it was",
+        parse_and_evaluate("0."),
+        Test_Evaluator_Prelude.parse_and_evaluate(
+          "let a = floats32(1) in let m = set(cell(a, 0), 2.) in peek(a, 0)",
+        ),
+      );
+    },
+  ),
+];
+
 let tests = (
   "Evaluator: arrays, cells, objects and actions",
-  arrays @ syntax @ objects @ scoped @ seq_by_type @ review_5_6,
+  arrays
+  @ syntax
+  @ objects
+  @ scoped
+  @ seq_by_type
+  @ review_5_6
+  @ js_runs_only_in_a_livelit,
 );

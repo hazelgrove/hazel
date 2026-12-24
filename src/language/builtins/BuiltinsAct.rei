@@ -37,6 +37,10 @@ let adopt: (kind, array(float)) => (int, DHExp.t);
 
 let fns: list(BuiltinsUtil.fn);
 
+/* the builtin that runs a JS(T), a step at a time; no program can name it
+   (`%` is not lexable): only the livelit runner calls it, in init and update */
+let run_js_name: string;
+
 /* the builtins whose types have type variables, each quantified over them in
    this order */
 let poly_vars: list((string, list(string)));

@@ -10,7 +10,8 @@
      action's answer goes (an array's element type is not in its type yet);
    - here, in the interpreter, an array is a handle (the constructor %arr:N) to contents kept in [arrays]; a cell and
      each action are constructors (%Cell, %Get, %Set, %Pure, %Bind, %Each) built by the builtins, which do nothing;
-     run_act does an action, a step at a time, in order;
+     %run_js does an action, a step at a time, in order (only the livelit runner calls it: a JS(T) runs only in a
+     livelit's init and update);
    - a host, a JavaScript program that embeds Hazel, can hand over its own arrays and records (adopt and adopt_obj,
      below): the interpreter holds them by handles, as it holds its own.
 
@@ -59,7 +60,7 @@ let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
 
 /* The store, as an evaluation sees it.
 
-   A run that stops leaves the store as it was. run_act writes the table in place as it steps an action, so a run that
+   A run that stops leaves the store as it was. %run_js writes the table in place as it steps an action, so a run that
    stops (at a hole, or an index out of bounds) would leave the writes it made before it stopped; the program evaluated
    again once the hole is filled, on the same arrays (a host's, or a program's own that a function the host holds closes
    over), would see them, and answer as no complete program does. So an evaluation (Evaluator.evaluate) and a host's
@@ -326,8 +327,12 @@ let parts = (d: DHExp.t): list(DHExp.t) =>
   | _ => [d]
   };
 let unit = (): DHExp.t => Fresh.Exp.tuple([]);
+/* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's mutation context, its init and update: the livelit
+   runner (UpdateCmdRunner) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
+   anywhere else is just a value. run_in's scoped ST runs are pure and run through it too. */
+let run_js_name = "%run_js";
 let run = (d: DHExp.t): DHExp.t =>
-  Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun("run_act"), d);
+  Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun(run_js_name), d);
 let ap = (f: DHExp.t, x: DHExp.t): DHExp.t => Fresh.Exp.ap(Forward, f, x);
 
 let read = (c: DHExp.t): option(DHExp.t) =>
@@ -398,7 +403,7 @@ let each_turn = (i: int, j: DHExp.t, f: DHExp.t): DHExp.t =>
     ]),
   );
 
-/* run_act(m): m done, a step at a time: the next term is the answer, or run_act of what is left */
+/* %run_js(m): m done, a step at a time: the next term is the answer, or %run_js of what is left */
 let rec run_step = (m: DHExp.t): option(DHExp.t) =>
   switch (sum_of(m)) {
   | Some(("%Pure", v)) => Some(v)
@@ -594,7 +599,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    name: "run_act",
+    name: run_js_name,
     arg: Named("JS", [q()]),
     ret: Unknown(Internal),
     /* a run that cannot take its next step has stopped: the transaction it is in undoes its
