@@ -144,11 +144,12 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
 
 /* The molds of all of the program, which was `was` before the edit and had them
  * (Segment.settle). */
-let settle = (~was: Segment.t, ~root: Sort.t, rs: t): t => {
+let settle =
+    (~was: Segment.t, ~settled: Segment.t=[], ~root: Sort.t, rs: t): t => {
   let (inside, ancestors) =
     List.fold_right(
       rs.ancestors,
-      ~init=(Segment.settle(~was, zip(rs), root), []),
+      ~init=(Segment.settle(~was, ~settled, zip(rs), root), []),
       ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
       switch (ListUtil.split_n(List.length(pre), seg)) {
       | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
@@ -284,15 +285,17 @@ let reassemble_parent = (rs: t): t =>
 let reassemble = (rs: t): t => {
   /* Each side is put together by now: what is left is a form with parts on
    * both sides, which is around the caret. */
-  let around_caret = ((l, r): Siblings.t): option(Tile.t) => {
-    let on_left =
-      Segment.incomplete_tiles(l)
-      |> List.map(~f=(t: Tile.t) => t.id)
-      |> Id.Set.of_list;
-    List.find(Segment.incomplete_tiles(r), ~f=t =>
-      Id.Set.mem(on_left, t.id)
-    );
-  };
+  let around_caret = ((l, r): Siblings.t): option(Tile.t) =>
+    switch (Segment.incomplete_tiles(r)) {
+    /* Mostly so, and the left side can be the whole program. */
+    | [] => None
+    | [_, ..._] as on_right =>
+      let on_left =
+        Segment.incomplete_tiles(l)
+        |> List.map(~f=(t: Tile.t) => t.id)
+        |> Id.Set.of_list;
+      List.find(on_right, ~f=t => Id.Set.mem(on_left, t.id));
+    };
   let rec go = (rs: t): t =>
     switch (around_caret(rs.siblings)) {
     | None => rs
