@@ -119,8 +119,7 @@ let plan_arrives = (plan, model) =>
       Language.IncrEval.outbox_of_completed(plan),
     ),
     model,
-  ).
-    Web.Updated.model;
+  ).Web.Updated.model;
 
 let is_pending = (def: Language.Exp.t, model) =>
   List.mem(
@@ -153,10 +152,25 @@ let test_quick_edits_keep_reused_unmarked = () => {
     ),
   );
   let model = Web.EvalResult.Model.init |> request(exp2);
-  check(bool, "before any plan, table is pending", true, is_pending(table, model));
+  check(
+    bool,
+    "before any plan, table is pending",
+    true,
+    is_pending(table, model),
+  );
   let model = model |> plan_arrives(plan2) |> request(exp3);
-  check(bool, "next edit: table is not pending", false, is_pending(table, model));
-  check(bool, "next edit: slider is pending", true, is_pending(slider, model));
+  check(
+    bool,
+    "next edit: table is not pending",
+    false,
+    is_pending(table, model),
+  );
+  check(
+    bool,
+    "next edit: slider is pending",
+    true,
+    is_pending(slider, model),
+  );
   let model = model |> request(exp4);
   check(
     bool,
