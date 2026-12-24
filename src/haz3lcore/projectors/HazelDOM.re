@@ -285,7 +285,7 @@ let parent_elems: list((string, (list(Attr.t), list(Node.t)) => Node.t)) = [
   ("Label", (attrs, kids) => Node.label(~attrs, kids)),
   ("Button", (attrs, kids) => Node.button(~attrs, kids)),
   ("Select", (attrs, kids) => Node.select(~attrs, kids)),
-  ("A", (attrs, kids) => Node.a(~attrs, kids)),
+  ("Anchor", (attrs, kids) => Node.a(~attrs, kids)),
   ("Table", (attrs, kids) => Node.table(~attrs, kids)),
   ("Thead", (attrs, kids) => Node.thead(~attrs, kids)),
   ("Tbody", (attrs, kids) => Node.tbody(~attrs, kids)),

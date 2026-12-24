@@ -245,8 +245,9 @@ module HTML = {
         ("Button", Some(elem_body())),
         ("Select", Some(elem_body())),
         ("Option", Some(prod([attrs_only(), string()]))), /* attrs, label */
-        /* Links and media */
-        ("A", Some(elem_body())),
+        /* Links and media. <a> is Anchor, not A, a name tests and
+           programs use as their own. */
+        ("Anchor", Some(elem_body())),
         ("Img", Some(attrs_only())),
         /* Tables */
         ("Table", Some(elem_body())),
