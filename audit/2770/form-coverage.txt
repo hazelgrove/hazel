@@ -1,0 +1,154 @@
+Unexpected failures:
+TypeArrow @ ALFATyp (projected kids)
+CellJoin @ Mod (projected kids)
+CellJoin @ Sig (projected kids)
+Plus @ Typ (projected kids)
+Plus @ ALFAExp (projected kids)
+Plus @ ALFATyp (projected kids)
+Minus @ ALFAExp (projected kids)
+Times @ ALFAExp (projected kids)
+Times @ ALFATyp (projected kids)
+Equals @ ALFAExp (projected kids)
+Lt @ ALFAExp (projected kids)
+Gt @ ALFAExp (projected kids)
+Lte @ ALFAExp (projected kids)
+LogicalOrLegacy @ Exp
+LogicalOrLegacy @ Exp (projected kids)
+LogicalOrLegacy @ ALFAExp (projected kids)
+ListConcat @ ALFAExp (projected kids)
+Cons @ ALFAExp (projected kids)
+TypeAsc @ MPat (projected kids)
+TypeAsc @ ALFAExp (projected kids)
+TypeAsc @ DrvPat (projected kids)
+TupleLabeled @ Pat (projected kids)
+TupleLabeled @ Typ (projected kids)
+TupleLabeled @ Exp (projected kids)
+Dot @ Typ (projected kids)
+Dot @ Exp (projected kids)
+Dot @ ALFAExp (projected kids)
+Not @ ALFAExp (projected kids)
+SumSingle @ Typ (projected kids)
+UnaryMinus @ Pat (projected kids)
+UnaryMinus @ ALFAExp (projected kids)
+Comma @ ALFAExp (projected kids)
+Comma @ DrvPat (projected kids)
+ListLit @ ALFAExp (projected kids)
+Parens @ DrvProp (projected kids)
+Parens @ ALFAExp (projected kids)
+Parens @ DrvPat (projected kids)
+Parens @ ALFATyp (projected kids)
+ApEmpty @ ALFAExp
+ApEmpty @ ALFAExp (projected kids)
+Ap @ ALFAExp (projected kids)
+Ap @ DrvPat (projected kids)
+Fun @ ALFAExp (projected kids)
+Fix @ ALFAExp (projected kids)
+Rec @ ALFATyp (projected kids)
+Rule @ ALFAExp (projected kids)
+OfProp @ Exp (projected kids)
+OfCtx @ Exp (projected kids)
+OfJdmt @ Exp (projected kids)
+OfAlfaExp @ Exp (projected kids)
+OfAlfaTyp @ Exp (projected kids)
+OfAlfaPat @ Exp (projected kids)
+OfAlfaTPat @ Exp (projected kids)
+Val @ ALFAExp (projected kids)
+Eval @ ALFAExp (projected kids)
+Entail @ ALFAExp (projected kids)
+UnaryEntail @ ALFAExp (projected kids)
+Consistent @ ALFAExp (projected kids)
+MatchedArrow @ ALFAExp (projected kids)
+MatchedProd @ ALFAExp (projected kids)
+MatchedSum @ ALFAExp (projected kids)
+Valid @ ALFAExp (projected kids)
+Syn @ ALFAExp (projected kids)
+And @ ALFAExp (projected kids)
+Impl @ ALFAExp (projected kids)
+If @ ALFAExp (projected kids)
+Let @ ALFAExp (projected kids)
+ModuleExp @ Exp (projected kids)
+ModuleMod @ Mod (projected kids)
+
+Listed as known failures but now parse (remove from known_failures):
+
+
+All failures with reasons:
+TypeArrow @ ALFATyp (projected kids): a kid parses as a hole
+CellJoin @ Mod (projected kids): a kid parses as a hole
+CellJoin @ Sig (projected kids): a kid parses as a hole
+Plus @ Typ (projected kids): root parses as a hole
+Plus @ ALFAExp (projected kids): a kid parses as a hole
+Plus @ ALFATyp (projected kids): a kid parses as a hole
+Minus @ ALFAExp (projected kids): a kid parses as a hole
+Times @ ALFAExp (projected kids): a kid parses as a hole
+Times @ ALFATyp (projected kids): a kid parses as a hole
+Equals @ ALFAExp (projected kids): a kid parses as a hole
+Lt @ ALFAExp (projected kids): a kid parses as a hole
+Gt @ ALFAExp (projected kids): a kid parses as a hole
+Lte @ ALFAExp (projected kids): a kid parses as a hole
+LogicalOrLegacy @ Exp: root parses as a hole
+LogicalOrLegacy @ Exp (projected kids): root parses as a hole
+LogicalOrLegacy @ ALFAExp (projected kids): a kid parses as a hole
+ListConcat @ ALFAExp (projected kids): a kid parses as a hole
+Cons @ ALFAExp (projected kids): a kid parses as a hole
+TypeAsc @ MPat (projected kids): a kid parses as a hole
+TypeAsc @ ALFAExp (projected kids): a kid parses as a hole
+TypeAsc @ DrvPat (projected kids): a kid parses as a hole
+TupleLabeled @ Pat (projected kids): a kid parses as a hole
+TupleLabeled @ Typ (projected kids): a kid parses as a hole
+TupleLabeled @ Exp (projected kids): a kid parses as a hole
+Dot @ Typ (projected kids): a kid parses as a hole
+Dot @ Exp (projected kids): a kid parses as a hole
+Dot @ ALFAExp (projected kids): root parses as a hole
+Not @ ALFAExp (projected kids): a kid parses as a hole
+SumSingle @ Typ (projected kids): root parses as a hole
+UnaryMinus @ Pat (projected kids): root parses as a hole
+UnaryMinus @ ALFAExp (projected kids): a kid parses as a hole
+Comma @ ALFAExp (projected kids): a kid parses as a hole
+Comma @ DrvPat (projected kids): a kid parses as a hole
+ListLit @ ALFAExp (projected kids): a kid parses as a hole
+Parens @ TPat: root parses as a hole
+Parens @ TPat (projected kids): root parses as a hole
+Parens @ DrvProp (projected kids): a kid parses as a hole
+Parens @ ALFAExp (projected kids): a kid parses as a hole
+Parens @ DrvPat (projected kids): a kid parses as a hole
+Parens @ ALFATyp (projected kids): a kid parses as a hole
+ApEmpty @ ALFAExp: root parses as a hole
+ApEmpty @ ALFAExp (projected kids): root parses as a hole
+Ap @ Typ: root parses as a hole
+Ap @ Typ (projected kids): root parses as a hole
+Ap @ ALFAExp (projected kids): a kid parses as a hole
+Ap @ DrvPat (projected kids): root parses as a hole
+Fun @ ALFAExp (projected kids): a kid parses as a hole
+Fix @ ALFAExp (projected kids): a kid parses as a hole
+Rec @ ALFATyp (projected kids): a kid parses as a hole
+Rule @ ALFAExp (projected kids): a kid parses as a hole
+OfProp @ Exp (projected kids): a kid parses as a hole
+OfCtx @ Exp (projected kids): a kid parses as a hole
+OfJdmt @ Exp (projected kids): a kid parses as a hole
+OfAlfaExp @ Exp (projected kids): a kid parses as a hole
+OfAlfaTyp @ Exp (projected kids): a kid parses as a hole
+OfAlfaPat @ Exp (projected kids): a kid parses as a hole
+OfAlfaTPat @ Exp (projected kids): a kid parses as a hole
+Subst @ ALFAExp: root parses as a hole
+Subst @ ALFAExp (projected kids): root parses as a hole
+Subst @ ALFATyp: root parses as a hole
+Subst @ ALFATyp (projected kids): root parses as a hole
+Glb @ ALFATyp: root parses as a hole
+Glb @ ALFATyp (projected kids): root parses as a hole
+Val @ ALFAExp (projected kids): a kid parses as a hole
+Eval @ ALFAExp (projected kids): a kid parses as a hole
+Entail @ ALFAExp (projected kids): a kid parses as a hole
+UnaryEntail @ ALFAExp (projected kids): a kid parses as a hole
+Consistent @ ALFAExp (projected kids): a kid parses as a hole
+MatchedArrow @ ALFAExp (projected kids): a kid parses as a hole
+MatchedProd @ ALFAExp (projected kids): a kid parses as a hole
+MatchedSum @ ALFAExp (projected kids): a kid parses as a hole
+Valid @ ALFAExp (projected kids): a kid parses as a hole
+Syn @ ALFAExp (projected kids): a kid parses as a hole
+And @ ALFAExp (projected kids): a kid parses as a hole
+Impl @ ALFAExp (projected kids): a kid parses as a hole
+If @ ALFAExp (projected kids): a kid parses as a hole
+Let @ ALFAExp (projected kids): a kid parses as a hole
+ModuleExp @ Exp (projected kids): a kid parses as a hole
+ModuleMod @ Mod (projected kids): a kid parses as a hole

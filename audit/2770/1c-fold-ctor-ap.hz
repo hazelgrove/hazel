@@ -1,0 +1,1 @@
+type T = ^^fold(A(Int)) + B in let a : T = A(1) in a

@@ -1,0 +1,1 @@
+type T = ^^fold(A)(Int) + B in (A(1) : T)

@@ -1,0 +1,1 @@
+let t : (^^fold(x) = Int, y = Int) = (x = 1, y = 2) in t.x

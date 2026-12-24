@@ -1,0 +1,1 @@
+let t = (x = 1, y = 2) in t.^^fold(x)
