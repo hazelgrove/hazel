@@ -1843,6 +1843,23 @@ let pending_delimiter_tests = [
     ~typed="n",
     ~expected="let x =\n  1\nin¦ # a\n   b #?",
   ),
+  test_case(
+    "F15: clamped comment survives an unrelated delimiter edit elsewhere",
+    `Quick,
+    () => {
+      let z0 =
+        parse_with_caret("let x =\n  1\n  i¦ # a\nb #\nlet y =\n  2\n  i");
+      let z1 = perform(z0, [Insert("n")]);
+      let z2 = perform(z1, [move_point(~row=6, ~col=3, ()), Insert("n")]);
+      let z3 = perform(z2, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin",
+        "let x =\n  1\n  ~inp¦~ # a\nb #\nlet y =\n  2\nin?",
+        printer(z3),
+      );
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener

@@ -195,26 +195,30 @@ let touches_delimiter = (z: Zipper.t) => {
 };
 
 /* Undo a clamped shift only if the same comment is moving back and
-   its contents have not been edited in the meantime. */
+   its contents have not been edited in the meantime. Keep clamped
+   entries for comments that did not move on this edit, so an unrelated
+   delimiter edit elsewhere does not drop them. */
 let follow_comments = (~before_seg, z: Zipper.t) => {
-  let clamped = ref([]);
+  let clamped = ref(z.clamped_comments);
   let shift = (id, delta, text) => {
     let move = Token.shift_continuation_rows;
+    let rest =
+      List.filter(clamped^, ~f=((other, _, _)) => !Id.equal(id, other));
     if (delta < 0) {
       let shifted = move(delta, text);
-      if (!String.equal(move(- delta, shifted), text)) {
-        clamped := [(id, delta, text), ...clamped^];
-      };
+      clamped :=
+        String.equal(move(- delta, shifted), text)
+          ? rest : [(id, delta, text), ...rest];
       shifted;
     } else {
-      switch (
-        List.find(z.clamped_comments, ~f=((other, _, _)) =>
-          Id.equal(id, other)
-        )
-      ) {
+      let prev =
+        List.find(clamped^, ~f=((other, _, _)) => Id.equal(id, other));
+      clamped := rest;
+      switch (prev) {
       | Some((_, d, original))
           when d == - delta && String.equal(move(d, original), text) => original
-      | _ => move(delta, text)
+      | Some(_)
+      | None => move(delta, text)
       };
     };
   };
