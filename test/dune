@@ -5,7 +5,7 @@
 ; they share modules.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin label_shares label_try)
  (flags
   (:standard -open Core))
  (libraries
@@ -114,7 +114,9 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    label_shares
+    label_try))))
 
 (alias
  (name test-linkage)
