@@ -34,8 +34,9 @@ let keep_inside = (z: Zipper.t): Zipper.t =>
   | (Inner(_) | Outer, _) => z
   };
 
-/* Put together, molded and grouted around the caret. New holes go to the `d`
- * side of it. */
+/* Put together, with the delimiters that lost their form set free (the `=`,
+ * where the `let` before it became `letter`), molded and grouted around the
+ * caret. New holes go to the `d` side of it. */
 let around_caret =
     (~was: Segment.t, ~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let z =
@@ -46,9 +47,17 @@ let around_caret =
     | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
+  let relatives = Relatives.settle(~was, ~root, z.relatives);
+  /* What can stand where the delimiter is, the molds say. */
+  let relatives =
+    switch (Relatives.set_free(~root, relatives)) {
+    | None => relatives
+    | Some(freed) =>
+      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+    };
   {
     ...z,
-    relatives: Relatives.settle(~was, ~root, z.relatives),
+    relatives,
   }
   |> Zipper.regrout(Direction.toggle(d))
   |> keep_inside;

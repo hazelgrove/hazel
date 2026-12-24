@@ -8,7 +8,7 @@ type place = Form.Expansion.place;
 /* What a tile was: where, what form, and which of its delimiters */
 type was = {
   place: Lazy.t(place),
-  label: Label.t,
+  label: FormLabel.t,
   shards: list(int),
 };
 /* The tiles by id: those before the edit, and those that it left to settle */

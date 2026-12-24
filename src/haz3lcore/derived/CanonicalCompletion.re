@@ -2390,6 +2390,7 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
+  let seg = Segment.take_back(seg);
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
