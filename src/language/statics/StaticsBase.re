@@ -2,7 +2,7 @@ open Util.OptUtil.Syntax;
 module Info = Info;
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
 
   let empty = Id.Map.empty;
@@ -46,7 +46,7 @@ module Map = {
   /* The ids of binding sites for for all references in term with `id` */
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({co_ctx, ctx, _})) =>
+    | Some(InfoExp({ co_ctx, ctx, _ })) =>
       co_ctx
       |> Util.VarMap.to_list
       |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
@@ -55,7 +55,7 @@ module Map = {
 
   let bound_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoPat({user_term, _})) => Pat.bindings(user_term)
+    | Some(InfoPat({ user_term, _ })) => Pat.bindings(user_term)
     | _ => []
     };
 
@@ -80,10 +80,10 @@ module Map = {
       | Some(_) as b => b
       | None =>
         switch (ci) {
-        | Info.InfoPat({user_term: {term: Var(_), _}, _})
-        | Info.InfoTPat({user_term: {term: Var(_), _}, _})
+        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTyp({
-            user_term: {term: Var(_), _},
+            user_term: { term: Var(_), _ },
             expects:
               TypExpectation.ConstructorExpected(_, _) |
               TypExpectation.VariantExpected(_),
@@ -93,11 +93,9 @@ module Map = {
         | _ => None
         }
       };
-    switch (binding_id) {
-    | None => []
-    | Some(binding_id) =>
+    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
       Id.Set.to_list(ids_referencing_binding(m, binding_id))
-    };
+    );
   };
 
   let parent_ci_of = (map: t, id: Id.t): option(Info.t) => {
@@ -124,7 +122,7 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
-        | InfoExp({user_term: {term: Let(pat, def, _), _}, _}) =>
+        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }) =>
           let binds = Pat.bindings(pat);
           /* function-def sugar: Pat.bindings drops the function name f, so
              also match f's own binding here, else the enclosing let is never
@@ -178,22 +176,16 @@ module Map = {
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({elab_syn_ty, _})) => Some(elab_syn_ty)
-    | Some(InfoPat({ty, _})) => Some(ty)
+    | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
+    | Some(InfoPat({ ty, _ })) => Some(ty)
     | _ => None
     };
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Some(Info.ctx_of(info))
-    | None => None
-    };
+    Option.map(lookup(id, m), ~f=Info.ctx_of);
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Info.ancestors_of(info)
-    | None => []
-    };
+    Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -254,11 +246,8 @@ let set_dot_labels_exp =
   };
 
 let map_m = (f, xs, m: Map.t) =>
-  List.fold_left(
-    ~f=((xs, m), x) => f(x, m) |> (((x, m)) => (xs @ [x], m)),
-    ~init=([], m),
-    xs,
-  );
+  List.fold_map(xs, ~init=m, ~f=(m, x) => Tuple2.swap(f(x, m)))
+  |> Tuple2.swap;
 
 let map_m2 = (f, xs, ys, m: Map.t) =>
   List.fold2_exn(
@@ -283,6 +272,323 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
       ana;
     }
   };
+
+/* `syn` refined by `ana` where the two agree: their meet if they have one;
+   otherwise, for products of one size, arrows, lists, entries whose labels
+   agree or of which only one has a label, the arguments of the constructors
+   two sums share, or the bodies of two `poly` or two `rec` types read under
+   one binder, each part refined on its own; otherwise `syn`. A `rec` type is
+   read as its unrolling beside a type of another form. So a binder that
+   conflicts with `ana` in one part still has what `ana` expects of the
+   others.
+
+   `seen` holds the pairs being refined through an unrolling on the way here,
+   as in Typ.meet. At a pair in it, the types only repeat, and `syn` is kept
+   as it is. */
+let rec refined_where_consistent =
+        (~seen: list((Typ.t, Typ.t))=[], ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
+        : Typ.t =>
+  switch (Typ.meet(ctx, ana, syn)) {
+  | Some(ty) => ty
+  | None =>
+    let refine = refined_where_consistent(~seen, ctx);
+    let under_binder = (ana_tp, ana_body, syn_tp, syn_body) => {
+      let (tp, ana_body, syn_body) =
+        Typ.shared_binder(ctx, ana_tp, ana_body, syn_tp, syn_body);
+      (
+        tp,
+        refined_where_consistent(
+          ~seen,
+          Typ.bind_apart(ctx, tp),
+          ana_body,
+          syn_body,
+        ),
+      );
+    };
+    let ana_head = Typ.weak_head_normalize(ctx, ana);
+    let syn_head = Typ.weak_head_normalize(ctx, syn);
+    switch (ana_head.term, syn_head.term) {
+    | (TupLabel(ana_label, ana_ty), TupLabel(syn_label, syn_ty)) =>
+      switch (Typ.meet(ctx, ana_label, syn_label)) {
+      | Some(label) => TupLabel(label, refine(ana_ty, syn_ty)) |> Typ.temp
+      | None => syn
+      }
+    /* A label on one side only is all that conflicts there: it is set
+       aside, as match_entries does, and the types are refined. */
+    | (_, TupLabel(syn_label, syn_ty)) =>
+      TupLabel(syn_label, refine(ana, syn_ty)) |> Typ.temp
+    | (TupLabel(_, ana_ty), _) => refine(ana_ty, syn)
+    | (Prod(anas), Prod(syns)) when List.length(anas) == List.length(syns) =>
+      /* Paired by label where they share one, as a tuple's entries are,
+         and otherwise in order. The result keeps syn's order. */
+      let anas =
+        LabeledTuple.rearrange(
+          Typ.match_tup_label, Typ.match_tup_label, syns, anas, (_, ana) =>
+          ana
+        );
+      Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp;
+    | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
+      Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
+    | (List(ana_elem), List(syn_elem)) =>
+      List(refine(ana_elem, syn_elem)) |> Typ.temp
+    | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
+      Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
+      |> Typ.temp
+    | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
+      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+      Poly(tp, body) |> Typ.temp;
+    | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
+      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+      Rec(tp, body) |> Typ.temp;
+    /* A rec type is its unrolling, whatever form the other type has. */
+    | (Rec(_), _)
+    | (_, Rec(_))
+        when
+          !
+            List.exists(seen, ~f=((ana, syn)) =>
+              Typ.fast_equal(ana, ana_head) && Typ.fast_equal(syn, syn_head)
+            ) =>
+      switch (Typ.unroll(ana_head), Typ.unroll(syn_head)) {
+      | (Some(ana_unrolled), Some(syn_unrolled)) =>
+        let refined =
+          refined_where_consistent(
+            ~seen=[(ana_head, syn_head), ...seen],
+            ctx,
+            ana_unrolled,
+            syn_unrolled,
+          );
+        Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
+      /* A type with no unrolling has no parts. */
+      | (None, _)
+      | (_, None) => syn
+      }
+    /* Nothing of ana is lost by keeping syn here:
+       - Two forms that differ conflict as a whole: no part of one answers to
+         a part of the other. Nor do the entries of products of different sizes
+         line up.
+       - Atom, DrvQuoteTy, Label, ExplicitNonlabel, and a Var that is still
+         one once normalized have no parts. ProofOf holds an expression, which
+         either is the one expected or is not.
+       - Unknown meets every type, so it does not get here.
+       - Parens, Projector, ProdProjection and ProdExtension are normalized
+         away.
+       - Sig is desugared to a product where a written type enters statics.
+       - Rec gets here only where it repeats a pair in `seen`. */
+    | (
+        Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
+        List(_) |
+        Sum(_) |
+        ExplicitNonlabel |
+        Label(_) |
+        Parens(_) |
+        Projector(_) |
+        Rec(_) |
+        Poly(_) |
+        ProofOf(_) |
+        ProdProjection(_) |
+        ProdExtension(_) |
+        Sig(_),
+        _,
+      ) => syn
+    };
+  };
+
+/* What a fix's body is checked against and ascribed with: `ana`, refined by
+   the types written on the binder, which win where they conflict with it.
+   Nothing else marked on the binder -- a label that is unexpected, repeated,
+   malformed or empty, or a tuple's size -- changes it. One exception: a type
+   written under a malformed or empty label does not win over `ana`. Its value
+   is checked against `?`, so no conflict shows there. The binder is marked
+   already: on a malformed label or, under an empty one, on its entry.
+
+   It is defined by recursion on the binder. Where ana is open, the type has
+   the binder's own form, with its parts open in turn. The syn type of a tuple
+   or a list is not used for that: it is built from its labels as they are
+   written, errors and all.
+
+   `p` is the binder's elaboration, whose entries are in the order `ana` has
+   them in, and `m` has its infos. */
+let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
+  let go = fix_body_ana(ctx, m);
+  let unknown = Unknown(Internal) |> Typ.temp;
+  let info = p => Map.lookup_pat(Pat.rep_id(p), m);
+  let is_marked = p =>
+    Option.exists(info(p), ~f=(info: Info.pat) =>
+      !List.is_empty(info.marks)
+    );
+  /* Whether what is expected of an entry has a label, and so a place for the
+     entry's own. */
+  let expects_label = p =>
+    Option.exists(info(p), ~f=(info: Info.pat) =>
+      Option.is_some(Typ.match_tup_label(info.ana))
+    );
+  /* Whether an entry has no place in ana: its label is unexpected, or repeats
+     one that has the place. */
+  let is_extra = p =>
+    Option.is_some(Pat.match_tup_label(p))
+    && is_marked(p)
+    && !expects_label(p);
+  let has_written_type = p => {
+    let found = ref(false);
+    let _ =
+      Pat.map_term(
+        ~f_pat=
+          (continue, p) => {
+            if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
+              found := true;
+            };
+            continue(p);
+          },
+        p,
+      );
+    found^;
+  };
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. A
+     label that has no place is left out, though ty may be open and so would
+     take it. Where it is only a guess that this is the entry's place, its form
+     says nothing, but a type written on it does. */
+  let entry = (~is_guess, ty, p) =>
+    if (is_guess && !has_written_type(p)) {
+      ty;
+    } else {
+      switch (Pat.match_tup_label(p), Typ.match_tup_label(ty)) {
+      | (Some((_, value)), None) when !expects_label(p) => go(ty, value)
+      | (Some(_) | None, Some(_) | None) => go(ty, p)
+      };
+    };
+  /* The elements of a list binder, and the binder of the rest of the list,
+     if it has one. */
+  let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
+    switch (p.term) {
+    | Parens(p)
+    | Projector(_, p) => list_parts(p)
+    | ListLit(ps) => (ps, None)
+    | Cons(hd, tl) =>
+      let (ps, rest) = list_parts(tl);
+      ([hd, ...ps], rest);
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | Constructor(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Ap(_)
+    | Asc(_) => ([], Some(p))
+    };
+  /* The type a list binder has on its own. The elements of a list share one
+     type: where those they are written with disagree, there is none. */
+  let own_list_ty = (ps, rest) =>
+    Typ.meet_all(
+      ~empty=List(unknown) |> Typ.temp,
+      ctx,
+      List.map(ps, ~f=p => List(go(unknown, p)) |> Typ.temp)
+      @ List.map(Option.to_list(rest), ~f=go(unknown)),
+    );
+  /* A rec type is its unrolling, as it is where the binder's parts are
+     matched with ana's. */
+  let ana_head = MatchedTyp.head(ctx, ana);
+  /* ana as it is written, where nothing refines it. */
+  let rebuilt = (term: Typ.term) => {
+    let ty = Typ.temp(term);
+    Typ.fast_equal(ty, ana_head) ? ana : ty;
+  };
+  switch (p.term, ana_head.term) {
+  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Asc(_), _) =>
+    switch (info(p)) {
+    /* Where the written type fits what its place expects, it is not what
+       conflicts with ana. */
+    | Some({ ana: place, syn_ty: written, _ }) =>
+      Typ.is_consistent(ctx, place, written)
+        ? fixed_typ(ctx, ana, written)
+        : refined_where_consistent(ctx, ana, written)
+    | None => ana
+    }
+  | (TupLabel(_, value), TupLabel(label, ty)) =>
+    rebuilt(TupLabel(label, go(ty, value)))
+  | (TupLabel(_, value), Unknown(_)) =>
+    /* An empty label is yet to be written: it has no name, and no mark. */
+    switch (Pat.match_tup_label(p)) {
+    | Some((name, _)) when !is_marked(p) =>
+      TupLabel(Label(name) |> Typ.temp, go(unknown, value)) |> Typ.temp
+    | Some(_)
+    | None => go(ana, value)
+    }
+  /* The label is left out, whatever else ana is: only TupLabel has a place
+     for one, and only Unknown is open to it. */
+  | (TupLabel(_, value), _) => go(ana, value)
+  | (Tuple(ps), Unknown(_)) =>
+    Prod(List.map(ps, ~f=go(unknown))) |> Typ.temp
+  | (Tuple(ps), Prod(tys)) =>
+    /* Which entry of a tuple of the wrong size stands where is a guess, and
+       so is the place of one whose label is repeated or has none. */
+    let same_size = List.length(ps) == List.length(tys);
+    let repeated = LabeledTuple.get_duplicate_labels(Pat.match_tup_label, ps);
+    let is_repeated = p =>
+      Option.exists(
+        Pat.get_label(p),
+        ~f=List.mem(repeated, ~equal=String.equal),
+      );
+    let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
+    switch (
+      List.map2(tys, ps, ~f=(ty, p) =>
+        entry(~is_guess=!same_size || is_extra(p) || is_repeated(p), ty, p)
+      )
+    ) {
+    | Ok(tys) => rebuilt(Prod(tys))
+    | Unequal_lengths => ana
+    };
+  | (ListLit(_) | Cons(_), Unknown(_)) =>
+    let (ps, rest) = list_parts(p);
+    own_list_ty(ps, rest)
+    |> Option.value(~default=List(unknown) |> Typ.temp);
+  | (ListLit(_) | Cons(_), List(ty)) =>
+    let (ps, rest) = list_parts(p);
+    switch (own_list_ty(ps, rest)) {
+    | Some(_) =>
+      let ana = rebuilt(List(List.fold(ps, ~init=ty, ~f=go)));
+      Option.fold(rest, ~init=ana, ~f=go);
+    | None => ana
+    };
+  /* Two forms that differ conflict as a whole. */
+  | (
+      Tuple(_) | ListLit(_) | Cons(_),
+      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
+      Var(_) |
+      Sum(_) |
+      ExplicitNonlabel |
+      Label(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    ) => ana
+  /* No other pattern has a part of its own to be compared with ana's,
+     whatever ana is: a constructor's argument is expected to have the
+     constructor's type. */
+  | (
+      Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel | Atom(_) |
+      Constructor(_) |
+      Var(_) |
+      Label(_) |
+      Ap(_),
+      _,
+    ) =>
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
+    | None => ana
+    }
+  };
+};
 
 /* An expression's elab syn type refined by what its parent expects. */
 let refined_by_ana = (info: Info.exp): Typ.t =>
@@ -316,7 +622,7 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
 /* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
 let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
   switch (ty_ana.term) {
-  | TupLabel({term: ExplicitNonlabel, _}, ana_inner) =>
+  | TupLabel({ term: ExplicitNonlabel, _ }, ana_inner) =>
     ana_skip_explicit_nonlabel(ana_inner)
   | _ => ty_ana
   };
@@ -329,21 +635,18 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
   let ana = ana_skip_explicit_nonlabel(ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => true
-  | _ =>
-    Option.is_none(
-      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
-    )
-  };
+  Typ.is_syn_switch(ana)
+  || Option.is_none(
+       Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
+     );
 };
 
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ana_skip_explicit_nonlabel(ty_ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => Message.Syn(syn_ty)
-  | _ =>
+  if (Typ.is_syn_switch(ana)) {
+    Message.Syn(syn_ty);
+  } else {
     switch (Typ.meet(ctx, ana, syn_ty)) {
     | None =>
       Message.Ana(
@@ -360,17 +663,18 @@ let syn_ana_ok_common =
           meet,
         }),
       )
-    }
+    };
   };
 };
 
 let expectation_mismatch_mark =
-    (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
+    (~written_size=?, ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t)
+    : option(Mark.t) => {
   let ana' = ana_skip_explicit_nonlabel(ana);
   let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
-  switch (ana'.term) {
-  | Unknown(SynSwitch) => None
-  | _ =>
+  if (Typ.is_syn_switch(ana')) {
+    None;
+  } else {
     switch (Typ.meet(ctx, ana', syn')) {
     | Some(_) => None
     | None =>
@@ -378,9 +682,250 @@ let expectation_mismatch_mark =
         Mark.ExpectationMismatch({
           ana: ana',
           syn: syn',
+          written_size,
         }),
       )
-    }
+    };
+  };
+};
+
+/* The smallest part of the written type `ann` that holds everything in it
+   that does not fit `ana`, with the part of ana it was expected to be. Steps
+   into parentheses, lists, arrows, labels, tuples whose entries line up,
+   sums with the same constructors (order-insensitive) and matching argument
+   presence, and `rec`/`poly` (`forall`) binders (alpha-renaming ana's binder
+   to ann's and binding it abstractly), while ann and ana agree in form and
+   only one of the parts within does not fit. Written-side type variables and
+   aliases, projections, projectors, signatures, proof types, and forms that
+   differ are marked whole (type application should be added with #2254).
+   None if ann fits ana. Signatures in ann are read as the types they stand
+   for, and `_=` entries as their types. */
+let rec misfit_part =
+        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  switch (Typ.meet(ctx, Typ.desugar_sig(ctx, ann), ana)) {
+  | Some(_) => None
+  | None =>
+    let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
+    /* The part within that holds every misfit, if only one part does. */
+    let only = parts =>
+      switch (List.filter_opt(parts)) {
+      | [part] => Some(part)
+      | _ => None
+      };
+    let label = (ty: Typ.t) =>
+      Typ.match_tup_optional_label(ty)
+      |> Option.bind(~f=((label, _)) => label);
+    /* Argument type pairs for two sums that have the same constructor set
+       (without duplicates or bad entries) and carry an argument on both
+       sides or neither; None otherwise. */
+    let sum_args =
+        (anns: ConstructorMap.t(Typ.t), anas: ConstructorMap.t(Typ.t)) =>
+      switch (
+        ConstructorMap.venn_regions(
+          ConstructorMap.same_constructor(Typ.equal),
+          anns,
+          anas,
+        )
+      ) {
+      | (inter, [], [])
+          when
+            List.length(inter) == List.length(anns)
+            && List.length(inter) == List.length(anas) =>
+        List.fold_right(inter, ~init=Some([]), ~f=(pair, acc) =>
+          switch (acc, pair) {
+          | (None, _) => None
+          | (
+              Some(pairs),
+              (
+                ConstructorMap.Variant(_, _, Some(ann)),
+                ConstructorMap.Variant(_, _, Some(ana)),
+              ),
+            ) =>
+            Some([(ann, ana), ...pairs])
+          | (
+              Some(pairs),
+              (
+                ConstructorMap.Variant(_, _, None),
+                ConstructorMap.Variant(_, _, None),
+              ),
+            ) =>
+            Some(pairs)
+          | (
+              Some(_),
+              (
+                ConstructorMap.Variant(_, _, Some(_)),
+                ConstructorMap.Variant(_, _, None),
+              ) |
+              (
+                ConstructorMap.Variant(_, _, None),
+                ConstructorMap.Variant(_, _, Some(_)),
+              ) |
+              (ConstructorMap.BadEntry(_), _) |
+              (_, ConstructorMap.BadEntry(_)),
+            ) =>
+            None
+          }
+        )
+      | _ => None
+      };
+    /* Step into the bodies of matching `Rec` or `Poly` binders: alpha-rename
+       ana's binder to ann's (keeping ann's ids intact), bind it abstractly
+       in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
+       Returns None (mark whole) if renaming would shadow or capture. */
+    let shadows = name =>
+      Option.is_some(Ctx.lookup_tvar(ctx, name))
+      || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
+    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
+      switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
+      | (Some(ann_name), Some(ana_name)) =>
+        if (shadows(ann_name)) {
+          None;
+        } else if (TyVar.equal(ann_name, ana_name)) {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        } else if (List.mem(
+                     Typ.free_vars(~bound=[ana_name], ana_body),
+                     ann_name,
+                     ~equal=TyVar.equal,
+                   )) {
+          None;
+        } else {
+          let ana_body =
+            Typ.subst(Typ.temp(Var(ann_name)), ana_tp, ana_body);
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (Some(ann_name), None) =>
+        if (shadows(ann_name)
+            || List.mem(
+                 Typ.free_vars(ana_body),
+                 ann_name,
+                 ~equal=TyVar.equal,
+               )) {
+          None;
+        } else {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, Some(ana_name)) =>
+        if (List.mem(Typ.free_vars(ana_body), ana_name, ~equal=TyVar.equal)) {
+          None;
+        } else {
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, None) => misfit_part(ctx, ~ann=ann_body, ~ana=ana_body)
+      };
+    let within =
+      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
+      | (Parens(inner), _)
+      | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
+        go(inner, ana)
+      | (List(ann), List(ana)) => go(ann, ana)
+      | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
+        only([go(ann_in, ana_in), go(ann_out, ana_out)])
+      | (TupLabel(ann_label, ann), TupLabel(ana_label, ana))
+          when Typ.fast_equal(ann_label, ana_label) =>
+        go(ann, ana)
+      | (Prod(anns), Prod(anas))
+          when
+            List.length(anns) == List.length(anas)
+            && List.for_all2_exn(anns, anas, ~f=(ann, ana) =>
+                 Poly.equal(label(ann), label(ana))
+               ) =>
+        only(List.map2_exn(anns, anas, ~f=go))
+      | (Sum(anns), Sum(anas)) =>
+        Option.bind(sum_args(anns, anas), ~f=pairs =>
+          only(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
+        )
+      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body))
+      | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body)) =>
+        under_binder(ann_tp, ann_body, ana_tp, ana_body)
+      /* Forms that differ, and written-side type variables/aliases,
+         projections/extensions, projectors, signatures, and proof types, are
+         marked whole. Type application should be added with #2254. */
+      | (
+          List(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) | Rec(_) | Poly(_) |
+          Unknown(_) |
+          Atom(_) |
+          DrvQuoteTy(_) |
+          Var(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          Projector(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_),
+          _,
+        ) =>
+        None
+      };
+    Some(Option.value(within, ~default=(ann, ana)));
+  };
+};
+
+/* Add marks to the type `t`'s info, which then has no ok message. None if
+   `t` has no info of its own. */
+let append_mark_typ =
+    (m: Map.t, t: Typ.t, extra: list(Mark.t)): option(Map.t) =>
+  switch (Map.lookup(Typ.rep_id(t), m)) {
+  | Some(Info.InfoTyp(info)) =>
+    Some(
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTyp({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      ),
+    )
+  | Some(
+      InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
+
+/* Mark where the written type `ann` keeps an ascription from fitting `ana`:
+   on the smallest part of `ann` that holds what does not fit, or on the
+   whole of it if that part has no info of its own. Says whether it was
+   marked: if not, the ascription is marked instead. */
+let mark_misfit_ascription =
+    (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  let candidates =
+    Option.to_list(misfit_part(ctx, ~ann, ~ana)) @ [(ann, ana)];
+  switch (
+    List.find_map(candidates, ~f=((part, ana)) =>
+      append_mark_typ(
+        m,
+        part,
+        [
+          ExpectationMismatch({
+            ana,
+            syn:
+              Typ.strip_wrappers(part)
+              |> Typ.desugar_sig(ctx)
+              |> ana_skip_explicit_nonlabel,
+            written_size:
+              switch (Typ.strip_wrappers(part).term) {
+              | Prod(entries) => Some(List.length(entries))
+              /* Only a Prod is written with entries. For any other form, one
+                 added later too, the message counts the type it stands for. */
+              | _ => None
+              },
+          }),
+        ],
+      )
+    )
+  ) {
+  | Some(m) => (true, m)
+  | None => (false, m)
   };
 };
 
@@ -418,32 +963,39 @@ let prepend_pat_mark =
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
-let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
-  /* Settle the common case before resolving anything: equal types need no
-     ascription, and comparing normalized forms expands every alias on both
-     sides first. */
-  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
-    d;
-  } else {
-    let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    );
-  };
+/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
+   aliases. The cast's id derives from `d`'s. Its type is normalized, as an
+   ascription in the program is: the evaluator has no context to look an alias
+   up in, so a value would stay stuck behind a cast to one.
 
-/* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
-let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  switch (t') {
-  | Some({term: Unknown(Internal), _})
-  | None => d
-  | Some(ty) => cast_unless_equal(ctx, d, t, ty)
-  };
+   Expanding `ty` can cost far more than the cast, so it is done once, for the
+   first part that needs it: a rule that casts several parts to one type
+   applies this to the type once and the result to each part. */
+let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let expanded = lazy(Typ.normalize(ctx, ty) |> Typ.all_ids_temp);
+  (d, t) =>
+    /* Settle the common case before resolving anything: equal types need no
+       ascription, and comparing normalized forms expands every alias on both
+       sides first. */
+    if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+      d;
+    } else {
+      IdTagged.derived(
+        ~salt=elab_ascription_salt,
+        Exp.rep_id(d),
+        Asc(d, Lazy.force(expanded)): Exp.term,
+      );
+    };
 };
+
+/* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
+   as cast_unless_equal is. */
+let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+  switch (ty) {
+  | Some({ term: Unknown(Internal), _ })
+  | None => ((d, _) => d)
+  | Some(ty) => cast_unless_equal(ctx, ty)
+  };
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
@@ -451,10 +1003,10 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
    cast to it all the same: the elaboration is then well-typed, with the
    disagreement at the mark. */
 let ascribe_branch =
-    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, d: Exp.t, t: Typ.t)
-    : Exp.t =>
+    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t)
+    : ((Exp.t, Typ.t) => Exp.t) =>
   List.is_empty(marks)
-    ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
+    ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
@@ -595,6 +1147,7 @@ module type ExpressionStatics = {
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);
