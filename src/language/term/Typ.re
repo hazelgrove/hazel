@@ -1240,8 +1240,93 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
     ~f_typ=(_, ty) => resolve_vars(ctx, ty),
     exp,
   )
+and keep_module_written = (ctx: Ctx.t, name: string, id: Id.t): Ctx.t => {
+  let var = TyVar.of_written(name);
+  Ctx.extend_tvar(
+    ctx,
+    {
+      name: var,
+      in_term: var,
+      id,
+      /* Singleton marks a module type alias (distinct from Abstract for
+         plain type aliases kept written), so a chained `module N = M` sees
+         that `M` exports types. */
+      kind: Singleton(Unknown(Internal) |> temp),
+      typ_kind: TypKind.Type,
+    },
+  );
+}
+and mpat_binding_name = (mp: TermBase.MPat.t): option((string, Id.t)) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(name) => Some((name, IdTagged.rep_id(mp)))
+  | Asc(inner, _) => mpat_binding_name(inner)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  }
+and pat_binding_name = (p: TermBase.Pat.t): option((string, Id.t)) =>
+  switch (IdTagged.term_of(p)) {
+  | Var(name) => Some((name, IdTagged.rep_id(p)))
+  | Asc(inner, _)
+  | Parens(inner)
+  | Projector(_, inner) => pat_binding_name(inner)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Ap(_) => None
+  }
+and binds_module_type = (ctx: Ctx.t, def: TermBase.Exp.t): bool =>
+  switch (IdTagged.term_of(def)) {
+  | Parens(inner)
+  | Projector(_, inner) => binds_module_type(ctx, inner)
+  | Module(items) =>
+    List.exists(items, ~f=(item: TermBase.Mod.t) =>
+      switch (IdTagged.term_of(item)) {
+      | ModType(tp, _) =>
+        switch (TPat.unwrap_parens(tp).term) {
+        | Var(_) => true
+        | Param(head, _) =>
+          Option.is_some(TPat.head_name_of(TPat.unwrap_parens(head)))
+        | Tuple(_)
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => false
+        }
+      | ModuleMod(_, inner_def) => binds_module_type(ctx, inner_def)
+      | ModLet(_)
+      | ModExp(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => false
+      }
+    )
+  | Var(rhs)
+  | Constructor(rhs, _) =>
+    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
+    | Some(Singleton(_)) => true
+    | Some(Abstract)
+    | None => false
+    }
+  /* Only a module literal or an alias to one binds its name as a type. */
+  | _ => false
+  }
 and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let (term, rewrap) = IdTagged.unwrap(exp);
+  let extend_module = (binding_opt, def) =>
+    switch (binding_opt) {
+    | Some((name, id)) when binds_module_type(ctx, def) =>
+      keep_module_written(ctx, name, id)
+    | Some(_)
+    | None => ctx
+    };
   switch (term) {
   | TypFun(tp, body, name) =>
     (
@@ -1252,6 +1337,38 @@ and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t =>
     let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
     (TyAlias(tp, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
     |> rewrap;
+  | ModuleExp(mp, def, body) =>
+    let mp =
+      TermBase.MPat.map_term(
+        ~f_exp=resolve_exp(ctx),
+        ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+        mp,
+      );
+    let body_ctx = extend_module(mpat_binding_name(mp), def);
+    (
+      ModuleExp(
+        mp,
+        resolve_vars_in_exp(ctx, def),
+        resolve_vars_in_exp(body_ctx, body),
+      ): TermBase.Exp.term
+    )
+    |> rewrap;
+  | Let(p, def, body) =>
+    let p =
+      TermBase.Pat.map_term(
+        ~f_exp=resolve_exp(ctx),
+        ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+        p,
+      );
+    let body_ctx = extend_module(pat_binding_name(p), def);
+    (
+      Let(
+        p,
+        resolve_vars_in_exp(ctx, def),
+        resolve_vars_in_exp(body_ctx, body),
+      ): TermBase.Exp.term
+    )
+    |> rewrap;
   | Module(items) =>
     let (_, items) =
       List.fold_map(
@@ -1259,28 +1376,44 @@ and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t =>
         ~init=ctx,
         ~f=(ctx, item) => {
           let (term, rewrap) = IdTagged.unwrap(item);
+          let map_item = item =>
+            TermBase.Mod.map_term(
+              ~f_exp=resolve_exp(ctx),
+              ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+              item,
+            );
           switch (term) {
           | ModType(tp, def) =>
             let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
             (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-          | ModLet(_)
+          | ModuleMod(mp, def) =>
+            let next_ctx =
+              switch (mpat_binding_name(mp)) {
+              | Some((name, id)) when binds_module_type(ctx, def) =>
+                keep_module_written(ctx, name, id)
+              | Some(_)
+              | None => ctx
+              };
+            (next_ctx, map_item(item));
+          | ModLet(p, def) =>
+            let next_ctx =
+              switch (pat_binding_name(p)) {
+              | Some((name, id)) when binds_module_type(ctx, def) =>
+                keep_module_written(ctx, name, id)
+              | Some(_)
+              | None => ctx
+              };
+            (next_ctx, map_item(item));
           | ModExp(_)
-          | ModuleMod(_)
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_) => (
-              ctx,
-              TermBase.Mod.map_term(
-                ~f_exp=resolve_exp(ctx),
-                ~f_typ=(_, ty) => resolve_vars(ctx, ty),
-                item,
-              ),
-            )
+          | MultiHole(_) => (ctx, map_item(item))
           };
         },
       );
     (Module(items): TermBase.Exp.term) |> rewrap;
-  /* The three forms above are the ones that declare type variables. */
+  /* The forms above are the ones that declare type variables (including module
+     type aliases). */
   | _ => continue(exp)
   };
 };

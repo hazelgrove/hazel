@@ -235,5 +235,25 @@ let tests = (
         check(list(string), "elaborated", [], errors_of(elab));
       },
     ),
+    test_case(
+      "a module in a proof_of shadows an outer type of its name",
+      `Quick,
+      () => {
+        let errors_of = src =>
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show);
+        List.iter(
+          [
+            "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
+            "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
+            "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
+            "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
+          ],
+          ~f=src =>
+          check(list(string), src, [], errors_of(src))
+        );
+      },
+    ),
   ],
 );
