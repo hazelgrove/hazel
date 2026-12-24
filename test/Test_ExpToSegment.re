@@ -261,6 +261,109 @@ let tests = (
         ],
       )
     ),
+    /* Every kind of expression and pattern as a piece of a hole: the next
+       piece does not end up in a type this one ends in, and what follows a
+       type is not read as one. */
+    test_case(
+      "Whatever piece a hole has, the next one stays a piece",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let parse = (text): Exp.t =>
+          Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let same = (term, text) =>
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+            }).
+              exp
+          )(
+            term,
+            parse(text),
+          );
+        let differs = (term): option(string) => {
+          let printed = print_seg(exp_to_segment(term));
+          same(term, printed) ? None : Some(printed);
+        };
+        let typed = parse("x : A");
+        let one = Exp.int(1);
+        let pieces =
+          List.map(
+            ~f=parse,
+            [
+              "fun x -> y : A",
+              "typfun t -> y : A",
+              "fix x -> y : A",
+              "forall x -> y : A",
+              "let x = 1 in y : A",
+              "theorem x = 1 in y : A",
+              "type t = A in y : A",
+              "use A in y : A",
+              "eval x in y : A",
+              "module M = 1 in y : A",
+              "if x then 1 else y : A",
+              "1 + y : A",
+              "1 :: y : A",
+              "x @ y : A",
+              "x ... y : A",
+              "x |> y : A",
+              "?",
+              "undefined",
+              "^o^",
+              "[1]",
+              "C",
+              "`a b`",
+              "^lit",
+              "proof_object 1 end",
+              "x.a",
+              "f(1)",
+              "f@<A>",
+              "f(_, 1)",
+              "test 1 end",
+              "hint 1 test 2 end",
+              "case 1 | x => 2 end",
+              "{ let x = 1 }",
+            ],
+          );
+        let pats =
+          List.map(
+            ~f=
+              text =>
+                switch (parse("fun (" ++ text ++ ") -> 1").term) {
+                | Fun({ term: Parens(p), _ }, _, _, _) => p
+                /* the text above is a function with a pattern in parentheses */
+                | _ => Alcotest.fail(text)
+                },
+            ["x : A", "x :: y : A", "x, y : A", "`a b`", "[x]", "C(x)", "_"],
+          );
+        /* No text has these after another piece: the minus would subtract, and
+           parentheses would be an argument. */
+        let only_first = List.map(~f=parse, ["1; y : A", "- y : A"]);
+        check(
+          list(string),
+          "prints that read back as something else",
+          [],
+          List.filter_map(
+            ~f=differs,
+            List.map(only_first @ pieces, ~f=e =>
+              Exp.(multi_hole([Exp(e), Exp(one)]))
+            )
+            @ List.map(pieces, ~f=e =>
+                Exp.(multi_hole([Exp(typed), Exp(e)]))
+              )
+            @ List.map(pats, ~f=p =>
+                Exp.fn(
+                  Pat.multi_hole([Pat(p), Pat(Pat.var("z"))]),
+                  one,
+                  None,
+                  None,
+                )
+              ),
+          ),
+        );
+      },
+    ),
     test_case(
       "Insert parentheses at module item boundaries",
       `Quick,
