@@ -5584,11 +5584,9 @@ let rec print_written = (ty: t): string =>
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | TypParamAp(t1, t2) =>
-    /* a single tuple argument keeps its own parens: `T((a, b))` */
-    let arg =
-      Option.is_some(tuple_elements(t2))
-        ? "(" ++ print_written(t2) ++ ")" : print_written(t2);
-    print_head(t1) ++ "(" ++ arg ++ ")";
+    /* A single tuple argument has its own parentheses, `T((a, b))`, and several
+       arguments have none, `T(a, b)`. */
+    print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
