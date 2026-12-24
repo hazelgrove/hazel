@@ -1,5 +1,6 @@
-/* The type probe's mode glyph (⇐ ⇒ ⇓) as rendered: a click on it cycles the
-   reading, and stops there rather than also moving the caret. */
+/* The type probe's mode glyph (⇐ ⇒ ⇓ ↔) as rendered: a click on it cycles the
+   reading and stops click and dblclick propagation at the glyph; pointerdown
+   still reaches the projector wrapper, moving the caret onto the probe. */
 
 open Alcotest;
 open Language;
