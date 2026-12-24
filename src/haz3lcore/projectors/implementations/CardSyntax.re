@@ -71,25 +71,12 @@ let rec pat_to_card = (term: Pat.t): option(card) =>
   | _ => None
   };
 
-let all_map = (xs: list('a), ~f: 'a => option('b)): option(list('b)) => {
-  let rec go = (acc, xs) =>
-    switch (xs) {
-    | [] => Some(List.rev(acc))
-    | [x, ...rest] =>
-      switch (f(x)) {
-      | Some(y) => go([y, ...acc], rest)
-      | None => None
-      }
-    };
-  go([], xs);
-};
-
 let any_to_state = (term: Any.t): option(state) =>
   switch (term) {
   | Exp(term) =>
     switch (strip_wraps_exp(term).term) {
     | ListLit(terms) =>
-      let+ cards = all_map(terms, ~f=exp_to_card);
+      let+ cards = OptUtil.traverse(exp_to_card, terms);
       (Exp, Hand(cards));
     | _ =>
       let+ card = exp_to_card(term);
@@ -98,7 +85,7 @@ let any_to_state = (term: Any.t): option(state) =>
   | Pat(term) =>
     switch (strip_wraps_pat(term).term) {
     | ListLit(terms) =>
-      let+ cards = all_map(terms, ~f=pat_to_card);
+      let+ cards = OptUtil.traverse(pat_to_card, terms);
       (Pat, Hand(cards));
     | _ =>
       let+ card = pat_to_card(term);
