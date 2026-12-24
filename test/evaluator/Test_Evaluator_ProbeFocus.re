@@ -1157,8 +1157,53 @@ let tests = (
       "Explicit requests capture even when the probe shows a sample",
       `Quick,
       () => {
+        let ed = load(two_calls_in_f);
+        /* Focus f(3)'s x: g(x + 1) on row 5 already shows 8, while g's
+           lines show f(3)'s first call, g(3). */
+        let z = click(ed, ed.z, 3, 0);
+        shows(ed, z, 5, "8");
+        shows(ed, z, 0, "3");
+        let z_gap =
+          resolve(
+            ed,
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Fill_gap,
+              [probe_on_row(ed, 5)],
+              z,
+            ),
+          );
+        check(
+          focus_testable,
+          "Fill_gap leaves focus unchanged",
+          z.refractors.sample_focus,
+          z_gap.refractors.sample_focus,
+        );
+        let z' =
+          resolve(
+            ed,
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
+              [probe_on_row(ed, 5)],
+              z,
+            ),
+          );
+        /* Explicit captures row 5's sample (g(4)) and moves g's lines to it. */
+        check(
+          focus_testable,
+          "focus moves to the requested line's sample",
+          click(ed, ed.z, 5, 0).refractors.sample_focus,
+          z'.refractors.sample_focus,
+        );
+        shows(ed, z', 0, "4");
+        shows(ed, z', 1, "8");
+      },
+    ),
+    test_case(
+      "Explicit requests capture a probe showing ⊖",
+      `Quick,
+      () => {
         let ed = load(nested_map);
         let z = caret_on_row(ed, click(ed, ed.z, 0, 0), 4);
+        shows(ed, z, 4, "⊖");
         let z' =
           resolve(
             ed,
@@ -2441,24 +2486,55 @@ let tests = (
       "While statics are deferred, an edit's request waits",
       `Quick,
       () => {
-        let queued = ref([]);
-        let (probe_id, cell) = run_then_edit(~queued);
-        let cell =
-          cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
-        check(bool, "nothing re-runs yet", true, List.is_empty(queued^));
-        request_waits("after the edit's passes", cell);
-        let cell = cell_calculate(~is_edited=false, ~queued, cell);
-        request_waits("after a caret move before the refresh", cell);
-        let cell =
-          cell_calculate(
-            ~is_edited=false,
-            ~statics_mode=Force,
-            ~queued,
-            cell,
-          );
-        check(bool, "the refresh re-runs", true, !List.is_empty(queued^));
-        request_waits("while the re-run runs", cell);
-        resolves_on_rerun(~queued, probe_id, cell);
+        Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+        Live.refresh_waits := false;
+        Exn.protect(
+          ~finally=() => Live.refresh_waits := false,
+          ~f=
+            () => {
+              let queued = ref([]);
+              let (probe_id, cell) = run_then_edit(~queued);
+              Live.refresh_waits := true;
+              let cell =
+                cell_calculate(
+                  ~is_edited=true,
+                  ~statics_mode=Defer,
+                  ~queued,
+                  cell,
+                );
+              check(
+                bool,
+                "nothing re-runs yet",
+                true,
+                List.is_empty(queued^),
+              );
+              request_waits("after the edit's passes", cell);
+              let cell = cell_calculate(~is_edited=false, ~queued, cell);
+              check(
+                bool,
+                "still nothing re-runs before the refresh",
+                true,
+                List.is_empty(queued^),
+              );
+              request_waits("after a caret move before the refresh", cell);
+              Live.refresh_waits := false;
+              let cell =
+                cell_calculate(
+                  ~is_edited=false,
+                  ~statics_mode=Force,
+                  ~queued,
+                  cell,
+                );
+              check(
+                bool,
+                "the refresh re-runs",
+                true,
+                !List.is_empty(queued^),
+              );
+              request_waits("while the re-run runs", cell);
+              resolves_on_rerun(~queued, probe_id, cell);
+            },
+        );
       },
     ),
     test_case(
