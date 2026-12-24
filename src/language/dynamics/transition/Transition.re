@@ -101,15 +101,17 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
+  /* A step that substitutes into a body carries the names it substitutes, in
+     pattern order; see stepper_justification. */
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
@@ -123,13 +125,14 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -156,10 +159,10 @@ let provenance_of_kind: step_kind => provenance =
   | VarLookup
   | Seq
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(_)
+  | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
   | UnOp(_)
@@ -170,8 +173,8 @@ let provenance_of_kind: step_kind => provenance =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
-  | FixUnwrap
+  | CaseApply(_)
+  | FixUnwrap(_)
   | RemoveTypeAlias
   | RemoveUse => Proper
   | WrapClosure
@@ -181,9 +184,15 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({ may_delegate: false })
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionAp => Administrative({ may_delegate: true });
+
+/* The names of a step's bindings, which pattern matching returns in source
+   order. */
+let bound_vars = (bindings: list((string, 'a))): list(string) =>
+  List.map(~f=fst, bindings);
 
 type rule =
   | Step({
@@ -582,20 +591,11 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
       let { matches, samples } = matches(targets, dp, d1');
-      let matches_str = {
-        switch (matches) {
-        | IndetMatch
-        | DoesNotMatch => ""
-        | Matches(env) =>
-          env |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
-        };
-      };
-
       switch (matches) {
       | IndetMatch
       | DoesNotMatch => Indet
-      | Matches(env') =>
-        let env' = Environment.add_bindings(env, env');
+      | Matches(bindings) =>
+        let env' = Environment.add_bindings(env, bindings);
         Step({
           expr: subst_env(env', d2),
           side_effects: [
@@ -605,7 +605,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: LetBind(matches_str),
+          kind: LetBind(bound_vars(bindings)),
           is_value: false,
         });
       };
@@ -624,7 +624,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: TheoremBind,
+        kind: TheoremBind([n]),
         is_value: false,
       });
     | Theorem(_) =>
@@ -676,7 +676,11 @@ module Transition = (EV: EV_MODE) => {
             Pat.bindings(dp),
           )
         };
-      let env'' = Environment.add_bindings(env, env');
+      /* The body runs where the fixpoint was closed, not where it was looked
+         up: a recursive call (or a builtin) must not see the caller's
+         bindings. Only substitution mode leaves fixpoints unclosed. */
+      let env'' =
+        Environment.add_bindings(Option.value(fix_env, ~default=env), env');
       Step({
         expr: subst_env(env'', d1),
         side_effects: [
@@ -686,7 +690,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap,
+        kind: FixUnwrap(bound_vars(env')),
         is_value: false,
       });
     | Test(d'') =>
@@ -746,7 +750,8 @@ module Transition = (EV: EV_MODE) => {
       };
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
       | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
-        /* Specialized as below, and its cast with it, in one step. */
+        /* Specialized as below, and its cast with it, in one step. A
+           constructor names no type variable that the program shows. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
         let d'' = generated(Constructor(name, Some(own)));
@@ -756,7 +761,7 @@ module Transition = (EV: EV_MODE) => {
             Ascriptions.transition_multiple(generated(Asc(d'', ty)))
             |> fast_copy(rep_id(d)),
           side_effects: [],
-          kind: TypFunAp,
+          kind: TypFunAp([]),
           is_value: true,
         });
       /* Under a cast that failed, and one more. */
@@ -787,7 +792,7 @@ module Transition = (EV: EV_MODE) => {
             )
             |> rewrap,
           side_effects: [],
-          kind: TypFunAp,
+          kind: TypFunAp([]),
           is_value: true,
         });
       /* Only a polymorphic constructor is specialized in place; anything else
@@ -807,7 +812,8 @@ module Transition = (EV: EV_MODE) => {
                 ),
               ),
             side_effects: [],
-            kind: TypFunAp,
+            kind:
+              TypFunAp(List.map(~f=TyVar.written, TPat.tyvars_of(utpat))),
             is_value: false,
           })
         };
@@ -882,7 +888,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp,
+              kind: FunAp(bound_vars(added_env)),
               is_value: false,
             });
           };
@@ -906,7 +912,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp,
+              kind: FunAp(bound_vars(added_env)),
               is_value: false,
             })
           };
@@ -1211,16 +1217,39 @@ module Transition = (EV: EV_MODE) => {
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
         otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
-      and. _ =
+      and. vs =
         req_all_final_entries(
           req(env),
           (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
           ds,
         );
-      /* A label not known yet is a hole in the value */
-      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Constructor;
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
@@ -1238,7 +1267,12 @@ module Transition = (EV: EV_MODE) => {
         Indet;
       } else {
         Step({
-          expr: tuple_entries(TupleEntry.extension(e1_entries, e2_entries)),
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
           side_effects: [],
           kind: TupleExtension,
           is_value: true,
@@ -1312,7 +1346,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: CaseApply,
+          kind: CaseApply(bound_vars(env')),
           is_value: false,
         })
       | None =>
@@ -1448,11 +1482,11 @@ module Transition = (EV: EV_MODE) => {
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   fun
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | Seq
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(_)
+  | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
   | BinOp(_)
@@ -1461,7 +1495,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | ListCons
   | ListConcat
   | TupleExtension => false
-  | CaseApply => !settings.show_case_steps
+  | CaseApply(_) => !settings.show_case_steps
   | Projection // TODO(Matt): We don't want to show projection to the user
   | Conditional(_)
   | RemoveTypeAlias
@@ -1470,7 +1504,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | VarLookup => false
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
-  | FixUnwrap => !settings.show_fixpoints
+  | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -1478,18 +1512,68 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
+
+/* A longer list of substituted names goes in a popup instead of the line. */
+let fits_in_line = (vars: list(string)): bool => List.length(vars) <= 3;
+
+/* A step's label followed by the names it substitutes. */
+let naming = (label: string, link: string, vars: list(string)): string =>
+  if (List.is_empty(vars)) {
+    label;
+  } else {
+    label
+    ++ link
+    ++ (fits_in_line(vars) ? String.concat(~sep=", ", vars) : "...");
+  };
+
+let substituted_vars: step_kind => list(string) =
+  fun
+  | LetBind(xs)
+  | TheoremBind(xs)
+  | FixUnwrap(xs)
+  | TypFunAp(xs)
+  | FunAp(xs)
+  | CaseApply(xs) => xs
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | RecordTheorem
+  | WrapClosure
+  | FixClosure
+  | UpdateTest
+  | DeferredAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel => [];
 
 let stepper_justification: step_kind => string =
   fun
-  | LetBind(s) => "substitution for " ++ s
-  | TheoremBind => "theorem substitution"
+  | LetBind(xs) => naming("substitution", " for ", xs)
+  | TheoremBind(xs) => naming("theorem substitution", " for ", xs)
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
-  | FixUnwrap => "unroll fixpoint"
+  | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
   | UpdateTest => "update test"
-  | TypFunAp => "apply type function"
-  | FunAp => "apply function"
+  | TypFunAp(xs) => naming("apply type function", ", substituting ", xs)
+  | FunAp(xs) => naming("apply function", ", substituting ", xs)
   | DeferredAp => "deferred application"
   | BuiltinWrap => "wrap builtin"
   | BuiltinAp(s) => "evaluate " ++ s
@@ -1514,7 +1598,7 @@ let stepper_justification: step_kind => string =
   | Conditional(_) => "conditional"
   | ListCons => "list manipulation"
   | ListConcat => "list manipulation"
-  | CaseApply => "case selection"
+  | CaseApply(xs) => naming("case selection", ", substituting ", xs)
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
@@ -1527,6 +1611,14 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";
+
+/* The names to list in a popup: all of them, when there are too many for the
+   line. */
+let stepper_justification_vars = (kind: step_kind): list(string) => {
+  let vars = substituted_vars(kind);
+  fits_in_line(vars) ? [] : vars;
+};

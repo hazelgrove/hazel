@@ -104,3 +104,4 @@ let named_links: list((string, Haz3lcore.Id.t)) => string;
 /* `[*label*](id)` for one item, or `[*label 1*](id1) and
    [*label 2*](id2)` for several. */
 let links: (string, list(Haz3lcore.Id.t)) => string;
+let literal_text: Language.Any.t => string;

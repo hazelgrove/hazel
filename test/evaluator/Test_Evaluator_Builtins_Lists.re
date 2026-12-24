@@ -457,6 +457,26 @@ let tests = (
     test_case("unique", `Quick, () =>
       parse_and_evaluate_test({|[1, 2, 3]|}, {|unique([1, 2, 2, 3, 1, 3])|})
     ),
+    /* Builtins defined in Hazel resolve the builtins they call where they
+       are defined, not in the caller's scope (issue 2685). */
+    test_case("slice ignores a user's drop", `Quick, () =>
+      parse_and_evaluate_test(
+        {|[20, 30]|},
+        {|let drop = fun (xs, n) -> xs in slice(1, 3, [10, 20, 30, 40])|},
+      )
+    ),
+    test_case("flat_map ignores a user's fold_left", `Quick, () =>
+      parse_and_evaluate_test(
+        {|[1, 1, 2, 2]|},
+        {|let fold_left = fun (xs, f, acc) -> acc in flat_map([1, 2], fun x -> [x, x])|},
+      )
+    ),
+    test_case("unique ignores a user's mem", `Quick, () =>
+      parse_and_evaluate_test(
+        {|[1, 2]|},
+        {|let mem = fun (xs, x) -> false in unique([1, 1, 2])|},
+      )
+    ),
     test_case("group_on_key by parity", `Quick, () =>
       parse_and_evaluate_test(
         {|[(1, [1, 3]), (0, [2, 4])]|},

@@ -35,6 +35,8 @@ type utility = {
   seg_to_term: Base.segment => option(Any.t),
   /* Convert an expression to a segment */
   exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
+  /* Convert a label to a segment, in backticks if its name needs them */
+  label_to_seg: (~inline: bool, Label.t) => Base.segment,
   /* Convert a type to a segment, in the form every type is shown in (see
    * TypToSegment). There is no converter for terms of any sort, as it would
    * show a type in another form than the cursor inspector does. */

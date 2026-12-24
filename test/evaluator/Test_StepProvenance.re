@@ -30,17 +30,17 @@ let tests = (
           k =>
             check(bool, show_step_kind(k) ++ " proper", true, is_proper(k)),
         [
-          FunAp,
+          FunAp(["x"]),
           DeferredAp,
-          TypFunAp,
+          TypFunAp(["a"]),
           BuiltinAp("string_length"),
-          LetBind("x"),
-          CaseApply,
+          LetBind(["x"]),
+          CaseApply([]),
           Conditional(true),
           BinOp(Operators.Int(Operators.Plus)),
           Seq,
           VarLookup,
-          FixUnwrap,
+          FixUnwrap(["f"]),
         ],
       )
     }),
@@ -69,6 +69,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),
@@ -97,14 +98,14 @@ let tests = (
           List.exists(
             ~f=may_delegate,
             [
-              FunAp,
+              FunAp(["x"]),
               DeferredAp,
               WrapClosure,
               FixClosure,
-              FixUnwrap,
+              FixUnwrap(["f"]),
               CompleteClosure,
               RemoveParens,
-              CaseApply,
+              CaseApply([]),
               VarLookup,
             ],
           ),

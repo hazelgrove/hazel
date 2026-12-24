@@ -487,7 +487,7 @@ twice@<Int>(3)|},
                     Transition.stepper_justification(
                       EvaluatorStep.get_step_kind(step),
                     ),
-                    Transition.stepper_justification(LetBind("x")),
+                    Transition.stepper_justification(LetBind(["x"])),
                   ),
               offered_steps(exp),
             )
@@ -509,22 +509,22 @@ twice@<Int>(3)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp([])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp([])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp([])],
           ),
         ],
         ~f=((src, all, expected)) => {
@@ -554,6 +554,30 @@ twice@<Int>(3)|},
           );
         },
       )
+    ),
+    /* The stepper runs the builtins by substituting env_init into the
+       program (StepperView.calculate). A builtin's own calls to other
+       builtins must go in with it, out of reach of the user's bindings
+       (issue 2685). */
+    test_case(
+      "slice steps to its value under a user's drop",
+      `Quick,
+      () => {
+        let program =
+          elaborate(
+            parse_exp(
+              {|let drop = fun (xs, n) -> xs in slice(1, 2, [10, 20])|},
+            ),
+          )
+          |> Substitution.in_exp(Builtins.env_init)
+          |> Exp.replace_all_ids;
+        check(
+          testable_exp(),
+          "final state",
+          parse_exp("[20]"),
+          step_through(~on_state=(_, _) => (), program),
+        );
+      },
     ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal

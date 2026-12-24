@@ -207,11 +207,13 @@ module StoreConfig =
    on the next load. The theme therefore has to be established here, at
    startup, with no reference to which mode is active.
 
-   Cached because the slide is a ~500-line Hazel program: parse, statics and
-   evaluate cost ~170ms, and in the app the colors normally arrive with the
-   Web Worker's evaluation result, well after the first frame. On a cache miss
-   the slide is evaluated synchronously instead of being left unthemed — once,
-   and only when the slide or the contract has changed.
+   The committed slide is not evaluated at all: its theme is a committed
+   table (ColorConfiguration.theme_of_slide). A changed one is cached, because
+   the slide is a ~500-line Hazel program whose parse, statics and evaluation
+   take hundreds of milliseconds, and in the app the colors normally arrive
+   with the Web Worker's evaluation result, well after the first frame. On a
+   cache miss it is evaluated synchronously instead of being left unthemed —
+   once, and only when the slide or the contract has changed.
 
    The cache lives in localStorage, not the IndexedDB store, because an inline
    <head> script reads it to theme the loading screen before the first paint;
@@ -238,30 +240,27 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
   | None => ColorConfiguration.source
   };
 
-/* Keyed on the slide TEXT, plus the contract's variable names.
+/* Keyed on the committed table's stamp and the slide TEXT.
+
+   The stamp changes with the contract's variable names and with the code that
+   computes colors, as far as that moves a committed color, so a cache written
+   by an older build is not taken for this one's. It comes first: the head
+   script in index.html compares it before painting anything.
 
    Text rather than the persisted slot, so a slot holding the built-in text
    as `Some(..)` (e.g. one stored by an older build) keys the same as an
    untouched `None`: both paint the same colors, and since a stale key only
-   means "recompute", keying the slot would just miss the cache. The contract
-   goes in so a build that adds a variable does not serve a cache that never
-   defines it. */
+   means "recompute", keying the slot would just miss the cache. */
 let theme_key = (persistent: Model.persistent): string =>
   Printf.sprintf(
-    "%d:%d",
+    "%s:%d",
+    Lazy.force(ColorConfiguration.table_stamp),
     Hashtbl.hash(colors_source(persistent).backup_text),
-    /* Joined into one string on purpose: `Hashtbl.hash` samples only the
-       first few nodes of a list, so a name added at the end of the
-       contract would not change the hash. */
-    /* The OUTPUT contract, not the slide's field names: a field can be
-       re-pointed at different properties without its name changing, and the
-       cache has to notice. */
-    Hashtbl.hash(String.concat(~sep=",", ColorConfiguration.all_targets)),
   );
 
 let apply_colors = (vars: list((string, string))): unit =>
   List.iter(
-    ~f=((var, color)) => JsUtil.set_css_variable("--" ++ var, color),
+    ~f=((var, color)) => JsUtil.set_css_custom_property("--" ++ var, color),
     vars,
   );
 
@@ -297,28 +296,42 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
   |> Option.map(~f=decode_theme)
   |> Option.join;
 
+/* Paint a theme and cache it. Nothing on failure -- deliberately. A slide
+   that does not satisfy the contract, on startup or in the middle of an edit,
+   leaves the last theme up and leaves the cache holding it, so the editor
+   stays in the colors the user chose while they go and fix the slide, across
+   a reload too. Snapping to the defaults instead would hand someone a bright
+   editor to repair a dark theme in. With no cache to fall back on there is
+   nothing painted, and the literal defaults in theme-generated.css show. */
+let paint_theme = (~key: string, vars: list((string, string))): unit =>
+  if (!List.is_empty(vars)) {
+    apply_colors(vars);
+    write_theme_cache(~key, vars);
+  };
+
 /* Called before the app starts, so the first frame is already themed. */
 let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
   let key = theme_key(persistent);
+  let source = colors_source(persistent);
+  let cached = read_theme_cache();
   let vars =
-    switch (read_theme_cache()) {
+    switch (cached) {
+    /* Not for the committed slide, whose table is as quick to read. */
     | Some((cached_key, vars))
-        when String.equal(cached_key, key) && !List.is_empty(vars) => vars
-    | _ => ColorConfiguration.vars_of_source(colors_source(persistent))
+        when
+          !ColorConfiguration.is_committed(source)
+          && String.equal(cached_key, key)
+          && !List.is_empty(vars) => vars
+    | Some(_)
+    | None => ColorConfiguration.theme_of_slide(source)
     };
-  /* Nothing on failure -- deliberately. A slide that does not satisfy the
-     contract leaves the last theme the inline <head> script painted, and
-     leaves the cache holding it, so the editor stays in the colors the user
-     chose while they go and fix the slide. Snapping to the defaults instead
-     would hand someone a bright editor to repair a dark theme in, and it
-     would disagree with the in-session behaviour: `perform_side_effect` only
-     fires on a SUCCESSFUL evaluation, so a mid-edit broken slide already
-     leaves the last good theme up. With no cache to fall back on there is
-     nothing painted, and the literal defaults in variables.css show. */
-  if (!List.is_empty(vars)) {
-    apply_colors(vars);
-    write_theme_cache(~key, vars);
+  switch (vars, cached) {
+  /* The slide is no theme. The cache may be from another build, which the
+     head script does not paint: old colors are still the user's, so paint
+     them here, and leave the cache as it is. */
+  | ([], Some((_, last))) => apply_colors(last)
+  | _ => paint_theme(~key, vars)
   };
 };
 
@@ -337,9 +350,10 @@ let apply_theme_at_startup = (): unit => {
 let applied_theme: ref(option(Language.Exp.t)) = ref(None);
 
 let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
-  let vars = ColorConfiguration.css_vars_of_value(value);
-  apply_colors(vars);
-  write_theme_cache(~key=theme_key(Model.persist(model)), vars);
+  paint_theme(
+    ~key=theme_key(Model.persist(model)),
+    ColorConfiguration.css_vars_of_value(value),
+  );
   applied_theme := Some(value);
 };
 

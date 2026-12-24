@@ -1,4 +1,9 @@
 module Model = CodeWithStatics.Model;
+
+/* Whether a plain arrow key toward `side` leaves the editor: the caret
+ * is a bare caret (no selection) at the buffer's edge on that side. */
+let escapes_at_boundary: (Util.Direction.t, Haz3lcore.Zipper.t) => bool;
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -142,6 +147,14 @@ module View: {
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
+  type key_dispatch =
+    | Escape(Util.Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | Ignore;
+  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,
@@ -150,6 +163,7 @@ module View: {
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,

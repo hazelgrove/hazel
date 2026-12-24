@@ -2115,10 +2115,22 @@ let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
       ? Some(Unknown(Internal) |> temp) : None
   };
 
+/* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
+let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
+  TupleEntry.drop_explicit_nonlabel(
+    ~on_drop=
+      ty => Option.is_some(entry_unknown(ty)) ? Parens(ty) |> temp : ty,
+    entries,
+  );
+
 let product_extension =
     (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
   TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
-    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
+    ? None
+    : Some(
+        Prod(TupleEntry.extension(tys1, tys2) |> drop_explicit_nonlabel)
+        |> temp,
+      );
 
 let remove_duplicate_labels =
     (
@@ -5757,6 +5769,15 @@ let pretty_print_short = (ty: t): string => {
   };
   is_short(ty) ? pretty_print(ty) : "…";
 };
+
+let as_shown: t => t =
+  map_term(~f_typ=(continue, ty) => {
+    let ty = continue(ty);
+    switch (term_of(ty)) {
+    | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+    | _ => ty
+    };
+  });
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 

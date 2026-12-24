@@ -168,7 +168,9 @@ counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result.
 Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
+produce `indet`. A program with a test that fails as written produces
+`failed-test`. A test that fails only after the edit (the last literal is
+often what a test expects) does not, as long as both runs agree. These
 programs are excluded from the timing comparison. Separate untimed
 evaluations count trampoline steps on the prepared inputs.
 
@@ -263,6 +265,12 @@ copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
 `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
+So the base may be given a program it cannot read, for instance one in syntax
+that the PR adds. It then evaluates whatever it recovers, which may stop early
+or go wrong. Both harnesses record each program's number of static errors, and
+where the base has more than the head, its result is shown as `static-errors`
+and not compared.
+
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
@@ -283,9 +291,10 @@ checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
+The comparison and rendering (`bench/perf_report.py`), the sticky comment
+(`bench/perf_comment.js`, run by the workflow's comment jobs) and the builds in
+`bench/perf-compare.sh` (`bench/test_perf_compare.py`, which compiles nothing)
+have tests, standard library only, which the workflow runs before measuring:
 
 ```sh
 python3 -m unittest discover -s bench -p 'test_*.py'
@@ -357,6 +366,40 @@ benchmark as JSON the same way.
   program's reuse plan before and after (`ReusePass.reuse_pass`).
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
+
+## Test times
+
+What the quick tests themselves cost, so that a pull request that makes them
+much slower is seen before it lands. `Fast checks` measures it in its ordinary
+run (nothing runs twice) with `bench/test_times.py`: the processor time of
+building the test program and of running it, from dune's own trace of the build
+(`_build/trace.csexp`), and that of each test, which `haz3ltest` writes beside its
+report. The numbers are kept with the run as `test-times-<machine>-<commit>`.
+
+GitHub's machines differ in speed by up to 80%, so seconds alone say little. The
+**instructions** the test processes execute, which `perf` counts, varied by at
+most `SPREAD_PCT` percent over ten runs of one commit. So the time of a run is
+given as what it would have been on the machine it is compared with. For the
+build, the modules whose compiled output is the same on both sides tell how fast
+each machine was; they count as unchanged. A module that came from dune's cache
+counts with the time of the run that compiled it.
+
+**Two limits block a merge** (the step **Test time limits** of `Fast checks`): one
+quick test over `TEST_LIMIT_S` seconds, or one module over `MODULE_LIMIT_S` seconds
+to compile, both at the speed of the faster of GitHub's machines. The message
+names it. For a test, mark it `` `Slow `` (the nightly run has it) or lower its
+count; for a module, split a large list of tests into several values. If it has
+to stay as it is, add it to `KNOWN_TESTS` or `KNOWN_MODULES` in
+`bench/test_times.py` with its seconds and the reason. An entry that nothing needs
+any more gives a warning: remove it.
+
+**The total never blocks.** The check **Test times** compares with the numbers
+stored for the merge base on `dev`, or for the nearest `dev` commit before it that
+has some from the same kind of machine. It is green, or grey when a total differs
+by more than `TOLD_PCT` percent and more than twice the spread. It says how much
+of that is tests the branch adds or drops, and names old ones that got slower
+(one or so may be there by chance). The summary of the job **Compare test times**
+has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks
 

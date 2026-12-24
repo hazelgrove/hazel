@@ -268,7 +268,7 @@ let projector_clss =
       ~id: Id.t,
       { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
-  ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
+  ["projector", ProjectorCore.Kind.name(kind), Sort.class_of(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
@@ -487,19 +487,25 @@ let mk_view =
       }: Model.projector_data,
       projector_list: list(Id.t),
     )
-    : View.t =>
-  switch (
-    ViewCache.lookup(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-    )
-  ) {
+    : View.t => {
+  /* A cached view keeps the same properties, which the vdom differ skips,
+   * hooks included. A checkbox needs its hook run at every patch. */
+  let cached: option(View.t) =
+    switch (p.kind) {
+    | Checkbox => None
+    | _ =>
+      ViewCache.lookup(
+        p.id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~core_settings,
+        ~status,
+        ~model=p.model,
+      )
+    };
+  switch (cached) {
   | Some(view) =>
     ViewCache.hits := ViewCache.hits^ + 1;
     view;
@@ -561,6 +567,7 @@ let mk_view =
     );
     view;
   };
+};
 
 /* Extract and collate different layers of the resulting view
  * in order to stratify z-levels across all projectors */
@@ -716,27 +723,36 @@ let key_handoff =
     (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
     : option(Action.project) => {
   let z = editor.state.zipper;
-  switch (
-    move_dir(key),
-    Siblings.neighbors(editor.state.zipper.relatives.siblings),
-  ) {
-  | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
+  let focus_projector =
+      (id: Id.t, kind: ProjectorCore.Kind.t, dir: Direction.t) => {
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
-    let (module P) = ProjectorInit.to_module(kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
-    Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Left))) : None;
-  | _ => None
+      ? Some(Action.Focus(idx, kind, Some(dir))) : None;
+  };
+  /* With a selection, plain arrows collapse it rather than moving into an
+   * adjacent projector. */
+  if (z.caret != Outer || !Selection.is_empty(z.selection)) {
+    None;
+  } else {
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
+    switch (move_dir(key)) {
+    | None => None
+    | Some(Left) =>
+      switch (l) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    | Some(Right) =>
+      switch (r) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    };
   };
 };

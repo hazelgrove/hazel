@@ -248,12 +248,9 @@ module PlainTests = {
     alco_check(
       "string_sub(\"hello\", 1, _)",
       Exp.(
-        asc(
-          deferred_ap(
-            var("string_sub"),
-            [string("hello"), int(1), deferral(InApNth(0))],
-          ),
-          Typ.(arrow(int(), string())),
+        deferred_ap(
+          var("string_sub"),
+          [string("hello"), int(1), deferral(InApNth(0))],
         )
       ),
       dhexp_of_uexp(
@@ -272,12 +269,9 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          asc(
-            deferred_ap(
-              var("string_sub"),
-              [string("hello"), int(1), deferral(InApNth(0))],
-            ),
-            Typ.(arrow(int(), string())),
+          deferred_ap(
+            var("string_sub"),
+            [string("hello"), int(1), deferral(InApNth(0))],
           ),
           int(2),
         )
@@ -296,23 +290,35 @@ module PlainTests = {
       ),
     );
 
+  /* Only for its labels is a partial application cast to its type. */
+  let deferral_with_label = () => {
+    let f = "(fun (a=x : Int, b=y : Int) -> x)";
+    alco_check(
+      f ++ "(a=_, 1)",
+      Exp.asc(
+        Grammar.DeferredAp(
+          dhexp_of_uexp(parse_exp(f)),
+          [
+            Exp.labeled("a", Exp.deferral(InApNth(0))),
+            Exp.labeled("b", Exp.int(1)),
+          ],
+        )
+        |> IdTagged.fresh,
+        Typ.(arrow(prod_entries([labeled("a", int())]), int())),
+      ),
+      dhexp_of_uexp(parse_exp(f ++ "(a=_, 1)")),
+    );
+  };
+
   let ap_of_deferral_of_hole = () =>
     alco_check(
       "?(_, _, 3)(1., true)",
       Exp.(
         ap(
           Forward,
-          asc(
-            deferred_ap(
-              empty_hole(),
-              [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
-            ),
-            Typ.(
-              arrow(
-                prod([unknown(Internal), unknown(Internal)]),
-                unknown(Internal),
-              )
-            ),
+          deferred_ap(
+            empty_hole(),
+            [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
           ),
           tuple([float(1.), bool(true)]),
         )
@@ -556,6 +562,11 @@ module PlainTests = {
       "Function application with a deferred argument",
       `Quick,
       deferral,
+    ),
+    test_case(
+      "Function application with a deferred argument that has a label",
+      `Quick,
+      deferral_with_label,
     ),
     test_case(
       "Function application with a single remaining argument after deferral",

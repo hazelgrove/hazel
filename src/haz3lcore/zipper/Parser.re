@@ -312,39 +312,96 @@ let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 };
 
-/* Quick O(n) check that clipboard has balanced parens/brackets/braces.
-   Under the Menhir path unbalanced text just fails to parse and falls
-   back, so this is a cheap pre-filter (skip the parse attempt), not a
-   correctness requirement. Conservative: delimiters inside string
-   literals cause false negatives, falling back to the slow path. */
+/* Quick O(n) check that clipboard has balanced parens/brackets/braces
+   outside strings, comments and quoted labels, with no unclosed string,
+   comment or label (matching Token.re's lexical rules). Used as a pre-filter
+   for FastParse and relied on by [may_close_open_tile] so no closing bracket
+   in the clipboard can match an open bracket in the zipper. */
 let has_balanced_delimiters = (s: string): bool => {
-  let chars = Token.to_list(s);
-  let stack = ref([]);
-  let ok = ref(true);
-  List.iter(
-    ~f=
-      c =>
+  let len = String.length(s);
+  let rec go = (i, mode, stack) =>
+    if (i >= len) {
+      mode == `Code && List.is_empty(stack);
+    } else {
+      let c = s.[i];
+      switch (mode) {
+      | `String =>
         switch (c) {
-        | "(" => stack := [")", ...stack^]
-        | "[" => stack := ["]", ...stack^]
-        | "{" => stack := ["}", ...stack^]
-        | ")"
-        | "]"
-        | "}" =>
-          switch (stack^) {
-          | [top, ...rest] when String.equal(top, c) => stack := rest
-          | _ => ok := false
+        | '"' => go(i + 1, `Code, stack)
+        | '\n'
+        | '\r' => false
+        | _ => go(i + 1, `String, stack)
+        }
+      | `Label =>
+        switch (c) {
+        | '`' => go(i + 1, `Code, stack)
+        | '\n'
+        | '\r' => false
+        | _ => go(i + 1, `Label, stack)
+        }
+      | `Comment =>
+        switch (c) {
+        | '#' => go(i + 1, `Code, stack)
+        | _ => go(i + 1, `Comment, stack)
+        }
+      | `Code =>
+        switch (c) {
+        | '"' => go(i + 1, `String, stack)
+        | '`' => go(i + 1, `Label, stack)
+        | '#' => go(i + 1, `Comment, stack)
+        | '(' => go(i + 1, `Code, [')', ...stack])
+        | '[' => go(i + 1, `Code, [']', ...stack])
+        | '{' => go(i + 1, `Code, ['}', ...stack])
+        | ')'
+        | ']'
+        | '}' =>
+          switch (stack) {
+          | [top, ...rest] when Char.equal(top, c) => go(i + 1, `Code, rest)
+          | []
+          | [_, ..._] => false
           }
-        | _ => ()
-        },
-    chars,
-  );
-  ok^ && List.is_empty(stack^);
+        | _ => go(i + 1, `Code, stack)
+        }
+      };
+    };
+  go(0, `Code, []);
 };
 
+/* Could typing this text, whose brackets are balanced, interact with a tile
+   that is still open at the caret? Its closing brackets all match its own
+   opening ones, so an open bracket is safe. Any other missing delimiter
+   counts as soon as its characters occur in the text, even inside a longer
+   word. So does text that would merge with a token beside it (`i` before `n`
+   makes an `in`), also across a hole, which typing would fill. An open `case`
+   also changes how `|` expands (`Insert.expansion`), and an open `{` switches
+   sort to Mod after `;` (`let`/`type`/`module` take 2-shard Mod forms). */
+let may_close_open_tile = (text: string, z: Zipper.t): bool =>
+  switch (Zipper.local_missing_shards(z)) {
+  | [] => false
+  | missing =>
+    let drop_grout = List.filter(~f=p => !Piece.is_grout(p));
+    let without_holes =
+      Zipper.update_siblings(
+        ((l, r)) => (drop_grout(l), drop_grout(r)),
+        z,
+      );
+    boundary_merges(text, without_holes)
+    || List.exists(missing, ~f=shard =>
+         Tile.is_case(shard)
+         && String.contains(text, '|')
+         || Tile.has_label_of(shard, ModBody)
+         && String.contains(text, ';')
+         || List.exists(Tile.effective_label(shard), ~f=tok =>
+              !Token.is_closing_bracket(tok)
+              && String.is_substring(text, ~substring=tok)
+            )
+       );
+  };
+
 /* Gate for the FastParse paste attempt (segment splice at the caret).
-   Requires: caret between tokens, no incomplete tiles, Exp sort, no
-   token merging at boundaries, and balanced delimiters in the clipboard.
+   Requires: caret between tokens, no open tile the clipboard could close,
+   Exp sort, no token merging at boundaries, and balanced delimiters in the
+   clipboard.
    Unlike dev's can_fast_paste this does NOT require a top-level caret:
    the splice + remold doesn't depend on ancestors beyond the sort check,
    so nested pastes (inside parens, case arms) take the fast path too.
@@ -356,17 +413,44 @@ let fast_paste_blocker =
     Some("empty clipboard");
   } else if (z.caret != Outer) {
     Some("caret is inside a token");
-  } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
-    Some("incomplete tiles (missing shards) at the caret");
   } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
+  } else if (may_close_open_tile(clipboard, z)) {
+    Some("clipboard could close an incomplete tile at the caret");
   } else if (boundary_merges(clipboard, z)) {
     Some("clipboard would merge with a token at the caret boundary");
   } else {
     None;
   };
+
+/* Items such as `1, 2, 3` are no program by themselves, so also try them as
+   the contents of a list, and take the brackets off again. The clipboard's
+   own brackets must be balanced, or these could match one of them. */
+let parse_clipboard =
+    (clipboard: string, ~root): result(FastParse.parsed, string) => {
+  let parse =
+    FastParse.parsed_of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~collect_refractors=true,
+      ~root,
+    );
+  switch (parse(clipboard)) {
+  | Error(why) when String.contains(clipboard, ',') =>
+    switch (parse("[" ++ clipboard ++ "]")) {
+    | Ok({ segment: [Tile({ children: [items], _ } as t)], refractors })
+        when Tile.has_label(t, ["[", "]"]) =>
+      Ok({
+        segment: items,
+        refractors,
+      })
+    | Ok(_)
+    | Error(_) => Error(why)
+    }
+  | (Ok(_) | Error(_)) as parsed => parsed
+  };
+};
 
 /* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
    A failed attempt costs ~1ms, and a hit turns the worst paste case (a
@@ -381,14 +465,7 @@ let fast_paste =
   | None =>
     /* untrimmed: an edge linebreak is pasted text, and the gate's
        boundary check was made on these edges */
-    switch (
-      FastParse.parsed_of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~collect_refractors=true,
-        ~root,
-        clipboard,
-      )
-    ) {
+    switch (parse_clipboard(clipboard, ~root)) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
@@ -421,15 +498,38 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   len > 0
   && z.caret == Outer
   && List.is_empty(z.relatives.ancestors)
-  && List.is_empty(Zipper.local_missing_shards(z))
   && Relatives.sort(~root, z.relatives) == Sort.Exp
   && has_balanced_delimiters(clipboard)
+  && !may_close_open_tile(clipboard, z)
   && !boundary_merges(clipboard, z);
+};
+
+/* Drop grout from the trailing whitespace/grout trim of a segment so that
+   [remold_regrout(Left)] places any hole the text ends on to the right of
+   the caret even when the zipper had no hole there before. */
+let strip_trailing_grout = (seg: Segment.t): Segment.t => {
+  let rec go = (trail, rev_seg) =>
+    switch (rev_seg) {
+    | [Piece.Grout(_), ...rest] => go(trail, rest)
+    | [Piece.Secondary(_) as p, ...rest] => go([p, ...trail], rest)
+    | []
+    | [Piece.Tile(_) | Piece.Projector(_), ..._] =>
+      List.rev_append(rev_seg, trail)
+    };
+  go([], List.rev(seg));
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let+ seg = to_segment(clipboard, ~root);
-  let z = Zipper.insert_segment(z, seg, ~root);
+  /* In an open form, keep the caret before a hole that the text ends on, as
+     typing does */
+  let z =
+    List.is_empty(Zipper.local_missing_shards(z))
+      ? Zipper.insert_segment(z, seg, ~root)
+      : z
+        |> Zipper.replace_selection(Right, strip_trailing_grout(seg))
+        |> Zipper.unselect
+        |> Zipper.remold_regrout(Left, ~root);
   Zipper.rescan_reassemble(Left, z, ~root);
 };
 
