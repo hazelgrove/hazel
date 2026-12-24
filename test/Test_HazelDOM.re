@@ -164,6 +164,7 @@ let rec shape = (node: H.t): string => {
 
 let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
+  no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
 };
 
 let draw = (html: DHExp.t): string =>
@@ -406,6 +407,7 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
           sent := [msg, ...sent^];
           Virtual_dom.Vdom.Effect.Ignore;
         },
+        no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
       },
       html,
     )

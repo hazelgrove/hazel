@@ -320,15 +320,18 @@ let commit_tests = [
   ),
 ];
 
-/* Clicks the first button src draws, in a box holding `holding` (by
-   default the model init makes). Returns the program text of each rewrite
-   sent, and the model the projector's own actions leave. */
-let click_in = (~holding=?, src: string): (list(string), HTMLProj.M.model) => {
+/* Fires an event at the first element `selector` picks in src's drawing,
+   in a box holding `holding` (by default the model init makes). Returns
+   the program text of each rewrite sent, and the model the projector's own
+   actions leave. */
+let fire_in =
+    (~holding=?, ~selector: string, act: H.t => unit, src: string)
+    : (list(string), HTMLProj.M.model) => {
   let (args, sent, locals) = view_args(~holding?, src);
-  H.User_actions.click_on(
+  act(
     H.select_first_exn(
       H.unsafe_convert_exn(HTMLProj.M.view(args).inline),
-      ~selector="button",
+      ~selector,
     ),
   );
   (
@@ -338,6 +341,14 @@ let click_in = (~holding=?, src: string): (list(string), HTMLProj.M.model) => {
     ),
   );
 };
+
+let click_in = (~holding=?, src: string) =>
+  fire_in(
+    ~holding?,
+    ~selector="button",
+    node => H.User_actions.click_on(node),
+    src,
+  );
 
 /* The message src's box shows, holding `holding`, and whether the box is
    marked as an error. */
@@ -392,6 +403,30 @@ let program_name_tests = [
     () => {
       let src = {|Button([OnClick(fun h -> helper(h))], [Text("x")])|};
       let (rewrites, refused) = click_in(src);
+      check(list(string), "rewrites", [], rewrites);
+      check(
+        option(string),
+        "message",
+        Some(
+          "The msg wrote nothing: handlers can use only builtins and their own parameters for now, not helper",
+        ),
+        fst(message_in(~holding=refused, src)),
+      );
+    },
+  ),
+  test_case(
+    "an input whose handler uses a name only the program defines says so",
+    `Quick,
+    () => {
+      /* The handler fails before there is a msg to apply: applied to the
+         typed text, under the builtins alone. */
+      let src = {|Div([], [Input([OnInput(fun s -> helper(s))])])|};
+      let (rewrites, refused) =
+        fire_in(
+          ~selector="input",
+          node => H.User_actions.input_text(node, ~text="typed"),
+          src,
+        );
       check(list(string), "rewrites", [], rewrites);
       check(
         option(string),

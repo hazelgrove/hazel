@@ -13,7 +13,12 @@ open IdTagged.FreshGrammar;
    of what a livelit may put on the page. From livelits-mvp-core2's
    HazelDOM.re, without its splices and its app (State/Syntax) commits. */
 
-type t = {inject: DHExp.t => Ui_effect.t(unit)};
+/* Where a fired handler's msg goes, and what a handler that makes none
+   does, given the handler and why. */
+type t = {
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+};
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
@@ -160,13 +165,14 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
    editor listens above, and stopping it here broke undo after a drag. */
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* A handler that makes no msg dispatches nothing. */
+/* A handler that makes no msg dispatches nothing, and hands why to
+   no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   switch (msg_of(handler, payload)) {
   | Ok(msg) => dispatch(dom, msg)
   | Error(err) =>
     prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    Effect.Ignore;
+    dom.no_msg(handler, err);
   };
 
 /* Event fields, read by name. A JS number is an OCaml float. */

@@ -305,7 +305,14 @@ module M: Projector = {
             | LivelitCtx.Html(html) =>
               Ok((
                 ll_name,
-                HazelDOM.render({ HazelDOM.inject: send }, html),
+                HazelDOM.render(
+                  {
+                    HazelDOM.inject: send,
+                    /* on_payload has logged why. */
+                    no_msg: (_, _) => Effect.Ignore,
+                  },
+                  html,
+                ),
               ))
             };
           | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
@@ -320,7 +327,14 @@ module M: Projector = {
                    };
                  (
                    "defined-livelit",
-                   HazelDOM.render({ HazelDOM.inject: inject }, html),
+                   HazelDOM.render(
+                     {
+                       HazelDOM.inject,
+                       /* on_payload has logged why. */
+                       no_msg: (_, _) => Effect.Ignore,
+                     },
+                     html,
+                   ),
                  );
                })
           };
