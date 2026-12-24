@@ -155,7 +155,20 @@ let renamed_as_written =
               )
             | None => p
             }
-          | _ => cont(p)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | Wild
+          | Atom(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Cons(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Parens(_)
+          | Projector(_)
+          | Ap(_)
+          | Asc(_) => cont(p)
           },
       p,
     ),
