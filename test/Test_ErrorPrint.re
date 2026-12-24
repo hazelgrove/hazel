@@ -691,6 +691,10 @@ let tests = [
             "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
             "Expecting type Bool but got inconsistent type M.T",
           );
+          check_has(
+            "type m = { type T = Int } in let v : m.T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
+            "{ type R = (a=Int); let m:R; let y:m.T }",
+          );
         },
       ),
       test_case(

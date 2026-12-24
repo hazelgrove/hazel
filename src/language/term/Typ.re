@@ -1974,13 +1974,21 @@ let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool =>
   };
 
 /* What an alias of [params] parameters is bound as while names are resolved: it
-   is asked only whether a path may start at it (is_path_root). That is settled
-   here, in the scope of its definition: a name in that may mean another type
-   below, or the alias itself. One with parameters is a type function, which has
-   no members. */
+   is asked only whether a path may start at it (is_path_root), which differs
+   between types that lead on for values too (signatures) and those that lead on
+   for types alone (products). That is settled here, in the scope of its
+   definition: a name in that may mean another type below, or the alias itself.
+   One with parameters is a type function, which has no members. */
 let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
-  List.is_empty(params) && leads_on(~is_value=false, ctx_def, def)
-    ? Singleton(Unknown(Internal) |> temp) : Abstract;
+  if (!List.is_empty(params)) {
+    Abstract;
+  } else if (leads_on(~is_value=true, ctx_def, def)) {
+    Singleton(Unknown(Internal) |> temp);
+  } else if (leads_on(~is_value=false, ctx_def, def)) {
+    Singleton(Prod([]) |> temp);
+  } else {
+    Abstract;
+  };
 
 let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
