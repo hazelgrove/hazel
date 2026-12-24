@@ -27,14 +27,16 @@ let cell = (code: string): Web.CellEditor.Model.t =>
        ~queue_worker=None,
      );
 
-let rec has_line_numbers = (node: H.t): bool =>
+let rec count_line_numbers = (node: H.t): int =>
   switch (node) {
   | Text(_)
-  | Widget => false
+  | Widget => 0
   | Element({ children, _ }) =>
-    H.has_class(node, ~cls="has-line-numbers")
-    || List.exists(children, ~f=has_line_numbers)
+    (H.has_class(node, ~cls="has-line-numbers") ? 1 : 0)
+    + List.sum((module Int), children, ~f=count_line_numbers)
   };
+
+let has_line_numbers = (node: H.t): bool => count_line_numbers(node) > 0;
 
 let shown = (nodes: list(Virtual_dom.Vdom.Node.t)): bool =>
   List.exists(nodes, ~f=n => has_line_numbers(H.unsafe_convert_exn(n)));
@@ -136,6 +138,79 @@ let derivation_conclusion = () => {
   );
 };
 
+/* Theorem exercises render three program cells (prelude, lemmas, theorem)
+   without passing ~lines, plus result/proof editors inside the footer that
+   use CodeEditable/CodeSelectable directly and must not show line numbers. */
+let rec footer_has_line_numbers = (node: H.t): bool =>
+  switch (node) {
+  | Text(_)
+  | Widget => false
+  | Element({ children, _ }) =>
+    H.has_class(node, ~cls="theorems")
+    || H.has_class(node, ~cls="cell-result")
+      ? has_line_numbers(node)
+      : List.exists(children, ~f=footer_has_line_numbers)
+  };
+
+let rec has_class_in_tree = (cls: string, node: H.t): bool =>
+  switch (node) {
+  | Text(_)
+  | Widget => false
+  | Element({ children, _ }) =>
+    H.has_class(node, ~cls)
+    || List.exists(children, ~f=has_class_in_tree(cls))
+  };
+
+let theorem_exercise = () => {
+  let base =
+    Web.TheoremExercise.blank_spec(~title="t", ~module_name="M")
+    |> Web.TheoremExerciseMode.Model.of_spec;
+  let model: Web.TheoremExerciseMode.Model.t = {
+    ...base,
+    cells: {
+      prelude: cell("let x = 1 in x"),
+      lemmas: cell("1 + 2"),
+      theorem: cell("theorem t = 1 == 1 in ()"),
+    },
+  };
+  let render = line_numbers =>
+    Web.TheoremExerciseMode.View.view(
+      ~globals=globals(~line_numbers),
+      ~take_focus=_ => Ui_effect.Ignore,
+      ~inject=_ => Ui_effect.Ignore,
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selection=None,
+      model,
+    )
+    |> List.map(~f=H.unsafe_convert_exn);
+  let on = render(true);
+  let off = render(false);
+  check(
+    int,
+    "all three program cells show line numbers when the setting is on",
+    3,
+    List.sum((module Int), on, ~f=count_line_numbers),
+  );
+  check(
+    bool,
+    "theorem proof footer is rendered",
+    true,
+    List.exists(on, ~f=has_class_in_tree("theorems")),
+  );
+  check(
+    bool,
+    "result and theorem proof footers do not show line numbers",
+    false,
+    List.exists(on, ~f=footer_has_line_numbers),
+  );
+  check(
+    int,
+    "no cells show line numbers when the setting is off",
+    0,
+    List.sum((module Int), off, ~f=count_line_numbers),
+  );
+};
+
 let tests = (
   "LineNumbers",
   [
@@ -145,6 +220,11 @@ let tests = (
       "Derivation conclusions opt out",
       `Quick,
       derivation_conclusion,
+    ),
+    test_case(
+      "Theorem exercise cells honour the setting",
+      `Quick,
+      theorem_exercise,
     ),
   ],
 );
