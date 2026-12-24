@@ -547,6 +547,10 @@ let is_opening_bracket = (t: t): bool =>
 let is_closing_bracket = (t: t): bool =>
   List.exists(~f=((_, cl, _)) => equal(cl, t), bracket_pairs);
 
+/* `[]`, `()` or `{}`: a pair with nothing in it is one token */
+let is_empty_brackets = (t: t): bool =>
+  List.exists(~f=((op, cl, _)) => equal(op ++ cl, t), bracket_pairs);
+
 let label_of_opening_bracket = (t: t): option(list(t)) =>
   List.find(~f=((op, _, _)) => equal(op, t), bracket_pairs)
   |> Option.map(~f=((_, _, lbl)) => lbl);

@@ -21,8 +21,9 @@ let to_pieces:
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
-let fast_paste:
+/* The text put in at the caret as one piece, in time linear in its length, if
+   it stands by itself there: then this is what typing it gives, up to ids.
+   Otherwise why it does not. */
+let paste_apart:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
-let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
-let splice_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);

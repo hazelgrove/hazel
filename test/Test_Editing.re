@@ -3019,8 +3019,7 @@ let paste_tests = [
   ),
   /* NON-EMPTY BACKPACK [BASELINE]
      Insert "(" puts caret inside parens (ancestors non-empty), so
-     fast_paste returns None via ancestors check before backpack check.
-     This tests correctness of paste inside an incomplete form. */
+     the form at the caret is open. This tests correctness of paste inside an incomplete form. */
   test(
     ~name="Paste with pending close paren in backpack",
     ~acts=mk("¦") @ [Insert("(")] @ [Paste("1 + 2")],
@@ -7490,9 +7489,11 @@ let long_segment_tests = {
           [("[", text ++ ","), ("[0", ", " ++ text)], ~f=((opener, text)) =>
           check(
             bool,
-            opener ++ " takes the splice path",
+            opener ++ " takes the linear path",
             true,
-            Parser.can_splice_paste(text, parse_text(opener), ~root=Exp),
+            Result.is_ok(
+              Parser.paste_apart(text, parse_text(opener), ~root=Exp),
+            ),
           )
         );
         List.iter(
@@ -7504,7 +7505,7 @@ let long_segment_tests = {
               bool,
               opener ++ " takes the linear path",
               true,
-              Result.is_ok(Parser.fast_paste(text, z, ~root=Exp)),
+              Result.is_ok(Parser.paste_apart(text, z, ~root=Exp)),
             );
           },
         );

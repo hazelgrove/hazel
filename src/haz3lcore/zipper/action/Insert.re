@@ -282,6 +282,14 @@ let has_multishard_right_sibling = (z: t): bool =>
   | None => false
   };
 
+let will_join_right = (t: Token.t, z: t): bool =>
+  switch (Zipper.neighbor_token(Right, z)) {
+  | Some(r) =>
+    Token.is_potential_token(Token.append(t, r))
+    && !has_multishard_right_sibling(z)
+  | None => false
+  };
+
 /* Decide which if any sibling we can append `char` to.
  * We bias towards the left sibling */
 let sibling_appendability = (char: string, z: t): appendability =>
@@ -345,27 +353,41 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
+/* The token at the caret's right split in two at [idx], the caret between. */
+let split_token =
+    (~auto_indent: bool, z: t, idx: int, t: Token.t, ~root): option(t) => {
+  let insert_shard = insert_shard(~root);
+  let (l, r) = Token.split_nth(t, idx);
+  let id = Zipper.adjacent_monotile_or_new_id(Right, z);
+  let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
+  /* If both are leading expanders, we want to prevent
+   * possible theft of trailing delimiters; see Issue #1907.
+   * Otherwise however we want to process these ltr as the
+   * rightwards may be a trailing delim of the leftwards. */
+  Form.Expansion.is_leading(l) && Form.Expansion.is_leading(r)
+    ? z
+      |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
+      |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+    : z
+      |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+      |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+};
+
+let open_empty_brackets = (z: t, ~root): option(t) =>
+  switch (z.caret, z.selection.content, neighbor_token(Right, z)) {
+  | (Inner(0), [], Some(t)) when Token.is_empty_brackets(t) =>
+    split_token(~auto_indent=false, z, 1, t, ~root)
+    |> Option.map(~f=remold_regrout(Right, ~root))
+  | _ => None
+  };
+
 /* Split creates three tokens; two from splitting the existing one,
  * and a new single-character token (or grout) in the middle. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
   let insert_shard = insert_shard(~root);
-  let (l, r) = Token.split_nth(t, idx);
-  let id = Zipper.adjacent_monotile_or_new_id(Right, z);
-  let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
-  let z =
-    /* If both are leading expanders, we want to prevent
-     * possible theft of trailing delimiters; see Issue #1907.
-     * Otherwise however we want to process these ltr as the
-     * rightwards may be a trailing delim of the leftwards. */
-    Form.Expansion.is_leading(l) && Form.Expansion.is_leading(r)
-      ? z
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-      : z
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+  let+ z = split_token(~auto_indent, z, idx, t, ~root);
   let z =
     switch (
       String.equal(Token.space, char)

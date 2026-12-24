@@ -258,8 +258,9 @@ let split_settled =
    so the time would grow with the square of the length. The settled pieces are
    put aside at the first blank [min_segment_size] characters or more after the
    last time. */
-let to_pieces =
-    (~min_segment_size=100, str: string, ~root): option(list(Segment.t)) => {
+let read_pieces =
+    (~min_segment_size=100, str: string, ~root)
+    : option((list(Segment.t), Zipper.t)) => {
   let segments = ref([]);
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
@@ -302,15 +303,19 @@ let to_pieces =
   let+ z = current_z^;
   let z = Zipper.remold_regrout(Left, z, ~root);
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  List.rev([final_seg, ...segments^]);
+  (List.rev([final_seg, ...segments^]), z);
 };
+
+let to_pieces = (~min_segment_size=?, str: string, ~root) =>
+  Option.map(read_pieces(~min_segment_size?, str, ~root), ~f=fst);
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
-let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) => {
-  let+ pieces = to_pieces(~min_segment_size?, str, ~root);
+let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-};
+
+let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
+  Option.map(to_pieces(~min_segment_size?, str, ~root), ~f=join_pieces);
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces
    outside strings, comments and quoted labels, with no unclosed string,
@@ -372,9 +377,7 @@ let has_balanced_delimiters = (s: string): bool => {
    opening ones, so an open bracket is safe. Any other missing delimiter
    counts as soon as its characters occur in the text, even inside a longer
    word. So does text that would merge with a token beside it (`i` before `n`
-   makes an `in`), also across a hole, which typing would fill. An open `case`
-   also changes how `|` expands (`Insert.expansion`), and an open `{` switches
-   sort to Mod after `;` (`let`/`type`/`module` take 2-shard Mod forms). */
+   makes an `in`), also across a hole, which typing would fill. */
 let may_close_open_tile = (text: string, z: Zipper.t): bool =>
   switch (Zipper.local_missing_shards(z)) {
   | [] => false
@@ -387,121 +390,147 @@ let may_close_open_tile = (text: string, z: Zipper.t): bool =>
       );
     boundary_merges(text, without_holes)
     || List.exists(missing, ~f=shard =>
-         Tile.is_case(shard)
-         && String.contains(text, '|')
-         || Tile.has_label_of(shard, ModBody)
-         && String.contains(text, ';')
-         || List.exists(Tile.effective_label(shard), ~f=tok =>
-              !Token.is_closing_bracket(tok)
-              && String.is_substring(text, ~substring=tok)
-            )
+         List.exists(Tile.effective_label(shard), ~f=tok =>
+           !Token.is_closing_bracket(tok)
+           && String.is_substring(text, ~substring=tok)
+         )
        );
   };
 
-/* Gate for the FastParse paste attempt (segment splice at the caret).
-   Requires: caret between tokens, no open tile the clipboard could close,
-   Exp sort, no token merging at boundaries, and balanced delimiters in the
-   clipboard.
-   Unlike dev's can_fast_paste this does NOT require a top-level caret:
-   the splice + remold doesn't depend on ancestors beyond the sort check,
-   so nested pastes (inside parens, case arms) take the fast path too.
-   Returns the first failing condition (console telemetry), or None when
-   the splice is safe. */
-let fast_paste_blocker =
-    (clipboard: string, z: Zipper.t, ~root): option(string) =>
-  if (String.length(clipboard) == 0) {
-    Some("empty clipboard");
-  } else if (z.caret != Outer) {
-    Some("caret is inside a token");
-  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
-    Some("caret sort is not Exp");
-  } else if (!has_balanced_delimiters(clipboard)) {
-    Some("clipboard delimiters unbalanced");
-  } else if (may_close_open_tile(clipboard, z)) {
-    Some("clipboard could close an incomplete tile at the caret");
-  } else if (boundary_merges(clipboard, z)) {
-    Some("clipboard would merge with a token at the caret boundary");
-  } else {
-    None;
-  };
-
 /* Items such as `1, 2, 3` are no program by themselves, so also try them as
-   the contents of a list, and take the brackets off again. The clipboard's
-   own brackets must be balanced, or these could match one of them. */
-let parse_clipboard =
-    (clipboard: string, ~root): result(FastParse.parsed, string) => {
+   the contents of a list, with an item beside a comma at either end, and take
+   all that off again. The text's own brackets must be balanced, or these could
+   match one of them. */
+let parse_items_or_program =
+    (text: string, ~root): result(FastParse.parsed, string) => {
   let parse =
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
       ~collect_refractors=true,
       ~root,
     );
-  switch (parse(clipboard)) {
-  | Error(why) when String.contains(clipboard, ',') =>
-    switch (parse("[" ++ clipboard ++ "]")) {
+  switch (parse(text)) {
+  | Error(why) when String.contains(text, ',') =>
+    let item = affix_is => affix_is ? "0" : "";
+    let l = item(String.is_prefix(String.lstrip(text), ~prefix=","));
+    let r = item(String.is_suffix(String.rstrip(text), ~suffix=","));
+    switch (parse("[" ++ l ++ text ++ r ++ "]")) {
     | Ok({ segment: [Tile({ children: [items], _ } as t)], refractors })
         when Tile.has_label(t, ["[", "]"]) =>
+      let items = String.is_empty(l) ? items : List.drop(items, 1);
+      let items = String.is_empty(r) ? items : List.drop_last_exn(items);
       Ok({
         segment: items,
         refractors,
-      })
+      });
     | Ok(_)
     | Error(_) => Error(why)
-    }
+    };
   | (Ok(_) | Error(_)) as parsed => parsed
   };
 };
 
-/* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
-   A failed attempt costs ~1ms, and a hit turns the worst paste case (a
-   whole external program) into milliseconds with formatting kept
-   verbatim. Error carries why the fast path lost — a gate refusal or the
-   parser's bail note — so the call site can report it; the failure POLICY
-   (falling back to the quadratic typing parser) lives there too. */
-let fast_paste =
-    (clipboard: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
-  switch (fast_paste_blocker(clipboard, z, ~root)) {
-  | Some(why) => Error("gate refused — " ++ why)
-  | None =>
-    /* untrimmed: an edge linebreak is pasted text, and the gate's
-       boundary check was made on these edges */
-    switch (parse_clipboard(clipboard, ~root)) {
-    | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, refractors }) =>
-      /* Like Zipper.insert_segment, but regrout with Left so the caret
-         lands BEFORE any grout a body-less fragment opens (matching the
-         typing path), not after it. */
-      Ok(
-        Zipper.rescan_reassemble(
-          ~with_parent=true,
-          Left,
-          z
-          |> Zipper.replace_selection(Right, segment)
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(Left, ~root),
-          ~root,
-        )
-        |> Triggers.apply_refractors(refractors),
-      )
-    }
+/* The text read by itself, and how to put its probes into a zipper that has
+   it. FastParse reads whole programs and items, by far the fastest. What it
+   refuses, such as a `let` without its body, the typing parser reads. */
+let read_apart =
+    (text: string, ~root): option((Segment.t, Zipper.t => Zipper.t)) =>
+  switch (parse_items_or_program(text, ~root)) {
+  | Ok({ segment, refractors }) =>
+    Some((segment, Triggers.apply_refractors(refractors)))
+  | Error(_) =>
+    let+ (pieces, { refractors: { manuals, _ }, _ }) =
+      read_pieces(text, ~root);
+    (join_pieces(pieces), Zipper.update_manuals(ms => manuals @ ms));
   };
 
-/* Typing-parser splice paste: parse the clipboard in isolation with the
-   segmented typing parser, then splice the segment and regrout. Slower
-   than fast_paste's Menhir path but handles INCOMPLETE forms (flush
-   let chains, dangling defs) that Menhir rejects, while producing the
-   splice-shaped grout layout the partition-aware auto-indent reads as
-   evidence (Test_Indentation flush pins). Sits between fast_paste and
-   the char-by-char to_zipper fallback. */
-let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
-  let len = String.length(clipboard);
-  len > 0
-  && z.caret == Outer
-  && List.is_empty(z.relatives.ancestors)
-  && Relatives.sort(~root, z.relatives) == Sort.Exp
-  && has_balanced_delimiters(clipboard)
-  && !may_close_open_tile(clipboard, z)
-  && !boundary_merges(clipboard, z);
+let rec has_tile = (~f: Tile.t => bool, seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) => f(t) || List.exists(t.children, ~f=has_tile(~f))
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
+/* THE CONDITION for putting a text in as one piece, and all of it: the text
+   stands by itself, that is, neither it nor what is around the caret would be
+   read otherwise for being typed next to the other. Then what it reads as by
+   itself can go in at the caret, and one remolding there gives what typing it
+   does (the law in Test_Paste). Whether a form around the caret is open or
+   closed makes no difference, nor how deep the caret is.
+
+   A text does not stand by itself if
+   - the caret is inside a token, which the text splits. Not so for `[]`, `()`
+     and `{}`: only the brackets are left of those, so they are opened first;
+   - the caret is where no expression goes, as the text is read as one;
+   - it closes a bracket, string or comment that it did not open, or leaves one
+     open that would take in what follows;
+   - it has a word that a form around the caret waits for, or that is right
+     at the caret as part of one and belongs to nothing in the text;
+   - its first or last token joins with the one beside it;
+   - it has a `|` outside its own `case`s, and the caret is in one: that makes
+     a rule (Insert.expansion). So does a `;` in a module make a new item.
+
+   Gives the zipper to put it in, the text read, and its probes. */
+let stands_alone =
+    (text: string, z: Zipper.t, ~root)
+    : result((Zipper.t, Segment.t, Zipper.t => Zipper.t), string) => {
+  let z =
+    Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+  if (String.is_empty(text)) {
+    Error("it is empty");
+  } else if (z.caret != Outer) {
+    Error("the caret is inside a token");
+  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
+    Error("the caret is not at an expression");
+  } else if (!has_balanced_delimiters(text)) {
+    Error("its brackets, strings or comments are not balanced");
+  } else if (may_close_open_tile(text, z)) {
+    Error("a form at the caret may wait for part of it");
+  } else if (boundary_merges(text, z)) {
+    Error("it joins with a token beside it");
+  } else {
+    let parent = Ancestors.parent(z.relatives.ancestors);
+    let in_case =
+      Option.exists(parent, ~f=a => Form.has_label_of(a.form, Case))
+      || List.exists(
+           fst(z.relatives.siblings),
+           ~f=
+             fun
+             | Piece.Tile({ shards: [0], _ } as t) => Tile.is_case(t)
+             | _ => false,
+         );
+    let in_module =
+      switch (Ancestors.sort(root, z.relatives.ancestors)) {
+      | Mod
+      | Sig => true
+      | _ => false
+      };
+    /* A delimiter right at the caret, such as an `end`, is one that its form
+       waits for again while the text's first letters are joined with it. */
+    let at_caret =
+      switch (Zipper.generalized_neighbor(Right, Zipper.destroy_selection(z))) {
+      | Some(Tile(t)) when Tile.is_multidelimiter(t) => Piece.token_of(Tile(t))
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => None
+      };
+    let read_otherwise = (t: Tile.t) =>
+      Option.exists(at_caret, ~f=word => Tile.has_label(t, [word]))
+      || in_case
+      && Tile.has_label(t, ["|"])
+      || in_module
+      && Tile.has_label(t, [";"])
+      && t.sort == Exp;
+    switch (read_apart(text, ~root=Exp)) {
+    | None => Error("it cannot be read by itself")
+    | Some((seg, _)) when has_tile(~f=read_otherwise, seg) =>
+      Error("a form at the caret changes how it is read")
+    | Some((seg, with_probes)) => Ok((z, seg, with_probes))
+    };
+  };
 };
 
 /* Drop grout from the trailing whitespace/grout trim of a segment so that
@@ -519,19 +548,80 @@ let strip_trailing_grout = (seg: Segment.t): Segment.t => {
   go([], List.rev(seg));
 };
 
-let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ seg = to_segment(clipboard, ~root);
-  /* In an open form, keep the caret before a hole that the text ends on, as
-     typing does */
-  let z =
-    List.is_empty(Zipper.local_missing_shards(z))
-      ? Zipper.insert_segment(z, seg, ~root)
-      : z
-        |> Zipper.replace_selection(Right, strip_trailing_grout(seg))
-        |> Zipper.unselect
-        |> Zipper.remold_regrout(Left, ~root);
-  Zipper.rescan_reassemble(Left, z, ~root);
+/* The last tokens of a segment, up to [n] of them, last one first. */
+let rec last_tokens = (n: int, seg: Segment.t): list(Token.t) => {
+  let of_tile = (n, t: Tile.t) => {
+    let rec go = (n, shards, kids) =>
+      switch (shards, kids) {
+      | _ when n <= 0 => []
+      | ([], _) => []
+      | ([i, ...shards], kids) =>
+        let token = Tile.token(t, i);
+        switch (kids) {
+        | [] => [token]
+        | [kid, ...kids] =>
+          let inner = last_tokens(n - 1, kid);
+          [token, ...inner]
+          @ go(n - 1 - List.length(inner), shards, kids);
+        };
+      };
+    go(n, List.rev(t.shards), List.rev(t.children));
+  };
+  let rec go = (n, rev_seg) =>
+    switch (rev_seg) {
+    | _ when n <= 0 => []
+    | [] => []
+    | [Piece.Grout(_), ...rest] => go(n, rest)
+    | [Tile(t), ...rest] =>
+      let tokens = of_tile(n, t);
+      tokens @ go(n - List.length(tokens), rest);
+    | [(Secondary(_) | Projector(_)) as p, ...rest] => [
+        Option.value(Piece.token_of(p), ~default=""),
+        ...go(n - 1, rest),
+      ]
+    };
+  go(n, List.rev(seg));
 };
+
+/* The side of the caret that a hole after the text belongs on. Typing leaves
+   it at the right, unless the text's last token joined for a while with the
+   one at the caret's right, as the `x` of `x ` does before a `y`: the next
+   character then splits the two, which puts the hole between them and so at
+   the left of the caret (Insert.split). A delimiter that completes a form does
+   not, as it goes in where the form waits for it. */
+let hole_side = (seg: Segment.t, z: Zipper.t): Util.Direction.t => {
+  let joins = token =>
+    !String.is_empty(token) && Insert.will_join_right(token, z);
+  let code = List.rev(List.drop_while(List.rev(seg), ~f=Piece.is_secondary));
+  let before_last_char =
+    switch (List.last(code), last_tokens(2, code)) {
+    | (Some(Tile(t)), _) when Tile.r_shard(t) > 0 => ""
+    | (_, []) => ""
+    | (_, [last, ...before]) =>
+      switch (Token.length(last) - 1) {
+      | 0 => Option.value(List.hd(before), ~default="")
+      | k => fst(Token.split_nth(last, k))
+      }
+    };
+  let last_before_blank =
+    List.length(code) < List.length(seg)
+      ? Option.value(List.hd(last_tokens(1, code)), ~default="") : "";
+  joins(before_last_char) || joins(last_before_blank) ? Right : Left;
+};
+
+let paste_apart =
+    (text: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
+  stands_alone(text, z, ~root)
+  |> Result.map(~f=((z, seg, with_probes)) => {
+       let seg = strip_trailing_grout(seg);
+       let side = hole_side(seg, Zipper.destroy_selection(z));
+       z
+       |> Zipper.replace_selection(Right, seg)
+       |> Zipper.unselect
+       |> Zipper.remold_regrout(side, ~root)
+       |> Zipper.rescan_reassemble(~with_parent=true, Left, ~root)
+       |> with_probes;
+     });
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {
   let+ seg = to_segment(s, ~root);

@@ -24,6 +24,11 @@ let parens_edge_case: (string, Zipper.t) => bool;
 let preserve_grout_id: (string, Zipper.t) => (Util.Id.t, Zipper.t);
 let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
 let adjust_caret_pos: (~z_final: Zipper.t, ~z_init: Zipper.t) => Zipper.t;
+/* Whether a token typed at the caret joins with the one at its right */
+let will_join_right: (Token.t, Zipper.t) => bool;
+/* With the caret inside `[]`, `()` or `{}`, which is one token: the caret
+ * between two brackets, as typing there makes them. None anywhere else. */
+let open_empty_brackets: (Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Text actually covered by the selection: a char-level selection keeps whole
  * boundary pieces in `selection.content`, so trim their unselected parts. */
 let selected_text: ZipperBase.t => string;

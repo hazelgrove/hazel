@@ -417,17 +417,13 @@ let rec go =
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(clipboard, z, ~root)) {
+      switch (Parser.paste_apart(clipboard, z, ~root)) {
       | Ok(z) =>
-        print_endline("FastParse paste (" ++ n ++ "): linear path");
+        print_endline("Paste (" ++ n ++ "): linear path");
         Ok(finish(z));
       | Error(why) =>
-        print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
-        (
-          Parser.can_splice_paste(clipboard, z, ~root)
-            ? Parser.splice_paste(clipboard, z, ~root)
-            : Parser.to_zipper(~root, ~zipper_init=z, clipboard)
-        )
+        print_endline("Paste (" ++ n ++ "): typed in, as " ++ why);
+        Parser.to_zipper(~root, ~zipper_init=z, clipboard)
         |> Option.map(~f=finish)
         |> return(CantPaste);
       };
