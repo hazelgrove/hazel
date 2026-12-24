@@ -47,10 +47,17 @@ let around_caret =
     | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
+  let relatives = Relatives.settle(~was, ~root, z.relatives);
+  /* What can stand where the delimiter is, the molds say. */
+  let relatives =
+    switch (Relatives.set_free(~root, relatives)) {
+    | None => relatives
+    | Some(freed) =>
+      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+    };
   {
     ...z,
-    relatives:
-      Relatives.set_free(z.relatives) |> Relatives.settle(~was, ~root),
+    relatives,
   }
   |> Zipper.regrout(Direction.toggle(d))
   |> keep_inside;

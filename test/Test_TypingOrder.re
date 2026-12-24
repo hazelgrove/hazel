@@ -1980,7 +1980,7 @@ let differences = ({ text, at, word, into }: change) => {
         None;
       } else {
         let token = Tile.token(t, Tile.l_shard(t));
-        Form.is_compound([token]) ? Some(In_segment(token)) : None;
+        Form.is_compound([token], t.sort) ? Some(In_segment(token)) : None;
       }
     );
   };

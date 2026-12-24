@@ -7194,9 +7194,9 @@ let retype = (opener: string): list(Action.t) => [
 /* A retyped opener takes back the closer that waits for it, though another
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
-  /* An `=` or an arrow is a token by itself too, and waits for nobody. So these
-     are what they are read anew where they stand: `type` that of an expression,
-     with an `in`, and `poly` just a word. */
+  /* Read anew, these would be other forms where they stand, or none: `type`
+     that of an expression, with an `in`, and `poly` just a word. The `type` is,
+     as its `=` is a token by itself there, and waits for nobody. */
   test_reconnection(
     ~name="Retype a module's type past an unclosed paren",
     ~acts=
@@ -7221,14 +7221,14 @@ let retype_opener_tests = [
     ~name="Retype poly in a type missing its =",
     ~acts=
       mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
-    ~goal="type T ~ poly¦~ A -> A",
+    ~goal="type T ~ poly¦ A -> A",
     ~missing=["=", "in"],
   ),
   test_reconnection(
     ~name="Retype rec in a type missing its =",
     ~acts=
       mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
-    ~goal="type T ~ rec¦~ A -> A",
+    ~goal="type T ~ rec¦ A -> A",
     ~missing=["=", "in"],
   ),
   test_reconnection(
