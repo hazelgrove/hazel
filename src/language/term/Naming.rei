@@ -27,6 +27,11 @@
    Completion shows no types. */
 let called_here: (Ctx.t, Typ.t) => Typ.t;
 
+/* The same for a type that is shown by itself, and so with its written type
+   functions applied (Typ.apply_written_abs). In an expression they stay as
+   written. */
+let called_applied: (Ctx.t, Typ.t) => Typ.t;
+
 /* [exp], evaluated or elaborated, with each type in it as it is called where
    [ctx], and the type variables bound around it, are in scope. A type as
    written in [exp] stays so. */

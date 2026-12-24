@@ -488,9 +488,6 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
 };
 
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  /* A written type function is shown applied (Typ.show_vars_in), which can put
-     an argument under a binder of a name in it, so it is applied first. */
-  let ty = Typ.apply_written_abs(ty);
   let definitions = lazy(definitions_in(~within=signatures_in(ty), ctx));
   called(~definitions, new_scope(ctx), ty);
 };
@@ -509,8 +506,12 @@ let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>
        )
      );
 
+/* Applied first, as that can put an argument under a binder of a name in it. */
+let called_applied = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  called_here(ctx, Typ.apply_written_abs(ty));
+
 let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
-  let called_here = called_here(ctx);
+  let called_here = called_applied(ctx);
   let shown = Typ.show_vars_in(~ctx, List.map(tys, ~f=called_here));
   ty => shown(called_here(ty));
 };
