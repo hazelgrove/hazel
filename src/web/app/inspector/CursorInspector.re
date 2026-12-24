@@ -400,8 +400,8 @@ let warn_or_ok_view =
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => ok_div(ok)
   };
-/* Why the types [tys], shown before this, are not shown by a name, where two
-   names for one type came together. */
+/* Why the types [tys], shown before this, are not shown by a name, where
+   different names for one type came together. */
 let names_disagree_view = (~view_type, ~ctx, tys: list(Typ.t)): list(Node.t) =>
   List.concat_map(tys, ~f=Naming.disagreements(ctx))
   |> List.concat_map(~f=names =>
@@ -551,13 +551,17 @@ let common_ok_view =
   )
   @ names_disagree(
       switch (cls, ok) {
-      /* No type is shown. */
-      | (Exp(MultiHole | EmptyHole) | Pat(MultiHole | EmptyHole), Syn(_))
-      | (Exp(MultiHole) | Pat(MultiHole), Ana(_)) => []
+      | (Exp(MultiHole) | Pat(MultiHole), _)
+      | (Exp(EmptyHole) | Pat(EmptyHole), Syn(_)) => []
+      | (
+          Exp(EmptyHole) | Pat(EmptyHole | Var | Wild | ApFunc),
+          Ana(Consistent({ ana, _ })),
+        ) => [
+          ana,
+        ]
       | (_, Syn(ty)) => [ty]
       | (_, Ana(Consistent({ ana, syn, _ }))) =>
-        Equality.semantic.typ(ana, syn) && !is_binder(cls)
-          ? [syn] : [ana]
+        Equality.semantic.typ(ana, syn) ? [syn] : [syn, ana]
       | (_, Ana(Inconsistent({ ana, syn }))) => [syn, ana]
       | (_, Ana(InternallyInconsistent({ ana, _ }))) => [ana]
       },

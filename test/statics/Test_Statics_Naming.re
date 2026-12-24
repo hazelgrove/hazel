@@ -578,6 +578,172 @@ let result_tests = [
   ),
 ];
 
+/* ==================== Names that meet ==================== */
+
+/* What the inspector says beside the type of `it` in [source], where names for
+   it disagree. */
+let note = (ctx: Ctx.t, ty: Typ.t): string =>
+  Naming.disagreements(ctx, ty)
+  |> List.map(~f=names =>
+       Haz3lcore.ErrorPrint.names_disagree_parts(names)
+       |> Haz3lcore.ErrorPrint.string_of_parts(~ctx)
+     )
+  |> String.concat(~sep="; ")
+  |> one_line;
+
+let named_as = (source: string): (string, string) => {
+  let (ctx, ty) = last(source);
+  (shown(ctx, ty), note(ctx, ty));
+};
+
+/* [its] are the same things put together in different ways: each is shown as
+   [ty], with [said] beside it. */
+let together = (name, ~said="", before, its, ty) =>
+  test(name, () =>
+    List.iter(its, ~f=it => {
+      let source = sprintf("%slet it = %s in it", before ++ " ", it);
+      Alcotest.(check(pair(string, string)))(
+        source,
+        (ty, said),
+        named_as(source),
+      );
+      /* The same written out, as an elaboration has it. */
+      let (ctx, own) = last(source);
+      Alcotest.(check(pair(string, string)))(
+        "written out: " ++ source,
+        (ty, said),
+        {
+          let ty = Typ.normalize(ctx, own);
+          (shown(ctx, ty), note(ctx, ty));
+        },
+      );
+    })
+  );
+
+let point_and_vector = "module Point = { type T = (Int, Int); let origin : T = (0, 0) } in module Vector = { type T = (Int, Int); let velocity : T = (1, 1) } in let p = Point.origin in let v = Vector.velocity in";
+let ages = "type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in";
+let point_or_vector = "Point.T and Vector.T are two names for (Int, Int)";
+let age_or_size = "Age and Size are two names for Int";
+
+let together_tests = [
+  together(
+    "Two names give the structure",
+    ~said=point_or_vector,
+    point_and_vector,
+    [
+      "[Point.origin, Vector.velocity]",
+      "[Vector.velocity, Point.origin]",
+      "[p, v, p]",
+      "p :: [v]",
+      "v :: [p]",
+      "[p] @ [v]",
+      "[v] @ [p]",
+      "[if true then p else v]",
+      "[case 1 | 1 => v | _ => p end]",
+    ],
+    "[(Int, Int)]",
+  ),
+  together(
+    "A third does not bring one of them back",
+    ~said=point_or_vector,
+    point_and_vector,
+    [
+      "p :: (v :: [p])",
+      "p :: (p :: [v])",
+      "v :: (p :: [p])",
+      "[p, if true then v else p]",
+      "[if true then (if true then p else v) else p]",
+      "([p] @ [v]) @ [p]",
+      "[(0, 0)] @ (p :: (v :: [p]))",
+    ],
+    "[(Int, Int)]",
+  ),
+  together(
+    "The same name stays, and stays beside none",
+    point_and_vector,
+    ["[p, p]", "[p, (1, 2)]", "[(1, 2), p]", "(1, 2) :: [p]", "p :: []"],
+    "[Point.T]",
+  ),
+  together(
+    "Of the whole type",
+    ~said="Age and Size are two names for this type",
+    ages,
+    ["if true then a else s", "if true then s else a"],
+    "Int",
+  ),
+  together(
+    "Each part has its own names",
+    ~said=age_or_size,
+    ages,
+    ["[(a, s), (s, s)]", "[(s, s), (a, s)]", "(a, s) :: [(s, s)]"],
+    "[(Int, Size)]",
+  ),
+  together(
+    "A name for another name is the same name",
+    ages ++ " type Years = Age in let y : Years = 3 in",
+    ["[a, y]", "[y, a]", "y :: [a]", "a :: (y :: [1])"],
+    "[Years]",
+  ),
+  together(
+    "What two names both stand for is a name of both",
+    ~said="Hours and Years are two names for Num",
+    "type Num = Int in type Years = Num in type Hours = Num in let n : Num = 1 in let y : Years = 1 in let h : Hours = 1 in",
+    ["[y, h]", "[h, y]", "[n, y, h]", "h :: (n :: [y])", "y :: (h :: [n])"],
+    "[Num]",
+  ),
+  together(
+    "Another name of the module",
+    point_and_vector ++ " module P = Point in",
+    ["[p, P.origin]", "[P.origin, p]"],
+    "[Point.T]",
+  ),
+  together(
+    "A type that says less has no say in the name",
+    "type Found = Option(Int) in let f : Found = None in",
+    ["[f, None]", "[None, f]", "[f, Some(1)]", "f :: (None :: [Some(1)])"],
+    "[Found]",
+  ),
+  together(
+    "The arguments of one name",
+    ~said=age_or_size,
+    ages ++ " let some_a = Some(a) in let some_s : Option(Size) = Some(s) in let o : Option(Age) = None in",
+    ["[o, some_s]", "[some_s, o]"],
+    "[Option(Int)]",
+  ),
+  together(
+    "What one says of an argument and the other does not",
+    "type Either(a, b) = + Left(a) + Right(b) in let l : Either(Int, ?) = Left(1) in let r : Either(?, Bool) = Right(true) in",
+    ["[l, r]", "[r, l]"],
+    "[Either(Int, Bool)]",
+  ),
+  together(
+    "Three names",
+    ~said="Age, Size and Weight are names for Int",
+    ages ++ " type Weight = Int in let w : Weight = 3 in",
+    ["[a, s, w]", "[w, s, a]", "s :: (w :: [a])"],
+    "[Int]",
+  ),
+  together(
+    "Two names of a recursive type",
+    ~said="A and B are two names for rec A -> (+ N + C(Int, A))",
+    "type A = + N + C(Int, A) in type B = + N + C(Int, B) in let a : A = ? in let b : B = ? in",
+    ["[a, b]", "[b, a]"],
+    "[rec A -> (+ N + C(Int, A))]",
+  ),
+  together(
+    "A name hides what its parts are called",
+    ages ++ " type Pair = (Age, Size) in let p : Pair = (a, s) in",
+    ["[p, (s, s)]", "[(s, s), p]"],
+    "[Pair]",
+  ),
+  together(
+    "The names cannot be read here",
+    "let it = (type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in [a, s]) in",
+    ["it"],
+    "[Int]",
+  ),
+];
+
 /* ==================== Laws ==================== */
 
 let pick = (xs, rs) => QCheck.Gen.oneof_list(xs, rs);
@@ -1085,7 +1251,217 @@ let read_back = {
   );
 };
 
+/* ==================== Laws of names that meet ==================== */
+
+/* Shapes of types, so that any two of one shape meet. */
+type shape =
+  | Number
+  | Two(shape, shape)
+  | Many(shape)
+  | Function(shape, shape)
+  | Maybe(shape);
+let rec gen_shape = (~fuel, rs): shape => {
+  let sub = () => gen_shape(~fuel=fuel - 1, rs);
+  switch (fuel <= 0 ? 0 : below(7, rs)) {
+  | 2
+  | 3 =>
+    let first = sub();
+    Two(first, sub());
+  | 4 => Many(sub())
+  | 5 =>
+    let first = sub();
+    Function(first, sub());
+  | 6 => Maybe(sub())
+  | _ => Number
+  };
+};
+
+/* A type of [shape]: one of the names in [names] that has it, or written out,
+   some with a part that says nothing. */
+let rec gen_of_shape =
+        (~unknown=true, names: list((string, shape)), shape, rs): string => {
+  let sub = shape => gen_of_shape(~unknown, names, shape, rs);
+  let named = List.filter(names, ~f=((_, s)) => Poly.equal(s, shape));
+  switch (below(10, rs)) {
+  | 0 when unknown => "?"
+  | n when n < 7 && !List.is_empty(named) => fst(pick(named, rs))
+  | _ =>
+    switch (shape) {
+    | Number => below(6, rs) == 0 ? sprintf("Tag(%s)", sub(Number)) : "Int"
+    | Two(a, b) when Poly.equal(a, b) && below(2, rs) == 0 =>
+      sprintf("%s(%s)", pick(["Both", "Twice"], rs), sub(a))
+    | Two(a, b) =>
+      let first = sub(a);
+      sprintf("(%s, %s)", first, sub(b));
+    | Many(a) => sprintf("[%s]", sub(a))
+    | Function(a, b) =>
+      let first = sub(a);
+      sprintf("(%s -> %s)", first, sub(b));
+    | Maybe(a) => sprintf("Option(%s)", sub(a))
+    }
+  };
+};
+
+type meeting = {
+  bindings: string,
+  elements: list(string),
+  /* The elements as a list, put together in different ways. */
+  ways: list(string),
+};
+
+/* The parts of [shape], itself among them. */
+let rec shapes_in = (shape: shape): list(shape) => [
+  shape,
+  ...switch (shape) {
+     | Number => []
+     | Two(a, b)
+     | Function(a, b) => shapes_in(a) @ shapes_in(b)
+     | Many(a)
+     | Maybe(a) => shapes_in(a)
+     },
+];
+
+/* [xs] in one list: each pair of neighbours can be put together first. */
+let rec gen_way = (xs: list(string), rs): string =>
+  switch (xs) {
+  | [] => "[]"
+  | [x] => pick([sprintf("[%s]", x), sprintf("(%s :: [])", x)], rs)
+  | [x, ...rest] =>
+    let (before, after) = List.split_n(xs, 1 + below(List.length(xs) - 1, rs));
+    switch (below(5, rs)) {
+    | 0 => sprintf("[%s]", String.concat(~sep=", ", xs))
+    | 1 => sprintf("(%s :: %s)", x, gen_way(rest, rs))
+    | 2 =>
+      let first = gen_way(before, rs);
+      sprintf("(%s @ %s)", first, gen_way(after, rs));
+    | 3 =>
+      let first = gen_way(before, rs);
+      sprintf("(if true then %s else %s)", first, gen_way(after, rs));
+    | _ =>
+      let first = gen_way(before, rs);
+      sprintf(
+        "(case 1 | 1 => %s | _ => %s end)",
+        first,
+        gen_way(after, rs),
+      );
+    };
+  };
+
+let gen_meeting = (~unknown, rs): meeting => {
+  let shape = gen_shape(~fuel=2, rs);
+  let (bindings, names) =
+    List.fold(
+      List.init(2 + below(6, rs), ~f=Fn.id),
+      ~init=("type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in ", []),
+      ~f=((bindings, names), i) => {
+        let of_ = pick(shapes_in(shape), rs);
+        let def = gen_of_shape(~unknown=false, names, of_, rs);
+        below(3, rs) == 0
+          ? (
+            sprintf("%smodule M%d = { type T = %s } in ", bindings, i, def),
+            [(sprintf("M%d.T", i), of_), ...names],
+          )
+          : (
+            sprintf("%stype N%d = %s in ", bindings, i, def),
+            [(sprintf("N%d", i), of_), ...names],
+          );
+      },
+    );
+  let elements =
+    List.init(2 + below(3, rs), ~f=_ =>
+      sprintf("(? : %s)", gen_of_shape(~unknown, names, shape, rs))
+    );
+  {
+    bindings,
+    elements,
+    ways:
+      List.init(6, ~f=_ => gen_way(QCheck.Gen.shuffle_list(elements, rs), rs)),
+  };
+};
+let source_of_way = ({ bindings, _ }, way) =>
+  sprintf("%slet it = %s in it", bindings, way);
+
+let meeting_law = (~count, ~unknown, name, holds) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(
+        ~print=
+          meeting =>
+            List.map(meeting.ways, ~f=source_of_way(meeting))
+            |> String.concat(~sep="\n"),
+        gen_meeting(~unknown),
+      ),
+      holds,
+    ),
+  );
+
+let same_in_all_ways = meeting => {
+  let shown =
+    List.map(meeting.ways, ~f=way =>
+      (way, named_as(source_of_way(meeting, way)))
+    );
+  let (first, (ty, said)) = List.hd_exn(shown);
+  List.for_all(shown, ~f=((way, (ty', said'))) =>
+    String.equal(ty, ty')
+    && String.equal(said, said')
+    || QCheck.Test.fail_reportf(
+         "%s\nis %s (%s)\n%s\nis %s (%s)",
+         first,
+         ty,
+         said,
+         way,
+         ty',
+         said',
+       )
+  );
+};
+
+let meeting_laws = [
+  meeting_law(
+    ~count=300,
+    ~unknown=false,
+    "the order in which types come together does not decide the name",
+    same_in_all_ways,
+  ),
+  meeting_law(
+    ~count=300,
+    ~unknown=true,
+    "names that are shared change no type",
+    ({ bindings, elements, _ }) => {
+      let (ctx, ty) =
+        last(
+          sprintf(
+            "%slet it = (%s) in it",
+            bindings,
+            String.concat(~sep=", ", elements),
+          ),
+        );
+      switch (ty.term) {
+      | Prod([a, b, ..._]) =>
+        let (a, b) = TupleEntry.(value(a), value(b));
+        let keeps = of_ =>
+          Typ.equal_up_to_aliases(
+            ctx,
+            Typ.shared_names(ctx, ~of_, a, b),
+            of_,
+          );
+        keeps(a) && Option.for_all(Typ.meet(ctx, a, b), ~f=keeps);
+      | _ => QCheck.Test.fail_report("not a tuple")
+      };
+    },
+  ),
+];
+
 let tests = (
   "Statics.Naming",
-  kept_tests @ unseen_tests @ shown_tests @ result_tests @ laws @ [read_back],
+  kept_tests
+  @ unseen_tests
+  @ shown_tests
+  @ result_tests
+  @ together_tests
+  @ laws
+  @ meeting_laws
+  @ [read_back],
 );

@@ -5,6 +5,7 @@ type part =
   | Code(string)
   | Label(string)
   | Type(Language.Typ.t);
+let string_of_parts: (~ctx: Language.Ctx.t, list(part)) => string;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);

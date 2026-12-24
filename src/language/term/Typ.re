@@ -7967,14 +7967,23 @@ let is_same_name =
   );
 
 /* Those of [names] that no other of them stands for, in an order of their
-   own, as none of them comes first. */
+   own, as none of them comes first. [one] makes one name of two that are the
+   same. */
 let disagreeing =
-    (ctx: Ctx.t, names: list(IdTagged.IdTag.called))
+    (
+      ctx: Ctx.t,
+      ~one:
+         (IdTagged.IdTag.called, IdTagged.IdTag.called) =>
+         option(IdTagged.IdTag.called),
+      names: list(IdTagged.IdTag.called),
+    )
     : list(IdTagged.IdTag.called) => {
   let names =
     List.fold(names, ~init=[], ~f=(found, name) =>
-      List.exists(found, ~f=is_same_name(ctx, name))
-        ? found : [name, ...found]
+      switch (split_at(found, ~find=one(name))) {
+      | Some((before, both, after)) => before @ [both, ...after]
+      | None => [name, ...found]
+      }
     );
   let stands_for = (name, other) =>
     List.exists(
@@ -8035,9 +8044,10 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
     };
   }
   and named_together = (~visits, ctx, { ty, a, b, same_a, same_b }) => {
-    /* One name of [a] and [b], at the arguments of both. */
-    let same_name =
-        (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called)
+    /* One name of two that are the same, at the arguments of both, which are
+       together what [args_of] says of each two. */
+    let one =
+        (~args_of, a: IdTagged.IdTag.called, b: IdTagged.IdTag.called)
         : option(IdTagged.IdTag.called) =>
       is_same_name(ctx, a, b)
         ? Some({
@@ -8051,10 +8061,7 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
                   ~visits,
                   ctx,
                   {
-                    ty:
-                      Bool.equal(same_a, same_b)
-                        ? meet(ctx, a, b) |> Option.value(~default=a)
-                        : same_a ? a : b,
+                    ty: args_of(a, b),
                     a,
                     b,
                     same_a: false,
@@ -8064,6 +8071,12 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
               ),
           })
         : None;
+    let met = (a, b) => meet(ctx, a, b) |> Option.value(~default=a);
+    /* Of a name of [a] and one of [b]. */
+    let same_name =
+      one(~args_of=(a, b) =>
+        Bool.equal(same_a, same_b) ? met(a, b) : same_a ? a : b
+      );
     let names = (~same, x: t): IdTagged.IdTag.names => {
       /* A name of a type that says less than [ty] is none of [ty]'s, but for
          one that can be at other arguments: `Either(Int, ?)`. */
@@ -8087,40 +8100,54 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
         }
       };
     };
-    let disagree = (among, of_a, of_b): IdTagged.IdTag.names =>
+    /* The names from the first on that both have. */
+    let common = (of_a, of_b) =>
+      List.filter_map(of_a, ~f=a => List.find_map(of_b, ~f=same_name(a)));
+    let disagree = (among, shared): IdTagged.IdTag.names =>
       Disagree({
-        among: disagreeing(ctx, among),
-        shared:
-          List.filter_map(of_a, ~f=a => List.find_map(of_b, ~f=same_name(a))),
+        among: disagreeing(ctx, ~one=one(~args_of=met), among),
+        shared,
       });
+    /* All of [names], if the first of [others] is one of them: then what is
+       called [others] is called the rest of them too. [both] makes one of a
+       name of [names] and one of [others]. */
+    let leading_to = (~both, names, others) =>
+      Option.bind(List.hd(others), ~f=other =>
+        split_at(names, ~find=name => both(name, other))
+        |> Option.map(~f=((before, name, after)) =>
+             before @ [name, ...after]
+           )
+      );
+    let flipped = (b, a) => same_name(a, b);
     let names: IdTagged.IdTag.names =
       switch (names(~same=same_a, a), names(~same=same_b, b)) {
       | (Unnamed, names)
       | (names, Unnamed) => names
       | (Named(of_a), Named(of_b)) =>
-        /* All the names of the one, from which its own leads to the other's. */
-        let through = (names, ~find) =>
-          split_at(names, ~find)
-          |> Option.map(~f=((before, name, after)) =>
-               IdTagged.IdTag.Named(before @ [name, ...after])
-             );
-        let first = List.take(_, 1);
-        let from_a =
-          through(of_b, ~find=b => List.find_map(first(of_a), ~f=same_name(_, b)));
-        switch (from_a) {
-        | Some(names) => names
-        | None =>
-          through(of_a, ~find=a => List.find_map(first(of_b), ~f=same_name(a)))
-          |> Option.value_or_thunk(~default=() =>
-               disagree(first(of_a) @ first(of_b), of_a, of_b)
-             )
-        };
+        switch (
+          leading_to(~both=same_name, of_a, of_b),
+          leading_to(~both=flipped, of_b, of_a),
+        ) {
+        | (Some(names), _)
+        | (None, Some(names)) => Named(names)
+        | (None, None) =>
+          disagree(List.take(of_a, 1) @ List.take(of_b, 1), common(of_a, of_b))
+        }
+      /* A name that those that disagree all stand for takes away nothing. */
       | (Named(of_a), Disagree({ among, shared })) =>
-        disagree(List.take(of_a, 1) @ among, of_a, shared)
+        disagree(
+          List.take(of_a, 1) @ among,
+          leading_to(~both=flipped, shared, of_a)
+          |> Option.value(~default=common(of_a, shared)),
+        )
       | (Disagree({ among, shared }), Named(of_b)) =>
-        disagree(among @ List.take(of_b, 1), shared, of_b)
+        disagree(
+          among @ List.take(of_b, 1),
+          leading_to(~both=same_name, shared, of_b)
+          |> Option.value(~default=common(shared, of_b)),
+        )
       | (Disagree(of_a), Disagree(of_b)) =>
-        disagree(of_a.among @ of_b.among, of_a.shared, of_b.shared)
+        disagree(of_a.among @ of_b.among, common(of_a.shared, of_b.shared))
       };
     let head = x => weak_head_normalize(ctx, x);
     let (head_a, head_b) = (head(a), head(b));
@@ -8197,24 +8224,24 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
       | None => None
       };
     let is_alike = x => Poly.equal(cls_of_term(term_of(x)), cls_of_term(term));
-    switch (term) {
-    /* The parts are in one order in both. */
-    | List(_)
-    | Arrow(_)
-    | Prod(_)
-    | TypTuple(_)
-    | TypParamAp(_)
-    | ProdExtension(_) =>
+    /* Of a form that has its parts in one order in both. */
+    let (parts_a, parts_b) = {
       let parts_of = x => is_alike(x) ? parts(x) : [];
-      let (parts_a, parts_b) = (ref(parts_of(a)), ref(parts_of(b)));
-      let next = parts =>
-        switch (parts^) {
-        | [] => None
-        | [part, ...rest] =>
-          parts := rest;
-          Some(part);
-        };
-      TypWalk.map_parts(ty => part(ty, next(parts_a), next(parts_b)), ty);
+      (parts_of(a), parts_of(b));
+    };
+    let nth_part = (i, ty) =>
+      part(ty, List.nth(parts_a, i), List.nth(parts_b, i));
+    switch (term) {
+    | List(elem) => List(nth_part(0, elem)) |> rewrap
+    | Arrow(t1, t2) => Arrow(nth_part(0, t1), nth_part(1, t2)) |> rewrap
+    | TypParamAp(t1, t2) =>
+      TypParamAp(nth_part(0, t1), nth_part(1, t2)) |> rewrap
+    | ProdExtension(t1, t2) =>
+      ProdExtension(nth_part(0, t1), nth_part(1, t2)) |> rewrap
+    | TypTuple(tys) => TypTuple(List.mapi(tys, ~f=nth_part)) |> rewrap
+    | Prod(entries) =>
+      Prod(List.mapi(entries, ~f=(i, entry) => map_entry(nth_part(i), entry)))
+      |> rewrap
     | Sum(variants) =>
       let argument = (ctr, x) =>
         switch (term_of(x)) {
