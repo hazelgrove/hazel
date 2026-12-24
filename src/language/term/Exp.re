@@ -68,8 +68,9 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
    variant, or lexeme-only and completion-only edits serve stale results
    (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+let fast_equal_eq_with_annotations = Equality.with_annotations(fast_equal_eq);
+let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
+let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
 
 let temp: term => t = term => {
   term,
@@ -945,7 +946,8 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
-/* The names free in `e`, sorted and without duplicates, in one walk.
+/* Calls `f` on every expression of `e`, `e` included, with the names free in
+ * it, children first, in one walk.
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
@@ -953,49 +955,48 @@ let written_apart =
  * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
  * the body: expanding `env` would inline the whole environment.
  *
- * Non-binding forms fall through to `map_term`'s generic traversal,
+ * A derivation quotation reads the variables quoted in it, which `map_term`
+ * does not visit.
+ *
+ * `also_reads` gives names that an expression reads beyond those written in
+ * it. They count as free in it, and the binders around it bind them.
+ *
+ * Other non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let free_vars = (e: t): list(Var.t) => {
-  let found = ref([]);
-  let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
-    let under = (bound', es) => List.iter(~f=go(bound'), es);
+let iter_with_free_vars =
+    (
+      ~also_reads: t => list(Var.t)=_ => [],
+      ~f: (t, String.Set.t) => unit,
+      e: t,
+    )
+    : unit => {
+  /* The names found so far in the expression being walked. */
+  let free = ref(String.Set.empty);
+  let rec f_exp = (f, cont, e: t): t => {
+    let outer = free^;
+    free := String.Set.empty;
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => free := String.Set.singleton(x)
+    | DrvQuote(drv, _) =>
+      free := String.Set.of_list(Drv.Any.quoted_vars(drv))
     | Fun(p, body, t, _) =>
-      Option.iter(~f=go_typ(bound), t);
-      go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
-    | FixF(p, body, _) =>
-      go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      under(f, p, body);
+      Option.iter(~f=go_typ(f), t);
+    | FixF(p, body, _) => under(f, p, body)
     | Let(p, def, body) =>
       let (p, def) = SugaredLet.desugar(p, def);
-      go_pat(bound, p);
-      go(bound, def);
-      under(Pat.bound_vars(p) @ bound, [body]);
-    | Theorem(p, stmt, body) =>
-      go_pat(bound, p);
-      go(bound, stmt);
-      under(Pat.bound_vars(p) @ bound, [body]);
-    | Forall(p, body) =>
-      go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      under(f, p, body);
+      go(f, def);
+    | Theorem(p, def, body) =>
+      under(f, p, body);
+      go(f, def);
+    | Forall(p, body) => under(f, p, body)
     | Match(scrut, cases) =>
-      go(bound, scrut);
-      List.iter(
-        ~f=
-          ((p, body)) => {
-            go_pat(bound, p);
-            under(Pat.bound_vars(p) @ bound, [body]);
-          },
-        cases,
-      );
+      List.iter(~f=((p, body)) => under(f, p, body), cases);
+      go(f, scrut);
     // Only the body, as above: names in the env's values aren't seen.
     | Closure(_)
     | Invalid(_)
@@ -1005,7 +1006,6 @@ let free_vars = (e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | ListLit(_)
     | Constructor(_)
     | TypFun(_)
@@ -1036,11 +1036,34 @@ let free_vars = (e: t): list(Var.t) => {
     | Module(_)
     | ModuleExp(_) => ignore(cont(e))
     };
+    free := List.fold(also_reads(e), ~init=free^, ~f=Set.add);
+    f(e, free^);
+    free := Set.union(outer, free^);
     e;
   }
-  and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
-  and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
-  and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
-  go([], e);
-  List.dedup_and_sort(~compare=String.compare, found^);
+  and go = (f, e) => ignore(map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), e))
+  /* `body` in the scope of `p`: the names it adds, less those `p` binds */
+  and under = (f, p, body) => {
+    let outer = free^;
+    free := String.Set.empty;
+    go(f, body);
+    free := List.fold(Pat.bound_vars(p), ~init=free^, ~f=Set.remove);
+    ignore(Pat.map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), p));
+    free := Set.union(outer, free^);
+  }
+  and go_typ = (f, t) => ignore(f_typ(f, Fn.id, t))
+  /* An expression in a type (ProofOf) has free names, but it is part of the
+     type, not one of the expressions of `e`. */
+  and f_typ = (_, _, t) => {
+    ignore(Typ.map_term(~f_exp=f_exp((_, _) => ()), t));
+    t;
+  };
+  go(f, e);
+};
+
+let free_vars = (e: t): list(Var.t) => {
+  let free = ref(String.Set.empty);
+  /* `e` itself comes last. */
+  iter_with_free_vars(~f=(_, names) => free := names, e);
+  Set.to_list(free^);
 };

@@ -654,27 +654,30 @@ let eval_limited =
     elab,
   );
 
-/* Check that incremental eval and fresh eval agree on `exp` with one of its int
-   literals bumped by one — `literal_index`, taken modulo how many there are.
-   Skips and `require_comparison` as above. */
-let check_incremental_against_fresh_after_edit =
+let no_comparison = (~require_comparison: bool, reason: string): unit =>
+  if (require_comparison) {
+    failf(
+      "%s, so nothing was compared; re-minimize the counterexample",
+      reason,
+    );
+  };
+
+/* Check that `edited`, evaluated with the cache of a run of `exp`, gives what
+   it gives from scratch, its probes' samples included. Skips and `require_comparison` as above. */
+let check_incremental_against_fresh =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
-      ~literal_index: int,
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
       exp: Exp.t,
+      edited: Exp.t,
     )
     : unit => {
-  let no_comparison = reason =>
-    if (require_comparison) {
-      failf(
-        "%s, so nothing was compared; re-minimize the counterexample",
-        reason,
-      );
-    };
+  let no_comparison = no_comparison(~require_comparison);
   /* Only swallow known-benign static/dynamic failures so real
    * incremental-eval disagreements surface as clean failures. */
   let try_eval = (~prev=?, eval_info, elab) =>
@@ -691,59 +694,84 @@ let check_incremental_against_fresh_after_edit =
     try(Some(statics_and_elab(exp))) {
     | _ => None
     };
+  switch (try_statics(exp), try_statics(edited)) {
+  | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
+    let info_slice_orig =
+      eval_info_with_probes(probes_before, exp, info_map_orig, elab_orig);
+    let info_slice_edit =
+      eval_info_with_probes(probes_after, edited, info_map_edit, elab_edit);
+    /* Baseline run (no prev) of the original — its incr_eval becomes
+     * the cache handed to the incremental run of the edited exp. */
+    switch (try_eval(info_slice_orig, elab_orig)) {
+    | None
+    | Some(StepLimitExceeded) =>
+      no_comparison("the unedited program did not evaluate to a result")
+    | Some(LimitedCompleted((_, state_before))) =>
+      /* Edited evaluated two ways: incrementally (reusing the baseline's
+       * cache) and from scratch (empty prev). These must agree. */
+      let fresh = try_eval(info_slice_edit, elab_edit);
+      let incr_eval_result =
+        try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
+      switch (fresh, incr_eval_result) {
+      | (
+          Some(LimitedCompleted((e_fresh, state_fresh))),
+          Some(LimitedCompleted((e_incr, state_incr))),
+        ) =>
+        Option.iter(compared, ~f=incr);
+        check(testable, msg, e_fresh, e_incr);
+        check_same_samples(
+          msg,
+          edited,
+          EvaluatorState.get_probes(state_fresh),
+          EvaluatorState.get_probes(state_incr),
+        );
+      | (None | Some(StepLimitExceeded), _)
+      | (_, None | Some(StepLimitExceeded)) =>
+        no_comparison(
+          "the edited program did not evaluate to a result both ways",
+        )
+      };
+    };
+  | (None, _)
+  | (_, None) => no_comparison("the program did not pass statics")
+  };
+};
+
+/* The same for an edit of one of the int literals of `exp`, bumped by one:
+   `literal_index`, taken modulo how many there are. */
+let check_incremental_against_fresh_after_edit =
+    (
+      ~step_limit: option(int)=?,
+      ~compared: option(ref(int))=?,
+      ~literal_index: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      exp: Exp.t,
+    )
+    : unit =>
   switch (collect_int_lits(exp)) {
-  | [] => no_comparison("the program has no int literal to edit")
+  | [] =>
+    no_comparison(
+      ~require_comparison,
+      "the program has no int literal to edit",
+    )
   | lits =>
     let (target_id, old_value) =
       List.nth_exn(lits, literal_index mod List.length(lits));
     /* +1 keeps the type fixed, so the edit typechecks the same as the
      * original while still changing the value at `target_id`. */
     let new_value = Bigint.(old_value + of_int(1));
-    let edited =
-      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp);
-    switch (try_statics(exp), try_statics(edited)) {
-    | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
-      let info_slice_orig =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map_orig,
-        );
-      let info_slice_edit =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map_edit,
-        );
-      /* Baseline run (no prev) of the original — its incr_eval becomes
-       * the cache handed to the incremental run of the edited exp. */
-      switch (try_eval(info_slice_orig, elab_orig)) {
-      | None
-      | Some(StepLimitExceeded) =>
-        no_comparison("the unedited program did not evaluate to a result")
-      | Some(LimitedCompleted((_, state_before))) =>
-        /* Edited evaluated two ways: incrementally (reusing the baseline's
-         * cache) and from scratch (empty prev). These must agree. */
-        let fresh = try_eval(info_slice_edit, elab_edit);
-        let incr_eval_result =
-          try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
-        switch (fresh, incr_eval_result) {
-        | (
-            Some(LimitedCompleted((e_fresh, _))),
-            Some(LimitedCompleted((e_incr, _))),
-          ) =>
-          Option.iter(compared, ~f=incr);
-          check(testable, msg, e_fresh, e_incr);
-        | _ =>
-          no_comparison(
-            "the edited program did not evaluate to a result both ways",
-          )
-        };
-      };
-    | _ => no_comparison("the program did not pass statics")
-    };
+    check_incremental_against_fresh(
+      ~step_limit?,
+      ~compared?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      exp,
+      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp),
+    );
   };
-};
 
 /* Stuck results are compared too (formerly disabled, then restricted to
    values, for #2457): a stuck result keeps its residual environment, which
@@ -956,11 +984,7 @@ let yielding_streaming_outbox_test =
           parse_exp("let x = 1 in let y = x + 2 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1019,11 +1043,7 @@ let yielding_streaming_current_state_test =
           parse_exp("let x = 1 + 2 in let y = x + 3 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1134,11 +1154,7 @@ let yielding_streaming_current_id_invalid_race_test =
           ),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=false,
-          ~targets=Id.Map.empty,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,

@@ -62,7 +62,7 @@ let work_or_raise =
         MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
       );
     errors := Some(List.length(Statics.Map.error_ids(info_map)));
-    let eval_info = StandaloneProgram.eval_info(info_map);
+    let eval_info = StandaloneProgram.eval_info(info_map, elab);
     /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
       Evaluator.evaluate_counting_work_limited(

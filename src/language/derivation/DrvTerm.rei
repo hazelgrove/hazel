@@ -134,4 +134,7 @@ module Any: {
   let cls_of: t => cls;
   let is_hole: t => bool;
   let contains_hole: t => bool;
+  /* The variables that the term names in place of a part of it (`Quote`). A
+     quotation reads them from the environment when it is evaluated. */
+  let quoted_vars: t => list(Var.t);
 };

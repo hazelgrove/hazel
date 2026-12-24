@@ -194,6 +194,69 @@ let provenance_of_kind: step_kind => provenance =
 let bound_vars = (bindings: list((string, 'a))): list(string) =>
   List.map(~f=fst, bindings);
 
+/* Whether what a step goes on with is evaluated in its place: as it stands
+   in the program, in the environment that the binders above it make. The
+   incremental cache works only there (see IncrEval.reuse_check): an entry
+   is kept under a program id and checked against the program, so it must
+   not depend on anything else.
+
+   The body of a function depends on the argument. The body of a type
+   function depends on the type argument, which is substituted into it, and
+   on the environment its closure carries, which is not the one at the
+   application. The same goes for a value already computed, when a step
+   builds an expression around it that evaluates it once more: its closures
+   are the program's functions, but their environments come from wherever
+   it was computed. An application through an ascribed function, or of an
+   ascribed constructor to a type, a projection from a list of labeled tuples
+   and the lookup of a fixpoint do that. For the steps that end in a value the
+   answer is not used. */
+let stays_in_place: step_kind => bool =
+  fun
+  | FunAp(_)
+  | DeferredAp
+  | BuiltinAp(_)
+  | TypFunAp(_)
+  | AscriptionAp
+  | Dot
+  | VarLookup => false
+  | InvalidStep
+  | Seq
+  | LetBind(_)
+  | TheoremBind(_)
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap(_)
+  | FixClosure
+  | UpdateTest
+  | BuiltinWrap
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply(_)
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
+
+/* The type of the ascription that a step of `d` pushes into the expression
+   under it. What the step goes on with has that expression's id, but not
+   only its content (see Ascriptions). */
+let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
+  switch (kind, DHExp.term_of(d)) {
+  | (Ascription, Asc(_, t)) => Some(t)
+  /* This is about one rule of the transitions, the one for an ascription.
+     Any other pair, of a new kind or form too, is not that rule. */
+  | _ => None
+  };
+
 type rule =
   | Step({
       expr: DHExp.t,
@@ -776,7 +839,7 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
         });
       | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
@@ -858,7 +921,7 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
         })
       | None =>

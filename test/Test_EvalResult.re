@@ -248,5 +248,67 @@ let tests = (
       `Quick,
       check_result_hidden_by_settings,
     ),
+    test_case(
+      "an unchanged calculate does not rebuild EvalInfo",
+      `Quick,
+      () => {
+        let term =
+          Haz3lcore.Parser.to_term(
+            "let x = 1 + 2 in let y = x + 3 in let z = y + 4 in z",
+            ~root=Exp,
+          )
+          |> Option.value_exn;
+        let check_unchanged = (~probe_all, label) => {
+          let settings = {
+            ...Language.CoreSettings.off,
+            statics: true,
+            elaborate: true,
+            dynamics: true,
+            probe_all,
+          };
+          let statics =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings,
+              ~is_dynamic_term=false,
+              term,
+            );
+          let model =
+            Web.EvalResult.Update.calculate(
+              ~settings,
+              ~queue_worker=Some(_ => ()),
+              ~is_edited=false,
+              statics,
+              Web.EvalResult.Model.init,
+            );
+          let before_eq = Language.IdTagged.built^;
+          ignore(
+            Language.Exp.fast_equal_with_annotations(
+              statics.elaborated,
+              statics.elaborated,
+            ),
+          );
+          let eq_nodes = Language.IdTagged.built^ - before_eq;
+          let before = Language.IdTagged.built^;
+          let _ =
+            Web.EvalResult.Update.calculate(
+              ~settings,
+              ~queue_worker=Some(_ => ()),
+              ~is_edited=false,
+              statics,
+              model,
+            );
+          let extra_nodes = Language.IdTagged.built^ - before - eq_nodes;
+          check(int, label, 0, extra_nodes);
+        };
+        check_unchanged(
+          ~probe_all=true,
+          "unchanged calculate with probe_all does not walk elaborated AST",
+        );
+        check_unchanged(
+          ~probe_all=false,
+          "unchanged calculate without probe_all does not walk elaborated AST",
+        );
+      },
+    ),
   ],
 );

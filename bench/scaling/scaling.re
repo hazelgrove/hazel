@@ -300,7 +300,10 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let ((cached, eval_info), statics) =
     count(() => {
       let cached = EditorWork.statics(zipper);
-      (cached, StandaloneProgram.eval_info(cached.info_map));
+      (
+        cached,
+        StandaloneProgram.eval_info(cached.info_map, cached.elaborated),
+      );
     });
   if (List.mem(family.name, statics_only)) {
     [(Statics, statics)];
