@@ -7986,9 +7986,17 @@ let disagreeing =
       List.drop(chain_of(ctx, applied(other)), 1),
       ~f=is_same_name(ctx, name),
     );
+  let key = (name: IdTagged.IdTag.called) => {
+    let ty = applied(name);
+    (pretty_print_short(ty), TypHash.hash(ty));
+  };
+  let compare_key = ((s1, h1), (s2, h2)) => {
+    let c = String.compare(s1, s2);
+    c != 0 ? c : Option.compare(Poly.compare, h1, h2);
+  };
   List.filter(names, ~f=name => !List.exists(names, ~f=stands_for(name)))
-  |> List.map(~f=name => (pretty_print(applied(name)), name))
-  |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b))
+  |> List.map(~f=name => (key(name), name))
+  |> List.sort(~compare=((a, _), (b, _)) => compare_key(a, b))
   |> List.map(~f=snd);
 };
 

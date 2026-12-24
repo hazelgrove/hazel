@@ -789,6 +789,31 @@ let together_tests = [
     ["[x, y, z]", "[y, x, z]"],
     "[Int]",
   ),
+  test(
+    "Disagreeing names with identical spellings sort independently of order",
+    () => {
+    let (ctx, ty) =
+      last(
+        "type Tag(x) = Int in let it = (typfun a -> let x : Tag(a) = 1 in typfun a -> let y : Tag(a) = 2 in ([x, y], [y, x])) in it",
+      );
+    let rec body = (ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(_, b) => body(b)
+      /* Stop at the tuple under the poly binders. */
+      | _ => ty
+      };
+    switch (body(ty).term) {
+    | Prod([a, b]) =>
+      let (a, b) = TupleEntry.(value(a), value(b));
+      Alcotest.(check(string))(
+        "same note order",
+        note(ctx, a),
+        note(ctx, b),
+      );
+    /* Only a pair is expected here. */
+    | _ => Alcotest.fail("expected pair")
+    };
+  }),
 ];
 
 /* ==================== Laws ==================== */

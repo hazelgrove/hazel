@@ -469,7 +469,29 @@ let shared =
         ignore(Typ.shared_names(ctx, ~of_=a, a, by("Size")));
       },
     )
-  );
+  )
+  @ [
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "names shared, disagreeing arg",
+      n => {
+        let tag = TyVar.of_written("Tag");
+        let param = TPat.fresh(Var(TyVar.of_written("a")));
+        let ctx =
+          Ctx.extend_alias(
+            ctx,
+            tag,
+            Id.invalid,
+            Typ.temp(TypAbs(param, int_ty())),
+          );
+        let applied = arg => Typ.temp(TypParamAp(Typ.temp(Var(tag)), arg));
+        let a = applied(doubled(n, int_ty()));
+        let b = applied(t(Atom(Bool)));
+        ignore(Typ.shared_names(ctx, ~of_=int_ty(), a, b));
+      },
+    ),
+  ];
 
 /* Once under each binder: a resolved name is apart from those around it. */
 let resolved =
