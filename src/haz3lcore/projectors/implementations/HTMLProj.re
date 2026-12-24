@@ -32,7 +32,7 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   | Ok(result) when is_html(result) => Ok(result)
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
-  | Ok(_) => Error("a msg made something other than HTML")
+  | Ok(_) => Error("it made something other than HTML")
   | Error(err) => Error(err)
   };
 
@@ -55,15 +55,26 @@ let html_of = (info: info): option(Exp.t) =>
   | None => None
   };
 
+/* Why the box draws no HTML, or why the last msg wrote nothing. */
+let message = (text: string): Node.t =>
+  Node.div(
+    ~attrs=[Attr.classes(["html-proj-error"]), Attr.title(text)],
+    [Node.text(text)],
+  );
+
 module M: Projector = {
+  /* Why the last msg wrote nothing, until a msg writes. No message is (),
+     as unit was, so a box saved before reads back. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type model = unit;
+  type model = option(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type action = unit;
+  type action =
+    | Refused(string)
+    | Written;
 
   let init = (any: Any.t): option(model) =>
     switch (any) {
-    | Exp(e) when is_html(e) => Some()
+    | Exp(e) when is_html(e) => Some(None)
     | Exp(_)
     | Pat(_)
     | Typ(_)
@@ -89,28 +100,39 @@ module M: Projector = {
       vertical: Block(11),
     };
 
-  let update = (model, _, ()) => model;
+  let update = (_, _, action: action): model =>
+    switch (action) {
+    | Refused(why) => Some(why)
+    | Written => None
+    };
 
-  let view = ({ info, parent, _ }: View.args(model, action)): View.t =>
+  let view =
+      ({ model, info, local, parent, _ }: View.args(model, action)): View.t =>
     switch (html_of(info)) {
     | None => View.mk(Node.none)
     | Some(html) =>
       let inject = msg =>
         switch (commit(msg, html)) {
         | Ok(new_html) =>
-          parent(
-            SetSyntax(
-              info.utility.term_to_seg(~inline=true, Exp(new_html)),
-            ),
-          )
-        | Error(err) =>
-          prerr_endline("HTMLProj: " ++ err);
-          Effect.Ignore;
+          let write =
+            parent(
+              SetSyntax(
+                info.utility.term_to_seg(~inline=true, Exp(new_html)),
+              ),
+            );
+          switch (model) {
+          /* The message an earlier msg left goes once one writes. */
+          | Some(_) => Effect.Many([local(Written), write])
+          | None => write
+          };
+        | Error(why) => local(Refused("The msg wrote nothing: " ++ why))
         };
       View.mk(
+        ~error=Option.is_some(model),
         Node.div(
           ~attrs=[Attr.classes(["html-proj-wrapper"]), HazelDOM.keep_keys],
-          [HazelDOM.render({ HazelDOM.inject: inject }, html)],
+          Option.to_list(Option.map(model, ~f=message))
+          @ [HazelDOM.render({ HazelDOM.inject: inject }, html)],
         ),
       );
     };

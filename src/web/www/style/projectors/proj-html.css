@@ -13,3 +13,11 @@
   padding: 4px;
   box-sizing: border-box;
 }
+
+/* Why the last msg wrote nothing, or why the box draws no HTML
+ * (HTMLProj.message). */
+.html-proj-error {
+  color: var(--text-error);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
