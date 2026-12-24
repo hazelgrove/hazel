@@ -351,5 +351,14 @@ let tests = (
         "let x : (a=(+A+B)) = A in case x.a | A => 1 | B => 2 end",
       )
     ),
+    test_case(
+      "A constructor application lifted into a singleton labeled tuple",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "let x : (a=(+A(Int))) = A(1) in case x.a | A(n) => n end",
+      )
+    ),
   ],
 );

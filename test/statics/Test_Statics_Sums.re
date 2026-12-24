@@ -567,6 +567,16 @@ end
       {|let x : (a=(+A+B)) = (a=A) in case x | A => 1 | B => 2 end|},
       Some(int()),
     ),
+    fully_consistent_typecheck(
+      "constructor application lifted into a singleton labeled tuple",
+      {|let x : (a=(+A(Int))) = A(1) in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor application pattern lifted into a singleton labeled tuple",
+      {|let x : (a=(+A(Int))) = (a=A(1)) in case x | A(n) => n end|},
+      Some(int()),
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(

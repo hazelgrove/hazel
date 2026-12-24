@@ -3051,17 +3051,25 @@ and uexp_to_info_map =
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
-    /* A constructor is never itself a tuple. It may still synthesize ? here,
-       where only the type inside the label declares it, so it is lifted
-       unless that type says nothing. A capitalized name bound as a variable
-       is not a constructor. */
-    let lifts_as_ctr =
-      switch (Exp.ctr_name(uexp), Typ.weak_head_normalize(ctx, ana_ty).term) {
+    /* Neither a constructor nor its application is a tuple. Either may
+       still synthesize ? here, where only the type inside the label declares
+       the constructor, so it is lifted unless that type says nothing. A
+       capitalized name bound as a variable is not a constructor. */
+    let lifts_as_ctr = {
+      let ctr =
+        switch (Exp.strip_wrappers(uexp).term) {
+        | Ap(_, fn, _) => Exp.ctr_name(fn)
+        /* Any other form, present or future, names a constructor only if
+           it is one. */
+        | _ => Exp.ctr_name(uexp)
+        };
+      switch (ctr, Typ.weak_head_normalize(ctx, ana_ty).term) {
       | (None, _)
       | (_, Unknown(_)) => false
       /* Every other type, present or future, says something. */
       | (Some(name), _) => Option.is_none(Ctx.lookup_var(ctx, name))
       };
+    };
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
     | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
@@ -4117,6 +4125,9 @@ and upat_to_info_map =
         | Constructor(_) =>
           /* Never a tuple, though it synthesizes ? where only the type
              inside the label declares it */
+          elaborate_singleton_tuple(upat, ana_ty, l1, m)
+        | Ap(fn, _) when Option.is_some(Pat.ctr_name(fn)) =>
+          /* Nor is a constructor's application */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
         | Var(_)
         | Invalid(_)
