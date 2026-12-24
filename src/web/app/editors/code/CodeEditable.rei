@@ -150,6 +150,7 @@ module View: {
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: Language.EvalWorklist.t=?,
