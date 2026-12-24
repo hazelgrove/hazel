@@ -207,6 +207,9 @@ let visits_by_depth: (unit, int) => TypWalk.visits(t);
 /* Whether a signature in it has a hole item, which could declare anything. */
 let has_hole_item: t => bool;
 
+/* [ty] with `?` for each signature in it that has one. */
+let hole_signatures_to_unknown: t => t;
+
 /* `{ ? }`, the type of a module of which nothing is known. */
 let any_module: t;
 let is_any_module: t => bool;

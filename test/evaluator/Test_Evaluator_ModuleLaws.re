@@ -718,6 +718,7 @@ let through_unknown_ways_before = [
   "let q : { let i : ? } = { let i = $ } in let m = q.i in ",
   "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
   "let m = (if true then ($ : ?) else 0) in ",
+  "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => 0 end in ",
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [
@@ -727,6 +728,9 @@ let through_unknown_around = [
   "(let f = fun m -> * in f($))",
   "(case ([$] : [?]) | [m] => * | _ => 0 end)",
   "(case ((0, $) : ?) | (_, m) => * end)",
+  "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => 0 end)",
+  "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => 0 end)",
+  "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => 0 end)",
 ];
 let known = [
   "let m = $ in ",

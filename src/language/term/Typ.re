@@ -662,6 +662,20 @@ let has_hole_item =
     }
   );
 
+let hole_signatures_to_unknown = (ty: t): t => {
+  let visits = TypWalk.visits();
+  let rec go = ty =>
+    TypWalk.visit(visits, ty, () =>
+      switch (term_of(ty)) {
+      | Sig(s) when Sig.has_hole_item(Sig.items(s)) =>
+        Unknown(Internal) |> temp
+      /* Any other form has one only in its parts. */
+      | _ => TypWalk.map_parts(go, ty)
+      }
+    );
+  has_hole_item(ty) ? go(ty) : ty;
+};
+
 let any_module: t =
   Sig(Closed(ClosedSig.of_items([Sig.temp(EmptyHole)]))) |> temp;
 

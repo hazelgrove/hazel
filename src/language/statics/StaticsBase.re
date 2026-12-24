@@ -1261,10 +1261,13 @@ let at_unknown =
             |> Typ.temp,
           )
         : None;
-    /* Of a type of another form it is not looked at which part goes where. A
-       type of which statics asks only the form (`syn`) expects nothing. */
+    /* Of a type of another form it is not looked at which part goes where, only
+       whether [ana] leaves out anything: at its own type nothing goes through
+       `?`. A type of which statics asks only the form (`syn`) expects nothing. */
     | _ =>
-      Typ.has_unknown(ana) && !Typ.has_synswitch(ana)
+      Typ.has_unknown(ana)
+      && !Typ.has_synswitch(ana)
+      && !Typ.is_more_precise(ctx, ana, ty)
         ? go(~ana=unknown, ty) : None
     };
   };
