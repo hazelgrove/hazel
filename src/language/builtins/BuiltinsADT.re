@@ -389,11 +389,18 @@ module Shortcut = {
     };
 
   /* A whole chord, from string_of_binding's form: "ctrl+p" is ⌃P on a Mac
-     and Ctrl+P elsewhere. */
-  let label_of_chord = (chord: string): string =>
-    String.split(chord, ~on='+')
+     and Ctrl+P elsewhere. A literal "+" key leaves two trailing empty strings
+     after splitting on '+'; restore it as the key part. */
+  let label_of_chord = (chord: string): string => {
+    let parts =
+      switch (List.rev(String.split(chord, ~on='+'))) {
+      | ["", "", ...mods] => List.rev(["+", ...mods])
+      | _ => String.split(chord, ~on='+')
+      };
+    parts
     |> List.map(~f=symbol)
     |> String.concat(~sep=Util.Os.is_mac^ ? "" : "+");
+  };
 };
 
 /* Colors, used as the analyzed type of the Colors config slide.

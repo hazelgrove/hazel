@@ -225,6 +225,22 @@ let labels = () => {
         Some({js|⌃P|js}),
         label(AutoProbe),
       );
+      let plus = A.S.string_of_binding(Bound([Meta, Shift], "+"));
+      check(
+        option(string),
+        "literal plus with modifiers, Mac",
+        Some({js|⌘⇧+|js}),
+        label(~overrides=[("Probe", plus)], Probe),
+      );
+      check(
+        option(string),
+        "bare literal plus, Mac",
+        Some("+"),
+        label(
+          ~overrides=[("Probe", A.S.string_of_binding(Bound([], "+")))],
+          Probe,
+        ),
+      );
     },
   );
   on(
@@ -254,6 +270,22 @@ let labels = () => {
         "a key the user removed",
         None,
         label(~overrides=[("Probe", None)], Probe),
+      );
+      let plus = A.S.string_of_binding(Bound([Meta, Shift], "+"));
+      check(
+        option(string),
+        "literal plus with modifiers, PC",
+        Some("Ctrl+Shift++"),
+        label(~overrides=[("Probe", plus)], Probe),
+      );
+      check(
+        option(string),
+        "bare literal plus, PC",
+        Some("+"),
+        label(
+          ~overrides=[("Probe", A.S.string_of_binding(Bound([], "+")))],
+          Probe,
+        ),
       );
     },
   );
