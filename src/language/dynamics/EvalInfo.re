@@ -71,24 +71,6 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool => {
-  /* no further than the pin goes: a recursion's stack can be long */
-  let rec is_stack = (callers: list(Id.t), stack: CallStack.t) =>
-    switch (callers, stack) {
-    | ([], []) => true
-    | ([id, ...callers], [frame, ...stack]) =>
-      Id.equal(id, frame.id) && is_stack(callers, stack)
-    | ([], [_, ..._])
-    | ([_, ..._], []) => false
-    };
-  switch (map.pinned) {
-  | Some([id, ...callers]) =>
-    Id.equal(id, app_id) && is_stack(callers, stack)
-  | Some([])
-  | None => false
-  };
-};
-
 /* The applications that make up the pinned call, and what they are in:
  * outermost for the cached call itself, and any inner ones so that replacing
  * an inner call with a fresh id invalidates its enclosing definition too. */

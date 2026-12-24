@@ -3266,6 +3266,50 @@ classify(5)|},
       },
     ),
     test_case(
+      "Pin checking does not grow quadratically with recursion depth",
+      `Quick,
+      () => {
+        let code = "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(2000) in\nlet s = g(1) in\nr + s";
+        let t = At_caret.in_f(~row=1, code);
+        let samples =
+          samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
+        let deep = enclosing_call(List.nth_exn(samples, 1000));
+        let in_g = t |> At_caret.pin(deep) |> At_caret.move(4, 5);
+        let req = last_request(~queued=in_g.queued);
+        let no_pin_info = {
+          ...req.eval_info_map,
+          pinned: None,
+        };
+        let time_eval = eval_info => {
+          let t0 = Stdlib.Sys.time();
+          for (_ in 1 to 5) {
+            ignore(
+              Evaluator.evaluate(
+                ~eval_info,
+                ~env=Builtins.env_init,
+                req.expr,
+              ),
+            );
+          };
+          Stdlib.Sys.time() -. t0;
+        };
+        let t_nopin = time_eval(no_pin_info);
+        let t_pinned = time_eval(req.eval_info_map);
+        let in_g = At_caret.finish(in_g);
+        At_caret.has_pin("deep recursion pinned in g", Some(deep), in_g);
+        check(
+          bool,
+          Printf.sprintf(
+            "pinned eval (%.4fs) has minimal overhead over unpinned (%.4fs)",
+            t_pinned,
+            t_nopin,
+          ),
+          true,
+          Float.(t_pinned < 1.3 *. max(t_nopin, 0.01)),
+        );
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {

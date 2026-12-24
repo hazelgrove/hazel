@@ -34,5 +34,3 @@ let of_info_map:
     StaticsBase.Map.t
   ) =>
   t;
-/* Whether an application, on this stack, makes the call to look for. */
-let is_pinned: (Util.Id.t, CallStack.t, t) => bool;
