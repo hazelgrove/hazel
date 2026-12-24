@@ -21,8 +21,7 @@ module Model: {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
   };
-  let persist_exercise:
-    (~instructor_mode: bool, exercise) => persistent_exercise;
+  let persist_exercise: exercise => persistent_exercise;
   let get_exercise_id: exercise => Haz3lcore.Id.t;
   let id_of_spec: exercise_spec => Haz3lcore.Id.t;
   let unpersist_exercise:
@@ -64,7 +63,7 @@ module StoreExerciseKey: {
   let import: string => unit;
 };
 module Store: {
-  let save_exercise: (Model.exercise, ~instructor_mode: bool) => unit;
+  let save_exercise: Model.exercise => unit;
   let init_exercise:
     (~settings: 'a, Model.exercise_spec, ~instructor_mode: bool) =>
     Model.exercise;
@@ -76,7 +75,10 @@ module Store: {
       ~instructor_mode: bool
     ) =>
     Model.persistent_exercise;
-  let save: (Model.t, ~instructor_mode: bool) => unit;
+  let save: Model.t => unit;
+  /* Saves what went off screen or changed there when `from` became the
+     given model. */
+  let save_left: (~from: Model.t, Model.t) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
@@ -103,7 +105,6 @@ module Update: {
     | ExportSubmission
     | ExportTransitionary;
   let export_exercise_module: Model.t => unit;
-  let export_submission: (~globals: Globals.t) => unit;
   let export_transitionary: Model.t => unit;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>
