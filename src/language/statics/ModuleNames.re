@@ -87,9 +87,10 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
 
 /* The path each variable of [pat] is bound to, in the order they are bound. */
 let rec paths_of_vars =
-        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((string, Typ.t)) =>
+        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((TyVar.t, Typ.t)) =>
   switch (pat.term, Typ.term_of(named)) {
-  | (Var(x), _) => is_path(named) ? [(x, named)] : []
+  | (Var(x), _) =>
+    is_path(named) ? [(TyVar.at(x, Binder(Pat.rep_id(pat))), named)] : []
   | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(ctx, pat, named)
   | (Tuple(pats), Prod(_)) =>
     let expected_labels =
@@ -158,8 +159,8 @@ let note =
   /* [own]: the paths of modules that are gone, each with the first name bound
      to it here, which is that of a module of its own. */
   let (_, notes) =
-    List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
-      switch (Ctx.lookup_var(scope, x)) {
+    List.fold(paths, ~init=([], []), ~f=((own, notes), (var, path)) =>
+      switch (Ctx.lookup_var_named(scope, var)) {
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);
