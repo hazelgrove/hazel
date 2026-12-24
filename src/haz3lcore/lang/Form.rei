@@ -43,6 +43,8 @@ module Expansion: {
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* a form only a member level holds */
+let is_member_label: FormLabel.t => bool;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;

@@ -48,10 +48,56 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => 
   };
 };
 
+/* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
+let heads_member = (sort: Sort.t, t: Token.t): bool =>
+  switch (Form.Expansion.try_get(sort, t)) {
+  | Some((label, _)) => MemberLines.is_member_label(label)
+  | None => false
+  };
+
+/* the level of the line the caret's level starts on, mid-line: a tile's
+   line's, and a member list's its module's member level */
+let rec line_of = (ancestors: Ancestors.t): option(int) =>
+  switch (ancestors) {
+  | [] => None
+  | [(a, (pre, _)), ...rest] =>
+    let level =
+      MemberLines.level_at(
+        ~line=line_of(rest),
+        Array.of_list(pre),
+        List.length(pre),
+      );
+    Some(
+      MemberLines.at_members(Ancestor.sort(a))
+        ? MemberLines.member_level(level) : level,
+    );
+  };
+
+/* a member head typed where a member line starts, after a member not open
+   on the right, starts a member there, as after the member's `;`: the
+   member level's sort, not the expression's the line follows */
+let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
+  if (!heads_member(Sort.Mod, t) && !heads_member(Sort.Sig, t)) {
+    None;
+  } else {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.member_line_sort(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        fst(z.relatives.siblings),
+      )
+    ) {
+    | Some(sort) when heads_member(sort, t) => Some(sort)
+    | _ => None
+    };
+  };
+
 /* Determine the effective sort for insertion, considering both local and parent sorts.
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
+   - A member head at a member line takes the member level's sort
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
@@ -65,29 +111,29 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
-  if (String.equal(t, ";")
-      && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
+  if (t == ";" && MemberLines.at_members(parent_sort)) {
     parent_sort;
   } else {
-    /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
+    switch (member_head_sort(t, z, ~root)) {
+    | Some(sort) => sort
     | None =>
-      /* In Mod context, here or the parent's, try Exp since bare
-         expressions are valid module items. This mirrors remold_mod
-         which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
-      let local_mod = local_sort == Sort.Mod;
-      let parent_mod_no_expansion =
-        parent_sort == Sort.Mod
-        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
-      switch (
-        local_mod || parent_mod_no_expansion
-          ? Form.Expansion.try_get(Exp, t) : None
-      ) {
-      | Some(_) => Exp
-      | None => parent_sort
-      };
+      /* Default: local-first with parent fallback */
+      switch (Form.Expansion.try_get(local_sort, t)) {
+      | Some(_) => local_sort
+      | None =>
+        /* In Mod context, here or the parent's, try Exp since bare
+           expressions are valid module items. This mirrors remold_mod
+           which also falls back to Exp. With a Mod parent, Mod's own
+           expansions (`let`, `type`, `module`) still win over Exp's. */
+        let in_parent_mod =
+          Sort.equal(parent_sort, Sort.Mod)
+          && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+        let in_mod = Sort.equal(local_sort, Sort.Mod) || in_parent_mod;
+        switch (in_mod ? Form.Expansion.try_get(Exp, t) : None) {
+        | Some(_) => Exp
+        | None => parent_sort
+        };
+      }
     };
   };
 };
