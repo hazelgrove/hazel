@@ -55,12 +55,77 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
 /* How many modules deep a type member is looked for. */
 let depth_of_members = 3;
 
-/* The names that can be read where ctx is in scope, each with what it is
-   defined as: the aliases, and the type members of the modules. Not those of a
-   module that has one of the signatures [within], those in the type shown: in
-   what `M` is, `type U = M.U` says nothing. */
+/* The entries of [ctx] that can be read where [ctx] is in scope, in one pass:
+   each newest type binding and each newest value binding that no newer
+   leading type hides as a path root. */
+let fold_readable =
+    (
+      ctx: Ctx.t,
+      ~init: 'a,
+      ~on_type: ('a, Ctx.tvar_entry) => 'a,
+      ~on_var: ('a, Ctx.var_entry) => 'a,
+    )
+    : 'a => {
+  let (acc, _, _, _) =
+    List.fold(
+      ctx.entries,
+      ~init=(init, String.Set.empty, String.Set.empty, String.Set.empty),
+      ~f=((acc, seen_types, leading_types, seen_vars), entry) =>
+      switch (entry) {
+      | Ctx.TVarEntry({ name, _ } as tv) =>
+        let w = TyVar.written(name);
+        if (Set.mem(seen_types, w)) {
+          (acc, seen_types, leading_types, seen_vars);
+        } else {
+          let leading_types =
+            Typ.is_path_root(ctx, entry)
+              ? Set.add(leading_types, w) : leading_types;
+          (
+            on_type(acc, tv),
+            Set.add(seen_types, w),
+            leading_types,
+            seen_vars,
+          );
+        };
+      | VarEntry({ name, _ } as v) =>
+        let w = TyVar.written(name);
+        if (Set.mem(seen_vars, w)) {
+          (acc, seen_types, leading_types, seen_vars);
+        } else {
+          let acc = Set.mem(leading_types, w) ? acc : on_var(acc, v);
+          (acc, seen_types, leading_types, Set.add(seen_vars, w));
+        };
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => (acc, seen_types, leading_types, seen_vars)
+      }
+    );
+  acc;
+};
+
+/* Group [items] by [key], keeping each bucket in the order of [items]. */
+let index_by =
+    (~key: 'a => option('k), items: list('a)): Hashtbl.t('k, list('a)) => {
+  let table = Hashtbl.Poly.create();
+  List.iter(List.rev(items), ~f=item =>
+    Option.iter(key(item), ~f=k =>
+      Hashtbl.set(
+        table,
+        ~key=k,
+        ~data=[item, ...Option.value(Hashtbl.find(table, k), ~default=[])],
+      )
+    )
+  );
+  table;
+};
+
+/* The names that can be read where ctx is in scope, each with the name it is
+   defined as (if it is defined as a name or application of one), indexed by
+   the canonical root of that name. Not those of a module that has one of the
+   signatures [within], those in the type shown: in what `M` is, `type U = M.U`
+   says nothing. */
 let definitions_in =
-    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
+    (~within: list(Typ.t), ctx: Ctx.t)
+    : Hashtbl.t(TyVar.t, list((Typ.t, Typ.t, list(Typ.t)))) => {
   let rec members_of = (~depth, path: Typ.t, typ: Typ.t) =>
     if (depth == 0) {
       [];
@@ -80,28 +145,68 @@ let definitions_in =
            })
       };
     };
-  List.concat_map(
-    ctx.entries,
-    ~f=
-      fun
-      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when is_readable(~as_root=false, ctx, name) => [
-          (Var(name) |> Typ.temp, def),
-        ]
-      /* Asked last whether it can be read, as that goes through ctx, and most
-         values are no modules. */
-      | VarEntry({ name, typ, _ }) =>
-        switch (
-          members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
-        ) {
-        | [] => []
-        | [_, ..._] as members =>
-          is_readable(~as_root=true, ctx, name) ? members : []
-        }
-      | TVarEntry(_)
-      | ConstructorEntry(_)
-      | LivelitEntry(_) => [],
+  let defs =
+    fold_readable(
+      ctx,
+      ~init=[],
+      ~on_type=
+        (acc, { name, kind, _ }) =>
+          switch (kind) {
+          | Singleton(def) => [[(Var(name) |> Typ.temp, def)], ...acc]
+          | Abstract => acc
+          },
+      ~on_var=
+        (acc, { name, typ, _ }) =>
+          switch (
+            members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
+          ) {
+          | [] => acc
+          | [_, ..._] as members => [members, ...acc]
+          },
+    )
+    |> List.rev
+    |> List.concat
+    |> List.filter_map(~f=((other, def)) =>
+         written_name(def)
+         |> Option.map(
+              ~f=({ name: name', args: args' }: IdTagged.IdTag.called) =>
+              (other, Typ.canonical_path(ctx, name'), args')
+            )
+       );
+  index_by(
+    ~key=((_, canonical, _)) => Typ.long_path_root(canonical),
+    defs,
   );
+};
+
+/* Readable second names for modules in [ctx], each with the canonical path it
+   stands for, indexed by the root of that canonical path. */
+let module_aliases_in =
+    (ctx: Ctx.t): Hashtbl.t(TyVar.t, list((Typ.t, Typ.t))) =>
+  fold_readable(
+    ctx,
+    ~init=[],
+    ~on_type=(acc, _) => acc,
+    ~on_var=
+      (acc, { name, stands_for, _ } as v) =>
+        switch (stands_for) {
+        | Some(_)
+            when
+              Typ.is_path_root(ctx, VarEntry(v))
+              || is_readable(~as_root=true, ctx, name) =>
+          let name: Typ.t = Var(name) |> Typ.temp;
+          [(name, Typ.canonical_path(ctx, name)), ...acc];
+        | Some(_)
+        | None => acc
+        },
+  )
+  |> List.rev
+  |> index_by(~key=((_, from)) => Typ.long_path_root(from));
+
+type in_scope = {
+  definitions:
+    Lazy.t(Hashtbl.t(TyVar.t, list((Typ.t, Typ.t, list(Typ.t))))),
+  aliases: Lazy.t(Hashtbl.t(TyVar.t, list((Typ.t, Typ.t)))),
 };
 
 /* The labels that lead from the module [from] to [path], if it goes through
@@ -121,28 +226,24 @@ let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
 
 /* [path] through each other name of the module it starts at, or of one it goes
    through, that can be read here: `N.T` for `M.T` where `module N = M`. */
-let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
+let through_other_names =
+    (
+      aliases: Lazy.t(Hashtbl.t(TyVar.t, list((Typ.t, Typ.t)))),
+      ctx: Ctx.t,
+      path: Typ.t,
+    )
+    : list(Typ.t) =>
   switch (Typ.term_of(path)) {
   | ProdProjection(_) =>
     let canonical = Typ.canonical_path(ctx, path);
-    let by_name = (name: TyVar.t): option(Typ.t) => {
-      let name: Typ.t = Var(name) |> Typ.temp;
-      labels_after(~from=Typ.canonical_path(ctx, name), canonical)
-      |> Option.map(~f=Typ.project(name));
-    };
     let own = can_read(ctx, canonical) ? [canonical] : [];
+    let matching =
+      Typ.long_path_root(canonical)
+      |> Option.bind(~f=Hashtbl.find(Lazy.force(aliases)))
+      |> Option.value(~default=[]);
     own
-    @ List.filter_map(
-        ctx.entries,
-        ~f=
-          fun
-          | Ctx.VarEntry({ name, stands_for: Some(_), _ })
-              when is_readable(~as_root=true, ctx, name) =>
-            by_name(name)
-          | VarEntry(_)
-          | TVarEntry(_)
-          | ConstructorEntry(_)
-          | LivelitEntry(_) => None,
+    @ List.filter_map(matching, ~f=((name, from)) =>
+        labels_after(~from, canonical) |> Option.map(~f=Typ.project(name))
       );
   /* The name of an alias. */
   | _ => []
@@ -154,7 +255,7 @@ let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
    name of one the name of the other. */
 let other_names =
     (
-      definitions: Lazy.t(list((Typ.t, Typ.t))),
+      { definitions, aliases }: in_scope,
       ctx: Ctx.t,
       { name, args }: IdTagged.IdTag.called,
     )
@@ -164,11 +265,15 @@ let other_names =
     args,
   };
   let canonical = Typ.canonical_path(ctx, name);
-  List.map(through_other_names(ctx, name), ~f=name => called(name, args))
-  @ List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
-      switch (written_name(def)) {
-      | Some({ name: name', args: args' })
-          when Typ.fast_equal(canonical, Typ.canonical_path(ctx, name')) =>
+  let matching =
+    Typ.long_path_root(canonical)
+    |> Option.bind(~f=Hashtbl.find(Lazy.force(definitions)))
+    |> Option.value(~default=[]);
+  List.map(through_other_names(aliases, ctx, name), ~f=name =>
+    called(name, args)
+  )
+  @ List.filter_map(matching, ~f=((other, canonical', args')) =>
+      if (Typ.fast_equal(canonical, canonical')) {
         switch (args') {
         | [] => Some(called(other, args))
         | [_, ..._] =>
@@ -176,9 +281,9 @@ let other_names =
             List.equal(same_type(ctx), args, args'),
             called(other, []),
           )
-        }
-      | Some(_)
-      | None => None
+        };
+      } else {
+        None;
       }
     );
 };
@@ -231,15 +336,10 @@ type declared = {
   id: Id.t,
 };
 
-/* [definitions]: those of [definitions_in], for the whole of the type shown. */
+/* [definitions]: those of [definitions_in] and [module_aliases_in], for the
+   whole of the type shown. */
 let rec called =
-        (
-          ~fuel=1000,
-          ~definitions: Lazy.t(list((Typ.t, Typ.t))),
-          scope: scope,
-          ty: Typ.t,
-        )
-        : Typ.t =>
+        (~fuel=1000, ~definitions: in_scope, scope: scope, ty: Typ.t): Typ.t =>
   TypWalk.visit(
     scope.shown,
     ty,
@@ -543,7 +643,10 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
 };
 
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let definitions = lazy(definitions_in(~within=signatures_in(ty), ctx));
+  let definitions = {
+    definitions: lazy(definitions_in(~within=signatures_in(ty), ctx)),
+    aliases: lazy(module_aliases_in(ctx)),
+  };
   called(~definitions, new_scope(ctx), ty);
 };
 

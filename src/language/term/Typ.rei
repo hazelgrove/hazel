@@ -394,6 +394,8 @@ let declared_value: Sig.t => option((string, Id.t));
    the newest type of that name, or what a path that starts with it does
    (resolve_vars). */
 let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
+/* Whether an entry of [ctx] has members a type path can project from. */
+let is_path_root: (Ctx.t, Ctx.entry) => bool;
 
 /* A ctx with the variables a binder binds, for reading the type under it. */
 let bind_shown: (Ctx.t, TPat.t) => Ctx.t;

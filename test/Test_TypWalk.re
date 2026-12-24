@@ -457,6 +457,81 @@ let resolved =
     at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
       ignore(Naming.called_here(bound, signature_of_type(n, var())))
     ),
+    at_once(
+      ~count=looks,
+      ~n=20,
+      ~growth=3,
+      "names shown, shadowed paths under module aliases",
+      n => {
+        let sig_of = ty =>
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  Sig.temp(
+                    SigType(TPat.temp(Var(TyVar.of_written("T"))), ty),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        let a_name = TyVar.at("A", Binder(Id.mk()));
+        let a_sig = sig_of(int_ty());
+        let bind_mod = (ctx, ~stands_for=None, name, typ) =>
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name,
+              id: Id.invalid,
+              typ,
+              custom_statics: None,
+              stands_for,
+            }),
+          );
+        let ctx = bind_mod(Ctx.empty, a_name, a_sig);
+        let b_names =
+          List.init(n, ~f=i =>
+            TyVar.at("B" ++ Int.to_string(i), Binder(Id.mk()))
+          );
+        let ctx =
+          List.fold(b_names, ~init=ctx, ~f=(ctx, b) =>
+            bind_mod(ctx, b, sig_of(int_ty()))
+          );
+        let ctx =
+          List.fold(List.init(n, ~f=Fn.id), ~init=ctx, ~f=(ctx, i) =>
+            bind_mod(
+              ctx,
+              ~stands_for=Some(Var(a_name) |> Typ.temp),
+              TyVar.at("M" ++ Int.to_string(i), Binder(Id.mk())),
+              a_sig,
+            )
+          );
+        let ctx =
+          List.fold(b_names, ~init=ctx, ~f=(ctx, b) =>
+            bind_mod(
+              ctx,
+              TyVar.at(TyVar.written(b), Binder(Id.mk())),
+              sig_of(t(Atom(Bool))),
+            )
+          );
+        let ty =
+          t(
+            Prod(
+              List.map(b_names, ~f=b =>
+                Grammar.Unlabeled(
+                  t(
+                    ProdProjection(
+                      t(Var(b)),
+                      IdTagged.FreshGrammar.Label.label("T"),
+                    ),
+                  ),
+                )
+              ),
+            ),
+          );
+        ignore(Naming.called_here(ctx, ty));
+      },
+    ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
         Typ.to_member_refs(
