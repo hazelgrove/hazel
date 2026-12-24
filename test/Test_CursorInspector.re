@@ -220,9 +220,74 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
+/* The inspector's text with the caret at ¦ in [code] */
+let at_caret = (code: string): string => {
+  let z = Test_Editing.parse_zipper(code);
+  let { info_map, _ }: Haz3lcore.CachedStatics.t =
+    Haz3lcore.CachedStatics.init(
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  Web.CursorInspector.view(
+    ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+    {
+      ...Web.Cursor.empty,
+      inspected: Haz3lcore.Indicated.presented_ci(z, info_map),
+      named_by_label: Haz3lcore.Indicated.named_by_label(z, info_map),
+    },
+  )
+  |> H.unsafe_convert_exn
+  |> H.inner_text
+  |> String.split_on_chars(~on=[' ', '\n'])
+  |> List.filter(~f=word => !String.is_empty(word))
+  |> String.concat(~sep=" ");
+};
+
 let tests = (
   "CursorInspector",
   [
+    test_case("a label shows the type of what it names", `Quick, () =>
+      List.iter(
+        [
+          ("let p = (a=1, b=(c=\"s\")) in p.a¦", "p.a : Int"),
+          ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", "p.b : (c=String)"),
+          ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", "p.b.c : String"),
+          (
+            "let p = (a=1, b=2) in p.a¦ ++ \"s\"",
+            "p.a : Int inconsistent with expected type String",
+          ),
+          ("let p = (a=1, b=2) in p.z¦", "Label z not found"),
+          ("module M = { let x = 1 } in M.x¦", "M.x : Int"),
+          (
+            "module M = { type T = Int } in let y : M.T¦ = 1 in y",
+            "M.T is equal to Int",
+          ),
+          ("(b¦=3, c=\"x\")", "b : Int"),
+          ("let (b¦=q, c=r) = (b=3, c=\"x\") in q", "b : Int"),
+          ("let t : (b¦=Int, c=String) = ? in t", "b : Int"),
+        ],
+        ~f=((code, expected)) => {
+          /* The views put zero-width spaces in, which are not ASCII */
+          let squeeze =
+            String.filter(~f=c =>
+              !Char.is_whitespace(c) && Char.to_int(c) < 128
+            );
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ " shows: " ++ shown,
+            true,
+            String.is_substring(
+              squeeze(shown),
+              ~substring=squeeze(expected),
+            ),
+          );
+        },
+      )
+    ),
     test_case(
       "a hint that is not a string literal says so",
       `Quick,

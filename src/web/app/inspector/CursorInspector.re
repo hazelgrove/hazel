@@ -1332,7 +1332,8 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
 
 /* A label shows the type of what it names, as no caret position is on all of
    a projection: `p.a : Int`, and for an entry `b : Int`. An error of the
-   projection is shown there too. The label's own error comes first. */
+   projection is shown there too. The label's own error comes first, and where
+   there is no name yet, what may be written there. */
 let named_view =
     (~globals, label: Info.label, named: Info.named): option(list(Node.t)) => {
   let entry = (~ctx, ty: Typ.t) =>
@@ -1341,7 +1342,11 @@ let named_view =
       div_ok(colon_prefix(true) @ [view_type(~globals, ~ctx, ty)]),
     ]);
   switch (named) {
-  | _ when !List.is_empty(label.marks) => None
+  | _
+      when
+        !List.is_empty(label.marks)
+        || Option.is_none(Label.name(label.user_term)) =>
+    None
   | Projection(InfoExp({ user_term, cls, message, _ } as info)) =>
     Some([
       view_written(~globals, Exp(user_term)),
