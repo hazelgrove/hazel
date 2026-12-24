@@ -118,21 +118,57 @@ let known: list(exception_) = {
       ],
     ),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. It
-       happens in "nested recursive" too, but does not show by depth 4. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
-    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
-    /* Statics' reuse_probe repairs the ctx of every info inside a
-       definition, at each level of nesting. What is left of #2603. */
-    hold(2., Statics, ["nested functions"]),
-    /* A let that calls itself still has its definition analyzed about three
-       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
-       over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
-    hold(3.6, Statics, ["nested recursive"]),
-    /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, or 2.5 in the build with coverage that CI
-       counts, and 4^depth would as about 3.1. */
-    hold(2.2, Edit, ["nested recursive"]),
+       and Segment.regrout goes through everything inside the level again. */
+    hold(
+      2.,
+      MakeTerm,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+        "nested proof types",
+      ],
+    ),
+    hold(
+      2.,
+      Edit,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+        "nested proof types",
+      ],
+    ),
+    /* Every level of nesting goes through all the definition holds again:
+       Statics' reuse_probe repairs the ctx of each info in it, and a let that
+       calls itself takes two passes over it for its type alone. */
+    hold(
+      2.,
+      Statics,
+      [
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+      ],
+    ),
+    /* The fast parser (menhirParser) has no proof types or derivations, so
+       these are typed in a character at a time. */
+    hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */
@@ -143,6 +179,12 @@ let known: list(exception_) = {
     hold(2., Statics, ["sum type"]),
   ]);
 };
+
+/* Families of which only the statics is measured. The fast parser reads no
+   expression in a type, so each program is typed in a character at a time,
+   which takes far longer than what is measured; and it is statics alone that
+   goes into a type hole. */
+let statics_only = ["nested type holes"];
 
 /* --- Fitting --- */
 
@@ -239,7 +281,8 @@ let with_caret_at =
   };
 };
 
-/* The work of each stage on the family's program of size n. */
+/* The work of each stage on the family's program of size n, or of statics
+   alone (`statics_only`). */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
   skip_uncounted();
@@ -256,42 +299,46 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let cached = EditorWork.statics(zipper);
       (cached, StandaloneProgram.eval_info(cached.info_map));
     });
-  let (_, eval) =
-    count(() =>
-      Evaluator.evaluate(
-        ~eval_info,
-        ~env=Builtins.env_init,
-        cached.elaborated,
-      )
-    );
-  let (syntax_cache, syntax) =
-    count(() => EditorWork.syntax(zipper, cached));
+  if (List.mem(family.name, statics_only)) {
+    [(Statics, statics)];
+  } else {
+    let (_, eval) =
+      count(() =>
+        Evaluator.evaluate(
+          ~eval_info,
+          ~env=Builtins.env_init,
+          cached.elaborated,
+        )
+      );
+    let (syntax_cache, syntax) =
+      count(() => EditorWork.syntax(zipper, cached));
 
-  let caret = point_after(~sub=family.edit_after(n), text);
-  let model: Editor.Model.t = {
-    root: Exp,
-    state: {
-      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-      col_target: None,
-    },
-    syntax: syntax_cache,
+    let caret = point_after(~sub=family.edit_after(n), text);
+    let model: Editor.Model.t = {
+      root: Exp,
+      state: {
+        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+        col_target: None,
+      },
+      syntax: syntax_cache,
+    };
+    let model = calculate(~is_edited=false, cached, model);
+    skip_uncounted();
+    let (_, edit) =
+      count(() => {
+        let model = update(Insert("1"), cached, model);
+        let statics = EditorWork.statics(model.state.zipper);
+        calculate(~is_edited=true, statics, model);
+      });
+    [
+      (Parse, parse),
+      (MakeTerm, make_term),
+      (Statics, statics),
+      (Syntax, syntax),
+      (Eval, eval),
+      (Edit, edit),
+    ];
   };
-  let model = calculate(~is_edited=false, cached, model);
-  skip_uncounted();
-  let (_, edit) =
-    count(() => {
-      let model = update(Insert("1"), cached, model);
-      let statics = EditorWork.statics(model.state.zipper);
-      calculate(~is_edited=true, statics, model);
-    });
-  [
-    (Parse, parse),
-    (MakeTerm, make_term),
-    (Statics, statics),
-    (Syntax, syntax),
-    (Eval, eval),
-    (Edit, edit),
-  ];
 };
 
 /* --- Checking --- */

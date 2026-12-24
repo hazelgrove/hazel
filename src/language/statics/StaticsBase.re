@@ -177,32 +177,11 @@ module Map = {
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
         | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }) =>
-          let binds = Pat.bindings(pat);
-          /* function-def sugar: Pat.bindings drops the function name f, so
-             also match f's own binding here, else the enclosing let is never
-             found. Curried sugar `f(x)(y)` nests the Aps, so walk the spine to
-             the head. (Can't reuse FunctionSugar.detect: it depends on
-             StaticsBase.) */
-          let rec spine_head_binds = (fn: Pat.t) =>
-            switch (IdTagged.term_of(fn)) {
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => Pat.bindings(fn)
-            };
-          let fn_name_binds =
-            switch (IdTagged.term_of(pat)) {
-            | Asc(inner, _) =>
-              switch (IdTagged.term_of(inner)) {
-              | Ap(fn, _) => spine_head_binds(fn)
-              | _ => []
-              }
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => []
-            };
           List.exists(
             ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
-            binds @ fn_name_binds,
+            Pat.bindings(SugaredLet.binder(pat)),
           )
-            ? Some(IdTagged.rep_id(def)) : climb(rest);
+            ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
         | _ => climb(rest)
         };
@@ -1055,10 +1034,49 @@ let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   | Some(ty) => cast_unless_equal(ctx, ty)
   };
 
+/* Whether each entry of a tuple is for the field of `tys` at its place, whatever
+   its label holes are filled with. */
+let are_in_order = (es: list(TupleEntry.t(Exp.t)), tys): bool =>
+  switch (
+    TupleEntry.line_up_all(
+      List.map(es, ~f=TupleEntry.value_claim),
+      List.map(tys, ~f=Typ.label_claim),
+    )
+  ) {
+  | Fit(_) => List.length(es) == List.length(tys)
+  | MayFit(_)
+  | Misfit => false
+  };
+
 /* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
-   much. What a callee takes for of its parameter's type is of it. */
-let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
-  Typ.is_more_precise(ctx, t, ty_in) ? d : ascribe(ctx, Some(ty_in), d, t);
+   much. What a callee takes for of its parameter's type is of it. Of a tuple
+   that is written out, only the entries that need it are cast, as evaluation
+   would cast each of them: a function that is cast for nothing casts its
+   argument and its result at every call. */
+let rec ascribe_argument =
+        (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
+  if (Typ.is_more_precise(ctx, t, ty_in)) {
+    d;
+  } else {
+    let (term, rewrap) = Exp.unwrap(d);
+    let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
+    switch (term, entries(t), entries(ty_in)) {
+    | (Tuple(es), Entries(ts), Entries(tys))
+        when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
+      let tys =
+        List.map2_exn(ts, tys, ~f=(t, ty) =>
+          (TupleEntry.value(t), TupleEntry.value(ty))
+        );
+      Tuple(
+        List.map2_exn(es, tys, ~f=(entry, (t, ty)) =>
+          TupleEntry.map(ascribe_argument(ctx, _, t, ty), entry)
+        ),
+      )
+      |> rewrap;
+    /* Any other term, or labels that do not fit yet */
+    | _ => ascribe(ctx, Some(ty_in), d, t)
+    };
+  };
 
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So

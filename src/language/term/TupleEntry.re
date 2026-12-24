@@ -221,7 +221,17 @@ type all_lined_up =
   | MayFit(list(slot))
   | Misfit;
 
-let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
+let line_up_all =
+    (~shared_holes=false, cs1: list(claim), cs2: list(claim)): all_lined_up => {
+  /* Asked of two labels that are not known to agree. */
+  let is_shared_hole = (c1: claim, c2: claim): bool =>
+    shared_holes
+    && (
+      switch (c1, c2) {
+      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Open | Closed | Written(_), _) => false
+      }
+    );
   let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
   let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
   /* A label hole cannot be a name another entry of its own tuple has. */
@@ -290,7 +300,11 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
       | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
       | NotKnownYet(slot) =>
         ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
-          ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
+          ? Misfit
+          : go(
+              ~slots=[slot, ...slots],
+              ~all_known=all_known && is_shared_hole(c1, c2),
+            )
       };
     };
   let none = {

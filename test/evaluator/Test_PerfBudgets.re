@@ -294,6 +294,34 @@ let hidden : ? = xs in
   );
 };
 
+/* A call casts an argument only if it does not have its parameter's type. The
+   cast of the others is work that no result shows: a tuple cast as a whole, for
+   one entry of an unknown type, also cast the function below to `? -> ?`, and
+   with that the argument and the result of each call of it. Now `xs` alone is
+   cast, which takes as long however many elements it has. */
+let needless_casts_test = () => {
+  let steps = (~ty, ~n) => {
+    let (_, _, steps) =
+      work(
+        parse_exp(
+          Printf.sprintf(
+            "let xs : %s = [%s] in map(xs, fun n : Int -> n + 1)",
+            ty,
+            String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
+          ),
+        ),
+      );
+    steps;
+  };
+  let steps_of_cast = n => steps(~ty="?", ~n) - steps(~ty="[Int]", ~n);
+  check(
+    int,
+    "the cast of a list of 20 takes the steps of that of a list of 2",
+    steps_of_cast(2),
+    steps_of_cast(20),
+  );
+};
+
 /* The performance report's work counter (bench/perf_work.re) counts under
    a step limit, in one evaluation: the count must be the one the budgets
    see, and a program over the limit must stop rather than hang. */
@@ -382,6 +410,11 @@ let tests = (
       "Adds to a list of each kind: as many nodes for a long one",
       `Quick,
       adds_test,
+    ),
+    test_case(
+      "Casts that change nothing take no steps",
+      `Quick,
+      needless_casts_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
