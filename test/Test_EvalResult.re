@@ -101,6 +101,12 @@ let tests = (
     test_case("an unknown exception shows only its message", `Quick, () =>
       check_message_alone(UnknownException("boom"), "boom")
     ),
+    test_case("a program nested too deeply shows only a message", `Quick, () =>
+      check_message_alone(
+        NestedTooDeeply(Checking),
+        "This program is nested too deeply to be checked",
+      )
+    ),
     test_case(
       "an evaluator error shows only its message",
       `Quick,
@@ -204,6 +210,74 @@ let tests = (
         check_unchanged(
           ~probe_all=false,
           "unchanged calculate without probe_all does not walk elaborated AST",
+        );
+      },
+    ),
+    test_case(
+      "a program too deep to check says so until another one can be",
+      `Quick,
+      () => {
+        open Language;
+        let asked = ref(0);
+        let calculate = (statics, model) =>
+          Web.EvalResult.Update.calculate(
+            ~settings=CoreSettings.on,
+            ~queue_worker=Some(_ => incr(asked)),
+            ~is_edited=true,
+            statics,
+            model,
+          );
+        let update = (action, model) =>
+          Web.EvalResult.Update.update(
+            ~settings=Web.Settings.Model.init,
+            action,
+            model,
+          ).
+            model;
+        let checked = text =>
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            Exp.fresh(Atom(String(text))),
+          );
+        let shows = (what, expected, model: Web.EvalResult.Model.t) =>
+          check(
+            string,
+            what,
+            expected,
+            switch (Util.Calc.get_value(model.result)) {
+            | ResultFail(error) => Web.EvalResult.View.error_msg(error)
+            | ResultPending(_) => "pending"
+            | ResultOk(_) => "a result"
+            },
+          );
+        let too_deep = "This program is nested too deeply to be checked";
+        let model = calculate(checked("one"), Web.EvalResult.Model.init);
+        shows("a program that can be checked", "pending", model);
+        check(int, "asked for its result", 1, asked^);
+        let model = calculate(Haz3lcore.CachedStatics.too_deep, model);
+        shows("one that is too deep", too_deep, model);
+        /* The answer for the first program comes late. */
+        let answer =
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result: Exp.fresh(EmptyHole),
+              state: EvaluatorState.empty,
+            },
+          );
+        let model =
+          model
+          |> update(UpdateResult(answer))
+          |> calculate(Haz3lcore.CachedStatics.too_deep);
+        shows("after an answer for another program", too_deep, model);
+        check(int, "nothing more was asked", 1, asked^);
+        let model = calculate(checked("two"), model);
+        shows("the next program", "pending", model);
+        check(int, "asked for that one's result", 2, asked^);
+        shows(
+          "its result",
+          "a result",
+          update(UpdateResult(answer), model),
         );
       },
     ),

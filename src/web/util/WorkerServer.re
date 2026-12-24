@@ -223,6 +223,8 @@ let error_response = exn =>
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
+  | Stack_overflow =>
+    Error(Language.ProgramResult.NestedTooDeeply(Evaluation))
   | exn =>
     print_endline("EXN:" ++ Exn.to_string(exn));
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));

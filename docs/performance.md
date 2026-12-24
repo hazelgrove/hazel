@@ -413,3 +413,31 @@ improvement and keeps it.
    the family takes no more than two or three seconds.
 4. If a stage already grows too fast, that is a finding: report it, and add it
    to `known`.
+
+## Depth
+
+A program can be nested thousands deep: each `let` has the rest of the program
+as its body. A function that calls itself for each level then overflows the
+stack, and a browser gives a page about 1 MB of it and a worker about half.
+
+What a program goes through between its text and its result therefore goes down
+a chain of `let`s in a loop. For a walk through an expression, use
+`TermBase.walk_lets`, `TermBase.map_lets` or `Exp.iter`, not `Exp.map_term`,
+which takes some stack for each `let`. `test/Test_DeepPrograms.re` checks that
+5,000 `let`s go through each part on the stack of a page, and that a loop gives
+what the recursion gives. Nesting of other kinds still takes stack. If that is
+not enough for checking or evaluating a program, the cell says that the program
+is nested too deeply (`EvalResult.Update.calculate`).
+
+`bench/depth/run.js` measures how deep a program each part takes, for chains of
+`let`s and for other nesting, in a headless Chromium with the stack a browser
+gives:
+
+```sh
+dune build --profile release ./bench/depth/depth_page.bc.js ./bench/depth/depth_worker.bc.js
+node bench/depth/run.js --families let,parens --parts "make term,evaluate"
+```
+
+Without options it tries all parts and all families, which takes some minutes.
+`CHROMIUM` names the browser if `chromium` is not on the path. The table gives
+the deepest program that passed, to within a fifth. It is not a merge gate.

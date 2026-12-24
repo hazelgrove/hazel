@@ -9,6 +9,10 @@ type t = {
   targets: Language.Sample.targets,
 };
 let empty: t;
+/* In place of the statics of a program that is nested too deeply for the
+   stack: it knows no types and no errors, and is told by is_too_deep. */
+let too_deep: t;
+let is_too_deep: t => bool;
 let compute_targets:
   (
     ~settings: Language.CoreSettings.t,

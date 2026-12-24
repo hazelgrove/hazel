@@ -7,8 +7,8 @@
 
 open Haz3lcore;
 
-/* The program's text to nodes on the page. What else is on the page is found by
-   opening the program in Hazel itself (run.js --app). */
+/* The program's text to nodes on the page. What else is on the page is not
+   measured: only opening the program in Hazel itself shows that. */
 let draw = (z: Zipper.t): unit => {
   let syntax = CachedSyntax.init(z);
   let nodes =

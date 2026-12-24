@@ -30,6 +30,13 @@ let empty: t = {
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
+let too_deep: t = {
+  ...empty,
+  elaborated: dh_err("Nested too deeply"),
+};
+let is_too_deep = (statics: t): bool =>
+  phys_equal(statics.elaborated, too_deep.elaborated);
+
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */
 let should_probe = (info: Info.t): bool =>

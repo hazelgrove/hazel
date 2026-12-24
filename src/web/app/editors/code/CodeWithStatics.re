@@ -176,29 +176,34 @@ module Update = {
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
-     * instead of several. */
+     * instead of several. A program too deep for the stack stays as it is,
+     * without statics, and its result says why (EvalResult). */
     let do_init = (editor: Editor.t) =>
-      switch (
-        ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
-      ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
-      | Some(_)
-      | None =>
-        PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
+      try(
+        switch (
+          ctx == None
+          && ana == None
+          && !is_dynamic_term
+          && editor.root == Sort.Exp
+            ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ) {
+        | Some(st) when phys_equal(stitch(st.term), st.term) => st
+        | Some(_)
+        | None =>
+          PerfMetrics.time_statics(() =>
+            CachedStatics.init(
+              ~settings,
+              ~stitch,
+              ~ctx?,
+              ~ana?,
+              ~is_dynamic_term,
+              ~root=editor.root,
+              editor.state.zipper,
+            )
           )
-        )
+        }
+      ) {
+      | Stack_overflow => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force

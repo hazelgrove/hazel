@@ -160,6 +160,10 @@ module Update = {
     | TheoremsAction(_) => false
     };
 
+  /* In place of the elaboration of a program that is */
+  let too_deep_to_evaluate: Exp.t =
+    DHExp.fresh(Var("Nested too deeply to evaluate"));
+
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
@@ -199,6 +203,18 @@ module Update = {
         ...model,
         theorems,
       };
+    /* No evaluation is under way for a program that is nested too deeply, so
+       this is the answer for the one before it. */
+    | (
+        UpdateResult(_) | UpdateStreamingEval(_) | MergeStreamingEval(_),
+        {
+          result:
+            NewValue(ResultFail(NestedTooDeeply(_))) |
+            OldValue(ResultFail(NestedTooDeeply(_))),
+          _,
+        },
+      ) =>
+      model |> Updated.return_quiet
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -241,8 +257,9 @@ module Update = {
     };
   };
 
-  let calculate =
+  let calculate_unless =
       (
+        ~too_deep: option(ProgramResult.stage),
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~is_edited: bool,
@@ -301,6 +318,10 @@ module Update = {
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when Option.is_some(too_deep) =>
+          ProgramResult.ResultFail(
+            NestedTooDeeply(Option.value(too_deep, ~default=Checking)),
+          )
         // Using the webworker:
         | Some(queue_worker) =>
           queue_worker({
@@ -519,6 +540,41 @@ module Update = {
       }: Model.t
     );
   };
+
+  /* A program can be nested too deeply for the stack: for checking it, which
+     its statics then say, or for what leads from there to a shown result. The
+     cell says so in place of a result. */
+  let calculate =
+      (
+        ~settings,
+        ~queue_worker,
+        ~is_edited,
+        statics: Haz3lcore.CachedStatics.t,
+        model: Model.t,
+      )
+      : Model.t => {
+    let calculate_unless =
+      calculate_unless(~settings, ~queue_worker, ~is_edited);
+    if (Haz3lcore.CachedStatics.is_too_deep(statics)) {
+      calculate_unless(~too_deep=Some(Checking), statics, model);
+    } else {
+      try(calculate_unless(~too_deep=None, statics, model)) {
+      | Stack_overflow => {
+          ...
+            calculate_unless(
+              ~too_deep=Some(Evaluation),
+              {
+                ...Haz3lcore.CachedStatics.empty,
+                elaborated: too_deep_to_evaluate,
+              },
+              model,
+            ),
+          /* So that the same program is not tried again */
+          elab: Calculated(statics.elaborated),
+        }
+      };
+    };
+  };
 };
 
 module Selection = {
@@ -573,6 +629,8 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
+    | NestedTooDeeply(Checking) => "This program is nested too deeply to be checked"
+    | NestedTooDeeply(Evaluation) => "This program is nested too deeply to be evaluated"
     | Timeout =>
       Printf.sprintf(
         "Evaluation timed out after %d s",

@@ -20,7 +20,7 @@ let apart = (e: Exp.t): Exp.t =>
       (continue, e: Exp.t) => {
         let e = continue(e);
         switch (e.term) {
-        | Let(p, def, {term: Let(_), _} as body) => {
+        | Let(p, def, { term: Let(_), _ } as body) => {
             ...e,
             term: Let(p, def, Exp.fresh(Parens(body))),
           }
@@ -36,18 +36,25 @@ let arb_chain: QCheck.arbitrary(Exp.t) = {
   QCheck.(
     map(
       ((defs, body)) =>
-        List.fold_right(defs, ~init=body, ~f=((name, def: Exp.t), body) => {
-          let p: Pat.t =
-            switch (def.term) {
-            /* Now and then a pattern that is more than a variable */
-            | Fun(p, _, _, _) => p
-            /* any other definition has a variable */
-            | _ => Pat.fresh(Var(name))
-            };
-          Exp.fresh(Let(p, def, body));
-        }),
+        List.fold_right(
+          defs,
+          ~init=body,
+          ~f=((name, def: Exp.t), body) => {
+            let p: Pat.t =
+              switch (def.term) {
+              /* Now and then a pattern that is more than a variable */
+              | Fun(p, _, _, _) => p
+              /* any other definition has a variable */
+              | _ => Pat.fresh(Var(name))
+              };
+            Exp.fresh(Let(p, def, body));
+          },
+        ),
       pair(
-        list_size(Gen.int_range(1, 6), pair(oneof_list(["x", "y", "f"]), part)),
+        list_size(
+          Gen.int_range(1, 6),
+          pair(oneof_list(["x", "y", "f"]), part),
+        ),
         part,
       ),
     )
@@ -175,7 +182,8 @@ let goes_through = () => {
     deep("statics", () =>
       Statics.mk(settings, Builtins.ctx_init(Some(Int)), term)
     );
-  let _: CachedSyntax.t = deep("the syntax cache", () => CachedSyntax.init(z));
+  let _: CachedSyntax.t =
+    deep("the syntax cache", () => CachedSyntax.init(z));
   let eval_info =
     deep("the evaluator's information", () =>
       EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map)
@@ -253,18 +261,14 @@ let on_the_stack_of_a_page = (f: unit => unit): unit =>
 let tests = (
   "Deep programs",
   [
-    law(
-      "Exp.iter visits what map_term does",
-      iter_visits_what_map_term_does,
-    ),
+    law("Exp.iter visits what map_term does", iter_visits_what_map_term_does),
     law("Free variables do not depend on a chain", same_free_vars),
     law("Annotations do not depend on a chain", same_trace),
     law("Names written apart do not depend on a chain", same_written_apart),
     law("Statics do not depend on a chain", same_statics),
     test_case(
-      "Thousands of lets go through every part on a page's stack",
-      `Quick,
-      () => on_the_stack_of_a_page(goes_through),
+      "Thousands of lets go through every part on a page's stack", `Quick, () =>
+      on_the_stack_of_a_page(goes_through)
     ),
   ],
 );
