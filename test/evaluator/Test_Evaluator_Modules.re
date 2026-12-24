@@ -961,9 +961,22 @@ let test_cast_waits_on_label_and_signature_holes_in_type_member =
     },
   );
 
+let test_stuck_module_does_not_capture_earlier_items =
+  test_case(
+    "A stuck module does not capture free variables in earlier items with later bindings",
+    `Quick,
+    () =>
+    check_results(
+      ~expected=
+        "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+      {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+    )
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_stuck_module_does_not_capture_earlier_items,
     test_cast_waits_on_label_and_signature_holes_in_type_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
