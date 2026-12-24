@@ -8,7 +8,10 @@ type goal =
   | Hole(Util.Direction.t)
   | NextProblem(Util.Direction.t)
   | TileId(Util.Id.t)
-  | BindingSiteOfIndicatedVar;
+  | BindingSiteOfIndicatedVar
+  | FirstUseOfIndicatedBinding
+  | NextUseOfIndicatedVar
+  | CycleUsesOfIndicatedBinding;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type vertical =
   | Up

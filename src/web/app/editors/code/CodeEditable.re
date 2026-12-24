@@ -130,8 +130,30 @@ module Update = {
              | Move(Point(_)) => Updated.Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
-             | Move(_)
-             | Select(_)
+             | Move(
+                 Start | End | Line(_) | Local(_) | Vertical(_) |
+                 Goal(
+                   Hole(_) | NextProblem(_) | TileId(_) |
+                   BindingSiteOfIndicatedVar |
+                   FirstUseOfIndicatedBinding |
+                   NextUseOfIndicatedVar |
+                   CycleUsesOfIndicatedBinding,
+                 ),
+               )
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_) |
+                 Resize(
+                   Start | End | Line(_) | Local(_) | Vertical(_) |
+                   Goal(
+                     Hole(_) | NextProblem(_) | TileId(_) |
+                     BindingSiteOfIndicatedVar |
+                     FirstUseOfIndicatedBinding |
+                     NextUseOfIndicatedVar |
+                     CycleUsesOfIndicatedBinding,
+                   ),
+                 ),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
@@ -158,7 +180,10 @@ module Update = {
                )
              | Unselect(_)
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               ) =>
+               Never
              };
            },
          )
@@ -264,6 +289,10 @@ module Selection = {
          of_shortcut(
            ~action=action(Move(Goal(BindingSiteOfIndicatedVar))),
            GoToDefinition,
+         ),
+         of_shortcut(
+           ~action=action(Move(Goal(CycleUsesOfIndicatedBinding))),
+           GoToNextUse,
          ),
          of_shortcut(
            ~action=action(Move(Goal(NextProblem(Left)))),
@@ -429,19 +458,13 @@ module Selection = {
     /* Shift+F10 opens context menu (VS Code convention) */
     | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    | {
-        key: D(key),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        when Keyboard.is_f_key(key) =>
-      Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      switch (Keyboard.handle_key_event(k)) {
+      | Some(a) => Some(Update.Perform(a))
+      | None =>
+        Keyboard.debug_console_key(k)
+        |> Option.map(~f=key => Update.DebugConsole(key))
+      };
 
   let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled

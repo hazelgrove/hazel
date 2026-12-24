@@ -19,6 +19,7 @@ type t =
   | Redo
   | TydiAssistant
   | GoToDefinition
+  | GoToNextUse
   | GoToPreviousProblem
   | GoToNextProblem
   | SelectCurrentTerm

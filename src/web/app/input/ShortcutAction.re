@@ -73,6 +73,7 @@ type t =
   | Redo
   | TydiAssistant
   | GoToDefinition
+  | GoToNextUse
   | GoToPreviousProblem
   | GoToNextProblem
   | SelectCurrentTerm
@@ -158,6 +159,12 @@ let meta = (a: t): action_meta =>
       section: Navigation,
       mdIcon: "arrow_forward",
       default_binding: Bound([], "F12"),
+    }
+  | GoToNextUse => {
+      label: "Go to Next Use",
+      section: Navigation,
+      mdIcon: "arrow_forward",
+      default_binding: Bound([Shift], "F12"),
     }
   | GoToPreviousProblem => {
       label: "Go to Previous Problem",

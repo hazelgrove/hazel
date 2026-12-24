@@ -621,7 +621,17 @@ let rec go =
       );
     Select.to_point(~chunkiness, ~measured=syntax.measured, ~goal, z)
     |> return(Cant_select);
-  | Select(Resize(Goal(_))) => failwith("Select not implemented for goals")
+  | Select(
+      Resize(
+        Goal(
+          Hole(_) | NextProblem(_) | TileId(_) | BindingSiteOfIndicatedVar |
+          FirstUseOfIndicatedBinding |
+          NextUseOfIndicatedVar |
+          CycleUsesOfIndicatedBinding,
+        ),
+      ),
+    ) =>
+    failwith("Select not implemented for goals")
   | Select(All) => Ok(Select.all(z))
   | Select(PointToPoint((p1, p2))) =>
     /* Precise range selection from two exact points — always char-level
