@@ -224,7 +224,13 @@ module M: Projector = {
             };
           };
 
-          let list_contents = ll.view(model, action_callback);
+          let list_contents =
+            switch (ll.view(model, action_callback)) {
+            | LivelitCtx.Vdom(node) => node
+            /* An HTML value's handlers make actions. */
+            | LivelitCtx.Html(html) =>
+              HazelDOM.render({HazelDOM.inject: action_callback}, html)
+            };
           Node.div(
             ~attrs=[
               Attr.class_(ll_name),

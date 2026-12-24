@@ -4,6 +4,51 @@ open Grammar;
 
 type livelit_name = string;
 
+/* HTML values (BuiltinsADT.HTML) for the built-in livelits to draw
+   with. HazelDOM renders them. */
+module HtmlValue = {
+  open IdTagged.FreshGrammar.Exp;
+  let ctr = (name: string, arg: DHExp.t): DHExp.t =>
+    ap(Forward, constructor(name, None), arg);
+  let str_pair = ((k, v)) => tuple([string(k), string(v)]);
+  let elem = (name: string, attrs: list(DHExp.t), kids: list(DHExp.t)) =>
+    ctr(name, tuple([list_lit(attrs), list_lit(kids)]));
+  /* Node(tag, attrs, kids), with each attribute a Create(name, value) */
+  let svg = (tag: string, attrs: list((string, string)), kids) =>
+    ctr(
+      "Node",
+      tuple([
+        string(tag),
+        list_lit(List.map(attrs, ~f=a => ctr("Create", str_pair(a)))),
+        list_lit(kids),
+      ]),
+    );
+  /* The action a range input's text makes: SetModel(int_of_string(s)) */
+  let set_model_of_text: DHExp.t =
+    fn(
+      IdTagged.FreshGrammar.Pat.var("s"),
+      ap(
+        Forward,
+        constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh))),
+        ap(Forward, var("int_of_string"), var("s")),
+      ),
+      None,
+      None,
+    );
+  /* A range input from 0 to 100 showing n, which sets the model. */
+  let range = (n: Bigint.t): DHExp.t =>
+    ctr(
+      "Input",
+      list_lit([
+        ctr("Type", string("range")),
+        ctr("Min", string("0")),
+        ctr("Max", string("100")),
+        ctr("Value", string(Bigint.to_string(n))),
+        ctr("OnInput", set_model_of_text),
+      ]),
+    );
+};
+
 // referenced in docs/livelits.md
 module Slider: BuiltinLivelit = {
   let name = "slider";
@@ -75,20 +120,9 @@ module Slider: BuiltinLivelit = {
     };
   };
 
-  let view = (model: model_t, send_action) => {
-    let n = model;
-
-    Util.WebUtil.range(
-      ~attrs=[
-        Attr.on_input_js_of_ocaml((_, v: string) => {
-          send_action(SetModel(Bigint.of_string(v)))
-        }),
-      ],
-      ~min="0",
-      ~max="100",
-      Bigint.to_string(n),
-    );
-  };
+  /* Drawn as an HTML value, which HazelDOM renders: the range input,
+     whose handler makes the SetModel action. */
+  let view = (model: model_t, _send_action) => Html(HtmlValue.range(model));
 
   let size: Util.ProjectorShape.t = {
     vertical: Inline,
@@ -191,75 +225,49 @@ module Emotion: BuiltinLivelit = {
       horizontal: 20,
     };
 
-  let view = (model: model_t, send_action) => {
-    let n = model;
-    /* Calculate mouth curvature from the model value */
+  /* Drawn as an HTML value, which HazelDOM renders: an SVG face whose
+     mouth follows the model, above the range input. */
+  let view = (model: model_t, _send_action) => {
     /* Clamped to the slider's range: the model can be any integer, and the
        mouth leaves the face outside of it. */
-    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(n)));
+    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(model)));
     let smile = (100.0 -. level) /. 100.0 *. 50.0 -. 25.0;
-    let pathData =
+    let path_data =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
-
-    Node.div([
-      Node.create_svg(
-        "svg",
-        ~attrs=[Attr.create("width", "200"), Attr.create("height", "200")],
+    let circle = (cx, cy, r, fill, more) =>
+      HtmlValue.svg(
+        "circle",
+        [("cx", cx), ("cy", cy), ("r", r), ("fill", fill)] @ more,
+        [],
+      );
+    Html(
+      HtmlValue.elem(
+        "Div",
+        [],
         [
-          Node.create_svg(
-            "circle",
-            ~attrs=[
-              Attr.create("cx", "100"),
-              Attr.create("cy", "100"),
-              Attr.create("r", "90"),
-              Attr.create("fill", "yellow"),
-              Attr.create("stroke", "black"),
+          HtmlValue.svg(
+            "svg",
+            [("width", "200"), ("height", "200")],
+            [
+              circle("100", "100", "90", "yellow", [("stroke", "black")]),
+              circle("65", "80", "10", "black", []),
+              circle("135", "80", "10", "black", []),
+              HtmlValue.svg(
+                "path",
+                [
+                  ("d", path_data),
+                  ("stroke", "black"),
+                  ("fill", "transparent"),
+                  ("stroke-width", "5"),
+                ],
+                [],
+              ),
             ],
-            [],
           ),
-          Node.create_svg(
-            "circle",
-            ~attrs=[
-              Attr.create("cx", "65"),
-              Attr.create("cy", "80"),
-              Attr.create("r", "10"),
-              Attr.create("fill", "black"),
-            ],
-            [],
-          ),
-          Node.create_svg(
-            "circle",
-            ~attrs=[
-              Attr.create("cx", "135"),
-              Attr.create("cy", "80"),
-              Attr.create("r", "10"),
-              Attr.create("fill", "black"),
-            ],
-            [],
-          ),
-          Node.create_svg(
-            "path",
-            ~attrs=[
-              Attr.create("d", pathData),
-              Attr.create("stroke", "black"),
-              Attr.create("fill", "transparent"),
-              Attr.create("stroke-width", "5"),
-            ],
-            [],
-          ),
+          HtmlValue.range(model),
         ],
       ),
-      Util.WebUtil.range(
-        ~attrs=[
-          Attr.on_input_js_of_ocaml((_, v) => {
-            send_action(SetModel(Bigint.of_string(v)))
-          }),
-        ],
-        ~min="0",
-        ~max="100",
-        Bigint.to_string(n),
-      ),
-    ]);
+    );
   };
 };
 
@@ -394,7 +402,8 @@ module Js: BuiltinLivelit = {
   let view = (model: model_t, send_action) => {
     let { code, result } = model;
 
-    Node.div([
+    Vdom(
+      Node.div([
       /* Code input field */
       Node.input(
         ~attrs=[
@@ -432,7 +441,8 @@ module Js: BuiltinLivelit = {
       ),
       /* Display the current result */
       Node.div([Node.text("Result: " ++ result)]),
-    ]);
+    ]),
+    );
   };
 
   /* Reasonable default shape. */

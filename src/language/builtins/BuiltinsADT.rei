@@ -25,6 +25,17 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
+module Event: {
+  let field: (string, Typ.t) => Typ.t;
+  let key: Typ.t;
+  let mouse: Typ.t;
+};
+module HTML: {
+  let elem_body: unit => Typ.t;
+  let attrs_only: unit => Typ.t;
+  let t: Typ.t;
+  let attr: Typ.t;
+};
 module Shortcut: {
   let key_mod_typ: Typ.t;
   let chord_typ: Typ.t;
