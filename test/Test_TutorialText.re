@@ -7,28 +7,32 @@ open Web;
    subdirectory, which is how a lesson picks up a folder without an explicit
    title. */
 
-/* Read as this module is linked, after `web` and before any test runs: what
-   loading the modules so far has parsed. */
-let parses_at_load = TutorialText.parses^;
+/* Read as this module is linked, after `web` and before any test runs: how
+   many lessons loading the modules so far has parsed. */
+let parsed_at_load =
+  List.count(TutorialText.lessons, ~f=(l: TutorialText.lesson) =>
+    Lazy.is_val(l.spec)
+  );
 
 let store_tests = [
   test_case("loading parses no lesson", `Quick, () =>
-    check(int, "programs parsed", 0, parses_at_load)
+    check(int, "lessons parsed", 0, parsed_at_load)
   ),
   test_case(
-    "a lesson is parsed once, when first asked for",
+    "a lesson is parsed when first asked for",
     `Quick,
     () => {
       /* A fresh one: other tests may have asked for the listed lessons. */
-      let before = TutorialText.parses^;
       let lesson =
         TutorialText.lesson_of(0, List.hd_exn(Tutorialslides.Slides.all));
-      check(int, "title and id parse nothing", before, TutorialText.parses^);
+      check(
+        bool,
+        "title and id parse nothing",
+        false,
+        Lazy.is_val(lesson.spec),
+      );
       ignore(Lazy.force(lesson.spec): Tutorial.spec);
-      let parsed = TutorialText.parses^;
-      check(bool, "asking parses", true, parsed > before);
-      ignore(Lazy.force(lesson.spec): Tutorial.spec);
-      check(int, "once", parsed, TutorialText.parses^);
+      check(bool, "asking parses", true, Lazy.is_val(lesson.spec));
     },
   ),
   test_case(

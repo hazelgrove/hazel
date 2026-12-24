@@ -21,9 +21,6 @@ let lessons: list(lesson);
 /* The spec of every lesson, which parses those not parsed yet. */
 let all: unit => list(Tutorial.spec);
 
-/* How many lesson programs have been parsed; for tests. */
-let parses: ref(int);
-
 /* The title a lesson falls back to when its .hzt has no `@title`: the
    filename with its number kept and the rest title-cased, and any directory
    segments as the SlidePath folders it sits in.
