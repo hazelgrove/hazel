@@ -1,0 +1,119 @@
+diff --git a/test/evaluator/Test_Evaluator_Incremental.re b/test/evaluator/Test_Evaluator_Incremental.re
+index e16b9a4aa2..96172d849b 100644
+--- a/test/evaluator/Test_Evaluator_Incremental.re
++++ b/test/evaluator/Test_Evaluator_Incremental.re
+@@ -97,6 +97,20 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
+   go(exp);
+ };
+ 
++/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
++ * every id, as a single-token edit of a type in the editor would. */
++let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
++  let f_typ = (continue, t: Typ.t): Typ.t =>
++    switch (t.term) {
++    | Atom(c) when Poly.equal(c, from) => {
++        ...t,
++        term: Atom(to_),
++      }
++    | _ => continue(t)
++    };
++  TermBase.Exp.map_term(~f_typ, exp);
++};
++
+ /* A non-empty incremental map after a run of a non-trivial program. */
+ let test_populates_entries = () => {
+   let src = "let x = 1 + 2 in let y = x + 10 in y";
+@@ -2152,9 +2166,92 @@ let nan_edit_test =
+     },
+   );
+ 
++/* RECHECK #3107: seeded against cold, for programs of its own and new ones. */
++let recheck_programs = [
++  /* #3107's own (issues #2634, #2973) */
++  "let r : Int = 9 in r",
++  "let r : Int = (9 : ?) in r",
++  "let r : Int = ? in r",
++  "let y : ? = 9 in let r : Int = y in r",
++  "case 9 | (x : Int) => x end",
++  "case 9 | 0 => 0 | (x : Int) => x end",
++  "case (9 : ?) | (9 : Int) => 10 | _ => 20 end",
++  "let (a : Int, b) = (9, 1) in a",
++  "let ((a : Int, b), c) = ((9, 1), 2) in a",
++  "type T = Int in let r : T = 9 in r",
++  "type T = Int in let (r : T, s) = (9, 1) in r",
++  "type T = Int in let y : ? = true in let z : T = y in z",
++  "type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
++  "let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
++  "case (true : ?) | true => [(true : ?)] | (x : Bool) => [x] end",
++  "let f = fun (x : Bool) -> x in f((true : ?))",
++  "type A = Bool in let f = typfun X -> let x : X = (true : ?) in x in f@<A>",
++  "let (f, g) : (Int -> ?, Int -> Bool) = (fun x -> g(x), fun y -> (true : ?)) in f(0)",
++  "type T = + Box(?) in let Box(x : Bool) = Box((true : ?)) in x",
++  "let [x : Bool] = [(true : ?)] in x",
++  "let (x : Bool) :: _ = [(true : ?)] in x",
++  "let _ :: (x : [Bool]) = [(true : ?), (true : ?)] in x",
++  "let (a=(x : Bool), b=_) = (a=(true : ?), b=0) in x",
++  "let ((x : Bool) : ?) = (true : ?) in x",
++  "type A = Bool in type B = A in let x : B = (true : ?) in x",
++  /* new */
++  "let y : ? = 9 in (y : Int)",
++  "let y : ? = 9 in ([y, y] : [Int])",
++  "let y : ? = 9 in let f = fun (z : Int) -> z in f(y)",
++  "let g = fun y -> let r : Int = y in r in g((9 : ?))",
++  "let r : Int = 9 in (fun y -> y)(r)",
++  "let r : Int = 9 in let s = r in let t = (s, s) in t",
++  "let r : [Int] = [9] in r",
++  "let r : (Int, Bool) = (9, true) in r",
++  "let id = typfun X -> fun (x : X) -> x in id@<Int>((9 : ?))",
++  "type T = + A(Int) + B in let x : T = A((9 : ?)) in x",
++  "let y : ? = 9 in let fs = [fun (q : Int) -> q] in case fs | [h] => h(y) | _ => 0 end",
++  "let y : ? = 9 in test (let r : Int = y in r) == 9 end",
++  "let y : ? = 9 in let p : (Int, Int) = (y, y) in let (m, n) = p in m",
++  "let y : ? = [9] in let h :: _ : [Int] = y in h",
++  "let y : ? = 9 in let r : Int = y in let s : ? = r in let u : Int = s in u",
++];
++
++let recheck_seeded_matches_cold = () => {
++  let same = Exp.fast_equal_with_annotations;
++  let bad =
++    List.concat_map(
++      ~f=
++        src =>
++          List.concat_map(
++            ~f=
++              ((dir, from, to_)) => {
++                let before = parse_exp(src);
++                let after = replace_typ_atom(~from, ~to_, before);
++                if (same(before, after)) {
++                  [];
++                } else {
++                  let (_, _, i1) = eval_incr(before);
++                  let (cold, _, _) = eval_incr(after);
++                  let (seeded, _, i2) = eval_incr(~prev=i1, after);
++                  /* and back again, from the seeded run's cache */
++                  let (cold0, _, _) = eval_incr(before);
++                  let (back, _, _) = eval_incr(~prev=i2, before);
++                  (same(cold, seeded) ? [] : [dir ++ " edit: " ++ src])
++                  @ (same(cold0, back) ? [] : [dir ++ " revert: " ++ src]);
++                };
++              },
++            [
++              ("Int->Bool", (Int: Atom.cls), (Bool: Atom.cls)),
++              ("Bool->Int", (Bool: Atom.cls), (Int: Atom.cls)),
++              ("Int->String", (Int: Atom.cls), (String: Atom.cls)),
++            ],
++          ),
++      recheck_programs,
++    );
++  List.iter(~f=s => print_endline("STALE " ++ s), bad);
++  check(int, "stale results", 0, List.length(bad));
++};
++
+ let tests = (
+   "Evaluator.Incremental",
+-  [
++  [test_case("RECHECK seeded matches cold", `Quick, recheck_seeded_matches_cold)]
++  @ [
+     lexeme_edit_test,
+     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
+     float_literal_edit_test(~from=0.0, ~to_=-0.0),

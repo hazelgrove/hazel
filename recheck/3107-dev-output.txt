@@ -1,0 +1,34 @@
+STALE Int->Bool edit: let r : Int = (9 : ?) in r
+STALE Int->String edit: let r : Int = (9 : ?) in r
+STALE Int->Bool edit: let r : Int = ? in r
+STALE Int->String edit: let r : Int = ? in r
+STALE Int->Bool edit: let y : ? = 9 in let r : Int = y in r
+STALE Int->String edit: let y : ? = 9 in let r : Int = y in r
+STALE Int->Bool edit: case 9 | (x : Int) => x end
+STALE Int->String edit: case 9 | (x : Int) => x end
+STALE Int->Bool edit: case 9 | 0 => 0 | (x : Int) => x end
+STALE Int->String edit: case 9 | 0 => 0 | (x : Int) => x end
+STALE Int->Bool edit: type T = Int in let y : ? = true in let z : T = y in z
+STALE Int->String edit: type T = Int in let y : ? = true in let z : T = y in z
+STALE Bool->Int edit: type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w
+STALE Int->Bool edit: let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a
+STALE Int->String edit: let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a
+STALE Bool->Int edit: case (true : ?) | true => [(true : ?)] | (x : Bool) => [x] end
+STALE Bool->Int edit: type A = Bool in let f = typfun X -> let x : X = (true : ?) in x in f@<A>
+STALE Bool->Int edit: let (f, g) : (Int -> ?, Int -> Bool) = (fun x -> g(x), fun y -> (true : ?)) in f(0)
+STALE Bool->Int edit: type T = + Box(?) in let Box(x : Bool) = Box((true : ?)) in x
+STALE Bool->Int edit: let [x : Bool] = [(true : ?)] in x
+STALE Bool->Int edit: let (x : Bool) :: _ = [(true : ?)] in x
+STALE Bool->Int edit: let _ :: (x : [Bool]) = [(true : ?), (true : ?)] in x
+STALE Bool->Int edit: let (a=(x : Bool), b=_) = (a=(true : ?), b=0) in x
+STALE Bool->Int edit: let ((x : Bool) : ?) = (true : ?) in x
+STALE Bool->Int edit: type A = Bool in type B = A in let x : B = (true : ?) in x
+STALE Int->Bool edit: let y : ? = 9 in ([y, y] : [Int])
+STALE Int->String edit: let y : ? = 9 in ([y, y] : [Int])
+STALE Int->Bool edit: let id = typfun X -> fun (x : X) -> x in id@<Int>((9 : ?))
+STALE Int->String edit: let id = typfun X -> fun (x : X) -> x in id@<Int>((9 : ?))
+STALE Int->Bool edit: let y : ? = 9 in let p : (Int, Int) = (y, y) in let (m, n) = p in m
+STALE Int->String edit: let y : ? = 9 in let p : (Int, Int) = (y, y) in let (m, n) = p in m
+STALE Int->Bool edit: let y : ? = 9 in let r : Int = y in let s : ? = r in let u : Int = s in u
+STALE Int->String edit: let y : ? = 9 in let r : Int = y in let s : ? = r in let u : Int = s in u
+1 failure! in 3.297s. 55 tests run.
