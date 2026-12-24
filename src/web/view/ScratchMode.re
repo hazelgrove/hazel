@@ -648,14 +648,12 @@ module Update = {
   let encode_scratch_slide = (model: Model.t): unit =>
     switch (share_link(List.nth_exn(model.scratchpads, model.current))) {
     | Some(link) =>
-      JsUtil.copy_text(
-        ShareLink.url(link),
-        ~on_result=ok =>
-          JsUtil.show_copy_toast(
-            ~id="link-toast",
-            ~message=ok ? "Link copied" : "Could not copy link",
-            (),
-          ),
+      JsUtil.copy_text(ShareLink.url(link), ~on_result=ok =>
+        JsUtil.show_copy_toast(
+          ~id="link-toast",
+          ~message=ok ? "Link copied" : "Could not copy link",
+          (),
+        )
       )
     | None => ()
     };

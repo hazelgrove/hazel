@@ -301,9 +301,7 @@ let start = default_model => {
        failure or early exit. If its program had crashed the page on the way,
        nothing would be saved, and Hazel would still open without the link. */
     ShareLink.persist_and_clear(() =>
-      Page.Store.save(
-        default_model.CrashHandling.Model.model.current.current,
-      )
+      Page.Store.save(default_model.CrashHandling.Model.model.current.current)
     );
     // Sync log count from database
     Log.sync_count();

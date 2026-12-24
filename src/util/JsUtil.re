@@ -256,13 +256,15 @@ let copy_text = (~on_result: bool => unit=_ => (), str: string): unit => {
 let copy_toast_timers: Hashtbl.t(string, list(Dom_html.timeout_id)) =
   Hashtbl.create((module String));
 
-let show_copy_toast = (~id="copy-toast", ~message: option(string)=?, ()): unit => {
+let show_copy_toast =
+    (~id="copy-toast", ~message: option(string)=?, ()): unit => {
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string(id)),
     toast => {
       List.iter(
         Hashtbl.find(copy_toast_timers, id) |> Option.value(~default=[]),
-        ~f=t => Dom_html.window##clearTimeout(t),
+        ~f=t =>
+        Dom_html.window##clearTimeout(t)
       );
       let set_text = (s: string) =>
         toast##.textContent := Js.some(Js.string(s));
@@ -289,21 +291,24 @@ let show_copy_toast = (~id="copy-toast", ~message: option(string)=?, ()): unit =
       | None => ()
       };
       toast##.classList##add(Js.string("show"));
-      schedule(2000.0, () => {
-        toast##.classList##remove(Js.string("show"));
-        switch (message) {
-        | Some(_) =>
-          /* Clear after the 0.3s opacity fade so the next copy transitions
-             from empty text again without shrinking the toast mid-fade. */
-          let clear_id =
-            Dom_html.window##setTimeout(
-              Js.wrap_callback(() => set_text("")),
-              Js.float(300.0),
-            );
-          Hashtbl.set(copy_toast_timers, ~key=id, ~data=[clear_id]);
-        | None => Hashtbl.remove(copy_toast_timers, id)
-        };
-      });
+      schedule(
+        2000.0,
+        () => {
+          toast##.classList##remove(Js.string("show"));
+          switch (message) {
+          | Some(_) =>
+            /* Clear after the 0.3s opacity fade so the next copy transitions
+               from empty text again without shrinking the toast mid-fade. */
+            let clear_id =
+              Dom_html.window##setTimeout(
+                Js.wrap_callback(() => set_text("")),
+                Js.float(300.0),
+              );
+            Hashtbl.set(copy_toast_timers, ~key=id, ~data=[clear_id]);
+          | None => Hashtbl.remove(copy_toast_timers, id)
+          };
+        },
+      );
       Hashtbl.set(copy_toast_timers, ~key=id, ~data=timers^);
     },
   );

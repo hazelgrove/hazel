@@ -245,7 +245,7 @@ let kv_save = (key: string, value: string): unit =>
     Option.iter(batch, ~f=b => b.remaining = b.remaining + 1);
     let settled_once = ref(false);
     let settle = (~ok: bool) =>
-      if (!settled_once^) {
+      if (! settled_once^) {
         settled_once := true;
         if (ok) {
           kv_committed(key, value);
