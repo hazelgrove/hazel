@@ -95,7 +95,7 @@ let exercises_keep_indentation = () => {
    of each lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
 let tutorials_keep_indentation = () =>
-  List.zip_exn(Web.TutorialText.all, Tutorialslides.Slides.all)
+  List.zip_exn(Web.TutorialText.all(), Tutorialslides.Slides.all)
   |> List.iter(~f=((lesson: Web.Tutorial.spec, (rel, raw))) => {
        let source_lines = String.split(raw, ~on='\n');
        let check_editor = (part, z) =>
