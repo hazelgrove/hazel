@@ -260,7 +260,10 @@ So `poly a -> poly b -> …` names both, `let (f, g) : (poly a -> …, poly a ->
 (…, …)` names each `a` in its own entry, and a `poly` further inside, as in
 `[poly a -> a -> a]`, names nothing: who needs its variable writes the `typfun`,
 as the error says. Where the definition writes `typfun b` for `poly a`, the
-variable is `b`, and `a` is an error that says so (`Ctx.Called`).
+variable is `b`, and `a` is an error that says so (`Ctx.Called`). After a `let a`
+or `module a` in the definition, `a.t` is a type of that module, but `a` alone
+still counts as a use of the variable, also in the rare case that the module has
+types and `a` means them: the `typfun` then goes around the whole definition.
 
 A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
 the name of the `poly` into scope, unless the `poly` is the annotation's

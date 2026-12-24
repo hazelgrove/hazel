@@ -626,7 +626,7 @@ and gen_around =
     let uses =
       List.filter(used, ~f=writable(env))
       |> List.concat_map(~f=v =>
-           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17], ~f=i =>
+           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18], ~f=i =>
              (i, name_of(v), v)
            )
          );
@@ -810,18 +810,56 @@ and gen_around =
         rest(rs),
         same(")"),
       ]);
-    /* The name is a module's. */
+    /* The name is also that of a module with types, whose type is no use, */
     | 16 =>
+      let n = fresh(counter, "N");
+      let (modules, t) =
+        Gen.oneof_list(
+          [
+            ("let " ++ a ++ " = { type T = Int }", ".T"),
+            ("module " ++ a ++ " = { type T = Int }", ".T"),
+            ("module " ++ a ++ " = { module P = { type T = Int } }", ".P.T"),
+            (
+              "module " ++ n ++ " = { type T = Int } in let " ++ a ++ " = " ++ n,
+              ".T",
+            ),
+          ],
+          rs,
+        );
       around(
         "(let "
         ++ fresh(counter, "m")
-        ++ " = (let "
+        ++ " = ("
+        ++ modules
+        ++ " in (1 : "
         ++ a
-        ++ " = { type T = Int } in (1 : "
-        ++ a
-        ++ ".T)) in ",
+        ++ t
+        ++ ")) in ",
         ")",
-      )
+      );
+    /* or of a module or a value without any, beside which it is one. */
+    | 18 =>
+      let n = fresh(counter, "N");
+      let value =
+        Gen.oneof_list(
+          [
+            "let " ++ a ++ " = 1",
+            "let " ++ a ++ " = { let x = 1 }",
+            "module " ++ a ++ " = { module P = { let x = 1 } }",
+            "module " ++ n ++ " = { let x = 1 } in let " ++ a ++ " = " ++ n,
+          ],
+          rs,
+        );
+      around(
+        "(let "
+        ++ fresh(counter, "m")
+        ++ " = ("
+        ++ value
+        ++ " in ([] : ["
+        ++ a
+        ++ "])) in ",
+        ")",
+      );
     /* 11 */
     | _ => inner(env, rs)
     };

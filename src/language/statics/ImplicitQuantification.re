@@ -556,11 +556,10 @@ let rec annotated_parts =
   | _ => [(def, outermost(ty))]
   };
 
-/* Type names, each with the variable, if any, that `let a = m` has it from: `a`
-   is then the name of a type if `m` is a module with types. */
+/* Type names, each with whether it stands before a dot, as `a` does in `a.t`. */
 module Names =
   Stdlib.Set.Make({
-    type t = (TyVar.t, option(string));
+    type t = (TyVar.t, bool);
     let compare = Poly.compare;
   });
 let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
@@ -570,18 +569,6 @@ let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
    again for each definition that it is nested in, and for each curried `poly`
    around it. */
 let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
-
-/* Whether an item gives its module a type. */
-let has_type = (item: Mod.t): bool =>
-  switch (item.term) {
-  | ModType(_)
-  | ModuleMod(_) => true
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | ModLet(_)
-  | ModExp(_) => false
-  };
 
 /* The type names in [body] that neither [tp] nor anything in it binds. */
 let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
@@ -598,30 +585,16 @@ and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
   | None => Names.union(names_in(Typ(def)), after)
   }
 /* [line], which binds [names] and annotates [def] with [ty], and [def], with the
-   names in what comes after them: there, the name of a module with types is a
-   type's too (ModuleHelpers.definition_type_exports). */
+   names in what comes after them. If one of [names] is `a`, `a.t` is there a type
+   of that module, as a type variable has none. */
 and names_from_def =
     (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
     : Names.t => {
-  let from_def = (x, (name, from)) =>
-    if (String.equal(Option.value(from, ~default=TyVar.written(name)), x)) {
-      switch (Exp.strip_wrappers(def).term) {
-      | Module(items) when List.exists(items, ~f=has_type) => None
-      | Var(m)
-      | Constructor(m, _) => Some((name, Some(m)))
-      /* no module, or one without types */
-      | _ => Some((name, None))
-      };
-    } else {
-      Some((name, from));
-    };
-  let after =
-    List.fold(names, ~init=after, ~f=(after, x) =>
-      Names.filter_map(from_def(x), after)
-    );
+  let is_module = ((x, before_dot)) =>
+    before_dot && List.mem(names, TyVar.written(x), ~equal=String.equal);
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.union(names_in(line), after),
+    ~init=Names.(union(names_in(line), filter(x => !is_module(x), after))),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
     |> except(_, List.map(variables, ~f=fst))
@@ -721,7 +694,9 @@ and compute_names_in = (part: Any.t): Names.t => {
   };
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
-    | Var(x) => add(Names.singleton((x, None)))
+    | Var(x) => add(Names.singleton((x, false)))
+    | ProdProjection({ term: Var(x), _ }, _) =>
+      add(Names.singleton((x, true)))
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
@@ -1067,11 +1042,6 @@ let call_otherwise =
     },
   );
 
-/* As ModuleHelpers.definition_type_exports has it for a name. */
-let is_module_with_types = (ctx: Ctx.t, m: string): bool =>
-  Option.is_some(Ctx.lookup_var(ctx, m))
-  && Ctx.is_alias(ctx, TyVar.of_written(m));
-
 /* [own] comes first: what an item of a module binds itself is matched with
    the `poly` of its signature's line as a written `typfun` would be. */
 let wrap_exp =
@@ -1114,9 +1084,8 @@ let wrap_exp =
           && List.exists(
                others,
                ~f=other => {
-                 let is_used = ((x, from)) =>
-                   List.mem(names, x, ~equal=TyVar.equal)
-                   && !Option.exists(from, ~f=is_module_with_types(ctx));
+                 let is_used = ((x, _)) =>
+                   List.mem(names, x, ~equal=TyVar.equal);
                  Names.exists(is_used, names_in(other));
                },
              );

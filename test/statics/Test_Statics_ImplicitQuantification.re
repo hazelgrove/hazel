@@ -2052,10 +2052,7 @@ let y : O.I.T = ? in y|},
             ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) -> x) in id in f@<Bool>(true)|},
             id
             ++ {|let f : a -> a = let m = (let a = { type T = Int } in (1 : a.T)) in id in f@<Bool>(true)|},
-            /* A module's name is a type's in what follows it. */
-            id
-            ++ {|let f : a -> a = let _ = (module a = { type T = Int } in let _ : a = ? in 1) in id in f@<Bool>(true)|},
-            /* So is a second name for one, wherever the module is (2955/F47). */
+            /* The module can have the name from another (2955/F47). */
             "module N = { type t = Int; let x = 1 } in "
             ++ id
             ++ {|let f : a -> a = let _ = (let a = N in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
@@ -2064,8 +2061,12 @@ let y : O.I.T = ? in y|},
             ++ {|let f : a -> a = let _ = (module b = N in let a = b in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
             id
             ++ {|let f : a -> a = let _ = (module N = { type t = Int } in let a = N in let y : a.t = 1 in 1) in id in f@<Int>(1)|},
-            /* That of anything else is not. */
+            /* Without a dot it is a use, whatever `a` is (2955/F51). */
             "let n = 1 in " ++ used("let _ = (let a = n in ([] : [a]))"),
+            used("let _ = (let a = { let x = 1 } in ([] : [a]))"),
+            used(
+              "let _ = (module a = { module P = { let x = 1 } } in ([] : [a]))",
+            ),
             /* Uses in the types of signatures and in propositions count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),
