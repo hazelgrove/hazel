@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://localhost:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -148,19 +148,23 @@ ci:
 	dune build @runtest @test-perf --force
 
 # All of Fast checks. In one dune run, so that a failure of either half does not
-# hide the other.
+# hide the other. --force so that running it again runs the tests again.
 ci-quick:
-	dune build @test-quick @test-perf --profile dev --instrument-with bisect_ppx --force
+	dune build @test-quick @test-perf --profile dev --force
 
 # The two halves, which Fast checks runs as a step each. test-quick is alcotest's
 # -q filter, which skips the Slow-tagged QCheck tests that dominate the suite's
-# runtime; it is instrumented because Fast checks uploads this run's coverage.
-# test-perf gains nothing from that, but with the same flags it reuses the build.
+# runtime.
 ci-test-quick:
-	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
+	dune build @test-quick --profile dev
 
 ci-test-perf:
-	dune build @test-perf --profile dev --instrument-with bisect_ppx --force
+	dune build @test-perf --profile dev
+
+# CI's Coverage job: the quick tests again, instrumented. --force so that every
+# test runs and leaves its counts, whatever _build already holds.
+ci-coverage:
+	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
@@ -175,7 +179,7 @@ ci-check:
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and
 # max_fail by QCHECK_LONG_FACTOR -- which the caller sets, so with it unset this
 # is just `ci` without the performance tests. No bisect_ppx: coverage is the
-# per-push `ci-test-quick` run's job, and instrumenting only makes a multi-hour
+# per-push `ci-coverage` run's job, and instrumenting only makes a multi-hour
 # run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
