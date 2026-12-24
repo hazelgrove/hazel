@@ -39,6 +39,6 @@ let refine: (('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)) => t('a);
 let match_synswitch:
   (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
 let equal: (('a, 'a) => bool, t('a), t('a)) => bool;
-let map: (option('a) => option('a), t('a)) => t('a);
+/* Every type in the sum, those of its bad entries too. */
 let map_preserving: ('a => 'b, t('a)) => t('b);
 let get_entry: (string, list(variant('a))) => option(option('a));

@@ -94,9 +94,9 @@ let free_variables = (f, m) =>
     m,
     ~f=
       fun
-      | Variant(_, _, Some(value)) => f(value)
-      | Variant(_, _, None)
-      | BadEntry(_) => [],
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
   );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
@@ -226,16 +226,6 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
     )
   | _ => false
   };
-};
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
