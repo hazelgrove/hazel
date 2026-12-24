@@ -298,12 +298,12 @@ let sweep = (z: Zipper.t): list(string) =>
 
 let check_sweep = (name, z) =>
   test_case(name ++ ": faithful + drawn at every caret", `Quick, () =>
-    check(list(string), name, [], sweep(z))
+    check(list(string), name, [], sweep(Lazy.force(z)))
   );
 
 let check_tab = (name, ~expected, z) =>
   test_case(name ++ ": tab types " ++ String.escaped(expected), `Quick, () =>
-    check(option(string), name, Some(expected), tab_head(z))
+    check(option(string), name, Some(expected), tab_head(Lazy.force(z)))
   );
 
 /* strip the auto-indent of the caret's line (Enter indents; fuzz
@@ -316,21 +316,26 @@ let rec dedent = (z: Zipper.t): Zipper.t =>
   };
 
 /* andrew's program: a let over a case over an if, mid-entry after
-   `then 4` */
+   `then 4`. These states are lazy: typing them takes longer than listing
+   the tests. */
+let typed = s => lazy(type_string(Zipper.init(), s));
 let stack =
-  type_string(
-    Zipper.init(),
+  typed(
     "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
   );
-let stack_enter = apply(stack, Insert("\n"));
-let stack_blank = apply(stack_enter, Insert("\n"));
+let after = (z, f) => lazy(f(Lazy.force(z)));
+let stack_enter = after(stack, apply(_, Insert("\n")));
+let stack_blank = after(stack_enter, apply(_, Insert("\n")));
 let stack_col0 =
-  apply(
-    apply(stack_enter, Destruct(Local(Left, ByChar))),
-    Destruct(Local(Left, ByChar)),
+  after(stack_enter, z =>
+    apply(
+      apply(z, Destruct(Local(Left, ByChar))),
+      Destruct(Local(Left, ByChar)),
+    )
   );
-let stack_mid_indent = apply(stack_enter, Move(Local(Left, ByChar)));
-let stack_witness = type_string(stack_enter, "e");
+let stack_mid_indent =
+  after(stack_enter, apply(_, Move(Local(Left, ByChar))));
+let stack_witness = after(stack_enter, type_string(_, "e"));
 
 let curated = [
   check_tab("stack after 4", ~expected=" else ", stack),
@@ -355,33 +360,24 @@ let curated = [
   check_tab(
     "stranded ) inside [: tab closes the list",
     ~expected="]",
-    type_string(Zipper.init(), "[?)"),
+    typed("[?)"),
   ),
   check_sweep("stack after 4", stack),
   check_sweep("stack, Enter", stack_enter),
   check_sweep("stack, blank line", stack_blank),
   check_sweep("stack, Enter, typed e", stack_witness),
-  check_sweep("stranded ) inside [", type_string(Zipper.init(), "[?)")),
-  check_sweep("stranded ] inside (", type_string(Zipper.init(), "(?]")),
-  check_sweep("stranded closer 1]", type_string(Zipper.init(), "1]")),
-  check_sweep(
-    "incomplete let inside a closed list",
-    type_string(Zipper.init(), "[let x = 1]"),
-  ),
-  check_sweep(
-    "junction drop: = at the grout",
-    type_string(Zipper.init(), "let x 1 in x"),
-  ),
+  check_sweep("stranded ) inside [", typed("[?)")),
+  check_sweep("stranded ] inside (", typed("(?]")),
+  check_sweep("stranded closer 1]", typed("1]")),
+  check_sweep("incomplete let inside a closed list", typed("[let x = 1]")),
+  check_sweep("junction drop: = at the grout", typed("let x 1 in x")),
   check_sweep(
     "nested case under let, rule body",
-    type_string(
-      Zipper.init(),
-      "let x = case true\n| false => case false\n| true => 1",
-    ),
+    typed("let x = case true\n| false => case false\n| true => 1"),
   ),
   check_sweep(
     "if under rule with content below",
-    type_string(Zipper.init(), "let f =\ncase 0\n| 0 =>\nif \n\n1"),
+    typed("let f =\ncase 0\n| 0 =>\nif \n\n1"),
   ),
   /* two stranded closers: a TYPED ( pairs with the most recently
      stranded ) (backpack order), the bubble pairs positionally — so
@@ -431,10 +427,7 @@ let curated = [
   /* coalescing geometry (fuzz-found): the merged bubble is drawn at
      the owned member's pin, not the group's leftmost — overlap must
      be judged there, or the redrawn bubble lands on a neighbor */
-  check_sweep(
-    "overlap judged at the drawn pin",
-    type_string(Zipper.init(), "(?:(?] 1"),
-  ),
+  check_sweep("overlap judged at the drawn pin", typed("(?:(?] 1")),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action

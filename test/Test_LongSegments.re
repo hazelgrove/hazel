@@ -20,15 +20,19 @@ let linebreak = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
 
 let repeat = (mk: unit => Segment.t): Segment.t =>
   List.concat(List.init(n / 2, ~f=_ => mk()));
-let words = repeat(() => [tile(["a"]), space()]);
-let lines = repeat(() => [linebreak(), space()]);
-let definition = [opening(["let", "=", "in"]), ...words];
+/* The segments are lazy: making them takes much longer than listing the
+   tests, which every test process does. */
+let words = lazy(repeat(() => [tile(["a"]), space()]));
+let lines = lazy(repeat(() => [linebreak(), space()]));
+let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
 /* Definitions with neither `=` nor `in`, one on each line */
 let unfinished =
-  List.concat(
-    List.init(n, ~f=_ =>
-      [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
-    ),
+  lazy(
+    List.concat(
+      List.init(n, ~f=_ =>
+        [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
+      ),
+    )
   );
 
 let safe = (name, f) =>
@@ -38,7 +42,8 @@ let safe = (name, f) =>
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
   );
-let on_each = (segs, f, ()) => List.iter(~f=seg => ignore(f(seg)), segs);
+let on_each = (segs, f, ()) =>
+  List.iter(~f=seg => ignore(f(Lazy.force(seg))), segs);
 
 let remold_tests =
   List.map(
@@ -61,8 +66,8 @@ let tests = (
       "remold a pattern and a type inside an expression",
       on_each(
         [
-          [tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])],
-          [opening(["fun", "->"]), ...words],
+          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
+          lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
         Segment.remold(_, Sort.Exp),
       ),
@@ -91,7 +96,7 @@ let tests = (
     ),
     safe(
       "re-indent a new line, as after a paste",
-      on_each([[linebreak(), ...words]], seg =>
+      on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
         LocalReformat.go_region(
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
@@ -103,8 +108,10 @@ let tests = (
       on_each(
         [
           unfinished,
-          List.concat_map(unfinished, ~f=p =>
-            Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+          lazy(
+            List.concat_map(Lazy.force(unfinished), ~f=p =>
+              Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+            )
           ),
         ],
         CanonicalCompletion.partition_segment(_),
