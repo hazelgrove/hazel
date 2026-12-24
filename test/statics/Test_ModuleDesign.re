@@ -624,6 +624,21 @@ let wide_modules = {
       Runs("?:Int"),
     ),
     (
+      "a hole item in the module's signature",
+      "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in (m : { let x : Int; let y : Int })",
+      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a hole item in the module's signature, at a let",
+      "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in let a : { let x : Int; let y : Int } = m in a",
+      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a hole item in a nested module's signature",
+      "let m : { module N : { let h : Int; let x : Int; ? } } = { module N = { let h = 1; let x = 2; ? } } in (m : { module N : { let x : Int; let y : Int } })",
+      Runs_around_a_hole("{ module N = { let x = 2; let y = ?:Int } }"),
+    ),
+    (
       "a name that is a hole",
       "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
       Runs("({ let h = 1 }:{ let x:Int }).x"),
