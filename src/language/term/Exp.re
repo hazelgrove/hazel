@@ -49,13 +49,14 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal_settings =
-  Equality.{
-    ...syntactic_settings,
-    ignore_parens: true,
-    ignore_projectors: true,
-  };
-let fast_equal_eq = Equality.equality(fast_equal_settings);
+let fast_equal_eq =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  );
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
@@ -64,15 +65,15 @@ type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace = (e: t): list(annotation_entry) =>
   Equality.annotation_trace(Exp(e));
 
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant, or lexeme-only and completion-only edits serve stale results
-   (cf. IncrEval.reuse_check). */
-let fast_equal_eq_with_annotations = Equality.with_annotations(fast_equal_eq);
-let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
-let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
+/* Syntactic equality plus annotation_trace (preserving parentheses and
+   projectors, as Pat/Mod/Sig/Any do). Recompute/caching gates must use this
+   variant, or projector-model, moved-parens, lexeme-only and completion-only
+   edits serve stale results (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.exp;
+let fast_equal_typ_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let fast_equal_with_annotations_remembering = () =>
-  Equality.exp_with_annotations_remembering(fast_equal_settings);
+  Equality.exp_with_annotations_remembering(Equality.syntactic_settings);
 
 let temp: term => t = term => {
   term,

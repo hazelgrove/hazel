@@ -2202,6 +2202,136 @@ let lexeme_edit_test =
     },
   );
 
+/* A fold projector's label/model and parentheses placement show in an
+ * unevaluated function body or pattern, so editing them must invalidate reuse
+ * rather than serving the cached closure. */
+let test_projector_and_parens_edit = () => {
+  let make_fold = (label: string, inner: Exp.t): Exp.t =>
+    IdTagged.FreshGrammar.Exp.projector(
+      {
+        kind: ProjectorCore.Kind.Fold,
+        model: Printf.sprintf({|((text "%s"))|}, label),
+      },
+      inner,
+    );
+  let exp1 =
+    IdTagged.FreshGrammar.Exp.let_(
+      IdTagged.FreshGrammar.Pat.var("f"),
+      IdTagged.FreshGrammar.Exp.fn(
+        IdTagged.FreshGrammar.Pat.var("x"),
+        make_fold("old_label", IdTagged.FreshGrammar.Exp.var("x")),
+        None,
+        None,
+      ),
+      IdTagged.FreshGrammar.Exp.var("f"),
+    );
+  let exp2 =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Projector({ kind, _ }, inner) => {
+              ...e,
+              term:
+                Projector(
+                  {
+                    kind,
+                    model: {|((text "new_label"))|},
+                  },
+                  inner,
+                ),
+            }
+          /* Only the fold projector is edited; every other form recurses. */
+          | _ => continue(e)
+          },
+      exp1,
+    );
+  let exp3 =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Projector(_, inner) => {
+              ...e,
+              term: Parens(inner),
+            }
+          /* Only the fold projector is replaced; every other form recurses. */
+          | _ => continue(e)
+          },
+      exp1,
+    );
+  let check_syntactic = (label, before_exp, after_exp) => {
+    let (_, _, prev) = eval_incr(before_exp);
+    let (fresh, _, _) = eval_incr(after_exp);
+    let (reused, _, _) = eval_incr(~prev, after_exp);
+    check(
+      bool,
+      label ++ ": incremental matches fresh syntactically",
+      true,
+      Equality.syntactic.exp(fresh, reused),
+    );
+  };
+  check_syntactic("fold model edit", exp1, exp2);
+  check_syntactic("fold replaced by parens", exp1, exp3);
+
+  let parens1 = parse_exp("let f = fun (x, y) -> (x) + y in f");
+  let parens2 =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | BinOp(op, { term: Parens(a), _ }, b) => {
+              ...e,
+              term: BinOp(op, a, IdTagged.FreshGrammar.Exp.parens(b)),
+            }
+          /* Only the binary expression's parens move; every other form recurses. */
+          | _ => continue(e)
+          },
+      parens1,
+    );
+  check_syntactic("moved parens", parens1, parens2);
+
+  let pat_fold1 =
+    IdTagged.FreshGrammar.Exp.let_(
+      IdTagged.FreshGrammar.Pat.var("f"),
+      IdTagged.FreshGrammar.Exp.fn(
+        IdTagged.FreshGrammar.Pat.projector(
+          {
+            kind: ProjectorCore.Kind.Fold,
+            model: {|((text "p_old"))|},
+          },
+          IdTagged.FreshGrammar.Pat.var("x"),
+        ),
+        IdTagged.FreshGrammar.Exp.var("x"),
+        None,
+        None,
+      ),
+      IdTagged.FreshGrammar.Exp.var("f"),
+    );
+  let pat_fold2 =
+    TermBase.Exp.map_term(
+      ~f_pat=
+        (continue, p: Pat.t) =>
+          switch (p.term) {
+          | Projector({ kind, _ }, inner) => {
+              ...p,
+              term:
+                Projector(
+                  {
+                    kind,
+                    model: {|((text "p_new"))|},
+                  },
+                  inner,
+                ),
+            }
+          /* Only the pattern fold projector is edited; every other form recurses. */
+          | _ => continue(p)
+          },
+      pat_fold1,
+    );
+  check_syntactic("pattern fold model edit", pat_fold1, pat_fold2);
+};
+
 /* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
 let test_malformed_type_pattern_edit = () => {
   let exp = parse_exp("let f = typfun a b -> 1 in f");
@@ -3602,6 +3732,11 @@ let tests = (
       test_quoted_variables_are_free,
     ),
     lexeme_edit_test,
+    test_case(
+      "Editing a fold projector or moving parens re-evaluates it",
+      `Quick,
+      test_projector_and_parens_edit,
+    ),
     test_case(
       "Editing a piece of a malformed type pattern re-evaluates it",
       `Quick,
