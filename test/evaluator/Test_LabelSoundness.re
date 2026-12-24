@@ -7,8 +7,10 @@
      ends in some value, unless one of type `?` has not got what is asked of
      it.
    - Coverage: an arm marked Redundant never gives the result, whatever the label
-     holes of the arms are filled with. Of arms with more than two holes, whose
-     fillings are many, only the program as it is is run.
+     holes of the arms' tuples are filled with. Those of types in the arms are
+     left as they are, as a label there may give one to the tuples beside it in a
+     list. With more than two holes to fill, whose fillings are many, only the
+     program as it is is run.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
    - Filling: if a program with a label hole gives a finished value, every
@@ -348,17 +350,27 @@ let result = (src: string): option(Exp.t) => {
   has_errors(map) ? None : Some(evaluate(elab));
 };
 
-/* Every way to fill the label holes of a program */
-let rec fills = (src: string): list(string) =>
-  switch (String.substr_index(src, ~pattern="?=")) {
+/* Every way to fill the label holes of a program, or only those of entries
+   that start with one of `values` */
+let rec fills = (~values=[""], src: string): list(string) => {
+  let hole = v => "?=" ++ v;
+  switch (
+    List.find(values, ~f=v => String.is_substring(src, ~substring=hole(v)))
+  ) {
   | None => [src]
-  | Some(_) =>
+  | Some(v) =>
     List.concat_map(["a", "b", "c", "_"], ~f=label =>
       fills(
-        String.substr_replace_first(src, ~pattern="?=", ~with_=label ++ "="),
+        ~values,
+        String.substr_replace_first(
+          src,
+          ~pattern=hole(v),
+          ~with_=label ++ "=" ++ v,
+        ),
       )
     )
   };
+};
 
 /* Which arms of its case are marked Redundant */
 let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
@@ -414,15 +426,21 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
     let redundant = marked_arms(map, exp);
     let marked_and_run = v =>
       List.findi(redundant, ~f=(i, marked) => marked && runs(v, i));
+    /* The variables of the arms' tuples, which no type starts with */
+    let values = ["p", "q"];
+    let holes =
+      List.sum((module Int), values, ~f=v =>
+        List.length(
+          String.substr_index_all(
+            arms,
+            ~may_overlap=false,
+            ~pattern="?=" ++ v,
+          ),
+        )
+      );
     let filled =
-      List.exists(redundant, ~f=Fn.id)
-      && List.length(
-           String.substr_index_all(arms, ~may_overlap=false, ~pattern="?="),
-         )
-      <= 2
-        ? List.map(fills(arms), ~f=program)
-          |> List.filter(~f=src' => !String.equal(src, src'))
-        : [];
+      List.exists(redundant, ~f=Fn.id) && holes > 0 && holes <= 2
+        ? List.map(fills(~values, arms), ~f=program) : [];
     let results =
       [(src, Some(evaluate(elab)))]
       @ List.map(filled, ~f=src => (src, result(src)));
