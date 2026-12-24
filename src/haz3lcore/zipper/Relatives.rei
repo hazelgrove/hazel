@@ -13,5 +13,6 @@ let sort: (~root: Sort.t, t) => Sort.t;
 let remold: (t, Sort.t) => t;
 let regrout: (Util.Direction.t, t) => t;
 let settle: (~was: Segment.t, ~root: Sort.t, t) => t;
+let set_free: (~root: Sort.t, t) => option(t);
 let absorb: (Ancestor.t, Siblings.t) => option((Ancestor.t, Siblings.t));
 let reassemble: t => t;
