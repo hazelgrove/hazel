@@ -533,7 +533,9 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       annotation:
         switch (term) {
         | Atom(a) => annotation_of_atom(exp.annotation, a)
-        | _ => exp.annotation /* only an atom has a spelling of its own */
+        /* Any other spelling says what the term is (a hole, an unknown
+           operator), so it stays. */
+        | _ => exp.annotation
         },
       term,
     };
@@ -1410,7 +1412,9 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
       annotation:
         switch (term) {
         | Atom(a) => annotation_of_atom(pat.annotation, a)
-        | _ => pat.annotation /* only an atom has a spelling of its own */
+        /* Any other spelling says what the term is (a hole, an unknown
+           operator), so it stays. */
+        | _ => pat.annotation
         },
       term,
     };
