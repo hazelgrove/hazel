@@ -175,7 +175,9 @@ for ((i = 0; i < SHARDS; i++)); do
   # The system may now give its id to another process, which the trap must spare.
   unset "pids[i]"
   codes[i]=$code
-  if [ "$code" -eq 0 ]; then
+  # perf exits with 0 also when a signal killed the tests, which then left no
+  # report.
+  if [ "$code" -eq 0 ] && [ -s "$SHARD_DIR/$i.xml" ]; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
     echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
   else
