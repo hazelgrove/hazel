@@ -396,7 +396,7 @@ let exercises = {
 let check_selection = (mode, ~pos, ~edit, ~expected) =>
   with_clean_store(() => {
     let page =
-      Page.Store.load()
+      OneLessonPage.first()
       |> mode.enter
       |> page_update(
            mode.edit(DerivationExercise.add_premise(~pos=goal, ~index=0)),
