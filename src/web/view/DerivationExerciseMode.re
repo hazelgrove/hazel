@@ -108,13 +108,18 @@ module Model = {
     );
   };
 
-  let unpersist = (~instructor_mode, persistent: persistent, spec) => {
-    ignore(spec);
-    let spec =
+  /* Saved state only restores the editors. `spec` stays the registered one,
+     which scoring reads. */
+  let unpersist =
+      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
+    let saved =
       DerivationExercise.mapi(persistent, pos =>
         PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
       );
-    of_spec(~instructor_mode, spec);
+    {
+      ...of_spec(~settings, ~instructor_mode, saved),
+      spec,
+    };
   };
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
@@ -202,7 +207,7 @@ module Update = {
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
     | Refresh
-    | ResetExercise;
+    | RefreshStatics;
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -279,66 +284,98 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action))
-        when Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model) =>
-      let editor =
-        DerivationExercise.main_editor_of_state(
-          ~selection=pos,
-          model.editors,
-        );
-      let* new_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        editor
-        |> CodeEditable.Model.mk
-        |> CodeEditable.Update.update(~settings, action);
-      {
-        ...model,
-        pos,
-        editors:
-          DerivationExercise.put_main_editor(
-            ~selection=pos,
-            model.editors,
-            new_editor.editor,
-          ),
-      };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          DerivationExercise.main_editor_of_state(
-            ~selection=pos,
-            model.editors,
-          );
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          pos,
-          editors:
-            DerivationExercise.put_main_editor(
-              ~selection=pos,
-              model.editors,
-              new_editor.editor,
-            ),
-        };
-      | None => Updated.return_quiet(model)
-      }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      /* A result computed before a tree-shape edit may name a cell that is
-         gone; drop it, as calculate re-evaluates the current cells. */
+    | Editor(pos, cell_action) =>
+      /* An edit or late worker result may name a cell that a tree-shape edit
+         removed, or an abbreviation leaf (which has no cell); drop it. */
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
-        let* new_cell = CellEditor.Update.update(~settings, action, cell);
-        {
-          ...model,
-          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
+        let editable =
+          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model);
+        switch (cell_action) {
+        | MainEditor(action) when editable =>
+          let editor =
+            DerivationExercise.main_editor_of_state(
+              ~selection=pos,
+              model.editors,
+            );
+          /* Update the cell's own model, not a fresh one: statics, dynamics
+             and the context menu live there, and actions like completion,
+             go-to-definition and the context menu read and write them. */
+          let* new_code_editor =
+            // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
+            {
+              ...cell.editor,
+              editor,
+            }
+            |> CodeEditable.Update.update(~settings, action);
+          {
+            ...model,
+            pos,
+            editors:
+              DerivationExercise.put_main_editor(
+                ~selection=pos,
+                model.editors,
+                new_code_editor.editor,
+              ),
+            cells:
+              DerivationExercise.put_stitched(
+                pos,
+                model.cells,
+                {
+                  ...cell,
+                  editor: new_code_editor,
+                },
+              ),
+          };
+        | MainEditor(action) =>
+          switch (CodeSelectable.Update.convert_action(action)) {
+          | Some(action) =>
+            let editor =
+              DerivationExercise.main_editor_of_state(
+                ~selection=pos,
+                model.editors,
+              );
+            let* new_editor =
+              // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
+              {
+                ...cell.editor,
+                editor,
+              }
+              |> CodeSelectable.Update.update(~settings, action);
+            {
+              ...model,
+              pos,
+              editors:
+                DerivationExercise.put_main_editor(
+                  ~selection=pos,
+                  model.editors,
+                  new_editor.editor,
+                ),
+            };
+          | None => Updated.return_quiet(model)
+          }
+        | ResultAction(result_action) as action =>
+          /* `EvalResult.Update.applies_to_read_only` classifies every
+             constructor exhaustively, so any future result action must be
+             decided there; everything it rejects is invalid on a read-only
+             cell, matching CodeExerciseMode and TutorialMode. */
+          if (editable
+              || EvalResult.Update.applies_to_read_only(result_action)) {
+            let* new_cell = CellEditor.Update.update(~settings, action, cell);
+            {
+              ...model,
+              cells:
+                DerivationExercise.put_stitched(pos, model.cells, new_cell),
+            };
+          } else {
+            Updated.raise_invalid_action(model);
+          }
         };
       }
-    | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
+    | RefreshStatics =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
@@ -356,16 +393,6 @@ module Update = {
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     | Refresh => Updated.return(~historic=false, model)
-    | ResetExercise =>
-      let new_editors =
-        DerivationExercise.mapi(model.spec, pos =>
-          Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return;
     };
   };
 
@@ -378,6 +405,10 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
+        schedule_action(RefreshStatics)
+      );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -410,6 +441,7 @@ module Update = {
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
+               ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
