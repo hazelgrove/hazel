@@ -58,9 +58,8 @@
   stroke: var(--statics-arm) !important;
 }
 .code-deco .refractors svg path.child-line.repl {
-  stroke: var(--border-strong) !important;
+  stroke: var(--border-success-muted) !important;
   /* stroke-dasharray: 0.5 2.5; */
-  opacity: 0.25;
 }
 .code-deco .refractors svg path.child-line.repl-indicated {
   stroke: var(--border-success) !important;
@@ -257,6 +256,19 @@
   fill: var(--exp-indicated);
 }
 
+/* An open drawer keeps its chevron when the probe isn't indicated (see
+ * "Nav-bar" below), in a quieter brown: the muted color of the table
+ * drawer's close button. Hovered, it reddens as the indicated chevron
+ * does; :not(:hover) leaves that to the rule below, which this rule
+ * would otherwise outrank. */
+.projector.probe:not(.indicated)
+  .live-offside.drawer-mode
+  .nav-bar
+  .drawer-mode-toggle:not(:hover)
+  .visual {
+  fill: var(--text-muted);
+}
+
 /* target classes, not g:hover, so a wrapping <g> won't redden the whole control */
 .live-offside .nav-bar .nav-left:hover .visual,
 .live-offside .nav-bar .nav-right:hover .visual,
@@ -288,6 +300,19 @@
 .live-offside .ellipsis:hover {
   /* filter: brightness(1.2) saturate(2); */
   scale: 1.4;
+}
+
+/* In the inline row the ⋯ sits on the samples' baseline (.live-offside
+ * aligns its items' baselines, and the count badge leads the samples)
+ * but takes no height of its own. Its glyph isn't in Helvetica Neue,
+ * and the fallback (PingFang SC on macOS) has a tall ascent: at a normal
+ * line height the ⋯'s baseline lay 17px below its top, while beside a
+ * one-row chip the badge's lies 15.7px below the chip's top, so the ⋯
+ * set the row's baseline and pushed the chips 1.3px down whenever it
+ * showed (One mode, or Many past 30 samples). The drawer top-aligns its
+ * items, so there the ⋯ keeps its line box. */
+.offside-wrapper .live-offside .ellipsis {
+  line-height: 0;
 }
 
 .live-offside .sample-groups {
@@ -323,9 +348,14 @@
   line-height: initial;
 } */
 
-/* .projector.probe .sample:first-child .value:hover .code-text {
-  cursor: col-resize;
-} */
+/* Shift-drag resizes a sample (ProbeProj.ResizeCursor): the cursor says
+ * so while Shift is held over a sample, and anywhere during the drag. */
+body.shift-held .live-offside .sample > .value,
+body.shift-held .live-offside .sample > .value *,
+body.sample-resizing,
+body.sample-resizing * {
+  cursor: ew-resize !important;
+}
 
 /* TOKEN BKG. Layout lives on .sample; visual fills live on .value (so
  * they don't bleed into the context-menu when it flows in-line). */
@@ -346,13 +376,17 @@
 }
 
 /* Color layer: background colors + coordinated depth shadow from scheme */
+/* `.value:is(.value.focus, .value.focus *)` is every value in a focused sample.
+ * `.sample:has(.value.focus) .value` says the same, but then the browser styles
+ * all values on the page again, each cell of a table being one, whenever
+ * anything on it changes. */
 .live-offside .sample:has(.value.related-after),
 .live-offside .sample:has(.value.tangent-after) {
   --depth-shadow: var(--sample-below-shadow);
   --bottom-border-clr: var(--sample-below-shadow);
 }
-.live-offside .sample:has(.value.related-after) .value,
-.live-offside .sample:has(.value.tangent-after) .value {
+.live-offside .sample .value:is(.value.related-after, .value.related-after *),
+.live-offside .sample .value:is(.value.tangent-after, .value.tangent-after *) {
   background-color: var(--sample-below-bg);
 }
 .live-offside .sample:has(.value.related-before),
@@ -360,15 +394,15 @@
   --depth-shadow: var(--sample-above-shadow);
   --bottom-border-clr: var(--sample-above-shadow);
 }
-.live-offside .sample:has(.value.related-before) .value,
-.live-offside .sample:has(.value.tangent-before) .value {
+.live-offside .sample .value:is(.value.related-before, .value.related-before *),
+.live-offside .sample .value:is(.value.tangent-before, .value.tangent-before *) {
   background-color: var(--sample-above-bg);
 }
 .live-offside .sample:has(.value.off-focus) {
   --depth-shadow: var(--sample-off-shadow);
   --bottom-border-clr: var(--sample-off-shadow);
 }
-.live-offside .sample:has(.value.off-focus) .value {
+.live-offside .sample .value:is(.value.off-focus, .value.off-focus *) {
   background-color: var(--sample-off-bg);
 }
 .live-offside .sample:has(.value.focus) {
@@ -416,8 +450,11 @@
   /* overflow: hidden; */
 }
 .live-offside.Many
-  .sample:has(.value.unrelated:not(.depth-above):not(.depth-below))
-  .value {
+  .sample
+  .value:is(
+    .value.unrelated:not(.depth-above):not(.depth-below),
+    .value.unrelated:not(.depth-above):not(.depth-below) *
+  ) {
   background-color: var(--sample-off-bg);
 }
 
@@ -506,7 +543,7 @@
   animation: flash-border 1s infinite;
 }
 
-.live-offside .sample:has(.value.focus) .value {
+.live-offside .sample .value:is(.value.focus, .value.focus *) {
   background-color: var(--bkg);
 }
 
@@ -517,17 +554,17 @@
 
 .projector.probe.indicated
   .live-offside:focus
-  .sample:has(.value.focus)
-  .value {
+  .sample
+  .value:is(.value.focus, .value.focus *) {
   outline: 1.5px solid var(--border-error);
   background-color: var(--sample-focus-keyboard-bg);
 }
-.projector.probe.indicated .live-offside .sample:has(.value.focus) .value {
+.projector.probe.indicated .live-offside .sample .value:is(.value.focus, .value.focus *) {
   outline: 1.5px solid var(--border-success);
 }
 
 /* inset on `.value` (outline-offset doesn't inherit) to clear the drawer/cell clippers */
-.below-wrapper .live-offside .sample:has(.value.focus) .value {
+.below-wrapper .live-offside .sample .value:is(.value.focus, .value.focus *) {
   outline-offset: -1.5px;
 }
 
@@ -571,8 +608,10 @@
   color: var(--frame-2) !important;
 } */
 
+/* A bare `…` also has this class. A sample's own color overrides this one, so
+   it shows only in a table, whose cells are on a light ground. */
 .live-offside .value .token.explicit-hole {
-  color: var(--text-inverse);
+  color: var(--token-exp);
   text-shadow: none;
 }
 
@@ -723,10 +762,16 @@
   margin-left: -1em;
   padding-left: 1em;
   padding-right: 1em;
-  border: 1px solid var(--probe-drawer-edge);
-  border-width: 1px 0 0px 0;
-  /* cap at 15 lines (matches DrawerHeight.max_rows) */
-  max-height: calc(15 * var(--line-height) * 1em);
+  /* The probed term's hooked underline dips about a pixel below its line, so
+   * the stripe starts one pixel lower: a transparent top border keeps the
+   * hooks visible, and an inset shadow draws the edge just below them. */
+  border: 0 solid transparent;
+  border-top-width: 2px;
+  background-clip: padding-box;
+  box-shadow: inset 0 1px 0 var(--probe-drawer-edge);
+  /* The rows reserved for it (DrawerHeight.max_rows), and the 3px past them
+   * that a card takes (below) */
+  max-height: calc(15 * var(--row-height-px) + 3px);
   overflow: hidden auto;
 }
 
@@ -782,11 +827,106 @@
   position: relative;
 }
 
-/* Zebra rows alternate with the code background color, so a
- * background-colored last row would blend into the page: close the table
- * with a zebra-colored bottom edge. */
-.below-wrapper .rich-drawer table.table {
-  border-bottom: 1px solid var(--df-zebra-bg);
+/* The table is a card (proj-table.css), edged here in the drawer's color.
+ * ProbeProj reserves one code line per table row (TableRenderer.drawer_rows),
+ * so body rows stay one line tall. The card's top edge lies on the drawer's
+ * edge, the inset line under the stripe's clear 2px top border, so it leaves
+ * the probed term's underline whole; the card then ends about 3px past its
+ * rows, within the next line's leading. */
+.below-wrapper .rich-drawer {
+  --table-card-edge: var(--probe-drawer-edge);
+}
+
+/* Many mode: each sample side by side, as sample chips are, in the rich view
+ * or, if that can't draw it, as text. The indicated sample is live; the
+ * others are previews, dimmed, and a click focuses their sample. */
+.below-wrapper .rich-drawer .rich-samples {
+  display: flex;
+  align-items: flex-start;
+  gap: 2ch;
+}
+
+.below-wrapper .rich-drawer .rich-sample {
+  flex: none;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live) {
+  /* A preview is as tall as the drawer; it stays while the live one scrolls */
+  position: sticky;
+  top: 0;
+  opacity: 0.55;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live):hover {
+  opacity: 0.8;
+}
+
+/* A preview is covered, rather than given `pointer-events: none` and a cursor:
+ * its content would inherit those, so that each move of the focus would have
+ * the browser style two whole tables again. Above their sticky headers
+ * (proj-table.css). */
+.below-wrapper .rich-drawer .rich-sample:not(.live)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--projector-z) + 2);
+  cursor: pointer;
+}
+
+/* A preview's table controls (column ⋮ and the + column) do nothing, so
+ * they are not drawn; keeping their space keeps the table the width of the
+ * live one. */
+.below-wrapper .rich-drawer .rich-sample:not(.live) .closure-nav-button {
+  visibility: hidden;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live) th.add-column-header {
+  color: transparent;
+}
+
+/* Side by side, the column buttons go and come with each move of the focus.
+ * Fading them would paint the page anew for ten frames each time. */
+.below-wrapper .rich-drawer .rich-sample :is(.closure-nav-button, th.add-column-header) {
+  transition: none;
+}
+
+/* What a preview says of the rows it leaves out, in one line of code. */
+.below-wrapper .rich-drawer .table .rows-left-out td {
+  height: var(--row-height-px);
+  color: var(--text-default);
+  font-style: italic;
+}
+
+/* Column ⋮: one step lighter than the labels, always shown. The padding
+ * keeps the button's hit area and hover fill; the negative margins give
+ * it the footprint of the bare glyph, 3px after its label. */
+.below-wrapper .rich-drawer .table th .closure-nav-button {
+  padding: 2px 4px;
+  margin: -2px -4px -2px -1px;
+  background-color: transparent;
+  color: var(--text-accent);
+  font-weight: 600;
+}
+
+.below-wrapper .rich-drawer .table th .closure-nav-button:hover {
+  background-color: var(--df-hover-bg);
+}
+
+/* "+" (add column): a one-line box, so `middle` centers it on the labels. */
+.below-wrapper .rich-drawer .table th.add-column-header {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0 1.2ch;
+}
+
+.below-wrapper .rich-drawer .table th.add-column-header:hover {
+  background-color: var(--df-hover-bg);
+}
+
+/* the filler cell under "+" */
+.below-wrapper .rich-drawer .table td:empty {
+  padding: 0;
 }
 
 /* Reserved rows match content exactly when the rich view fits, so nothing
@@ -950,6 +1090,24 @@
   display: none;
 }
 
+/* The side a menu opens to, set after render from its measured size
+ * (FloatingElement's flip). Down-right is the rule above. Without room
+ * below, the menu hangs from the sample's top edge; without room to the
+ * right, it is right-aligned to the sample; the square corner stays at the
+ * sample. */
+.live-offside .sample-context-menu.open-down-left {
+  border-radius: 0.2em 0 0.2em 0.2em;
+  transform-origin: top right;
+}
+.live-offside .sample-context-menu.open-up-right {
+  border-radius: 0.2em 0.2em 0.2em 0;
+  transform-origin: bottom left;
+}
+.live-offside .sample-context-menu.open-up-left {
+  border-radius: 0.2em 0.2em 0 0.2em;
+  transform-origin: bottom right;
+}
+
 /* Dropdowns are promoted to position:fixed (FloatingElement) to escape
  * the clip of the box a cell's code scrolls in and, in drawer mode,
  * `.below-wrapper`'s; the fixed inline style wins over the absolute rule
@@ -970,13 +1128,17 @@
 }
 
 /* Nav-bar (the consolidated SVG control) is only visible when the
- * probe is indicated — matches the previous nav-arrow precedent.
+ * probe is indicated — matches the previous nav-arrow precedent —
+ * except that an open drawer keeps its toggle (not the step arrows),
+ * so it can be closed without first moving the caret to the probe.
  * The `.hit` rects must be included explicitly: they set
  * `pointer-events: all`, which re-enables them on the descendant even
  * when the parent `.nav-bar` is `pointer-events: none` (per spec). So
  * without this, the bar stays clickable while invisible. */
-.projector.probe:not(.indicated) .nav-bar,
-.projector.probe:not(.indicated) .nav-bar .hit {
+.projector.probe:not(.indicated) .live-offside:not(.drawer-mode) .nav-bar,
+.projector.probe:not(.indicated) .live-offside:not(.drawer-mode) .nav-bar .hit,
+.projector.probe:not(.indicated) .live-offside.drawer-mode :is(.nav-left, .nav-right),
+.projector.probe:not(.indicated) .live-offside.drawer-mode :is(.nav-left, .nav-right) .hit {
   pointer-events: none;
   opacity: 0% !important;
 }
@@ -1011,8 +1173,16 @@
 /* a chip holding rich content centers it as a flex box — as an inline
    box the content rode the text BASELINE, leaving the descender gap
    under the card (0-1px above, ~3px below) */
+/* The chip is a block box, as a text chip is, so .sample is exactly the
+   chip. As an inline-flex box it sat on a line whose strut reached ~3px
+   below the baseline: under a chip with its baseline at its bottom edge
+   (a view whose first box is an svg, a card sprite) .sample was ~3px
+   taller than the chip, and the sample menu, placed after that line,
+   hung that much lower than under text. fit-content keeps the width
+   the inline box had. */
 .value:has(.value-rich) {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   align-items: center;
   justify-content: center;
 }

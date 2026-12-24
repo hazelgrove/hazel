@@ -137,14 +137,15 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) =>
-      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) => TutorialsMode.Model.get_current(m).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
     | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
@@ -166,10 +167,7 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (
-          None,
-          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
-        ),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -246,6 +244,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -253,7 +254,7 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(model.editors));
@@ -363,13 +364,19 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_lessons=TutorialSettings.lessons,
       );
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
@@ -662,6 +669,7 @@ module Update = {
               ~mode=Editors.Model.mode_of(editors),
               ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
+              ~indicated=Cursor.indicated_id(cursor_info),
               cursor_info.info,
             )
           }
@@ -1152,6 +1160,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

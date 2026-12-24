@@ -44,8 +44,7 @@ module Update = {
 
   /* A SetModel is an undo step only if undo would visibly restore
    * something. Probe actions that change only global settings (held
-   * outside the undo snapshot) or a repaint counter return a model that
-   * is the same for history. */
+   * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
       : Updated.t(Model.t) =>
@@ -60,8 +59,7 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model)
-          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
+      | Some(old_model) when String.equal(old_model, new_model) => {
           ...u,
           historic: false,
         }
@@ -96,9 +94,30 @@ module Update = {
     | Structural(_) => u
     };
 
+  /* The actions that ask statics what the term at the caret, or a probed one,
+   * is. Typing asks too, and makes do with what it has: it is what statics
+   * waits for. */
+  let reads_term_info = (action: Action.t): bool =>
+    switch (action) {
+    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Introduce
+    | Select(Term(Current) | Smart(_))
+    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Buffer(Set(TyDi)) => true
+    | _ => false
+    };
+
+  let with_current_statics = (model: Model.t): Model.t => {
+    ...model,
+    statics:
+      CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
-    let perform = (action: Action.t, model: Model.t) =>
+    let perform = (action: Action.t, model: Model.t) => {
+      let model =
+        reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -166,6 +185,7 @@ module Update = {
          )
       |> pin_step(model)
       |> model_step(action, model);
+    };
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
@@ -183,6 +203,15 @@ module Update = {
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
+      /* the menu offers what can be done with the term at the caret */
+      let opens =
+        switch (action) {
+        | Open => true
+        /* the right click */
+        | Toggle => !Model.context_menu_is_open(model)
+        | _ => false
+        };
+      let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,
@@ -733,23 +762,27 @@ module View = {
       };
     /* Sync document-level listeners (click-outside + keyboard) for the
      * context menu. Keys are dispatched at capture phase so the editor's
-     * window-level handler doesn't see them while the menu is open. */
-    ContextMenuListener.sync(
-      ~menu_open=selected && Model.context_menu_is_open(model),
-      ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
-      ~handle_key=
-        key_str =>
-          ContextMenu.WithContext.handle_listener_key(
-            ~info_map=model.statics.info_map,
-            ~elaborated=model.statics.elaborated,
-            ~zipper=model.editor.state.zipper,
-            ~dispatch_menu=a => inject(ContextMenu(a)),
-            ~dispatch_action=perform_from_menu,
-            model.context_menu,
-            key_str,
-          ),
-      (),
-    );
+     * window-level handler doesn't see them while the menu is open. Only the
+     * selected cell draws one, so the other cells have no say. */
+    if (selected) {
+      ContextMenuListener.sync(
+        ~owner=ContextMenu.element_id,
+        ~menu_open=Model.context_menu_is_open(model),
+        ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
+        ~handle_key=
+          key_str =>
+            ContextMenu.WithContext.handle_listener_key(
+              ~info_map=model.statics.info_map,
+              ~elaborated=model.statics.elaborated,
+              ~zipper=model.editor.state.zipper,
+              ~dispatch_menu=a => inject(ContextMenu(a)),
+              ~dispatch_action=perform_from_menu,
+              model.context_menu,
+              key_str,
+            ),
+        (),
+      );
+    };
     let edit_decos =
       selected
         ? deco(
