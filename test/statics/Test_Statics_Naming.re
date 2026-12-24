@@ -609,6 +609,10 @@ let bind_module = m =>
     ~modules=[m],
   );
 
+/* Each `poly` of a program binds a name of its own: a type of a family's
+   definition can come to stand in another, whose variable it would hide. */
+let binders = ref(0);
+
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
   switch (fuel <= 0 ? below(4, rs) : below(14, rs)) {
@@ -622,8 +626,8 @@ let rec gen_type = (~fuel, names, rs): string => {
   | 8 => sprintf("(%s, %s)", sub(names), sub(names))
   | 9 => sprintf("(%s -> %s)", sub(names), sub(names))
   | 10 =>
-    /* Named by how deep it is, as another around it would hide it. */
-    let a = sprintf("a%d", fuel);
+    incr(binders);
+    let a = sprintf("a%d", binders^);
     sprintf("(poly %s -> %s)", a, sub(bind(a, ~types=[a], names)));
   | 11 =>
     let x = pick(["T", "U"], rs);
@@ -747,6 +751,7 @@ let no_names = {
 };
 
 let gen_program = rs => {
+  binders := 0;
   let bindings = (n, names) => gen_bindings(n, names, rs);
   let (before, names) = bindings(1 + below(5, rs), no_names);
   {
@@ -885,6 +890,7 @@ let laws = [
 /* Values at types, one from a block with names of its own, more bindings over
    them, and then an error of each kind whose message shows types. */
 let gen_errors = (rs): string => {
+  binders := 0;
   let bindings = gen_bindings(~abstract=true);
   let (before, names) = bindings(1 + below(4, rs), no_names, rs);
   let ty = names => gen_type(~fuel=2, names, rs);
