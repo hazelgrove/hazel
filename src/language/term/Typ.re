@@ -644,8 +644,7 @@ let is_unnamed = (ty: t): bool =>
   };
 
 /* Whether [ty] or a part of it was written by a name. */
-let has_names: t => bool =
-  somewhere(ty => !is_unnamed(ty));
+let has_names: t => bool = somewhere(ty => !is_unnamed(ty));
 
 let names_disagree: t => bool =
   somewhere(ty =>
@@ -662,9 +661,7 @@ let nameless = (ty: t): t =>
     ? map_term(
         ~f_typ=
           TypWalk.once((continue, ty) =>
-            continue(
-              is_unnamed(ty) ? ty : IdTagged.with_names(Unnamed, ty),
-            )
+            continue(is_unnamed(ty) ? ty : IdTagged.with_names(Unnamed, ty))
           ),
         ty,
       )
@@ -3531,7 +3528,8 @@ let normal_called =
   | Named(_)
   | Disagree(_) =>
     let same_names =
-      IdTagged.IdTag.names_equal_by((a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+      IdTagged.IdTag.names_equal_by(
+        (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
         fast_equal(a.name, b.name) && List.equal(phys_equal, a.args, b.args)
       );
     let known =
@@ -4234,10 +4232,7 @@ and normalize_term =
     normal_called(
       ~forms,
       ~apply,
-      IdTagged.named_within(
-        ~outer=IdTagged.names(ty),
-        IdTagged.named(by),
-      ),
+      IdTagged.named_within(~outer=IdTagged.names(ty), IdTagged.named(by)),
       normal,
     );
   let by_itself = () =>
@@ -7886,7 +7881,8 @@ let definition_of_name = (ctx: Ctx.t, name: t): option(t) =>
          sig_members(~self=path, signature)
          |> List.find_map(~f=(member: Sig.member) =>
               switch (member) {
-              | TypeManifest(l, def) when String.equal(l, label) => Some(def)
+              | TypeManifest(l, def) when String.equal(l, label) =>
+                Some(def)
               | TypeManifest(_)
               | Val(_) => None
               }
@@ -8131,7 +8127,10 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
         | (Some(names), _)
         | (None, Some(names)) => Named(names)
         | (None, None) =>
-          disagree(List.take(of_a, 1) @ List.take(of_b, 1), common(of_a, of_b))
+          disagree(
+            List.take(of_a, 1) @ List.take(of_b, 1),
+            common(of_a, of_b),
+          )
         }
       /* A name that those that disagree all stand for takes away nothing. */
       | (Named(of_a), Disagree({ among, shared })) =>
@@ -8223,7 +8222,8 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
       | Some(Val(label, _) | TypeManifest(label, _)) => Some(label)
       | None => None
       };
-    let is_alike = x => Poly.equal(cls_of_term(term_of(x)), cls_of_term(term));
+    let is_alike = x =>
+      Poly.equal(cls_of_term(term_of(x)), cls_of_term(term));
     /* Of a form that has its parts in one order in both. */
     let (parts_a, parts_b) = {
       let parts_of = x => is_alike(x) ? parts(x) : [];
@@ -8231,6 +8231,56 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
     };
     let nth_part = (i, ty) =>
       part(ty, List.nth(parts_a, i), List.nth(parts_b, i));
+    /* A form that binds, with its body where all three have one variable. */
+    let bound = (tp, body, form: (TPat.t, t) => term) => {
+      let under = (x: t) =>
+        switch (term_of(x)) {
+        | Rec(tp, body)
+        | Poly(tp, body)
+        | TypAbs(tp, body) when is_alike(x) => Some((tp, body))
+        /* `?`, or the same type unrolled. */
+        | _ => None
+        };
+      switch (under(a), under(b)) {
+      | (Some(under_a), Some(under_b)) =>
+        /* The name of the variable is no more decided by the order. */
+        let written = ((tp, _)) =>
+          List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+        let is_first =
+          List.compare(String.compare, written(under_a), written(under_b))
+          <= 0;
+        let bind = ((other, other_body), (tp, body)) =>
+          shared_binders(ctx, other, other_body, tp, body);
+        let in_one =
+          is_first
+            ? bind(under_b, under_a)
+              |> Option.map(~f=((tp, b, a)) => (tp, a, b))
+            : bind(under_a, under_b);
+        switch (in_one) {
+        | Some((shared_tp, a, b)) =>
+          let xs = TPat.tyvars_of(shared_tp);
+          let own = TPat.binders_of(tp);
+          if (List.length(xs) == List.length(own)) {
+            /* Apart from what is free in either, and so in [ty]. */
+            let body =
+              subst_many(List.map(xs, ~f=x => Var(x) |> temp), own, body);
+            let body =
+              part(
+                ~visits=TypWalk.under(xs, visits),
+                ~ctx=bind_apart(ctx, shared_tp),
+                body,
+                Some(a),
+                Some(b),
+              );
+            form(shared_tp, body) |> rewrap;
+          } else {
+            ty;
+          };
+        | None => ty
+        };
+      | (Some(_) | None, _) => ty
+      };
+    };
     switch (term) {
     | List(elem) => List(nth_part(0, elem)) |> rewrap
     | Arrow(t1, t2) => Arrow(nth_part(0, t1), nth_part(1, t2)) |> rewrap
@@ -8240,7 +8290,9 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
       ProdExtension(nth_part(0, t1), nth_part(1, t2)) |> rewrap
     | TypTuple(tys) => TypTuple(List.mapi(tys, ~f=nth_part)) |> rewrap
     | Prod(entries) =>
-      Prod(List.mapi(entries, ~f=(i, entry) => map_entry(nth_part(i), entry)))
+      Prod(
+        List.mapi(entries, ~f=(i, entry) => map_entry(nth_part(i), entry)),
+      )
       |> rewrap
     | Sum(variants) =>
       let argument = (ctr, x) =>
@@ -8264,67 +8316,9 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
         ),
       )
       |> rewrap;
-    | Rec(tp, body)
-    | Poly(tp, body)
-    | TypAbs(tp, body) =>
-      let under = (x: t) =>
-        switch (term_of(x)) {
-        | Rec(tp, body)
-        | Poly(tp, body)
-        | TypAbs(tp, body) when is_alike(x) => Some((tp, body))
-        /* `?`, or the same type unrolled. */
-        | _ => None
-        };
-      switch (under(a), under(b)) {
-      | (Some(under_a), Some(under_b)) =>
-        /* The name of the variable is no more decided by the order. */
-        let written = ((tp, _)) =>
-          List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
-        let is_first =
-          List.compare(String.compare, written(under_a), written(under_b))
-          <= 0;
-        let bind = ((other, other_body), (tp, body)) =>
-          shared_binders(ctx, other, other_body, tp, body);
-        let bound =
-          is_first
-            ? bind(under_b, under_a)
-              |> Option.map(~f=((tp, b, a)) => (tp, a, b))
-            : bind(under_a, under_b);
-        switch (bound) {
-        | Some((shared_tp, a, b)) =>
-          let xs = TPat.tyvars_of(shared_tp);
-          let own = TPat.binders_of(tp);
-          if (List.length(xs) == List.length(own)) {
-            /* Apart from what is free in either, and so in [ty]. */
-            let body =
-              subst_many(
-                List.map(xs, ~f=x => Var(x) |> temp),
-                own,
-                body,
-              );
-            let body =
-              part(
-                ~visits=TypWalk.under(xs, visits),
-                ~ctx=bind_apart(ctx, shared_tp),
-                body,
-                Some(a),
-                Some(b),
-              );
-            let term: term =
-              switch (term) {
-              | Rec(_) => Rec(shared_tp, body)
-              | Poly(_) => Poly(shared_tp, body)
-              /* The one form that is left here. */
-              | _ => TypAbs(shared_tp, body)
-              };
-            term |> rewrap;
-          } else {
-            ty;
-          };
-        | None => ty
-        };
-      | (Some(_) | None, _) => ty
-      };
+    | Rec(tp, body) => bound(tp, body, (tp, body) => Rec(tp, body))
+    | Poly(tp, body) => bound(tp, body, (tp, body) => Poly(tp, body))
+    | TypAbs(tp, body) => bound(tp, body, (tp, body) => TypAbs(tp, body))
     | Sig(Closed(items)) =>
       let declared = (item, x) =>
         switch (term_of(x)) {
@@ -8332,7 +8326,11 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
           ClosedSig.items(others)
           |> List.find(~f=other =>
                Bool.equal(Sig.declares_type(item), Sig.declares_type(other))
-               && Option.equal(String.equal, label_of(item), label_of(other))
+               && Option.equal(
+                    String.equal,
+                    label_of(item),
+                    label_of(other),
+                  )
              )
           |> Option.bind(~f=Sig.typ_of_item)
         /* `?` */

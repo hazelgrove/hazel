@@ -185,8 +185,7 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
-let names_disagree_parts =
-    ({ names, part }: Naming.names_for): list(part) => {
+let names_disagree_parts = ({ names, part }: Naming.names_for): list(part) => {
   let count = List.length(names);
   let before = i => i == 0 ? [] : [Text(i == count - 1 ? " and " : ", ")];
   List.concat([

@@ -370,13 +370,11 @@ let named_within = (~outer: IdTag.names, inner: IdTag.names): IdTag.names =>
 
 let map_args = (f, names: IdTag.names): IdTag.names => {
   let each =
-    List.map(~f=({ name, args }: IdTag.called) =>
-      (
-        {
-          name,
-          args: List.map(args, ~f),
-        }: IdTag.called
-      )
+    List.map(~f=({ name, args }: IdTag.called): IdTag.called =>
+      {
+        name,
+        args: List.map(args, ~f),
+      }
     );
   switch (names) {
   | Unnamed => Unnamed

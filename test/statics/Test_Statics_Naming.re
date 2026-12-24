@@ -600,24 +600,27 @@ let named_as = (source: string): (string, string) => {
    [ty], with [said] beside it. */
 let together = (name, ~said="", before, its, ty) =>
   test(name, () =>
-    List.iter(its, ~f=it => {
-      let source = sprintf("%slet it = %s in it", before ++ " ", it);
-      Alcotest.(check(pair(string, string)))(
-        source,
-        (ty, said),
-        named_as(source),
-      );
-      /* The same written out, as an elaboration has it. */
-      let (ctx, own) = last(source);
-      Alcotest.(check(pair(string, string)))(
-        "written out: " ++ source,
-        (ty, said),
-        {
-          let ty = Typ.normalize(ctx, own);
-          (shown(ctx, ty), note(ctx, ty));
-        },
-      );
-    })
+    List.iter(
+      its,
+      ~f=it => {
+        let source = sprintf("%slet it = %s in it", before ++ " ", it);
+        Alcotest.(check(pair(string, string)))(
+          source,
+          (ty, said),
+          named_as(source),
+        );
+        /* The same written out, as an elaboration has it. */
+        let (ctx, own) = last(source);
+        Alcotest.(check(pair(string, string)))(
+          "written out: " ++ source,
+          (ty, said),
+          {
+            let ty = Typ.normalize(ctx, own);
+            (shown(ctx, ty), note(ctx, ty));
+          },
+        );
+      },
+    )
   );
 
 let point_and_vector = "module Point = { type T = (Int, Int); let origin : T = (0, 0) } in module Vector = { type T = (Int, Int); let velocity : T = (1, 1) } in let p = Point.origin in let v = Vector.velocity in";
@@ -706,7 +709,8 @@ let together_tests = [
   together(
     "The arguments of one name",
     ~said=age_or_size,
-    ages ++ " let some_a = Some(a) in let some_s : Option(Size) = Some(s) in let o : Option(Age) = None in",
+    ages
+    ++ " let some_a = Some(a) in let some_s : Option(Size) = Some(s) in let o : Option(Age) = None in",
     ["[o, some_s]", "[some_s, o]"],
     "[Option(Int)]",
   ),
@@ -1327,7 +1331,8 @@ let rec gen_way = (xs: list(string), rs): string =>
   | [] => "[]"
   | [x] => pick([sprintf("[%s]", x), sprintf("(%s :: [])", x)], rs)
   | [x, ...rest] =>
-    let (before, after) = List.split_n(xs, 1 + below(List.length(xs) - 1, rs));
+    let (before, after) =
+      List.split_n(xs, 1 + below(List.length(xs) - 1, rs));
     switch (below(5, rs)) {
     | 0 => sprintf("[%s]", String.concat(~sep=", ", xs))
     | 1 => sprintf("(%s :: %s)", x, gen_way(rest, rs))
@@ -1339,11 +1344,7 @@ let rec gen_way = (xs: list(string), rs): string =>
       sprintf("(if true then %s else %s)", first, gen_way(after, rs));
     | _ =>
       let first = gen_way(before, rs);
-      sprintf(
-        "(case 1 | 1 => %s | _ => %s end)",
-        first,
-        gen_way(after, rs),
-      );
+      sprintf("(case 1 | 1 => %s | _ => %s end)", first, gen_way(after, rs));
     };
   };
 
@@ -1352,7 +1353,10 @@ let gen_meeting = (~unknown, rs): meeting => {
   let (bindings, names) =
     List.fold(
       List.init(2 + below(6, rs), ~f=Fn.id),
-      ~init=("type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in ", []),
+      ~init=(
+        "type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in ",
+        [],
+      ),
       ~f=((bindings, names), i) => {
         let of_ = pick(shapes_in(shape), rs);
         let def = gen_of_shape(~unknown=false, names, of_, rs);
@@ -1375,7 +1379,9 @@ let gen_meeting = (~unknown, rs): meeting => {
     bindings,
     elements,
     ways:
-      List.init(6, ~f=_ => gen_way(QCheck.Gen.shuffle_list(elements, rs), rs)),
+      List.init(6, ~f=_ =>
+        gen_way(QCheck.Gen.shuffle_list(elements, rs), rs)
+      ),
   };
 };
 let source_of_way = ({ bindings, _ }, way) =>

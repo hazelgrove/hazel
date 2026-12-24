@@ -374,18 +374,18 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   };
   let shown =
     switch (Typ.written_name(ty)) {
-  /* A name as written means what it reads as. */
-  | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>
-    /* It can be all that is left of another name, as `a` is of `F(a)` where
-       `type F(a) = a`. */
-    switch (by_name(IdTagged.called(ty))) {
-    | Some(ty) => ty
-    | None => structure()
-    }
-  | Some(itself) =>
-    otherwise(~itself=[itself], ~written_out=() => defined(itself))
-  | None => otherwise(~itself=[], ~written_out=structure)
-  };
+    /* A name as written means what it reads as. */
+    | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>
+      /* It can be all that is left of another name, as `a` is of `F(a)` where
+         `type F(a) = a`. */
+      switch (by_name(IdTagged.called(ty))) {
+      | Some(ty) => ty
+      | None => structure()
+      }
+    | Some(itself) =>
+      otherwise(~itself=[itself], ~written_out=() => defined(itself))
+    | None => otherwise(~itself=[], ~written_out=structure)
+    };
   switch (IdTagged.names(ty)) {
   | Unnamed
   | Named(_) => shown
@@ -578,9 +578,10 @@ let disagreements = (ctx: Ctx.t, ty: Typ.t): list(names_for) =>
         switch (IdTagged.names(part)) {
         | Disagree({ among: [_, _, ..._] as among, _ }) =>
           let names = List.map(among, ~f=Typ.applied);
-          if (!List.exists(found^, ~f=other =>
-                List.equal(Typ.fast_equal, other.names, names)
-              )) {
+          if (!
+                List.exists(found^, ~f=other =>
+                  List.equal(Typ.fast_equal, other.names, names)
+                )) {
             let part = phys_equal(part, shown) ? None : Some(part);
             found :=
               [
