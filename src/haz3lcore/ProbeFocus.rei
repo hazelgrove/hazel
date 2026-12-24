@@ -1,15 +1,31 @@
+/* Whether this run settles a request that waits, or ends the focus. */
+let is_due:
+  (
+    ~run: Language.Dynamics.run,
+    ~autoprobe_mode: AutoProbe.t,
+    ~info_map: Language.Statics.Map.t,
+    ~dynamics: Language.Dynamics.Map.t,
+    Zipper.t
+  ) =>
+  bool;
 let resolve_pending_probe_cursor:
   (
+    ~run: Language.Dynamics.run,
+    ~autoprobe_mode: AutoProbe.t,
     ~dynamics: Language.Dynamics.Map.t,
-    ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t
   ) =>
   Zipper.t;
+/* Drops a pin whose call is not in these dynamics, which must be of a finished
+   run that looked for it (see THE LIFE OF A PIN). */
 let drop_dead_pin: (~dynamics: Language.Dynamics.Map.t, Zipper.t) => Zipper.t;
+/* Auto Probe's lines, unless it is Off; then the pin, the focus and requests,
+   each judged only by a run that can (THE LIFE OF ...). */
 let editor_effects:
   (
-    ~is_edited: bool,
+    ~autoprobe_mode: AutoProbe.t,
+    ~run: Language.Dynamics.run,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     ~dynamics: Language.Dynamics.Map.t,

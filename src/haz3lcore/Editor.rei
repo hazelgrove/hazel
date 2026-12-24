@@ -59,6 +59,7 @@ module Update: {
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
       ~statics_fresh: bool=?,
+      ~run: Language.Dynamics.run,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

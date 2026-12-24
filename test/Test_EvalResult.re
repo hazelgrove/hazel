@@ -287,6 +287,7 @@ let tests = (
               ~settings,
               ~queue_worker=Some(_ => ()),
               ~is_edited=false,
+              ~pinned=None,
               statics,
               Web.EvalResult.Model.init,
             );
@@ -304,6 +305,7 @@ let tests = (
               ~settings,
               ~queue_worker=Some(_ => ()),
               ~is_edited=false,
+              ~pinned=None,
               statics,
               model,
             );

@@ -911,6 +911,7 @@ let fast_typing_tests = {
       ~statics_mode,
       ~stitch=Fn.id,
       ~dynamics=Dynamics.Map.empty,
+      ~run=Unsettled,
       ~is_dynamic_term=false,
       m,
     );
@@ -1081,48 +1082,58 @@ let fast_typing_tests = {
         `Quick,
         () => {
           /* Statics know geo; then the binding is renamed and "e" typed
-             after the "g", all before statics catch up. */
-          let rename_geo = (last_char: string) => {
-            let move = (dir, m) =>
-              Fn.apply_n_times(
-                ~n=String.length(" = 1 in g"),
-                step(
-                  ~statics_mode=Normal,
-                  Perform(Move(Local(dir, ByChar))),
-                ),
-                m,
-              );
-            mk_cws()
-            |> type_fast("let geo = 1 in g")
-            |> refresh_statics
-            |> move(Left)
-            |> step(
-                 ~statics_mode=Defer,
-                 Perform(Destruct(Local(Left, ByChar))),
-               )
-            |> type_fast(last_char)
-            |> move(Right)
-            |> type_fast("e");
-          };
-          let check_refresh = (~program, ~expected, m) => {
-            check(string, "program", program, program_of(m));
-            check(
-              option(string),
-              "old statics still suggest geo",
-              Some("o"),
-              buffer_of(m),
-            );
-            check(
-              option(string),
-              "suggestion follows the new statics",
-              expected,
-              buffer_of(refresh_statics(m)),
-            );
-          };
-          rename_geo("m")
-          |> check_refresh(~program="let gem = 1 in ge", ~expected=Some("m"));
-          rename_geo("")
-          |> check_refresh(~program="let ge = 1 in ge", ~expected=None);
+             after the "g", all before statics catch up: on the page the
+             refresh is still pending meanwhile, or the moves would do it. */
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+          Fun.protect(~finally=clear_debounce_timer) @@
+          (
+            () => {
+              let rename_geo = (last_char: string) => {
+                let move = (dir, m) =>
+                  Fn.apply_n_times(
+                    ~n=String.length(" = 1 in g"),
+                    step(
+                      ~statics_mode=Normal,
+                      Perform(Move(Local(dir, ByChar))),
+                    ),
+                    m,
+                  );
+                mk_cws()
+                |> type_fast("let geo = 1 in g")
+                |> refresh_statics
+                |> move(Left)
+                |> step(
+                     ~statics_mode=Defer,
+                     Perform(Destruct(Local(Left, ByChar))),
+                   )
+                |> type_fast(last_char)
+                |> move(Right)
+                |> type_fast("e");
+              };
+              let check_refresh = (~program, ~expected, m) => {
+                check(string, "program", program, program_of(m));
+                check(
+                  option(string),
+                  "old statics still suggest geo",
+                  Some("o"),
+                  buffer_of(m),
+                );
+                check(
+                  option(string),
+                  "suggestion follows the new statics",
+                  expected,
+                  buffer_of(refresh_statics(m)),
+                );
+              };
+              rename_geo("m")
+              |> check_refresh(
+                   ~program="let gem = 1 in ge",
+                   ~expected=Some("m"),
+                 );
+              rename_geo("")
+              |> check_refresh(~program="let ge = 1 in ge", ~expected=None);
+            }
+          );
         },
       ),
       test_case(
@@ -1270,6 +1281,7 @@ let fast_typing_tests = {
           /* Same statics reference: stays pending, no buffer. */
           let ed =
             Editor.Update.calculate(
+              ~run=Unsettled,
               ~settings=core_settings,
               ~autoprobe_mode=AutoProbe.Off,
               ~is_edited=false,
@@ -1294,6 +1306,7 @@ let fast_typing_tests = {
             );
           let ed =
             Editor.Update.calculate(
+              ~run=Unsettled,
               ~settings=core_settings,
               ~autoprobe_mode=AutoProbe.Off,
               ~is_edited=false,

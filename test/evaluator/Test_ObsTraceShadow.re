@@ -108,6 +108,19 @@ let apply = fun (f, x) -> ^^probe(f(x)) in
 apply(mk(1), 5)|},
     ),
     parity(
+      "cast-distributed call at the top level",
+      {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let p = mk(1) in
+^^probe(p(5))|},
+    ),
+    parity(
+      "partial application's call at the top level",
+      {|let add = fun (a, b) -> a + b in
+let p = add(1, _) in
+^^probe(p(5))|},
+    ),
+    parity(
       "partial application through annotation",
       {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
 let updateGrove = fun (m, f) -> ^^probe(f(m)) in

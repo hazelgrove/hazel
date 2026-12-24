@@ -36,32 +36,42 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
     id: Id.mk_str("probe"),
     syntax: [],
     statics: Some(statics),
-    dynamics:
-      Some({
-        samples:
-          List.mapi(values, ~f=(i, value): Sample.t =>
-            {
-              id: i,
-              syntax_id: Id.invalid,
-              value,
-              env: Sample.Env.empty,
-              call_stack: stack(i),
-              args: None,
-              frame: None,
-              time: 0.0,
-              seq: i,
-              origin: Probe,
-              step_start: i,
-              step_end: i,
-            }
-          ),
-        sample_focus: {
-          ...Sample.Focus.init,
-          call_stack: stack(focus),
-          index: 0,
-        },
-        pinned_interval: None,
-      }),
+    dynamics: {
+      let samples =
+        List.mapi(values, ~f=(i, value): Sample.t =>
+          {
+            id: i,
+            syntax_id: Id.invalid,
+            value,
+            env: Sample.Env.empty,
+            call_stack: stack(i),
+            args: None,
+            frame: None,
+            time: 0.0,
+            seq: i,
+            origin: Probe,
+            step_start: i,
+            step_end: i,
+          }
+        );
+      let shown =
+        Shown.of_run(
+          {
+            ...Sample.Focus.init,
+            calls: CallStack.ids_of_stack(stack(focus)),
+            index: 0,
+          },
+          Id.Map.singleton(Id.invalid, samples),
+        );
+      Shown.line(Id.invalid, shown)
+      |> Option.map(~f=(line): Dynamics.Info.t =>
+           {
+             samples,
+             line,
+             shown,
+           }
+         );
+    },
     elaborated: None,
     utility: ProjectorInfo.utility,
   };
@@ -552,41 +562,38 @@ let tests = (
       },
     ),
     test_case(
-      "pinning the enclosing call pins the call the sample came from",
+      "P pins the call a sample is of, or came from",
       `Quick,
       () => {
         let samples =
           (probe([table(1)]).dynamics |> Option.value_exn).samples;
         let sample = List.hd_exn(samples);
-        let pin = (call_stack): option(CallStack.t) =>
-          switch (
-            ProbeProj.enclosing_call_pin({
-              ...sample,
-              call_stack,
-            })
-          ) {
-          | Some(TogglePin(stack)) => Some(stack)
-          | Some(_)
-          | None => None
-          };
-        let inner = [frame("inner"), frame("outer")];
-        check(
-          bool,
-          "whole stack",
-          true,
-          Option.equal(CallStack.equal, Some(inner), pin(inner)),
+        let pins = (~frame=None, call_stack, expected) =>
+          check(
+            bool,
+            "what P pins",
+            true,
+            Option.equal(
+              Poly.equal,
+              expected,
+              ProbeProj.pin({
+                ...sample,
+                call_stack,
+                frame,
+              }),
+            ),
+          );
+        let (inner, outer) = (frame("inner"), frame("outer"));
+        pins(
+          [inner, outer],
+          Some(SampleFocus(TogglePin([inner.id, outer.id]))),
         );
-        check(
-          bool,
-          "no call, no pin",
-          true,
-          Option.is_none(
-            ProbeProj.enclosing_call_pin({
-              ...sample,
-              call_stack: [],
-            }),
-          ),
+        pins(
+          ~frame=Some(inner),
+          [outer],
+          Some(Probe(Pin([inner.id, outer.id]))),
         );
+        pins([], None);
       },
     ),
     test_case(
@@ -834,7 +841,7 @@ let tests = (
           "captured",
           true,
           switch (focused^) {
-          | [SampleFocus(Capture(capture, _))] =>
+          | [SampleFocus(Capture(capture))] =>
             Poly.equal(capture, Sample.capture_of_sample(sample))
           | _ => false
           },

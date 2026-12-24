@@ -295,21 +295,12 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
   go(xs, [[]]) |> List.map(~f=List.rev) |> List.rev;
 };
 
-/* Returns Some(depth) if xs is a suffix of ys at depth, None otherwise */
-
 let suffix_at_depth =
     (~eq: ('a, 'a) => bool=Poly.equal, xs: list('a), ys: list('a))
     : option(int) => {
-  let rec go = (depth: int, xs, ys): option(int) =>
-    if (List.equal(eq, xs, ys)) {
-      Some(depth);
-    } else {
-      switch (ys) {
-      | [] => None
-      | [_, ...rest] => go(depth + 1, xs, rest)
-      };
-    };
-  go(0, xs, ys);
+  let depth = List.length(ys) - List.length(xs);
+  depth >= 0 && List.equal(eq, xs, List.drop(ys, depth))
+    ? Some(depth) : None;
 };
 
 let slice = (i: int, k: int, xs: list('x)): list('x) =>

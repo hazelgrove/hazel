@@ -1,10 +1,18 @@
 open Util;
 
-/* The probe targets inside an expression of the program, itself included,
-   each with what a sample there captures: what a reused result has samples
-   of. With every probe on (settings.probe_all) these are nearly all its ids. */
+/* What a run looks for inside an expression of the program: the samples of a
+   probe, with what each captures; and, at an application that is part of the
+   pinned call, that this call was made. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets = MerkleSet.t((Id.t, Sample.capture_spec));
+type target =
+  | Probe(Id.t, Sample.capture_spec)
+  | InPinned(Id.t, list(Id.t));
+
+/* All that a run looks for inside an expression, itself included: what a
+   reused result has the answers to. With every probe on (settings.probe_all)
+   these are nearly all its ids. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type probe_targets = MerkleSet.t(target);
 
 let equal_probe_targets: (probe_targets, probe_targets) => bool = MerkleSet.equal;
 
@@ -26,12 +34,14 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets, /* IDs of expressions/patterns to sample */
+  pinned: option(list(Id.t)) /* A call to look for (Sample.Focus.pinned) */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  pinned: None,
 };
 
 let find_opt = (id: Id.t, map: t): option(entry) =>
@@ -54,14 +64,20 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* The probe targets inside each expression of `program`, by its id, from the
-   ids that `program` has. Not from the statics of what the user wrote, which
+/* What the run looks for inside each expression of `program`, by its id, from
+   the ids that `program` has. Not from the statics of what the user wrote, which
    also has what elaboration leaves out. Terms are compared without their ids,
-   so this is what tells that another expression is probed. None at an id that
-   expressions with different targets share. */
+   so this is what tells that another expression is probed, or that a call of
+   the pinned one is another now. None at an id that expressions with different
+   targets share. */
 let probe_targets_in =
-    (~targets: Sample.targets, program: Exp.t)
+    (~targets: Sample.targets, ~pinned: list(Id.t), program: Exp.t)
     : Id.Map.t(option(probe_targets)) => {
+  /* [PERF] A recursive call has many frames of few ids. */
+  let in_pinned =
+    List.fold(pinned, ~init=Id.Map.empty, ~f=(ids, id) =>
+      Id.Map.set(ids, ~key=id, ~data=())
+    );
   let found = ref(Id.Map.empty);
   /* The targets found so far in the term being walked. */
   let inside = ref(MerkleSet.empty);
@@ -69,10 +85,13 @@ let probe_targets_in =
     let outside = inside^;
     inside := MerkleSet.empty;
     let t = continue(t);
-    switch (Id.Map.find(targets, id)) {
-    | Some(spec) =>
-      inside := MerkleSet.union(MerkleSet.singleton((id, spec)), inside^)
-    | None => ()
+    let look_for = target =>
+      inside := MerkleSet.union(MerkleSet.singleton(target), inside^);
+    Option.iter(Id.Map.find(targets, id), ~f=spec =>
+      look_for(Probe(id, spec))
+    );
+    if (Id.Map.mem(in_pinned, id)) {
+      look_for(InPinned(id, pinned));
     };
     let here = inside^;
     inside := MerkleSet.union(outside, here);
@@ -154,7 +173,12 @@ let rec is_known = (info_map: StaticsBase.Map.t, d: Exp.t): bool =>
   );
 
 let of_info_map =
-    (~targets: Sample.targets, ~program: Exp.t, info_map: StaticsBase.Map.t)
+    (
+      ~targets: Sample.targets,
+      ~pinned: option(list(Id.t))=?,
+      ~program: Exp.t,
+      info_map: StaticsBase.Map.t,
+    )
     : t => {
   /* None at an id that two different expressions share: no one term is
      evaluated there. */
@@ -182,12 +206,17 @@ let of_info_map =
       };
     },
   );
-  /* [PERF] Mostly there are no probes, and so no second walk. */
+  /* [PERF] Mostly there are no probes and no pin, and so no second walk. */
   let probe_targets_at =
-    if (Id.Map.is_empty(targets)) {
+    if (Id.Map.is_empty(targets) && Option.is_none(pinned)) {
       _ => Some(MerkleSet.empty);
     } else {
-      let found = probe_targets_in(~targets, program);
+      let found =
+        probe_targets_in(
+          ~targets,
+          ~pinned=Option.value(pinned, ~default=[]),
+          program,
+        );
       id => Option.join(Id.Map.find(found, id));
     };
   {
@@ -205,5 +234,6 @@ let of_info_map =
         )
       ),
     targets,
+    pinned,
   };
 };
