@@ -270,7 +270,7 @@ The expanded form uses nested `let`/`type` bindings with a final labeled tuple c
 
 ### Type-Directed Expansion
 
-When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to `let` patterns for proper error attribution:
+When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to the names that `let` and `module` items bind, for proper error attribution:
 
 ```
 let m : { let x : Int } = { let x = true }
