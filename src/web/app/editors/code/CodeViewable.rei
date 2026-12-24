@@ -22,6 +22,7 @@ let view_typ:
   (
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
+    ~ctx: Language.Ctx.t=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;

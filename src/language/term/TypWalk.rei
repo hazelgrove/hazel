@@ -31,8 +31,9 @@
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal, in
      the items of a signature too), Typ.match_synswitch
-     (what each pair became), and by a table of
-     theirs Typ.reduce_within and size_up_to.
+     (what each pair became), Typ.to_member_refs and of_member_refs,
+     Naming.called_here (each scope inside a type has a table), and by a table
+     of theirs Typ.reduce_within and size_up_to.
    - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
      lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
@@ -63,9 +64,10 @@ let parts: t => list(t);
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 
-/* Whether [holds] of [ty] or of a type in it. Kept for good: apply it to
-   [holds] once, and not at each use. */
-let somewhere: (t => bool, t) => bool;
+/* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
+   arguments of the names that these were written by (IdTagged.called). Kept for
+   good: apply it to [holds] once, and not at each use. */
+let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* The free variables of [ty], each once: type variables, and the values that root
    its paths (`m` in `m.T`). A binding is named by its site, so one name never
@@ -73,15 +75,26 @@ let somewhere: (t => bool, t) => bool;
    members of a closed one bind nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* The variables free in [ty], or in the arguments of a name that it or a part
+   of it was written by (IdTagged.IdTag.called): what a substitution or a
+   renaming has to look at, as it goes into such arguments too, where a variable
+   can be that the type itself has not, as in `Tag(c)` where
+   `type Tag(a) = Int`. */
+let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.
 
    VALID on that way, in the scope of the names in the object. A name can mean
    one thing outside a binder and another under it: an alias, and the variable
    its own definition binds. So what is found under a binder is kept apart for
-   the types its names are in ([under]). For a pair, both types count. */
+   the types its names are in ([under]). For a pair, both types count.
+
+   [from_the_first]: for a map that is made anew for each part of a type, such
+   as each signature in it. Each would take an object in two places apart, and
+   the parts of the two again. */
 type visits('a);
-let visits: unit => visits('a);
+let visits: (~from_the_first: bool=?, unit) => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
@@ -91,6 +104,9 @@ let visit: (visits('a), t, unit => 'a) => 'a;
    Most types are beside few others. */
 let visit_pair: (visits(list((t, 'a))), t, t, unit => 'a) => 'a;
 
+/* Tables of their own, on the same way: for one with many scopes, each of them
+   small. */
+let beside: visits('a) => visits('a);
 /* For the scope of a binder of these names. What was found of a type without
    them holds inside as outside, and is found once for both. */
 let under: (list(TyVar.t), visits('a)) => visits('a);

@@ -685,13 +685,14 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-     so re-idded results still display faithfully. Secondary and
+  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens) and a type's
+     names, so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     ...IdTagged.IdTag.mk_internal([Id.mk()]),
     lexeme: tag.lexeme,
+    called: tag.called,
   };
   let f
       :

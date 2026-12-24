@@ -5,9 +5,15 @@ type t = {
   settings: ExpToSegment.Settings.t,
 };
 
-let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
+let prepare =
+    (
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      typ: Typ.t,
+    ) => {
   let (typ, _) =
     typ
+    |> Naming.called_applied(ctx)
     |> Typ.apply_written_abs
     |> Typ.forget_tokens
     /* A fold is how the editor shows a written type: a type shown in the
@@ -59,8 +65,8 @@ let apart = (prepared: t): t => {
 };
 
 let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  prepare(~settings, typ) |> apart |> to_segment;
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -81,7 +87,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, typ);
-  let against = prepare(~settings, against);
+  let prepared = prepare(~settings, ~ctx?, typ);
+  let against = prepare(~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

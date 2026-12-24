@@ -830,7 +830,7 @@ let g = fun (y : T) -> y in
           ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:(poly a -> Bool -> (None + Some(Int)))",
+            "Some:(poly a -> Bool -> Option(Int))",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",

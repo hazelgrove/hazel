@@ -11,7 +11,7 @@ let one_line = (s: string): string =>
 
 /* [ty] as a message shows it where [ctx] is in scope */
 let shown = (ctx: Ctx.t, ty: Typ.t): string =>
-  Haz3lcore.ErrorPrint.Print.typ_among(Typ.show_vars_in(~ctx, [ty]), ty)
+  Haz3lcore.ErrorPrint.Print.typ_among(Naming.show(~ctx, [ty]), ty)
   |> one_line;
 
 let printed = (e: Exp.t): string =>
@@ -305,30 +305,10 @@ let place_tests = [
     "module P = { type T = Int; module Q = { let x : T = 1 } } in P.Q.x",
     [("P.Q.x", "P.T"), ("P.Q", "{ let x:P.T }")],
   ),
-  /* Two modules named M: the outer one's path is told apart, as M~3f2.T. */
-  Alcotest.test_case(
+  check(
     "A path rooted at a shadowed module is not shown as the newer one's",
-    `Quick,
-    () => {
-      let (infos, _) =
-        Statics.mk(
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          parse_exp(
-            "module M = { type T = Int; let x : T = 1 } in let a = M.x in module M = { type T = Bool } in a",
-          ),
-        );
-      switch (types_of(infos, "a")) {
-      | [ty] =>
-        Alcotest.(check(bool))(
-          ty,
-          true,
-          String.is_prefix(ty, ~prefix="M~")
-          && String.is_suffix(ty, ~suffix=".T"),
-        )
-      | tys => Alcotest.fail("one type expected: " ++ String.concat(tys))
-      };
-    },
+    "module M = { type T = Int; let x : T = 1 } in let a = M.x in module M = { type T = Bool } in a",
+    [("a", "Int")],
   ),
 ];
 
@@ -390,9 +370,24 @@ let print_tests = {
     );
   [
     test(
-      "Where the member is renamed apart from an outer variable",
+      "Where an outer variable is written like a member, it is renamed",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
-      "(typfun T -> (?:{ type U = T; type T1 = Int; let y:U; let z:T1 }))",
+      "(typfun T1 -> (?:{ type U = T1; type T = Int; let y:U; let z:T }))",
+    ),
+    test(
+      "Not where a binder inside has that name too",
+      "typfun T -> (? : { type U = (poly T -> T); type T = Int; let x : T })",
+      "(typfun T -> (?:{ type U = poly T -> T; type T = Int; let x:T }))",
+    ),
+    test(
+      "Where it is used in a signature in another",
+      "typfun T -> (? : { let m : { let x : T }; type T = Int; let y : T })",
+      "(typfun T1 -> (?:{ let m:{ let x:T1 }; type T = Int; let y:T }))",
+    ),
+    test(
+      "Where the member is a type function with a parameter of its name",
+      "typfun T -> (? : { let a : T; type T(T) = [T]; let x : T(Bool) })",
+      "(typfun T1 -> (?:{ let a:T1; type T = abs T -> [T]; let x:T(Bool) }))",
     ),
   ];
 };

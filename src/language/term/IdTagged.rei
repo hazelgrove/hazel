@@ -22,6 +22,12 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
+    called: list(called),
+  }
+  /* A name a type was written by, and the arguments given to it. */
+  and called = {
+    name: Grammar.typ_t(t),
+    args: list(Grammar.typ_t(t)),
   };
   let fresh: unit => t;
   let temp: unit => t;
@@ -39,10 +45,13 @@ module IdTag: {
   let rep_id: t => Util.Id.t;
   [@deriving eq]
   type annotation_entry = {
+    called: list(called),
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
   };
   let annotation_entry_of: t => annotation_entry;
+  /* The same type, written the same and called the same, whatever its ids. */
+  let equal_with_names: (Grammar.typ_t(t), Grammar.typ_t(t)) => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -69,6 +78,8 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+let called: t('a) => list(IdTag.called);
+let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
