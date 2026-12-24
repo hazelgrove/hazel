@@ -238,11 +238,12 @@ let passes = (e: Exp.t, ty: Typ.t): bool =>
     plain(e),
   );
 
-let has_one_label: Typ.t => bool =
+/* Whether a recursive type in `ty` is a tuple of one label. */
+let has_recursive_label: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {
-    | Prod([Labeled(_)]) => true
-    /* No other form is a tuple of one label. */
+    | Rec(_, { term: Prod([Labeled(_)]), _ }) => true
+    /* No other form is one. */
     | _ => false
     }
   );
@@ -250,8 +251,8 @@ let has_one_label: Typ.t => bool =
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
    constructor's own type say together, though it may be of that type; where one
-   of them has a tuple of one label, to what `ty` says, as they may lift
-   different values. */
+   of them has a recursive tuple of one label, to what `ty` says, as they may
+   lift different values. */
 let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
@@ -271,7 +272,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
     switch (ConstructorMap.get_entry(name, ctrs)) {
     | Some(Some(ty)) =>
       let ty =
-        has_one_label(own) || has_one_label(ty)
+        has_recursive_label(own) || has_recursive_label(ty)
           ? ty : Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
       Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
     /* It is not of the sum, or takes nothing there. */
@@ -637,11 +638,12 @@ let comes_to_an_end = (src: string): bool => {
    unrolling, or hold one: by itself, and in a constructor of sums that hold those
    types. What it is in the end is looked at, or called if it is a function. A
    value is lifted into such a tuple at the unrolling, and not at the recursive
-   type. */
+   type. No list goes to `[?]` last: it says so from there on, and one in a
+   constructor still has the type that the constructor has. */
 let lifted_in_constructor = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
-  let r = () => one(["R", "R", "(a = R -> Int)", "(a = ? -> Int)", "?"]);
+  let labeled = ["R", "R", "(a = R -> Int)", "(a = ? -> Int)"];
   let at = (hold, ty) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=ty);
   let (hold, values, use) =
@@ -661,7 +663,9 @@ let lifted_in_constructor = (rs): (string, string) => {
       ("Int -> %", ["(fun n -> ?)", "(fun n -> g)"], "(x : ?)(1)"),
     ]);
   let value = one(values);
-  let tys = List.init(2 + below(3, rs), ~f=_ => at(hold, r()));
+  let between = List.init(1 + below(3, rs), ~f=_ => one(["?", ...labeled]));
+  let last = one(String.equal(hold, "[%]") ? labeled : ["?", ...labeled]);
+  let tys = List.map(between @ [last], ~f=at(hold));
   let sent = (value, name) =>
     List.foldi(tys, ~init=value, ~f=(i, e, ty) =>
       f("((%s : ?) : %s)", e, name(i, ty))

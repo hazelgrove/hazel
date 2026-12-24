@@ -259,6 +259,49 @@ len(mk(800, Nil), 0)|},
   );
 };
 
+/* A list of a sum type goes to a sum type that says less and back, again and
+   again. It still has its own type, so it is not gone through, also where that
+   has a tuple of one label, which a cast may lift a value into: each round builds
+   as many nodes for a long list as for a short one. */
+let there_and_back_test = () => {
+  let nodes = (~n, ~rounds, field, value) => {
+    let (_, _, _, nodes) =
+      work_and_nodes(
+        AtOnce.exp(
+          Printf.sprintf(
+            {|type L = + Nil + Cons(%s, L) in
+type S = + Nil + Cons(?, S) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(%s, acc))
+in
+let there : S -> S = fun l -> l in
+let back : L -> L = fun l -> l in
+let go : (Int, L) -> L =
+  fun (n, l) -> if n == 0 then l else go(n - 1, back(there(l)))
+in
+case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
+            field,
+            value,
+            rounds,
+            n,
+          ),
+        ),
+      );
+    nodes;
+  };
+  List.iter(
+    [("Int", "n"), ("(a=Int)", "(a=n)")],
+    ~f=((field, value)) => {
+      let of_rounds = n =>
+        nodes(~n, ~rounds=20, field, value)
+        - nodes(~n, ~rounds=10, field, value);
+      /* The first evaluation of all builds what later ones find built. */
+      ignore(of_rounds(1));
+      check(int, "a list of " ++ field, of_rounds(5), of_rounds(50));
+    },
+  );
+};
+
 /* An element is added to a list of a type that says more than the program does
    by then: `B` holds what it is given. None of the list's elements would be
    changed by a cast to what the program says, so none is looked at, and an add
@@ -478,6 +521,11 @@ let tests = (
       "An argument that grows from call to call: steps and nodes within budget",
       `Quick,
       growing_argument_test,
+    ),
+    test_case(
+      "A constructor there and back: as many nodes for a long list",
+      `Quick,
+      there_and_back_test,
     ),
     test_case(
       "Adds to a list of each kind: as many nodes for a long one",

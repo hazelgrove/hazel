@@ -442,6 +442,51 @@ let c2 : (a = R -> Int) -> S = (c1 : ?) in
 let v : S = (c2 : ?)(fun (r : R) -> 42) in
 case v | C(x) => x.a(x) end|},
   ),
+  /* What the argument of a constructor goes through is what it would by itself. */
+  cast_case(
+    "a constructor cast from a recursive type to its unrolling",
+    ~expect="42",
+    {|type R = (a = R -> Int) in
+type S1 = + C(R -> Int) in
+type S2 = + C((a = R -> Int) -> Int) in
+let c : S1 = C(fun (r : R) -> r.a(r)) in
+let y : S2 = (c : ?) in
+case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+  ),
+  cast_case(
+    "a constructor cast from a recursive type to an unrolling that says less",
+    ~expect="42",
+    {|type R = (a = R -> Int) in
+type S1 = + C(R -> Int) in
+type S2 = + C((a = ? -> Int) -> Int) in
+let c : S1 = C(fun (r : R) -> r.a(r)) in
+let y : S2 = (c : ?) in
+case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+  ),
+  cast_case(
+    "a constructor cast from an unrolling to the recursive type",
+    ~expect=
+      "(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 42)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)).a(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 42)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)):Int",
+    {|type R = (a = R -> Int) in
+type S1 = + C((a = R -> Int) -> Int) in
+type S2 = + C(R -> Int) in
+let c : S1 = C(fun (x : (a = R -> Int)) -> x.a(x)) in
+let y : S2 = (c : ?) in
+case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+  ),
+  cast_case(
+    "a constructor cast whose argument is then in another",
+    ~expect="D(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int))",
+    {|type R = (a = R -> Int) in
+type S1 = + C(R) in
+type S2 = + C((a = R -> Int)) in
+type T = + D((a = R -> Int)) in
+let r : R = ? in
+let c : S1 = C(r) in
+let y : S2 = (c : ?) in
+let d : T = case y | C(x) => D(x) end in
+((d : ?) : T)|},
+  ),
   /* Each unrolling makes a new instance: overrides unrolled them without end. */
   cast_case(
     "a constructor between recursive types, one of a growing argument",
