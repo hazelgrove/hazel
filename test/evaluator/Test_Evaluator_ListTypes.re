@@ -231,6 +231,8 @@ let parse = (src: string): Exp.t =>
       |> Option.bind(~f=MakeTerm.for_projection)
     ) {
     | Some(Exp(e)) => e
+    /* Whatever else it gives is no expression, so the editor's parser reads
+       the text. */
     | _ => Test_Evaluator_Prelude.parse_exp(src)
     }
   );
@@ -277,15 +279,18 @@ let keeps_type = (src: string): bool => {
 let rec casts = (e: Exp.t): list(Typ.t) =>
   switch (e.term) {
   | Asc(e, ty) => [ty, ...casts(e)]
+  /* Nothing else is a cast. */
   | _ => []
   };
-/* The rows of two casts or more in `value`, each with what it is on: a part's own row begins below it,
-   so the tail of a row is not one. */
+
+/* The rows of two casts or more in `value`, each with what it is on: a
+   part's own row begins below it, so the tail of a row is not one. */
 let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   let found = ref([]);
   let rec skip = (e: Exp.t) =>
     switch (e.term) {
     | Asc(e, _) => skip(e)
+    /* Nothing else is a cast. */
     | _ => e
     };
   let rec go = (e: Exp.t): Exp.t =>
@@ -296,7 +301,8 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
           | [_, _, ..._] as row =>
             found := [(skip(e), row), ...found^];
             go(skip(e));
-          | _ => continue(e)
+          | [_]
+          | [] => continue(e)
           },
       e,
     );
