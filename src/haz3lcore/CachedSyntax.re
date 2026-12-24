@@ -126,7 +126,7 @@ let mk_refractor_rows =
   );
 };
 
-let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
+let mk_with = (~info_map, ~dyn_map, ~elaborated=None, ~refractor_rows=?, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
@@ -139,7 +139,10 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
+    switch (refractor_rows) {
+    | Some(rows) => rows
+    | None => mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated)
+    };
   let measured =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
@@ -158,6 +161,9 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     missing_shards: Segment.global_missing_shards(segment),
   };
 };
+
+let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t =>
+  mk_with(~info_map, ~dyn_map, ~elaborated, z);
 
 let init = (z: Zipper.t) =>
   mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
@@ -217,16 +223,26 @@ let elaborated_phys_eq =
   | _ => false
   };
 
-let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
+let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+  let same =
+    ProbeProj.same_sources(
+      ~same_models,
+      ~any_open=!Id.Map.is_empty(old.refractor_rows),
+      sources_of(z, info_map, dyn_map, ~elaborated),
+      old.sources,
+    );
   if (old.old) {
-    mk(z, ~info_map, ~dyn_map, ~elaborated);
-  } else if (!
-               ProbeProj.same_sources(
-                 ~same_models,
-                 ~any_open=!Id.Map.is_empty(old.refractor_rows),
-                 sources_of(z, info_map, dyn_map, ~elaborated),
-                 old.sources,
-               )) {
+    /* Neither ProbeProj.M.placeholder nor TypeProj.M.placeholder reads
+     * syntax/term_data, so refractor_rows is unchanged when sources match
+     * (e.g. during debounced typing). */
+    mk_with(
+      z,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+      ~refractor_rows=?same ? Some(old.refractor_rows) : None,
+    );
+  } else if (!same) {
     refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
   } else {
     let selection_ids = selection_ids(z, old);
@@ -237,3 +253,4 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
         selection_ids,
       };
   };
+};
