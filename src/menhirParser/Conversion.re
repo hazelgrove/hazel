@@ -280,69 +280,36 @@ module rec Exp: {
     | ExplicitNonlabel => explicit_non_label()
     | TupLabel(e1, e2) => tup_label(of_menhir_ast(e1), of_menhir_ast(e2))
     | Dot(e1, e2) =>
-      /* Peel singleton tuples before classifying the field tip, as MakeTerm
-         does, and the marks a term can carry: `x.<<y ? `DivideByZero`>>` still
-         names `y`. Parens stay: a parenthesized tip is not a field name in
-         either parser, so `x.(y)` is a MultiHole. */
-      let rec peel_dot_rhs = (e: AST.exp): AST.exp =>
-        switch (e) {
-        | TupleExp([inner])
-        | IndicationExp(inner)
-        | DynamicErrorHole(inner, _) => peel_dot_rhs(inner)
-        | TupleExp([] | [_, _, ..._])
-        | ParenExp(_)
-        | Atom(_)
-        | Var(_)
-        | LivelitName(_)
-        | Constructor(_)
-        | ListExp(_)
-        | BinExp(_)
-        | UnOp(_)
-        | Let(_)
-        | Theorem(_)
-        | ProofObject(_)
-        | Fun(_)
-        | ForallExp(_)
-        | CaseExp(_)
-        | Label(_)
-        | ExplicitNonlabel
-        | TupLabel(_)
-        | Dot(_)
-        | ApExp(_)
-        | PipelineExp(_)
-        | FixF(_)
-        | Asc(_)
-        | EmptyHole
-        | BinHole(_)
-        | Filter(_)
-        | BuiltinFun(_)
-        | Undefined
-        | Seq(_)
-        | Test(_)
-        | HintedTest(_)
-        | Deferral
-        | TypFun(_)
-        | Cons(_)
-        | ListConcat(_)
-        | If(_)
-        | InvalidExp(_)
-        | TypAp(_)
-        | TyAlias(_)
-        | Use(_)
-        | TupleExtension(_)
-        | Module(_)
-        | ModuleExp(_) => e
+      /* The tip that names a field, with its indication, looking through the
+         error mark it can carry: `x. <<y ? `DivideByZero`>>` still names `y`. */
+      let rec field = (tip: IndicatedG.exp): option(IndicatedG.exp) =>
+        switch (tip.term) {
+        | Var(s)
+        | Label(s)
+        | Constructor(s, None) =>
+          Some({
+            ...tip,
+            term: Label(s),
+          })
+        | EmptyHole => Some(tip)
+        | DynamicErrorHole(inner, _) =>
+          Option.map(field(inner), ~f=inner =>
+            {
+              ...inner,
+              annotation: tip.annotation || inner.annotation,
+            }
+          )
+        /* No other form names a field, parenthesized names included, in either
+           parser. */
+        | _ => None
         };
-      switch (peel_dot_rhs(e2)) {
-      | Var(s)
-      | Label(s)
-      | Constructor(s, None) => dot(of_menhir_ast(e1), label(s))
-      | EmptyHole => dot(of_menhir_ast(e1), empty_hole())
+      let tip = of_menhir_ast(e2);
       /* A tip that names no field is ill-sorted whatever its form, so it stays
          whole in a MultiHole, as MakeTerm keeps it. */
-      | e2' =>
-        dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2'))]))
-      };
+      dot(
+        of_menhir_ast(e1),
+        Option.value(field(tip), ~default=multi_hole([Exp(tip)])),
+      );
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -381,12 +348,6 @@ module rec Exp: {
         };
       switch (args) {
       | Deferral => deferred_ap(of_menhir_ast(e1), [deferral(InAp)])
-      | TupleExp([Deferral]) =>
-        ap(
-          Language.Operators.Forward,
-          of_menhir_ast(e1),
-          of_menhir_ast(args),
-        )
       | TupleExp(l) when List.mem(l, AST.Deferral, ~equal=Poly.equal) =>
         deferred_ap(of_menhir_ast(e1), List.map(~f=of_ap_arg, l))
       /* Only a `_` makes a partial application, so an argument of any other
@@ -534,8 +495,7 @@ module rec Exp: {
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
       Constructor(s, Option.map(~f=Option.map(~f=Typ.of_core), typ))
-    /* `f(_)` takes its argument bare: `ApExp(f, TupleExp([Deferral]))` is
-       `f((_))`, which is not a partial application. */
+    /* `f(_)` as the parser reads it, with its argument bare. */
     | DeferredAp(e, [arg]) => ApExp(of_core(e), of_core(arg))
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=of_core, es)))
@@ -631,19 +591,17 @@ and Typ: {
     /* MakeTerm turns `.ident` into Label; Menhir parses ident as TypVar.
        Parens stay, as on the `.` tip of an expression. */
     | ProdProjection(t1, t2) =>
-      let rec proj_field = (t: AST.typ): option(string) =>
-        switch (t) {
-        | TypVar(name)
-        | LabelType(name) => Some(name)
-        | TupleType([inner])
-        | IndicationTyp(inner) => proj_field(inner)
-        /* No other type names a field; it converts as a type. */
-        | _ => None
+      let tip = of_menhir_ast(t2);
+      let tip =
+        switch (tip.term) {
+        | Var(name) => {
+            ...tip,
+            term: Language.Grammar.Label(Language.TyVar.written(name)),
+          }
+        /* No other type names a field but a label, which is one already. */
+        | _ => tip
         };
-      switch (proj_field(t2)) {
-      | Some(name) => prod_projection(of_menhir_ast(t1), label(name))
-      | None => prod_projection(of_menhir_ast(t1), of_menhir_ast(t2))
-      };
+      prod_projection(of_menhir_ast(t1), tip);
     | ProdExtension(t1, t2) =>
       prod_extension(of_menhir_ast(t1), of_menhir_ast(t2))
     | SumTyp(sumterms) =>
