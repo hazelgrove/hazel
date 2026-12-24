@@ -29,7 +29,15 @@ let left = {
 
 /* A keydown on [node], and what its handler did with the event */
 let press =
-    (~ctrl=false, ~shift=false, ~alt=false, ~in_probe=true, node, key)
+    (
+      ~ctrl=false,
+      ~meta=false,
+      ~shift=false,
+      ~alt=false,
+      ~in_probe=true,
+      node,
+      key,
+    )
     : outcome => {
   let stopped = ref(false);
   let prevented = ref(false);
@@ -45,7 +53,7 @@ let press =
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
       ("altKey", bool(alt)),
-      ("metaKey", bool(false)),
+      ("metaKey", bool(meta)),
       ("target", Test_PaletteHotkeys.target(~in_probe)),
       ("stopPropagation", sets(stopped)),
       ("preventDefault", sets(prevented)),
@@ -104,12 +112,15 @@ let probe_leaves_keys = () => {
   let is = (name, expected, actual) =>
     check(outcome, name, expected, actual);
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
+  is("Cmd+S", left, press(~meta=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
+  is("Space toggles window mode", taken, press(probe, " "));
   is("Ctrl+Space", left, press(~ctrl=true, probe, " "));
+  is("Cmd+Space", left, press(~meta=true, probe, " "));
   is("/ toggles sticky samples", taken, press(probe, "/"));
   is("Ctrl+/ does not", left, press(~ctrl=true, probe, "/"));
   is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
