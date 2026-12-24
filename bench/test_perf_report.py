@@ -253,7 +253,23 @@ class Failures(unittest.TestCase):
         with mock.patch.dict(STAND_INS, {t: "process.exit(3);" for t in self.ALL}):
             run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
         self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
-        self.assertIn("no comparison could be made", comment.splitlines()[0])
+        self.assertIn("No comparison could be made", comment.splitlines()[0])
+
+    def test_nothing_compared_has_no_rest(self):
+        # every head harness crashes where the base's runs
+        with tempfile.TemporaryDirectory() as tmp:
+            for side in ("base", "head"):
+                os.mkdir(os.path.join(tmp, side))
+                for target in self.ALL:
+                    Path(tmp, side, f"{target}.bc.js").write_text(
+                        "process.exit(3);" if side == "head" else STAND_INS[target])
+            subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
+                            "--head-bundles", "head", "--programs", ".",
+                            "--rounds", "1", "--out", "out"],
+                           cwd=tmp, capture_output=True)
+            first = Path(tmp, "out/comment.md").read_text().splitlines()[0]
+        self.assertIn("Significant change: the head's", first)
+        self.assertNotIn("in the rest", first)
 
 
 class EditorFailure(unittest.TestCase):
