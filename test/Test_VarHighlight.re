@@ -957,6 +957,31 @@ let test_ctr_and_module_of_one_name =
     },
   );
 
+let test_sig_literal_projection_label_highlight =
+  test_case(
+    "Type: projected label of a signature literal highlights its type member",
+    `Quick,
+    () => {
+      let info_map =
+        statics(parse_exp("let x : { type T = Int }.T = 1 in x"));
+      let label_info =
+        Id.Map.fold(
+          info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) => [
+              info,
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> first("label T");
+      let (tpat_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
+      let ids = highlight_ids(info_map, label_info);
+      check(bool, "highlights type member T", true, has_id(ids, tpat_id));
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -984,5 +1009,6 @@ let tests = (
     test_ctr_def_named_like_its_type,
     test_bare_ctr_def_named_like_its_type,
     test_ctr_and_module_of_one_name,
+    test_sig_literal_projection_label_highlight,
   ],
 );

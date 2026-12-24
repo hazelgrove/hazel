@@ -175,7 +175,11 @@ let rec misfits =
       switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
       | TypParamAp(ana_fn, ana_arg)
           when
-            StaticsBase.same_type_function(ctx, ann_fn, ana_fn)
+            StaticsBase.same_type_function(
+              ctx,
+              TypeDecl.read(~any_kind=true, ctx, ann_fn),
+              ana_fn,
+            )
             && !TypDeferral.has_deferral(ann_arg)
             && !TypDeferral.has_deferral(ana_arg) =>
         let go = (ann, ana) => misfits(~any_kind=true, ctx, ~ann, ~ana);
@@ -268,7 +272,7 @@ let rec misfits =
       | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
       | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
         under_binders(
-          ~typ_kind=Kinding.kind_of_typ(ctx, ann),
+          ~typ_kind=Kinding.kind_of_typ(ctx, ann_ty),
           (ann_tp, ann_body),
           (ana_tp, ana_body),
         )
