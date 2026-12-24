@@ -73,7 +73,11 @@ let relative_pos = (evt): DHExp.t => {
   let (x, y) =
     if (Js_of_ocaml.Js.Opt.test(target)) {
       let rect =
-        Js_of_ocaml.Js.Unsafe.meth_call(target, "getBoundingClientRect", [||]);
+        Js_of_ocaml.Js.Unsafe.meth_call(
+          target,
+          "getBoundingClientRect",
+          [||],
+        );
       (
         js_num(evt, "clientX") -. js_num(rect, "left"),
         js_num(evt, "clientY") -. js_num(rect, "top"),
@@ -96,25 +100,28 @@ let on_text = (dom, handler, _evt, text: string) =>
 
 /* Attributes whose argument is a string, by constructor. */
 let string_attrs: list((string, string => Attr.t)) = [
-  ("Id", Attr.id),
-  ("Class", Attr.class_),
-  ("Placeholder", Attr.placeholder),
+  ("Id", s => Attr.id(s)),
+  ("Class", s => Attr.class_(s)),
+  ("Placeholder", s => Attr.placeholder(s)),
   /* The property as well as the attribute: once someone has typed into
      an input, the browser stops showing the attribute, so an update made
      by the attribute alone cannot reset the field. */
-  ("Value", s => Attr.many([Attr.value(s), Attr.string_property("value", s)])),
-  ("Href", Attr.href),
-  ("Src", Attr.create("src")),
-  ("Title", Attr.title),
-  ("Target", Attr.create("target")),
-  ("Type", Attr.type_),
-  ("Name", Attr.name),
-  ("Min", Attr.create("min")),
-  ("Max", Attr.create("max")),
-  ("Step", Attr.create("step")),
-  ("Pattern", Attr.create("pattern")),
-  ("Width", Attr.create("width")),
-  ("Height", Attr.create("height")),
+  (
+    "Value",
+    s => Attr.many([Attr.value(s), Attr.string_property("value", s)]),
+  ),
+  ("Href", s => Attr.href(s)),
+  ("Src", s => Attr.create("src", s)),
+  ("Title", s => Attr.title(s)),
+  ("Target", s => Attr.create("target", s)),
+  ("Type", s => Attr.type_(s)),
+  ("Name", s => Attr.name(s)),
+  ("Min", s => Attr.create("min", s)),
+  ("Max", s => Attr.create("max", s)),
+  ("Step", s => Attr.create("step", s)),
+  ("Pattern", s => Attr.create("pattern", s)),
+  ("Width", s => Attr.create("width", s)),
+  ("Height", s => Attr.create("height", s)),
 ];
 
 /* Boolean attributes: present when true, absent when false. */
@@ -137,7 +144,10 @@ let int_attrs: list((string, string)) = [
 let event_attrs: list((string, (t, DHExp.t) => Attr.t)) = [
   /* No payload: the handler IS the msg. */
   ("OnClick", (dom, h) => Attr.on_click(_ => dispatch(dom, h))),
-  ("OnDoubleClick", (dom, h) => Attr.on_double_click(_ => dispatch(dom, h))),
+  (
+    "OnDoubleClick",
+    (dom, h) => Attr.on_double_click(_ => dispatch(dom, h)),
+  ),
   ("OnMouseEnter", (dom, h) => Attr.on_mouseenter(_ => dispatch(dom, h))),
   ("OnMouseLeave", (dom, h) => Attr.on_mouseleave(_ => dispatch(dom, h))),
   ("OnFocus", (dom, h) => Attr.on_focus(_ => dispatch(dom, h))),
@@ -255,8 +265,7 @@ let attr_names: list(string) =
   @ other_attrs;
 
 /* Elements of (attrs, children), by constructor. */
-let parent_elems:
-  list((string, (list(Attr.t), list(Node.t)) => Node.t)) = [
+let parent_elems: list((string, (list(Attr.t), list(Node.t)) => Node.t)) = [
   ("Div", (attrs, kids) => Node.div(~attrs, kids)),
   ("Span", (attrs, kids) => Node.span(~attrs, kids)),
   ("P", (attrs, kids) => Node.p(~attrs, kids)),

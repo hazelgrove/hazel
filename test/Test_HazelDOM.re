@@ -58,9 +58,18 @@ let typing_table: list((string, bool)) = [
     {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : HTML|},
     true,
   ),
-  ({|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML|}, true),
-  ({|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML|}, true),
-  ({|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML|}, true),
+  (
+    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML|},
+    true,
+  ),
+  (
+    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML|},
+    true,
+  ),
+  (
+    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML|},
+    true,
+  ),
   ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr|}, true),
   ({|Text(1) : HTML|}, false),
   ({|Div([], [Class("x")]) : HTML|}, false),
@@ -77,7 +86,9 @@ let typing_tests =
         ok,
         List.is_empty(
           Test_Statics_Prelude.errors(
-            Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(src)),
+            Test_Statics_Prelude.statics(
+              Test_Statics_Prelude.parse_exp(src),
+            ),
           ),
         ),
       )
@@ -128,13 +139,16 @@ let rec shape = (node: H.t): string =>
     ++ (
       switch (children) {
       | [] => ""
-      | kids => "(" ++ String.concat(~sep=" ", List.map(kids, ~f=shape)) ++ ")"
+      | kids =>
+        "(" ++ String.concat(~sep=" ", List.map(kids, ~f=shape)) ++ ")"
       }
     )
   | Widget => "widget"
   };
 
-let ignore_msgs: HazelDOM.t = {HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore};
+let ignore_msgs: HazelDOM.t = {
+  HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
+};
 
 let draw = (html: DHExp.t): string =>
   HazelDOM.render(ignore_msgs, html) |> H.unsafe_convert_exn |> shape;
@@ -210,7 +224,7 @@ let builtin = (name: string): LivelitCtx.raw_livelit =>
   };
 
 let html_view = (name: string, model: DHExp.t): DHExp.t =>
-  switch ((builtin(name)).view(model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
+  switch (builtin(name).view(model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
   | LivelitCtx.Html(html) => html
   | LivelitCtx.Vdom(_) => fail(name ++ " does not draw an HTML value")
   };
@@ -227,44 +241,61 @@ let livelit_tests = [
       draw(html_view("slider", int_exp(42))),
     )
   ),
-  test_case("emotion draws a face and a range input", `Quick, () => {
-    let node =
-      HazelDOM.render(ignore_msgs, html_view("emotion", int_exp(50)))
-      |> H.unsafe_convert_exn;
-    check(int, "circles", 3, List.length(H.select(node, ~selector="circle")));
-    check(int, "paths", 1, List.length(H.select(node, ~selector="path")));
-    check(int, "inputs", 1, List.length(H.select(node, ~selector="input")));
-  }),
-  test_case("the slider's input sets its model", `Quick, () => {
-    let slider = builtin("slider");
-    let handler =
-      switch (MvuShape.of_constructor(html_view("slider", int_exp(42)))) {
-      | Some(("Input", attrs)) =>
-        List.find_map(
-          Option.value(MvuShape.of_list(attrs), ~default=[]),
-          ~f=attr =>
-          switch (MvuShape.of_constructor(attr)) {
-          | Some(("OnInput", h)) => Some(h)
-          | _ => None
-          }
-        )
-      | _ => None
+  test_case(
+    "emotion draws a face and a range input",
+    `Quick,
+    () => {
+      let node =
+        HazelDOM.render(ignore_msgs, html_view("emotion", int_exp(50)))
+        |> H.unsafe_convert_exn;
+      check(
+        int,
+        "circles",
+        3,
+        List.length(H.select(node, ~selector="circle")),
+      );
+      check(int, "paths", 1, List.length(H.select(node, ~selector="path")));
+      check(
+        int,
+        "inputs",
+        1,
+        List.length(H.select(node, ~selector="input")),
+      );
+    },
+  ),
+  test_case(
+    "the slider's input sets its model",
+    `Quick,
+    () => {
+      let slider = builtin("slider");
+      let handler =
+        switch (MvuShape.of_constructor(html_view("slider", int_exp(42)))) {
+        | Some(("Input", attrs)) =>
+          List.find_map(
+            Option.value(MvuShape.of_list(attrs), ~default=[]), ~f=attr =>
+            switch (MvuShape.of_constructor(attr)) {
+            | Some(("OnInput", h)) => Some(h)
+            | _ => None
+            }
+          )
+        | _ => None
+        };
+      switch (handler) {
+      | None => fail("no OnInput handler")
+      | Some(h) =>
+        switch (HazelDOM.msg_of(h, IdTagged.FreshGrammar.Exp.string("7"))) {
+        | Ok(action) =>
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "new model",
+            int_exp(7),
+            slider.update(action, int_exp(42)),
+          )
+        | Error(err) => fail(err)
+        }
       };
-    switch (handler) {
-    | None => fail("no OnInput handler")
-    | Some(h) =>
-      switch (HazelDOM.msg_of(h, IdTagged.FreshGrammar.Exp.string("7"))) {
-      | Ok(action) =>
-        check(
-          Test_Evaluator_Prelude.dhexp_typ,
-          "new model",
-          int_exp(7),
-          slider.update(action, int_exp(42)),
-        )
-      | Error(err) => fail(err)
-      }
-    };
-  }),
+    },
+  ),
 ];
 
 let tests = (
