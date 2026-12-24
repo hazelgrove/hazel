@@ -183,21 +183,19 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 
 /* The string, quoted label or comment a left-to-right scan of source is in
    after `c`, named by the delimiter that opened it. Hashes in strings and
-   quoted labels do not open comments, and only comments continue past the end
-   of a line. A backslash is an ordinary character, as in `is_string`.
-   Delimiters are ASCII, so bytes will do. */
+   quoted labels do not open comments. A backslash is an ordinary character, as
+   in `is_string`. Delimiters are ASCII, so bytes will do. */
 let scan_delimiters = (opener: option(char), c: char): option(char) =>
   switch (opener) {
-  | Some('#') => Char.equal(c, '#') ? None : opener
-  | Some(quote) =>
-    Char.equal(c, quote) || Char.equal(c, '\n') ? None : opener
+  | Some(delimiter) => Char.equal(c, delimiter) ? None : opener
   | None =>
     Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
       ? Some(c) : None
   };
 
-/* The source before the `#` of a comment that is never closed. */
-let before_unclosed_comment = (s: string): option(string) => {
+/* The source before the delimiter that is still open where it ends, and that
+   delimiter. */
+let unclosed_at_end = (s: string): option((string, char)) => {
   let opener = ref(None);
   let opened_at = ref(0);
   String.iteri(
@@ -210,8 +208,7 @@ let before_unclosed_comment = (s: string): option(string) => {
       },
     s,
   );
-  Option.equal(Char.equal, opener^, Some('#'))
-    ? Some(String.sub(s, ~pos=0, ~len=opened_at^)) : None;
+  Option.map(~f=c => (String.sub(s, ~pos=0, ~len=opened_at^), c), opener^);
 };
 
 /* Source indentation is recomputed for code, but leading whitespace inside
@@ -238,7 +235,10 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          opener := scan_delimiters(opener^, c);
+          /* Only comments continue past the end of a line. */
+          if (!Option.equal(Char.equal, opener^, Some('#'))) {
+            opener := None;
+          };
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (

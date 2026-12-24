@@ -173,9 +173,9 @@ let syntax_errors =
            Haz3lcore.Measured.find_by_id(t.id, measured),
          )
        );
-  let unclosed_comment =
-    Haz3lcore.Token.before_unclosed_comment(source)
-    |> Option.map(~f=before => {
+  let unclosed_at_end =
+    Haz3lcore.Token.unclosed_at_end(source)
+    |> Option.map(~f=((before, delimiter)) => {
          let lines = lines_of_string(before);
          let row = Array.length(lines) - 1;
          let col = Util.Unicode.Width.columns_of_string(lines[row]);
@@ -186,7 +186,7 @@ let syntax_errors =
          error(
            ~source,
            ~path,
-           ~message="Incomplete: missing #",
+           ~message="Incomplete: missing " ++ String.make(1, delimiter),
            Some({
              origin,
              last: {
@@ -196,7 +196,7 @@ let syntax_errors =
            }),
          );
        });
-  incomplete_tiles @ Option.to_list(unclosed_comment);
+  incomplete_tiles @ Option.to_list(unclosed_at_end);
 };
 
 /* A term with several ids is in the map once per id, so each diagnostic is
