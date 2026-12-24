@@ -194,7 +194,7 @@ let analyze_hazel = (show_warnings: bool, path: string): unit => {
 let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
   | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
@@ -217,11 +217,13 @@ let extract_source_text =
   };
 };
 
-/* One line of the test listing. */
+/* One line of the test listing. `origin_of` finds where a test is shown: at
+   the projector, for one folded away. */
 let format_test_line =
     (
       ~source: string,
       ~measured: Haz3lcore.Measured.t,
+      ~origin_of: Util.Id.t => option(Util.Point.t),
       ~status: string,
       ~hint: option(string)=?,
       id: Util.Id.t,
@@ -229,8 +231,8 @@ let format_test_line =
     : string => {
   /* Get line number */
   let location =
-    switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-    | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
+    switch (origin_of(id)) {
+    | Some({ row, _ }) => "line " ++ string_of_int(row + 1)
     | None => "unknown location"
     };
 
@@ -254,6 +256,7 @@ let format_test_result =
     (
       ~source: string,
       ~measured: Haz3lcore.Measured.t,
+      ~origin_of: Util.Id.t => option(Util.Point.t),
       ~verbose: bool,
       id: Util.Id.t,
       reports: list(Language.TestMap.instance_report),
@@ -278,7 +281,14 @@ let format_test_result =
       | Indet => "INDET"
       };
     Some(
-      format_test_line(~source, ~measured, ~status=status_str, ~hint?, id),
+      format_test_line(
+        ~source,
+        ~measured,
+        ~origin_of,
+        ~status=status_str,
+        ~hint?,
+        id,
+      ),
     );
   };
 };
@@ -417,11 +427,18 @@ let test_hazel = (verbose: bool, path: string): unit => {
   List.filter_map(
     ~f=
       ((id, reports)) =>
-        format_test_result(~source, ~measured, ~verbose, id, reports),
+        format_test_result(
+          ~source,
+          ~measured,
+          ~origin_of,
+          ~verbose,
+          id,
+          reports,
+        ),
     results.test_map,
   )
   @ List.map(
-      ~f=format_test_line(~source, ~measured, ~status="NOT RUN"),
+      ~f=format_test_line(~source, ~measured, ~origin_of, ~status="NOT RUN"),
       never_ran,
     )
   |> List.iter(~f=line => print_endline(line));

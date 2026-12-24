@@ -81,6 +81,14 @@ A test that never runs, in a function that is not applied or a branch not taken:
   hazel: p.hz:1:15: test never ran
   [1]
 
+A test folded away is reported where the fold is.
+
+  $ run test 'test true end;\n^^fold(test false end)'
+  Test Results: Out of 2 tests, one is failing 
+  FAIL [line 2]: <source unavailable>
+  hazel: p.hz:2:1: test failed
+  [1]
+
 The reason counts the other tests that did not pass.
 
   $ run test 'test false end;\ntest ? end;\ntest false end'
