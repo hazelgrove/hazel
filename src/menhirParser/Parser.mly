@@ -22,6 +22,38 @@ let splice_sumterm (s : sumterm) : sumtype =
    heads: in `+A +B +C(Int)` the tail reduces to one sumTerm. *)
 let flatten_sumterms (l : sumterm list) : sumtype =
   List.concat_map l ~f:splice_sumterm
+
+(* Whether a type contains an unparenthesized form looser than `:` in the
+   editor (leading `+`, bare `+` sums, `poly`, `rec`, or `⧖`) at its edge
+   before a second `:` in mpat. Checking the left side too rejects forms like
+   `+A -> Int : Bool`, where MakeTerm and Menhir disagree. *)
+let rec open_for_colon = function
+  | PolyType (_, _)
+  | RecType (_, _)
+  | SumTyp _
+  | BinHoleTyp (_, _) -> true
+  | ArrowType (t1, t2)
+  | ProdExtension (t1, t2)
+  | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | ParenTyp _
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | UnknownType _
+  | TupleType _
+  | ArrayType _
+  | TypVar _
+  | InvalidTyp _
+  | ProofOfType _
+  | LabelType _
+  | ExplicitNonlabelType
+  | TupLabelType (_, _)
+  | IndicationTyp _
+  | Sig _ -> false
 %}
 
 
@@ -278,6 +310,33 @@ binExp:
     | e1 = exp; b = binOp; e2 = exp { BinExp (e1, b, e2) }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
+(* The keywords the lexer makes of the base types' names, `Unknown` and
+   `Internal`. As in the editor, each is an ordinary name where an
+   expression, pattern or module binder stands. *)
+%inline baseTypName:
+    | INT_TYPE { "Int" }
+    | SINT_TYPE { "SInt" }
+    | NAT_TYPE { "Nat" }
+    | FLOAT_TYPE { "Float" }
+    | BOOL_TYPE { "Bool" }
+    | STRING_TYPE { "String" }
+    | VOID_TYPE { "Void" }
+    | UNKNOWN { "Unknown" }
+    | INTERNAL { "Internal" }
+
+(* The same keywords as types. The editor has no base type called `Unknown`
+   or `Internal`, so alone each is a type variable. *)
+%inline baseTyp:
+    | INT_TYPE { IntType }
+    | SINT_TYPE { SIntType }
+    | NAT_TYPE { NatType }
+    | FLOAT_TYPE { FloatType }
+    | BOOL_TYPE { BoolType }
+    | STRING_TYPE { StringType }
+    | VOID_TYPE { VoidType }
+    | UNKNOWN { TypVar("Unknown") }
+    | INTERNAL { TypVar("Internal") }
+
 label:
     | l = IDENT { l }
     | l = QUOTED_LABEL { l }
@@ -347,13 +406,7 @@ typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     /* Looser than any operator, so invalid_operand below takes one after it. */
     | s = INVALID { InvalidTyp(s) } %prec BINDER_BODY
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
+    | t = baseTyp { t }
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | WILD { ExplicitNonlabelType }
@@ -511,12 +564,7 @@ nonAscriptingPat:
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
-    | INT_TYPE { ConstructorPat("Int", None) }
-    | SINT_TYPE { ConstructorPat("SInt", None) }
-    | NAT_TYPE { ConstructorPat("Nat", None) }
-    | FLOAT_TYPE { ConstructorPat("Float", None) }
-    | BOOL_TYPE { ConstructorPat("Bool", None) }
-    | STRING_TYPE { ConstructorPat("String", None) }
+    | n = baseTypName { ConstructorPat(n, None) }
     | p = IDENT { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
@@ -696,12 +744,7 @@ exp:
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
-    | INT_TYPE { Constructor("Int", None) }
-    | SINT_TYPE { Constructor("SInt", None) }
-    | NAT_TYPE { Constructor("Nat", None) }
-    | FLOAT_TYPE { Constructor("Float", None) }
-    | BOOL_TYPE { Constructor("Bool", None) }
-    | STRING_TYPE { Constructor("String", None) }
+    | n = baseTypName { Constructor(n, None) }
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
@@ -773,19 +816,22 @@ exp:
 mpat:
     | i = IDENT { VarMPat(i) }
     | c = CONSTRUCTOR_IDENT { VarMPat(c) }
-    | INT_TYPE { VarMPat("Int") }
-    | SINT_TYPE { VarMPat("SInt") }
-    | NAT_TYPE { VarMPat("Nat") }
-    | FLOAT_TYPE { VarMPat("Float") }
-    | BOOL_TYPE { VarMPat("Bool") }
-    | STRING_TYPE { VarMPat("String") }
-    | VOID_TYPE { VarMPat("Void") }
+    | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     | s = INVALID { InvalidMPat(s) }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
-       MakeTerm. */
-    | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
+       MakeTerm. Reject a second `:` after a type with an unparenthesized
+       form looser than `:` in the editor. */
+    | mp = mpat; COLON; t = typ {
+        match mp with
+        | AscMPat(_, t1) when open_for_colon t1 ->
+            raise Stdlib.Parsing.Parse_error
+        | AscMPat _
+        | VarMPat _
+        | InvalidMPat _
+        | EmptyHoleMPat -> AscMPat(mp, t)
+      }
 
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = exp { ModItemLet(i, e) }

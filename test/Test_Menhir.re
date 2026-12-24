@@ -191,6 +191,18 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
+let menhir_parse_error_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    switch (Interface.parse_program(actual)) {
+    | _ => Alcotest.fail("Expected Menhir parse error on: " ++ actual)
+    | exception (Failure(msg))
+        when
+          String.is_substring(~substring="MenhirParser", msg)
+          && String.is_substring(~substring="Error", msg) =>
+      ()
+    }
+  );
+
 let menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, actual: string) =>
   test_case(name, speed_level, () => {
@@ -1729,6 +1741,89 @@ let ex5 = list_of_mylist(x) in
           "Module binder ascribed an arrow",
           {|{ module F : Int -> Int = fun x -> x }|},
         ),
+        /* A second `:` in mpat binds tighter than leading `+`, `poly`, `rec`,
+           bare `+` sums, and `⧖` in the editor; Menhir rejects those before
+           another `:` unless parenthesized. */
+        menhir_parse_error_test(
+          "Module binder rejects leading + before second :",
+          {|module M : +A : Int = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects + sum before second :",
+          {|module M : +A + B : Int = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects poly before second :",
+          {|module M : poly a -> a : Int = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects rec before second :",
+          {|module M : rec a -> a : Int = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects concave hole before second :",
+          {|module M : Int ⧖ Bool : String = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects arrow ending in poly before second :",
+          {|module M : Int -> poly a -> a : Int = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module item binder rejects leading + before second :",
+          {|{ module M : +A : Int = 1 }|},
+        ),
+        menhir_parse_error_test(
+          "Module item binder rejects + sum before second :",
+          {|{ module M : +A + B : Int = 1 }|},
+        ),
+        menhir_parse_error_test(
+          "Module item binder rejects poly before second :",
+          {|{ module M : poly a -> a : Int = 1 }|},
+        ),
+        menhir_parse_error_test(
+          "Module item binder rejects rec before second :",
+          {|{ module M : rec a -> a : Int = 1 }|},
+        ),
+        menhir_parse_error_test(
+          "Module item binder rejects concave hole before second :",
+          {|{ module M : Int ⧖ Bool : String = 1 }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder final leading + ascription",
+          {|module M : +A = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder parenthesized leading + before second :",
+          {|module M : (+A) : Int = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder two base type ascriptions",
+          {|module M : Int : Bool = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder arrow before second :",
+          {|module M : Int -> Bool : Int = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder list type before second :",
+          {|module M : [Int] : Bool = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder final arrow to poly",
+          {|module M : Int -> poly a -> a = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder final arrow to rec",
+          {|module M : Int -> rec a -> a = 1 in 2|},
+        ),
+        menhir_parse_error_test(
+          "Module binder rejects leading + on left of arrow before second :",
+          {|module M : +A -> Int : Bool = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder second ascription is poly",
+          {|module M : Int : poly a -> a = 1 in 2|},
+        ),
         full_parser_test(
           "Module binder named like a base type",
           Fresh.Exp.(module_exp(Fresh.MPat.var("Int"), int(1), int(2))),
@@ -1738,6 +1833,44 @@ let ex5 = list_of_mylist(x) in
           "Module binder named Void",
           Fresh.Exp.(module_exp(Fresh.MPat.var("Void"), int(1), int(2))),
           {|module Void = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module binder named Unknown",
+          Fresh.Exp.(module_exp(Fresh.MPat.var("Unknown"), int(1), int(2))),
+          {|module Unknown = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module item binder named Internal",
+          Fresh.Exp.(
+            module_([
+              Fresh.Mod.module_mod(Fresh.MPat.var("Internal"), int(1)),
+            ])
+          ),
+          {|{ module Internal = 1 }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Void, Unknown and Internal as constructors",
+          "(Void, Unknown, Internal)",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Void, Unknown and Internal as constructor patterns",
+          "let (Void, Unknown, Internal) = 1 in 2",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unknown and Internal as type variables",
+          "let x : (Unknown, Internal) = 1 in x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Void in a fun parameter's annotation",
+          "fun x : Void -> x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unknown in a fun parameter's annotation",
+          "fun x : Unknown -> x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Internal in a fun parameter's annotation",
+          "fun x : Internal -> x",
         ),
         full_parser_test(
           "Module item binder with ascription",

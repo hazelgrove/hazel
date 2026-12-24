@@ -13,11 +13,12 @@ let parse = (f, s) => {
   Lexer.reset();
   let lexbuf = Lexing.from_string(s);
   try(f(Lexer.token, lexbuf)) {
-  | Parser.Error as e =>
+  | Parser.Error
+  | Stdlib.Parsing.Parse_error =>
     raise(
       Failure(
         "Exception "
-        ++ Exn.to_string(e)
+        ++ Exn.to_string(Parser.Error)
         ++ " at: "
         ++ string_of_pos(lexbuf.lex_curr_p),
       ),
