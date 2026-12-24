@@ -5455,8 +5455,14 @@ let is_syn_switch = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let rec is_ana_atom = (ctx: Ctx.t, ty: t) =>
-  switch (weak_head_normalize(ctx, ty) |> term_of) {
+let rec is_ana_atom = (ctx: Ctx.t, ty: t) => {
+  let head =
+    is_own_head(ty)
+      ? ty
+      : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
+          weak_head_normalize(ctx, ty)
+        );
+  switch (head |> term_of) {
   | Parens(x)
   | Projector(_, x) => is_ana_atom(ctx, x)
   | Atom(a) => Some(a)
@@ -5479,6 +5485,7 @@ let rec is_ana_atom = (ctx: Ctx.t, ty: t) =>
   | Sum(_)
   | Sig(_) => None
   };
+};
 
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
