@@ -103,13 +103,10 @@ let string_attrs: list((string, string => Attr.t)) = [
   ("Id", s => Attr.id(s)),
   ("Class", s => Attr.class_(s)),
   ("Placeholder", s => Attr.placeholder(s)),
-  /* The property as well as the attribute: once someone has typed into
-     an input, the browser stops showing the attribute, so an update made
-     by the attribute alone cannot reset the field. */
-  (
-    "Value",
-    s => Attr.many([Attr.value(s), Attr.string_property("value", s)]),
-  ),
+  /* The property, not the attribute: once someone has typed into an
+     input, the browser stops showing the attribute, so an update made by
+     the attribute cannot reset the field. */
+  ("Value", s => Attr.string_property("value", s)),
   ("Href", s => Attr.href(s)),
   ("Src", s => Attr.create("src", s)),
   ("Title", s => Attr.title(s)),
@@ -395,11 +392,8 @@ let rec render = (dom: t, d: DHExp.t): Node.t => {
       | ("TextArea", Some([a, s])) =>
         switch (attrs(a), of_string(s)) {
         | (Some(a), Some(s)) =>
-          /* The property too, as for Value. */
-          Node.textarea(
-            ~attrs=a @ [Attr.value(s), Attr.string_property("value", s)],
-            [],
-          )
+          /* The property, as for Value. */
+          Node.textarea(~attrs=a @ [Attr.string_property("value", s)], [])
         | _ => error_node()
         }
       | ("Option", Some([a, s])) =>
