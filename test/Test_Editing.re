@@ -2208,7 +2208,7 @@ else f|});
   ),
   /* --- Smart(3) for non-term tokens (comma, operator inside parens) ---
    * These don't need statics because the indicated piece is not a term,
-   * so Smart(3) uses current_term (term_data only) not parent_of_indicated. */
+   * so Smart(3) uses current_term (term_data only) not parent_of. */
   test(
     ~name="Double-click on comma in parens: select comma",
     ~acts=mk({|(0 + 1¦, 1)|}) @ [Action.Select(Smart(2, Right))],
@@ -2407,6 +2407,28 @@ else f|});
       mk({|(myfun¦(arg), 1)|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§myfun(arg)¦, 1)|},
+  ),
+  /* --- Smart(3) on the label of a projection: the projection --- */
+  test(
+    ~name="Triple-click on the label of a projection",
+    ~acts=
+      mk({|p.a¦ + 1|})
+      @ [Action.Select(Smart(2, Left)), Action.Select(Smart(3, Left))],
+    ~goal={|§p.a¦ + 1|},
+  ),
+  test(
+    ~name="Triple-click on the label of an inner projection",
+    ~acts=
+      mk({|p.¦b.d|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+    ~goal={|§p.b¦.d|},
+  ),
+  test(
+    ~name="Triple-click on the label of a projection in a rule",
+    ~acts=
+      mk({|case x | 1 => p.¦a end|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+    ~goal={|case x | 1 => §p.a¦ end|},
   ),
   /* --- Smart(2) for list and constructor --- */
   test(

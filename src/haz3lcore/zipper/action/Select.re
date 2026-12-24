@@ -683,7 +683,7 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
   };
 };
 
-/* See `parent_of_indicated` */
+/* See `select_as_parent` */
 let def_body_indicated =
     (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
   let* id = Indicated.index(z);
@@ -699,7 +699,7 @@ let def_body_indicated =
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
-let parent_is_rule = (z: t, info_map): option(Id.t) => {
+let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
     | Tile({ form: Form.Compound(Case | Rule), _ }) => true
@@ -720,26 +720,23 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     | _ => None
     };
   };
-  let parent_cls = (z: t, info_map) => {
-    let* id = Indicated.index(z);
+  let parent_cls = {
     let* parent_id =
       Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
     let+ parent_statics = Language.Statics.Map.lookup(parent_id, info_map);
     Language.Statics.Info.cls_of(parent_statics);
   };
   switch (is_inside_rule(z)) {
-  | Some(id) when parent_cls(z, info_map) == Some(Exp(Match)) => Some(id)
+  | Some(rule_id) when parent_cls == Some(Exp(Match)) => Some(rule_id)
   | _ => None
   };
 };
 
-let parent_term_id = (z: t, info_map) => {
-  let* base_id = Indicated.index(z);
-  switch (parent_is_rule(z, info_map)) {
-  | Some(id) => Some(id)
-  | None => Language.Statics.Map.ancestors_of(base_id, info_map) |> List.hd
+let parent_term_id = (id: Id.t, z: t, info_map) =>
+  switch (parent_is_rule(id, z, info_map)) {
+  | Some(rule_id) => Some(rule_id)
+  | None => Language.Statics.Map.ancestors_of(id, info_map) |> List.hd
   };
-};
 
 let is_rule_tile =
   fun
@@ -807,9 +804,11 @@ let select_as_parent =
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
-let parent_of_indicated = (z: t, term_data, info_map) => {
-  let* id = parent_term_id(z, info_map);
-  select_as_parent(id, z, term_data, info_map);
+/* The parent of the term with this id, which the caret is beside. It need not
+ * be the indicated one: beside the label of p.a that is the projection. */
+let parent_of = (id: Id.t, z: t, term_data, info_map) => {
+  let* parent_id = parent_term_id(id, z, info_map);
+  select_as_parent(parent_id, z, term_data, info_map);
 };
 
 /* Escalate from a fully-matched selection to its parent.
@@ -912,7 +911,7 @@ let smart = (term_data, info_map, ~side, clicks, z: t): option(t) => {
        * to anchor side (safe for single-token terms). */
       let z0 =
         Zipper.directional_unselect(Direction.toggle(z.selection.focus), z);
-      parent_of_indicated(z0, term_data, info_map);
+      parent_of(Piece.id(p), z0, term_data, info_map);
     | [p] =>
       /* Non-term token (operator, delimiter, multi-shard tile):
        * select the term containing this token. Jump to the piece
