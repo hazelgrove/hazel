@@ -249,7 +249,7 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   };
 
 let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
-  switch (ctx.entries) {
+  switch (Ctx.entries(ctx)) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | entries =>
     div_c("debug-ctx", List.map(~f=ctx_entry_node(~globals), entries))
@@ -304,7 +304,7 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
-  switch (ctx.entries) {
+  switch (Ctx.entries(ctx)) {
   | [] => "(empty)"
   | entries => String.concat(~sep="\n", List.map(~f=ctx_entry_text, entries))
   };

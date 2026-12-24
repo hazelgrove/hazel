@@ -1278,19 +1278,7 @@ let show_vars_in_applied =
      names nothing binds that share a written name, the one written as is
      means itself. */
   let reads_as_itself = (ctx: Ctx.t, x) =>
-    switch (
-      List.find_map(
-        ctx.entries,
-        ~f=
-          fun
-          | Ctx.TVarEntry({ name, _ }) when same_written(name, x) =>
-            Some(name)
-          | TVarEntry(_)
-          | VarEntry(_)
-          | ConstructorEntry(_)
-          | LivelitEntry(_) => None,
-      )
-    ) {
+    switch (Ctx.newest_type_written(ctx, TyVar.written(x))) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -1814,12 +1802,6 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
     fun
     | Singleton(ty) => mentions_typ(ty)
     | Abstract => false;
-  let stale =
-    fun
-    | Ctx.TVarEntry(e) => mentions(e.kind)
-    | VarEntry(_)
-    | ConstructorEntry(_)
-    | LivelitEntry(_) => false;
   let shadowed = Ctx.lookup_tvar(ctx, entry.name);
   let shadows_alias =
     switch (shadowed) {
@@ -1829,7 +1811,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
     };
   if (!shadows_alias
       && !mentions(entry.kind)
-      && !List.exists(ctx.entries, ~f=stale)) {
+      && !Ctx.exists_alias(ctx, ~f=mentions_typ)) {
     Ctx.extend_tvar(ctx, entry);
   } else {
     let meant =

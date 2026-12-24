@@ -287,7 +287,8 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
   };
 
-let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
+/* It reads everything, as the key it is part of has the whole ctx in it. */
+let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, Ctx.entries(ctx));
 
 let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
   let init = {

@@ -203,6 +203,8 @@ let t_of_sexp = sexp => of_written(Written.t_of_sexp(sexp));
 let yojson_of_t = ctx => Written.yojson_of_t(written(ctx));
 let t_of_yojson = json => of_written(Written.t_of_yojson(json));
 
+let use_mode = (ctx: t): option(Operators.mode) => ctx.use_mode;
+
 let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t =>
   phys_equal(ctx.use_mode, use_mode)
     ? ctx
@@ -292,6 +294,34 @@ let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
     TyVarMap.find(names.tvars_in_term, x)
   )
   |> Option.map(~f=v => v.name);
+
+/* The entries themselves are gone through, as the names of the older ones
+   (`names`) are not kept by how they are written. */
+let newest_type_written = (ctx: t, written: string): option(TyVar.t) =>
+  List.find_map(
+    ctx.entries,
+    ~f=
+      fun
+      | TVarEntry({ name, _ })
+          when String.equal(TyVar.written(name), written) =>
+        Some(name)
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+  );
+
+let exists_alias = (ctx: t, ~f: TermBase.typ_t => bool): bool =>
+  List.exists(
+    ctx.entries,
+    ~f=
+      fun
+      | TVarEntry({ kind: Singleton(ty), _ }) => f(ty)
+      | TVarEntry({ kind: Abstract, _ })
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => false,
+  );
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   lookup_first(
@@ -635,6 +665,38 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
 let added_bindings = (ctx_after: t, ctx_before: t): t =>
   newest(ctx_after, ctx_after.size - ctx_before.size);
 
+let var_bound_since = (~before: t, after: t): (string => bool) => {
+  let added = added_bindings(after, before);
+  name => Option.is_some(lookup_var(added, name));
+};
+
+let type_bound_since = (~before: t, after: t): (TyVar.t => bool) => {
+  let added =
+    List.filter_map(
+      added_bindings(after, before).entries,
+      ~f=
+        fun
+        | TVarEntry({ name, _ }) => Some(name)
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => None,
+    );
+  name => List.mem(added, name, ~equal=TyVar.equal);
+};
+
+let same_entries = (a: t, b: t): bool => {
+  let rec same = (es: list(entry), es': list(entry)) =>
+    phys_equal(es, es')
+    || (
+      switch (es, es') {
+      | ([e, ...es], [e', ...es']) => Poly.equal(e, e') && same(es, es')
+      | ([], _)
+      | (_, []) => false
+      }
+    );
+  same(a.entries, b.entries);
+};
+
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, renamed apart or not. */
 let filter_shadowed = (ctx: t): t =>
@@ -698,6 +760,8 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
       name,
     }
   };
+
+let entries = (ctx: t): list(entry) => ctx.entries;
 
 let get_var_entries = (ctx: t): list(var_entry) =>
   List.filter_map(

@@ -45,7 +45,7 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
     switch (found) {
     | Some(_) => found
     | None =>
-      List.find_map(Info.ctx_of(info).entries, ~f=entry =>
+      List.find_map(Ctx.entries(Info.ctx_of(info)), ~f=entry =>
         switch (entry) {
         | TVarEntry({ name: x, kind: Singleton(_), _ } as entry)
             when String.equal(TyVar.written(x), name) =>

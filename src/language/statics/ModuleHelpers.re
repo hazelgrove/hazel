@@ -500,19 +500,11 @@ let module_actual_type =
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
-             let local_names =
-               List.filter_map(
-                 ~f=
-                   fun
-                   | Ctx.TVarEntry({ name, _ }) => Some(name)
-                   | _ => None,
-                 Ctx.added_bindings(pat_ctx, ctx).entries,
-               );
              Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=TyVar.equal),
+               ~expand=Ctx.type_bound_since(~before=ctx, pat_ctx),
                pat_ctx,
                ty,
-             );
+             )
            | None => Typ.temp(Unknown(Internal))
            };
          Typ.labeled_entry(name, ty);

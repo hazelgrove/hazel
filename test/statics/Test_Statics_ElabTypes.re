@@ -320,7 +320,7 @@ let differing =
     );
   let builtins =
     List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      Ctx.entries(Builtins.ctx_init(Some(Operators.default_mode))),
       ~f=
         fun
         /* What some give depends on more of the arguments than their type. */

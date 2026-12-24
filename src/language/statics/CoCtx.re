@@ -41,11 +41,8 @@ type t = VarMap.t_(list(entry));
 let empty: t = VarMap.empty;
 
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
-  let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-  VarMap.filter(
-    ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
-    co_ctx,
-  );
+  let bound = Ctx.var_bound_since(~before=ctx_before, ctx_after);
+  VarMap.filter(((name, _)) => !bound(name), co_ctx);
 };
 
 /* Merge co-contexts, combining entry lists for the same variable name. */

@@ -12,7 +12,7 @@ let scan_tvar = (ctx: Ctx.t, name) =>
       fun
       | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_var = (ctx: Ctx.t, name) =>
@@ -21,7 +21,7 @@ let scan_var = (ctx: Ctx.t, name) =>
       fun
       | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_ctr = (ctx: Ctx.t, name) =>
@@ -30,7 +30,7 @@ let scan_ctr = (ctx: Ctx.t, name) =>
       fun
       | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_ctrs = (ctx: Ctx.t, name) =>
@@ -40,7 +40,7 @@ let scan_ctrs = (ctx: Ctx.t, name) =>
       | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
       /* Only a constructor entry declares a constructor. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* The first type variable for which [f] holds. */
@@ -51,7 +51,7 @@ let scan_tvar_entry = (ctx: Ctx.t, f): option(Ctx.tvar_entry) =>
       | Ctx.TVarEntry(v) when f(v) => Some(v)
       /* Only this entry is of a type variable. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_livelit = (ctx: Ctx.t, name) =>
@@ -61,7 +61,7 @@ let scan_livelit = (ctx: Ctx.t, name) =>
       | Ctx.LivelitEntry(v) when String.equal(v.name, name) => Some(v)
       /* Only this entry is of a livelit. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_var_or_ctr = (ctx: Ctx.t, name) =>
@@ -72,8 +72,12 @@ let scan_var_or_ctr = (ctx: Ctx.t, name) =>
       | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
       /* Any other entry has another name, or is not of a term. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
+
+let scan_type_written = (ctx: Ctx.t, written) =>
+  scan_tvar_entry(ctx, v => String.equal(TyVar.written(v.name), written))
+  |> Option.map(~f=(v: Ctx.tvar_entry) => v.name);
 
 let same = (a, b) =>
   switch (a, b) {
@@ -148,6 +152,11 @@ let agree_on_name = (ctx: Ctx.t, name: string): bool =>
   && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
   && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name))
   && same(Ctx.lookup_livelit(ctx, name), scan_livelit(ctx, name))
+  && Option.equal(
+       TyVar.equal,
+       Ctx.newest_type_written(ctx, name),
+       scan_type_written(ctx, name),
+     )
   && same_var_or_ctr(
        Ctx.newest_var_or_ctr(ctx, name),
        scan_var_or_ctr(ctx, name),
@@ -158,11 +167,11 @@ let agree_on_name = (ctx: Ctx.t, name: string): bool =>
 let disagreements = (ctx: Ctx.t): list(string) => {
   let names =
     ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
-    @ List.map(ctx.entries, ~f=entry_name)
+    @ List.map(Ctx.entries(ctx), ~f=entry_name)
     |> List.dedup_and_sort(~compare=String.compare);
   let tvars =
     List.map(names, ~f=TyVar.of_written)
-    @ List.concat_map(ctx.entries, ~f=e =>
+    @ List.concat_map(Ctx.entries(ctx), ~f=e =>
         switch (e) {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry(_)
@@ -263,7 +272,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
       let some = list_size(0 -- 20, gen_entry);
       let same_entries = (what, f) => (
         what,
-        (ctx: Ctx.t) => (f(ctx), ctx.entries),
+        (ctx: Ctx.t) => (f(ctx), Ctx.entries(ctx)),
       );
       oneof_weighted([
         (
@@ -274,7 +283,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
               "extend",
               (ctx: Ctx.t) => (
                 extend_all(ctx, es),
-                List.rev(es) @ ctx.entries,
+                List.rev(es) @ Ctx.entries(ctx),
               ),
             )
           ),
@@ -288,20 +297,9 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
         (
           1,
           return(
-            same_entries("of_entries", ctx => Ctx.of_entries(ctx.entries)),
-          ),
-        ),
-        (
-          1,
-          some
-          >|= (
-            es => (
-              "added_bindings",
-              ctx => (
-                Ctx.added_bindings(extend_all(ctx, es), ctx),
-                List.rev(es),
-              ),
-            )
+            same_entries("of_entries", ctx =>
+              Ctx.of_entries(Ctx.entries(ctx))
+            ),
           ),
         ),
         (
@@ -329,7 +327,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                   (
                     Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
                     |> Option.value_exn,
-                    List.rev(es) @ onto.entries,
+                    List.rev(es) @ Ctx.entries(onto),
                   );
                 },
               ),
@@ -356,13 +354,18 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                       (i + 1, chosen(i) ? Some(ty) : None);
                     },
                   );
-                if (!List.equal(phys_equal, List.rev(asked^), ctx.entries)) {
+                if (!
+                      List.equal(
+                        phys_equal,
+                        List.rev(asked^),
+                        Ctx.entries(ctx),
+                      )) {
                   QCheck.Test.fail_report("retype: not asked in order");
                 };
                 List.iteri(
-                  retyped.entries,
+                  Ctx.entries(retyped),
                   ~f=(i, e) => {
-                    let given = List.nth_exn(ctx.entries, i);
+                    let given = List.nth_exn(Ctx.entries(ctx), i);
                     let right =
                       switch (given) {
                       | VarEntry(v) when chosen(i) =>
@@ -400,7 +403,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                     };
                   },
                 );
-                (retyped, retyped.entries);
+                (retyped, Ctx.entries(retyped));
               },
             )
           ),
@@ -417,7 +420,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
               what,
               ctx => {
                 let ctx = f(ctx);
-                (ctx, ctx.entries);
+                (ctx, Ctx.entries(ctx));
               },
             )
           ),
@@ -449,7 +452,7 @@ let random_ctxs =
           ~init=ctx,
           ~f=(ctx, (what, step)) => {
             let (ctx, entries) = step(ctx);
-            if (!List.equal(phys_equal, ctx.entries, entries)) {
+            if (!List.equal(phys_equal, Ctx.entries(ctx), entries)) {
               QCheck.Test.fail_reportf("%s: other entries", what);
             };
             switch (disagreements(ctx)) {
@@ -468,64 +471,109 @@ let random_ctxs =
     },
   );
 
-/* --- Ctx.added_bindings: what was put in front of a ctx --- */
+/* --- What was bound between a ctx and one that extends it --- */
 
-let var = (name): Ctx.entry =>
-  VarEntry({
-    name,
-    id: Id.mk(),
-    typ: Typ.fresh_atom(Int),
-    custom_statics: None,
-  });
-
-let check_added = (what, expected, ~after, ~before) =>
-  check(
-    list(string),
-    what,
-    expected,
-    List.map(Ctx.added_bindings(after, before).entries, ~f=entry_name),
+let written_names = ["A", "B", "C", "x", "$y", "NoSuchName"];
+let tvar_names =
+  List.concat_map(written_names, ~f=x =>
+    [TyVar.of_written(x), TyVar_Util.renamed(x, 1)]
   );
 
-let added_bindings_tests = [
-  test_case(
-    "added_bindings: an extended ctx",
-    `Quick,
-    () => {
-      let before = Builtins.ctx_init(Some(Int));
-      let (x, y) = (var("x"), var("y"));
-      let after = extend_all(before, [x, y]);
-      check(
-        bool,
-        "the very entries, newest first",
-        true,
-        List.equal(
-          phys_equal,
-          Ctx.added_bindings(after, before).entries,
-          [y, x],
+/* The names said to be bound since [before]: variables, then types. */
+let bound_since = (~before, after): (list(string), list(string)) => (
+  List.filter(written_names, ~f=Ctx.var_bound_since(~before, after)),
+  List.filter(tvar_names, ~f=Ctx.type_bound_since(~before, after))
+  |> List.map(~f=TyVar.show),
+);
+
+/* The names that some entries bind. */
+let bound_by = (es: list(Ctx.entry)): (list(string), list(string)) => {
+  let ctx = Ctx.of_entries(es);
+  (
+    List.filter(written_names, ~f=x => Option.is_some(scan_var(ctx, x))),
+    List.filter(tvar_names, ~f=x => Option.is_some(scan_tvar(ctx, x)))
+    |> List.map(~f=TyVar.show),
+  );
+};
+
+let names = pair(list(string), list(string));
+
+/* A name that [before] binds is bound since only if a later entry binds it. */
+let random_bound_since =
+  QCheck.Test.make(
+    ~name="what is bound since a ctx is what its extension's entries bind",
+    ~count=500,
+    QCheck.make(
+      QCheck.Gen.(
+        pair(list_size(0 -- 40, gen_entry), list_size(0 -- 20, gen_entry))
+      ),
+    ),
+    ((old, es)) => {
+      let before = extend_all(Ctx.empty, old);
+      let after = extend_all(before, es);
+      Poly.equal(bound_since(~before, after), bound_by(es));
+    },
+  );
+
+let random_exists_alias =
+  QCheck.Test.make(
+    ~name=
+      "exists_alias asks of every alias's definition, and of no other type",
+    ~count=500,
+    QCheck.make(QCheck.Gen.(list_size(0 -- 6, gen_entry))),
+    es => {
+      let is_int = (ty: Typ.t) => Poly.equal(ty.term, Atom(Int));
+      Bool.equal(
+        Ctx.exists_alias(Ctx.of_entries(es), ~f=is_int),
+        List.exists(es, ~f=e =>
+          switch (e) {
+          | Ctx.TVarEntry({ kind: Singleton(ty), _ }) => is_int(ty)
+          | TVarEntry({ kind: Abstract, _ })
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => false
+          }
         ),
       );
-      check_added("nothing added", [], ~after=before, ~before);
     },
-  ),
+  );
+
+let var_entry = (name): Ctx.var_entry => {
+  name,
+  id: Id.mk(),
+  typ: Typ.fresh_atom(Int),
+  custom_statics: None,
+};
+let var = (name): Ctx.entry => VarEntry(var_entry(name));
+
+let check_bound = (what, vars, ~after, ~before) =>
+  check(names, what, (vars, []), bound_since(~before, after));
+
+let between_tests = [
+  QCheck_alcotest.to_alcotest(random_bound_since),
+  QCheck_alcotest.to_alcotest(random_exists_alias),
   /* Rebuilt, a ctx shares no list with the one it extended. */
   test_case(
-    "added_bindings: a rebuilt ctx",
+    "bound since: a rebuilt ctx",
     `Quick,
     () => {
       let before = Builtins.ctx_init(Some(Int));
-      let after = extend_all(before, [var("x"), var("y")]);
+      let after = extend_all(before, [var("x"), var("$y")]);
       let check_rebuilt = (what, rebuilt: Ctx.t) => {
         check(
           bool,
           what ++ ": shares no list",
           false,
-          phys_equal(List.drop(rebuilt.entries, 2), before.entries),
+          phys_equal(
+            List.drop(Ctx.entries(rebuilt), 2),
+            Ctx.entries(before),
+          ),
         );
-        check_added(what, ["y", "x"], ~after=rebuilt, ~before);
+        check_bound(what, ["x", "$y"], ~after=rebuilt, ~before);
       };
       check_rebuilt(
         "of_entries",
-        Ctx.of_entries(List.map(after.entries, ~f=Fn.id)),
+        Ctx.of_entries(List.map(Ctx.entries(after), ~f=Fn.id)),
       );
       let ty = Typ.fresh_atom(Float);
       check_rebuilt(
@@ -535,21 +583,58 @@ let added_bindings_tests = [
     },
   ),
   test_case(
-    "added_bindings: the arguments swapped",
+    "bound since: the ctxs swapped",
     `Quick,
     () => {
       let before = Builtins.ctx_init(Some(Int));
-      let after = extend_all(before, [var("x"), var("y")]);
-      check_added("nothing", [], ~after=before, ~before=after);
+      let after = extend_all(before, [var("x"), var("$y")]);
+      check_bound("nothing", [], ~after=before, ~before=after);
     },
   ),
-  test_case("added_bindings: from the empty ctx", `Quick, () =>
-    check_added(
-      "both",
-      ["y", "x"],
-      ~after=extend_all(Ctx.empty, [var("x"), var("y")]),
-      ~before=Ctx.empty,
-    )
+  test_case(
+    "same_entries: equal extensions of a ctx, and no others",
+    `Quick,
+    () => {
+      /* Its livelits have functions in them, which cannot be compared: the
+         entries that the two ctxs share are not gone through. */
+      let ctx = Builtins.ctx_init(Some(Int));
+      let x = var_entry("x");
+      let y = var("$y");
+      let same = (es, es') =>
+        Ctx.same_entries(extend_all(ctx, es), extend_all(ctx, es'));
+      let copy = {
+        ...x,
+        typ: {
+          ...x.typ,
+          term: x.typ.term,
+        },
+      };
+      check(bool, "nothing bound", true, same([], []));
+      check(
+        bool,
+        "a copy of an entry",
+        true,
+        same([VarEntry(x), y], [VarEntry(copy), y]),
+      );
+      check(
+        bool,
+        "another order",
+        false,
+        same([VarEntry(x), y], [y, VarEntry(x)]),
+      );
+      check(
+        bool,
+        "one more",
+        false,
+        same([VarEntry(x)], [VarEntry(x), y]),
+      );
+      check(
+        bool,
+        "another binding of the name",
+        false,
+        same([VarEntry(x)], [var("x")]),
+      );
+    },
   ),
 ];
 
@@ -600,5 +685,5 @@ let tests = (
       )
     ),
   ]
-  @ added_bindings_tests,
+  @ between_tests,
 );

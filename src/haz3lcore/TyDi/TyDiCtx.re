@@ -43,7 +43,7 @@ let bound_variables =
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let bound_livelits =
@@ -58,7 +58,7 @@ let bound_livelits =
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Where a constructor is suggested: the strategy its suggestion carries, and
@@ -106,7 +106,7 @@ let bound_constructors =
       | VarEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
@@ -129,7 +129,7 @@ let bound_aps =
           });
         }
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* `C(` is suggested only when applying `C` is what yields the expected type:
@@ -160,7 +160,7 @@ let bound_constructor_aps =
       | VarEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Suggest qualified module member access: for variables with labeled tuple
@@ -214,7 +214,7 @@ let bound_qualified =
         | _ => []
         }
       | _ => [],
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Like bound_qualified but for arrow-typed fields: suggest Name.label(
@@ -253,7 +253,7 @@ let bound_qualified_aps =
         | _ => []
         }
       | _ => [],
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Suggest the type variables and aliases in ctx, each by the kind it has and
@@ -290,12 +290,12 @@ let bound_types =
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 };
 
 /* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
+ * over the ctx's entries multiple times (currently ~7 passes in suggest_variable,
  * up to ~33 in lookahead worst case for Bool). At typical context sizes
  * (<500 entries) this is negligible. If it becomes a bottleneck, the main
  * optimization is a single-pass refactor that classifies entries into

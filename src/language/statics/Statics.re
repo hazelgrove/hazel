@@ -758,7 +758,11 @@ and uexp_to_info_map =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ana),
+          Ctx.use_mode(ctx),
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -1027,7 +1031,7 @@ and uexp_to_info_map =
         m,
       );
     | UnOp(op, e) =>
-      let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+      let op = Operators.replace_un_op(op, Ctx.use_mode(ctx)); // Replace op if necessary due to `use`
       /* Re-kind numeric negation by the analyzed class, else by the
          operand's own class (peeked with a discarded pass) — mirrors
          replace_literal, so `-1.5` and `let x: Float = -5` type as float
@@ -1069,7 +1073,7 @@ and uexp_to_info_map =
         );
       };
     | BinOp(op, e1, e2) =>
-      let op = Operators.replace_bin_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+      let op = Operators.replace_bin_op(op, Ctx.use_mode(ctx)); // Replace op if necessary due to `use`
       let op_semantics = Operators.semantics_of_bin_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
@@ -2511,17 +2515,7 @@ and uexp_to_info_map =
           fn_shaped && Lazy.force(may_be_final)
             ? Some(Lazy.force(probe)) : None;
         /* Both ctxs are entries consed onto ctx's, so this stops there. */
-        let rec same = (es: list(Ctx.entry), es': list(Ctx.entry)) =>
-          phys_equal(es, es')
-          || (
-            switch (es, es') {
-            | ([e, ...es], [e', ...es']) =>
-              Poly.equal(e, e') && same(es, es')
-            | ([], _)
-            | (_, []) => false
-            }
-          );
-        let same_binders = lazy(same(onto.entries, p_syn.ctx.entries));
+        let same_binders = lazy(Ctx.same_entries(onto, p_syn.ctx));
         let mentions_binders =
           CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
           || Lazy.force(names_binders);
@@ -3687,7 +3681,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ana),
+          Ctx.use_mode(ctx),
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
