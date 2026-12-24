@@ -58,18 +58,16 @@ let tests = (
           compared^,
           List.length(files),
         );
-        if (!List.is_empty(files)) {
-          check(
-            bool,
-            Printf.sprintf(
-              "at least %d edits compared (got %d)",
-              min_compared,
-              compared^,
-            ),
-            true,
-            compared^ >= min_compared,
-          );
-        };
+        check(
+          bool,
+          Printf.sprintf(
+            "at least %d edits compared (got %d)",
+            min_compared,
+            compared^,
+          ),
+          true,
+          compared^ >= min_compared,
+        );
       },
     ),
   ],

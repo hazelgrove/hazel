@@ -161,7 +161,7 @@ let fresh_visit_by_mode = () =>
 
 let scratch_panel_survives_tutorial = () =>
   with_clean_tutorial_state(() => {
-    let scratch = Page.Store.load() |> switch_mode(Scratch);
+    let scratch = OneLessonPage.first() |> switch_mode(Scratch);
     check_page(
       "Scratch starts closed",
       ~mode=Scratch,
@@ -192,7 +192,7 @@ let scratch_panel_survives_tutorial = () =>
 
 let tutorial_closed_survives_scratch = () =>
   with_clean_tutorial_state(() => {
-    let fresh = Page.Store.load();
+    let fresh = OneLessonPage.first();
     /* Clicking the open TaskReference tab closes the sidebar whether or not
        this slide has a reference panel. */
     let tutorial_closed = fresh |> sidebar(SwitchPanel(TaskReference));
@@ -223,7 +223,7 @@ let tutorial_closed_survives_scratch = () =>
 let config_round_trip_keeps_both_sidebars = () =>
   with_clean_tutorial_state(() => {
     let tutorial_settings =
-      Page.Store.load() |> sidebar(SwitchPanel(Settings));
+      OneLessonPage.first() |> sidebar(SwitchPanel(Settings));
     check_page(
       "Tutorial opens Settings",
       ~mode=Tutorial,
@@ -257,7 +257,7 @@ let config_round_trip_keeps_both_sidebars = () =>
 let scratch_documentation_round_trip = () =>
   with_clean_tutorial_state(() => {
     let scratch_probes =
-      Page.Store.load()
+      OneLessonPage.first()
       |> switch_mode(Scratch)
       |> sidebar(SwitchPanel(Probes));
     let documentation = scratch_probes |> switch_mode(Documentation);
@@ -427,28 +427,12 @@ let find_lesson = title =>
   );
 
 /* A Tutorial page on one lesson, with TaskReference selected. */
-let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
-  let settings =
-    Settings.Model.init |> with_state(Tutorial, state(TaskReference, show));
-  let globals = Globals.Model.init(~settings, ());
-  let editors: Editors.Model.t =
-    Tutorial({
-      current: 0,
-      exercises: [
-        TutorialMode.Model.of_spec(
-          ~settings=settings.core,
-          ~instructor_mode=false,
-          spec,
-        ),
-      ],
-    });
-  {
-    globals,
-    editors,
-    explain_this: ExplainThisModel.init,
-    selection: Editors.Selection.default_selection(editors),
-  };
-};
+let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t =>
+  OneLessonPage.of_lesson(
+    ~settings=
+      Settings.Model.init |> with_state(Tutorial, state(TaskReference, show)),
+    spec,
+  );
 
 let toggle_show_on_referenceless_tutorial_slide = () =>
   with_clean_tutorial_state(() => {
@@ -747,7 +731,7 @@ let disabled_panel_stays_hidden_across_modes = () =>
           active_panel_of(page),
         );
       let opened =
-        Page.Store.load()
+        OneLessonPage.first()
         |> with_settings(set_enabled(true))
         |> switch_mode(Scratch)
         |> sidebar(SwitchPanel(panel));
@@ -796,7 +780,7 @@ let import_log_from =
     )
     : Page.Model.t => {
   let page =
-    Page.Store.load()
+    OneLessonPage.first()
     |> with_settings(s =>
          {
            ...s,
@@ -970,7 +954,7 @@ let highlighting_follows_each_modes_sidebar = () =>
           highlighted(page),
         );
       let scratch =
-        Page.Store.load()
+        OneLessonPage.first()
         |> with_settings(s =>
              {
                ...s,
@@ -1025,7 +1009,7 @@ let unavailable_panel_suppresses_highlighting = () =>
         let check_highlighted = (msg, expected, page) =>
           check(bool, name ++ msg, expected, highlighted(focus(page)));
         let opened =
-          Page.Store.load()
+          OneLessonPage.first()
           |> with_settings(s =>
                set_enabled(
                  true,

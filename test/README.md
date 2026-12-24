@@ -217,6 +217,19 @@ or the full suite. [docs/performance.md](../docs/performance.md) has the table o
 what each kind of performance test is for, how long it takes, how to run it and
 how to accept a deliberate change, including the advisory **Performance report**.
 
+## Source Maps
+
+The test bundle is linked without a source map, which would nearly double its
+size and is read by every test process as it starts. Coverage does not use it,
+and node's stack traces name lines of `haz3ltest.bc.js` either way:
+`--enable-source-maps` does not take up the map that dune writes. For a tool
+that does read it (a debugger, or node's `module.SourceMap` over a CPU
+profile), link it in again:
+
+```sh
+HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
+```
+
 ## Troubleshooting
 
 - If you encounter build errors, ensure all dependencies are installed:
