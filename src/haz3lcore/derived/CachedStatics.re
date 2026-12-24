@@ -13,6 +13,8 @@ type t = {
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
   probe_ids: Id.Map.t(unit),
+  /* Whether `targets` was computed under probe_all */
+  probe_all: bool,
 };
 
 let empty: t = {
@@ -30,6 +32,7 @@ let empty: t = {
   completion: None,
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
+  probe_all: false,
 };
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
@@ -136,20 +139,28 @@ let init_from_term =
     completion: None,
     targets,
     probe_ids,
+    probe_all: settings.probe_all,
   };
 };
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
- * existing info_map. Cheap: O(|probe_ids|) fold. Used at the end of
- * Editor.Update.calculate to pick up refractor changes made by probe
- * effects (collision cleanup, auto-probe regen), without redoing statics. */
+ * existing info_map. Used at the end of Editor.Update.calculate to pick up
+ * refractor changes made by probe effects (collision cleanup, auto-probe
+ * regen), without redoing statics. Most keys change neither the probes nor
+ * probe_all, and keep the targets: under probe_all, computing them walks the
+ * whole info_map. */
 let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   let probe_ids = probe_ids_of_zipper(z);
-  let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
-  {
-    ...s,
-    targets,
-    probe_ids,
+  if (Bool.equal(settings.probe_all, s.probe_all)
+      && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
+    s;
+  } else {
+    {
+      ...s,
+      targets: compute_targets(~settings, ~info_map=s.info_map, ~probe_ids),
+      probe_ids,
+      probe_all: settings.probe_all,
+    };
   };
 };
 
