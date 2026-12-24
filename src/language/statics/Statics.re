@@ -369,7 +369,7 @@ and uexp_to_info_map =
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
-        marks: List.is_empty(inner.marks) ? info.marks : inner.marks,
+        marks: inner.marks @ info.marks,
         message: info.message,
       };
       let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);

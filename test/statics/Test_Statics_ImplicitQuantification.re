@@ -1919,5 +1919,41 @@ let y : O.I.T = ? in y|},
         ],
       )
     }),
+    test_case(
+      "implicit typfun mismatch mark is kept alongside inner marks",
+      `Quick,
+      () => {
+        let ms =
+          marks(
+            {|module M : { let f : a -> b -> a } = { let f(1 : Int)(x : c) = x } in M|},
+          );
+        check(
+          bool,
+          "has inexhaustive match mark",
+          true,
+          List.exists(
+            ms,
+            ~f=
+              fun
+              | Mark.InexhaustiveMatch(_) => true
+              /* predicate for this mark only */
+              | _ => false,
+          ),
+        );
+        check(
+          bool,
+          "has expectation mismatch mark",
+          true,
+          List.exists(
+            ms,
+            ~f=
+              fun
+              | Mark.ExpectationMismatch(_) => true
+              /* predicate for this mark only */
+              | _ => false,
+          ),
+        );
+      },
+    ),
   ],
 );
