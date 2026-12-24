@@ -9,8 +9,10 @@ type t = {
   targets: Language.Sample.targets,
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
+  catch_up: option(Zipper.t => t),
 };
 let empty: t;
+let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (
     ~settings: Language.CoreSettings.t,

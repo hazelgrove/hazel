@@ -433,25 +433,74 @@ let check_targets = (name, expected, actual) =>
     Id.Map.equal(Sample.equal_capture_spec, expected, actual),
   );
 
-let perform_cell = (a: Action.t, cell) =>
+let perform_cell = (~probe_all=true, a: Action.t, cell) =>
   Web.CellEditor.Update.update(
-    ~settings=probe_all_settings(true),
+    ~settings=probe_all_settings(probe_all),
     MainEditor(Perform(a)),
     cell,
   ).
     model;
 
 /* INPUT analyzed, then KEYS typed before the pause that statics waits for */
-let typed_and_waiting = (input: string, keys: list(string)) => {
-  let loaded = cell_of(input) |> calculate_cell(~is_edited=true);
+let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
+  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
   let waiting =
     List.fold(keys, ~init=loaded, ~f=(cell, key) =>
       cell
-      |> perform_cell(Insert(key))
-      |> calculate_cell(~is_edited=true, ~statics_mode=Defer)
+      |> perform_cell(~probe_all, Insert(key))
+      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
     );
   (loaded, waiting);
 };
+
+/* ⌘E on a term typed since statics last ran: statics catches up first, or
+   nothing is known of the term and no probe is placed. A caret move still
+   waits. */
+let probe_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let step = (a, cell) =>
+    cell
+    |> perform_cell(~probe_all, a)
+    |> calculate_cell(
+         ~probe_all,
+         ~is_edited=Action.is_edit(a),
+         ~statics_mode=Defer,
+       );
+  let moved =
+    waiting
+    |> step(Move(Local(Left, ByChar)))
+    |> step(Move(Local(Right, ByChar)));
+  check(
+    bool,
+    "a caret move does not run statics",
+    true,
+    phys_equal(
+      waiting.editor.statics.info_map,
+      moved.editor.statics.info_map,
+    ),
+  );
+  let probed = step(Probe(ToggleManual), moved);
+  check(
+    int,
+    "a probe was placed",
+    1,
+    List.length(probed.editor.editor.state.zipper.refractors.manuals),
+  );
+};
+
+let pause_tests = [
+  test_case(
+    "a probe on a term typed before the pause",
+    `Quick,
+    probe_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same with probe_all on",
+    `Quick,
+    probe_on_new_term(~probe_all=true),
+  ),
+];
 
 let probe_all_tests = [
   test_case(
@@ -530,6 +579,7 @@ let probe_all_tests = [
 let tests = [
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
+  ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),

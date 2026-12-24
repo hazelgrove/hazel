@@ -213,6 +213,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(

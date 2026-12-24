@@ -15,6 +15,11 @@ type t = {
   probe_ids: Id.Map.t(unit),
   /* Whether `targets` was computed under probe_all */
   probe_all: bool,
+  /* Set while the program has been edited since these were computed (statics
+     waits for a pause in typing): computes them for the text as it is now.
+     Only the editor's owner can, which knows what surrounds its program. */
+  [@opaque] [@sexp.opaque] [@yojson.opaque]
+  catch_up: option(Zipper.t => t),
 };
 
 let empty: t = {
@@ -33,7 +38,15 @@ let empty: t = {
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
   probe_all: false,
+  catch_up: None,
 };
+
+/* Statics for the text of [z]: [s] itself unless an edit has outrun it */
+let up_to_date = (z: Zipper.t, s: t): t =>
+  switch (s.catch_up) {
+  | Some(catch_up) => catch_up(z)
+  | None => s
+  };
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
@@ -140,6 +153,7 @@ let init_from_term =
     targets,
     probe_ids,
     probe_all: settings.probe_all,
+    catch_up: None,
   };
 };
 
