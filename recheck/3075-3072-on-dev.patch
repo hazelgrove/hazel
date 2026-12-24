@@ -1,0 +1,200 @@
+diff --git a/test/Test_Builtins_Float.re b/test/Test_Builtins_Float.re
+index 386c62218a..e65461d092 100644
+--- a/test/Test_Builtins_Float.re
++++ b/test/Test_Builtins_Float.re
+@@ -55,6 +55,36 @@ let pins = (name, cases) =>
+     )
+   );
+ 
++/* RECHECK #3075: the builtin against Stdlib.Float.rem, which #3075 uses, bit
++   for bit, on random bit patterns and on small quotients. */
++let recheck_tests = [
++  test_case("RECHECK float_mod is Float.rem", `Quick, () => {
++    Random.init(3075);
++    let bits = () => Int64.float_of_bits(Random.bits64());
++    let small = () => (Random.float(2000.) -. 1000.) /. 7.;
++    let differ = ref(0);
++    for (i in 1 to 200000) {
++      let gen = i mod 2 == 0 ? bits : small;
++      let (m, n) = (gen(), gen());
++      if (!Float.equal(n, 0.0)) {
++        let got = call2("float_mod", m, n);
++        let want = Stdlib.Float.rem(m, n);
++        let same =
++          Float.is_nan(got)
++          && Float.is_nan(want)
++          || Int64.equal(
++               Int64.bits_of_float(got),
++               Int64.bits_of_float(want),
++             );
++        if (!same) {
++          incr(differ);
++        };
++      };
++    };
++    check(int, "pairs that differ", 0, differ^);
++  }),
++];
++
+ let rounding_tests = [
+   pins(
+     "ceil",
+@@ -483,6 +513,7 @@ let conversion_tests = [
+ let tests = (
+   "Builtins.Float",
+   rounding_tests
++  @ recheck_tests
+   @ mod_tests
+   @ min_max_tests
+   @ hazel_float_tests
+diff --git a/test/Test_TextRoundtrip.re b/test/Test_TextRoundtrip.re
+index 426009caf5..f8551a83ef 100644
+--- a/test/Test_TextRoundtrip.re
++++ b/test/Test_TextRoundtrip.re
+@@ -660,6 +660,27 @@ let fast_slow_cases =
+   );
+ 
+ let slow_parse_note_cases = [
++  /* RECHECK #3072: its own inputs and new ones, one test that prints. */
++  test_case("RECHECK notes", `Quick, () => {
++    let bad = ref(0);
++    let show = (name, why, text) => {
++      let note = PersistentZipper.slow_parse_note(~source="cli", ~why, text);
++      print_endline("NOTE " ++ name ++ ": " ++ note);
++      let control =
++        String.exists(note, ~f=c => Char.to_int(c) < 32 || Char.to_int(c) == 127);
++      if (control || !Stdlib.String.is_valid_utf_8(note)) {
++        incr(bad);
++        print_endline("BADNOTE " ++ name);
++      };
++    };
++    show("#3072 exact", "a\nb\r\t\\", "x\ny\t\r\001z!!!");
++    show("#3072 boundary", "\xc2\xbf bad", String.make(59, 'a') ++ "\xe2\xa7\x96tail");
++    show("#3072 cap", "", String.make(100, 'b'));
++    show("emoji at cut", "", String.make(59, 'a') ++ "\xf0\x9f\x98\x80tail");
++    show("emoji run", "", String.concat(List.init(80, ~f=_ => "\xf0\x9f\x98\x80")));
++    show("every control", String.init(33, ~f=i => Char.of_int_exn(i)) ++ "\127", "\000\012\011");
++    check(int, "notes with a control byte or broken UTF-8", 0, bad^);
++  }),
+   test_case(
+     "The note reports UTF-8 bytes",
+     `Quick,
+diff --git a/test/evaluator/Test_Evaluator_Incremental.re b/test/evaluator/Test_Evaluator_Incremental.re
+index e16b9a4aa2..96172d849b 100644
+--- a/test/evaluator/Test_Evaluator_Incremental.re
++++ b/test/evaluator/Test_Evaluator_Incremental.re
+@@ -97,6 +97,20 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
+   go(exp);
+ };
+ 
++/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
++ * every id, as a single-token edit of a type in the editor would. */
++let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
++  let f_typ = (continue, t: Typ.t): Typ.t =>
++    switch (t.term) {
++    | Atom(c) when Poly.equal(c, from) => {
++        ...t,
++        term: Atom(to_),
++      }
++    | _ => continue(t)
++    };
++  TermBase.Exp.map_term(~f_typ, exp);
++};
++
+ /* A non-empty incremental map after a run of a non-trivial program. */
+ let test_populates_entries = () => {
+   let src = "let x = 1 + 2 in let y = x + 10 in y";
+@@ -2152,9 +2166,92 @@ let nan_edit_test =
+     },
+   );
+ 
++/* RECHECK #3107: seeded against cold, for programs of its own and new ones. */
++let recheck_programs = [
++  /* #3107's own (issues #2634, #2973) */
++  "let r : Int = 9 in r",
++  "let r : Int = (9 : ?) in r",
++  "let r : Int = ? in r",
++  "let y : ? = 9 in let r : Int = y in r",
++  "case 9 | (x : Int) => x end",
++  "case 9 | 0 => 0 | (x : Int) => x end",
++  "case (9 : ?) | (9 : Int) => 10 | _ => 20 end",
++  "let (a : Int, b) = (9, 1) in a",
++  "let ((a : Int, b), c) = ((9, 1), 2) in a",
++  "type T = Int in let r : T = 9 in r",
++  "type T = Int in let (r : T, s) = (9, 1) in r",
++  "type T = Int in let y : ? = true in let z : T = y in z",
++  "type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
++  "let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
++  "case (true : ?) | true => [(true : ?)] | (x : Bool) => [x] end",
++  "let f = fun (x : Bool) -> x in f((true : ?))",
++  "type A = Bool in let f = typfun X -> let x : X = (true : ?) in x in f@<A>",
++  "let (f, g) : (Int -> ?, Int -> Bool) = (fun x -> g(x), fun y -> (true : ?)) in f(0)",
++  "type T = + Box(?) in let Box(x : Bool) = Box((true : ?)) in x",
++  "let [x : Bool] = [(true : ?)] in x",
++  "let (x : Bool) :: _ = [(true : ?)] in x",
++  "let _ :: (x : [Bool]) = [(true : ?), (true : ?)] in x",
++  "let (a=(x : Bool), b=_) = (a=(true : ?), b=0) in x",
++  "let ((x : Bool) : ?) = (true : ?) in x",
++  "type A = Bool in type B = A in let x : B = (true : ?) in x",
++  /* new */
++  "let y : ? = 9 in (y : Int)",
++  "let y : ? = 9 in ([y, y] : [Int])",
++  "let y : ? = 9 in let f = fun (z : Int) -> z in f(y)",
++  "let g = fun y -> let r : Int = y in r in g((9 : ?))",
++  "let r : Int = 9 in (fun y -> y)(r)",
++  "let r : Int = 9 in let s = r in let t = (s, s) in t",
++  "let r : [Int] = [9] in r",
++  "let r : (Int, Bool) = (9, true) in r",
++  "let id = typfun X -> fun (x : X) -> x in id@<Int>((9 : ?))",
++  "type T = + A(Int) + B in let x : T = A((9 : ?)) in x",
++  "let y : ? = 9 in let fs = [fun (q : Int) -> q] in case fs | [h] => h(y) | _ => 0 end",
++  "let y : ? = 9 in test (let r : Int = y in r) == 9 end",
++  "let y : ? = 9 in let p : (Int, Int) = (y, y) in let (m, n) = p in m",
++  "let y : ? = [9] in let h :: _ : [Int] = y in h",
++  "let y : ? = 9 in let r : Int = y in let s : ? = r in let u : Int = s in u",
++];
++
++let recheck_seeded_matches_cold = () => {
++  let same = Exp.fast_equal_with_annotations;
++  let bad =
++    List.concat_map(
++      ~f=
++        src =>
++          List.concat_map(
++            ~f=
++              ((dir, from, to_)) => {
++                let before = parse_exp(src);
++                let after = replace_typ_atom(~from, ~to_, before);
++                if (same(before, after)) {
++                  [];
++                } else {
++                  let (_, _, i1) = eval_incr(before);
++                  let (cold, _, _) = eval_incr(after);
++                  let (seeded, _, i2) = eval_incr(~prev=i1, after);
++                  /* and back again, from the seeded run's cache */
++                  let (cold0, _, _) = eval_incr(before);
++                  let (back, _, _) = eval_incr(~prev=i2, before);
++                  (same(cold, seeded) ? [] : [dir ++ " edit: " ++ src])
++                  @ (same(cold0, back) ? [] : [dir ++ " revert: " ++ src]);
++                };
++              },
++            [
++              ("Int->Bool", (Int: Atom.cls), (Bool: Atom.cls)),
++              ("Bool->Int", (Bool: Atom.cls), (Int: Atom.cls)),
++              ("Int->String", (Int: Atom.cls), (String: Atom.cls)),
++            ],
++          ),
++      recheck_programs,
++    );
++  List.iter(~f=s => print_endline("STALE " ++ s), bad);
++  check(int, "stale results", 0, List.length(bad));
++};
++
+ let tests = (
+   "Evaluator.Incremental",
+-  [
++  [test_case("RECHECK seeded matches cold", `Quick, recheck_seeded_matches_cold)]
++  @ [
+     lexeme_edit_test,
+     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
+     float_literal_edit_test(~from=0.0, ~to_=-0.0),
