@@ -8,10 +8,11 @@ open Language;
 open Test_Evaluator_Prelude;
 module Gen = QCheck.Gen;
 
-/* A value and its type, as written. */
+/* A value and its type, as written; or a function that gives it. */
 type leaf = {
   text: string,
   ty: string,
+  called: bool,
 };
 
 type ty =
@@ -84,7 +85,8 @@ let leaves_in = (scope): list((string, leaf)) => {
         | Value(x, Leaf(_)) =>
           /* Of values of one name, the newest is meant. */
           switch (value_named(entries, x)) {
-          | Some(Leaf(leaf)) => Some((prefix ++ x, leaf))
+          | Some(Leaf(leaf)) =>
+            Some((prefix ++ x ++ (leaf.called ? "()" : ""), leaf))
           | Some(Module(_))
           | None => None
           }
@@ -146,6 +148,7 @@ let gen_use = (scope): Gen.t((string, leaf)) =>
               {
                 text: Int.to_string(n),
                 ty: "Int",
+                called: false,
               },
             ),
           Gen.int_bound(9),
@@ -158,6 +161,7 @@ let gen_use = (scope): Gen.t((string, leaf)) =>
           {
             text: "x",
             ty: "Int",
+            called: false,
           },
         )),
       ),
@@ -168,6 +172,7 @@ let gen_use = (scope): Gen.t((string, leaf)) =>
           {
             text: "2",
             ty: "Int",
+            called: false,
           },
         )),
       ),
@@ -182,6 +187,7 @@ let gen_use = (scope): Gen.t((string, leaf)) =>
               {
                 text: "2",
                 ty: "Int",
+                called: false,
               },
             )),
           ),
@@ -204,8 +210,22 @@ let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
   open Gen;
   let gen_let = {
     let* x = oneof_list(value_names);
-    let* (e, leaf) = gen_use(scope);
-    return(("let " ++ x ++ " = " ++ e, [Value(x, Leaf(leaf))]));
+    let* called = bool;
+    /* A function's own name in it is the function: it calls no other `x`. */
+    let* (e, leaf) =
+      gen_use(called ? [Value(x, Module([])), ...scope] : scope);
+    return((
+      "let " ++ x ++ " = " ++ (called ? "fun () -> " : "") ++ e,
+      [
+        Value(
+          x,
+          Leaf({
+            ...leaf,
+            called,
+          }),
+        ),
+      ],
+    ));
   };
   let gen_two = {
     let* x = oneof_list(value_names);
@@ -215,7 +235,22 @@ let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
     let* (e', leaf') = gen_use(scope);
     return((
       Printf.sprintf("let (%s, %s) = (%s, %s)", x, x', e, e'),
-      [Value(x', Leaf(leaf')), Value(x, Leaf(leaf))],
+      [
+        Value(
+          x',
+          Leaf({
+            ...leaf',
+            called: false,
+          }),
+        ),
+        Value(
+          x,
+          Leaf({
+            ...leaf,
+            called: false,
+          }),
+        ),
+      ],
     ));
   };
   let gen_type = {
@@ -251,6 +286,7 @@ let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
                   Leaf({
                     text: v,
                     ty: ty_text(ty),
+                    called: false,
                   }),
                 ),
               ],
@@ -279,33 +315,56 @@ and gen_items = (~sep="; ", ~depth, scope): Gen.t((string, list(entry))) => {
   go(n, [], []);
 };
 
-/* A program and what it is: the leaves of a module among other bindings. */
-let gen_program: Gen.t((string, string)) = {
+/* A module among other bindings, and the leaves that it has. */
+type drawn = {
+  outer: string,
+  items: string,
+  leaves: list((string, leaf)),
+};
+
+let gen_drawn: Gen.t(drawn) = {
   open Gen;
   let* (outer, scope) = gen_items(~sep=" in ", ~depth=1, []);
   let* (items, entries) = gen_items(~depth=1, scope);
-  let scope = [Value("Q", Module(entries))];
-  /* Those of the modules in it as well. */
   let leaves =
-    leaves_in(scope)
+    leaves_in([Value("Q", Module(entries))])
+    /* Those of the modules in it as well. */
     @ (
       leaves_in(entries)
       |> List.filter(~f=((e, _)) => String.contains(e, '.'))
       |> List.map(~f=((e, leaf)) => ("Q." ++ e, leaf))
     )
     |> List.dedup_and_sort(~compare=Poly.compare);
-  let of_leaves = f => tuple(List.map(leaves, ~f) @ ["0"]);
-  return((
-    Printf.sprintf(
-      "(fun (z : Int) -> fun (g : String -> Int) -> %s in module Q = { %s } in let r : %s = %s in r)(x)(string_length)",
-      outer,
-      items,
-      tuple(List.map(leaves, ~f=((_, leaf)) => leaf.ty) @ ["Int"]),
-      of_leaves(fst),
-    ),
-    of_leaves(((_, leaf)) => leaf.text),
-  ));
+  return({
+    outer,
+    items,
+    leaves,
+  });
 };
+
+let of_leaves = (drawn, ~last, f) =>
+  tuple(List.map(drawn.leaves, ~f) @ [last]);
+/* The leaves of the module [m], and what they are. */
+let leaves_of = (drawn, m) =>
+  Printf.sprintf(
+    "module Q = %s in let r : %s = %s in r",
+    m,
+    of_leaves(drawn, ~last="Int", ((_, leaf)) => leaf.ty),
+    of_leaves(drawn, ~last="0", fst),
+  );
+let expected = drawn =>
+  of_leaves(drawn, ~last="0", ((_, leaf)) => leaf.text);
+/* [body] where the module is, at [z]. */
+let among = (~z, drawn, body) =>
+  Printf.sprintf(
+    "(fun (z : Int) -> fun (g : String -> Int) -> %s in %s)(%s)(string_length)",
+    drawn.outer,
+    body,
+    z,
+  );
+let program_of = drawn =>
+  among(~z="x", drawn, leaves_of(drawn, "{ " ++ drawn.items ++ " }"));
+let show_drawn = drawn => program_of(drawn) ++ "\nis " ++ expected(drawn);
 
 let builtins = lazy(Builtins.ctx_init(Some(Int)));
 let errors = exp => {
@@ -322,6 +381,22 @@ let without_ascriptions = exp =>
     ~with_="x",
   );
 
+let check_errors = (what, exp) =>
+  switch (
+    List.filter(errors(exp), ~f=e =>
+      !List.mem(Lazy.force(free), e, ~equal=String.equal)
+    )
+  ) {
+  | [] => ()
+  | found =>
+    fail(
+      String.concat(
+        ~sep="\n",
+        ["errors of", what, printed_with_ascriptions(exp), ...found],
+      ),
+    )
+  };
+
 /* [single_step], with the builtins to call. */
 let next_step = exp =>
   switch (
@@ -336,22 +411,9 @@ let next_step = exp =>
   | AvailableSteps([]) => None
   };
 
-let is_as_modeled = ((program, expected)) => {
-  let check_errors = (what, exp) =>
-    switch (
-      List.filter(errors(exp), ~f=e =>
-        !List.mem(Lazy.force(free), e, ~equal=String.equal)
-      )
-    ) {
-    | [] => ()
-    | found =>
-      fail(
-        String.concat(
-          ~sep="\n",
-          ["errors of", what, printed_with_ascriptions(exp), ...found],
-        ),
-      )
-    };
+let is_as_modeled = drawn => {
+  let program = program_of(drawn);
+  let expected = expected(drawn);
   let source = parse_exp(program);
   check_errors("the source", source);
   let exp = elaborate(source);
@@ -374,6 +436,34 @@ let is_as_modeled = ((program, expected)) => {
     program ++ ", stepped",
     expected,
     without_ascriptions(steps(500, exp)),
+  );
+  true;
+};
+
+/* What is printed of the module's value is a module of the same members: a name
+   in a function there means what it did, and not a member of its name. Where a
+   member had to be renamed for that, it prints as `let (x=x') = …`, which no
+   program can say. */
+let reads_back = drawn => {
+  /* With no free variable, few are renamed. */
+  let z = "5";
+  let printed =
+    printed_with_ascriptions(
+      evaluate(
+        elaborate(
+          parse_exp(among(~z, drawn, "({ " ++ drawn.items ++ " })")),
+        ),
+      ),
+    );
+  QCheck.assume(!String.is_substring(printed, ~substring="let ("));
+  let program = leaves_of(drawn, printed);
+  let source = parse_exp(program);
+  check(list(string), "errors of " ++ program, [], errors(source));
+  check(
+    string,
+    program ++ ", evaluated",
+    String.substr_replace_all(expected(drawn), ~pattern="x", ~with_=z),
+    printed_with_ascriptions(evaluate(elaborate(source))),
   );
   true;
 };
@@ -555,10 +645,16 @@ let tests = (
       QCheck.Test.make(
         ~name="A module's members are what a model says, at each step",
         ~count=100,
-        QCheck.make(gen_program, ~print=((program, expected)) =>
-          program ++ "\nis " ++ expected
-        ),
+        QCheck.make(gen_drawn, ~print=show_drawn),
         is_as_modeled,
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="A module's value reads back as it is printed",
+        ~count=100,
+        QCheck.make(gen_drawn, ~print=show_drawn),
+        reads_back,
       ),
     ),
     QCheck_alcotest.to_alcotest(

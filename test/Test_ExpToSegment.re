@@ -195,6 +195,31 @@ let tests = (
           "{ let (string_length=string_length') = 1; let y = fun s -> string_length(s) }",
           print_seg(exp_to_segment(m)),
         );
+        /* In its own function it would be the function. */
+        let own =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModVal(
+                "string_length",
+                Exp.fn(
+                  Pat.var("s"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun("string_length"),
+                    Exp.var("s"),
+                  ),
+                  None,
+                  None,
+                ),
+              ),
+            ),
+          ]);
+        check(
+          string,
+          "printed without calling itself",
+          "{ let (string_length=string_length') = fun s -> string_length(s) }",
+          print_seg(exp_to_segment(own)),
+        );
       },
     ),
     test_case(

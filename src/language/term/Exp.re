@@ -1089,8 +1089,8 @@ let free_vars = free_vars_with(~include_builtins=false);
 
 /* The items of a module as `let`, `module` and `type` items that read as they
    mean: a renamed binder shows its label, and so does an evaluated binding
-   whose name a later item uses for something else (including a builtin, which
-   prints as its bare name). A single right-to-left pass keeps the cost linear
+   whose name a later item, or its own function, uses for something else
+   (including a builtin, which prints as its bare name). A single right-to-left pass keeps the cost linear
    in the number of items. */
 let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
   let (out, _) =
@@ -1098,16 +1098,25 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
       List.rev(items),
       ~init=([], String.Set.empty),
       ~f=((acc, used_after), item: Mod.t) => {
+        let used_here =
+          free_vars_with(~include_builtins=true, fresh(Module([item])));
+        /* A function's own name in it would be the function. */
+        let used_in_or_after = (x, e) =>
+          Set.mem(used_after, x)
+          || is_fun(e)
+          && List.mem(used_here, x, ~equal=String.equal);
         let item' =
           switch (item.term) {
           | ModRenamed(labels, p, e) => {
               ...item,
               term: Mod.renamed_as_written(labels, p, e),
             }
-          | ModVal(x, e) when Set.mem(used_after, x) =>
+          | ModVal(x, e) when used_in_or_after(x, e) =>
             let rec unused = x =>
-              Set.mem(used_after, x) ? unused(Var.next_name(x)) : x;
-            let x' = unused(x);
+              Set.mem(used_after, x)
+              || List.mem(used_here, x, ~equal=String.equal)
+                ? unused(Var.next_name(x)) : x;
+            let x' = unused(Var.next_name(x));
             {
               ...item,
               term:
@@ -1135,8 +1144,6 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
           | MultiHole(_) =>
             List.fold(Mod.bound_names(item), ~init=used_after, ~f=Set.remove)
           };
-        let used_here =
-          free_vars_with(~include_builtins=true, fresh(Module([item])));
         let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
         ([Mod.module_item_as_written(item'), ...acc], used_after);
       },

@@ -579,7 +579,7 @@ let tests = [
         () => {
           check_has(
             "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
-            "values of type T~",
+            "Values of type T~",
           );
           check_has(
             "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
@@ -645,13 +645,19 @@ let tests = [
   (
     "ErrorPrint.Modules",
     [
-      /* A member that doesn't fit is reported beside the extra or missing
-         ones, which come first (2493/F17). */
+      /* A member that doesn't fit is reported beside the missing ones, which
+         come first, and the extra ones, each at its name (2493/F17). */
       test_case(
         "a mismatched member is reported beside an extra one", `Quick, () =>
-        check_has(
-          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
-          "Module has members its signature does not declare: z; Expecting type { let x:Bool }",
+        List.iter(
+          ~f=
+            check_has(
+              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+            ),
+          [
+            "Nature of error: Expecting type { let x:Bool }",
+            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
+          ],
         )
       ),
       test_case(
@@ -662,9 +668,15 @@ let tests = [
         )
       ),
       test_case("extra members are reported beside missing ones", `Quick, () =>
-        check_has(
-          "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
-          "Module is missing members required by its signature: y; Module has members its signature does not declare: z",
+        List.iter(
+          ~f=
+            check_has(
+              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+            ),
+          [
+            "Nature of error: Module is missing members required by its signature: y",
+            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
+          ],
         )
       ),
     ],

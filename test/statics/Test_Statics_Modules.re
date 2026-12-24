@@ -400,6 +400,15 @@ let test_module_and_type_member_of_one_name =
           {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M.T = 42 } in X.y + 1|},
           0,
         ),
+        /* Of a member of the module that has the type's name, or before it. */
+        (
+          {|module Q = { type T = { type T = Bool }; module T = { let s : T.T = true; type T = { type T = Int } } } in let r : Bool = Q.T.s in r|},
+          0,
+        ),
+        (
+          {|module Q = { type T = { type T = Bool }; let s : T.T = true; module T = { type T = Int } } in let r : Bool = Q.s in r|},
+          0,
+        ),
         (
           {|let b : Bool = ({ let m = 1; type m = { type T = Int }; let y : m.T = 42 }).y in b|},
           1,

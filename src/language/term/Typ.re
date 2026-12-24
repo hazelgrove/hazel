@@ -1027,6 +1027,10 @@ let resolved_items =
     (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
     : list(Sig.t) => {
   let rec go = (~self: option(t), s): list(Sig.t) => {
+    let items = ClosedSig.items(Sig.closed(s));
+    /* A path from outside finds the later members too, and the one whose type
+       it is in. */
+    let all = Sig.members(items);
     let (_, rev) =
       List.fold_left(
         ~f=
@@ -1035,7 +1039,7 @@ let resolved_items =
               Sig.map_typ(
                 map_member_refs(~f=(member, _) =>
                   switch (self) {
-                  | Some(self) when !hidden_in_path(members, member) =>
+                  | Some(self) when !hidden_in_path(all, member) =>
                     let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
                     project(self, [name, ...path]);
                   /* A path to nothing is unknown, as any is. */
@@ -1055,7 +1059,7 @@ let resolved_items =
             (members, [item, ...acc]);
           },
         ~init=([], []),
-        ClosedSig.items(Sig.closed(s)),
+        items,
       );
     List.rev(rev);
   }

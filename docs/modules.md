@@ -123,6 +123,12 @@ members (`M.P` is a module-typed member of `M`). A type alias whose
 definition is a signature also supports `S.T`. `P.x` on a labeled tuple
 *type* alias still projects the label's type.
 
+Values and types have names of their own, so a module and a type of one name do
+not hide each other. A path starts at the later of the two that has members; in a
+signature, a reference to a member says which it is (`Grammar.member_root`).
+After its first name a path takes the module of that name, and the type if there
+is none.
+
 ## Not Yet Supported
 
 - **Sealing.** A module must export exactly the members its signature
@@ -300,8 +306,11 @@ environment for the remaining items, and each bound name becomes a
 `ModVal(x, v)` item (replacing an earlier binding of the same name). A bare
 expression item is discarded once evaluated, and a `module` item is
 elaborated to a `let` item before it reaches dynamics. A `type` item stays,
-inert, with its definition closed at elaboration. A module whose items are
-all `ModVal` or `type` items is a value. An item's label and the name it binds are
+inert, with its definition closed at elaboration, and so does a hole item, which
+may be a member still to be written. A module whose items are all `ModVal` or
+`type` items is a value; with a hole item it is finished, but no value. The
+later items have an evaluated member's value already, so its name binds nothing
+over them but the start of a type's path (`TyVar.PathRoot`). An item's label and the name it binds are
 two things: where a value put into later items mentions a variable written as
 an item's name, the item becomes `ModRenamed`, which binds a new name and keeps
 the member's label, and shows as `let (y=y') = e`.
@@ -315,7 +324,10 @@ the module's other value members as they are. A type item sealing drops, one
 a later item of its name shadows or one the signature doesn't let it keep,
 is replaced by its definition in the items after it, so the sealed module
 mentions no type it doesn't bind. A module still evaluating leaves the
-ascription stuck. `ModVal` items compare equal to the literal binding they
+ascription stuck, and so does one, cast through `?`, that lacks a member of the
+signature or has another type for a type member, as a labeled tuple without the
+labels does. Where the module has a hole item, a member it lacks is `?` at its
+type instead. `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized
 name.
 Two module values compare under `==` and `!=` member by name
