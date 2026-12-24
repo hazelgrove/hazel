@@ -473,6 +473,73 @@ let restore_last_known_good_keeps_environment = () => {
   );
 };
 
+/* A crash in calculate goes back to the model from before the action, keeping
+   what the action changed of the live environment. */
+let calculate_crash_keeps_environment = () => {
+  HazelDB.kv_clear();
+  let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
+    model: {
+      current: {
+        current: page,
+        undo_stack: [],
+        redo_stack: [],
+      },
+      future_log: [],
+      past_log: [],
+      replay_messages: [],
+      replay_toggle: false,
+    },
+  };
+  let previous = Page.Store.load();
+  let live = previous |> with_live_environment;
+  /* No tutorial has this index, so calculating it raises. */
+  let crashing = {
+    ...live,
+    editors:
+      switch (live.editors) {
+      | Tutorial(m) =>
+        Editors.Model.Tutorial({
+          ...m,
+          current: List.length(m.exercises),
+        })
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => fail("expected the default mode to be Tutorial")
+      },
+  };
+  let recovered =
+    CrashHandling.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=true,
+      ~dynamics=false,
+      wrap(previous),
+      wrap(crashing),
+    ).
+      model.
+      current.
+      current;
+  let crashed =
+    switch (CrashHandling.current_exception^) {
+    | Some(Calculate(_)) => true
+    | Some(Update(_) | View(_))
+    | None => false
+    };
+  CrashHandling.current_exception := None;
+  check(bool, "calculate crashed", true, crashed);
+  check(
+    string,
+    "went back to the previous editor",
+    Editors.Model.editor_key(previous.editors),
+    Editors.Model.editor_key(recovered.editors),
+  );
+  check_live_environment(
+    ~label="crash in calculate",
+    ~expect_rows=None,
+    recovered.globals,
+  );
+};
+
 let tests = (
   "ExportAll",
   [
@@ -525,6 +592,11 @@ let tests = (
       "RestoreLastKnownGood keeps live page environment",
       `Quick,
       restore_last_known_good_keeps_environment,
+    ),
+    test_case(
+      "a crash in calculate keeps the live page environment",
+      `Quick,
+      calculate_crash_keeps_environment,
     ),
   ],
 );
