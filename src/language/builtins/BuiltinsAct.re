@@ -828,7 +828,7 @@ let poly_vars: list((string, list(string))) = [
 let quantify = (entry: Ctx.entry): Ctx.entry =>
   switch (entry) {
   | Ctx.VarEntry({name, typ, _} as e) =>
-    switch (List.Assoc.find(poly_vars, name, ~equal=String.equal)) {
+    switch (List.Assoc.find(poly_vars, TyVar.written(name), ~equal=String.equal)) {
     | Some(xs) =>
       Ctx.VarEntry({
         ...e,
