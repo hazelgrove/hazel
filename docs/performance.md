@@ -356,9 +356,10 @@ zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
 `eval` (cold), and `edit`, a digit typed into the middle of a program that is
 already open, through `Editor.Update` with the previous state.
 
-A family with no `edit_after` counts editor actions instead, in three stages:
-Select All, and Format with the caret at the end of the program and with all of
-it selected.
+A family with no `edit_after` counts editor actions instead, in seven stages:
+Select All; Format with the caret at the end of the program and with all of it
+selected; and the caret, or a selection, taken to the start or the end of the
+program from the other one.
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).

@@ -423,7 +423,10 @@ let selects_what_walking_does =
       let actions = List.concat_map(~f=edit, edits) @ selection(select);
       let z = List.fold_left(~f=apply, ~init=z, actions);
       let direct = Select.all(z);
-      let walked = Zipper.unselect(z) |> Move.to_start |> Select.to_end;
+      let walked =
+        Zipper.unselect(z)
+        |> Zipper.do_to_extreme(Move.local(ByToken, Left))
+        |> Zipper.do_to_extreme(Select.local(Right));
       Poly.equal(direct, walked)
       || QCheck.Test.fail_reportf(
            "`%s`:\n direct `%s`\n walked `%s`",

@@ -113,6 +113,136 @@ let slides_agree = (~limit=?, dir, ()) => {
   );
 };
 
+/* --- To the start and the end --- */
+
+/* Move.to_extreme and Select.to_extreme build what walking a token at a time
+   reaches. The walks, as Move(Start), Move(End) and Select(Resize(Start | End))
+   were: */
+
+let walk = Zipper.do_to_extreme;
+
+/* A caret inside a token is found again after unselecting by going to the
+   start and stepping to it. */
+let unselect_by_walking = (z: Zipper.t): Zipper.t =>
+  if (Selection.is_empty(z.selection)) {
+    z;
+  } else {
+    let locator =
+      Move.inner_locator_of_piece(Selection.focus_piece(z.selection));
+    let target_caret = z.caret;
+    let z = Zipper.directional_unselect(z.selection.focus, z);
+    switch (locator, target_caret) {
+    | (Some(Shard(id, shard)), Inner(_)) =>
+      let at_target = ((_, r): Zipper.neighbors) =>
+        switch (r) {
+        | Some(Piece.Tile({ shards: [s], _ } as t)) =>
+          Id.equal(t.id, id) && s == shard
+        | _ => false
+        };
+      let start = walk(Move.local(ByToken, Left), z);
+      let found =
+        at_target(Zipper.generalized_neighbors(start))
+          ? Some(start)
+          : Zipper.do_until(Move.local(ByToken, Right), at_target, start);
+      Zipper.Caret.set(target_caret, Option.value(found, ~default=z));
+    | _ => Move.canonicalize_inner_unselect(~locator, ~target_caret, z)
+    };
+  };
+
+let by_walking: list((Action.t, Zipper.t => Zipper.t)) = [
+  (
+    Move(Start),
+    z => walk(Move.local(ByToken, Left), unselect_by_walking(z)),
+  ),
+  (
+    Move(End),
+    z => walk(Move.local(ByToken, Right), unselect_by_walking(z)),
+  ),
+  (Select(Resize(Start)), walk(Select.local(Left))),
+  (Select(Resize(End)), walk(Select.local(Right))),
+];
+
+let programs =
+  Array.append(
+    Test_CaretPreserving.programs,
+    [|
+      "a",
+      "",
+      "# only a comment #",
+      "\n  let x = 1 in\n  x  \n",
+      "\"one string\"",
+      "(((abc, def)))",
+      "fun (abc, def) -> case abc | def => ghi end",
+    |],
+  );
+
+/* Carets inside tokens and selections of every kind, made last. */
+let select = (n: int): list(Action.t) => {
+  let d: Util.Direction.t = n mod 2 == 0 ? Left : Right;
+  let k = n / 2;
+  let times = (a: Action.t) =>
+    List.init(1 + k / 8 mod (k mod 3 == 0 ? 30 : 4), ~f=_ => a);
+  switch (k mod 8) {
+  | 0 => times(Move(Local(d, ByToken)))
+  | 1 => times(Move(Local(d, ByChar)))
+  | 2 => times(Select(Resize(Local(d, ByToken))))
+  | 3
+  | 4 => times(Select(Resize(Local(d, ByChar))))
+  | 5 => times(Select(Resize(Local(d, BySmart))))
+  | 6 => [Select(All)]
+  | _ => [Select(Resize(Util.Direction.equal(d, Left) ? Start : End))]
+  };
+};
+
+let ends_where_walking_does =
+  QCheck.Test.make(
+    ~name="to the start or the end as walking there does",
+    ~count=600,
+    QCheck.(
+      triple(
+        int_bound(Array.length(programs) - 1),
+        list_size(Gen.int_range(0, 8), int_bound(1000000)),
+        list_size(Gen.int_range(0, 5), int_bound(1000000)),
+      )
+      |> set_print(((start, edits, selects)) =>
+           Printf.sprintf(
+             "program %d, edits [%s], selects [%s]",
+             start,
+             String.concat(~sep="; ", List.map(~f=string_of_int, edits)),
+             String.concat(~sep="; ", List.map(~f=string_of_int, selects)),
+           )
+         )
+    ),
+    ((start, edits, selects)) => {
+      let z =
+        String.equal(programs[start], "")
+          ? Zipper.init()
+          : Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+      let actions =
+        List.concat_map(~f=Test_CaretPreserving.edit, edits)
+        @ List.concat_map(~f=select, selects);
+      let z = List.fold_left(~f=Test_CaretPreserving.apply, ~init=z, actions);
+      List.for_all(
+        ~f=
+          ((action, walked)) => {
+            let direct = Test_CaretPreserving.apply(z, action);
+            let walked = walked(z);
+            Poly.equal(direct, walked)
+            || QCheck.Test.fail_reportf(
+                 "%s from `%s`:\n direct `%s`\n walked `%s`\n%s\n%s",
+                 Action.show(action),
+                 Test_Editing.printer(z),
+                 Test_Editing.printer(direct),
+                 Test_Editing.printer(walked),
+                 Zipper.show(direct),
+                 Zipper.show(walked),
+               );
+          },
+        by_walking,
+      );
+    },
+  );
+
 let tests = (
   "Move.JumpToId",
   [
@@ -126,5 +256,6 @@ let tests = (
       `Slow,
       slides_agree(~limit=5, "hazel-programs/docs/b2t2"),
     ),
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, ends_where_walking_does),
   ],
 );

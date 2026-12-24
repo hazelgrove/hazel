@@ -47,7 +47,13 @@ type stage =
   /* Format with the caret at the end of the program */
   | FormatAtEnd
   /* Format with the whole program selected */
-  | FormatSelected;
+  | FormatSelected
+  /* Move(Start) and Select(Resize(Start)) with the caret at the end of the
+     program, Move(End) and Select(Resize(End)) with it at the start */
+  | MoveStart
+  | MoveEnd
+  | SelectToStart
+  | SelectToEnd;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -60,6 +66,10 @@ let stage_name = (stage: stage): string =>
   | SelectAll => "select all"
   | FormatAtEnd => "format, caret at the end"
   | FormatSelected => "format, all selected"
+  | MoveStart => "move to start"
+  | MoveEnd => "move to end"
+  | SelectToStart => "select to start"
+  | SelectToEnd => "select to end"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -72,7 +82,11 @@ let expected = (stage: stage): float =>
   | Eval
   | SelectAll
   | FormatAtEnd
-  | FormatSelected => 1.
+  | FormatSelected
+  | MoveStart
+  | MoveEnd
+  | SelectToStart
+  | SelectToEnd => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
@@ -253,8 +267,9 @@ let with_caret_at =
   };
 };
 
-/* The work of selecting all of a program, and of formatting it with the
-   caret at its end and with all of it selected. */
+/* The work of selecting all of a program, of formatting it with the caret at
+   its end and with all of it selected, and of taking the caret or a selection
+   from one end of it to the other. */
 let measure_actions = (text: string): list((stage, int)) => {
   let at_end = EditorWork.zipper_of(text);
   let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, int) => {
@@ -280,10 +295,15 @@ let measure_actions = (text: string): list((stage, int)) => {
     };
   };
   let (selected, select_all) = perform(Select(All), at_end);
+  let at_start = Zipper.caret_to_start(at_end);
   [
     (SelectAll, select_all),
     (FormatAtEnd, snd(perform(Format(Pretty), at_end))),
     (FormatSelected, snd(perform(Format(Pretty), selected))),
+    (MoveStart, snd(perform(Move(Start), at_end))),
+    (MoveEnd, snd(perform(Move(End), at_start))),
+    (SelectToStart, snd(perform(Select(Resize(Start)), at_end))),
+    (SelectToEnd, snd(perform(Select(Resize(End)), at_start))),
   ];
 };
 

@@ -944,9 +944,94 @@ let to_point =
   );
 };
 
-let to_start: t => t = Zipper.do_to_extreme(local(Left));
+/* The pieces before and after the caret, out of every tile around it: what
+   stepping out of each one a shard at a time leaves on the two sides. */
+let out_of_ancestors = ({ siblings, ancestors }: Relatives.t): Siblings.t =>
+  Siblings.concat([
+    siblings,
+    ...List.concat_map(ancestors, ~f=((ancestor, siblings)) =>
+         [Ancestor.disassemble(ancestor), siblings]
+       ),
+  ]);
 
-let to_end: t => t = Zipper.do_to_extreme(local(Right));
+/* The selection taken to the start (Left) or end (Right) of the program: the
+   zipper that selecting a token at a time until it gets there ends at, built
+   outright. Walking is worse than quadratic, as each step puts the selection's
+   tiles back together. Test_Move checks the two agree. */
+let rec to_extreme = (d: Direction.t, z: t): t =>
+  switch (z.caret) {
+  /* Leaving a token treats a selection in ways of its own. It takes a step or
+     two, so take them. */
+  | Inner(_) =>
+    switch (local(d, z)) {
+    | None => z
+    | Some(z) =>
+      switch (Zipper.generalized_neighbors(z)) {
+      | (None, _)
+      | (_, None) => z
+      | _ => to_extreme(d, z)
+      }
+    }
+  | Outer =>
+    let sel = z.selection;
+    let growing = Selection.is_empty(sel) || sel.focus == d;
+    let { siblings, ancestors }: Relatives.t = z.relatives;
+    if (growing
+        && List.is_empty(ancestors)
+        && List.is_empty((d == Left ? fst : snd)(siblings))) {
+      z;
+    } else {
+      /* A selection that faces away is first given up, a piece at a time,
+         back to its anchor. */
+      let (relatives, selected) =
+        growing
+          ? (z.relatives, sel.content)
+          : (
+            z.relatives
+            |> Relatives.prepend(sel.focus, sel.content)
+            |> Relatives.reassemble,
+            [],
+          );
+      let (l, r) = out_of_ancestors(relatives);
+      /* The anchor may already be there, which leaves nothing selected. */
+      if (!growing && List.is_empty(d == Left ? l : r)) {
+        {
+          ...z,
+          relatives,
+          selection: {
+            ...sel,
+            content: [],
+            anchor_caret: Outer,
+            smart_rounded: false,
+          },
+        };
+      } else {
+        let (content, siblings) =
+          switch (d) {
+          | Left => (l @ selected, ([], r))
+          | Right => (selected @ r, (l, []))
+          };
+        {
+          ...z,
+          selection: {
+            ...sel,
+            focus: d,
+            content: Segment.reassemble(content),
+            anchor_caret: growing ? sel.anchor_caret : Outer,
+            smart_rounded: growing && sel.smart_rounded,
+          },
+          relatives: {
+            siblings,
+            ancestors: [],
+          },
+        };
+      };
+    };
+  };
+
+let to_start: t => t = to_extreme(Left);
+
+let to_end: t => t = to_extreme(Right);
 
 /* The whole program selected, caret at its end. Built outright: moving to the
    start and then selecting a token at a time is worse than quadratic, as each
