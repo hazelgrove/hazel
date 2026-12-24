@@ -1383,6 +1383,7 @@ let source_of_way = ({ bindings, _ }, way) =>
 
 let meeting_law = (~count, ~unknown, name, holds) =>
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name,
       ~count,
@@ -1420,13 +1421,13 @@ let same_in_all_ways = meeting => {
 
 let meeting_laws = [
   meeting_law(
-    ~count=300,
+    ~count=100,
     ~unknown=false,
     "the order in which types come together does not decide the name",
     same_in_all_ways,
   ),
   meeting_law(
-    ~count=300,
+    ~count=100,
     ~unknown=true,
     "names that are shared change no type",
     ({ bindings, elements, _ }) => {

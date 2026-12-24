@@ -1612,5 +1612,61 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "where names for one type disagree, they are said beside the type",
+      `Quick,
+      () => {
+        let text = (src, ~of_) =>
+          find(infos(src), ~f=info =>
+            switch (info) {
+            | InfoExp({ user_term: { term, _ }, _ }) => of_(term)
+            /* Only the one expression is sought. */
+            | _ => false
+            }
+          )
+          |> view_of(~inject_global=_ => Virtual_dom.Vdom.Effect.Ignore)
+          |> H.inner_text
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" ");
+        let is_if = (term: Exp.term) =>
+          switch (term) {
+          | If(_) => true
+          /* Only that form is sought. */
+          | _ => false
+          };
+        let is_list = (term: Exp.term) =>
+          switch (term) {
+          | ListLit(_) => true
+          /* Only that form is sought. */
+          | _ => false
+          };
+        let ages = "type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in ";
+        let shows = (src, of_, parts, ~note) => {
+          let text = text(ages ++ src, ~of_);
+          check(bool, text, true, in_order(parts, text));
+          check(
+            bool,
+            "a note: " ++ text,
+            note,
+            String.is_substring(text, ~substring="names for"),
+          );
+        };
+        shows(
+          "if true then a else s",
+          is_if,
+          ["Int", "Age", "and", "Size", "are two names for this type"],
+          ~note=true,
+        );
+        shows(
+          "[s, a]",
+          is_list,
+          ["Int", "Age", "and", "Size", "are two names for", "Int"],
+          ~note=true,
+        );
+        shows("[a, a, 3]", is_list, ["Age"], ~note=false);
+        shows("[1, 2]", is_list, ["Int"], ~note=false);
+      },
+    ),
   ],
 );
