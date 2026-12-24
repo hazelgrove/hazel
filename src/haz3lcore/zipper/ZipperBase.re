@@ -237,24 +237,28 @@ module MapPiece = {
 
   let right_sib_has_id = sib_has_id(Siblings.neighbor(Right));
 
-  let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
+  /* Both keep the zipper itself when f leaves the neighbour alone. */
+  let update_left_sib = (f: Piece.t => Segment.t, z: t): t => {
     let (l, r) = z.relatives.siblings;
-    let sibs =
-      switch (ListUtil.split_last_opt(l)) {
-      | Some((init, last)) => (init @ f(last), r)
-      | None => (l, r)
-      };
-    put_siblings(sibs, z);
+    switch (ListUtil.split_last_opt(l)) {
+    | None => z
+    | Some((init, last)) =>
+      switch (f(last)) {
+      | [p] when phys_equal(p, last) => z
+      | ps => put_siblings((init @ ps, r), z)
+      }
+    };
   };
 
-  let update_right_sib = (f: Piece.t => Segment.t, z: t) => {
-    let sibs =
-      switch (z.relatives.siblings) {
-      | (l, [hd, ...tl]) => (l, f(hd) @ tl)
-      | sibs => sibs
-      };
-    put_siblings(sibs, z);
-  };
+  let update_right_sib = (f: Piece.t => Segment.t, z: t): t =>
+    switch (z.relatives.siblings) {
+    | (_, []) => z
+    | (l, [hd, ...tl]) =>
+      switch (f(hd)) {
+      | [p] when phys_equal(p, hd) => z
+      | ps => put_siblings((l, ps @ tl), z)
+      }
+    };
 
   let fast_local_seg = (f: Piece.t => Segment.t, id: Id.t, z: t): t =>
     /* This applies the function to the piece in the zipper having id id, and
