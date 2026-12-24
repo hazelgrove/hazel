@@ -1,4 +1,4 @@
-/* A list value keeps the type of its program. The programs build lists by
+/* A list value keeps the type of its program, and so does a constructor's. The programs build lists by
    literal, cons, append, tail, projection and builtin, with parts of their
    types hidden behind `?`, so the element types that meet at a step often say
    more or less than each other. Each has no static error. Every
@@ -149,10 +149,53 @@ let rec exp = (~size: int, ty: ty, rs): string => {
   };
 };
 
+/* Sum types that agree but for `?`, some with a field of one label, and a value
+   of one of them that was sent through casts to any: the definitions of S0, S1
+   and S2, and the value. */
+let constructed = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let ty = random_ty(~depth=1, rs);
+  let tys = List.init(3, ~f=_ => less(ty, rs));
+  let label = below(3, rs) == 0 ? "a=" : "";
+  let decls =
+    List.mapi(tys, ~f=(i, ty) =>
+      f(
+        "type S%d = + N + B((%s%s), S%d) + L([S%d]) in",
+        i,
+        label,
+        print_ty(ty),
+        i,
+        i,
+      )
+    );
+  let rec value = (~size, i) => {
+    let part = () => value(~size=size - 1, i);
+    switch (size == 0 ? 0 : below(5, rs)) {
+    | 0 => "N"
+    | 1 => f("L([%s, %s])", part(), part())
+    | 2 =>
+      let j = below(3, rs);
+      f("((%s : S%d) : ?)", value(~size=size - 1, j), j);
+    | _ => f("B(%s, %s)", exp(~size=1, List.nth_exn(tys, i), rs), part())
+    };
+  };
+  let start = below(3, rs);
+  let casts = List.init(1 + below(4, rs), ~f=_ => below(3, rs));
+  let sent =
+    List.fold(
+      casts, ~init=f("(%s : S%d)", value(~size=4, start), start), ~f=(e, i) =>
+      below(2, rs) == 0
+        ? f("((%s : ?) : S%d)", e, i)
+        : f("(fun (x : S%d) -> x)(%s : ?)", i, e)
+    );
+  (String.concat(~sep="\n", decls) ++ "\n", sent);
+};
+
 /* The law of what a list carries: a cast to it leaves each element as it is.
    Evaluation takes this on trust, and skips the cast. What a list inside an
    element carries may say more, as a value may, and the cast gives it another
-   type. A function is not seen into: a cast wraps it. Any `?` is the same. */
+   type. A function is not seen into: a cast wraps it. Any `?` is the same.
+   A constructor carries what its argument is of, and the law is the same. */
 let passes = (e: Exp.t, ty: Typ.t): bool => {
   let plain = e => {
     let f_exp = (continue, e: Exp.t) =>
@@ -179,9 +222,45 @@ let passes = (e: Exp.t, ty: Typ.t): bool => {
   );
 };
 
-/* The lists in `e`, a program on its way or its value, that break the law with
-   an element that is a value. */
-let bad_lists = (e: Exp.t): list(Exp.t) => {
+/* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
+   `ty` says of it, and each argument of a constructor to what that and the
+   constructor's own type say together, though it may be of that type. */
+let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
+  let (term, rewrap) = Exp.unwrap(d);
+  let of_entry = (entry, ty) =>
+    TupleEntry.map(cast_each_part(_, TupleEntry.value(ty)), entry);
+  switch (term, Option.map(Ascriptions.unroll(ty), ~f=Typ.term_of)) {
+  | (
+      Ap(
+        dir,
+        {
+          term: Constructor(name, Some(Some({ term: Arrow(own, _), _ }))),
+          _,
+        } as con,
+        arg,
+      ),
+      Some(Sum(ctrs)),
+    ) =>
+    switch (ConstructorMap.get_entry(name, ctrs)) {
+    | Some(Some(ty)) =>
+      let ty = Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
+      Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
+    /* It is not of the sum, or takes nothing there. */
+    | Some(None)
+    | None => Ascriptions.cast(d, ty)
+    }
+  | (Tuple(es), Some(Prod(tys))) when List.length(es) == List.length(tys) =>
+    Tuple(List.map2_exn(es, tys, ~f=of_entry)) |> rewrap
+  | (ListLit((es, _)), Some(List(ty))) =>
+    ListLit((List.map(es, ~f=cast_each_part(_, ty)), ty)) |> rewrap
+  /* It has no parts that are cast each by itself. */
+  | _ => Ascriptions.cast(d, ty)
+  };
+};
+
+/* The lists and applied constructors in `e`, a program on its way or its value,
+   that break the law with an element or an argument that is a value. */
+let bad_parts = (e: Exp.t): list(Exp.t) => {
   let found = ref([]);
   let is_final = (e: Exp.t) =>
     switch (ValueChecker.check_value(Builtins.env_init, e)) {
@@ -203,7 +282,19 @@ let bad_lists = (e: Exp.t): list(Exp.t) => {
         found := [e, ...found^];
       };
       continue(e);
-    /* Any other form carries no element type. */
+    | Ap(
+        _,
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(ty, _), _ }))),
+          _,
+        },
+        arg,
+      ) =>
+      if (is_final(arg) && !passes(arg, ty)) {
+        found := [e, ...found^];
+      };
+      continue(e);
+    /* Any other form carries no type of its parts. */
     | _ => continue(e)
     };
   ignore(TermBase.Exp.map_term(~f_exp, e): Exp.t);
@@ -244,7 +335,7 @@ let keeps_type = (src: string): bool => {
         src,
         QCheck_Util.show_core_exp(value),
       );
-    switch (bad_lists(value)) {
+    switch (bad_parts(value)) {
     | [_, ..._] => fail("an element is not of the type its list carries")
     | [] when is_unsettled(value) => fail("a list has no type yet")
     | [] =>
@@ -329,10 +420,10 @@ let keeps_law = (src: string): bool => {
   let (info_map, elab) =
     StandaloneProgram.statics_and_elab(AtOnce.exp(src));
   let rec go = (~fuel, e) =>
-    switch (bad_lists(e)) {
+    switch (bad_parts(e)) {
     | [bad, ..._] =>
       QCheck.Test.fail_reportf(
-        "an element does not pass the type its list carries: %s\nin: %s\nof: %s",
+        "a part does not pass the type that is carried for it: %s\nin: %s\nof: %s",
         QCheck_Util.show_core_exp(bad),
         QCheck_Util.show_core_exp(e),
         src,
@@ -376,7 +467,7 @@ let steps_lawfully = ((v, (vs, us), ty)): bool => {
     switch (list.term) {
     | ListLit((_, ty'))
         when
-          Language.Typ.fast_equal(ty, ty') && List.is_empty(bad_lists(list)) =>
+          Language.Typ.fast_equal(ty, ty') && List.is_empty(bad_parts(list)) =>
       true
     /* Another type, or not a list, of two lists. */
     | _ =>
@@ -417,6 +508,62 @@ let random_steps = (~speed_level, ~count, name) =>
             String.concat(~sep="\n", [v, vs, us, print_ty(ty)]),
       ),
       steps_lawfully,
+    ),
+  );
+
+/* A cast of a value to any of the types gives what it gives with no shortcut.
+   What types the constructors carry is not compared. */
+let casts_as_each_part = ((types, src): (string, string)): bool => {
+  let value = src =>
+    Test_Evaluator_Prelude.evaluate(
+      snd(StandaloneProgram.statics_and_elab(AtOnce.exp(types ++ src))),
+    );
+  let without_types =
+    TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+      switch (e.term) {
+      | Constructor(name, _) =>
+        IdTagged.FreshGrammar.Exp.constructor(name, None)
+      /* Nothing else is a constructor. */
+      | _ => continue(e)
+      }
+    );
+  let v = value(src);
+  List.for_all(
+    ["S0", "S1", "S2"],
+    ~f=name => {
+      let ty =
+        switch (casts(value("(? : " ++ name ++ ")"))) {
+        | [ty] => ty
+        | _ => QCheck.Test.fail_reportf("no type %s", name)
+        };
+      let (shortcut, each) = (
+        Ascriptions.cast(v, ty),
+        cast_each_part(v, ty),
+      );
+      Exp.fast_equal_ignoring_list_types(
+        without_types(shortcut),
+        without_types(each),
+      )
+      || QCheck.Test.fail_reportf(
+           "%s\nat %s is: %s\nand each part cast: %s",
+           QCheck_Util.show_core_exp(v),
+           name,
+           QCheck_Util.show_core_exp(shortcut),
+           QCheck_Util.show_core_exp(each),
+         );
+    },
+  );
+};
+
+let random_constructed = (~holds, ~speed_level, ~count, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      ~max_gen=count * 10,
+      QCheck.make(constructed, ~print=((types, src)) => types ++ src),
+      holds,
     ),
   );
 
@@ -651,6 +798,30 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
     random_casts(~speed_level=`Quick, ~count=25, "random casts in a row"),
     random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
+    random_constructed(
+      ~holds=casts_as_each_part,
+      ~speed_level=`Quick,
+      ~count=25,
+      "casts of random constructors",
+    ),
+    random_constructed(
+      ~holds=casts_as_each_part,
+      ~speed_level=`Slow,
+      ~count=2000,
+      "casts of random constructors, more",
+    ),
+    random_constructed(
+      ~holds=((types, src)) => keeps_law(types ++ src),
+      ~speed_level=`Quick,
+      ~count=15,
+      "random constructors, step by step",
+    ),
+    random_constructed(
+      ~holds=((types, src)) => keeps_law(types ++ src),
+      ~speed_level=`Slow,
+      ~count=500,
+      "random constructors, step by step, more",
+    ),
     random_steps(~speed_level=`Quick, ~count=25, "random steps"),
     random_steps(~speed_level=`Slow, ~count=2000, "random steps, more"),
     random(

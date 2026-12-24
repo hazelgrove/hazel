@@ -1947,7 +1947,13 @@ and uexp_to_info_map =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           let arg_elab =
-            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
+            ascribe_argument_of(
+              ctx,
+              ~fn=fn_elab,
+              arg_elab,
+              arg.elab_syn_ty,
+              ty_in,
+            );
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =

@@ -230,6 +230,35 @@ let typed_test = () => {
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
 };
 
+/* A list of a sum type that grows by a constructor at each call, through a typed
+   parameter: a value that has the type already is not gone through. When it was,
+   this program took the same steps but built 1,959,272 nodes, and overflowed a
+   stack of the usual size. */
+let growing_argument_test = () => {
+  let (result, _, steps, nodes) =
+    work_and_nodes(
+      AtOnce.exp(
+        {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc))
+in
+let len : (L, Int) -> Int =
+  fun (l, n) -> case l | Nil => n | Cons(_, l) => len(l, n + 1) end
+in
+len(mk(800, Nil), 0)|},
+      ),
+    );
+  check(dhexp_typ, "the program's value", parse_exp("800"), result);
+  /* 203,505 steps and 34,472 nodes on 2026-12-24 */
+  within_budget("a growing argument", ~budget=224_000, steps);
+  within_budget(
+    "nodes: a growing argument",
+    ~what=Nodes,
+    ~budget=37_900,
+    nodes,
+  );
+};
+
 /* An element is added to a list of a type that says more than the program does
    by then: `B` holds what it is given. None of the list's elements would be
    changed by a cast to what the program says, so none is looked at, and an add
@@ -444,6 +473,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "An argument that grows from call to call: steps and nodes within budget",
+      `Quick,
+      growing_argument_test,
     ),
     test_case(
       "Adds to a list of each kind: as many nodes for a long one",

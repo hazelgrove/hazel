@@ -219,6 +219,27 @@ let nested_type_holes =
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
+/* A value of a sum type that is given on from call to call, one constructor
+   bigger each time: a list of n, or a tree of depth n whose halves are one
+   object. A call that goes through its argument makes the evaluation of the one
+   grow like n^2 and that of the other like 2^n. */
+let growing_list = (n: int): string =>
+  Printf.sprintf(
+    {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc)) in
+let _ = mk(%d, Nil) in 0|},
+    n,
+  );
+let growing_tree = (n: int): string =>
+  Printf.sprintf(
+    {|type T = + Leaf + Node(T, T) in
+let mk : (Int, T) -> T =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Node(acc, acc)) in
+let _ = mk(%d, Leaf) in 0|},
+    n,
+  );
+
 let all: list(t) = [
   {
     name: "nested derivations",
@@ -244,6 +265,18 @@ let all: list(t) = [
     name: "values of a sum type",
     text: sum_type_values,
     edit_after: n => lit(2 * n),
+    largest: 16,
+  },
+  {
+    name: "growing list",
+    text: growing_list,
+    edit_after: _ => "n - 1",
+    largest: 64,
+  },
+  {
+    name: "growing tree",
+    text: growing_tree,
+    edit_after: _ => "n - 1",
     largest: 16,
   },
   {

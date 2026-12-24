@@ -82,7 +82,14 @@ and exp_term('a) =
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
-     this field is None.*/
+     this field is None.
+
+     INVARIANT: a cast to `t` leaves the argument of a constructor that carries
+     `t -> s` as it is, so a cast of the whole to `s` has nothing to do
+     (Ascriptions.refinement). It is kept as that of a list is: elaboration casts
+     the argument where its type is another, a constructor that is not applied
+     where it stands is under a cast to its own type, and a cast that gives the
+     constructor another type casts the argument to what that takes. */
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t is the input's type, for display and for the cast of an argument that lacks its labels
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))

@@ -81,28 +81,12 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    not. The value then has the type it was ascribed: `None` of type `Option(?)`
    at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
    So the two have to meet for good, also in a part that the constructor does not
-   use: `None` has the labels of its type, as `Some` has. */
+   use: `None` has the labels of its type, as `Some` has. An argument is cast to
+   what the constructor then takes. Where that is the same there is nothing to
+   cast: the argument is of that type already (Grammar's Constructor). */
 type refinement =
   | Same
   | To(Typ.t);
-
-/* The refinement of a constructor's own type [ty_con] by [ty], the type it is
-   ascribed; None if the two, unrolled, do not meet for good: the question the
-   constructor arms of [transition] ask. Every constructor application the
-   evaluator ascribes asks it of two copies of the same sum type, a full meet
-   each time; the copies are fresh objects, and [by_hashes] recognizes them.
-   Whether types meet, and the meet but for how a `?` in it came about, ignore an
-   Unknown's provenance, as the hash does. The type of a refinement has the ids of
-   the first pair, which are temporary ones. */
-let refinement: (Typ.t, Typ.t) => option(refinement) =
-  by_hashes((ty_con, ty) => {
-    let* _ = unroll(ty);
-    let* _ = unroll(ty_con);
-    let+ met = meet_for_good(ty_con, ty);
-    Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
-  });
-let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
-  Option.is_some(refinement(ty_con, ty));
 
 /* Whether [d] is a constructor that takes no argument. */
 let is_nullary = (d: DHExp.t): bool =>
@@ -416,19 +400,8 @@ let overrides = {
         | Misfit => true
         }
       | (Poly(_, first), Poly(_, last)) => go(~first, ~last)
-      | (Sum(m1), Sum(m2)) =>
-        List.exists(m1, ~f=entry =>
-          switch (entry) {
-          | ConstructorMap.Variant(name, _, Some(first)) =>
-            switch (ConstructorMap.get_entry(name, m2)) {
-            | Some(Some(last)) => go(~first, ~last)
-            | Some(None)
-            | None => false
-            }
-          | Variant(_, _, None)
-          | BadEntry(_) => false
-          }
-        )
+      /* A constructor keeps what its types say together (refinement). */
+      | (Sum(_), Sum(_)) => false
       /* Consistent, so a recursive type's unrolling has the other's form. */
       | (Rec(_), _)
       | (_, Rec(_)) =>
@@ -466,6 +439,26 @@ let lifts_after_all = {
     && !Typ.fast_equal(first, last): bool
   );
 };
+
+/* The refinement of a constructor's own type [ty_con] by [ty], the type it is
+   ascribed; None if the two, unrolled, do not meet for good: the question the
+   constructor arms of [transition] ask. Every constructor application the
+   evaluator ascribes asks it of two copies of the same sum type, a full meet
+   each time; the copies are fresh objects, and [by_hashes] recognizes them.
+   Whether types meet, and the meet but for how a `?` in it came about, ignore an
+   Unknown's provenance, as the hash does. The type of a refinement has the ids of
+   the first pair, which are temporary ones. */
+let refinement: (Typ.t, Typ.t) => option(refinement) =
+  by_hashes((ty_con, ty) => {
+    let* _ = unroll(ty);
+    let* _ = unroll(ty_con);
+    let+ met = meet_for_good(ty_con, ty);
+    Typ.is_more_precise(Ctx.empty, ty_con, ty)
+    && !lifts_after_all(~first=ty_con, ~last=ty)
+      ? Same : To(met);
+  });
+let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
+  Option.is_some(refinement(ty_con, ty));
 
 /* The one type that a cast to `first` and then one to `last` are a cast to, or
    None if they have to stay two: where they do not meet for good, where the
@@ -642,12 +635,25 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
-/* Whether `d` is plainly a value of type `t` already: a literal, or a list
-   that carries the type, whose elements have been cast to it. */
+/* Whether `d` is plainly a value of type `t` already: a literal, or a list or an
+   applied constructor that carries the type, whose elements or argument have
+   been cast to it. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (
+      Ap(
+        _,
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(_, sumt), _ }))),
+          _,
+        },
+        _,
+      ),
+      _,
+    ) =>
+    Typ.fast_equal(sumt, t)
   /* Not plain. */
   | _ => false
   };
@@ -859,41 +865,32 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           } as con,
           payload,
         ),
-        Sum(m),
+        Sum(_),
       )
         when consistent_by_hash(sumt, t) =>
-      let refined =
-        switch (refinement(sumt, t)) {
-        | Some(To(ty)) =>
-          let+ m = Typ.get_sum_constructors(Ctx.empty, ty);
-          (ty, m);
-        | Some(Same)
+      let* refinement = refinement(sumt, t);
+      switch (refinement) {
+      | Same => Some(e)
+      | To(ty) =>
+        let* m = Typ.get_sum_constructors(Ctx.empty, ty);
+        switch (ConstructorMap.get_entry(c, m)) {
+        | Some(Some(t')) =>
+          let (_, rewrap) = DHExp.unwrap(con);
+          let con =
+            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
+          let payload = recur(Asc(payload, t') |> DHExp.fresh);
+          Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              Ap(dir, con, payload) |> DHExp.fresh,
+            ),
+          );
+        | Some(None) => None
+        /* One of those that a hole in the sum stands for: the type says nothing
+           of its argument. */
+        | None when ConstructorMap.has_bad_entry(m) => Some(e)
         | None => None
         };
-      let m = Option.value_map(refined, ~default=m, ~f=snd);
-      switch (ConstructorMap.get_entry(c, m)) {
-      | Some(Some(t')) =>
-        let payload' = recur(Asc(payload, t') |> DHExp.fresh);
-        let con' =
-          switch (refined) {
-          | None => con
-          | Some((ty, _)) =>
-            let (_, rewrap) = DHExp.unwrap(con);
-            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
-          };
-        phys_equal(payload', payload) && phys_equal(con', con)
-          ? Some(e)
-          : Some(
-              IdTagged.fast_copy(
-                DHExp.rep_id(e),
-                Ap(dir, con', payload') |> DHExp.fresh,
-              ),
-            );
-      | Some(None) => None
-      /* One of those that a hole in the sum stands for: the type says nothing of
-         its argument. */
-      | None when ConstructorMap.has_bad_entry(m) => Some(e)
-      | None => None
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
       switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
