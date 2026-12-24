@@ -223,9 +223,13 @@ let share_link_needs_text = () => {
     | Drv(_) => true
     | Code(_) => false
     };
-  let drv =
-    List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_link;
-  check(bool, "derivation slide has no share link", true, Option.is_none(drv));
+  let drv = List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_link;
+  check(
+    bool,
+    "derivation slide has no share link",
+    true,
+    Option.is_none(drv),
+  );
   let code =
     List.find_exn(slides, ~f=sp => !is_drv(sp))
     |> ScratchMode.Update.share_link;
