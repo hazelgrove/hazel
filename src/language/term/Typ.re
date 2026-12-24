@@ -1131,25 +1131,10 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   | MultiHole(_) => (tp, [])
   };
 
-/* The one name a module can be given by a pattern, and where. */
-let rec module_name = (p: TermBase.Pat.t): option((Var.t, Id.t)) =>
-  switch (p.term) {
-  | Var(name) => Some((name, IdTagged.rep_id(p)))
-  | Asc(p, _)
-  | Parens(p)
-  | Projector(_, p) => module_name(p)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Ap(_) => None
-  };
+/* The one name a module can be given by a pattern, and where: what statics
+   binds a module's types to (ModuleHelpers.single_bound_var). */
+let module_name = (p: Pat.t): option((Var.t, Id.t)) =>
+  Pat.only_binding(p) |> Option.map(~f=({ name, id }: Binding.t) => (name, id));
 let rec module_name_of_mpat = (mp: TermBase.MPat.t): option((Var.t, Id.t)) =>
   switch (mp.term) {
   | Var(name) => Some((name, IdTagged.rep_id(mp)))
@@ -1214,6 +1199,13 @@ let below_module =
   | None => None
   };
 
+/* The same below `let p = def`. What `let f(m) = ...` defines is a function. */
+let below_let =
+    (ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t): option(Ctx.t) => {
+  let (p, def) = SugaredLet.desugar(p, def);
+  below_let(ctx, p, def);
+};
+
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -1242,7 +1234,7 @@ let map_types_in_exp =
       let (ctx, tp, def) = f_decl(ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Let(p, def, body) =>
-      switch (below_module(ctx, module_name(p), def)) {
+      switch (below_let(ctx, p, def)) {
       | Some(below) =>
         let p =
           TermBase.Pat.map_term(
@@ -1281,14 +1273,16 @@ let map_types_in_exp =
         ~f_typ=(_, ty) => f_typ(ctx, ty),
         item,
       );
-    let below = (name, def) =>
-      below_module(ctx, name, def) |> Option.value(~default=ctx);
+    let below = Option.value(~default=ctx);
     switch (term) {
     | ModType(tp, def) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-    | ModLet(p, def) => (below(module_name(p), def), map())
-    | ModuleMod(mp, def) => (below(module_name_of_mpat(mp), def), map())
+    | ModLet(p, def) => (below(below_let(ctx, p, def)), map())
+    | ModuleMod(mp, def) => (
+        below(below_module(ctx, module_name_of_mpat(mp), def)),
+        map(),
+      )
     | ModExp(_)
     | Invalid(_)
     | EmptyHole

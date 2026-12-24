@@ -77,10 +77,7 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
-  switch (Pat.bound_vars(p)) {
-  | [name] => Some(name)
-  | _ => None
-  };
+  Pat.only_binding(p) |> Option.map(~f=(b: Binding.t) => b.name);
 
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
