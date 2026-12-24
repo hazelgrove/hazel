@@ -185,7 +185,15 @@ let replace_shard_with_regrout =
 let replace_shard =
     (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) =>
-  replace_shard_with_regrout(~auto_indent, ~regrout=true, ~id?, d, t, z, ~root);
+  replace_shard_with_regrout(
+    ~auto_indent,
+    ~regrout=true,
+    ~id?,
+    d,
+    t,
+    z,
+    ~root,
+  );
 
 /* Like insert_shard but uses put_down_no_reassemble (no adj_pos,
  * no reassembly). For Inner caret edits where adj_pos would flatten
