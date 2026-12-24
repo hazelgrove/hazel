@@ -573,7 +573,13 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
-  | Exp => Exp(go_exp(skel, level))
+  | Exp =>
+    switch (skel) {
+    | Pre(_) => Exp(go_prefixes(skel, level))
+    | Op(_)
+    | Post(_)
+    | Bin(_) => Exp(exp(unsorted(Exp, skel, level)))
+    }
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
   | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
@@ -598,7 +604,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   }
 /* An expression. Down the right of its prefix forms in a loop, as a program can
    have thousands of `let`s in a row. */
-and go_exp = (skel: Skel.t, level: level): Exp.t => {
+and go_prefixes = (skel: Skel.t, level: level): Exp.t => {
   let rec go = (skel: Skel.t, around: list(tiles)) => {
     let finish = e =>
       List.fold(around, ~init=e, ~f=(e, tiles) => exp(Pre(tiles, Exp(e))));
@@ -1997,7 +2003,7 @@ let go_impl =
   secondary_map := Segment.SecondaryCollection.collect(seg);
   shard_masks := masks;
   pending_lexeme := None;
-  let term = go_exp(Segment.skel(seg), level_of(seg));
+  let term = go_prefixes(Segment.skel(seg), level_of(seg));
   consolidate_adopted();
   {
     term,

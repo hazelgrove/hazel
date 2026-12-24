@@ -423,17 +423,11 @@ and uexp_step =
         uexp: Exp.t,
         m: Map.t,
       )
-      : (Info.exp, Exp.t, Map.t) => {
-    uexp_to_info_map(
-      ~ctx,
-      ~ana,
-      ~is_in_filter,
-      ~ancestors,
-      ~probe_ids,
-      uexp,
-      m,
+      : (Info.exp, Exp.t, Map.t) =>
+    run_steps(
+      uexp_step(~ctx, ~ana, ~is_in_filter, ~ancestors, ~probe_ids, uexp, m),
+      [],
     );
-  };
   let go_step = (~ctx=ctx, ~ana, uexp: Exp.t, m: Map.t, ()): exp_step =>
     uexp_step(
       ~ctx,

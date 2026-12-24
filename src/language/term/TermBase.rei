@@ -302,12 +302,13 @@ and StepperFilterKind: {
 };
 
 /* Goes through a chain of `let`s in a loop, whatever its length. `enter` and
-   `leave` are for each expression of the chain, `inside` for what is in the
-   last body, and `after_body` for a pattern and definition, after the body. */
+   `leave` are for each `let` of it, `last` for the first body that is none,
+   and `after_body` for a pattern and definition, after the body. To be called
+   at a `let` only: at other expressions it takes stack for nothing. */
 let walk_lets:
   (
     ~enter: Exp.t => 'entered,
-    ~inside: Exp.t => unit,
+    ~last: Exp.t => unit,
     ~after_body: (Pat.t, Exp.t) => unit,
     ~leave: (Exp.t, 'entered) => unit,
     Exp.t
@@ -318,7 +319,7 @@ let walk_lets:
    `let` has become. */
 let map_lets:
   (
-    ~inside: Exp.t => Exp.t,
+    ~last: Exp.t => Exp.t,
     ~after_body: (Pat.t, Exp.t) => (Pat.t, Exp.t),
     ~body: Exp.t => Exp.t=?,
     Exp.t

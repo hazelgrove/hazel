@@ -1627,27 +1627,28 @@ and StepperFilterKind: {
    instead of on the stack, so that a program can have thousands of them in a
    row (map_term takes some stack for each).
 
-   `enter` comes first at each `let` of the chain and at what the last body
-   is, and what it gives is passed to `leave`, which comes last. In between,
-   `inside` goes through an expression that is no `let`, and `after_body`
-   through the pattern and the definition of a `let`, when all of its body is
-   done. That is the order in which map_term visits them. */
+   `enter` comes first at each `let` of the chain, and what it gives is passed
+   to `leave`, which comes last. In between, `last` goes through the last body,
+   the first expression that is no `let`, and `after_body` through the pattern
+   and the definition of a `let`, when all of its body is done. That is the
+   order in which map_term visits them.
+
+   To be called at a `let` only: other nesting still takes stack, and going
+   through here would take more of it. */
 let walk_lets =
     (
       ~enter: Exp.t => 'entered,
-      ~inside: Exp.t => unit,
+      ~last: Exp.t => unit,
       ~after_body: (Pat.t, Exp.t) => unit,
       ~leave: (Exp.t, 'entered) => unit,
       e: Exp.t,
     )
     : unit => {
-  let rec go = (e: Exp.t, around) => {
-    let entered = enter(e);
+  let rec go = (e: Exp.t, around) =>
     switch (e.term) {
-    | Let(p, def, body) => go(body, [(e, entered, p, def), ...around])
+    | Let(p, def, body) => go(body, [(e, enter(e), p, def), ...around])
     | _ =>
-      inside(e);
-      leave(e, entered);
+      last(e);
       List.iter(
         around,
         ~f=((e, entered, p, def)) => {
@@ -1656,16 +1657,15 @@ let walk_lets =
         },
       );
     };
-  };
   go(e, []);
 };
 
-/* As walk_lets, for a function that makes a new expression: `inside` for the
+/* As walk_lets, for a function that makes a new expression: `last` for the
    last body, `after_body` for a pattern and definition, after the body, and
    `body` for what a body has become. */
 let map_lets =
     (
-      ~inside: Exp.t => Exp.t,
+      ~last: Exp.t => Exp.t,
       ~after_body: (Pat.t, Exp.t) => (Pat.t, Exp.t),
       ~body as map_body: Exp.t => Exp.t=Fun.id,
       e: Exp.t,
@@ -1677,7 +1677,7 @@ let map_lets =
     | _ =>
       List.fold(
         around,
-        ~init=inside(e),
+        ~init=last(e),
         ~f=(body: Exp.t, (e: Exp.t, p, def)) => {
           let (p, def) = after_body(p, def);
           incr(IdTagged.built);

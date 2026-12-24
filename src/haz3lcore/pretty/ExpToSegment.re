@@ -728,7 +728,7 @@ let rec parenthesize =
     |> rewrap
   | Let(_) =>
     TermBase.map_lets(
-      ~inside=parenthesize(~already_paren=false),
+      ~last=parenthesize(~already_paren=false),
       ~after_body=
         (p, def) => {
           let def = parenthesize(def) |> paren_at(Precedence.min);
@@ -3784,20 +3784,23 @@ let collect_shard_masks =
     record(t.annotation);
     continue(t);
   };
-  let rec f_exp = (continue, e: Exp.t) => {
-    TermBase.walk_lets(
-      ~enter=e => record(e.annotation),
-      ~inside=e => ignore(continue(e)),
-      ~after_body=
-        (p, def) => {
-          go(Exp(def));
-          go(Pat(p));
-        },
-      ~leave=(_, ()) => (),
-      e,
-    );
-    e;
-  }
+  let rec f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_) =>
+      TermBase.walk_lets(
+        ~enter=e => record(e.annotation),
+        ~last=e => ignore(f_exp(continue, e)),
+        ~after_body=
+          (p, def) => {
+            go(Exp(def));
+            go(Pat(p));
+          },
+        ~leave=(_, ()) => (),
+        e,
+      );
+      e;
+    | _ => f(continue, e)
+    }
   and go = (any: Any.t): unit =>
     Any.map_term(
       ~f_exp,

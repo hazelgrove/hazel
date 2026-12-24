@@ -283,11 +283,11 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  let rec weave_seg = (seg: Segment.t): Segment.t => weave_onto([], seg)
   /* `woven` is what comes before `seg`, the last piece first */
-  and weave_onto = (woven: list(Piece.t), seg: Segment.t): Segment.t => {
+  let rec weave_seg = (~woven: list(Piece.t)=[], seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) => weave_onto(List.rev_append(head, woven), rest)
+    | Some((head, rest)) =>
+      weave_seg(~woven=List.rev_append(head, woven), rest)
     | None =>
       switch (seg) {
       | [] => List.rev(woven)
@@ -298,7 +298,7 @@ let weave =
             && peek(0) != Some("+") =>
         /* the printer emits a leading + on sums; the source may not have
            one (both spellings read as the same Sum) — skip the piece */
-        weave_onto(woven, rest)
+        weave_seg(~woven, rest)
       | [Tile(t), ..._] as seg
           when
             Tile.mold(t).out == Sort.Typ
@@ -310,8 +310,8 @@ let weave =
            the typing parser would make */
         let (gap, _) = expect("+");
         let plus = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
-        weave_onto(
-          [plus, ...List.rev_append(gap_pieces(gap), woven)],
+        weave_seg(
+          ~woven=[plus, ...List.rev_append(gap_pieces(gap), woven)],
           seg,
         );
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
@@ -325,9 +325,12 @@ let weave =
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
         let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
-        weave_onto([ap, ...List.rev_append(gap_pieces(gap), woven)], rest);
+        weave_seg(
+          ~woven=[ap, ...List.rev_append(gap_pieces(gap), woven)],
+          rest,
+        );
       | [p, ...rest] =>
-        weave_onto(List.rev_append(weave_piece(p), woven), rest)
+        weave_seg(~woven=List.rev_append(weave_piece(p), woven), rest)
       }
     };
   }

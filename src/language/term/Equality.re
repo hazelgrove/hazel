@@ -205,45 +205,68 @@ let equality_keeping =
     switch (answers) {
     | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
     | Some(answers) =>
-      /* Down two chains of `let`s in a loop. Where the patterns and the
-         definitions are equal, two `let`s have the answer of their bodies, so
-         those `around` wait for it. */
-      let rec go = (alphas_exp, e1: Exp.t, e2: Exp.t, around): bool => {
-        let answer_all = (pairs, answer) => {
-          List.iter(pairs, ~f=((e1, e2)) =>
-            Hashtbl.set(
-              answers,
-              ~key=IdTagged.rep_id(e1),
-              ~data=(e1, e2, answer),
-            )
-          );
-          answer;
-        };
-        switch (Hashtbl.find(answers, IdTagged.rep_id(e1))) {
-        | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) =>
-          answer_all(around, answer)
+      switch (e1.term, e2.term) {
+      | (Let(_), Let(_)) => lets(answers, alphas_exp, alphas_typ, e1, e2, [])
+      | _ =>
+        let id = IdTagged.rep_id(e1);
+        switch (Hashtbl.find(answers, id)) {
+        | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
         | Some(_)
         | None =>
-          let pairs = [(e1, e2), ...around];
-          switch (e1.term, e2.term) {
-          | (Let(p1, def1, body1), Let(p2, def2, body2)) =>
-            switch (pat(alphas_exp, alphas_typ, p1, p2)) {
-            | Some(alphas_exp') when exp(alphas_exp, alphas_typ, def1, def2) =>
-              go(
-                Alphas.combine(alphas_exp', alphas_exp),
-                body1,
-                body2,
-                pairs,
-              )
-            | Some(_)
-            | None => answer_all(pairs, false)
-            }
-          | _ => answer_all(pairs, exp_forms(alphas_exp, alphas_typ, e1, e2))
-          };
+          let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
+          Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
+          answer;
         };
-      };
-      go(alphas_exp, e1, e2, []);
+      }
     }
+  /* `exp`, down two chains of `let`s in a loop. Where the patterns and the
+     definitions are equal, two `let`s have the answer of their bodies, so those
+     `around` wait for it. */
+  and lets =
+      (
+        answers: answers,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+        around: list((Exp.t, Exp.t)),
+      )
+      : bool => {
+    let answer_all = (pairs, answer) => {
+      List.iter(pairs, ~f=((e1, e2)) =>
+        Hashtbl.set(
+          answers,
+          ~key=IdTagged.rep_id(e1),
+          ~data=(e1, e2, answer),
+        )
+      );
+      answer;
+    };
+    switch (e1.term, e2.term) {
+    | (Let(p1, def1, body1), Let(p2, def2, body2)) =>
+      switch (Hashtbl.find(answers, IdTagged.rep_id(e1))) {
+      | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) =>
+        answer_all(around, answer)
+      | Some(_)
+      | None =>
+        let pairs = [(e1, e2), ...around];
+        switch (pat(alphas_exp, alphas_typ, p1, p2)) {
+        | Some(alphas_exp') when exp(alphas_exp, alphas_typ, def1, def2) =>
+          lets(
+            answers,
+            Alphas.combine(alphas_exp', alphas_exp),
+            alphas_typ,
+            body1,
+            body2,
+            pairs,
+          )
+        | Some(_)
+        | None => answer_all(pairs, false)
+        };
+      }
+    | _ => answer_all(around, exp(alphas_exp, alphas_typ, e1, e2))
+    };
+  }
   and exp_forms =
       (
         alphas_exp: Alphas.t(string),
@@ -1200,20 +1223,27 @@ let visit_annotated =
     | Label(_)
     | Any () => continue(a)
     };
-  let rec f_exp = (continue, e) => {
-    TermBase.walk_lets(
-      ~enter,
-      ~inside=e => ignore(continue(e)),
-      ~after_body=
-        (p, def) => {
-          go(Exp(def));
-          go(Pat(p));
-        },
-      ~leave,
-      e,
-    );
-    e;
-  }
+  let rec f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_) =>
+      TermBase.walk_lets(
+        ~enter,
+        ~last=e => ignore(f_exp(continue, e)),
+        ~after_body=
+          (p, def) => {
+            go(Exp(def));
+            go(Pat(p));
+          },
+        ~leave,
+        e,
+      );
+      e;
+    | _ =>
+      let entered = enter(e);
+      ignore(continue(e));
+      leave(e, entered);
+      e;
+    }
   and go = (any: Any.t): unit =>
     TermBase.Any.map_term(
       ~f_exp,

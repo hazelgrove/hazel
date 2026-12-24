@@ -183,31 +183,8 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
-/* Down a chain of `let`s, from body to body, in a loop: a program can have
-   thousands of them in a row. */
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
-        (f, e): exp_t(b) => {
-  let rec go = (e: exp_t(a), around): exp_t(b) =>
-    switch (e.term) {
-    | Let(p, def, body) =>
-      go(body, [(f(e.annotation), p, def), ...around])
-    | _ =>
-      List.fold(
-        around,
-        ~init=map_exp_node_annotation(f, e),
-        ~f=(body, (annotation, p, def)) => {
-          let def = map_exp_annotation(f, def);
-          {
-            term: Let(map_pat_annotation(f, p), def, body),
-            annotation,
-          };
-        },
-      )
-    };
-  go(e, []);
-}
-and map_exp_node_annotation: 'a 'b. ('a => 'b, exp_t('a)) => exp_t('b) =
-    (f, e) => {
+        (f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   let term: exp_term(_) =
@@ -247,11 +224,27 @@ and map_exp_node_annotation: 'a 'b. ('a => 'b, exp_t('a)) => exp_t('b) =
       Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
     | Let(p, e1, e2) =>
-      Let(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-      )
+      /* Down a chain of `let`s in a loop, as there can be thousands */
+      let rec go = (e: exp_t(a), around): exp_t(b) =>
+        switch (e.term) {
+        | Let(p, def, body) =>
+          go(body, [(f(e.annotation), p, def), ...around])
+        | _ =>
+          List.fold(
+            around,
+            ~init=map_exp_annotation(f, e),
+            ~f=(body, (annotation, p, def)) => {
+              let def = map_exp_annotation(f, def);
+              {
+                term: Let(map_pat_annotation(f, p), def, body),
+                annotation,
+              };
+            },
+          )
+        };
+      let e2 = go(e2, []);
+      let e1 = map_exp_annotation(f, e1);
+      Let(map_pat_annotation(f, p), e1, e2);
     | Theorem(p, e1, e2) =>
       Theorem(
         map_pat_annotation(f, p),

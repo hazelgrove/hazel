@@ -98,20 +98,27 @@ let probe_targets_in =
     ignore(leave(Pat.rep_id(p), outside));
     p;
   };
-  let rec f_exp = (continue, e: Exp.t) => {
-    TermBase.walk_lets(
-      ~enter,
-      ~inside=e => ignore(continue(e)),
-      ~after_body=
-        (p, def) => {
-          ignore(Exp.map_term(~f_exp, ~f_pat, def));
-          ignore(Pat.map_term(~f_exp, ~f_pat, p));
-        },
-      ~leave=leave_exp,
-      e,
-    );
-    e;
-  };
+  let rec f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_) =>
+      TermBase.walk_lets(
+        ~enter,
+        ~last=e => ignore(f_exp(continue, e)),
+        ~after_body=
+          (p, def) => {
+            ignore(Exp.map_term(~f_exp, ~f_pat, def));
+            ignore(Pat.map_term(~f_exp, ~f_pat, p));
+          },
+        ~leave=leave_exp,
+        e,
+      );
+      e;
+    | _ =>
+      let outside = enter(e);
+      ignore(continue(e));
+      leave_exp(e, outside);
+      e;
+    };
   ignore(Exp.map_term(~f_exp, ~f_pat, program));
   found^;
 };

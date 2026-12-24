@@ -942,16 +942,20 @@ let written_apart =
     ~exp_binder=tpat_binder,
     (~f_exp, ~f_typ, ~f_tpat, exp) => {
       /* f_exp has nothing to do at a `let`, which binds no type variable. */
-      let rec past_lets = (continue, exp) =>
-        TermBase.map_lets(
-          ~inside=f_exp(continue),
-          ~after_body=
-            (p, def) => {
-              let def = go(def);
-              (Pat.map_term(~f_exp=past_lets, ~f_typ, ~f_tpat, p), def);
-            },
-          exp,
-        )
+      let rec past_lets = (continue, exp: t) =>
+        switch (exp.term) {
+        | Let(_) =>
+          TermBase.map_lets(
+            ~last=f_exp(continue),
+            ~after_body=
+              (p, def) => {
+                let def = go(def);
+                (Pat.map_term(~f_exp=past_lets, ~f_typ, ~f_tpat, p), def);
+              },
+            exp,
+          )
+        | _ => f_exp(continue, exp)
+        }
       and go = exp => map_term(~f_exp=past_lets, ~f_typ, ~f_tpat, exp);
       go(exp);
     },
@@ -970,20 +974,25 @@ let iter =
     : unit => {
   let go = (f_exp, e) =>
     ignore(map_term(~f_exp, ~f_pat, ~f_mod, ~f_mpat, e));
-  let rec f_exp = (continue, e) => {
-    TermBase.walk_lets(
-      ~enter=f,
-      ~inside=e => ignore(continue(e)),
-      ~after_body=
-        (p, def) => {
-          go(f_exp, def);
-          ignore(Pat.map_term(~f_exp, ~f_pat, ~f_mod, ~f_mpat, p));
-        },
-      ~leave=(_, ()) => (),
-      e,
-    );
-    e;
-  };
+  let rec f_exp = (continue, e: t) =>
+    switch (e.term) {
+    | Let(_) =>
+      TermBase.walk_lets(
+        ~enter=f,
+        ~last=e => ignore(f_exp(continue, e)),
+        ~after_body=
+          (p, def) => {
+            go(f_exp, def);
+            ignore(Pat.map_term(~f_exp, ~f_pat, ~f_mod, ~f_mpat, p));
+          },
+        ~leave=(_, ()) => (),
+        e,
+      );
+      e;
+    | _ =>
+      f(e);
+      continue(e);
+    };
   go(f_exp, e);
 };
 
@@ -1031,71 +1040,76 @@ let iter_with_free_vars =
       bind(f, p);
       go(f, def);
     };
-    TermBase.walk_lets(
-      ~enter,
-      ~inside=inside(f, cont),
-      ~after_body,
-      ~leave,
-      e,
-    );
+    switch (e |> term_of) {
+    | Let(_) =>
+      TermBase.walk_lets(
+        ~enter,
+        ~last=e => ignore(f_exp(f, cont, e)),
+        ~after_body,
+        ~leave,
+        e,
+      )
+    | _ =>
+      let outer = enter(e);
+      switch (e |> term_of) {
+      | Var(x) => free := String.Set.singleton(x)
+      | DrvQuote(drv, _) =>
+        free := String.Set.of_list(Drv.Any.quoted_vars(drv))
+      | Fun(p, body, t, _) =>
+        under(f, p, body);
+        Option.iter(~f=go_typ(f), t);
+      | FixF(p, body, _) => under(f, p, body)
+      | Theorem(p, def, body) =>
+        under(f, p, body);
+        go(f, def);
+      | Forall(p, body) => under(f, p, body)
+      | Match(scrut, cases) =>
+        List.iter(~f=((p, body)) => under(f, p, body), cases);
+        go(f, scrut);
+      // Only the body, as above: names in the env's values aren't seen.
+      | Closure(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | ProofObject(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_)
+      | Let(_) /* above */ => ignore(cont(e))
+      };
+      leave(e, outer);
+    };
     e;
   }
-  and inside = (f, cont, e: t): unit =>
-    switch (e |> term_of) {
-    | Var(x) => free := String.Set.singleton(x)
-    | DrvQuote(drv, _) =>
-      free := String.Set.of_list(Drv.Any.quoted_vars(drv))
-    | Fun(p, body, t, _) =>
-      under(f, p, body);
-      Option.iter(~f=go_typ(f), t);
-    | FixF(p, body, _) => under(f, p, body)
-    | Theorem(p, def, body) =>
-      under(f, p, body);
-      go(f, def);
-    | Forall(p, body) => under(f, p, body)
-    | Match(scrut, cases) =>
-      List.iter(~f=((p, body)) => under(f, p, body), cases);
-      go(f, scrut);
-    // Only the body, as above: names in the env's values aren't seen.
-    | Closure(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | ProofObject(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_)
-    | Let(_) => ignore(cont(e)) /* walk_lets leaves no `let` */
-    }
   and go = (f, e) => ignore(map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), e))
   /* `body` in the scope of `p`: the names it adds, less those `p` binds */
   and under = (f, p, body) => {
