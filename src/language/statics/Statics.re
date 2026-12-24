@@ -526,9 +526,12 @@ and uexp_to_info_map =
      So those that have no such constructor go first. If one is left, it is told
      what they say. If more are, a pass for the types alone finds what each of
      them says to the others, unless it is just a constructor, which says
-     nothing. The rules inside are then told all, and need no such pass, so that
-     the passes do not multiply with nesting. The type all have together is the
-     same without this, so a pass for the types alone leaves it out. */
+     nothing. The rules inside are then told all, and need no such pass, unless
+     these disagree. The argument of a constructor is beside nothing, so the
+     rules in it start again: each constructor around an expression can add one
+     pass over it. The type all have together is the same without this, so a pass
+     for the types alone leaves it out, and the passes add up but do not
+     multiply. */
   let go_side_by_side =
       (~beside, ~ana, es: list((Ctx.t, Exp.t)), m)
       : (list((Info.exp, Exp.t)), Map.t) => {
