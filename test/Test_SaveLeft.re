@@ -189,6 +189,42 @@ let export_saves_the_page =
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
+/* Hiding the tab journals the page, but what is read back later (by an export,
+   or on returning to a mode) is the store. */
+let hidden_tab_then_export =
+  with_clean_store(() => {
+    let m = open_in(Scratch);
+    let chat_id =
+      switch (m.current.editors) {
+      | Scratch({ scratchpads, current }) =>
+        switch (List.nth_exn(scratchpads, current).kind) {
+        | Code({ agent, _ }) => agent.chat_system.current
+        | Drv(_) => fail("a derivation slide has no conversation")
+        }
+      | Documentation(_)
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => fail("not in Scratch")
+      };
+    let m =
+      run(
+        m,
+        Editors(
+          Scratch(
+            AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
+          ),
+        ),
+      );
+    HazelDB.kv_journal(() => Page.Store.save(m.current));
+    Page.Store.save(m.current);
+    check(
+      bool,
+      "the conversation is exported",
+      true,
+      marked(exported(all => all.scratch)),
+    );
+  });
+
 let mode_menu_value = (m: History.Model.t): option(string) => {
   let menu =
     Editors.View.top_bar(
@@ -300,6 +336,10 @@ let tests = (
     quick("undo of a mode switch", undo_of_a_mode_switch),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
+    quick(
+      "a hidden tab leaves the conversation unsaved",
+      hidden_tab_then_export,
+    ),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],
 );
