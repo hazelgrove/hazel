@@ -184,6 +184,56 @@ let opening = [
   }),
 ];
 
+/* The names of the scratchpads after renaming the open one, when the user
+   gives the prompt these answers in turn. */
+let rename = (~answers: list(string), m: ScratchMode.Model.t): list(string) => {
+  module Js = Js_of_ocaml.Js;
+  let left = ref(answers);
+  let prompt = (_, _) =>
+    switch (left^) {
+    | [] => Js.null
+    | [answer, ...rest] =>
+      left := rest;
+      Js.some(Js.string(answer));
+    };
+  FakePage.with_props(
+    FakePage.window,
+    [("prompt", Js.Unsafe.inject(Js.wrap_callback(prompt)))],
+    () =>
+    ScratchMode.Update.update(
+      ~schedule_action=_ => (),
+      ~settings=Settings.Model.init,
+      ~is_documentation=false,
+      RenameSlide,
+      m,
+    ).
+      model
+    |> ScratchMode.Model.scratchpad_names
+  );
+};
+
+let renaming = [
+  case("a scratchpad is not renamed over another's storage", () => {
+    let m: ScratchMode.Model.t = {
+      current: 1,
+      scratchpads:
+        List.map(["Demo", "Mine"], ~f=ScratchMode.Scratchpad.blank_code),
+    };
+    check(
+      list(string),
+      "asked again until the name is free",
+      ["Demo", "Fresh"],
+      rename(~answers=["Demo", "_meta", "Demo:agent", "Fresh"], m),
+    );
+    check(
+      list(string),
+      "its own name is free",
+      ["Demo", "Mine"],
+      rename(~answers=["Mine"], m),
+    );
+  }),
+];
+
 let of_params = params =>
   ShareLink.of_params(List.Assoc.find(params, ~equal=String.equal));
 
@@ -550,4 +600,4 @@ let toast_tests = [
   }),
 ];
 
-let tests = ("ShareLink", opening @ reading @ toast_tests);
+let tests = ("ShareLink", opening @ renaming @ reading @ toast_tests);
