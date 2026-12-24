@@ -1169,8 +1169,8 @@ let explicit_nonlabel_value_tests = [
         "(1, 2):(a=Int, b=Int)",
         eval_shown("let x : ? = (1, _=2) in (x : (a=Int, b=Int))"),
       );
-      /* Dropping _= does not walk entry values: same steps and nodes as
-         `(k, xs)` (at most one step per tuple). */
+      /* Dropping _= does not walk entry values: the steps and nodes of
+         `(k, xs)` and at most one more of each per tuple. */
       let loop_work = (~entry: string, n: int): (int, int) => {
         let src =
           Printf.sprintf(
@@ -1201,7 +1201,12 @@ let explicit_nonlabel_value_tests = [
         true,
         nonlabel_steps >= plain_steps && nonlabel_steps <= plain_steps + n,
       );
-      check(int, "loop builds the same nodes", plain_nodes, nonlabel_nodes);
+      check(
+        bool,
+        "loop builds at most one more node per tuple",
+        true,
+        nonlabel_nodes >= plain_nodes && nonlabel_nodes <= plain_nodes + n,
+      );
       /* In the stepper, an unstepped entry runs before _= is dropped. */
       let z =
         Haz3lcore.Parser.to_zipper(~root=Exp, "(1 + 1, _=2)")

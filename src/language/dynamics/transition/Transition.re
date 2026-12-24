@@ -1163,9 +1163,7 @@ module Transition = (EV: EV_MODE) => {
         && List.length(ds) >= 2
         && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
-        otherwise(env, vs =>
-          drop_nonlabel ? d : Tuple(TupleEntry.with_values(ds, vs)) |> rewrap
-        )
+        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
       and. vs =
         req_all_final_entries(
           req(env),
