@@ -260,6 +260,45 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   let of_module = x =>
     Option.is_none(TyVar.site(x))
     && List.mem(values, TyVar.written(x), ~equal=String.equal);
+  /* In the proposition of a proof type, a name with an error that nothing binds
+     it is left as written. That matches no binder, but resolving it again below
+     a binder of its name, as is done here, would. */
+  let unbound =
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({
+          user_term: { term: Var(x), _ },
+          marks: [TypFreeTypeVariable(_), ..._],
+          _,
+        }) => [
+          x,
+          ...acc,
+        ]
+      | InfoTyp(_)
+      | InfoPat(_)
+      | InfoExp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
+      }
+    );
+  let has_unbound = (ty: Typ.t): bool => {
+    let found = ref(false);
+    let f_typ = (continue, ty: Typ.t) => {
+      switch (ty.term) {
+      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
+      /* The names of any other form are in a type inside. */
+      | _ => ()
+      };
+      continue(ty);
+    };
+    ignore(Typ.map_term(~f_typ, ty));
+    found^;
+  };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
   let unresolved = (ctx: Ctx.t, ty) =>
@@ -275,6 +314,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
                Option.is_none(Ctx.lookup_tvar(ctx, x))
              )
              || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+             && !has_unbound(ty)
            );
          },
        );
