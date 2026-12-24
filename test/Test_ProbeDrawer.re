@@ -2313,6 +2313,93 @@ let tests = (
         shows("typing in a text field", false);
       })
     ),
+    test_case(
+      "a deferred edit with unchanged probe sources reuses refractor_rows",
+      `Quick,
+      () => {
+        let id = Id.mk_str("probe");
+        let info = probe([tall_text(10), G.int(1)]);
+        let dyn_map = Id.Map.singleton(id, dynamics_of(info).samples);
+        let info_map = Id.Map.singleton(id, Option.value_exn(info.statics));
+        let focus0 = dynamics_of(info).shown.focus;
+        let open_model = {
+          ...ProbeProj.init_probe_model,
+          drawer_mode: true,
+        };
+        let z0 = program(~focus=focus0, open_model);
+        let syntax0 =
+          CachedSyntax.init(z0)
+          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+        let rows0 = reserved(syntax0);
+        check(bool, "drawer is open", true, rows0 > 1);
+        /* Marking syntax old (an edit while statics/dynamics are deferred)
+           with the same probe sources must reuse refractor_rows directly. */
+        let syntax1 =
+          CachedSyntax.mark_old(syntax0)
+          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+        check(
+          bool,
+          "reuses refractor_rows map",
+          true,
+          phys_equal(syntax1.refractor_rows, syntax0.refractor_rows),
+        );
+        /* When a source DOES change alongside an edit (e.g. focus moves to
+           the shorter sample), refractor_rows must recompute. */
+        let info1 = probe(~focus=1, [tall_text(10), G.int(1)]);
+        let z1 = program(~focus=dynamics_of(info1).shown.focus, open_model);
+        let syntax2 =
+          CachedSyntax.mark_old(syntax1)
+          |> CachedSyntax.calculate(z1, info_map, dyn_map, ~elaborated=None);
+        check(int, "recomputes on focus change", 1, reserved(syntax2));
+        /* Closing the drawer alongside an edit also recomputes. */
+        let z2 = program(~focus=focus0, ProbeProj.init_probe_model);
+        let syntax3 =
+          CachedSyntax.mark_old(syntax0)
+          |> CachedSyntax.calculate(z2, info_map, dyn_map, ~elaborated=None);
+        check(int, "recomputes on model change", 0, reserved(syntax3));
+      },
+    ),
+    test_case(
+      "CardRenderer.parse memoizes by value and handles non-card lists",
+      `Quick,
+      () => {
+        let hand = G.list_lit([card, card]);
+        switch (
+          CardRenderer.parse(Sort.Exp, hand),
+          CardRenderer.parse(Sort.Exp, hand),
+        ) {
+        | (Some(v1), Some(v2)) =>
+          check(
+            bool,
+            "memoized parse returns the same Hand",
+            true,
+            phys_equal(v1, v2),
+          )
+        | _ => fail("expected a valid card hand")
+        };
+        let non_cards = G.list_lit(List.init(200, ~f=G.int));
+        check(
+          bool,
+          "non-card list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, non_cards)),
+        );
+        let mixed = G.list_lit([card, G.int(1)]);
+        check(
+          bool,
+          "mixed list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, mixed)),
+        );
+        let empty = G.list_lit([]);
+        check(
+          bool,
+          "empty list parses as empty hand",
+          true,
+          Option.is_some(CardRenderer.parse(Sort.Exp, empty)),
+        );
+      },
+    ),
     a_drag_keeps_what_it_drags,
   ],
 );
