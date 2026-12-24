@@ -131,12 +131,14 @@ module Update = {
          still pending, EvalResult.calculate requests it again. */
       WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
-      /* before keep_environment reads any chat from storage */
-      if (!
-            Poly.equal(
-              Editors.Model.chat_slides(model.current.editors),
-              Editors.Model.chat_slides(entry.state.editors),
-            )) {
+      /* before keep_environment reads any chat from storage, or leaves an
+         imported slide dormant */
+      if (entry.full_import
+          || !
+               Poly.equal(
+                 Editors.Model.chat_slides(model.current.editors),
+                 Editors.Model.chat_slides(entry.state.editors),
+               )) {
         Editors.Store.save_chats(model.current.editors);
       };
       let current =

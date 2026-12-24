@@ -523,32 +523,39 @@ module Persist = {
             !l.dormant && String.equal(l.name, name)
           )
         );
-      switch (s.dormant, s.kind, loaded) {
-      /* a placeholder stands for the slide as it is now, which is loaded */
-      | (true, _, Some(l)) => {
-          ...l,
-          name: s.name,
-        }
-      | (true, _, None)
-      | (false, Drv(_), _) => s
-      | (false, Code({ editor, agent: _ }), _) =>
-        let agent =
-          switch (loaded) {
-          | Some({ kind: Code({ agent, _ }), _ }) => agent
-          | Some({ kind: Drv(_), _ })
-          | None =>
-            switch (load_agent(prefix, name)) {
-            | Some(p) => Agent.Persistent.unpersist(p)
-            | None => Agent.Utils.init()
-            }
+      if (s.dormant) {
+        switch (loaded) {
+        /* a placeholder stands for the slide as it is now, which is loaded;
+           an import's placeholder holds imported code in storage instead */
+        | Some(l) when !full_import => {
+            ...l,
+            name: s.name,
+          }
+        | Some(_)
+        | None => s
+        };
+      } else {
+        switch (s.kind) {
+        | Drv(_) => s
+        | Code({ editor, agent: _ }) =>
+          let agent =
+            switch (loaded) {
+            | Some({ kind: Code({ agent, _ }), _ }) => agent
+            | Some({ kind: Drv(_), _ })
+            | None =>
+              switch (load_agent(prefix, name)) {
+              | Some(p) => Agent.Persistent.unpersist(p)
+              | None => Agent.Utils.init()
+              }
+            };
+          {
+            ...s,
+            kind:
+              Code({
+                editor,
+                agent,
+              }),
           };
-        {
-          ...s,
-          kind:
-            Code({
-              editor,
-              agent,
-            }),
         };
       };
     };
