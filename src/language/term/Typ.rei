@@ -56,6 +56,9 @@ let rep_id: t => Id.t;
    type Named. */
 let parameterized: list((string, int));
 let parameterized_arity: string => option(int);
+/* the answer type of a livelit's UpdateCmd(T) (a Rec bound by `$UpdateCmd`),
+   which JS(T) is consistent with */
+let update_cmd_payload: t => option(t);
 
 let fresh: term => t;
 

@@ -3890,6 +3890,16 @@ and uexp_to_info_map =
              monad its context is in: else the `do` over it would stay a
              bare node that neither runner runs. */
           | (None, Unknown(_)) => BuiltinsADT.monad_of_typ(cmd_ana)
+          /* (Matthew and Cyrus, 12-24) a JS(T) computation in a livelit's
+             init or update is a command of its UpdateCmd, of answer T: the
+             runner walks it (UpdateCmdRunner.run_cmd) */
+          | (None, Named("JS", [a])) =>
+            switch (BuiltinsADT.monad_of_typ(cmd_ana)) {
+            | Some((BuiltinsADT.UpdateMonad, _)) =>
+              Some((BuiltinsADT.UpdateMonad, a))
+            | Some((BuiltinsADT.ViewMonad, _))
+            | None => None
+            }
           | (None, _) => None
           };
         };

@@ -201,6 +201,17 @@ let unrolled_consistent = (ctx: Ctx.t, ty_rec: Typ.t, ty: Typ.t): bool =>
    cell is a Cell or a CellIn, an action a JS or an ST, an object's handle
    an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
    for any other value under the wrong type. */
+/* the constructors of a livelit's UpdateCmd (BuiltinsADT.update_cmd) */
+let update_cmd_constructors = [
+  "Pure",
+  "Bind",
+  "NewSplice",
+  "SetSplice",
+  "NewForeign",
+  "SetForeign",
+  "GetForeign",
+];
+
 let internal_fits = (c: string, name: string): bool =>
   switch (name) {
   | "Cell"
@@ -259,6 +270,21 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+    /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) are
+       consistent (Typ.meet): a JS computation (an internal constructor the
+       action builtins made) passes a cast to UpdateCmd, and a command (an
+       UpdateCmd constructor) a cast to JS, each as it is, for the livelit
+       runner to walk */
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), _)
+    | (Constructor(c, _), _)
+        when
+          String.is_prefix(c, ~prefix="%")
+          && Option.is_some(Typ.update_cmd_payload(t_resolved)) =>
+      internal_fits(c, "JS") ? Some(e) : None
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named("JS", _))
+    | (Constructor(c, _), Named("JS", _))
+        when List.mem(update_cmd_constructors, c, ~equal=String.equal) =>
+      Some(e)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
         IdTagged.fast_copy(

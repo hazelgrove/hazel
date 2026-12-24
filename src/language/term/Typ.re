@@ -132,6 +132,30 @@ let parameterized: list((string, int)) = [
 let parameterized_arity = (name: string): option(int) =>
   List.Assoc.find(parameterized, name, ~equal=String.equal);
 
+/* (Matthew and Cyrus, 12-24) The answer type T of a livelit's UpdateCmd(T),
+   as BuiltinsADT.update_cmd builds it: a Rec bound by `$UpdateCmd`, a name
+   no program can write, whose Pure arm carries T (BuiltinsADT.monad_of_typ
+   reads it the same way). JS(T) generalizes that monad, so the two are
+   consistent where their answers are (meet, below). */
+let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
+  switch (ty.term) {
+  | Rec(tp, { term: Sum(variants), _ }) =>
+    switch (
+      Option.bind(TPat.tyvar_of_utpat(tp), ~f=TyVar.as_written)
+    ) {
+    | Some("$UpdateCmd") =>
+      List.find_map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+        switch (v) {
+        | Variant("Pure", _, Some(payload)) => Some(payload)
+        | Variant(_)
+        | BadEntry(_) => None
+        }
+      )
+    | _ => None
+    }
+  | _ => None
+  };
+
 let cls_of_term: Grammar.typ_term('a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
@@ -3326,6 +3350,19 @@ let rec meet =
     };
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
+  /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) meet where
+     T and U do: init and update may answer a JS computation, and a command
+     may be the first part of a JS bind. Their meet is the UpdateCmd type,
+     the one with the commands' structure. Only UpdateCmd: a view is no
+     mutation context (ViewCmd stays an open question). */
+  | (Named("JS", [t]), Rec(_)) when Option.is_some(update_cmd_payload(ty2)) =>
+    let* u = update_cmd_payload(ty2);
+    let+ _ = meet'(t, u);
+    ty2;
+  | (Rec(_), Named("JS", [t])) when Option.is_some(update_cmd_payload(ty1)) =>
+    let* u = update_cmd_payload(ty1);
+    let+ _ = meet'(u, t);
+    ty1;
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let tp = shared_binder(tp1, tp2);
     let o = open_binder(ctx, tp);
