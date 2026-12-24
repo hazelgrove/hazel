@@ -1479,6 +1479,7 @@ let implicit_poly_annotation = () => {
          switch (info) {
          | InfoPat({ user_term: { term: Asc(_, _), _ }, _ }) =>
            List.concat_map(swept_docs(info), ~f=(d: ET.doc) => d.colorings)
+         /* only the annotated pattern's explanation is asked for */
          | _ => []
          }
        );
