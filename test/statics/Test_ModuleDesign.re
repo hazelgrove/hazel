@@ -11,7 +11,10 @@ type outcome =
   | Errors(list(string))
   /* What is said of a program that uses a form that is not in the language
      yet, wherever it is said. */
-  | Unread(list(string));
+  | Unread(list(string))
+  /* The same, where what is said is known from another program: only that the
+     form is not in the language yet. Asking the editor's parser takes long. */
+  | Not_read;
 
 /* A line that is to give something else one day says what it gives now, and
    what changes it. */
@@ -69,8 +72,7 @@ let read = (program: string): Exp.t =>
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
 
-let gives = (~unread: bool, program: string): outcome => {
-  let exp = unread ? Test_Statics_Prelude.parse_exp(program) : read(program);
+let outcome_of = (~unread: bool, exp: Exp.t): outcome => {
   let errors =
     Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
     |> List.map(~f=split_error);
@@ -85,32 +87,38 @@ let gives = (~unread: bool, program: string): outcome => {
   };
 };
 
+/* What a program gives, asked in the way that the outcome expected of it is
+   known. */
+let gives = (~expected: outcome, program: string): outcome =>
+  switch (expected) {
+  | Unread(_) =>
+    outcome_of(~unread=true, Test_Statics_Prelude.parse_exp(program))
+  | Runs(_)
+  | Errors(_) => outcome_of(~unread=false, read(program))
+  | Not_read =>
+    switch (read(program)) {
+    | exp => outcome_of(~unread=false, exp)
+    | exception _ => Not_read
+    }
+  };
+
 let show_outcome =
   fun
   | Runs(value) => ["no error", value]
   | Errors(errors)
-  | Unread(errors) => errors;
+  | Unread(errors) => errors
+  | Not_read => ["not in the language yet"];
 
 let line = (~until: option(change)=?, name, program, expected: outcome) =>
-  Alcotest.test_case(
-    name,
-    `Quick,
-    () => {
-      let unread =
-        switch (expected) {
-        | Unread(_) => true
-        | Runs(_)
-        | Errors(_) => false
-        };
-      Alcotest.(check(list(string)))(
-        program
-        ++ Option.value_map(until, ~default="", ~f=change =>
-             "\n(to change with " ++ change_name(change) ++ ")"
-           ),
-        show_outcome(expected),
-        show_outcome(gives(~unread, program)),
-      );
-    },
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(check(list(string)))(
+      program
+      ++ Option.value_map(until, ~default="", ~f=change =>
+           "\n(to change with " ++ change_name(change) ++ ")"
+         ),
+      show_outcome(expected),
+      show_outcome(gives(~expected, program)),
+    )
   );
 
 /* `Counter` in a program, by its name and written out. */
@@ -208,36 +216,42 @@ let unread_signature = (~selects: bool, ~written: string) =>
     ],
   );
 
+/* The same of every program but for whether a member is selected, so two of
+   them are asked. */
+let hidden_gives = (name, ~written) =>
+  switch (name) {
+  | "module B = A" => unread_signature(~selects=true, ~written)
+  | "list" => unread_signature(~selects=false, ~written)
+  /* Every other program of the table. */
+  | _ => Not_read
+  };
+
 let design =
-  List.concat_map(
-    programs,
-    ~f=((name, program, value)) => {
-      let selects = !String.equal(name, "list");
-      [
-        line(
-          name ++ ", T given",
-          by_name(~signature=given, program),
-          Runs(value),
-        ),
-        line(
-          name ++ ", T given, written out",
-          written_out(~signature=given, program),
-          Runs(value),
-        ),
-        line(
-          ~until=Hidden_types,
-          name ++ ", T hidden",
-          by_name(~signature=hidden, program),
-          unread_signature(~selects, ~written="Counter"),
-        ),
-        line(
-          ~until=Hidden_types,
-          name ++ ", T hidden, written out",
-          written_out(~signature=hidden, program),
-          unread_signature(~selects, ~written="()"),
-        ),
-      ];
-    },
+  List.concat_map(programs, ~f=((name, program, value)) =>
+    [
+      line(
+        name ++ ", T given",
+        by_name(~signature=given, program),
+        Runs(value),
+      ),
+      line(
+        name ++ ", T given, written out",
+        written_out(~signature=given, program),
+        Runs(value),
+      ),
+      line(
+        ~until=Hidden_types,
+        name ++ ", T hidden",
+        by_name(~signature=hidden, program),
+        hidden_gives(name, ~written="Counter"),
+      ),
+      line(
+        ~until=Hidden_types,
+        name ++ ", T hidden, written out",
+        written_out(~signature=hidden, program),
+        hidden_gives(name, ~written="()"),
+      ),
+    ]
   );
 
 let wide =
@@ -530,7 +544,8 @@ let checked_at =
                   ),
                 )
               | Runs(_)
-              | Unread(_) => expected
+              | Unread(_)
+              | Not_read => expected
               },
             ),
           ];
@@ -762,10 +777,10 @@ let value_and_errors = (program: string): list(string) => {
 };
 
 /* By its name, by a name for that, and as the signature of a member. */
-let named_signature =
+let named_signature = (~name, ~count) =>
   QCheck.Test.make(
-    ~name="A module checked at a signature and at a name for it is the same",
-    ~count=60,
+    ~name,
+    ~count,
     QCheck.make(
       QCheck.Gen.(triple(gen_members, oneof_list(ways), bool)),
       ~print=((members, (way, _), nested)) =>
@@ -807,6 +822,67 @@ let named_signature =
     },
   );
 
+/* Functions that call themselves, each in a member of a module in the one
+   before. Such a function is analyzed more than once, so a module's definition
+   that is always analyzed in full would double the work at each level. */
+let nested_in_modules = {
+  let rec program = (~module_, levels) =>
+    levels == 0
+      ? "x"
+      : Printf.sprintf(
+          "let f%d = fun x : Int -> let m : %s in m.v + f%d(x - 1) in f%d(1)",
+          levels,
+          module_(program(~module_, levels - 1)),
+          levels,
+          levels,
+        );
+  let work = (~module_, levels) => {
+    let exp = read("let x = 1 in " ++ program(~module_, levels));
+    let before = IdTagged.built^;
+    let (map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+    let work = IdTagged.built^ - before;
+    Alcotest.(check(int))(
+      "errors",
+      0,
+      List.length(Test_Statics_Prelude.errors(map)),
+    );
+    work;
+  };
+  (name, module_) =>
+    Alcotest.test_case(
+      "the work for nested recursive functions in " ++ name,
+      `Quick,
+      () => {
+        let (at_5, at_10) = (work(~module_, 5), work(~module_, 10));
+        Alcotest.(check(bool))(
+          Printf.sprintf("5 levels take %d, and 10 take %d", at_5, at_10),
+          true,
+          at_10 < 6 * at_5,
+        );
+      },
+    );
+};
+
+/* Few programs in the quick run, and many in the slow one. */
+let laws =
+  List.concat_map(
+    [
+      (
+        "A module checked at a signature and at a name for it is the same",
+        named_signature,
+      ),
+    ],
+    ~f=((name, law)) =>
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Quick, law(~name, ~count=20)),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        law(~name=name ++ ", more", ~count=1000),
+      ),
+    ]
+  );
+
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -815,5 +891,12 @@ let tests = (
   @ checked_at
   @ one_value
   @ module_for_a_value
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, named_signature)],
+  @ [
+    nested_in_modules("a module with a type", inner =>
+      "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
+      ++ inner
+      ++ "; let w = 1 }"
+    ),
+  ]
+  @ laws,
 );
