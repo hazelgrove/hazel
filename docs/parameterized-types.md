@@ -534,7 +534,9 @@ A type that statics writes out carries in its annotation the names it was
 written by, with their arguments (`IdTagged.called`): normalizing `Tag(Int)`
 gives its definition with that name on it. Substitution goes into the
 arguments. Comparison and hashing do not see the names, so what is remembered
-by hash gives back no names (`Typ.nameless`).
+by hash gives back no names (`Typ.nameless`). What decides whether a result is
+still fresh compares them too (`Equality.with_annotations`), as results show
+them.
 
 `Naming.called_here` answers what a type is called where a context is in scope,
 and every place that shows a type goes through it. It shows, of these, the

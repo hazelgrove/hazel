@@ -31,8 +31,9 @@
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal, in
      the items of a signature too), Typ.match_synswitch
-     (what each pair became), and by a table of
-     theirs Typ.reduce_within and size_up_to.
+     (what each pair became), Typ.to_member_refs and of_member_refs,
+     Naming.called_here (each scope inside a type has a table), and by a table
+     of theirs Typ.reduce_within and size_up_to.
    - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
      lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
