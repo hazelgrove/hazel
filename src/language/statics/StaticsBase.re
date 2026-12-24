@@ -1107,36 +1107,91 @@ let holds_of_definitions =
   go(ty);
 };
 
+/* How many modules are in each other in a value of type [ty], a normalized one. */
+let rec module_depth = (ty: Typ.t): int => {
+  let deepest = ref(0);
+  let _: Typ.t =
+    Typ.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          switch (Typ.term_of(ty)) {
+          | Sig(s) =>
+            let inside =
+              List.map(Typ.sig_members(s), ~f=(m: Sig.member) =>
+                switch (m) {
+                | Val(_, ty) => module_depth(ty)
+                | TypeManifest(_) => 0
+                }
+              );
+            deepest :=
+              List.fold(inside, ~init=deepest^, ~f=(n, m) => max(n, m + 1));
+            deepest := max(deepest^, 1);
+            ty;
+          /* Any other form has one only in its parts. */
+          | _ => continue(ty)
+          },
+      ty,
+    );
+  deepest^;
+};
+
+/* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
+   is in it. Those around it are signatures of their members, of which nothing else
+   is said, with a hole item, so that a cast to this type leaves their items. */
+let rec without_modules = (~level: int, ty: Typ.t): Typ.t =>
+  Typ.map_term(
+    ~f_typ=
+      (continue, ty) =>
+        switch (Typ.term_of(ty)) {
+        | Sig(s) =>
+          level == 0 || module_depth(ty) == 1
+            ? Typ.any_module
+            : {
+              let items =
+                List.map(Typ.resolved_items(s), ~f=item =>
+                  Sig.map_typ(
+                    ty =>
+                      !Sig.declares_type(item) && module_depth(ty) > 0
+                        ? without_modules(~level=level - 1, ty)
+                        : Unknown(Internal) |> Typ.temp,
+                    item,
+                  )
+                );
+              Sig(
+                Closed(
+                  ClosedSig.of_items(
+                    Sig.has_hole_item(items)
+                      ? items : items @ [Sig.temp(EmptyHole)],
+                  ),
+                ),
+              )
+              |> Typ.temp;
+            }
+        /* Any other form has one only in its parts. */
+        | _ => continue(ty)
+        },
+    ty,
+  );
+
 /* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
    what the members of a module are: with `{ ? }` for each module where [ana] has
    `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
    item is not in its type, and evaluation has to know which of those went through
-   `?` (Ascriptions.through_unknown); of any other module it drops the cast. The
+   `?` (Ascriptions.through_unknown); of any other module it drops the cast. A
+   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
    cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
 let at_unknown =
     (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
   /* Both normalized. None if it stays as it is. */
-  let rec go = (~ana, ty) =>
+  let rec go = (~level, ~ana, ty) => {
+    let go = go(~level);
     switch (
       Typ.term_of(Typ.strip_wrappers(ty)),
       Typ.term_of(Typ.strip_wrappers(ana)),
     ) {
     | (_, Unknown(SynSwitch)) => None
     | (_, Unknown(_)) =>
-      Typ.knows_a_module(ty)
-        ? Some(
-            Typ.map_term(
-              ~f_typ=
-                (continue, ty) =>
-                  switch (Typ.term_of(ty)) {
-                  | Sig(_) => Typ.any_module
-                  /* Any other form has one only in its parts. */
-                  | _ => continue(ty)
-                  },
-              ty,
-            ),
-          )
-        : None
+      Typ.knows_a_module(ty) ? Some(without_modules(~level, ty)) : None
     | (Arrow(ty_in, ty), Arrow(_, ana)) =>
       go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
     | (List(ty), List(ana)) =>
@@ -1208,22 +1263,31 @@ let at_unknown =
       Typ.has_unknown(ana) && !Typ.has_synswitch(ana)
         ? go(~ana=Unknown(Internal) |> Typ.temp, ty) : None
     };
+  };
   /* Most programs have no such module, and are not normalized for this. */
   if (Typ.is_syn_switch(ana)
       || !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
       || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
     None;
   } else {
-    go(~ana=Typ.normalize(ctx, ana), Typ.normalize(ctx, ty))
-    |> Option.map(~f=ty =>
-         (
-           ty,
-           IdTagged.derived(
-             ~salt="went-through-unknown",
-             Exp.rep_id(d),
-             Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
-           ),
-         )
+    let ana = Typ.normalize(ctx, ana);
+    let ty = Typ.normalize(ctx, ty);
+    List.range(0, module_depth(ty))
+    |> List.rev
+    |> List.filter_map(~f=level => go(~level, ~ana, ty))
+    |> List.fold(
+         ~init=None,
+         ~f=(cast, ty) => {
+           let d = Option.value_map(cast, ~default=d, ~f=snd);
+           Some((
+             ty,
+             IdTagged.derived(
+               ~salt="went-through-unknown",
+               Exp.rep_id(d),
+               Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
+             ),
+           ));
+         },
        );
   };
 };

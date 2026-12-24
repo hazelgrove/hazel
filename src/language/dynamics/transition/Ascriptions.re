@@ -358,7 +358,8 @@ let through_unknown = (d: DHExp.t): option(list(Mod.t)) =>
    a hole item in the signature lets it keep, then the signature's value members,
    in signature order, ascribing each to its declared type, and, when a hole item
    in the signature could declare them, the module's other value members and its
-   hole items as they are. A cast says less of a value and makes it forget
+   hole items as they are. If it keeps hole items, all are in the module's order,
+   which says what an item in a hole's place could bind again. A cast says less of a value and makes it forget
    nothing: a type member is what the module's definition and the signature's say
    together, so `type T = Int` at `type T = ?` stays.
 
@@ -616,9 +617,35 @@ let seal =
               be no more of it. */
            let holes =
              sig_has_hole ? List.filter(items, ~f=Mod.is_hole_item) : [];
-           has_undecided
-             ? extra_types @ undeclared @ holes @ type_members @ declared
-             : type_members @ extra_types @ declared @ undeclared @ holes;
+           if (has_undecided) {
+             extra_types @ undeclared @ holes @ type_members @ declared;
+           } else if (sig_has_hole && has_hole) {
+             /* Each stays at its place, before a hole item or after it. */
+             let is_of = (item, name) =>
+               Option.equal(String.equal, type_name(item), Some(name))
+               || List.mem(Mod.labels(item), name, ~equal=String.equal);
+             let names = (item: Mod.t) =>
+               Option.to_list(type_name(item)) @ Mod.labels(item);
+             let cast = type_members @ extra_types @ declared @ undeclared;
+             let placed =
+               List.filter_mapi(items, ~f=(i, item) =>
+                 if (Mod.is_hole_item(item)) {
+                   Some(item);
+                 } else {
+                   let is_type = Option.is_some(type_name(item));
+                   let same = other =>
+                     Bool.equal(is_type, Option.is_some(type_name(other)))
+                     && List.exists(names(item), ~f=is_of(other));
+                   List.existsi(items, ~f=(j, later) => j > i && same(later))
+                     ? None : List.find(cast, ~f=same);
+                 }
+               );
+             let is_missing = item =>
+               !List.exists(placed, ~f=other => phys_equal(other, item));
+             placed @ List.filter(cast, ~f=is_missing);
+           } else {
+             type_members @ extra_types @ declared @ undeclared @ holes;
+           };
          });
     };
   Option.map(
