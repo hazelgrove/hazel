@@ -666,10 +666,31 @@ let law_tells_sums_apart =
     )
   );
 
+/* A disguise puts a form where elaboration or evaluation would, so never in a
+   malformed type, where `?:(Int)` does not read as a pattern with its type. */
+let law_disguises_no_malformed_type =
+  test_case(
+    "the law disguises nothing in a malformed type",
+    `Quick,
+    () => {
+      let program = Law.program(": rec + fun");
+      for (seed in 1 to 20) {
+        let e = Law.disguise(seed, program);
+        check(
+          bool,
+          Printf.sprintf("seed %d: %s", seed, Law.show(e)),
+          true,
+          Printed.equal.exp(e, Law.read_back(e)),
+        );
+      };
+    },
+  );
+
 let tests = (
   "Printed",
   [
     law_tells_sums_apart,
+    law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
       `Quick,
