@@ -21,6 +21,11 @@ A hole that no test needs is not an error.
   $ run test 'let later = ? in test 1 == 1 end'
   Test Results: All tests passing! 
 
+Nor is a warning, here of an unused variable.
+
+  $ run test 'let unused = 1 in test true end'
+  Test Results: All tests passing! 
+
 A `#` in a string opens no comment.
 
   $ run test 'let s = "#" in test s == "#" end'
@@ -87,6 +92,15 @@ A test folded away is reported where the fold is.
   Test Results: Out of 2 tests, one is failing 
   FAIL [line 2]: <source unavailable>
   hazel: p.hz:2:1: test failed
+  [1]
+
+The tests in a module count too.
+
+  $ run test 'module M = {\n  test 1 == 2 end;\n  let f = fun x -> test x end\n} in\ntest true end'
+  Test Results: Tests that never ran: 1 of 3
+  FAIL [line 2]: test 1 == 2 end
+  NOT RUN [line 3]: test x end
+  hazel: p.hz:2:3: test failed (and 1 more test did not pass)
   [1]
 
 The reason counts the other tests that did not pass.
@@ -175,6 +189,18 @@ A misused command line is cmdliner's own status:
   
   hazel: Static errors found
   [1]
+
+A warning is shown, but does not fail it.
+
+  $ run 'analyze -W' 'let unused = 1 in 2'
+  Found 1 warning:
+  
+  warning: unused variable: unused
+    --> p.hz:1:5
+    |
+  1 | let unused = 1 in 2
+    |     ^^^^^^
+  
 
 The help lists the statuses.
 
