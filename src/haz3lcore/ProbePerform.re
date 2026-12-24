@@ -404,14 +404,26 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
     true
   | Some(InfoExp({ user_term, _ })) =>
     Option.exists(DefForm.parts(user_term), ~f=d => Option.is_some(d.value))
+  | Some(InfoMod({ user_term: { term, _ }, _ })) =>
+    switch (term) {
+    | ModLet(_)
+    | ModuleMod(_)
+    | ModRenamed(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModVal(_) => false
+    }
   | Some(
-      InfoMod({
-        user_term: { term: ModLet(_) | ModuleMod(_) | ModRenamed(_), _ },
-        _,
-      }),
-    ) =>
-    true
-  | _ => false
+      InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoSig(_) |
+      InfoHyp(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => false
   };
 
 /* Unified probe toggle: on definitions and tests, adds/removes multi
