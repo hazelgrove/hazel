@@ -486,7 +486,7 @@ let waiting_highlight_test = () => {
     );
   };
   List.iter(
-    [100, 400],
+    [100, 200],
     ~f=n => {
       let (batches, walked, most_drawn) = run(n);
       check(

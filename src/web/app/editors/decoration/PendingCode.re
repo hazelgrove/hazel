@@ -131,7 +131,7 @@ let to_draw =
       |> List.filter_map(~f=row => IntMap.find_opt(row, index.by_row))
       |> List.fold_left(
            ~init=Places.empty,
-           ~f=Places.add_all(~combine=(~key as _, (), ()) => ()),
+           ~f=Places.merge_skewed(~combine=(~key as _, (), ()) => ()),
          )
     };
   let is_active = ((origin, last, _)) =>
