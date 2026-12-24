@@ -50,8 +50,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   head_of(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
-          parameters. Both bind through Typ.bind_tvar, so that names shadowing
-          outer ones are renamed apart before the definition is resolved. */
+          parameters. Both are bound before the definition is resolved, so
+          that it names them, and not outer types of their names. */
        let (ctx_self, name, binder) =
          Typ.bind_tvar(
            ctx,
@@ -115,6 +115,13 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          typ: Typ.unbound_to_unknown(ctx, typ),
        };
      });
+
+let bind_item = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): Ctx.t =>
+  switch (resolve(ctx, tpat, def)) {
+  | Some(decl) when !Ctx.is_base_typ(decl.written) => bind(ctx, decl)
+  | Some(_)
+  | None => ctx
+  };
 
 /* The constructors, each with its argument type, and the groups of
    parameters that quantify them. Every binder on the way is abstract in ctx,

@@ -71,16 +71,13 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   | Asc(inner, typ) =>
     IdTagged.fast_copy(
       MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+      Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
   | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
-  switch (Pat.bound_vars(p)) {
-  | [name] => Some(name)
-  | _ => None
-  };
+  Pat.only_binding(p) |> Option.map(~f=(b: Binding.t) => b.name);
 
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
@@ -321,7 +318,8 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) =>
+      Pat.fresh(Asc(pat, Typ.forget_tokens(expected_type)))
     | None => pat
     }
   | Ap(_) =>
@@ -332,7 +330,9 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+        |> Option.map(~f=expected_type =>
+             Pat.fresh(Asc(p, Typ.forget_tokens(expected_type)))
+           )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -526,12 +526,13 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
 
-/* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
+/* The elaboration of `module M : S = def in body` from that of the `let` it is
+   read as, without the ascription of the pattern. */
+let moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
-  | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
+  | Let(p_elab, def_elab, body_elab) =>
+    Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
     |> expanded_rewrap
   | _ => strip_module_sig_pats(expanded_elab)
   };

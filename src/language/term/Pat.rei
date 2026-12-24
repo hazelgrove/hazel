@@ -36,4 +36,6 @@ let get_num_of_vars: t => option(int);
 let info_ids: t => list(Util.Id.t);
 let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
 let bound_vars: t => list(Var.t);
+/* What a pattern binds, if it is one thing. */
+let only_binding: t => option(Binding.t);
 let get_duplicate_bindings: t => list(Var.t);

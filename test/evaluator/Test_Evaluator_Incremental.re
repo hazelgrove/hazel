@@ -1044,6 +1044,30 @@ r + knob|};
   );
 };
 
+/* The `a` of the typfun is known by its place, so a type `a` declared above it
+ * leaves the elaborated term as it was. */
+let test_alias_above_reuses_type_function = () => {
+  let exp1 =
+    parse_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>(3)");
+  let exp2 =
+    Exp.fresh(
+      TyAlias(
+        Var(TyVar.of_written("a")) |> TPat.fresh,
+        Atom(Bool) |> Typ.fresh,
+        exp1,
+      ),
+    );
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("3"), r2);
+  check(
+    bool,
+    "the whole program below is reused",
+    true,
+    directly_reused(Exp.rep_id(exp1), plan2),
+  );
+};
+
 let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
   let src = {|let total = fun n ->
   let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
@@ -2413,6 +2437,11 @@ let tests = (
       "RECURSION INSIDE: editing a shadowed outer binding does not redo the let around the inner recursive one",
       `Quick,
       test_inner_recursive_let_does_not_depend_on_shadowed_outer,
+    ),
+    test_case(
+      "TYPE VARIABLES: a type declared above does not redo a type function of a variable of its name",
+      `Quick,
+      test_alias_above_reuses_type_function,
     ),
     test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",
