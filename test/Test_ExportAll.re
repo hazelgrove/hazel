@@ -299,7 +299,13 @@ let check_live_environment =
 
 let import_all_keeps_environment = () => {
   HazelDB.kv_clear();
-  let data = export() |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let export_data = () =>
+    export() |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let data_probes_off = export_data();
+  Page.Store.load()
+  |> page_update(Globals(Set(SetAutoprobe(All))))
+  |> Page.Store.save;
+  let data = export_data();
 
   /* Same editor key (default Tutorial slide 0): visible rows survive too. */
   let same_editor = Page.Store.load() |> with_live_environment;
@@ -311,12 +317,11 @@ let import_all_keeps_environment = () => {
     after_same.globals,
   );
 
-  /* Same editor, but auto-probe was turned off after the rows were measured:
-     scrolling has not been tracked since, so they are measured again. */
-  let probes_off =
-    same_editor |> page_update(Globals(Set(SetAutoprobe(Off))));
+  /* Same editor, but the imported settings have auto-probe off: scrolling
+     is not tracked there, so the range would go stale. */
   let after_off =
-    probes_off |> page_update(Globals(FinishImportAll(Some(data))));
+    same_editor
+    |> page_update(Globals(FinishImportAll(Some(data_probes_off))));
   check_live_environment(
     ~label="FinishImportAll (auto-probe off)",
     ~expect_rows=None,
@@ -384,7 +389,8 @@ let log_import_keeps_environment = () => {
       current.
       current;
 
-  /* Already on the reset target editor: visible rows survive. */
+  /* Already on the reset target editor, but the reset settings have
+     auto-probe off. */
   let same_editor = Page.Model.reset() |> with_live_environment;
   let after_same = run_log_import(same_editor);
   check(
@@ -395,7 +401,7 @@ let log_import_keeps_environment = () => {
   );
   check_live_environment(
     ~label="Log FinishImport (same editor)",
-    ~expect_rows=Some(scrolled_rows),
+    ~expect_rows=None,
     after_same.globals,
   );
 
@@ -453,7 +459,9 @@ let restore_last_known_good_keeps_environment = () => {
     last: 40,
   };
   let good_same =
-    Page.Store.load() |> page_update(Globals(UpdateVisibleRows(drawn_rows)));
+    Page.Store.load()
+    |> page_update(Globals(Set(SetAutoprobe(All))))
+    |> page_update(Globals(UpdateVisibleRows(drawn_rows)));
   let current = Page.Store.load() |> with_live_environment;
   let restored_same = restore(~good=good_same, ~current);
   check_live_environment(

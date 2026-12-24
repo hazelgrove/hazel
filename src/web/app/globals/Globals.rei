@@ -4,6 +4,8 @@ module VisibleRows: {
     first: int,
     last: int,
   };
+  /* Whether the page keeps a range under these settings. */
+  let tracked: Settings.Model.t => bool;
   let compute:
     (
       ~scroll_top: float,

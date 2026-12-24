@@ -41,9 +41,11 @@ module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
 
-  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
+  let keep_environment =
+      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state => {
     let page =
       Page.Model.keep_environment(
+        ~live_rows?,
         ~from=from.current.current,
         state.current.current,
       );
@@ -85,23 +87,9 @@ module Update = {
         /* Not the live culling range: scrolling to a probe whose view
            crashes would bring it straight back. The snapshot's range is the
            one that drew. */
-        let kept = keep_environment(~from=model.model, good_model);
-        let page = kept.current.current;
-        let page = {
-          ...page,
-          globals: {
-            ...page.globals,
-            visible_rows: good_model.current.current.globals.visible_rows,
-          },
-        };
         Model.{
-          model: {
-            ...kept,
-            current: {
-              ...kept.current,
-              current: page,
-            },
-          },
+          model:
+            keep_environment(~live_rows=false, ~from=model.model, good_model),
         }
         |> Updated.return_quiet;
       | None =>

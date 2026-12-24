@@ -12,7 +12,7 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
-  let keep_environment: (~from: t, t) => t;
+  let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
   let reset: unit => t;
 };
 module Store: {

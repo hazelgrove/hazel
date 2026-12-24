@@ -44,11 +44,7 @@ let seed_visible_rows =
   let page = model.model.current.current;
   let needed =
     Editors.Model.supports_viewport_culling(page.editors)
-    && !
-         Haz3lcore.AutoProbe.equal(
-           page.globals.settings.autoprobe_mode,
-           Haz3lcore.AutoProbe.Off,
-         )
+    && Globals.VisibleRows.tracked(page.globals.settings)
     && Option.is_none(page.globals.visible_rows);
   if (needed) {
     switch (JsUtil.code_viewport_geometry()) {
@@ -250,6 +246,10 @@ let start = default_model => {
           HazelDB.kv_journal(() => Page.Store.save(page))
         );
       }
+    );
+    /* A held key is only followed while the window has focus */
+    JsUtil.on_window_blur(() =>
+      schedule_action(Page.Update.Globals(SetMetaDown(false)))
     );
     /* Re-measure font metrics on zoom (DPR change). ResizeObserver
      * doesn't fire on zoom because CSS-level dimensions don't change,

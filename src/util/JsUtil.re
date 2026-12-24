@@ -786,6 +786,21 @@ let on_dpr_change = (callback: unit => unit): unit => {
   listen();
 };
 
+/* Runs `f` when the window loses focus, after which a key can be released
+   unseen. Element blurs don't bubble, so they don't reach this listener. */
+let on_window_blur = (f: unit => unit): unit =>
+  ignore(
+    Dom_html.addEventListener(
+      Dom_html.window,
+      Dom_html.Event.make("blur"),
+      Dom_html.handler(_ => {
+        f();
+        Js._true;
+      }),
+      Js._false,
+    ),
+  );
+
 /* Runs `f` when the page is hidden or unloaded (tab switch, close,
    reload). */
 let on_page_leave = (f: unit => unit): unit => {

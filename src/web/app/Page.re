@@ -41,24 +41,25 @@ module Model = {
   /* Keep what belongs to the live page (font metrics, held modifiers,
      viewport culling range, settings filter) when replacing the whole
      model — on undo/redo, import, log import, or crash recovery. The
-     culling range belongs to the live editor and follows its scrolling only
-     while auto-probe is on, so it is kept only when the new state shows the
-     same editor and auto-probe was on; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.Update.update_model does
-     on a slide or mode switch. */
-  let keep_environment = (~from: t, state: t): t => {
+     culling range belongs to the live editor, so it is kept only when the
+     new state shows the same editor and tracks the range; otherwise it is
+     reset to None for Main.seed_visible_rows to re-measure, as
+     Page.Update.update_model does on a slide or mode switch. Without
+     [live_rows] the new state keeps its own range. */
+  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
-      String.equal(
-        Editors.Model.editor_key(from.editors),
-        Editors.Model.editor_key(state.editors),
-      )
-      && !
-           Haz3lcore.AutoProbe.equal(
-             f.settings.autoprobe_mode,
-             Haz3lcore.AutoProbe.Off,
-           )
-        ? f.visible_rows : None;
+      if (!live_rows) {
+        g.visible_rows;
+      } else if (Globals.VisibleRows.tracked(g.settings)
+                 && String.equal(
+                      Editors.Model.editor_key(from.editors),
+                      Editors.Model.editor_key(state.editors),
+                    )) {
+        f.visible_rows;
+      } else {
+        None;
+      };
     FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
@@ -262,14 +263,9 @@ module Update = {
           ~action,
           ~settings=model.globals.settings,
         );
-      /* Scrolling is not tracked while auto-probe is off, so a range from
-         before then is stale by the time it is turned on again. */
+      /* A range that stops being tracked goes stale as the user scrolls. */
       let visible_rows =
-        !
-          Haz3lcore.AutoProbe.equal(
-            model.globals.settings.autoprobe_mode,
-            Haz3lcore.AutoProbe.Off,
-          )
+        Globals.VisibleRows.tracked(settings)
           ? model.globals.visible_rows : None;
       {
         ...model,
@@ -1097,7 +1093,7 @@ module View = {
     let on_scroll = (_evt: Js.t(Dom_html.event)) => {
       let culling_enabled =
         Editors.Model.supports_viewport_culling(editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
+        && Globals.VisibleRows.tracked(globals.settings);
       if (!culling_enabled) {
         Effect.Ignore;
       } else {

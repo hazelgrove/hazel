@@ -803,7 +803,7 @@ module View = {
        cell), and cull only in auto-probe mode, else a stale range could hide
        manual probes */
     let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
+      cull && Globals.VisibleRows.tracked(globals.settings)
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(

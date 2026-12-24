@@ -13,6 +13,15 @@ module VisibleRows = {
     last: int,
   };
 
+  /* The page follows scrolling, and so keeps a range, only in auto-probe
+     mode. */
+  let tracked = (settings: Settings.Model.t): bool =>
+    !
+      Haz3lcore.AutoProbe.equal(
+        settings.autoprobe_mode,
+        Haz3lcore.AutoProbe.Off,
+      );
+
   /* Compute visible row range from scroll container properties.
    * buffer: extra rows above/below to prevent popping */
   let compute =
