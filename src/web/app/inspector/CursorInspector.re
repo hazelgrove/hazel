@@ -273,11 +273,6 @@ let core_mark_err_view =
     | IsMulti => [text("Broken expression")]
 
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
-    | ModuleExtraMembers(names) =>
-      parts_view(
-        ~view_type,
-        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
-      )
     | DuplicateLabel(name, _) => [
         text("Duplicate Label:"),
         label_view(name),
@@ -286,6 +281,10 @@ let core_mark_err_view =
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
+      @ (
+        Haz3lcore.ErrorPrint.fits_at_written_signature(ctx, ~ana, ~syn)
+          ? [text(Haz3lcore.ErrorPrint.write_signature)] : []
+      )
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -759,7 +758,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -845,7 +843,6 @@ let exp_mark_err_view =
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
           ModuleMissingMembers(_) |
-          ModuleExtraMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
@@ -1016,13 +1013,6 @@ let exp_mark_err_view =
       parts_view(
         ~view_type,
         Haz3lcore.ErrorPrint.module_member_is_type_parts(name),
-      ),
-    )
-  | ModuleExtraMembers(names) =>
-    div_err(
-      parts_view(
-        ~view_type,
-        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
       ),
     )
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
@@ -1371,7 +1361,6 @@ let mod_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -1536,13 +1525,6 @@ let tpat_view =
         ])
       | DuplicateVar(name, _) =>
         div_err([text("Duplicate type variable"), code(name)])
-      | ModuleExtraMembers(names) =>
-        div_err(
-          parts_view(
-            ~view_type,
-            Haz3lcore.ErrorPrint.module_extra_members_parts(names),
-          ),
-        )
       | BuiltinError(_)
       | Free(_)
       | IsBadPartialAp(_)
@@ -1704,7 +1686,6 @@ let label_info_view =
       TypWantModule(_) |
       TypFreePathRoot(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleTypeMemberMismatch(_) |
       SigDuplicateMember(_) |
       SigLetNotAName |
@@ -1768,7 +1749,6 @@ let sig_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
@@ -1813,16 +1793,9 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
-let mpat_view = (~globals, ~ctx, cls: Cls.t, marks: list(Mark.t)) =>
+let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
   | None => div_ok([text(Cls.show(cls))])
-  | Some(ModuleExtraMembers(names)) =>
-    div_err(
-      parts_view(
-        ~view_type=view_type(~globals, ~ctx),
-        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
-      ),
-    )
   /* Not marks statics puts on a module's name. */
   | Some(
       BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
@@ -1885,8 +1858,7 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, marks, ctx, _ }) =>
-    wrapper(mpat_view(~globals, ~ctx, cls, marks))
+  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
   | InfoLabel(info) => wrapper(label_info_view(~globals, info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

@@ -33,8 +33,6 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
-/* The same for the pattern, module name or type name of an id */
-let append_mark_at: (Map.t, Id.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 let map_m:

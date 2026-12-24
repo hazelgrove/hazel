@@ -47,16 +47,19 @@ module F = IdTagged.FreshGrammar;
        let init : UpdateCmd(Model);
        let update : Model -> Action -> UpdateCmd(Model);
        let view : Model -> ViewCmd(HTML);
-       let expand : Model -> Expansion;
-       ? }
+       let expand : Model -> Expansion }
 
    The definition's type items are copied, not just the three, so that a
    type written in terms of the module's other types (`type Model = Point`)
    names the same types in the signature; they keep their sites, so each
    means the member it copies. A required type the definition lacks is
    declared `type T = ?`: the module check then says it is missing, as for
-   any member, and the members that mention it are still checked. The hole
-   item lets a definition have helpers, and an optional member later. */
+   any member, and the members that mention it are still checked.
+
+   Only a module written out is a definition. Its types are read from what is
+   written, and a module literal may have members the signature does not list,
+   its helpers, which the check leaves out. Any other definition, `let ^x = m`,
+   binds the variable and no livelit. */
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
@@ -107,7 +110,6 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
           F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML"))),
         ),
         value("expand", F.Typ.arrow(model, F.Typ.var("Expansion"))),
-        F.Sig.empty_hole(),
       ],
     );
   TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));

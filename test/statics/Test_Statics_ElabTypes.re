@@ -1261,6 +1261,35 @@ let labels_of_the_type_only =
     )
   );
 
+/* A module is cast where members are left out. */
+let members_left_out =
+  Alcotest.(
+    test_case(
+      "a module with members that its signature does not list", `Quick, () =>
+      List.iter(
+        [
+          "let a : { let x : Int } = { type T = Int; let h = 1; let x : T = h } in a.x",
+          "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = 2 }; let y = 3 } in A",
+          "(fun (m : { let x : Int }) -> m)({ let h = 1; let x = 2 })",
+          "let w = { let h = 1; let x = 2 } in let a : { let x : Int } = w in (w : { let h : Int })",
+          "let w = { module I = { let h = 1; let x = 2 } } in ((w) : { module I : { let x : Int } })",
+          "let w = { let h = 1; let x = 2 } in module A : { module I : { let x : Int } } = { module I = w } in A",
+          /* With an error, */
+          "let a : { let x : Int } = { let h = 1; let x = true } in a",
+          "let a : { let x : Int } = { let h = 1 } in a",
+          "let w = { let h = 1; let x = 2 } in (fun (m : { let x : Int }) -> m)(w)",
+          /* and with a hole. */
+          "let a : { let x : Int; let y : Int } = { let h = 1; let ? = 2; let x = 3 } in a",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 /* A sum type that repeats a constructor, which is an error, is the type it is. */
 let repeated_constructor =
   Alcotest.(
@@ -1303,6 +1332,7 @@ let tests = (
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
+    members_left_out,
     repeated_constructor,
     slides,
     elaborations(
