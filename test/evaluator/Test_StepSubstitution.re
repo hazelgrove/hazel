@@ -274,6 +274,34 @@ let tests = (
            ~hover_vars=[],
          )
     ),
+    test_case("Type application names each type variable", `Quick, () =>
+      first_of(
+        TypFunForm,
+        "(typfun a, b -> fun (x : a, y : b) -> x)@<Int, Bool>(1, true)",
+      )
+      |> check_step(
+           ~kind=TypFunAp(["a", "b"]),
+           ~justification="apply type function, substituting a, b",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Four type variables go in the popup", `Quick, () =>
+      first_of(TypFunForm, "(typfun a, b, c, d -> 1)@<Int, Int, Int, Int>")
+      |> check_step(
+           ~kind=TypFunAp(["a", "b", "c", "d"]),
+           ~justification="apply type function, substituting ...",
+           ~hover_vars=["a", "b", "c", "d"],
+         )
+    ),
+    /* The program does not show the names in a constructor's type. */
+    test_case("A constructor's type application names nothing", `Quick, () =>
+      first_of(TypFunForm, "Some@<Int>(1)")
+      |> check_step(
+           ~kind=TypFunAp([]),
+           ~justification="apply type function",
+           ~hover_vars=[],
+         )
+    ),
     test_case(
       "Type application without a type variable names nothing", `Quick, () =>
       first_of(TypFunForm, "(typfun ? -> 1)@<Int>")

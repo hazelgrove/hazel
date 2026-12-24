@@ -417,13 +417,20 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
    never a tuple, though it synthesizes ? where only the type inside a label
    declares the constructor (or declares it with a different arity). A
    capitalized name whose newest binding is a variable, such as a module's, is
-   not a constructor. */
+   not a constructor. Type arguments, `None@<Int>`, make no difference. */
 let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
+  let rec without_type_args = (e: Exp.t): Exp.t => {
+    let e = Exp.strip_wrappers(e);
+    switch (e.term) {
+    | TypAp(fn, _) => without_type_args(fn)
+    | _ => e
+    };
+  };
   let name =
-    switch (Exp.strip_wrappers(e).term) {
+    switch (without_type_args(e).term) {
     | Constructor(name, _) => Some(name)
     | Ap(_, fn, _)
-    | DeferredAp(fn, _) => Exp.ctr_name(fn)
+    | DeferredAp(fn, _) => Exp.ctr_name(without_type_args(fn))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -669,22 +676,23 @@ let shape_mismatch_message =
 /* The labels written anywhere in a type */
 let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
   let names = ref([]);
-  let _ =
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty) => {
-          switch (ty.term) {
-          | Prod(entries) =>
-            names :=
-              names^
-              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
-          | _ => ()
-          };
-          continue(ty);
-        },
-      ty,
-    );
-  List.stable_dedup(names^, ~compare=String.compare);
+  TypWalk.each(
+    ty =>
+      switch (Typ.term_of(ty)) {
+      | Prod(entries) =>
+        List.iter(entries, ~f=entry =>
+          switch (TupleEntry.known_label_name(entry)) {
+          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
+            names := [name, ...names^]
+          | Some(_)
+          | None => ()
+          }
+        )
+      | _ => ()
+      },
+    ty,
+  );
+  List.rev(names^);
 };
 
 let hidden_label_message =

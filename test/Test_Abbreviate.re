@@ -2417,8 +2417,8 @@ let colour_tests = [
       check(
         pair(string, int),
         "not needed",
-        ("(a=1)", 3),
-        shown(3, "`a`=1"),
+        ("(a=1)", 5),
+        shown(5, "`a`=1"),
       );
       check(string, "needed", "(`a b`=1)", fst(shown(40, "`a b`=1")));
       check(string, "after a dot", "x.a", fst(shown(40, "x.`a`")));
@@ -2434,11 +2434,7 @@ let colour_tests = [
           ~f=budget => {
             let (exp, width) =
               Abbreviate.abbreviate_exp(~available=budget, parse(src));
-            /* The parentheses of a tuple of one entry are not counted. */
-            let shown =
-              render_exp(exp)
-              |> String.chop_prefix_if_exists(~prefix="(")
-              |> String.chop_suffix_if_exists(~suffix=")");
+            let shown = render_exp(exp);
             check(
               int,
               Printf.sprintf("%s at %d: %s", src, budget, shown),
@@ -2450,8 +2446,8 @@ let colour_tests = [
           },
         );
       let of_entry = widths("`a b`=1");
-      check(string, "at 5", "a …=1", List.nth_exn(of_entry, 2));
-      check(string, "at 7", "`a b`=1", List.nth_exn(of_entry, 4));
+      check(string, "at 7", "(a …=1)", List.nth_exn(of_entry, 4));
+      check(string, "at 9", "(`a b`=1)", List.nth_exn(of_entry, 6));
       let of_literal = widths("`abc`");
       check(string, "literal at 4", "ab…", List.nth_exn(of_literal, 1));
       check(string, "literal at 5", "`abc`", List.nth_exn(of_literal, 2));

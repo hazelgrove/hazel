@@ -5770,14 +5770,18 @@ let pretty_print_short = (ty: t): string => {
   is_short(ty) ? pretty_print(ty) : "…";
 };
 
-let as_shown: t => t =
-  map_term(~f_typ=(continue, ty) => {
-    let ty = continue(ty);
-    switch (term_of(ty)) {
-    | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
-    | _ => ty
-    };
-  });
+let as_shown = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      TypWalk.once((continue, ty) => {
+        let ty = continue(ty);
+        switch (term_of(ty)) {
+        | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+        | _ => ty
+        };
+      }),
+    ty,
+  );
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 

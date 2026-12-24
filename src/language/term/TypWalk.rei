@@ -23,8 +23,9 @@
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
      TermBase's holds_other_terms.
+   - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
-     apply_written_abs, resolve_vars (once under each binder, as it names
+     apply_written_abs, as_shown, resolve_vars (once under each binder, as it names
      binders apart from those around them), Exp.replace_all_ids,
      TyDiForms.normalize_unknowns.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
