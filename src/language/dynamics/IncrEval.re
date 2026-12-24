@@ -113,10 +113,13 @@ let set_outbox_current =
     }),
 };
 
+/* An entry of `stream` replaces one of `incr`. Merged from the smaller side:
+   the evaluator and ReusePass do this at every level of a program, where an
+   entry would otherwise be added again at each level it is nested. */
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:
-    Id.Map.add_all(
+    Id.Map.merge_skewed(
       incr.entries, stream.entries, ~combine=(~key as _, _old, new_) =>
       new_
     ),
@@ -330,7 +333,7 @@ let with_pat_provenance =
     : reuse_map =>
   /* Domains are disjoint: remove_pat_bindings removes exactly the names
    * pat_provenance produces. Prefer the pattern's entry regardless. */
-  Maps.StringMap.add_all(
+  Maps.StringMap.merge_skewed(
     remove_pat_bindings(pat, reuse_map),
     pat_provenance(~source_id, ~flag, pat),
     ~combine=(~key as _, _outer, from_pat) =>
@@ -344,8 +347,13 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+type same_elab = (Exp.t, Exp.t) => bool;
+
+let same_elab: unit => same_elab = Exp.fast_equal_with_annotations_remembering;
+
 let reuse_check =
     (
+      ~same_elab: same_elab,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
@@ -368,9 +376,8 @@ let reuse_check =
       (),
     );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.program_term);
-  let* () = Option.some_if(elab_same, ());
+  let* () =
+    Option.some_if(same_elab(entry.prev_elab, info.program_term), ());
 
   let* () =
     Option.some_if(

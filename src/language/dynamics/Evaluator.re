@@ -93,6 +93,7 @@ let continues_delegation = (expr_id: Id.t, delegations): bool =>
 let rec evaluate =
         // Constants
         (
+          ~same_elab: IncrEval.same_elab,
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
           ~track_reuse: bool,
           ~reused_ids: Id.Map.t(unit),
@@ -123,7 +124,14 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
+    evaluate(
+      ~same_elab,
+      ~prev,
+      ~track_reuse,
+      ~reused_ids,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -440,6 +448,7 @@ let rec evaluate =
     } else {
       switch (
         IncrEval.reuse_check(
+          ~same_elab,
           ~prev,
           ~reuse_map,
           ~eval_info,
@@ -578,7 +587,10 @@ let finish = (~env, e: DHExp.t): Exp.t =>
 /* Shared setup for all evaluation entry points: run the reuse pass to find
  * reusable cache entries, then build the (unstarted) evaluation trampoline. */
 let prepare_evaluation =
+    /* the one the reuse pre-pass used, when the caller ran it: the
+       evaluation asks again about every expression the pass asked about */
     (
+      ~same_elab: IncrEval.same_elab=IncrEval.same_elab(),
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
@@ -617,7 +629,14 @@ let prepare_evaluation =
             switch (reuse_stream) {
             | Some(stream) => stream
             | None =>
-              ReusePass.reuse_pass(~prev, ~eval_info, ~env, ~reuse_map, d)
+              ReusePass.reuse_pass(
+                ~same_elab,
+                ~prev,
+                ~eval_info,
+                ~env,
+                ~reuse_map,
+                d,
+              )
             }
           ).
             entries,
@@ -626,6 +645,7 @@ let prepare_evaluation =
         );
   let result =
     evaluate(
+      ~same_elab,
       ~prev,
       ~track_reuse,
       ~eval_info,
@@ -681,6 +701,7 @@ type yielding_result =
 
 let start_yielding_evaluation =
     (
+      ~same_elab: option(IncrEval.same_elab)=?,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -692,6 +713,7 @@ let start_yielding_evaluation =
   let outbox = ref(IncrEval.empty_outbox);
   let (state, result) =
     prepare_evaluation(
+      ~same_elab?,
       ~prev,
       ~eval_info,
       ~env,
