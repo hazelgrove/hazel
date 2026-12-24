@@ -4663,7 +4663,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
    every scope: for a type that has none, as most do, this saves comparing the
    contexts, which showed in the scaling check. */
 let has_projection: t => bool =
-  somewhere(ty =>
+  somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
     | ProdProjection(_) => true
     /* No other form is one. */
@@ -4697,35 +4697,40 @@ let leave_scope =
       map_term(
         ~f_typ=
           (continue, ty) =>
-            TypWalk.visit(visits, ty, () =>
-              switch (term_of(ty)) {
-              | ProdProjection(_) when escapes(ty) =>
-                let canonical = canonical_path(inner, ty);
-                escapes(canonical)
-                  ? go(path_definition(inner, ty)) : canonical;
-              | ProdProjection(_)
-              | Unknown(_)
-              | Atom(_)
-              | DrvQuoteTy(_)
-              | Var(_)
-              | List(_)
-              | Arrow(_)
-              | Sum(_)
-              | Prod(_)
-              | Deferral
-              | Label(_)
-              | Parens(_)
-              | Projector(_)
-              | Rec(_)
-              | Poly(_)
-              | TypAbs(_)
-              | TypParamAp(_)
-              | TypTuple(_)
-              | ProofOf(_)
-              | ProdExtension(_)
-              | Sig(_)
-              | TypeMember(_) => continue(ty)
-              }
+            TypWalk.visit(
+              visits,
+              ty,
+              () => {
+                let ty = map_names(~f=go, ty);
+                switch (term_of(ty)) {
+                | ProdProjection(_) when escapes(ty) =>
+                  let canonical = canonical_path(inner, ty);
+                  escapes(canonical)
+                    ? go(path_definition(inner, ty)) : canonical;
+                | ProdProjection(_)
+                | Unknown(_)
+                | Atom(_)
+                | DrvQuoteTy(_)
+                | Var(_)
+                | List(_)
+                | Arrow(_)
+                | Sum(_)
+                | Prod(_)
+                | Deferral
+                | Label(_)
+                | Parens(_)
+                | Projector(_)
+                | Rec(_)
+                | Poly(_)
+                | TypAbs(_)
+                | TypParamAp(_)
+                | TypTuple(_)
+                | ProofOf(_)
+                | ProdExtension(_)
+                | Sig(_)
+                | TypeMember(_) => continue(ty)
+                };
+              },
             ),
         ty,
       );

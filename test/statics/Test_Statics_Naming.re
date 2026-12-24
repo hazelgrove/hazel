@@ -528,6 +528,16 @@ let shown_tests = [
     "module A = { type T = Bool; type Tree(a) = + L + N(a, Tree(a)); let x : Tree(T) = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
     "A.Tree(A.T)",
   ),
+  shows(
+    "A discarded type argument keeps its canonical path when normalized before leaving a second-name scope",
+    "type Tag(a) = Int in module A = { type T = Bool } in let (a : ?, it) = (module B = A in let p : ({ let x : Int }, Tag(B.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(A.T)",
+  ),
+  shows(
+    "A discarded type argument expands its path when normalized before leaving a local module scope",
+    "type Tag(a) = Int in let (a : ?, it) = (module M = { type T = Bool } in let p : ({ let x : Int }, Tag(M.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(Bool)",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
