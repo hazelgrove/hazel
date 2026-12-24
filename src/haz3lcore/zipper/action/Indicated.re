@@ -24,6 +24,15 @@ let has_concave_left_nib = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* The `=` of a tuple's labeled entry. Between a label and its `=` the label
+   is indicated, so that its errors show there (a duplicate label, say). The
+   `=` itself stands for the tuple. */
+let is_label_eq = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) => Tile.is_tuple_label_eq(t)
+  | _ => false
+  };
+
 /* The caret-facing nib shape of a piece: right nib for L, left nib for R */
 let caret_facing_shape = (d: Direction.t, p: Piece.t): option(Nib.Shape.t) =>
   switch (Piece.shapes(p)) {
@@ -94,10 +103,11 @@ let indicated =
       side: Left,
       relation: Parent,
     })
-  /* Both L and R non-ignored, caret outer: inward bias with concave-left special case */
+  /* Both L and R non-ignored, caret outer: inward bias with concave-left special case,
+     which a labeled entry's `=` is not part of */
   | ((Some(l), Some(r)), _parent)
       when !ign(l) && !ign(r) && z.caret == Outer =>
-    if (has_concave_left_nib(r)) {
+    if (has_concave_left_nib(r) && !is_label_eq(r)) {
       /* R has concave left nib: this is R's designated position */
       Some({
         piece: r,

@@ -28,6 +28,32 @@ let code = (code: string): Node.t => div_c("code", [text(code)]);
 let label_view = (label: string): Node.t =>
   div_c("code", [text(Haz3lcore.Token.quote_label_when_necessary(label))]);
 
+/* Why a projection finds no field of this name, given the names there are */
+let label_not_found_view =
+    (holder: Mark.label_holder, name: string, labels: list(string)): Node.t => {
+  let (field, found_in, none) =
+    switch (holder) {
+    | Tuple => (
+        "Label ",
+        " not found in tuple's labels: ",
+        " not found: this tuple has no labels",
+      )
+    | Module => (
+        "Member ",
+        " not found in the module's members: ",
+        " not found: this module has no members",
+      )
+    };
+  div_err([
+    text(field),
+    label_view(name),
+    ...switch (labels) {
+       | [] => [text(none)]
+       | [_, ..._] => [text(found_in), ...List.map(~f=label_view, labels)]
+       },
+  ]);
+};
+
 let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
@@ -935,13 +961,8 @@ let exp_mark_err_view =
       div_err([text("(internal) livelit should not surface as error")])
     }
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
-  | LabelNotFound(name, labels) =>
-    div_err([
-      text("Label "),
-      label_view(name),
-      text(" not found in tuple's labels: "),
-      ...List.map(~f=label_view, labels),
-    ])
+  | LabelNotFound(holder, name, labels) =>
+    label_not_found_view(holder, name, labels)
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
   | BadTheorem(typ) =>
     div_err([
@@ -1377,13 +1398,8 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     ])
   | Some(DuplicateLabel(name, _)) =>
     div_err([text("Duplicate Label:"), label_view(name)])
-  | Some(LabelNotFound(name, labels)) =>
-    div_err([
-      text("Label "),
-      label_view(name),
-      text(" not found in tuple's labels: "),
-      ...List.map(~f=label_view, labels),
-    ])
+  | Some(LabelNotFound(holder, name, labels)) =>
+    label_not_found_view(holder, name, labels)
   /* `_` where a projection names a field. The terms a malformed label holds
      have this mark on their own infos, which own its tiles. */
   | Some(BadLabel(_)) => div_err([text("Invalid label")])

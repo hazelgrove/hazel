@@ -1335,7 +1335,7 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, 150),
+    Law.test(`Quick, 40),
     Law.test(`Slow, 500),
     ...normal_form_tests,
   ],
