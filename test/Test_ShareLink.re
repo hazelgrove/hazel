@@ -415,14 +415,128 @@ let toast_tests = [
                 "Link copied",
                 text_of_toast(),
               );
-              /* After hide + fade timers, class and text are cleared */
-              run_timers(2000.0);
-              check(bool, "hidden after 2s", false, shown());
-              run_timers(300.0);
-              check(string, "cleared after fade", "", text_of_toast());
-            },
+            /* After hide + fade timers, class and text are cleared */
+            run_timers(2000.0);
+            check(bool, "hidden after 2s", false, shown());
+            run_timers(300.0);
+            check(string, "cleared after fade", "", text_of_toast());
+          },
+        ),
+    )
+    );
+  }),
+  case("copy toast waits for clipboard writeText and reports failure", () => {
+    let run_case = (~exec_ok: bool, ~action: [ | `Resolve | `Reject ]) => {
+      let h = Js.Unsafe.fun_call(make_toast_harness, [||]);
+      let toast = Js.Unsafe.get(h, "toast");
+      let text_of_toast = () =>
+        Js.Unsafe.get(toast, "textContent") |> Js.to_string;
+      let shown = () =>
+        Js.Unsafe.meth_call(
+          Js.Unsafe.get(toast, "classList"),
+          "contains",
+          [|Js.Unsafe.inject(Js.string("show"))|],
+        )
+        |> Js.to_bool;
+      let deferred: Js.Unsafe.any =
+        Js.Unsafe.eval_string(
+          {|(() => {
+            let ok = null, err = null;
+            const clipboard = {
+              writeText: () => ({
+                then: (onOk, onErr) => { ok = onOk; err = onErr; },
+              }),
+            };
+            return {
+              nav: { clipboard },
+              resolve: () => { if (ok) ok(); },
+              reject: () => { if (err) err(new Error("denied")); },
+            };
+          })()|},
+        );
+      let exec_copy: Js.Unsafe.any =
+        Js.Unsafe.fun_call(
+          Js.Unsafe.eval_string(
+            {|((ok) => ({
+              createElement: () => ({
+                value: "",
+                style: {},
+                setAttribute: () => {},
+                focus: () => {},
+                select: () => {},
+              }),
+              body: {
+                appendChild: () => {},
+                removeChild: () => {},
+              },
+              execCommand: () => ok,
+            }))|},
           ),
-      )
+          [|Js.Unsafe.inject(Js.bool(exec_ok))|],
+        );
+      let model: ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [ScratchMode.Scratchpad.blank_code("Demo")],
+      };
+      with_navigator(Js.Unsafe.get(deferred, "nav"), () =>
+        FakePage.with_props(
+          FakePage.window,
+          [
+            ("setTimeout", Js.Unsafe.get(h, "setTimeout")),
+            ("clearTimeout", Js.Unsafe.get(h, "clearTimeout")),
+          ],
+          () =>
+            FakePage.with_props(
+              FakePage.document(),
+              [
+                ("getElementById", Js.Unsafe.get(h, "getElementById")),
+                ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
+                ("body", Js.Unsafe.get(exec_copy, "body")),
+                ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
+              ],
+              () => {
+                ScratchMode.Update.encode_scratch_slide(model);
+                check(
+                  bool,
+                  "not shown while writeText is still pending",
+                  false,
+                  shown(),
+                );
+                check(
+                  string,
+                  "text still empty while pending",
+                  "",
+                  text_of_toast(),
+                );
+                switch (action) {
+                | `Resolve =>
+                  ignore(Js.Unsafe.meth_call(deferred, "resolve", [||]))
+                | `Reject =>
+                  ignore(Js.Unsafe.meth_call(deferred, "reject", [||]))
+                };
+                (shown(), text_of_toast());
+              },
+            ),
+        )
+      );
+    };
+    check(
+      pair(bool, string),
+      "shows success after writeText resolves",
+      (true, "Link copied"),
+      run_case(~exec_ok=false, ~action=`Resolve),
+    );
+    check(
+      pair(bool, string),
+      "reports failure when writeText rejects and fallback fails",
+      (true, "Could not copy link"),
+      run_case(~exec_ok=false, ~action=`Reject),
+    );
+    check(
+      pair(bool, string),
+      "falls back to execCommand when writeText rejects",
+      (true, "Link copied"),
+      run_case(~exec_ok=true, ~action=`Reject),
     );
   }),
 ];

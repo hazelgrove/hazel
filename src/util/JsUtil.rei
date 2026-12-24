@@ -36,7 +36,9 @@ let active_cell_id: string;
 /** Whether an active cell was found to focus. */
 let focus_active_cell: unit => bool;
 let focus_active_editor: unit => unit;
-let copy_text: string => unit;
+/** Copies text to the clipboard and reports whether the copy succeeded to
+    `on_result` once the Clipboard API settles or the textarea fallback runs. */
+let copy_text: (~on_result: bool => unit=?, string) => unit;
 /** Shows the toast with this id (by default the assistant's) for two seconds,
     if the page has it. When `message` is given, updates the element's text
     so a live status region announces each update, and clears it after fade. */

@@ -206,31 +206,52 @@ let focus_active_cell = (): bool =>
   | None => false
   };
 
-/* Without the async Clipboard API (insecure contexts), copy through a
-   throwaway textarea and hand focus back. */
-let copy_text = (str: string): unit =>
+/* Copies `str` via the async Clipboard API when available, falling back to
+   a throwaway textarea (returning focus afterwards), and reports whether the
+   copy succeeded to `on_result`. */
+let copy_text = (~on_result: bool => unit=_ => (), str: string): unit => {
+  let cb = Js.wrap_callback(ok => on_result(Js.to_bool(ok)));
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(s){
-        if (typeof navigator.clipboard !== 'undefined') {
-          navigator.clipboard.writeText(s);
-          return;
+      {|(function(s, cb){
+        function fallback() {
+          var prev = document.activeElement;
+          var ta = document.createElement('textarea');
+          ta.value = s;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+          document.body.appendChild(ta);
+          ta.focus({preventScroll: true});
+          ta.select();
+          var ok = false;
+          try { ok = !!document.execCommand('copy'); } catch (e) { ok = false; }
+          document.body.removeChild(ta);
+          if (prev && prev.focus) prev.focus({preventScroll: true});
+          return ok;
         }
-        var prev = document.activeElement;
-        var ta = document.createElement('textarea');
-        ta.value = s;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
-        document.body.appendChild(ta);
-        ta.focus({preventScroll: true});
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
-        if (prev && prev.focus) prev.focus({preventScroll: true});
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            var p = navigator.clipboard.writeText(s);
+            if (p && typeof p.then === 'function') {
+              p.then(
+                function() { cb(true); },
+                function() { cb(fallback()); }
+              );
+              return;
+            }
+            cb(true);
+            return;
+          } catch (e) {
+            cb(fallback());
+            return;
+          }
+        }
+        cb(fallback());
       })|},
     ),
-    [|Js.Unsafe.inject(Js.string(str))|],
+    [|Js.Unsafe.inject(Js.string(str)), Js.Unsafe.inject(cb)|],
   );
+};
 
 let copy_toast_timers: Hashtbl.t(string, list(Dom_html.timeout_id)) =
   Hashtbl.create((module String));
