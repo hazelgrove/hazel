@@ -958,8 +958,8 @@ let tests = (
           false,
           Equality.syntactic.exp(parse(b), parse(c)),
         );
-        /* Semantic equality is up to renaming type variables, so there B
-           and C may match; the incremental cache compares syntactically. */
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
       },
     ),
     test_case("Two parses of one derivation quote are equal", `Quick, () =>
