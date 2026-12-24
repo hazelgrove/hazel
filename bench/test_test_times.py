@@ -286,7 +286,21 @@ class Compare(unittest.TestCase):
         text = tt.summary(head, base, [tt.compare_numbers(base, head)[-1]], [base])
         self.assertIn("| Running the quick tests | 102.0 | 100.0 | +2.0% | +0.0 | 100.0 to 100.0 (1) |", text)
         self.assertIn(r"| S › a\|b | 4.0 | 3.0 |", text)
+        self.assertNotIn("slower than on dev", text)
         self.assertIn("Not compared", tt.summary(head, None, [], []))
+
+    def test_summary_lists_slower_tests_and_modules_first(self):
+        ten = {f"S › slow{i}": 5.0 for i in range(10)}
+        base = numbers({**ten, "S › grow": 1.0, "S › slight": 1.0}, 100,
+                       {"A.cmo": ["1", 10.0], "M.cmo": ["1", 1.0]})
+        head = numbers({**ten, "S › grow": 3.0, "S › slight": 1.4}, 102,
+                       {"A.cmo": ["1", 10.0], "M.cmo": ["2", 3.0]})
+        text = tt.summary(head, base, tt.compare_numbers(base, head), [base])
+        self.assertIn("Tests slower than on dev: S › grow 1.0 s -> 3.0 s", text)
+        self.assertIn("Modules to compile slower than on dev: M 1.0 s -> 3.0 s", text)
+        self.assertLess(text.index("Tests slower than on dev:"), text.index("The slowest tests:"))
+        self.assertLess(text.index("Modules to compile slower than on dev:"), text.index("The slowest tests:"))
+        self.assertNotIn("S › slight", text)
 
 
 if __name__ == "__main__":

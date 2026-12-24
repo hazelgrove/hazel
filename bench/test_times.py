@@ -386,6 +386,12 @@ def summary(head, base, parts, recent):
             f"{p['baseSecs']:.1f} | {change_pct(p):+.1f}% | {p['newTestsSecs']:+.1f} | " if p
             else f"{secs[0]:.1f} | | | " if secs else "- | | | ")
             + (f"{min(secs):.1f} to {max(secs):.1f} ({len(secs)}) |" if secs else "- |"))
+    for title, label in (("Tests", RUN), ("Modules to compile", BUILD)):
+        p = next((p for p in parts if p["label"] == label), None)
+        if p and p["slower"]:
+            items = "; ".join(f"{t['name']} {t['baseSecs']:.1f} s -> {t['headSecs']:.1f} s"
+                              for t in p["slower"])
+            lines += ["", f"{title} slower than on dev: {items}"]
     for title, times, old in (
             ("tests", here["tests"], base and base["run"]["tests"]),
             ("modules to compile", here["modules"],
