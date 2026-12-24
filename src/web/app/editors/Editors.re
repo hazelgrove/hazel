@@ -162,9 +162,9 @@ module Model = {
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
   };
 
-  /* The open scratchpad's name and program, to tell whether an action edited
-     it. Caret moves and completion suggestions change neither. */
-  let open_content: t => option((string, string)) =
+  /* The open scratchpad's name, program and conversation, to tell whether an
+     action edited it. Caret moves and completion suggestions change none. */
+  let open_content: t => option((string, string, string)) =
     fun
     | Scratch(m) =>
       List.nth(m.scratchpads, m.current)
@@ -173,6 +173,13 @@ module Model = {
              sp.name,
              switch (sp.kind) {
              | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+             | Drv(_) => ""
+             },
+             switch (sp.kind) {
+             | Code({ agent, _ }) =>
+               Agent.Persistent.persist(agent)
+               |> Agent.Persistent.sexp_of_t
+               |> Sexplib.Sexp.to_string
              | Drv(_) => ""
              },
            )

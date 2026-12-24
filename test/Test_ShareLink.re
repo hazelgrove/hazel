@@ -466,21 +466,24 @@ let address = [
       );
     });
   }),
-  case("an edit changes the open content, a caret move does not", () => {
+  case(
+    "an edit or a reply changes the open content, a caret move does not", () => {
     let m: ScratchMode.Model.t = {
       current: 0,
       scratchpads: [ScratchMode.Scratchpad.blank_code("Demo")],
     };
     let content = m => Editors.Model.open_content(Scratch(m));
-    let perform = (action: Haz3lcore.Action.t, m) =>
+    let update = (action: ScratchMode.Update.t, m) =>
       ScratchMode.Update.update(
         ~schedule_action=_ => (),
         ~settings=Settings.Model.init,
         ~is_documentation=false,
-        CellAction(MainEditor(Perform(action))),
+        action,
         m,
       ).
         model;
+    let perform = (action: Haz3lcore.Action.t) =>
+      update(CellAction(MainEditor(Perform(action))));
     let typed = perform(Insert("1"), m);
     check(bool, "typing", false, Poly.equal(content(m), content(typed)));
     check(
@@ -488,6 +491,19 @@ let address = [
       "moving",
       true,
       Poly.equal(content(typed), content(perform(Move(Start), typed))),
+    );
+    let chat =
+      switch (List.hd_exn(m.scratchpads).kind) {
+      | Code({ agent, _ }) => agent.chat_system.current
+      | Drv(_) => fail("a derivation")
+      };
+    let said =
+      update(AgentAction(AppendSlashCommandOutput(chat, Notice("x"))), m);
+    check(
+      bool,
+      "a line in the conversation",
+      false,
+      Poly.equal(content(m), content(said)),
     );
   }),
   case("a link that cannot be read is taken out at page load", () => {

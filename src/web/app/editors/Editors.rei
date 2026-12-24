@@ -27,7 +27,7 @@ module Model: {
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
-  let open_content: t => option((string, string));
+  let open_content: t => option((string, string, string));
   let extra_main_classes: t => list(string);
   let map_editors:
     (
