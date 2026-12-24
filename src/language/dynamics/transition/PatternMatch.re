@@ -31,12 +31,6 @@ let match_pattern =
   | EmptyHole
   | MultiHole(_) => IndetMatch
   | Wild => Matches([])
-  | ExplicitNonlabel =>
-    raise(
-      Failure(
-        "PatternMatch ExplicitNonlabel should not show up since these are removed during elaboration",
-      ),
-    )
   | Atom(c) =>
     let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
@@ -59,16 +53,65 @@ let match_pattern =
     | None => IndetMatch
     }
   | Var(x) => Matches([(x, d)])
-  | Label(name) =>
+  | LabelLit(name) =>
     let* name' = Unboxing.unbox(Label, d);
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
-  | TupLabel(_, x) =>
-    let* x' = Unboxing.unbox(TupLabel(dp), d);
-    recur(x, x');
   | Tuple(ps) =>
-    let* ds = Unboxing.unbox(Tuple(List.length(ps)), d);
-    List.map2_exn(ps, ds, ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+    let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
+    let line_up = entries =>
+      TupleEntry.line_up_all(
+        List.map(ps, ~f=TupleEntry.term_claim),
+        List.map(entries, ~f=TupleEntry.value_claim),
+      );
+    let in_place = entries =>
+      List.map2_exn(ps, entries, ~f=(p, entry) =>
+        recur(TupleEntry.value(p), TupleEntry.value(entry))
+      )
+      |> List.fold(~init=Matches([]), ~f=combine_result);
+    /* Statics arranges the entries of a pattern as those of the value's type,
+       where it knows it. Where it did not, names alone may give the order. */
+    let by_name =
+      TupleEntry.in_order_of_names(
+        ~place=TupleEntry.term_claim,
+        ~entry=TupleEntry.value_claim,
+        ps,
+        entries,
+      );
+    switch (line_up(entries), by_name) {
+    | (Fit(_), _) => in_place(entries)
+    /* While it is not known whether the labels fit, neither is the match. */
+    | (MayFit(_), _) => IndetMatch
+    | (Misfit, Some(entries)) => in_place(entries)
+    | (Misfit, None) =>
+      /* Other entries that fit only in another order are left waiting, as by
+         a cast: to match or not would give another result than with the type
+         known. */
+      switch (
+        line_up(
+          TupleEntry.arrange(
+            ~place=TupleEntry.term_claim,
+            ~entry=TupleEntry.value_claim,
+            ps,
+            entries,
+          ),
+        )
+      ) {
+      | Fit(_)
+      | MayFit(_) => IndetMatch
+      | Misfit =>
+        switch (ps, entries) {
+        /* (_=3) is written without a label, so it may be the value of the
+           entry a, which the type would say: the match waits, as for a value
+           that is no tuple. (b=3) has its label, which is not a. */
+        | ([p], [entry])
+            when
+              Option.is_some(TupleEntry.known_label_name(p))
+              && Option.is_some(TupleEntry.unlabeled_value(entry)) =>
+          IndetMatch
+        | (_, _) => DoesNotMatch
+        }
+      }
+    };
   | Parens(p)
   | Projector(_, p) => recur(p, d)
   | Asc(p, t1) =>

@@ -17,7 +17,11 @@ type ty =
   | String
   | Sum(list((string, option(ty))))
   | List(ty)
-  | Tuple(list(ty));
+  | Tuple(list((label, ty)))
+and label =
+  | Named(string)
+  | NoLabel
+  | NotKnown;
 
 let void = Sum([]);
 
@@ -40,7 +44,17 @@ let rec to_typ = (ty: ty): Typ.t => {
         ),
       )
     | List(ty) => list(to_typ(ty))
-    | Tuple(tys) => prod(List.map(tys, ~f=to_typ))
+    | Tuple(entries) =>
+      prod_entries(
+        List.map(entries, ~f=((label, ty)) =>
+          switch (label) {
+          | Named(name) => labeled(name, to_typ(ty))
+          | NoLabel => Grammar.Unlabeled(to_typ(ty))
+          | NotKnown =>
+            labeled'(IdTagged.FreshGrammar.Label.empty_hole(), to_typ(ty))
+          }
+        ),
+      )
     }
   );
 };
@@ -56,7 +70,7 @@ let rec has_void = (ty: ty): bool =>
   | Sum(variants) =>
     List.exists(variants, ~f=((_, arg)) => Option.exists(arg, ~f=has_void))
   | List(ty) => has_void(ty)
-  | Tuple(tys) => List.exists(tys, ~f=has_void)
+  | Tuple(entries) => List.exists(entries, ~f=((_, ty)) => has_void(ty))
   };
 
 let big = n => C.BigInt(Bigint.of_int(n));
@@ -91,8 +105,9 @@ let rec values = (ty: ty): list(C.t) =>
       product(List.init(n, ~f=_ => elts))
       |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
     );
-  | Tuple(tys) =>
-    product(List.map(tys, ~f=values)) |> List.map(~f=vs => C.Tuple(vs))
+  | Tuple(entries) =>
+    product(List.map(entries, ~f=((_, ty)) => values(ty)))
+    |> List.map(~f=vs => C.Tuple(vs))
   };
 
 let rec has_hole = (p: C.t): bool =>
@@ -138,7 +153,8 @@ let rec of_example = (p: Pat.t): C.t =>
   | Constructor(c, _) => Ap(c, None)
   | Ap({ term: Constructor(c, _), _ }, arg) =>
     Ap(c, Some(of_example(arg)))
-  | Tuple(ps) => Tuple(List.map(ps, ~f=of_example))
+  | Tuple(ps) =>
+    Tuple(List.map(ps, ~f=p => of_example(TupleEntry.value(p))))
   | Cons(hd, tl) => C.cons(of_example(hd), of_example(tl))
   | ListLit(ps) =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
@@ -148,13 +164,45 @@ let rec of_example = (p: Pat.t): C.t =>
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
-  | ExplicitNonlabel
   | Var(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
+  };
+
+/* Whether each tuple in an example has the labels known of its type, and no
+   others */
+let rec has_labels_of = (ty: ty, p: Pat.t): bool =>
+  switch (ty, p.term) {
+  | (Tuple(entries), Tuple(ps)) =>
+    List.length(entries) == List.length(ps)
+    && List.for_all2_exn(
+         entries,
+         ps,
+         ~f=((label, ty), p) => {
+           let label_agrees =
+             switch (label, p) {
+             | (Named(name), Labeled(_)) =>
+               TupleEntry.known_label_name(p) == Some(name)
+             | (NoLabel | NotKnown, Unlabeled(_)) => true
+             | (Named(_), Unlabeled(_))
+             | (NoLabel | NotKnown, Labeled(_)) => false
+             };
+           label_agrees && has_labels_of(ty, TupleEntry.value(p));
+         },
+       )
+  | (List(ty), Cons(hd, tl)) =>
+    has_labels_of(ty, hd) && has_labels_of(List(ty), tl)
+  | (Sum(variants), Ap({ term: Constructor(ctr, _), _ }, arg)) =>
+    switch (List.Assoc.find(variants, ctr, ~equal=String.equal)) {
+    | Some(Some(ty)) => has_labels_of(ty, arg)
+    | Some(None)
+    | None => false
+    }
+  /* No other pattern has a tuple in it: the types and forms are `ty`'s and
+     `of_example`'s, which fails at any other form. */
+  | _ => true
   };
 
 let small_types: list(ty) = [
@@ -166,7 +214,7 @@ let small_types: list(ty) = [
   void,
   Sum([("A", None), ("B", None), ("C", None)]),
   Sum([("A", Some(Bool)), ("B", None)]),
-  Tuple([Bool, Bool]),
+  Tuple([(Named("c"), Bool), (NotKnown, Bool)]),
   List(Bool),
 ];
 
@@ -177,8 +225,27 @@ let gen_type: QCheck.Gen.t(ty) =
       (
         4,
         map(
-          tys => Tuple(tys),
-          list_size(int_range(2, 3), oneof_list(small_types)),
+          entries =>
+            Tuple(
+              List.mapi(entries, ~f=(i, (label, ty)) =>
+                (
+                  switch (label) {
+                  /* no tuple has a label twice */
+                  | Named(name) => Named(name ++ string_of_int(i))
+                  | NoLabel
+                  | NotKnown => label
+                  },
+                  ty,
+                )
+              ),
+            ),
+          list_size(
+            int_range(2, 3),
+            pair(
+              oneof_list([Named("l"), NoLabel, NotKnown]),
+              oneof_list(small_types),
+            ),
+          ),
         ),
       ),
     ])
@@ -219,7 +286,7 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
     let tail = oneof_list([C.nil, C.Truth]);
     let cons = tail => map2(C.cons, gen_pat(ty), tail);
     oneof([return(C.nil), cons(tail), cons(cons(tail))]);
-  | Tuple(tys) => tuple(tys)
+  | Tuple(entries) => tuple(List.map(entries, ~f=snd))
   };
 };
 
@@ -282,6 +349,14 @@ let tests = (
         || List.exists(values(ty), ~f=v =>
              matches(example, v) && !covered(arms, v)
            );
+      | Inexhaustive(_) => false
+      }
+    ),
+    law(
+      "A missing-case example has the labels known of its type", ((ty, arms)) =>
+      switch (check((ty, arms)).exhaustiveness) {
+      | Exhaustive => true
+      | Inexhaustive(Pat(example)) => has_labels_of(ty, example)
       | Inexhaustive(_) => false
       }
     ),

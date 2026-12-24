@@ -58,6 +58,30 @@ let tests = (
         };
       },
     ),
+    /* How its cost grows is checked in bench/scaling ("labeled tuple"). */
+    test_case(
+      "A large tuple with labels is inserted too",
+      `Quick,
+      () => {
+        let code =
+          "let big = ("
+          ++ String.concat(
+               ~sep=", ",
+               List.init(1500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
+             )
+          ++ ") in";
+        check(
+          bool,
+          "batch parser accepts this code",
+          true,
+          Option.is_some(FastParse.of_text(~root=Exp, code)),
+        );
+        switch (run_insert_at_program_boundary("?", Before, code)) {
+        | Ok(_) => ()
+        | Error(e) => fail(Action.Failure.show(e))
+        };
+      },
+    ),
     test_case(
       "member comment semicolon is preserved",
       `Quick,
@@ -340,41 +364,49 @@ let tests = (
           );
         let saved_budget = AgentSend.max_eval_wait_attempts^;
         let saved_attempts = AgentSend.eval_wait_attempts^;
-        AgentSend.max_eval_wait_attempts := 3;
-        List.iter(
-          ~f=
-            dynamics => {
-              CodeWithStatics.StaticsDebounce.force_on_next := true;
-              AgentSend.eval_wait_attempts := 0;
-              let settings = {
-                ...Settings.Model.init,
-                core: {
-                  ...CoreSettings.on,
-                  dynamics,
-                },
-              };
-              let scheduled = ref([]);
-              let (agent, _) =
-                AgentSend.handle_dispatch_send(chat_id, agent, ce, settings, a =>
-                  scheduled := [a, ...scheduled^]
-                );
-              check(
-                bool,
-                "send remains pending",
-                true,
-                Option.equal(
-                  Id.equal,
-                  agent.pending_dispatch_send,
-                  Some(chat_id),
-                ),
-              );
-              check(int, "retry scheduled", 1, List.length(scheduled^));
+        Fun.protect(
+          ~finally=
+            () => {
+              AgentSend.max_eval_wait_attempts := saved_budget;
+              AgentSend.eval_wait_attempts := saved_attempts;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
             },
-          [true, false],
+          () => {
+            AgentSend.max_eval_wait_attempts := 3;
+            List.iter(
+              ~f=
+                dynamics => {
+                  CodeWithStatics.StaticsDebounce.force_on_next := true;
+                  AgentSend.eval_wait_attempts := 0;
+                  let settings = {
+                    ...Settings.Model.init,
+                    core: {
+                      ...CoreSettings.on,
+                      dynamics,
+                    },
+                  };
+                  let scheduled = ref([]);
+                  let (agent, _) =
+                    AgentSend.handle_dispatch_send(
+                      chat_id, agent, ce, settings, a =>
+                      scheduled := [a, ...scheduled^]
+                    );
+                  check(
+                    bool,
+                    "send remains pending",
+                    true,
+                    Option.equal(
+                      Id.equal,
+                      agent.pending_dispatch_send,
+                      Some(chat_id),
+                    ),
+                  );
+                  check(int, "retry scheduled", 1, List.length(scheduled^));
+                },
+              [true, false],
+            );
+          },
         );
-        AgentSend.max_eval_wait_attempts := saved_budget;
-        AgentSend.eval_wait_attempts := saved_attempts;
-        CodeWithStatics.StaticsDebounce.force_on_next := false;
       },
     ),
   ],
