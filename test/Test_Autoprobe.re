@@ -433,7 +433,80 @@ let check_targets = (name, expected, actual) =>
     Id.Map.equal(Sample.equal_capture_spec, expected, actual),
   );
 
+let perform_cell = (a: Action.t, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(true),
+    MainEditor(Perform(a)),
+    cell,
+  ).
+    model;
+
+/* INPUT analyzed, then KEYS typed before the pause that statics waits for */
+let typed_and_waiting = (input: string, keys: list(string)) => {
+  let loaded = cell_of(input) |> calculate_cell(~is_edited=true);
+  let waiting =
+    List.fold(keys, ~init=loaded, ~f=(cell, key) =>
+      cell
+      |> perform_cell(Insert(key))
+      |> calculate_cell(~is_edited=true, ~statics_mode=Defer)
+    );
+  (loaded, waiting);
+};
+
 let probe_all_tests = [
+  test_case(
+    "new code is a target after the pause in typing",
+    `Quick,
+    () => {
+      let (loaded, waiting) =
+        typed_and_waiting("let x = 1 in x¦", ["+", "3"]);
+      check_targets(
+        "the same while statics waits",
+        targets_of(loaded),
+        targets_of(waiting),
+      );
+      let refreshed =
+        calculate_cell(~is_edited=false, ~statics_mode=Force, waiting);
+      check(
+        bool,
+        "more after the pause",
+        true,
+        Id.Map.length(targets_of(refreshed))
+        > Id.Map.length(targets_of(loaded)),
+      );
+      check_targets(
+        "all of the new program",
+        fresh_targets(~probe_all=true, refreshed),
+        targets_of(refreshed),
+      );
+    },
+  ),
+  test_case(
+    "a probe placed before the pause does not wait for it",
+    `Quick,
+    () => {
+      let (_, waiting) = typed_and_waiting("let x = 1¦ in x", ["2"]);
+      let probed =
+        waiting
+        |> perform_cell(Probe(ToggleManual))
+        |> calculate_cell(~is_edited=true, ~statics_mode=Defer);
+      check(
+        int,
+        "a probe was placed",
+        1,
+        Id.Map.length(probed.editor.statics.probe_ids),
+      );
+      check(
+        bool,
+        "statics ran for it",
+        false,
+        phys_equal(
+          waiting.editor.statics.info_map,
+          probed.editor.statics.info_map,
+        ),
+      );
+    },
+  ),
   test_case(
     "switching probe_all changes the targets without an edit",
     `Quick,
