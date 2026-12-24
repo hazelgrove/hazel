@@ -440,6 +440,91 @@ let program_name_tests = [
   ),
 ];
 
+/* Msgs that fail on their own, using no name only the program defines:
+   the box says the evaluator's reason. */
+let failure_table: list((string, string, string)) = [
+  (
+    "a msg whose result holds an error says so in the box",
+    {|Button([OnClick(fun h -> Text(string_of_int(1 / 0)))], [Text("x")])|},
+    "its result is not a value: a hole or an error is in it",
+  ),
+  (
+    "a msg that never returns is stopped, and says so in the box",
+    {|Button([OnClick(fun h -> (fun x -> x(x))(fun x -> x(x)))], [Text("x")])|},
+    "ran more than 100000 steps, too long to run in the editor",
+  ),
+];
+
+let failure_tests =
+  List.map(failure_table, ~f=((name, src, why)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let (rewrites, refused) = click_in(src);
+        check(list(string), "rewrites", [], rewrites);
+        check(
+          option(string),
+          "message",
+          Some("The msg wrote nothing: " ++ why),
+          fst(message_in(~holding=refused, src)),
+        );
+      },
+    )
+  );
+
+/* commit's guard against HTML that uses a name nothing would bind once
+   written back. */
+let commit_guard_tests = [
+  /* The nearest case the projector meets: the HTML a msg makes uses a
+     name only the program defines, inside a new handler. The name is free
+     in the HTML the msg was given too, where the program binds it, so the
+     write goes ahead. */
+  test_case(
+    "a msg's new handler may use a name the program defines",
+    `Quick,
+    () => {
+      let src = {|Button([OnClick(fun h -> Div([], [Button([OnClick(fun g -> helper(g))], [Text("y")])]))], [Text("x")])|};
+      let (rewrites, left) = click_in(src);
+      check(
+        pair(option(string), bool),
+        "no message",
+        (None, false),
+        message_in(~holding=left, src),
+      );
+      check(
+        bool,
+        "helper written",
+        true,
+        String.is_substring(only("click", rewrites), ~substring="helper"),
+      );
+    },
+  ),
+  /* A msg not taken from the HTML it is applied to, as no handler in the
+     box can be, is refused when what it makes uses a name that HTML does
+     not. */
+  test_case(
+    "commit refuses HTML using a name the given HTML lacks", `Quick, () =>
+    switch (
+      HTMLProj.commit(
+        parse(
+          {|fun h -> Div([], [Button([OnClick(fun g -> zzz)], [Text("y")])])|},
+        ),
+        parse({|Div([], [])|}),
+      )
+    ) {
+    | Error(why) =>
+      check(
+        string,
+        "why",
+        "the HTML it made uses names nothing defines there: zzz",
+        why,
+      )
+    | Ok(_) => fail("written")
+    }
+  ),
+];
+
 /* Whether a keydown on the projector's box stops there, by the keys held
    and whether its target is a text field. */
 let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
@@ -609,6 +694,8 @@ let tests = (
   @ commit_tests
   @ message_tests
   @ program_name_tests
+  @ failure_tests
+  @ commit_guard_tests
   @ key_tests
   @ syntax_tests
   @ sort_tests,
