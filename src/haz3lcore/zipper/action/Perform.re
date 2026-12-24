@@ -701,10 +701,7 @@ let act =
       | None => Destruct.go(d, z, ~root) |> return(Cant_destruct)
       };
     };
-  | Insert(char) =>
-    z
-    |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
-    |> return(Cant_insert)
+  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
@@ -880,7 +877,17 @@ let reformat =
 };
 
 /* What `a` made of the settled `was`, settled */
-let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
+let settle =
+    (
+      ~statics: CachedStatics.t,
+      ~was: Zipper.t,
+      ~root,
+      a: Action.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let trigger = z =>
+    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
   /* Settled there already, to compute its statics */
   | Structural(_) => z
@@ -890,6 +897,7 @@ let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
        anywhere in the pasted region, so it gets the thorough (full-relatives)
        reassociation guard rather than the cheap caret-local one. */
     Settle.go(~was, ~reassociate=Reassociate.go_thorough(~root), z, ~root)
+    |> trigger
   | _ =>
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
@@ -902,8 +910,14 @@ let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
         Left
       | _ => Right
       };
-    Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+    let z =
+      Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+    switch (a) {
+    | Insert(_) => trigger(z)
+    | _ => z
+    };
   };
+};
 
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
@@ -921,5 +935,5 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=z' => settle(~was=z, ~root, a, z') |> reformat);
+  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
 };

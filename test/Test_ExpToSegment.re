@@ -200,6 +200,17 @@ let tests = (
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
+          /* Terms that have left an ascribed type, which parentheses would make
+             types */
+          ("1 : rec t -> t + Int", "1:rec t -> t + Int"),
+          ("1 : fun x -> 1 -> Int", "1:fun x -> 1 -> Int"),
+          ("fun x : Int !: 1 -> 1", "fun x:Int !: 1 -> 1"),
+          ("1 : Int -> a !: rec t -> A - A", "1:Int -> a !: rec t -> A - A"),
+          ("1 : poly t -> ? - ? + A", "1:poly t -> ? - ? + A"),
+          /* and an operator that would leave it */
+          ("1 : (a ; b)", "1:(a; b)"),
+          ("fun x : Int a + b -> 1", "fun x:Int  a + b -> 1"),
+          ("type u : u u = Int in A", "type u:u  u = Int in A"),
         ],
       )
     ),
@@ -235,7 +246,7 @@ let tests = (
            concave-grout precedence (#3094), keeping `;` inside the item. */
         check_item(
           Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
-          "{ 4  (1; 2); 3 }",
+          "{ (4  (1; 2)); 3 }",
         );
       },
     ),
@@ -296,7 +307,7 @@ let tests = (
         check_exp(Exp.asc(Exp.int(-5), Typ.int()), "-5:Int");
         check_exp(Exp.(un_op(Int(Minus), int(-5))), "- (-5)");
         check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
-        check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.000000:Float");
+        check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
         check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
         check_exp(Exp.(un_op(SInt(Minus), sint(5))), "-5");
         check_exp(Exp.(un_op(Nat(Minus), nat(Util.Bigint.one))), "-1");
@@ -319,7 +330,7 @@ let tests = (
           );
         };
         check_pat(Pat.int(-5), Typ.int(), "fun -5:Int -> 1");
-        check_pat(Pat.float(-0.0), Typ.float(), "fun -0.000000:Float -> 1");
+        check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float -> 1");
       },
     ),
     test_case(
@@ -802,11 +813,25 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Float negation is a unary minus on a literal",
+      `Quick,
+      () => {
+        /* MakeTerm parses a unary - as Int(Minus), which Statics makes
+           Float(Minus) again for an operand like this one */
+        let seg =
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
+          );
+        let serialized = print_seg(seg);
+        check(string, "Float negation text", "-3.14", serialized);
+      },
+    ),
     test_case("Float negation of a hole keeps its type", `Quick, () =>
       check(
         string,
         "explicit float subtraction",
-        "0.000000 -. ?",
+        "-0.0 -. ?",
         print_seg(
           exp_to_segment(
             IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), empty_hole())),
@@ -818,7 +843,7 @@ let tests = (
       check(
         string,
         "",
-        {|1.230000 . 4.560000|},
+        {|1.23 . 4.56|},
         print_seg(
           exp_to_segment(
             IdTagged.FreshGrammar.Exp.(dot(float(1.23), float(4.56))),
@@ -1008,6 +1033,15 @@ let roundtrip_tests = (
   [
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
+    roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
+    roundtrip_test(
+      "Type function's binder in parentheses",
+      "typfun (a) -> 1",
+    ),
+    roundtrip_test(
+      "Bound type's binders in parentheses",
+      "fun x : (poly (a) -> rec (b) -> a) -> x",
+    ),
     /* Lexeme preservation: non-canonical spellings and hole tokens
        survive via IdTag.lexeme (audit classes B and A4) */
     roundtrip_test({|Int: leading zeros|}, {|007|}),
@@ -1289,10 +1323,10 @@ in f(42)|},
       {|QuotedLabel: keyword label in type|},
       {|let t : (`if`=Int) = (`if`=1) in t|},
     ),
-    /* Float power operator (**.) - using normalized float format */
-    roundtrip_test({|FPower: standard|}, {|2.000000 **. 3.000000|}),
-    roundtrip_test({|FPower: compact|}, {|2.000000**.3.000000|}),
-    roundtrip_test({|FPower: extra spaces|}, {|2.000000  **.  3.000000|}),
+    /* Float power operator (**.) */
+    roundtrip_test({|FPower: standard|}, {|2.0 **. 3.0|}),
+    roundtrip_test({|FPower: compact|}, {|2.0**.3.0|}),
+    roundtrip_test({|FPower: extra spaces|}, {|2.0  **.  3.0|}),
     /* Test expressions (test ... end) */
     roundtrip_test({|Test: simple|}, {|test true end|}),
     roundtrip_test({|Test: with expression|}, {|test 1 == 1 end|}),
@@ -1446,11 +1480,6 @@ end|}),
    - QuoteWhenNecessary: Only adds backticks for non-identifiers (original behavior)
    - AlwaysQuote: Always adds backticks to labels (for round-tripping)
 
-   === KNOWN LIMITATIONS ===
-
-   - Float literals: normalized to full precision (2.0 becomes 2.000000)
-     This is done upstream in the parser/lexer.
-
    ============================================================================ */
 
 /* Tests for forms that previously had defensive parenthesization issues.
@@ -1504,23 +1533,23 @@ let roundtrip_defensive_paren_tests = (
       },
     ),
     test_case(
-      "A test in a hint has no spelling that reads back (#2755)",
+      "A test in a hint takes parentheses",
       `Quick,
       () => {
         module Fresh = IdTagged.FreshGrammar;
         let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
         let inner = Fresh.Exp.(test(bool(false)));
         List.iter(
-          [
-            (test_in_hint(inner), "hint test false end test true end"),
-            (
-              test_in_hint(Fresh.Exp.parens(inner)),
-              "hint (test false end) test true end",
-            ),
-          ],
-          ~f=((exp, expected)) => {
+          [inner, Fresh.Exp.parens(inner)],
+          ~f=hint => {
+            let exp = test_in_hint(hint);
             let printed = print_seg(exp_to_segment(exp));
-            check(string, "printed", expected, printed);
+            check(
+              string,
+              "printed",
+              "hint (test false end) test true end",
+              printed,
+            );
             let read_back =
               Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
             let eq =
@@ -1530,9 +1559,7 @@ let roundtrip_defensive_paren_tests = (
                   ignore_parens: true,
                 })
               );
-            /* Once this fails, the syntax for hints has changed: check the
-               read-back instead, and add hints to its generators. */
-            check(bool, "reads back", false, eq.exp(exp, read_back));
+            check(bool, "reads back", true, eq.exp(exp, read_back));
           },
         );
       },
@@ -2931,20 +2958,60 @@ let operator_hole_operand_tests = {
       lexeme: Some(op),
     },
   };
+  let evar = x => Exp.fresh(Var(x));
+  let fun_ = p => Exp.fresh(Fun(p, unit, None, None));
+  let prefix = (op, p) =>
+    Pat.fresh(MultiHole([Pat(p)])) |> with_op_lexeme(op);
+  let sum_a =
+    IdTagged.FreshGrammar.Typ.sum([
+      ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, None),
+    ]);
+  let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
+  let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
+  let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
+  let typ_hole = (xs: list(Any.t)) =>
+    Typ.fresh(Unknown(Hole(MultiHole(xs))));
+  /* The annotations of a hole that is an application, and of its `(…)` */
+  let stranded_ap = mk => {
+    let id = Id.mk();
+    IdTagged.IdTag.(
+      mk_internal([id]),
+      mk_internal([MakeTerm.hole_parens_id(id)]),
+    )
+    |> mk;
+  };
+  let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
+    stranded_ap(((ann, parens)) =>
+      {
+        ...
+          hole([
+            Exp(head),
+            Exp({
+              ...Exp.fresh(Parens(arg)),
+              annotation: parens,
+            }),
+          ]),
+        annotation: ann,
+      }
+    );
   let prints_with_hole_as =
       (~settings=exp_to_segment_settings, name, expected, exp) =>
     test_case(
       name,
       `Quick,
       () => {
+        let seg = ExpToSegment.exp_to_segment(~settings, exp);
         let printed =
           Printer.of_segment(
             ~holes="?",
             ~concave_holes=Token.concave_hole_marker,
             ~refractors=[],
-            ExpToSegment.exp_to_segment(~settings, exp),
+            seg,
           );
         check(string, "printed", expected, printed);
+        /* The editor reads the segment itself: this fails if two pieces side
+           by side do not fit. */
+        ignore(MakeTerm.go(seg));
       },
     );
   (
@@ -3096,14 +3163,540 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* On the left of the hole its first piece leaves an application open,
+         which binds looser than `->` and `.` here */
+      prints_with_hole_as(
+        "application first in a hole",
+        "x -> (f(y) -> z)",
+        arrow(evar("x"), arrow(f_y, evar("z"))),
+      ),
+      prints_with_hole_as(
+        "application first in a projected hole",
+        "a. (f(y) -> z)",
+        Exp.fresh(Dot(evar("a"), arrow(f_y, evar("z")))),
+      ),
+      /* A stranded `(…)` is an application: a type's binds tighter than a
+         term's */
+      prints_with_hole_as(
+        "stranded application of an arrow",
+        "1:(a -> b)(c)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            stranded_ap(ann =>
+              {
+                ...
+                  typ_hole([
+                    Typ(Typ.fresh(Arrow(tvar("a"), tvar("b")))),
+                    Typ({
+                      ...Typ.fresh(Parens(tvar("c"))),
+                      annotation: snd(ann),
+                    }),
+                  ]),
+                annotation: fst(ann),
+              }
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "stranded application of a sum",
+        "(1 + 2)(3)",
+        exp_ap(Exp.fresh(BinOp(Int(Plus), int(1), int(2))), int(3)),
+      ),
+      prints_with_hole_as(
+        "stranded application, projected",
+        "a. (1(2))",
+        Exp.fresh(Dot(evar("a"), exp_ap(int(1), int(2)))),
+      ),
+      prints_with_hole_as(
+        "sum after a type",
+        "1:(Int ⧖a + b)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Atom(Int))),
+              Typ({
+                ...
+                  Typ.fresh(
+                    Sum([BadEntry(tvar("a")), BadEntry(tvar("b"))]),
+                  ),
+                annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
+              }),
+            ]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "type binder's pieces",
+        "typfun(a + b) * c -> 1",
+        {
+          let hole = (op, l: TPat.t, r: TPat.t) =>
+            TPat.fresh(MultiHole([TPat(l), TPat(r)]))
+            |> with_op_lexeme(op);
+          let var = x => TPat.fresh(Var(TyVar.of_written(x)));
+          Exp.fresh(
+            TypFun(
+              hole("*", hole("+", var("a"), var("b")), var("c")),
+              int(1),
+              None,
+            ),
+          );
+        },
+      ),
+      /* Each level is looked at once: twice, these would take hours */
+      prints_with_hole_as(
+        "holes nested on the right",
+        String.concat(List.init(50, ~f=_ => "a -> ")) ++ "x",
+        Fn.apply_n_times(~n=50, arrow(evar("a")), evar("x")),
+      ),
+      prints_with_hole_as(
+        "holes nested on the left",
+        String.make(49, '(')
+        ++ "x"
+        ++ String.concat(List.init(49, ~f=_ => " -> a)"))
+        ++ " -> a",
+        Fn.apply_n_times(~n=50, l => arrow(l, evar("a")), evar("x")),
+      ),
+      prints_with_hole_as(
+        "holes nested alone",
+        "fun x -> ()",
+        Exp.fresh(
+          Fun(
+            Fn.apply_n_times(
+              ~n=50,
+              p => Pat.fresh(MultiHole([Pat(p)])),
+              var("x"),
+            ),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "holes nested behind prefix operators",
+        "fun " ++ String.concat(List.init(49, ~f=_ => "- ")) ++ "-x -> ()",
+        fun_(Fn.apply_n_times(~n=50, prefix("-"), var("x"))),
+      ),
+      /* Operators side by side would read as one. One that is a whole term gets
+         operands, for MakeTerm to read it. */
+      prints_with_hole_as(
+        "minus before a negative literal",
+        "- -2",
+        hole([Exp(int(-2))]) |> with_op_lexeme("-"),
+      ),
+      prints_with_hole_as(
+        "ascription before a negative literal",
+        "1: -2",
+        Exp.fresh(Asc(int(1), typ_hole([Exp(int(-2))]))),
+      ),
+      prints_with_hole_as(
+        "operator as a pattern's label",
+        "fun (?!:? =x) -> ()",
+        fun_(Pat.fresh(TupLabel(Pat.fresh(Invalid("!:")), var("x")))),
+      ),
+      prints_with_hole_as(
+        "operator as a type's label",
+        "1:(?!:? =a)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              TupLabel(
+                Typ.fresh(Unknown(Hole(Invalid("!:")))),
+                tvar("a"),
+              ),
+            ),
+          ),
+        ),
+      ),
+      /* Molded without a look at the grout before them, the minus, the sum's
+         plus and the stray operator would have no operand on one side */
+      prints_with_hole_as(
+        "prefix operator after grout",
+        "fun a ⧖-x -> ()",
+        fun_(
+          Pat.fresh(
+            MultiHole([Pat(var("a")), Pat(prefix("-", var("x")))]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator",
+        "1:(1 !: + A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Unknown(Hole(Invalid("1"))))),
+              Typ(sum_a),
+            ])
+            |> with_op_lexeme("!:"),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator and grout",
+        "1:(a > b ⧖+ A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(
+                typ_hole([Typ(tvar("a")), Typ(tvar("b"))])
+                |> with_op_lexeme(">"),
+              ),
+              Typ(sum_a),
+            ]),
+          ),
+        ),
+      ),
     ],
   );
 };
+
+/* ===== Floats read back ===== */
+
+let value_of = (term: Exp.t): Exp.t => {
+  let (_, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
+  |> DHExp.strip_ascriptions;
+};
+
+/* The text of a term, printed as a result is. */
+let as_result = (term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~settings=
+         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+     )
+  |> Printer.of_segment(~holes="?");
+
+/* Expressions with the floats `f` and `g` in them, and the float each is. */
+let float_contexts: list((string, (float, float) => (Exp.t, float))) =
+  IdTagged.FreshGrammar.[
+    ("alone", (f, _) => (Exp.float(f), f)),
+    (
+      "left of -.",
+      (f, g) => (
+        Exp.bin_op(Float(Minus), Exp.float(f), Exp.float(g)),
+        f -. g,
+      ),
+    ),
+    (
+      "right of -.",
+      (f, g) => (
+        Exp.bin_op(Float(Minus), Exp.float(g), Exp.float(f)),
+        g -. f,
+      ),
+    ),
+    (
+      "raised",
+      (f, g) => (
+        Exp.bin_op(Float(Power), Exp.float(f), Exp.float(g)),
+        Float.(f ** g),
+      ),
+    ),
+    (
+      "an argument",
+      (f, _) => (
+        Exp.ap(
+          Forward,
+          Exp.fn(Pat.var("x"), Exp.var("x"), None, None),
+          Exp.float(f),
+        ),
+        f,
+      ),
+    ),
+    ("negated", (f, _) => (Exp.un_op(Float(Minus), Exp.float(f)), -. f)),
+    (
+      "negated twice",
+      (f, _) => (
+        Exp.un_op(Float(Minus), Exp.un_op(Float(Minus), Exp.float(f))),
+        f,
+      ),
+    ),
+    (
+      "a negated difference",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.bin_op(Float(Minus), Exp.float(f), Exp.float(g)),
+        ),
+        -. (f -. g),
+      ),
+    ),
+    (
+      "negated, then multiplied",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Times),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+          Exp.float(g),
+        ),
+        -. f *. g,
+      ),
+    ),
+    (
+      "a negation subtracted",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Minus),
+          Exp.float(g),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+        ),
+        g -. (-. f),
+      ),
+    ),
+    (
+      "a negated sum",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.parens(Exp.bin_op(Float(Plus), Exp.float(f), Exp.float(g))),
+        ),
+        -. (f +. g),
+      ),
+    ),
+    (
+      "a negation raised",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Power),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+          Exp.float(g),
+        ),
+        Float.(-. f ** g),
+      ),
+    ),
+    (
+      "raised to a negation",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Power),
+          Exp.float(g),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+        ),
+        Float.(g ** (-. f)),
+      ),
+    ),
+    (
+      "a negated power",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.bin_op(Float(Power), Exp.float(f), Exp.float(g)),
+        ),
+        -. Float.(f ** g),
+      ),
+    ),
+    (
+      "a negated variable of a known type",
+      (f, _) => (
+        Exp.let_(
+          Pat.var("x"),
+          Exp.float(f),
+          Exp.un_op(Float(Minus), Exp.var("x")),
+        ),
+        -. f,
+      ),
+    ),
+    /* An operand of unknown type: only where a float is expected, here by
+       `*.`, is its negation a float's, as `use Int` is the default */
+    (
+      "a negated variable of an unknown type",
+      (f, _) => (
+        Exp.ap(
+          Forward,
+          Exp.fn(
+            Pat.var("x"),
+            Exp.bin_op(
+              Float(Times),
+              Exp.un_op(Float(Minus), Exp.var("x")),
+              Exp.float(1.0),
+            ),
+            None,
+            None,
+          ),
+          Exp.float(f),
+        ),
+        -. f,
+      ),
+    ),
+    (
+      "a negated application of an unknown type",
+      (f, _) => (
+        Exp.bin_op(
+          Float(Times),
+          Exp.un_op(
+            Float(Minus),
+            Exp.ap(
+              Forward,
+              Exp.parens(Exp.fn(Pat.var("x"), Exp.var("x"), None, None)),
+              Exp.float(f),
+            ),
+          ),
+          Exp.float(1.0),
+        ),
+        -. f,
+      ),
+    ),
+    (
+      "a negated application of a known type",
+      (f, _) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.ap(
+            Forward,
+            Exp.parens(
+              Exp.fn(
+                Pat.asc(Pat.var("x"), Typ.float()),
+                Exp.var("x"),
+                None,
+                None,
+              ),
+            ),
+            Exp.float(f),
+          ),
+        ),
+        -. f,
+      ),
+    ),
+  ];
+
+/* `text` parsed and elaborated, as a program is read */
+let elaborated = (text: string): Exp.t =>
+  switch (Parser.to_term(text, ~root=Exp)) {
+  | Some(term) =>
+    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | None => Alcotest.fail("Failed to parse " ++ text)
+  };
+
+/* Any 64 bits, and the values that are seldom among them. */
+let gen_float: QCheck.Gen.t(float) =
+  QCheck.Gen.(
+    oneof([
+      float,
+      oneof_list([
+        0.0,
+        (-0.0),
+        1.0,
+        (-1.5),
+        1e22,
+        5e-324,
+        (-5e-324),
+        Float.max_finite_value,
+        Float.infinity,
+        Float.neg_infinity,
+        Float.nan,
+      ]),
+    ])
+  );
+
+let float_text_tests = (
+  "ExpToSegment.Floats",
+  [
+    test_case(
+      "a float negation keeps its minus where the operand shows it is a float",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("fun y -> -1.5", true),
+          ("fun y -> -(y +. 1.0)", true),
+          ("fun y -> -(-(1.5))", true),
+          ("fun y -> 2.0 **. -1.5", true),
+          ("fun y -> -1.5 **. 2.0", true),
+          ("use Int in fun y -> -1.5", true),
+          /* floats by their types, or by what is around them */
+          ("fun x : Float -> -x", false),
+          ("fun y -> -(fun x : Float -> x)(y)", false),
+          ("fun x -> 1.0 +. -x", false),
+        ],
+        ~f=((source, kept)) => {
+          let term = elaborated(source);
+          let text = as_result(term);
+          check(
+            bool,
+            source ++ " printed " ++ text,
+            kept,
+            !String.is_substring(text, ~substring="-0.0"),
+          );
+          check(
+            bool,
+            text ++ " reads back as the same term",
+            kept,
+            Exp.fast_equal(term, elaborated(text)),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a float's spelling is kept only if it spells the same float",
+      `Quick,
+      () => {
+        let printed = (f: float, lexeme: string) =>
+          print_seg(
+            exp_to_segment({
+              term: Atom(Float(f)),
+              annotation: {
+                ...IdTagged.IdTag.fresh(),
+                lexeme: Some(lexeme),
+              },
+            }),
+          );
+        check(string, "-0.0 written 0.0", "-0.0", printed(-0.0, "0.0"));
+        check(string, "0.0 written -0.0", "0.0", printed(0.0, "-0.0"));
+        check(string, "the same float", "0.00", printed(0.0, "0.00"));
+      },
+    ),
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="a float in an expression prints as text that evaluates to it",
+        ~count=1000,
+        QCheck.make(
+          ~print=
+            (((name, context), f, g)) =>
+              Printf.sprintf(
+                "%s, f = %h, g = %h: %s",
+                name,
+                f,
+                g,
+                as_result(fst(context(f, g))),
+              ),
+          QCheck.Gen.(
+            triple(oneof_list(float_contexts), gen_float, gen_float)
+          ),
+        ),
+        (((_, context), f, g)) => {
+          let (term, float) = context(f, g);
+          /* the equality of float atoms is `FloatUtil.same` */
+          let is_it = term =>
+            Exp.fast_equal(
+              value_of(term),
+              IdTagged.FreshGrammar.Exp.float(float),
+            );
+          is_it(term)
+          && (
+            switch (Parser.to_term(as_result(term), ~root=Exp)) {
+            | Some(read) => is_it(read)
+            | None => false
+            }
+          );
+        },
+      ),
+    ),
+  ],
+);
 
 let all = [
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
+  float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
   tests,
