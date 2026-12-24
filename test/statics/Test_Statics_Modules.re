@@ -4549,6 +4549,28 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_meet_refining_submodule_does_not_tighten_sibling_path =
+  Alcotest.test_case(
+    "Meeting two signatures when a sub-module is refined does not tighten later I.T references",
+    `Quick,
+    () => {
+      let prog = branches =>
+        "let m1 : { module I : { type T = ? }; let x : (I.T, Int) } = { module I = { type T = Bool }; let x = (true, 1) } in "
+        ++ "let m2 : { module I : { type T = Int }; let x : (?, ?) } = { module I = { type T = Int }; let x = (\"a\", 2) } in "
+        ++ "let m = "
+        ++ branches
+        ++ " in let (a, _) = m.x in (a : Bool)";
+      List.iter(
+        ["if true then m2 else m1", "if true then m1 else m2"], ~f=branches =>
+        Alcotest.(check(int))(
+          branches,
+          0,
+          List.length(marks_of(prog(branches))),
+        )
+      );
+    },
+  );
+
 /* Statics also runs on terms built in code, whose items may share ids. */
 let test_module_items_sharing_an_id =
   Alcotest.test_case(
@@ -5066,6 +5088,7 @@ let tests = (
     test_module_items_sharing_an_id,
     test_module_reordered_members_match_sig,
     test_name_twice_in_sig,
+    test_meet_refining_submodule_does_not_tighten_sibling_path,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
