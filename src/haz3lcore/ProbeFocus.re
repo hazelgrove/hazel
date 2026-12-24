@@ -1,6 +1,7 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
- * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics.
+ * probes on entries moved to their values, collision cleanup, dead-pin drop,
+ * ephemeral regeneration, and sample-focus resolution/alignment against the
+ * latest dynamics.
  *
  * WHAT A LINE SHOWS (Shown.of_run)
  *
@@ -309,8 +310,9 @@ let resolve_pending_probe_cursor =
 };
 
 /* An automatic request for the caret's line. */
-let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  switch (ProbePerform.caret_line(~syntax, z)) {
+let request_caret_line =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  switch (ProbePerform.caret_line(~syntax, ~info_map, z)) {
   | Some(id) => SampleFocusPerform.set_pending_probe(~kind=Fill_gap, [id], z)
   | None => z
   };
@@ -318,13 +320,14 @@ let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
 /* An edit's request, for the line edited, the caret's. While
  * statics are deferred it may not be there yet; the request then waits with no
  * line, for those that the refresh finds. */
-let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+let request_edited_line =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   z.refractors.line_edited
     ? z
       |> SampleFocusPerform.set_pending_probe(
            ~kind=Fill_gap,
            ~replace=true,
-           Option.to_list(ProbePerform.caret_line(~syntax, z)),
+           Option.to_list(ProbePerform.caret_line(~syntax, ~info_map, z)),
          )
       |> Zipper.update_refractors(_, r =>
            {
@@ -335,10 +338,11 @@ let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
     : z;
 
 /* An If_lost request is for the caret's line. */
-let request_if_lost = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+let request_if_lost =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.pending_probe_cursor) {
   | Some({ kind: If_lost, ids: [] }) =>
-    switch (ProbePerform.caret_line(~syntax, z)) {
+    switch (ProbePerform.caret_line(~syntax, ~info_map, z)) {
     | Some(id) =>
       SampleFocusPerform.set_pending_probe(~kind=If_lost, [id], z)
     | None => z
@@ -370,10 +374,11 @@ let update_auto_lines =
     }
   )
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
-  |> request_if_lost(~syntax)
-  |> request_edited_line(~syntax)
+  |> request_if_lost(~syntax, ~info_map)
+  |> request_edited_line(~syntax, ~info_map)
   |> ProbePerform.new_lines_join_request(
        ~syntax,
+       ~info_map,
        ~before=z.refractors.multis.ephemerals,
      );
 
@@ -433,7 +438,7 @@ let settle =
     is_set(z)
     && !is_set(settled)
     && Option.is_none(settled.refractors.pending_probe_cursor)
-      ? settled |> request_caret_line(~syntax) |> resolve : settled;
+      ? settled |> request_caret_line(~syntax, ~info_map) |> resolve : settled;
   };
 };
 
@@ -448,6 +453,8 @@ let editor_effects =
     )
     : Zipper.t =>
   z
+  /* no change by the user: a focus and a request go along, and a pin stays */
+  |> ProbePerform.move_probes_to_values(~info_map)
   |> ProbePerform.changing_probes(
        ~syntax,
        ~info_map,

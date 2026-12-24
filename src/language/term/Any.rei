@@ -17,4 +17,7 @@ let is_sig: t => option(TermBase.Sig.t);
 let is_module_or_sig: t => bool;
 let ids: Grammar.any_t(IdTagged.IdTag.t) => list(Id.t);
 let rep_id: TermBase.any_t => Id.t;
+/* The value of the labeled entry whose `=` tile has the id, if it is an entry
+   of this term. The tile is the term's: an entry is no term of its own. */
+let value_at_eq: (Id.t, t) => option(t);
 let written_apart: t => t;
