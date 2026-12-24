@@ -719,7 +719,12 @@ let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
   | labels =>
     Some(
       List.fold_right(
-        labels, ~init=Statics.refined_by_ana(info), ~f=(label, ty) =>
+        labels,
+        /* Use syn_ty (as written) rather than elab_syn_ty: a lifted recursive
+           function's elab_syn_ty is overwritten with its fixpoint's already-lifted
+           binder type, which would wrap its labels a second time. */
+        ~init=Statics.fixed_typ(info.ctx, info.ana, info.syn_ty),
+        ~f=(label, ty) =>
         Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
       ),
     )
