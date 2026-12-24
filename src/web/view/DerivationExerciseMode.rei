@@ -33,7 +33,14 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
   let persist: (t, ~instructor_mode: bool) => persistent;
-  let unpersist: (~instructor_mode: bool, persistent, 'a, ~settings: 'b) => t;
+  let unpersist:
+    (
+      ~settings: 'a,
+      ~instructor_mode: bool,
+      persistent,
+      DerivationExercise.spec
+    ) =>
+    t;
   let get_derivation_info_at:
     (DerivationExercise.pos, t) => option(DrvGrading.VerifiedTree.info);
   let get_problem_editors:
@@ -47,6 +54,12 @@ module Model: {
     ) =>
     t;
 };
+let verified_tree:
+  (
+    DerivationExercise.p(Haz3lcore.Editor.t),
+    DerivationExercise.stitched(CellEditor.Model.t)
+  ) =>
+  DrvGrading.VerifiedTree.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
@@ -62,7 +75,7 @@ module Update: {
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
     | Refresh
-    | ResetExercise;
+    | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
   let update:
@@ -90,6 +103,8 @@ module Selection: {
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
   let pos_of: t => option(DerivationExercise.pos);
+  /** `selection`, moved to a cell of `Model.t` if it names none. */
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

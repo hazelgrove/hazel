@@ -70,6 +70,7 @@ module View: {
       ~locked: bool=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~scroll_code: bool=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

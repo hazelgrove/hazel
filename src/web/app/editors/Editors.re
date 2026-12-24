@@ -459,6 +459,32 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
+  /* Only derivations have cells that an edit can remove. */
+  let clamp = (~selection: t, editors: Model.t): t =>
+    switch (selection) {
+    | Scratch(s) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => selection
+      }
+    | Exercises(s) =>
+      switch (editors) {
+      | Exercises(m) =>
+        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => selection
+      }
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant => selection
+    };
+
   let get_cursor_info =
       (
         ~inject: Update.t => Ui_effect.t(unit),

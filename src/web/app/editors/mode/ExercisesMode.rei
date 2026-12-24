@@ -106,6 +106,7 @@ module Update: {
     | Exercise(CodeExerciseMode.Update.t)
     | Derivation(DerivationExerciseMode.Update.t)
     | TheoremExercise(TheoremExerciseMode.Update.t)
+    | ResetExercise
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;
@@ -131,6 +132,7 @@ module Selection: {
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

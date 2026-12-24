@@ -69,7 +69,6 @@ module Update: {
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
-    | ResetExercise
     | Instructor(instructor);
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);

@@ -19,7 +19,7 @@ module Model: {
   let config_name_of_type: config_type => string;
   let persistence_key: config_type => string;
   let type_of_persistence_key: string => option(config_type);
-  let default_source: config_type => (string, Haz3lcore.PersistentZipper.t);
+  let default_source: config_type => Haz3lcore.PersistentZipper.t;
   let expected_type: config_type => option(Language.Typ.t);
   let persist: t => persistent;
   let unpersist: (~settings: 'a, persistent) => t;
