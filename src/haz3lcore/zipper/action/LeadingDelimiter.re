@@ -159,7 +159,10 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
           }
         | Secondary(w) when Secondary.is_space(w) => ()
         | Grout(_) => ()
-        | Secondary(_)
+        /* Comments, non-space/non-linebreak whitespace, and projectors
+           are never tile delimiters, so any variant here ends the line's
+           first-token search with None. */
+        | Secondary({ content: Comment(_) | Whitespace(_), _ })
         | Projector(_) => see(None)
         | Tile(t) =>
           List.iteri(
@@ -261,11 +264,18 @@ let after_edit =
         first_tokens(full)
         |> Id.Map.filteri(~f=(~key as lb, ~data as k) =>
              switch (edit, k, Id.Map.find(old, lb)) {
-             | (Deletion, Some(_), _)
+             | (Deletion, Some(_), Some(_) | None)
              | (Paste, Some(_), None) => false
-             | (_, Some(_), was) => !Poly.equal(was, Some(k))
-             | (_, None, Some(Some(_))) => true
-             | (_, None, Some(None) | None) => false
+             | (Typing | Paste | Completion, Some(_), was) =>
+               !Poly.equal(was, Some(k))
+             | (Typing | Deletion | Paste | Completion, None, Some(Some(_))) =>
+               true
+             | (
+                 Typing | Deletion | Paste | Completion,
+                 None,
+                 Some(None) | None,
+               ) =>
+               false
              }
            );
       };
