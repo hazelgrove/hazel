@@ -299,6 +299,19 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
   |> Option.map(~f=decode_theme)
   |> Option.join;
 
+/* Paint a theme and cache it. Nothing on failure -- deliberately. A slide
+   that does not satisfy the contract, on startup or in the middle of an edit,
+   leaves the last theme up and leaves the cache holding it, so the editor
+   stays in the colors the user chose while they go and fix the slide, across
+   a reload too. Snapping to the defaults instead would hand someone a bright
+   editor to repair a dark theme in. With no cache to fall back on there is
+   nothing painted, and the literal defaults in theme-generated.css show. */
+let paint_theme = (~key: string, vars: list((string, string))): unit =>
+  if (!List.is_empty(vars)) {
+    apply_colors(vars);
+    write_theme_cache(~key, vars);
+  };
+
 /* Called before the app starts, so the first frame is already themed. */
 let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
@@ -315,19 +328,7 @@ let apply_theme_at_startup = (): unit => {
           && !List.is_empty(vars) => vars
     | _ => ColorConfiguration.theme_of_slide(source)
     };
-  /* Nothing on failure -- deliberately. A slide that does not satisfy the
-     contract leaves the last theme the inline <head> script painted, and
-     leaves the cache holding it, so the editor stays in the colors the user
-     chose while they go and fix the slide. Snapping to the defaults instead
-     would hand someone a bright editor to repair a dark theme in, and it
-     would disagree with the in-session behaviour: `perform_side_effect` only
-     fires on a SUCCESSFUL evaluation, so a mid-edit broken slide already
-     leaves the last good theme up. With no cache to fall back on there is
-     nothing painted, and the literal defaults in variables.css show. */
-  if (!List.is_empty(vars)) {
-    apply_colors(vars);
-    write_theme_cache(~key, vars);
-  };
+  paint_theme(~key, vars);
 };
 
 /* Applied on every successful evaluation of a config slide.
@@ -345,9 +346,10 @@ let apply_theme_at_startup = (): unit => {
 let applied_theme: ref(option(Language.Exp.t)) = ref(None);
 
 let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
-  let vars = ColorConfiguration.css_vars_of_value(value);
-  apply_colors(vars);
-  write_theme_cache(~key=theme_key(Model.persist(model)), vars);
+  paint_theme(
+    ~key=theme_key(Model.persist(model)),
+    ColorConfiguration.css_vars_of_value(value),
+  );
   applied_theme := Some(value);
 };
 
