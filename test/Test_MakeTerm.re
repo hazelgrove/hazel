@@ -530,6 +530,30 @@ let tests =
           {|{ let x = 1; x.a }|},
         )
       ),
+      /* The left side of a labeled entry's `=` is a label, not an expression. */
+      test_case(
+        "Module with a lone labeled entry as a member",
+        `Quick,
+        () => {
+          exp_check(
+            module_([
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(1))]),
+              ),
+            ]),
+            {|{ a = 1 }|},
+          );
+          exp_check(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(2))]),
+              ),
+            ]),
+            {|{ let x = 1; a = 2 }|},
+          );
+        },
+      ),
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
           module_([
