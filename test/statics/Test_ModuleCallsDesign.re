@@ -1,4 +1,3 @@
-open Language;
 open Test_ModuleDesign;
 open Test_HiddenTypesDesign;
 
@@ -153,8 +152,9 @@ let programs: list((string, list(row))) = [
         int("1"),
       ),
       row(
-        "two constants",
-        make ++ "let a = make(1) in\nlet b = make(2) in\na.read(b.start)",
+        "two constants, which decide what is hidden",
+        two
+        ++ "let pick = fun (b : Bool) -> if b then A else O in\nlet a = pick(true) in\nlet b = pick(false) in\na.read(b.start)",
         want("b.start", "a.T", "b.T"),
       ),
       row(
