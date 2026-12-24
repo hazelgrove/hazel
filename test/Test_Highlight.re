@@ -195,6 +195,8 @@ let tests = (
         let projector =
           switch (syntax.segment) {
           | [Projector(p)] => p
+          /* Fixture parses a single fold projector, so any other segment shape
+             or piece constructor (including any added later) must fail. */
           | _ => fail("expected a single fold projector")
           };
         let m =
