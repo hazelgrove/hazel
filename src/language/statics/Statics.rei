@@ -6,6 +6,7 @@ let uexp_to_info_map:
     ~is_in_filter: bool=?,
     ~is_ap_head: bool=?,
     ~only_type: bool=?,
+    ~reads_binders: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     Exp.t,
