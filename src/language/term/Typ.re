@@ -768,7 +768,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
-      | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
+      | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
       | Poly(tp2, ty) =>
         let (tp2', ty') = avoid_capture(tp2, ty);
@@ -3789,8 +3789,29 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
       let (_, rewrap) = unwrap(arg);
       TypTuple(slots) |> rewrap;
     };
-  /* Nothing else has a binder that an argument could be missing from. */
-  | _ => normalize_arg(arg)
+  /* A hole discards whatever it is applied to (beta). */
+  | Unknown(_) => arg
+  | TypAbs(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_)
+  | Sig(_) => normalize_arg(arg)
   };
 }
 /* What the application of [t1], a normal form, to [t2], one but for what [t1]
@@ -3911,7 +3932,7 @@ and normalize_term =
       ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
       : normalize(ctx, reduct);
   | Sum(ts) =>
-    Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
+    Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
   | Rec(tpat, ty) =>
     /* NOTE: Dummy tvar added has fake id but shouldn't matter
        as in current implementation Recs do not occur in the
@@ -4691,15 +4712,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
                  }
                )
              )
-      /* A bad entry is a sort error, left as written (a signature in one
-         stays open), so it is compared as written. */
-      | (Sum(xs), Sum(ys)) =>
-        ConstructorMap.equal_with_written(
-          ~written=fast_equal,
-          go(ctx),
-          xs,
-          ys,
-        )
+      | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y))
       | (TypAbs(tp1, x), TypAbs(tp2, y)) =>

@@ -183,7 +183,7 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
 };
 
 /* What follows the binding structure of a term that is not elaborated sees
-   the sugar as the `fun` it stands for. One test, as parsing takes the time. */
+   the sugar as the `fun` it stands for. */
 let qcheck_sugar_binds_as_fun =
   QCheck.Test.make(
     ~name="function sugar binds as the fun it stands for",
@@ -193,7 +193,7 @@ let qcheck_sugar_binds_as_fun =
       QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
     ),
     ((sugar, fn)) => {
-      let (sugar, fn) = (parse_exp(sugar), parse_exp(fn));
+      let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
       let substitute =
         Substitution.in_exp(
           Environment.of_bindings([

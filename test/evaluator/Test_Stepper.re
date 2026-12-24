@@ -35,7 +35,7 @@ let step_to_value =
       }
     };
   };
-  go(step_limit, elaborate(parse_exp(src)));
+  go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
 let steps_to_value = (name, src) =>
@@ -907,7 +907,7 @@ twice@<Int>(3)|},
             | [] => ()
             };
           ignore(
-            step_through(~on_state, elaborate(parse_exp(src))): Exp.t,
+            step_through(~on_state, elaborate(AtOnce.exp(src))): Exp.t,
           );
           check(
             list(string),

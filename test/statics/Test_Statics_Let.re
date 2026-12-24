@@ -3,12 +3,12 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds = (~well_typed=true, name, code) =>
+let checks_in_seconds = (~well_typed=true, name, program: unit => Exp.t) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
-      let exp = parse_exp(code);
+      let exp = program();
       let t0 = Stdlib.Sys.time();
       let s = statics(exp);
       let dt = Stdlib.Sys.time() -. t0;
@@ -41,18 +41,50 @@ let checks_in_seconds = (~well_typed=true, name, code) =>
    (`length`) are as fast. */
 let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
   checks_in_seconds(
-    Printf.sprintf("twelve nested %s check in a few seconds", what),
-    EditorWork.nested_functions(~name, 12),
+    Printf.sprintf("twelve nested %s check in a few seconds", what), () =>
+    AtOnce.exp(EditorWork.nested_functions(~name, 12))
   );
 
+/* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
+   `x`. Each is read alone and then put into the one around it: read as one text,
+   those with a proof type or a derivation, which AtOnce has to type, took ten
+   times as long to read as to check. */
+let nested = (~depth, level): Exp.t => {
+  /* No type, wherever it stands, as a name in `Int (inner)` would be. */
+  let inner = "let inner = 1 in 1";
+  let put = (outer, held) => {
+    let places = ref(0);
+    let exp =
+      Language.Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (Language.Exp.term_of(e)) {
+            | Let({ term: Var("inner"), _ }, _, _) =>
+              places := places^ + 1;
+              held;
+            /* Any other expression may have it inside. */
+            | _ => continue(e)
+            },
+        AtOnce.exp(outer),
+      );
+    Alcotest.(check(int, "places for the inner let", 1, places^));
+    exp;
+  };
+  put(
+    "let x = 1 in " ++ inner,
+    List.init(depth - 1, ~f=i => level(i, inner))
+    |> List.fold_right(~init=AtOnce.exp(level(depth - 1, "x")), ~f=put),
+  );
+};
+
 /* The same for functions that call themselves, which took 3^n passes: over
-   a minute. LEVEL(i, inner) is the i-th let, holding INNER. */
+   a minute. */
 let nested_recursive_lets_are_fast = (~well_typed=?, ~depth=12, what, level) =>
   checks_in_seconds(
     ~well_typed?,
     Printf.sprintf("%d nested %s check in a few seconds", depth, what),
-    "let x = 1 in "
-    ++ List.fold_right(List.init(depth, ~f=Fn.id), ~init="x", ~f=level),
+    () =>
+    nested(~depth, level)
   );
 
 /* Programs of let-bound functions that call themselves, each other and the
@@ -132,7 +164,7 @@ let qcheck_uses_see_binder_types =
       ),
     ),
     code => {
-      let exp = parse_exp(code);
+      let exp = AtOnce.exp(code);
       let s = statics(exp);
       let agrees = (use: Info.exp, x) =>
         switch (Ctx.lookup_var(use.ctx, x)) {
