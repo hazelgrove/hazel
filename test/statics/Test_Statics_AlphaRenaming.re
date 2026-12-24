@@ -515,30 +515,20 @@ let rec member_ctrs = (ms: members, path: list(string)): list(string) =>
   };
 
 /* The constructors an alias defined as [t], in [scope], brings into
-   scope, as Typ.get_sum_constructors finds them: a sum's, under any
-   `rec`s, and those of the type a reference or path names. */
+   scope, as Typ.get_sum_constructors finds them: a sum's, and those of the
+   type a reference or path names, under any `rec`s. */
 let rec ctrs_of = (scope, t: typ): list(string) => {
   let named = (n: names, b: bound) =>
     String.equal(n.left, b.names.left)
     && String.equal(n.right, b.names.right);
   switch (t) {
   | Sum(vs) => List.map(vs, ~f=fst)
-  | Rec(_, t) =>
-    let rec body = (t: typ) =>
-      switch (t) {
-      | Rec(_, t) => body(t)
-      | Sum(_) => ctrs_of(scope, t)
-      | Int
-      | Bool
-      | Var(_)
-      | Path(_)
-      | Arrow(_)
-      | Signature(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | Poly(_) => []
-      };
-    body(t);
+  | Rec(names, t) =>
+    let self = {
+      sort: Type([]),
+      names,
+    };
+    ctrs_of([self, ...scope], t);
   | Var(a) =>
     switch (List.find(seen(Type([]), scope), ~f=named(a))) {
     | Some({ sort: Type(cs), _ }) => cs

@@ -1478,6 +1478,61 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   go(tp);
 };
 
+/* Whether a `let` of this definition may bind its name in it: for functions,
+   as Exp.get_num_of_functions counts them, but that module comes after this
+   one. */
+let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
+  switch (def.term) {
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_) => true
+  | Parens(def)
+  | Projector(_, def)
+  | Asc(def, _) => may_be_recursive(def)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry =>
+      may_be_recursive(TupleEntry.value(entry))
+    )
+  | Dot(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | TupleExtension(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
 let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(ctx, tp);
@@ -1796,15 +1851,6 @@ and resolve_vars_in_binding =
     (ctx: Ctx.t, p: TermBase.Pat.t, def: TermBase.Exp.t)
     : (TermBase.Pat.t, TermBase.Exp.t, Ctx.t) => {
   let ctx_body = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
-  let rec is_function = (def: TermBase.Exp.t) =>
-    switch (def.term) {
-    | Fun(_)
-    | TypFun(_) => true
-    | Parens(def)
-    | Projector(_, def) => is_function(def)
-    /* Statics' let is recursive for a function only. */
-    | _ => false
-    };
   switch (Pat.function_sugar(p)) {
   | Some((_, args, _)) =>
     let ctx_def =
@@ -1819,7 +1865,7 @@ and resolve_vars_in_binding =
     );
   | None => (
       resolve_vars_in_pat(ctx, p),
-      resolve_vars_in_exp(is_function(def) ? ctx_body : ctx, def),
+      resolve_vars_in_exp(may_be_recursive(def) ? ctx_body : ctx, def),
       ctx_body,
     )
   };

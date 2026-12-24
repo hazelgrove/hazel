@@ -460,7 +460,19 @@ let test_paths_in_a_proof_type =
            in_proof(~outer="Int", ~inner="Bool"),
          ),
        ];
-     });
+     })
+  |> List.append([
+       reports_errors(
+         1,
+         "A recursive function's name in a proof type is not an outer module",
+         "let f = { type T = Int } in fun (p : proof_of (let f = fun x -> (1 : f.T) in true) end) -> p",
+       ),
+       reports_errors(
+         1,
+         "nor is one of two such functions",
+         "let f = { type T = Int } in fun (p : proof_of (let (f, g) = (fun x -> (1 : f.T), fun x -> 1) in true) end) -> p",
+       ),
+     ]);
 
 let test_paths_in_a_function_at_an_outer_module =
   expressions_holding("m.T")
