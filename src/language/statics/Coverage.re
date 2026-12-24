@@ -36,6 +36,19 @@ module Constraint = {
     | Float(_)
     | String(_)
     | Ap(_) => false;
+
+  /* Whether some part of it is a hole. A value matches only if it matches each
+     part, so it may then miss any value. */
+  let rec may_miss =
+    fun
+    | Hole(_) => true
+    | Tuple(cs) => List.exists(~f=may_miss, cs)
+    | Ap(_, arg) => Option.exists(~f=may_miss, arg)
+    | Truth
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_) => false;
 };
 
 module Ctr = {
@@ -157,15 +170,26 @@ module Ctr = {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
+    /* An entry that takes no label may be `(?)`, also when normalized. */
     | Prod(elts) =>
-      Finite(Map.singleton(tuple_ctr(List.length(elts)), elts))
+      Finite(
+        Map.singleton(
+          tuple_ctr(List.length(elts)),
+          List.map(
+            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            elts,
+          ),
+        ),
+      )
     | ProofOf(_) => Infinite
-    | TupLabel(_, ty) => Finite(Map.singleton(tuple_ctr(1), [ty]))
     | List(elt_ty) =>
       Finite(
         Map.of_alist_exn([
           (nil_ctr, []),
-          (cons_ctr, [Prod([elt_ty, ty]) |> Typ.temp]),
+          (
+            cons_ctr,
+            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+          ),
         ]),
       )
     | Atom(Bool) =>
@@ -176,18 +200,15 @@ module Ctr = {
     | Atom(Float)
     | Atom(Nat)
     | Atom(String)
+    /* It has one value, but no pattern for it: a label is no pattern of its
+       own, so only a wildcard or a variable covers it */
+    | Label(_)
     | DrvQuoteTy(_)
     | Arrow(_)
     | Poly(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Var(_)
-    /* Quoted-label patterns synthesize type Label(name); treat like other
-       non-sum forms — not a constructor-exhaustion problem. Likewise a bare
-       ExplicitNonlabel (e.g. from a pattern ascribed `(_)`) survives
-       normalization. */
-    | Label(_)
-    | ExplicitNonlabel => Infinite
+    | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
     | Sig(_) =>
@@ -378,21 +399,16 @@ module UnseenPatternList: UnseenPatternList = {
             | [arg, ..._] => ap(pat_ctr, arg)
           ),
         );
-      | Prod(_) => Some(elts => tuple(elts))
-      | TupLabel(label_pos, _) =>
-        let entry =
-          switch (IdTagged.term_of(label_pos)) {
-          | Label(name) => (value => tup_label(label(name), value))
-          // Only `Label` names a label. Without a name to show, whatever the
-          // type there is, the entry's value alone stands for the column.
-          | _ => (value => value)
+      | Prod(fields) =>
+        /* Each entry has its field's label, if that is known. One without a
+           label matches a field whose label is not, or that has none. */
+        let entry = (field, value) =>
+          switch (Typ.match_tup_label(field)) {
+          | Some((name, _)) => labeled(name, value)
+          | None => Grammar.Unlabeled(value)
           };
         Some(
-          (
-            fun
-            | [] => wild()
-            | [value, ..._] => entry(value)
-          ),
+          values => tuple_entries(List.map2_exn(fields, values, ~f=entry)),
         );
       | List(_) =>
         Some(
@@ -401,7 +417,7 @@ module UnseenPatternList: UnseenPatternList = {
             | [] => list_lit([])
             | [arg, ..._] =>
               switch (IdTagged.term_of(arg)) {
-              | Tuple([hd, tl]) => cons(hd, tl)
+              | Tuple([Unlabeled(hd), Unlabeled(tl)]) => cons(hd, tl)
               // Only a pair names a head and a tail. Whatever else stands for
               // the two, `_ :: _` is the list it is an example of.
               | _ => cons(wild(), wild())
@@ -427,8 +443,7 @@ module UnseenPatternList: UnseenPatternList = {
       | ProofOf(_)
       | DrvQuoteTy(_)
       | Var(_)
-      | Label(_)
-      | ExplicitNonlabel => hidden
+      | Label(_) => hidden
       | Parens(_)
       | Projector(_)
       | ProdProjection(_)
@@ -511,9 +526,8 @@ module UnseenPatternList: UnseenPatternList = {
           rest,
         )
       }
-    // these have one constructor, whose arguments hold what is unseen
-    | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
+    // it has one constructor, whose arguments hold what is unseen
+    | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
       let rec first_unused_bigint = n => {
@@ -551,8 +565,7 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
-    | Label(_)
-    | ExplicitNonlabel => cons_wild(rest)
+    | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -588,8 +601,7 @@ module UnseenPatternList: UnseenPatternList = {
         )
       }
     | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, all_ctrs, rest)
-    | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
+    | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | List(_)
     | Unknown(_)
     | Atom(Int | Nat | SInt | Float | String)
@@ -599,8 +611,7 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
-    | Label(_)
-    | ExplicitNonlabel => cons_wild(rest)
+    | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -660,7 +671,8 @@ module Submatrices = {
     };
 
   // data accumulation pass over the first column of the matrix
-  let seen = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): Seen.t => {
+  let seen =
+      (~may_miss: Int.Set.t, m: Matrix.t, all_ctrs: Ctr.all_ctrs): Seen.t => {
     let seen' = (seen: Seen.t, row: Matrix.row) => {
       switch (row.cols) {
       | [] => seen
@@ -765,11 +777,30 @@ module Submatrices = {
         }
       };
     };
-    List.fold_left(
-      ~f=(seen, row: Matrix.row) => {seen'(seen, row)},
-      ~init=Seen.init,
-      m,
-    );
+    /* A row that may miss counts for exhaustiveness, but makes no later row
+       redundant, also by the columns where it has no hole. */
+    let (seen, surely_seen) =
+      List.fold_left(
+        ~f=
+          ((seen, surely_seen), row: Matrix.row) => {
+            let with_row = seen'(surely_seen, row);
+            (
+              seen'(seen, row),
+              Set.mem(may_miss, row.idx)
+                ? {
+                  ...surely_seen,
+                  first_col_redundant_rows: with_row.first_col_redundant_rows,
+                }
+                : with_row,
+            );
+          },
+        ~init=(Seen.init, Seen.init),
+        m,
+      );
+    {
+      ...seen,
+      first_col_redundant_rows: surely_seen.first_col_redundant_rows,
+    };
   };
 
   let add_row =
@@ -808,8 +839,9 @@ module Submatrices = {
     Ctr.Map.change(ctrs, ctr, ~f=add_row(idx, cols));
   };
 
-  let of_matrix = (m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
-    let seen_data = seen(m, all_ctrs);
+  let of_matrix =
+      (~may_miss, m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
+    let seen_data = seen(~may_miss, m, all_ctrs);
     let {
       seen_ints,
       seen_sints,
@@ -1070,7 +1102,9 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Typ.t)): result => {
+    let check_matrix = check_matrix(~may_miss);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1096,7 +1130,7 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, first_col_ty, all_ctrs);
+          Submatrices.of_matrix(~may_miss, m, first_col_ty, all_ctrs);
 
         let col_tys_of = ctr => Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
 
@@ -1196,8 +1230,13 @@ module CheckMatrix: CheckMatrix = {
 
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
+    let may_miss =
+      List.filter_mapi(xis, ~f=(idx, xi) =>
+        Constraint.may_miss(xi) ? Some(idx) : None
+      )
+      |> Int.Set.of_list;
     let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(Matrix.of_constraints(xis), [ty]);
+      check_matrix(~may_miss, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive
