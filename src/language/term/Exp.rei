@@ -52,6 +52,11 @@ let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace: t => list(annotation_entry);
 let fast_equal_with_annotations: (t, t) => bool;
+/* Types compared as fast_equal_with_annotations compares those inside an
+   expression. Typ.fast_equal_with_annotations asks only whether they mean the
+   same: it takes (_=Int, Int) for (Int, _=Int), one label hole or malformed
+   label for another, and `poly a -> a` for `poly b -> b`. */
+let fast_equal_typ_with_annotations: (TermBase.Typ.t, TermBase.Typ.t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;
@@ -124,3 +129,9 @@ let written_apart: t => t;
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+/* Calls a function on every expression in an expression, itself included and
+   last, with the names free in it as `free_vars` has them, and those that
+   `also_reads` gives for the expressions in it, bound by the same binders.
+   Expressions inside types are not among them. */
+let iter_with_free_vars:
+  (~also_reads: t => list(Var.t)=?, ~f: (t, String.Set.t) => unit, t) => unit;

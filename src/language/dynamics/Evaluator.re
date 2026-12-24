@@ -100,6 +100,13 @@ let rec evaluate =
           // Call Stack
           ~in_closure=?,
           ~call_stack: CallStack.t,
+          /* Whether `exp` is evaluated in its place in the program
+             (Transition.stays_in_place): the incremental cache works only
+             there. */
+          ~in_place: bool,
+          /* The type of the ascription pushed into `exp`, if one was
+             (Transition.pushed_ascription) */
+          ~ascribed: option(Typ.t)=None,
           ~delegations: delegations,
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
@@ -142,10 +149,9 @@ let rec evaluate =
    * collector short-circuit. current_top_id = None ⇒ no outbox write,
    * so the last program-node publish stands until the next one. */
   let current_top_id =
-    if (List.is_empty(call_stack)
-        && EvalInfo.is_program_node(expr_id, eval_info)) {
+    if (in_place && EvalInfo.is_program_node(expr_id, eval_info)) {
       Some(expr_id);
-    } else if (List.is_empty(call_stack)) {
+    } else if (in_place) {
       None;
     } else {
       current_top_id;
@@ -182,6 +188,7 @@ let rec evaluate =
           ~reuse_map,
           ~in_closure?,
           ~call_stack,
+          ~in_place,
           ~delegations,
           ~parent_state=state,
           ~current_top_id,
@@ -224,10 +231,12 @@ let rec evaluate =
     state := new_state;
     update_outbox_current(state^);
 
-    /* No incremental cache inside a call (IncrEval.caches_here), so
-     * nothing downstream consumes the map there: skip the update. */
+    let in_place = in_place && Option.for_all(kind, ~f=stays_in_place);
+
+    /* Out of place there is no incremental cache, so nothing downstream
+     * consumes the map: skip the update. */
     let body_reuse_map =
-      if (!track_reuse || !IncrEval.caches_here(call_stack)) {
+      if (!track_reuse || !in_place) {
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
@@ -237,7 +246,14 @@ let rec evaluate =
         );
       };
 
-    Trampoline.return((is_finished, call_stack, body_reuse_map, kind, next));
+    Trampoline.return((
+      is_finished,
+      call_stack,
+      in_place,
+      body_reuse_map,
+      kind,
+      next,
+    ));
   };
 
   // Do the above but until the expression is final
@@ -252,7 +268,14 @@ let rec evaluate =
         exp: DHExp.t,
       ) => {
     let outer_stack = call_stack;
-    let.trampoline (is_finished, call_stack, body_reuse_map, kind, next) =
+    let.trampoline (
+      is_finished,
+      call_stack,
+      in_place,
+      body_reuse_map,
+      kind,
+      next,
+    ) =
       eval_1_effects(
         ~reuse_map,
         ~in_closure?,
@@ -296,6 +319,9 @@ let rec evaluate =
             ~reuse_map=body_reuse_map,
             ~in_closure?,
             ~call_stack,
+            ~in_place,
+            ~ascribed=
+              Option.bind(kind, ~f=kind => pushed_ascription(kind, exp)),
             ~delegations,
             ~parent_state=state,
             ~current_top_id,
@@ -398,10 +424,11 @@ let rec evaluate =
         exp: DHExp.t,
       )
       : Trampoline.t(DHExp.t) =>
-    if (!IncrEval.caches_here(call_stack) || delegations.operands) {
-      /* inside a call: reuse_check refuses and no entry is recorded, so
-         the result passes straight through, with no bind. Operands evaluated
-         again have their entry, with the samples, from the first time. */
+    if (!in_place) {
+      /* no entry is reused or recorded, so the result passes straight
+         through, with no bind. Operands evaluated again (delegations) are
+         not in place either: they have their entry, with the samples, from
+         the first time. */
       eval_3_record_probe_sample(
         ~call_stack,
         ~delegations,
@@ -413,10 +440,10 @@ let rec evaluate =
     } else {
       switch (
         IncrEval.reuse_check(
-          ~call_stack,
           ~prev,
           ~reuse_map,
           ~eval_info,
+          ~ascribed,
           ~id=expr_id,
         )
       ) {
@@ -455,16 +482,17 @@ let rec evaluate =
         switch (EvalInfo.find_opt(expr_id, eval_info)) {
         | None => Trampoline.return(final_value)
         | Some({
-            elab_term: prev_elab,
-            co_ctx,
+            program_term: prev_elab,
+            names,
             probe_targets: prev_probe_targets,
             _,
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_elab,
+            prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
-                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
+                IncrEval.restrict_to_vars(reuse_map, names),
               ),
             prev_probe_targets,
             value:
@@ -487,12 +515,12 @@ let rec evaluate =
 
   /* [PERF] Where the incremental cache works, each expression collects
      its own state, which eval_4_reuse records in its entry and a reuse
-     replays; inside a call the caller's state is shared. The open spans are
-     not its own, but it can tell of the one that it continues: the call that
-     a delegating step rebuilt is entered here. */
+     replays; elsewhere (inside a call, say) the caller's state is shared. The
+     open spans are not its own, but it can tell of the one that it continues:
+     the call that a delegating step rebuilt is entered here. */
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
-    if (IncrEval.caches_here(call_stack)) {
+    if (in_place) {
       let inner_state =
         ref({
           ...EvaluatorState.empty_at(parent_state^.step_count),
@@ -602,6 +630,7 @@ let prepare_evaluation =
       ~track_reuse,
       ~eval_info,
       ~call_stack=CallStack.empty,
+      ~in_place=true,
       ~delegations=no_delegations,
       ~reuse_map,
       ~reused_ids,
