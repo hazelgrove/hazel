@@ -263,8 +263,15 @@ let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
 /* A pattern with a constructor of [ty], if it has any */
 and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   open QCheck.Gen;
+  /* An entry whose label may not be the value's, as a hole in its place may
+     not, is a hole with the entry's own constraint in it. */
+  let entry = ty =>
+    oneof_weighted([
+      (5, gen_pat(ty)),
+      (1, map(p => C.Hole(Some(p)), gen_pat(ty))),
+    ]);
   let tuple = tys =>
-    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
+    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=entry)));
   switch (ty) {
   | Bool => oneof_list([C.true_, C.false_])
   | Int => map(big, int_range(-1, 1))

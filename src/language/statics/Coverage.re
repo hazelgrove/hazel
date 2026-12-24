@@ -1207,7 +1207,8 @@ module CheckMatrix: CheckMatrix = {
      how the pattern holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10):
      its own holes count as wildcards, and those of the rows before it as
      refuted. As a row with a refuted part matches nothing, only the rows
-     without a hole count as rows before. */
+     without a hole count as rows before. An entry whose label may not be the
+     value's, as it or the value's is not known, is a hole too (Statics). */
   let redundant_rows = (m: Matrix.t, col_tys: list(Typ.t)): redundant_rows => {
     let (with_hole, complete) =
       List.partition_tf(m, ~f=row =>

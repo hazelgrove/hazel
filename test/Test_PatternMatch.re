@@ -35,34 +35,112 @@ module Laws = {
     | Bool
     | Sum
     | List(ty)
-    | Pair(ty, ty);
+    | Pair(ty, ty)
+    /* A tuple whose entries have these labels */
+    | Labeled(list((label, ty)))
+  /* A name, `_`, `?` for a hole, or none written */
+  and label = string;
 
   type pat =
     | Leaf(Language.Pat.t)
     | Node(list(Language.Pat.t) => Language.Pat.t, list(pat))
     /* Some form of hole, and patterns of its type to fill it with */
-    | Hole(Language.Pat.t, list(pat));
+    | Hole(Language.Pat.t, list(pat))
+    /* The labels of a tuple, and ways to fill those that are holes */
+    | Entries(list(label), list(list(label)), list(pat));
 
   let num_fillings = 4;
 
+  let to_label = (label: label): option(Language.Label.t) =>
+    switch (label) {
+    | "" => None
+    | "?" => Some(Label.empty_hole())
+    | "_" => Some(Label.explicit_non_label())
+    | name => Some(Label.label(name))
+    };
+
+  let written = (labels, _) => labels;
   let rec to_pat =
-          (~hole: (Language.Pat.t, list(pat)) => Language.Pat.t, p: pat)
+          (
+            ~hole: (Language.Pat.t, list(pat)) => Language.Pat.t,
+            ~labels: (list(label), list(list(label))) => list(label),
+            p: pat,
+          )
           : Language.Pat.t =>
     switch (p) {
     | Leaf(p) => p
-    | Node(mk, ps) => mk(List.map(ps, ~f=to_pat(~hole)))
+    | Node(mk, ps) => mk(List.map(ps, ~f=to_pat(~hole, ~labels)))
     | Hole(p, fillings) => hole(p, fillings)
+    | Entries(ls, fillings, ps) =>
+      Pat.tuple_entries(
+        List.map2_exn(
+          labels(ls, fillings),
+          ps,
+          ~f=(l, p) => {
+            let p = to_pat(~hole, ~labels, p);
+            switch (to_label(l)) {
+            | Some(l) => Pat.labeled'(l, p)
+            | None => Unlabeled(p)
+            };
+          },
+        ),
+      )
     };
-  let with_holes = to_pat(~hole=(p, _) => p);
-  let with_wilds = to_pat(~hole=(_, _) => Pat.wild());
+  let with_holes = to_pat(~hole=(p, _) => p, ~labels=written);
+  let with_wilds = to_pat(~hole=(_, _) => Pat.wild(), ~labels=written);
   let filled = (i: int) =>
-    to_pat(~hole=(_, fillings) => with_holes(List.nth_exn(fillings, i)));
+    to_pat(
+      ~hole=(_, fillings) => with_holes(List.nth_exn(fillings, i)),
+      ~labels=(_, fillings) => List.nth_exn(fillings, i),
+    );
+
+  let rec product = (choices: list(list('a))): list(list('a)) =>
+    switch (choices) {
+    | [] => [[]]
+    | [xs, ...rest] =>
+      let rest = product(rest);
+      List.concat_map(xs, ~f=x => List.map(rest, ~f=xs => [x, ...xs]));
+    };
+
+  /* Every way to put one of [fills] for each hole among a tuple's labels. No
+     tuple has a name twice. */
+  let fill_labels = (~fills: list(label), labels: list(label)) =>
+    product(List.map(labels, ~f=l => String.equal(l, "?") ? fills : [l]))
+    |> List.filter(~f=labels =>
+         !
+           List.contains_dup(
+             List.filter(labels, ~f=l =>
+               !List.mem(["", "_", "?"], l, ~equal=String.equal)
+             ),
+             ~compare=String.compare,
+           )
+       );
+  let names = ["a", "b", "c", "_"];
+
+  /* The pattern with its label holes filled in every way, and its other holes
+     as they are */
+  let rec label_fillings = (p: pat): list(pat) =>
+    switch (p) {
+    | Leaf(_)
+    | Hole(_) => [p]
+    | Node(mk, ps) =>
+      product(List.map(ps, ~f=label_fillings))
+      |> List.map(~f=ps => Node(mk, ps))
+    | Entries(labels, _, ps) =>
+      let pss = product(List.map(ps, ~f=label_fillings));
+      List.concat_map(fill_labels(~fills=names, labels), ~f=labels =>
+        List.map(pss, ~f=ps => Entries(labels, [], ps))
+      );
+    };
 
   let rec has_hole = (p: pat): bool =>
     switch (p) {
     | Leaf(_) => false
     | Node(_, ps) => List.exists(ps, ~f=has_hole)
     | Hole(_) => true
+    | Entries(labels, _, ps) =>
+      List.mem(labels, "?", ~equal=String.equal)
+      || List.exists(ps, ~f=has_hole)
     };
 
   /* Payload types of the constructors of `Sum` */
@@ -106,6 +184,19 @@ module Laws = {
           gen_value(ty1),
           gen_value(ty2),
         )
+      | Labeled(entries) =>
+        map(
+          vs =>
+            Exp.tuple_entries(
+              List.map2_exn(entries, vs, ~f=((l, _), v) =>
+                switch (to_label(l)) {
+                | Some(l) => Exp.labeled'(l, v)
+                | None => Unlabeled(v)
+                }
+              ),
+            ),
+          flatten_list(List.map(entries, ~f=((_, ty)) => gen_value(ty))),
+        )
       }
     )(
       st,
@@ -146,6 +237,35 @@ module Laws = {
         ])
       | Pair(ty1, ty2) =>
         node(ps => Pat.tuple(ps), [sub(0, ty1), sub(1, ty2)])
+      | Labeled(entries) =>
+        /* mostly the value's labels, in its order */
+        let* entries =
+          oneof_weighted([
+            (3, return(entries)),
+            (1, return(List.rev(entries))),
+          ]);
+        let label = l =>
+          oneof_weighted(
+            [(4, return(l)), (1, return("_")), (1, return("c"))]
+            @ (List.length(entries) > 1 ? [(1, return(""))] : [])
+            @ (holes ? [(5, return("?"))] : []),
+          );
+        let* labels =
+          flatten_list(List.map(entries, ~f=((l, _)) => label(l)));
+        /* no tuple has a name twice */
+        let labels =
+          List.folding_map(labels, ~init=[], ~f=(seen, l) =>
+            String.equal(l, "c") && List.mem(seen, l, ~equal=String.equal)
+              ? (seen, "_") : ([l, ...seen], l)
+          );
+        /* a hole may also stay one */
+        let fillings = fill_labels(~fills=["?", ...names], labels);
+        let* fillings =
+          list_size(return(num_fillings), oneof_list(fillings));
+        map(
+          ps => Entries(labels, fillings, ps),
+          flatten_list(List.mapi(entries, ~f=(i, (_, ty)) => sub(i, ty))),
+        );
       };
     let hole =
       map2(
@@ -171,7 +291,7 @@ module Laws = {
     );
   };
 
-  let types = [
+  let small_types = [
     Int,
     Sum,
     List(Int),
@@ -179,9 +299,22 @@ module Laws = {
     Pair(Sum, List(Bool)),
     List(Pair(Int, Sum)),
     Pair(Pair(Int, Int), Int),
+    Labeled([("a", Int)]),
+    Labeled([("_", Int)]),
+    Labeled([("a", Int), ("b", Int)]),
+    Labeled([("", Int), ("b", Int)]),
+    Labeled([("a", Int), ("b", Sum)]),
+    Labeled([("a", Labeled([("a", Int), ("b", Int)])), ("b", Int)]),
+    List(Labeled([("a", Int), ("b", Bool)])),
   ];
+  let types =
+    small_types
+    @ [
+      Labeled([("a", Int), ("b", Int), ("c", Int)]),
+      Labeled([("a", Int), ("", Int), ("b", Int)]),
+    ];
 
-  let arb: QCheck.arbitrary((pat, Language.Exp.t)) =
+  let arb = (types: list(ty)): QCheck.arbitrary((pat, Language.Exp.t)) =>
     QCheck.make(
       ~print=
         ((p, v)) =>
@@ -207,10 +340,10 @@ module Laws = {
     | DoesNotMatch => result
     };
 
-  let law = (name, holds) =>
+  let law = (~types=types, name, holds) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      QCheck.Test.make(~name, ~count=5000, arb, holds),
+      QCheck.Test.make(~name, ~count=5000, arb(types), holds),
     );
 
   let tests = [
@@ -226,16 +359,34 @@ module Laws = {
         )
       }
     ),
-    /* Fig. 9 on values: undecided if the rest of the pattern matches, and
-       only then. */
-    law("A match is undecided only if it depends on a hole", ((p, v)) =>
-      equal_match_result(
-        matches(with_holes(p), v),
-        switch (matches(with_wilds(p), v)) {
-        | Matches(_) when has_hole(p) => IndetMatch
-        | (Matches(_) | DoesNotMatch | IndetMatch) as result => result
-        },
-      )
+    /* Fig. 9 on values: undecided if the rest of the pattern matches with some
+       filling of the label holes, or waits for a type, and only then. Of
+       tuples with three entries or more, only what each entry alone rules out
+       is found, so they are not here. */
+    law(
+      ~types=small_types,
+      "A match is undecided only if it depends on a hole",
+      ((p, v)) => {
+        let results =
+          List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
+        let refuted =
+          List.for_all(
+            results,
+            ~f=
+              fun
+              | DoesNotMatch => true
+              | Matches(_)
+              | IndetMatch => false,
+          );
+        let result = matches(with_holes(p), v);
+        if (refuted) {
+          equal_match_result(result, DoesNotMatch);
+        } else if (has_hole(p)) {
+          equal_match_result(result, IndetMatch);
+        } else {
+          List.for_all(results, ~f=equal_match_result(result));
+        };
+      },
     ),
   ];
 };

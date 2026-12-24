@@ -6,7 +6,9 @@
      why not: a failed cast, or a label that is still a hole. At type `?` it
      ends in some value, unless one of type `?` has not got what is asked of
      it.
-   - Coverage: an arm marked Redundant never gives the result.
+   - Coverage: an arm marked Redundant never gives the result, whatever the label
+     holes of the arms are filled with. Of arms with more than two holes, whose
+     fillings are many, only the program as it is is run.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
    - Filling: if a program with a label hole gives a finished value, every
@@ -339,18 +341,40 @@ let soundness = (~stops=false, src: string): verdict => {
   };
 };
 
+/* The value of a program without errors, whatever its form; None if it has
+   some */
+let result = (src: string): option(Exp.t) => {
+  let (map, elab) = statics(parse_exp(src));
+  has_errors(map) ? None : Some(evaluate(elab));
+};
+
+/* Every way to fill the label holes of a program */
+let rec fills = (src: string): list(string) =>
+  switch (String.substr_index(src, ~pattern="?=")) {
+  | None => [src]
+  | Some(_) =>
+    List.concat_map(["a", "b", "c", "_"], ~f=label =>
+      fills(
+        String.substr_replace_first(src, ~pattern="?=", ~with_=label ++ "="),
+      )
+    )
+  };
+
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
-  let src =
+  let program = arms =>
     Printf.sprintf(
       "let f = fun (x : %s) -> case x %s end in f(%s : ?)",
       ty,
-      String.concat(
-        ~sep=" ",
-        List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
-      ),
+      arms,
       arg,
     );
+  let arms =
+    String.concat(
+      ~sep=" ",
+      List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
+    );
+  let src = program(arms);
   let exp = parse_exp(src);
   let (map, elab) = statics(exp);
   if (has_errors(map)) {
@@ -377,16 +401,39 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
           },
         exp,
       );
-    let result = evaluate(elab);
-    let runs = i =>
-      switch (Exp.strip_wrappers(result).term) {
+    let runs = (v, i) =>
+      switch (Exp.strip_wrappers(v).term) {
       | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(i))
       | _ => false
       };
-    switch (List.findi(redundant^, ~f=(i, marked) => marked && runs(i))) {
-    | Some((i, _)) =>
+    let marked_and_run = v =>
+      List.findi(redundant^, ~f=(i, marked) => marked && runs(v, i));
+    let filled =
+      List.exists(redundant^, ~f=Fn.id)
+      && List.length(
+           String.substr_index_all(arms, ~may_overlap=false, ~pattern="?="),
+         )
+      <= 2
+        ? List.map(fills(arms), ~f=program)
+          |> List.filter(~f=src' => !String.equal(src, src'))
+        : [];
+    let results =
+      [(src, Some(evaluate(elab)))]
+      @ List.map(filled, ~f=src => (src, result(src)));
+    switch (
+      List.find_map(results, ~f=((src', v)) =>
+        Option.bind(v, ~f=marked_and_run)
+        |> Option.map(~f=((i, _)) => (src', i))
+      )
+    ) {
+    | Some((src', i)) =>
       Fails(
-        Printf.sprintf("`%s` marks arm %d Redundant, and runs it", src, i),
+        Printf.sprintf(
+          "`%s` marks arm %d Redundant, and `%s` runs it",
+          src,
+          i,
+          src',
+        ),
       )
     | None => Holds
     };
@@ -423,13 +470,6 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
   } else {
     Fails(Printf.sprintf("`%s` gives %s, not %d", src, show(v), taken));
   };
-};
-
-/* The value of a program without errors, whatever its form; None if it has
-   some */
-let result = (src: string): option(Exp.t) => {
-  let (map, elab) = statics(parse_exp(src));
-  has_errors(map) ? None : Some(evaluate(elab));
 };
 
 /* If the first program gives a finished value, so does the second, and the
@@ -580,23 +620,9 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Every way to fill the label holes of a program. A fill that repeats a label
-   leaves a mark, so what is said of it is nothing. */
+/* A fill that repeats a label leaves a mark, so what is said of it is
+   nothing. */
 let filling = (src: string): verdict => {
-  let rec fills = src =>
-    switch (String.substr_index(src, ~pattern="?=")) {
-    | None => [src]
-    | Some(_) =>
-      List.concat_map(["a", "b", "c", "_"], ~f=label =>
-        fills(
-          String.substr_replace_first(
-            src,
-            ~pattern="?=",
-            ~with_=label ++ "=",
-          ),
-        )
-      )
-    };
   let verdicts =
     switch (result(src)) {
     | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
@@ -2284,6 +2310,13 @@ let tests = (
           ),
       list_arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
+    ),
+    /* 3419: the last arm was marked, and ran */
+    holds("Two arms with one label in either place leave others", () =>
+      coverage(["(b=p0, p1)", "(p0, b=p1)", "_"], "(a=1, c=1)", "(?, ?)")
+    ),
+    holds("A label hole may be filled with another label", () =>
+      coverage(["(?=p0, b=p1)", "(a=p0, b=p1)", "_"], "(a=1, b=1)", "?")
     ),
     /* 2782/F130: the second arm was marked, and ran */
     holds("What one element is said to be is not known of the next", () =>

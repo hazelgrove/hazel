@@ -73,6 +73,52 @@ let programs: list((string, string, option(string))) = [
     "case 1::[] | [] => false | ?::?::[] => false | x::[] => true | _ => false end",
     Some("true"),
   ),
+  /* A hole in the place of a label (3419/F1) */
+  (
+    "label hole",
+    "let f : ? -> Int = fun t -> case t | (?=x, b=y) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("case (a=1, b=2) | (?=x, b=y) => (1 : Int) | _ => (2 : Int) end"),
+  ),
+  (
+    "label hole, filled with a",
+    "let f : ? -> Int = fun t -> case t | (a=x, b=y) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("1"),
+  ),
+  (
+    "label hole, filled with c",
+    "let f : ? -> Int = fun t -> case t | (c=x, b=y) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("2"),
+  ),
+  (
+    "label hole beside a mismatch",
+    "let f : ? -> Int = fun t -> case t | (?=x, b=5) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("2"),
+  ),
+  (
+    "label hole of an entry that matches no other",
+    "let f : ? -> Int = fun t -> case t | (?=5, b=y) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("2"),
+  ),
+  (
+    "label holes that may be filled to match in another order",
+    "let f : ? -> Int = fun t -> case t | (?=2, ?=1) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("case (a=1, b=2) | (?=2, ?=1) => (1 : Int) | _ => (2 : Int) end"),
+  ),
+  (
+    "label holes, filled so",
+    "let f : ? -> Int = fun t -> case t | (b=2, a=1) => 1 | _ => 2 end in f((a=1, b=2))",
+    Some("1"),
+  ),
+  (
+    "label hole at a known type",
+    "case (a=1, b=2) | (?=x, b=y) => 1 | _ => 2 end",
+    None,
+  ),
+  (
+    "label hole in the value, beside a mismatch",
+    "let f : ? -> Int = fun t -> case t | (a=x, b=5) => 1 | _ => 2 end in f((?=1, b=2))",
+    Some("2"),
+  ),
   /* let */
   ("let", "let ? = 5 in 1", None),
   (
@@ -241,6 +287,11 @@ let probe_tests =
       "probe on the same variable without the hole",
       "let (^^probe(x), _) = (1, 2) in x",
       [(0, ["1"])],
+    ),
+    probe_line_test(
+      "probe on a variable beside a label hole",
+      "case (a=1, b=2) | (?=x, b=^^probe(y)) => y end",
+      [(0, [])],
     ),
     probe_line_test(
       "probe on the whole pattern",
