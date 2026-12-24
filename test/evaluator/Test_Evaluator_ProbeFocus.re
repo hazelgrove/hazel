@@ -3217,6 +3217,55 @@ classify(5)|},
       },
     ),
     test_case(
+      "Shown.of_run scales linearly with the depth of a pinned recursion",
+      `Quick,
+      () => {
+        let time_shown = n => {
+          let code =
+            Printf.sprintf(
+              "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(%d) in\nlet s = g(1) in\nr + s",
+              n,
+            );
+          let t = At_caret.in_f(~row=1, code);
+          let samples =
+            samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
+          let deep = enclosing_call(List.nth_exn(samples, n / 2));
+          let in_g =
+            t |> At_caret.pin(deep) |> At_caret.move(4, 5) |> At_caret.finish;
+          At_caret.has_pin("pinned in g", Some(deep), in_g);
+          let ed = Live.editor(in_g);
+          let f1 = ed.z.refractors.sample_focus;
+          let f2 = {
+            ...f1,
+            index: max(0, f1.index - 1),
+          };
+          let f3 = {
+            ...f1,
+            index: max(0, f1.index - 2),
+          };
+          let t0 = Stdlib.Sys.time();
+          for (_ in 1 to 100) {
+            ignore(Shown.of_run(f1, ed.dynamics));
+            ignore(Shown.of_run(f2, ed.dynamics));
+            ignore(Shown.of_run(f3, ed.dynamics));
+          };
+          Stdlib.Sys.time() -. t0;
+        };
+        let t200 = time_shown(200);
+        let t1600 = time_shown(1600);
+        check(
+          bool,
+          Printf.sprintf(
+            "Shown.of_run at depth 800 (%.4fs) vs depth 100 (%.4fs) is sub-quadratic",
+            t1600,
+            t200,
+          ),
+          true,
+          Float.(t1600 < 20.0 *. max(t200, 0.005)),
+        );
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {
