@@ -422,53 +422,68 @@ let rep = (~step_limit, ~fresh): rep => {
 };
 
 let measure =
-    (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
+    (~reps, ~budget_ms, ~step_limit, scenario, path: string)
+    : (outcome, option(int)) => {
   let load = () => scenario == Last ? parse(path) : parse_text(fixture);
-  try(
-    switch (load()) {
-    | None => Unparsed
-    | Some(original) =>
-      switch (literal(scenario, original)) {
-      | None => NoLiteral
-      | Some((_, from, to_)) =>
-        let fresh = () =>
-          switch (load()) {
-          | Some((parsed, ids) as input) =>
-            switch (literal(scenario, input)) {
-            | Some((target, _, to_)) => (
-                parsed.term,
-                edit(scenario, ~target, ~to_, parsed.term),
-                ids,
-              )
-            | None => failwith("perf_incr: a second parse differs")
-            }
-          | None => failwith("perf_incr: a second parse failed")
-          };
-        let start = now();
-        let first = rep(~step_limit, ~fresh);
-        let rec go = (remaining, acc) =>
-          if (remaining == 0 || now() -. start >= budget_ms) {
-            List.rev(acc);
-          } else {
-            let next = rep(~step_limit, ~fresh);
-            if (next.counts != first.counts) {
-              failwith("inconsistent counts across repetitions");
+  let errors = ref(None);
+  let outcome =
+    try(
+      switch (load()) {
+      | None => Unparsed
+      | Some((parsed: MakeTerm.t, _) as original) =>
+        /* How many static errors the program as written has, syntax this
+           build does not know among them. The report runs the base on the
+           head's programs, and a base with more errors than the head is not
+           evaluating the same program. */
+        errors :=
+          Some(
+            StandaloneProgram.statics_and_elab(parsed.term)
+            |> fst
+            |> Statics.Map.error_ids
+            |> List.length,
+          );
+        switch (literal(scenario, original)) {
+        | None => NoLiteral
+        | Some((_, from, to_)) =>
+          let fresh = () =>
+            switch (load()) {
+            | Some((parsed, ids) as input) =>
+              switch (literal(scenario, input)) {
+              | Some((target, _, to_)) => (
+                  parsed.term,
+                  edit(scenario, ~target, ~to_, parsed.term),
+                  ids,
+                )
+              | None => failwith("perf_incr: a second parse differs")
+              }
+            | None => failwith("perf_incr: a second parse failed")
             };
-            go(remaining - 1, [next, ...acc]);
-          };
-        Measured({
-          literal:
-            scenario == Structural
-              ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
-          reps: go(reps - 1, [first]),
-          counts: first.counts,
-        });
+          let start = now();
+          let first = rep(~step_limit, ~fresh);
+          let rec go = (remaining, acc) =>
+            if (remaining == 0 || now() -. start >= budget_ms) {
+              List.rev(acc);
+            } else {
+              let next = rep(~step_limit, ~fresh);
+              if (next.counts != first.counts) {
+                failwith("inconsistent counts across repetitions");
+              };
+              go(remaining - 1, [next, ...acc]);
+            };
+          Measured({
+            literal:
+              scenario == Structural
+                ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
+            reps: go(reps - 1, [first]),
+            counts: first.counts,
+          });
+        };
       }
-    }
-  ) {
-  | Unmeasured(outcome) => outcome
-  | e => Failed(Printexc.to_string(e))
-  };
+    ) {
+    | Unmeasured(outcome) => outcome
+    | e => Failed(Printexc.to_string(e))
+    };
+  (outcome, errors^);
 };
 
 let status = outcome =>
@@ -482,25 +497,6 @@ let status = outcome =>
   | FailedTest => "failed-test"
   | Mismatch(reason) => "mismatch: " ++ reason
   | Failed(msg) => "error: " ++ msg
-  };
-
-/* How many static errors the program as written has, syntax this build
-   does not know among them. The report runs the base on the head's
-   programs, and a base with more errors than the head is not evaluating the
-   same program. */
-let static_errors = (scenario, path: string): option(int) =>
-  try(
-    Option.map(
-      ((parsed: MakeTerm.t, _)) =>
-        StandaloneProgram.statics_and_elab(parsed.term)
-        |> fst
-        |> Statics.Map.error_ids
-        |> List.length,
-      scenario == Last ? parse(path) : parse_text(fixture),
-    )
-  ) {
-  /* the measurement meets the same exception and reports it */
-  | _ => None
   };
 
 let json_of_outcome =
@@ -624,7 +620,7 @@ let () = {
     |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
-         let outcome =
+         let (outcome, errors) =
            measure(~reps, ~budget_ms, ~step_limit, scenario, path);
          Printf.eprintf(
            "%s\n%!",
@@ -646,7 +642,7 @@ let () = {
            | Failed(_) => status(outcome)
            },
          );
-         json_of_outcome(path, static_errors(scenario, path), outcome);
+         json_of_outcome(path, errors, outcome);
        });
   let json =
     `Assoc([
