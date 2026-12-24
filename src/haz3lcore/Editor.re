@@ -169,8 +169,26 @@ module Update = {
     && Action.is_edit(a)
     && (
       switch (a) {
-      | Buffer(Clear | Set(LLM(_))) => false
-      | _ => true
+      | Buffer(Clear | Set(LLM(_)))
+      | Copy
+      | Move(_)
+      | Select(_)
+      | Unselect(_) => false
+      | Buffer(Accept | Set(TyDi))
+      | Reparse
+      | Paste(_)
+      | Cut
+      | Project(_)
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_, _)
+      | ToggleLineComment
+      | Structural(_) => true
       }
     )
     && can_offer_tydi(z);
