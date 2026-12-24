@@ -59,7 +59,6 @@ module Persist: {
   let meta_key: string => string;
   let slide_key: (string, string) => string;
   let agent_key: (string, string) => string;
-  let is_agent_key: string => bool;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
   let save_chats: (string, Model.t) => unit;
@@ -69,7 +68,11 @@ module Persist: {
   let load_agent: (string, string) => option(Agent.Persistent.t);
   let last_saved_agent: Core.Hashtbl.t(string, Agent.Model.t);
   let last_agent_save_ts: Core.Hashtbl.t(string, float);
-  let save_current: (string, Model.t) => unit;
+  /* `~autosave` spaces out the saves of a conversation in progress. */
+  let save_current: (~autosave: bool, string, Model.t) => unit;
+  /* Saves what went off screen or changed there when `from` became the
+     given model. */
+  let save_left: (string, ~from: Model.t, Model.t) => unit;
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:
     (
@@ -83,11 +86,20 @@ module Persist: {
   /* `restored`, a state from the undo history, with the assistant of each slide
      as it is now: `live`, if the page shows this mode, or else storage. */
   let with_present_chats:
-    (string, ~live: option(Model.t), ~full_import: bool, Model.t) => Model.t;
+    (string, ~live: option(Model.t), Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
 };
+/* Opens the text of a share link, without writing over any scratchpad. */
+let add_shared:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~name: string,
+    ~text: string,
+    Model.t
+  ) =>
+  Model.t;
 let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -107,6 +119,7 @@ module Update: {
     | RenameSlide
     | DeleteSlide;
   let export_scratch_slide: Model.t => unit;
+  let share_params: Scratchpad.t => list((string, option(string)));
   let encode_scratch_slide: Model.t => unit;
   let prompt_slide_name:
     (

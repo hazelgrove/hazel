@@ -31,7 +31,7 @@ module Model = {
     | Config(_) => model
     };
 
-  let with_present_chats = (~from: t, ~full_import, model: t): t =>
+  let with_present_chats = (~from: t, model: t): t =>
     switch (model) {
     | Scratch(m) =>
       let live =
@@ -42,14 +42,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Scratch(
-        ScratchMode.Persist.with_present_chats(
-          "scratch",
-          ~live,
-          ~full_import,
-          m,
-        ),
-      );
+      Scratch(ScratchMode.Persist.with_present_chats("scratch", ~live, m));
     | Documentation(m) =>
       let live =
         switch (from) {
@@ -59,9 +52,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Documentation(
-        ScratchMode.Persist.with_present_chats("doc", ~live, ~full_import, m),
-      );
+      Documentation(ScratchMode.Persist.with_present_chats("doc", ~live, m));
     | Tutorial(_)
     | Exercises(_)
     | Config(_) => model
@@ -327,31 +318,58 @@ module Store = {
     };
   };
 
-  let save = (~instructor_mode, model: Model.t) => {
+  let save = (~autosave=false, ~instructor_mode, model: Model.t) => {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
-      ScratchMode.Persist.save_current("scratch", m);
+      ScratchMode.Persist.save_current(~autosave, "scratch", m);
     | Model.Documentation(m) =>
       StoreMode.save(Documentation);
-      ScratchMode.Persist.save_current("doc", m);
+      ScratchMode.Persist.save_current(~autosave, "doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
       TutorialsMode.Store.save(~instructor_mode, m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
-      ExercisesMode.Store.save(~instructor_mode, m);
+      ExercisesMode.Store.save(m);
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
 
+  /* What leaves the screen is saved. Autosave covers only what is on screen,
+     so this runs wherever `to_` replaces `from` there: History.leave. */
+  let save_left = (~instructor_mode, ~from: Model.t, to_: Model.t) =>
+    if (!phys_equal(from, to_)) {
+      switch (from, to_) {
+      | (Scratch(from), Scratch(to_)) =>
+        ScratchMode.Persist.save_left("scratch", ~from, to_)
+      | (Documentation(from), Documentation(to_)) =>
+        ScratchMode.Persist.save_left("doc", ~from, to_)
+      | (Tutorial(from), Tutorial(to_)) =>
+        TutorialsMode.Store.save_left(~instructor_mode, ~from, to_)
+      | (Exercises(from), Exercises(to_)) =>
+        ExercisesMode.Store.save_left(~from, to_)
+      /* Autosave saves every config slide, on screen or not. */
+      | (Config(_), Config(_)) => ()
+      /* `_` is any mode but `from`'s, which the cases above took: that mode is
+         gone from the screen, whatever replaced it. */
+      | (
+          Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+          _,
+        ) =>
+        save(~instructor_mode, from)
+      };
+    };
+
   /* The list of slides, and the one on screen. */
   let save_slides = (model: Model.t) =>
     switch (model) {
-    | Model.Scratch(m) => ScratchMode.Persist.save_current("scratch", m)
-    | Model.Documentation(m) => ScratchMode.Persist.save_current("doc", m)
+    | Model.Scratch(m) =>
+      ScratchMode.Persist.save_current(~autosave=false, "scratch", m)
+    | Model.Documentation(m) =>
+      ScratchMode.Persist.save_current(~autosave=false, "doc", m)
     | Model.Tutorial(_)
     | Model.Exercises(_)
     | Model.Config(_) => ()
@@ -366,18 +384,6 @@ module Store = {
     | Model.Exercises(_)
     | Model.Config(_) => ()
     };
-
-  /* Everything stored but the chats. */
-  let stored_work = (): list((string, string)) =>
-    HazelDB.kv_entries()
-    |> List.filter(~f=((key, _)) => !ScratchMode.Persist.is_agent_key(key));
-
-  let put_back = (work: list((string, string))): unit =>
-    List.iter(work, ~f=((key, value)) =>
-      if (!Option.equal(String.equal, HazelDB.kv_get(key), Some(value))) {
-        HazelDB.kv_save(key, value);
-      }
-    );
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
@@ -869,12 +875,16 @@ module View = {
 
   let top_bar =
       (~globals: Globals.t, ~inject: Update.t => 'a, ~editors: Model.t) => {
+    let current_mode = Model.mode_string(editors);
     let mode_menu = {
       div(
         ~attrs=[Attr.class_("mode-name"), Attr.title("Toggle Mode")],
         [
           select(
             ~attrs=[
+              /* as in EditorModeView.indicator_select: `selected` on an
+                 option does not move a live select */
+              Attr.string_property("value", current_mode),
               Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
@@ -889,16 +899,7 @@ module View = {
               ~f=
                 s =>
                   EditorModeView.option_view(
-                    String.equal(
-                      switch (editors) {
-                      | Scratch(_) => "Scratch"
-                      | Documentation(_) => "Documentation"
-                      | Tutorial(_) => "Tutorial"
-                      | Exercises(_) => "Exercises"
-                      | Config(_) => "Configuration"
-                      },
-                      s,
-                    ),
+                    String.equal(current_mode, s),
                     s,
                   ),
               [

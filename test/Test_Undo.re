@@ -263,6 +263,8 @@ let import_json =
         )
       },
     documentation: "",
+    /* Not a color scheme, so that no theme is applied: Node has none */
+    configuration: "",
     exercise:
       ExercisesMode.Store.sexp_of_exercise_export({
         cur_exercise: ExercisesMode.StoreExerciseKey.default(),
@@ -630,7 +632,7 @@ let import_way_out_test =
               |> Sexplib.Sexp.to_string;
             Editors.StoreMode.save(Scratch);
             let json = import_json(~scratch, settings_of(m));
-            let imported = apply(m, Globals(FinishImportAll(Some(json))));
+            let _ = apply(m, Globals(FinishImportAll(Some(json))));
             let stored =
               ScratchMode.Persist.load_agent("scratch", "Scratchpad 1")
               |> Option.value_exn;
@@ -643,13 +645,6 @@ let import_way_out_test =
             check(
               option(list(string)),
               "the file's list",
-              theirs_listed,
-              listed(),
-            );
-            let _ = apply(imported, undo);
-            check(
-              option(list(string)),
-              "still listed after undo",
               theirs_listed,
               listed(),
             );
@@ -1413,7 +1408,7 @@ let tests = (
       },
     ),
     test_case(
-      "full import undo and redo restore panel, probe, cap and core settings together",
+      "an import replaces panel, probe, cap and core settings together, for good",
       `Quick,
       () => {
         let saved = HazelDB.cache^;
@@ -1449,17 +1444,7 @@ let tests = (
                   Settings.Store.serialize(settings_of(m)),
                 );
               check_settings("import took effect", imported, after);
-              let restored = apply_with_scheduled(after, undo);
-              check_settings(
-                "undo restores all settings",
-                settings_of(m),
-                restored,
-              );
-              check_settings(
-                "redo restores all settings",
-                imported,
-                apply_with_scheduled(restored, redo),
-              );
+              check(int, "there is nothing to undo", 0, undo_len(after));
             },
         );
       },
@@ -2162,141 +2147,12 @@ let tests = (
                      meta.names
                    ),
               );
-              /* Redoing an import that opened Tutorial keeps the imported Scratch slides. */
-              let first_name = List.hd_exn(scratch_names(m));
-              let slide = (name, code) =>
-                ScratchMode.Scratchpad.{
-                  name,
-                  kind:
-                    CodePersist({
-                      editor:
-                        Some(
-                          CellEditor.Model.persist(
-                            scratchpad_of(apply(blank, insert(code))).
-                              editor,
-                          ),
-                        ),
-                      agent: Agent.Persistent.persist(Agent.Utils.init()),
-                    }),
-                };
-              let imported_scratch: ScratchMode.Model.persistent = (
-                0,
-                [slide(first_name, "2"), slide("Imported 2", "3")],
-              );
-              let scratch =
-                imported_scratch
-                |> ScratchMode.Model.sexp_of_persistent
-                |> Sexplib.Sexp.to_string;
-              Editors.StoreMode.save(Tutorial);
-              let json = import_json(~scratch, settings_of(m));
-              let imported =
-                apply(m, Globals(FinishImportAll(Some(json))));
-              let redone = apply(apply(apply(imported, undo), Save), redo);
-              let back = apply(redone, Editors(SwitchMode(Scratch)));
-              check(string, "imported slide 1 code", "2", text_of(back));
-              check(
-                list(string),
-                "imported slide list",
-                [first_name, "Imported 2"],
-                scratch_names(back),
-              );
             },
         );
       },
     ),
     test_case(
-      "redoing an import keeps dormant imported slides and live chats",
-      `Quick,
-      () => {
-        let saved = HazelDB.cache^;
-        HazelDB.cache := Util.Maps.StringMap.empty;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () => {
-              let scratch_names = (m: History.Model.t) =>
-                switch (m.current.editors) {
-                | Scratch(s) => ScratchMode.Model.scratchpad_names(s)
-                | Documentation(_)
-                | Tutorial(_)
-                | Exercises(_)
-                | Config(_) => fail("expected scratch mode")
-                };
-              let blank = mk_model();
-              let two =
-                apply(
-                  apply(blank, insert("1")),
-                  Editors(Scratch(AddSlide)),
-                )
-                |> (m => apply(m, Editors(Scratch(SwitchSlide(0)))));
-              let (first_name, second_name) =
-                switch (scratch_names(two)) {
-                | [a, b, ..._] => (a, b)
-                | []
-                | [_] => fail("expected two scratchpads")
-                };
-              let slide = (name, code) =>
-                ScratchMode.Scratchpad.{
-                  name,
-                  kind:
-                    CodePersist({
-                      editor:
-                        Some(
-                          CellEditor.Model.persist(
-                            scratchpad_of(apply(blank, insert(code))).
-                              editor,
-                          ),
-                        ),
-                      agent: Agent.Persistent.persist(Agent.Utils.init()),
-                    }),
-                };
-              let imported_scratch: ScratchMode.Model.persistent = (
-                1,
-                [slide(first_name, "100"), slide(second_name, "200")],
-              );
-              let scratch =
-                imported_scratch
-                |> ScratchMode.Model.sexp_of_persistent
-                |> Sexplib.Sexp.to_string;
-              let check_case = (label, pre_import) => {
-                Editors.StoreMode.save(Scratch);
-                let json = import_json(~scratch, settings_of(pre_import));
-                let imported =
-                  apply(pre_import, Globals(FinishImportAll(Some(json))));
-                let undone = apply(imported, undo);
-                let id = chat_id(undone);
-                let chatted =
-                  apply(
-                    apply(undone, assistant(llm_reply("Between", id))),
-                    Save,
-                  );
-                let redone = apply(chatted, redo);
-                check(string, label ++ ": slide 2", "200", text_of(redone));
-                let slide0 =
-                  apply(redone, Editors(Scratch(SwitchSlide(0))));
-                check(
-                  string,
-                  label ++ ": dormant slide 1 keeps imported code",
-                  "100",
-                  text_of(slide0),
-                );
-                check(
-                  bool,
-                  label ++ ": dormant slide 1 keeps live chat",
-                  true,
-                  says(slide0, id, "Between"),
-                );
-              };
-              /* Different slide count */
-              check_case("different names", apply(blank, insert("1")));
-              /* Same slide names (dormancy still differs across redo) */
-              check_case("same names", two);
-            },
-        );
-      },
-    ),
-    test_case(
-      "leaving a page stores nothing but chats",
+      "leaving a page stores what was on it, undo on one slide only chats",
       `Quick,
       () => {
         let saved = HazelDB.cache^;
@@ -2310,16 +2166,25 @@ let tests = (
               let m =
                 apply(apply(m, Editors(Scratch(AddSlide))), insert("2"));
               let m = apply(m, assistant(llm_reply("Hello", chat_id(m))));
+              let name =
+                switch (m.current.editors) {
+                | Scratch(s) => List.nth_exn(s.scratchpads, s.current).name
+                | Documentation(_)
+                | Tutorial(_)
+                | Exercises(_)
+                | Config(_) => fail("expected scratch mode")
+                };
               List.iter(
                 [
                   (
                     "switch of the mode",
                     Page.Update.Editors(SwitchMode(Documentation)),
+                    true,
                   ),
-                  ("config slide", Editors(ShowConfig(Shortcuts))),
-                  ("undo", undo),
+                  ("config slide", Editors(ShowConfig(Shortcuts)), true),
+                  ("undo", undo, false),
                 ],
-                ~f=((label, leave): (string, Page.Update.t)) => {
+                ~f=((label, leave, leaves): (string, Page.Update.t, bool)) => {
                   let before = HazelDB.cache^;
                   let after = apply(m, leave) |> (_ => HazelDB.cache^);
                   let written =
@@ -2336,10 +2201,13 @@ let tests = (
                   check(
                     list(string),
                     label,
-                    [],
+                    /* its list was stored when the slide was added */
+                    leaves
+                      ? [ScratchMode.Persist.slide_key("scratch", name)] : [],
                     List.filter(written, ~f=key =>
                       !String.is_suffix(key, ~suffix=":agent")
-                    ),
+                    )
+                    |> List.sort(~compare=String.compare),
                   );
                   HazelDB.cache := before;
                 },
@@ -2397,7 +2265,6 @@ let tests = (
           ScratchMode.Persist.with_present_chats(
             "scratch",
             ~live=Some(renamed),
-            ~full_import=false,
             entry,
           );
         check(
@@ -2484,78 +2351,6 @@ let tests = (
       },
     ),
     test_case(
-      "undoing an import made in a Probes lesson keeps the user's auto-probe",
-      `Quick,
-      () => {
-        module Probes = Test_TutorialProbeSettings;
-        let saved = HazelDB.cache^;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () =>
-              Probes.with_settings((_, _) => {
-                Editors.StoreMode.save(Scratch);
-                let m = mk_model();
-                let user = settings_of(m).autoprobe_mode;
-                let lesson =
-                  TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    Probes.lesson("Probes / Bonus - Sample Colors"),
-                  );
-                let auto = m => ref(settings_of(m).autoprobe_mode);
-                let in_lesson =
-                  apply_with_scheduled(
-                    with_editors(
-                      m,
-                      Tutorial({
-                        current: 0,
-                        exercises: [lesson],
-                      }),
-                    ),
-                    Start,
-                  );
-                Probes.check_settings(
-                  "lesson",
-                  auto(in_lesson),
-                  All,
-                  Many,
-                  Hybrid,
-                );
-                let imported =
-                  apply_with_scheduled(
-                    in_lesson,
-                    Globals(
-                      FinishImportAll(Some(import_json(settings_of(m)))),
-                    ),
-                  );
-                let undone = apply_with_scheduled(imported, undo);
-                Probes.check_settings(
-                  "undo re-enters the lesson",
-                  auto(undone),
-                  All,
-                  Many,
-                  Hybrid,
-                );
-                let left =
-                  apply_with_scheduled(
-                    undone,
-                    Editors(SwitchMode(Scratch)),
-                  );
-                check(
-                  bool,
-                  "leaving restores the user's auto-probe",
-                  true,
-                  Haz3lcore.AutoProbe.equal(
-                    settings_of(left).autoprobe_mode,
-                    user,
-                  ),
-                );
-              }),
-        );
-      },
-    ),
-    test_case(
       "an import that leaves a Probes lesson keeps the imported auto-probe",
       `Quick,
       () => {
@@ -2606,78 +2401,6 @@ let tests = (
                     ),
                   );
                 check_auto("imported", Off, imported);
-                let undone = apply_with_scheduled(imported, undo);
-                let redone = apply_with_scheduled(undone, redo);
-                check_auto("redone", Off, redone);
-              }),
-        );
-      },
-    ),
-    test_case(
-      "undoing an import that opened a Probes lesson keeps the user's auto-probe",
-      `Quick,
-      () => {
-        module Probes = Test_TutorialProbeSettings;
-        let saved = HazelDB.cache^;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () =>
-              Probes.with_settings((_, _) => {
-                Editors.StoreMode.save(Tutorial);
-                let m = apply(mk_model(), set(SetAutoprobe(All)));
-                let other_lesson =
-                  TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    List.find_exn(TutorialSettings.lessons, ~f=s =>
-                      !Tutorial.is_probes_lesson(s)
-                    ),
-                  );
-                let m =
-                  apply_with_scheduled(
-                    with_editors(
-                      m,
-                      Tutorial({
-                        current: 0,
-                        exercises: [other_lesson],
-                      }),
-                    ),
-                    Start,
-                  );
-                let json =
-                  import_json(
-                    ~cur_tutorial=
-                      Tutorial.id_of(
-                        Probes.lesson("Probes / Arithmetic and Holes"),
-                      ),
-                    {
-                      ...settings_of(m),
-                      autoprobe_mode: Off,
-                    },
-                  );
-                let imported =
-                  apply_with_scheduled(
-                    m,
-                    Globals(FinishImportAll(Some(json))),
-                  );
-                Probes.check_settings(
-                  "import opens the lesson",
-                  ref(settings_of(imported).autoprobe_mode),
-                  Off,
-                  Single,
-                  Simple,
-                );
-                let undone = apply_with_scheduled(imported, undo);
-                check(
-                  bool,
-                  "undo restores the user's auto-probe",
-                  true,
-                  Haz3lcore.AutoProbe.equal(
-                    settings_of(undone).autoprobe_mode,
-                    All,
-                  ),
-                );
               }),
         );
       },

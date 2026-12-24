@@ -43,6 +43,24 @@ let key_to_string =
   | Derivation(key) => "DERIVATIONS" ++ Haz3lcore.Id.to_string(key)
   | Exercise(id) => "TUTORIAL" ++ Haz3lcore.Id.to_string(id);
 
+/* The items of `to_` (the current index and all items) that are off screen
+   and that the store may lack, given that everything off screen in `from`
+   is stored: the one that just left the screen, and any that `from` holds
+   differently, since undo and redo can change a slide while moving to
+   another. `same` tells whether two items would be stored alike. */
+let off_screen_unsaved =
+    (
+      ~same=phys_equal,
+      ~from as (left, before): (int, list('a)),
+      (current, items),
+    ) => {
+  let left = List.nth_exn(before, left);
+  List.filteri(items, ~f=(i, item) =>
+    i != current
+    && (same(item, left) || !List.mem(before, item, ~equal=same))
+  );
+};
+
 module F =
        (
          STORE_KIND: {

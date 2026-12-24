@@ -6,15 +6,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
-  /* `focus` is the DOM focus when the entry was made. `full_import` says the
-     entry is an import, which replaces even settings that normally follow the
-     live UI; it stays with the entry as it moves between both stacks.
-     `user_autoprobe` is the user's own auto-probe choice at that time, which
-     `state` does not have while a Probes lesson replaces it.
-
-     `stored_work` is set on a redo entry of an import: the slides and
-     exercises not open in `state` exist only in storage, which autosave writes
-     over once the import is undone.
+  /* `focus` is the DOM focus when the entry was made.
 
      `gone_chats` are those of the slides `state` has and the page it was taken
      for does not (deleted, or an addition undone). `state` holds no chats, and
@@ -23,9 +15,6 @@ module Model = {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
-    full_import: bool,
-    user_autoprobe: Haz3lcore.AutoProbe.t,
-    stored_work: option(list((string, string))),
     gone_chats: list((string, Agent.Persistent.t)),
   };
 
@@ -65,17 +54,12 @@ module Update = {
      The assistant's state is always the present one: an entry holds none (see
      `entry_state`). So is which title, module name and prompt editors are open.
 
-     Undoing an ordinary edit also keeps the live panel choices and
-     explanation choices: changing them takes no undo step, so the snapshot's
-     are only out of date. An import did replace them, so undoing one puts them
-     back. */
-  let keep_environment =
-      (~from: Model.state, ~full_import, state: Model.state): Model.state => {
+     They also keep the live panel choices and explanation choices: changing
+     them takes no undo step, so the snapshot's are only out of date. */
+  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
     let settings =
-      full_import
-        ? Settings.Model.without_hover(g.settings)
-        : Settings.Model.keep_non_undoable(~from=f.settings, g.settings);
+      Settings.Model.keep_non_undoable(~from=f.settings, g.settings);
     let visible_rows =
       String.equal(
         Editors.Model.editor_key(from.editors),
@@ -83,15 +67,10 @@ module Update = {
       )
         ? f.visible_rows : None;
     let editors =
-      Editors.Model.with_present_chats(
-        ~from=from.editors,
-        ~full_import,
-        state.editors,
-      )
+      Editors.Model.with_present_chats(~from=from.editors, state.editors)
       |> Editors.Model.with_present_editing(~from=from.editors);
-    let explain_this = full_import ? state.explain_this : from.explain_this;
     phys_equal(settings, g.settings)
-    && phys_equal(explain_this, state.explain_this)
+    && phys_equal(from.explain_this, state.explain_this)
     && String.equal(f.settings_filter, g.settings_filter)
     && phys_equal(editors, state.editors)
     && FontMetrics.equal(f.font_metrics, g.font_metrics)
@@ -101,7 +80,7 @@ module Update = {
       : {
         ...state,
         editors,
-        explain_this,
+        explain_this: from.explain_this,
         globals: {
           ...g,
           settings_filter: f.settings_filter,
@@ -121,41 +100,38 @@ module Update = {
     editors: Editors.Model.without_chats(state.editors),
   };
 
-  let user_autoprobe = (state: Model.state): Haz3lcore.AutoProbe.t =>
-    TutorialSlideInit.user_autoprobe(
-      ~autoprobe=state.globals.settings.autoprobe_mode,
-    );
-
   /* Every change of the page, by an action or by a step through history, passes
-     here, so this is where slides that leave it have their chats kept: stored
-     if the slide is no longer on screen, and returned, for the history entry,
-     if it no longer exists. An import's own action stores nothing, as the
-     file's chats are stored by then; non-historic actions, and an import and
-     its undo and redo, record no gone chats. */
+     here, so this is where what leaves it is kept. What is no longer on screen
+     is stored, as autosave covers only what is: the code
+     (Editors.Store.save_left), and the chats of every slide loaded. The
+     instructor mode is that of the page arrived at, whose lessons are saved:
+     undoing the toggle must not save them without their instructor-only
+     cells. With `records`, the chats of slides that no longer exist are
+     returned, for the history entry. Import All alone does not pass here: it
+     saves the page first, and its file's slides are then the stored ones. */
   let leave =
-      (
-        ~stores: bool,
-        ~records: bool,
-        ~from: Editors.Model.t,
-        editors: Editors.Model.t,
-      )
+      (~records: bool, ~from: Model.state, now: Model.state)
       : list((string, Agent.Persistent.t)) =>
-    if (phys_equal(from, editors)) {
+    if (phys_equal(from.editors, now.editors)) {
       [];
     } else {
-      if (stores && !Editors.Model.same_chat_slides(from, editors)) {
-        Editors.Store.save_chats(from);
+      if (!Editors.Model.same_chat_slides(from.editors, now.editors)) {
+        Editors.Store.save_chats(from.editors);
       };
-      let gone = records ? Editors.Model.gone_chats(~from, editors) : [];
+      Editors.Store.save_left(
+        ~instructor_mode=now.globals.settings.instructor_mode,
+        ~from=from.editors,
+        now.editors,
+      );
+      let gone =
+        records
+          ? Editors.Model.gone_chats(~from=from.editors, now.editors) : [];
       /* A mode switch or a reload may read the stored slide list before the
          next autosave, so it follows the page's at once, with the slide now on
-         screen under its name. An import's list stays the import's. */
-      if (records
-          && (
-            !List.is_empty(gone)
-            || !Editors.Model.same_slide_names(from, editors)
-          )) {
-        Editors.Store.save_slides(editors);
+         screen under its name. */
+      if (!List.is_empty(gone)
+          || !Editors.Model.same_slide_names(from.editors, now.editors)) {
+        Editors.Store.save_slides(now.editors);
       };
       gone;
     };
@@ -175,40 +151,20 @@ module Update = {
          still pending, EvalResult.calculate requests it again. */
       WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
-      let stored_work =
-        undo && entry.full_import ? Some(Editors.Store.stored_work()) : None;
-      Option.iter(entry.stored_work, ~f=Editors.Store.put_back);
-      let current =
-        keep_environment(
-          ~from=model.current,
-          ~full_import=entry.full_import,
-          entry.state,
-        );
+      let current = keep_environment(~from=model.current, entry.state);
       let current = {
         ...current,
         editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
       };
-      let gone_chats =
-        leave(
-          ~stores=true,
-          ~records=!entry.full_import,
-          ~from=model.current.editors,
-          current.editors,
-        );
+      let gone_chats = leave(~records=true, ~from=model.current, current);
       let left =
         Model.{
           state: entry_state(model.current),
           focus,
-          full_import: entry.full_import,
-          user_autoprobe: user_autoprobe(model.current),
-          stored_work,
           gone_chats,
         };
       Page.Update.sync_tutorial_settings(
-        ~replaces_settings=entry.full_import,
-        ~user_autoprobe=
-          entry.full_import
-            ? entry.user_autoprobe : current.globals.settings.autoprobe_mode,
+        ~imported=false,
         ~schedule_action,
         current,
       );
@@ -242,10 +198,31 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
-    let user_autoprobe = user_autoprobe(model.current);
     switch (action) {
     | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. The page was saved before
+       the import, and is not to be written over it. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          undo_stack: [],
+          redo_stack: [],
+        },
+      };
     | action =>
       let current =
         Page.Update.update(
@@ -255,14 +232,8 @@ module Update = {
           action,
           model.current,
         );
-      let full_import = Page.Update.is_full_import(action);
       let gone_chats =
-        leave(
-          ~stores=!full_import,
-          ~records=current.historic && !full_import,
-          ~from=model.current.editors,
-          current.model.editors,
-        );
+        leave(~records=current.historic, ~from=model.current, current.model);
       if (current.historic) {
         let new_stack = [
           {
@@ -271,9 +242,6 @@ module Update = {
               Model.{
                 state: entry_state(model.current),
                 focus,
-                full_import,
-                user_autoprobe,
-                stored_work: None,
                 gone_chats,
               },
           },

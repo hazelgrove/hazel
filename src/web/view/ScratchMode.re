@@ -19,8 +19,8 @@ module Scratchpad = {
   /* Lazy hydration: boot builds a full editor (parse + statics cache +
      agent state) for the CURRENT slide only; every other slide is a
      blank placeholder with [dormant] set, swapped for the real slide on
-     first switch (Persist.hydrate_current). save_current refuses to
-     write a dormant placeholder over the stored slide. */
+     first switch (Persist.hydrate_current). Persist.save_slide refuses
+     to write a dormant placeholder over the stored slide. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     name: string,
@@ -87,10 +87,7 @@ module Scratchpad = {
       };
     | Drv(m) => {
         name: s.name,
-        kind:
-          DrvPersist(
-            DerivationExerciseMode.Model.persist(m, ~instructor_mode=false),
-          ),
+        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
       }
     };
   };
@@ -241,8 +238,15 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
-  let is_agent_key = (key: string): bool =>
-    String.is_suffix(key, ~suffix=":agent");
+  /* Whether a new slide called `name` would write over nothing of the slides
+     `names`. Distinct names are not enough: "_meta" is the roster's key, and
+     "A:agent" that of A's conversation. */
+  let keys_are_free =
+      (prefix: string, ~names: list(string), name: string): bool => {
+    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
+    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
+    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+  };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
@@ -291,12 +295,22 @@ module Persist = {
       };
     };
 
+  /* Change-gate for agent saves: serializing a long conversation on
+     every editor autosave is the expensive part, so skip when the agent
+     model is physically unchanged (edits rebuild the scratchpad record
+     but reuse the agent field). */
+  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
+    Hashtbl.create(~size=8, (module String));
+
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
     let key = agent_key(prefix, name);
     let serialized =
       agent |> Agent.Persistent.sexp_of_t |> Sexplib.Sexp.to_string;
     HazelDB.kv_save(key, serialized);
+    /* `save_slide` sets this again; an import must not leave the
+       conversation it replaced looking saved */
+    Hashtbl.remove(last_saved_agent, slide_key(prefix, name));
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
@@ -308,12 +322,6 @@ module Persist = {
     | None => None
     };
 
-  /* Change-gate for agent saves: serializing a long conversation on
-     every editor autosave is the expensive part, so skip when the agent
-     model is physically unchanged (edits rebuild the scratchpad record
-     but reuse the agent field). */
-  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
-    Hashtbl.create(~size=8, (module String));
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
@@ -322,7 +330,7 @@ module Persist = {
   let save_agent_if_changed =
       (prefix: string, name: string, agent: Agent.Model.t, ~may_wait: bool)
       : unit => {
-    let agent_key_str = prefix ++ ":" ++ name;
+    let agent_key_str = slide_key(prefix, name);
     /* the agent model changes on every streamed chunk, so a physical
        equality gate saved (and serialized, several MB) many times a
        second while the model spoke; gate on the fields that persist */
@@ -360,21 +368,16 @@ module Persist = {
       );
     if (!unchanged && !(busy && recently)) {
       save_agent(prefix, name, Agent.Persistent.persist(agent));
-      Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
-      Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+      /* A journaled save is not in the store: the page may only have been
+         hidden, and what it holds then still has to be saved. */
+      if (! HazelDB.journaling^) {
+        Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
+        Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+      };
     };
   };
 
-  let save_current = (prefix: string, model: Model.t): unit => {
-    let names = Model.scratchpad_names(model);
-    save_meta(
-      prefix,
-      {
-        current: model.current,
-        names,
-      },
-    );
-    let sp = List.nth_exn(model.scratchpads, model.current);
+  let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent })) =>
@@ -392,20 +395,65 @@ module Persist = {
           }),
         )
       };
-      save_agent_if_changed(prefix, sp.name, agent, ~may_wait=true);
+      save_agent_if_changed(prefix, sp.name, agent, ~may_wait=autosave);
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
       | CodePersist(_) => ()
       }
     };
+
+  let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
+    let names = Model.scratchpad_names(model);
+    save_meta(
+      prefix,
+      {
+        current: model.current,
+        names,
+      },
+    );
+    save_slide(
+      ~autosave,
+      prefix,
+      List.nth_exn(model.scratchpads, model.current),
+    );
+  };
+
+  let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
+    /* Not the records: undo rebuilds them around the present chats, which
+       have a gate of their own (save_agent_if_changed). */
+    let same = (a: Scratchpad.t, b: Scratchpad.t) =>
+      phys_equal(a, b)
+      || String.equal(a.name, b.name)
+      && (
+        switch (a.kind, b.kind) {
+        | (Code(a), Code(b)) =>
+          phys_equal(a.editor, b.editor) && phys_equal(a.agent, b.agent)
+        | (Drv(a), Drv(b)) => phys_equal(a, b)
+        | (Code(_), Drv(_))
+        | (Drv(_), Code(_)) => false
+        }
+      );
+    Store.off_screen_unsaved(
+      ~same,
+      ~from=(from.current, from.scratchpads),
+      (to_.current, to_.scratchpads),
+    )
+    |> List.iter(~f=save_slide(~autosave=false, prefix));
+    /* Undo can go back to before the slide was first opened: its placeholder
+       will be hydrated from the store. */
+    let left = List.nth_exn(from.scratchpads, from.current);
+    if (List.exists(to_.scratchpads, ~f=sp =>
+          sp.dormant && String.equal(sp.name, left.name)
+        )) {
+      save_slide(~autosave=false, prefix, left);
+    };
   };
 
   /* For when a slide has left the screen (History.leave). The page holds the
      only up to date copy of the chats, which undo does not restore, and
      autosave may not have run since they changed; it also saves only the
-     current slide. The stored code and slide list are left alone: they may be
-     an import's, or hold what an undo has just taken back. */
+     current slide. Their code is save_left's. */
   let save_chats = (prefix: string, model: Model.t): unit =>
     List.iter(model.scratchpads, ~f=(sp: Scratchpad.t) =>
       switch (sp.dormant, sp.kind) {
@@ -527,15 +575,9 @@ module Persist = {
   /* `restored`, a state from the undo history, with the assistant of each slide
      as it is now: in `live`, the page's slides of this mode if it shows them,
      and otherwise in storage. A slide that now has another name is found by its
-     place, unless an import replaced the whole list of slides. */
+     place. */
   let with_present_chats =
-      (
-        prefix: string,
-        ~live: option(Model.t),
-        ~full_import: bool,
-        restored: Model.t,
-      )
-      : Model.t => {
+      (prefix: string, ~live: option(Model.t), restored: Model.t): Model.t => {
     let names = Model.scratchpad_names(restored);
     let present_names =
       switch (live, load_meta(prefix)) {
@@ -547,8 +589,7 @@ module Persist = {
       switch (List.nth(present_names, i)) {
       | Some(other)
           when
-            !full_import
-            && List.length(present_names) == List.length(names)
+            List.length(present_names) == List.length(names)
             && !List.mem(present_names, name, ~equal=String.equal)
             && !List.mem(names, other, ~equal=String.equal) => other
       | Some(_)
@@ -564,13 +605,11 @@ module Persist = {
         );
       if (s.dormant) {
         switch (loaded) {
-        /* a placeholder stands for the slide as it is now, which is loaded;
-           an import's placeholder holds imported code in storage instead */
-        | Some(l) when !full_import => {
+        /* a placeholder stands for the slide as it is now, which is loaded */
+        | Some(l) => {
             ...l,
             name: s.name,
           }
-        | Some(_)
         | None => s
         };
       } else {
@@ -697,41 +736,96 @@ module Persist = {
     };
 };
 
+/* A link never writes over a scratchpad. Its text goes to the first of
+   "name", "name (shared)", "name (shared 2)", ... that is free; one of these
+   that already holds the text, as after a reload of the link, is opened
+   instead. */
+let add_shared =
+    (
+      ~settings: Language.CoreSettings.t,
+      ~name: string,
+      ~text: string,
+      model: Model.t,
+    )
+    : Model.t => {
+  /* zipper: "" = the intentional text path (share links carry only
+     text); a non-empty sentinel would take the sexp arm and print the
+     stale-serialization warning on every share-link load */
+  let editor =
+    CellEditor.Model.unpersist(
+      ~settings,
+      {
+        editor: {
+          root: Exp,
+          zipper: {
+            zipper: "",
+            backup_text: text,
+          },
+        },
+        result: EvalResult.Model.init |> EvalResult.Model.persist,
+      },
+    );
+  let shared = CellEditor.Model.to_string(editor);
+  let holds_shared = (sp: Scratchpad.t) => {
+    let sp =
+      sp.dormant
+        ? Persist.load_scratchpad(~settings, "scratch", sp.name) : sp;
+    switch (sp.kind) {
+    | Code({ editor, _ }) =>
+      String.equal(CellEditor.Model.to_string(editor), shared)
+    | Drv(_) => false
+    };
+  };
+  /* A name ending in ":agent" is never new: a slide added later, called what
+     comes before it, would keep its conversation under this one's key. */
+  let names = Model.scratchpad_names(model);
+  let free = candidate =>
+    !String.is_suffix(candidate, ~suffix=":agent")
+    && Persist.keys_are_free("scratch", ~names, candidate);
+  let rec place = (n: int): Model.t => {
+    let candidate =
+      switch (n) {
+      | 0 => name
+      | 1 => name ++ " (shared)"
+      | n => name ++ " (shared " ++ string_of_int(n) ++ ")"
+      };
+    switch (
+      List.findi(model.scratchpads, ~f=(_, sp) =>
+        String.equal(sp.name, candidate)
+      )
+    ) {
+    | None when free(candidate) => {
+        current: List.length(model.scratchpads),
+        scratchpads:
+          model.scratchpads
+          @ [Scratchpad.mk_code(~name=candidate, ~editor, ())],
+      }
+    | Some((current, sp)) when holds_shared(sp) =>
+      Persist.hydrate_current(
+        ~settings,
+        "scratch",
+        {
+          ...model,
+          current,
+        },
+      )
+    | None
+    | Some(_) => place(n + 1)
+    };
+  };
+  place(0);
+};
+
 let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
-  let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
+    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
   switch (JsUtil.QueryParams.get_param("share")) {
   | None => model
   | Some(data) =>
-    let shared_text = data |> StringUtil.decompress;
-    /* zipper: "" = the intentional text path (share links carry only
-       text); a non-empty sentinel would take the sexp arm and print the
-       stale-serialization warning on every share-link load */
-    let shared: PersistentZipper.t = {
-      zipper: "",
-      backup_text: shared_text,
-    };
-    let shared: CellEditor.Model.persistent = {
-      editor: {
-        root: Exp,
-        zipper: shared,
-      },
-      result: EvalResult.Model.init |> EvalResult.Model.persist,
-    };
-    let new_sp =
-      Scratchpad.mk_code(
-        ~name=share_name,
-        ~editor=CellEditor.Model.unpersist(~settings, shared),
-        (),
-      );
-    Model.{
-      current: List.length(model.scratchpads),
-      scratchpads: model.scratchpads @ [new_sp],
-    };
+    let name =
+      JsUtil.QueryParams.get_param("name")
+      |> Option.value(~default="Unknown Share");
+    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
   };
-};
 
 module Update = {
   open Updated;
@@ -772,16 +866,28 @@ module Update = {
     };
   };
 
-  let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
-    JsUtil.QueryParams.set_param("name", scratchpad.name);
+  /* What Share does to the URL's query params for a slide, in order; `None`
+     removes one. A derivation slide has no shareable text, so it removes
+     both, lest an earlier slide's link be copied as this one's. */
+  let share_params =
+      (scratchpad: Scratchpad.t): list((string, option(string))) =>
     switch (scratchpad.kind) {
-    | Code({ editor, _ }) =>
-      let c = editor |> CellEditor.Model.to_string;
-      JsUtil.QueryParams.set_param("share", StringUtil.compress(c));
-    | Drv(_) => ()
+    | Code({ editor, _ }) => [
+        ("name", Some(scratchpad.name)),
+        (
+          "share",
+          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
+        ),
+      ]
+    | Drv(_) => [("name", None), ("share", None)]
     };
-  };
+
+  let encode_scratch_slide = (model: Model.t): unit =>
+    List.nth_exn(model.scratchpads, model.current)
+    |> share_params
+    |> List.iter(~f=((name, value)) =>
+         JsUtil.QueryParams.set_param(name, value)
+       );
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,

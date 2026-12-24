@@ -14,7 +14,7 @@ module Model: {
   let without_chats: t => t;
   /* `model`, from the undo history, with the assistant of each slide as it is
      now; `from` is what the page shows. */
-  let with_present_chats: (~from: t, ~full_import: bool, t) => t;
+  let with_present_chats: (~from: t, t) => t;
   /* `model`, from the undo history, with the header editors of its exercises
      open or closed as they are now; `from` is what the page shows. */
   let with_present_editing: (~from: t, t) => t;
@@ -51,14 +51,13 @@ module Store: {
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
-  let save: (~instructor_mode: bool, Model.t) => unit;
+  let save: (~autosave: bool=?, ~instructor_mode: bool, Model.t) => unit;
+  /* Saves what left the screen when `from` became the given model. */
+  let save_left: (~instructor_mode: bool, ~from: Model.t, Model.t) => unit;
   /* The list of slides, and the one on screen. */
   let save_slides: Model.t => unit;
   /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
-  /* Everything stored but the chats, and writing it again. */
-  let stored_work: unit => list((string, string));
-  let put_back: list((string, string)) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

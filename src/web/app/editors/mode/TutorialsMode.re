@@ -90,6 +90,13 @@ module Store = {
       List.nth_exn(TutorialSettings.lessons, model.current) |> Tutorial.id_of;
     StoreTutorialKey.save(key);
   };
+  let save_left = (~from: Model.t, to_: Model.t, ~instructor_mode) =>
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.exercises),
+      (to_.current, to_.exercises),
+    )
+    |> List.iter(~f=save_exercise(~instructor_mode));
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load = (~settings, ~instructor_mode): Model.persistent => {
@@ -184,16 +191,6 @@ module Update = {
       Tutorial.export_module(module_name, { eds: exercise.editors });
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
-  let export_submission = (~globals: Globals.t) =>
-    globals.get_log_and(log => {
-      let data =
-        globals.export_all(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-          ~log,
-        );
-      JsUtil.download_json(TutorialSettings.filename, data);
-    });
   let export_transitionary = (exercises: Model.t) => {
     let exercise = Model.get_current(exercises);
     // .ml files because show uses OCaml syntax (dune handles seamlessly)
@@ -263,8 +260,7 @@ module Update = {
       export_exercise_module(model);
       model |> return_quiet;
     | ExportSubmission =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
-      export_submission(~globals);
+      globals.export_submission(~filename=TutorialSettings.filename);
       model |> return_quiet;
     | ExportTransitionary =>
       Store.save(~instructor_mode=globals.settings.instructor_mode, model);

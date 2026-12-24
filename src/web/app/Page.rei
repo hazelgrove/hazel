@@ -16,7 +16,11 @@ module Model: {
 };
 module Store: {
   let load: unit => Model.t;
-  let save: Model.t => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  /* Saves the page, then downloads all that is saved. */
+  let export_submission:
+    (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
+    unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;
@@ -55,19 +59,10 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  /* Whether the action imports a whole saved state, replacing the settings. */
-  let is_full_import: t => bool;
-  /* Apply or restore the Probes lesson settings after the page changes.
-     `user_autoprobe` is what leaving the lessons will restore;
-     `replaces_settings` says that it replaces a choice saved before. */
+  /* Apply or restore the Probes lesson settings after the page changes;
+     `imported` if by an import of all settings. */
   let sync_tutorial_settings:
-    (
-      ~replaces_settings: bool,
-      ~user_autoprobe: Haz3lcore.AutoProbe.t,
-      ~schedule_action: t => unit,
-      Model.t
-    ) =>
-    unit;
+    (~imported: bool, ~schedule_action: t => unit, Model.t) => unit;
   let update:
     (
       ~import_log: string => unit,

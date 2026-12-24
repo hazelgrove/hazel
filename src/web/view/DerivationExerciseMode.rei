@@ -32,7 +32,7 @@ module Model: {
     bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
-  let persist: (t, ~instructor_mode: bool) => persistent;
+  let persist: t => persistent;
   let unpersist:
     (
       ~settings: 'a,

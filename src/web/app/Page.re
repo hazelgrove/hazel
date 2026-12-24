@@ -70,13 +70,32 @@ module Store = {
     };
   };
 
-  let save = (m: Model.t): unit => {
+  let save = (~autosave=false, m: Model.t): unit => {
     Editors.Store.save(
+      ~autosave,
       ~instructor_mode=m.globals.settings.instructor_mode,
       m.editors,
     );
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
+  };
+
+  /* An export reads the store, so the page is saved first. */
+  let export_submission =
+      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
+      : unit => {
+    save(m);
+    let settings = m.globals.settings;
+    get_log_and(log =>
+      JsUtil.download_json(
+        filename,
+        Export.export_all(
+          ~settings=settings.core,
+          ~instructor_mode=settings.instructor_mode,
+          ~log,
+        ),
+      )
+    );
   };
 };
 
@@ -323,12 +342,17 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      /* A file need not replace everything that is open. */
+      Store.save(model);
       Export.import_all(
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
@@ -436,8 +460,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_all: Export.export_all,
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
     };
     switch (action) {
     | Globals(action) =>
@@ -492,7 +515,7 @@ module Update = {
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
       print_endline("Saving...");
-      Store.save(model);
+      Store.save(~autosave=true, model);
       model |> return_quiet;
     };
   };
@@ -507,16 +530,10 @@ module Update = {
 
   /* History restores whole pages without going through update_model. Both
      paths must observe lesson changes, including leaving the Probes folder.
-     `replaces_settings` says that the change was an import, or undid or redid
-     one: the choice saved on entering a Probes lesson is then no longer the
-     user's, and `user_autoprobe` replaces it. */
+     After an import the choice saved on entering a Probes lesson is no longer
+     the user's, and the imported one replaces it. */
   let sync_tutorial_settings =
-      (
-        ~replaces_settings: bool,
-        ~user_autoprobe: Haz3lcore.AutoProbe.t,
-        ~schedule_action: t => unit,
-        model: Model.t,
-      ) => {
+      (~imported: bool, ~schedule_action: t => unit, model: Model.t) => {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
@@ -525,11 +542,12 @@ module Update = {
       | Exercises(_)
       | Config(_) => None
       };
-    if (replaces_settings) {
-      TutorialSlideInit.set_user_autoprobe(user_autoprobe);
+    let autoprobe = model.globals.settings.autoprobe_mode;
+    if (imported) {
+      TutorialSlideInit.set_user_autoprobe(autoprobe);
     };
     TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=user_autoprobe,
+      ~autoprobe,
       ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
       lesson,
     );
@@ -552,8 +570,7 @@ module Update = {
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
     sync_tutorial_settings(
-      ~replaces_settings=is_full_import(action),
-      ~user_autoprobe=model.globals.settings.autoprobe_mode,
+      ~imported=is_full_import(action),
       ~schedule_action,
       model,
     );
@@ -1016,10 +1033,9 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
-      export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
