@@ -9,7 +9,7 @@ type expansion_exp = TermBase.Exp.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action_exp = TermBase.Exp.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type send_action = action_exp => Ui_effect.t(unit);
+type html_exp = TermBase.Exp.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
@@ -19,8 +19,9 @@ type raw_livelit = {
   expansion_t: TermBase.Typ.t,
   expand: model_exp => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
+  /* None if the action or the model is not the livelit's, or it fails. */
+  update: (action_exp, model_exp) => option(model_exp),
+  view: model_exp => option(html_exp),
   size: Util.ProjectorShape.t,
 };
 module type BuiltinLivelit = {
@@ -39,8 +40,7 @@ module type BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
   let update: (action_t, model_t) => model_t;
-  let view:
-    (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
+  let view: model_t => html_exp;
   let size: Util.ProjectorShape.t;
 };
 let raw_of_builtin: (module BuiltinLivelit) => raw_livelit;

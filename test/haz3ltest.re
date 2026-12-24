@@ -149,6 +149,7 @@ let suites =
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
+    @ [Test_HtmlSafety.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests

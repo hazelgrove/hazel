@@ -441,5 +441,43 @@ let tests = (
         },
       )
     ),
+    test_case(
+      "js: typing changes the code, Compute runs it",
+      `Quick,
+      () => {
+        let after = (source, act) => {
+          let (p, info) = info_of_first_projector(source);
+          let sent = ref(None);
+          act(view_of(~on_syntax=s => sent := Some(s), info, p));
+          Option.map(sent^, ~f=s => Printer.of_segment(s));
+        };
+        open Virtual_dom_test_helpers.Node_helpers;
+        let compute = view =>
+          User_actions.click_on(select_first_exn(view, ~selector="button"));
+        check(
+          option(string),
+          "typing",
+          Some({|^js("6 * 7", "2")|}),
+          after({|^^livelit(^js("1 + 1", "2"))|}, view =>
+            User_actions.input_text(
+              select_first_exn(view, ~selector="input"),
+              ~text="6 * 7",
+            )
+          ),
+        );
+        check(
+          option(string),
+          "Compute",
+          Some({|^js("6 * 7", "42")|}),
+          after({|^^livelit(^js("6 * 7", "2"))|}, compute),
+        );
+        check(
+          option(string),
+          "code that fails makes no edit",
+          None,
+          after({|^^livelit(^js("6 *", "2"))|}, compute),
+        );
+      },
+    ),
   ],
 );

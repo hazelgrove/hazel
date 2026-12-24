@@ -206,25 +206,24 @@ module M: Projector = {
 
         switch (ll) {
         | Some(ll) =>
-          let action_callback = (action: LivelitCtx.action_exp) => {
-            let new_model = ll.update(action, model);
-
+          let inject = (action: LivelitCtx.action_exp) => {
             let updated_segment =
-              info.utility.lift_syntax(
-                ~inline=true,
-                replace_model_term(new_model),
-                info.syntax,
+              Option.bind(ll.update(action, model), ~f=new_model =>
+                info.utility.lift_syntax(
+                  ~inline=true,
+                  replace_model_term(new_model),
+                  info.syntax,
+                )
               );
 
             switch (updated_segment) {
             | Some(s) => parent(SetSyntax(s))
             | None =>
-              print_endline("Warning - LivelitProj.view: lift_syntax failed");
+              print_endline("Warning - LivelitProj.view: update failed");
               Ui_effect.Ignore;
             };
           };
 
-          let list_contents = ll.view(model, action_callback);
           Node.div(
             ~attrs=[
               Attr.class_(ll_name),
@@ -232,7 +231,10 @@ module M: Projector = {
               /* keep keys typed into the livelit's own controls out of the editor */
               Attr.on_keydown(_ => Effect.Stop_propagation),
             ],
-            [list_contents],
+            switch (ll.view(model)) {
+            | Some(html) => HazelDOM.render(~inject, html)
+            | None => [Node.text("Error: invalid model")]
+            },
           );
         | None =>
           print_endline("Warning - LivelitProj.view: not found in context");

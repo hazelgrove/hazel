@@ -26,6 +26,7 @@ A built-in livelit is created by implementing the `BuiltinLivelit` module type. 
 type model_exp = TermBase.Exp.t;
 type expansion_exp = TermBase.Exp.t;
 type action_exp = TermBase.Exp.t;
+type html_exp = TermBase.Exp.t;
 
 module type BuiltinLivelit = {
   // Livelit name (used with ^ prefix to invoke)
@@ -51,13 +52,28 @@ module type BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t);
   let update: (action_t, model_t) => model_t;
 
-  // View/rendering function
-  let view: (model_t, action_t => Ui_effect.t(unit)) => node_or_list;
+  // What the livelit draws, as an HTML value (see below)
+  let view: model_t => html_exp;
 
   // Size specification
   let size: ProjectorCore.Shape.t;
 };
 ```
+
+### Drawing
+
+`view` does not touch the page. It returns a value of an HTML type (`src/language/Html.re`), which `HazelDOM` turns into page elements:
+
+```reasonml
+let view = (n: model_t): html_exp =>
+  Html.(
+    node("button", [on_click(action_to_hazel(SetModel(n)))], [text("Again")])
+  );
+```
+
+An event names the action it stands for: `on_click` takes the action, `on_input` a Hazel function from the text of the input to the action. The projector then calls `update` and puts the new model into the program. `update` is also the one place for effects, as when `^js` runs its code; if it raises an exception, nothing is edited.
+
+Only the elements and attributes listed in `HtmlSanitize` are drawn. An address must be part of the page (`#fragment`, or a `data:` image), and a style may not call `url()` or any other function that could load something. For anything refused, a text says so instead. Programs can neither write nor see the HTML type yet.
 
 ## Registering a New Livelit
 

@@ -12,7 +12,7 @@ type expansion_exp = TermBase.Exp.t /* of type expansion_t */;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action_exp = TermBase.Exp.t /* of type action_t */;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type send_action = action_exp => Ui_effect.t(unit);
+type html_exp = TermBase.Exp.t /* of type Html.typ(~action=action_t) */;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
@@ -23,8 +23,9 @@ type raw_livelit = {
   expansion_t: TermBase.Typ.t,
   expand: model_exp => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
+  /* None if the action or the model is not the livelit's, or it fails. */
+  update: (action_exp, model_exp) => option(model_exp),
+  view: model_exp => option(html_exp),
   size: ProjectorShape.t,
 };
 
@@ -49,8 +50,7 @@ module type BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t);
 
   let update: (action_t, model_t) => model_t;
-  let view:
-    (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
+  let view: model_t => html_exp;
   let size: ProjectorShape.t;
 };
 
@@ -66,17 +66,17 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
     |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
   update: (action: action_exp, model: model_exp) =>
-    B.model_to_hazel(
-      B.update(
-        B.action_from_hazel(action) |> Option.value_exn,
-        B.model_from_hazel(model) |> Option.value_exn,
-      ),
-    ),
-  view: (model: model_exp, send_action: send_action) => {
-    switch (B.model_from_hazel(model)) {
-    | Some(m) => B.view(m, action => send_action(B.action_to_hazel(action)))
-    | None => Virtual_dom.Vdom.Node.text("Error: invalid model")
-    };
-  },
+    switch (B.action_from_hazel(action), B.model_from_hazel(model)) {
+    | (Some(action), Some(model)) =>
+      try(Some(B.model_to_hazel(B.update(action, model)))) {
+      | exn =>
+        prerr_endline("^" ++ B.name ++ ": " ++ Exn.to_string(exn));
+        None;
+      }
+    | (None, _)
+    | (_, None) => None
+    },
+  view: (model: model_exp) =>
+    Option.map(B.model_from_hazel(model), ~f=B.view),
   size: B.size,
 };
