@@ -207,12 +207,14 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
+  /* `_=` is dropped from a tuple of two or more entries (below). */
   | Tuple(es)
       when
         List.exists(es, ~f=TupleEntry.label_unknown)
         || List.length(es) >= 2
         && List.exists(es, ~f=TupleEntry.is_explicit_nonlabel) =>
     false
+  /* It has yet to become a list. */
   | Cons(_) => false
   /* any other form */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
