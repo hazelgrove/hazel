@@ -54,8 +54,7 @@ let ctx_entries = {
         | (VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_)) as entry => entry,
       ctx_entries,
     );
-  let resolve =
-    Typ.resolve_vars(Ctx.of_entries(named));
+  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
   List.map(
     ~f=
       fun

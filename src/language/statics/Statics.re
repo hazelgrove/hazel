@@ -1302,8 +1302,7 @@ and uexp_to_info_map_core =
          constructor what stands beside it, and so goes first. The type is the
          head's; only its syn type can then lack what the head says of the
          tail, which nothing reads of a pass for the type alone. */
-      let beside =
-        only_type ? look_for_constructors([hd], beside) : beside;
+      let beside = only_type ? look_for_constructors([hd], beside) : beside;
       let (hd, hd_elab, tl, tl_elab, m) =
         if (only_type && has_constructor(beside, hd)) {
           let (tl, tl_elab, m) = go(~ana, ~beside, tl, m);
@@ -2813,12 +2812,7 @@ and uexp_to_info_map_core =
           };
         };
       let elab_term =
-        Fun(
-          cast_param(ctx, p_elab, p.ty),
-          e_elab,
-          Some(param_ty),
-          n,
-        )
+        Fun(cast_param(ctx, p_elab, p.ty), e_elab, Some(param_ty), n)
         |> rewrap;
       add(
         ~elab_term,
@@ -2864,7 +2858,10 @@ and uexp_to_info_map_core =
         )
         |> snd;
       let ctx_called =
-        Option.value_map(fst(MatchedTyp.poly_pair_tolerant(ctx, ana)), ~default=ctx, ~f=expected =>
+        Option.value_map(
+          fst(MatchedTyp.poly_pair_tolerant(ctx, ana)),
+          ~default=ctx,
+          ~f=expected =>
           ImplicitQuantification.call_otherwise(ctx, scope, ~expected, utpat)
         );
       let bind_in = ctx =>
