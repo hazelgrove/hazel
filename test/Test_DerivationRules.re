@@ -219,23 +219,45 @@ let test_var_rules = () =>
     },
   );
 
-/* A blank binder of a type is not yet right, but can be filled in. */
-let test_blank_type_binder = () => {
+/* A blank binder is not yet right, but can be filled in. */
+let test_blank_binders = () => {
   let e = (term: Drv.Exp.term) => Drv.Exp.fresh(term);
+  let is_partial = (rule, concl, prems) => {
+    let res = RuleVerify.verify(RuleSpec.of_spec(rule), (concl, prems));
+    check(
+      bool,
+      Rule.show(rule) ++ ": not correct",
+      false,
+      List.is_empty(res),
+    );
+    check(
+      bool,
+      Rule.show(rule) ++ ": partly correct",
+      true,
+      RuleVerify.all_partial_correct(res) |> Option.is_some,
+    );
+  };
+
+  /* In a type. */
   let num: Drv.Typ.t = Drv.Typ.fresh(Num);
   let blank: Drv.TPat.t = IdTagged.fresh(Hole(EmptyHole): Drv.TPat.term);
   let entails = t => e(Entail(e(Ctx([])), e(Type(t))));
-  let res =
-    RuleVerify.verify(
-      RuleSpec.of_spec(TV_Rec),
-      (entails(Drv.Typ.fresh(Rec(blank, num))), [entails(num)]),
-    );
-  check(bool, "not correct", false, List.is_empty(res));
-  check(
-    bool,
-    "partly correct",
-    true,
-    RuleVerify.all_partial_correct(res) |> Option.is_some,
+  is_partial(
+    TV_Rec,
+    entails(Drv.Typ.fresh(Rec(blank, num))),
+    [entails(num)],
+  );
+
+  /* In one of two copies of the value of a `let`. */
+  let fun_ = (x: Drv.Pat.term) => e(Fun(IdTagged.fresh(x), e(Var("y"))));
+  let eval = (a, b) => e(Eval(a, b));
+  let y = e(Var("y"));
+  let let_ =
+    e(Let(IdTagged.fresh(Var("x"): Drv.Pat.term), y, fun_(Var("u"))));
+  is_partial(
+    E_Let,
+    eval(let_, fun_(Hole(EmptyHole))),
+    [eval(y, y), eval(fun_(Var("u")), fun_(Var("a")))],
   );
 };
 
@@ -1192,11 +1214,7 @@ let tests = (
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
     test_case("unrolling a type", `Quick, test_roll_open_type),
     test_case("the variable rules take a variable", `Quick, test_var_rules),
-    test_case(
-      "a blank type binder is partly correct",
-      `Quick,
-      test_blank_type_binder,
-    ),
+    test_case("blank binders are partly correct", `Quick, test_blank_binders),
     test_case(
       "a side condition that binds, as shown",
       `Quick,
