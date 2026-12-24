@@ -683,7 +683,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       code(string_of_int(actual)),
     ]
   | TypFunApplyArityMismatch({ expected, actual }) => [
-      text("Type abstraction expects "),
+      text("The polymorphic value takes "),
       code(string_of_int(expected)),
       text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
       code(string_of_int(actual)),
@@ -1001,7 +1001,7 @@ let exp_mark_err_view =
     div_err([text("(internal) typ/tpat mark on expression")])
   | TypFunApplyArityMismatch({ expected, actual }) =>
     div_err([
-      text("Type abstraction expects "),
+      text("The polymorphic value takes "),
       code(string_of_int(expected)),
       text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
       code(string_of_int(actual)),
