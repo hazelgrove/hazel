@@ -170,7 +170,7 @@ GitHub](https://github.com/hazelgrove/hazel/actions).
 in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
 `mm/suggested/**`, `tyvars*`, `cut/**`, `small-merge-*`) start neither CI nor a
 preview, so do not open a PR from a branch of this repository with such a name:
-it would never get its required checks. It calls
+it would never get its required checks. `ci.yml` calls
 `.github/workflows/checks.yml`, which defines four checks that run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and

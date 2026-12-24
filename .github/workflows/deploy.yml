@@ -16,9 +16,8 @@ on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
-      # Working branches: no run, so a pull request whose head is one of these
-      # (in this repository) would never get its required checks. Keep the list
-      # in step with ci.yml.
+      # Working branches get no preview. Keep the list in step with ci.yml's,
+      # where it also means that they get no required checks.
       - "finish/**"
       - "**.partial-*"
       - "mm/suggested/**"
