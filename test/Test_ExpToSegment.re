@@ -3315,6 +3315,38 @@ let operator_hole_operand_tests = {
         ignore(MakeTerm.go(seg));
       },
     );
+  /* Elaboration drops a type's parentheses, and the print has to put them back:
+     without, the `-> Bool` of the first is the function's. */
+  let elaborated =
+    List.map(
+      [
+        ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
+        ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
+        ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
+        (
+          "1 : (rec t -> fun x -> x) -> Bool",
+          "1:(rec t -> fun x -> x) -> Bool",
+        ),
+        ("1 : (f !!! 1) -> Bool", "1:(f !!! 1) -> Bool"),
+        ("1 : f !!! 1", "1:f !!! 1"),
+        ("fun x : (f 1) -> x", "fun x:(f ⧖1):(?) -> x"),
+        ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):(?) -> x"),
+        (
+          "fun x : (rec t -> (f 1)) -> x",
+          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+        ),
+        (
+          "fun x : (Int -> (fun y -> y)) -> x",
+          "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
+        ),
+      ],
+      ~f=((text, expected)) =>
+      prints_with_hole_as(
+        "elaborated: " ++ text,
+        expected,
+        Test_Evaluator_Prelude.(elaborate(parse_exp(text))),
+      )
+    );
   (
     "ExpToSegment: operator hole operands",
     [
@@ -3696,7 +3728,8 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
-    ],
+    ]
+    @ elaborated,
   );
 };
 
