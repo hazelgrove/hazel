@@ -121,6 +121,7 @@ let labeled: (LabeledTuple.label, 'e) => t('e);
 let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
+let value_at_eq: (Id.t, list(t('e))) => option('e);
 let with_values: (list(t('e1)), list('e2)) => list(t('e2));
 let extension: (list(t('e)), list(t('e))) => list(t('e));
 
