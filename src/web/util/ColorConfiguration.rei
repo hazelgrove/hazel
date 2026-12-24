@@ -9,3 +9,8 @@ let all_targets: list(string);
 let expected_type: Language.Typ.t;
 let css_vars_of_value: Language.Exp.t => list((string, string));
 let vars_of_source: Haz3lcore.PersistentZipper.t => list((string, string));
+let table_stamp_property: string;
+let table_stamp: Lazy.t(string);
+let committed_vars: Lazy.t(list((string, string)));
+let is_committed: Haz3lcore.PersistentZipper.t => bool;
+let theme_of_slide: Haz3lcore.PersistentZipper.t => list((string, string));
