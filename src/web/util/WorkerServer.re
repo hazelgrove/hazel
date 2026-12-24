@@ -426,9 +426,9 @@ let is_latest = (model, request_id) =>
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (model, request_id, completed) =>
+let post_batch_result = (~post=post_message, model, request_id, completed) =>
   if (is_latest(model, request_id)) {
-    post_message(
+    post(
       ServerMessage.Result({
         request_id,
         response: List.rev(completed),
@@ -436,13 +436,14 @@ let post_batch_result = (model, request_id, completed) =>
       }),
     );
     switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
-    | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
+    | Some(coverage) => post(ServerMessage.Coverage(coverage))
     | None => ()
     };
   };
 
 let post_stream_update =
     (
+      ~post=post_message,
       ~allow_empty=false,
       model,
       request_id,
@@ -451,7 +452,7 @@ let post_stream_update =
     ) =>
   if (is_latest(model, request_id)
       && (allow_empty || !Language.IncrEval.outbox_is_empty(update))) {
-    post_message(
+    post(
       ServerMessage.Stream({
         request_id,
         key,
@@ -460,9 +461,10 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
+let flush_stream_update =
+    (~post=post_message, model, request_id, key, evaluation) => {
   let update = Language.Evaluator.drain_streaming_outbox(evaluation);
-  post_stream_update(model, request_id, key, update);
+  post_stream_update(~post, model, request_id, key, update);
 };
 
 /* An update holds the environment of every closure in it, so one after each
@@ -479,9 +481,9 @@ let stream_is_due =
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
-let post_reuse_plan = (model, request: Request.t) =>
+let post_reuse_plan = (~post=post_message, model, request: Request.t) =>
   if (is_latest(model, request.request_id)) {
-    post_message(
+    post(
       ServerMessage.ReusePlan({
         request_id: request.request_id,
         initial: List.map(~f=predict_reuse_for_request, request.batch),
@@ -496,19 +498,21 @@ let schedule_async = callback =>
     Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
   );
 
-let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
+let rec evaluate_next_batch_item =
+        (~post=post_message, model, request_id, completed, remaining) =>
   switch (remaining) {
   | [] =>
     let model = {
       ...model,
       runtime: Idle,
     };
-    post_batch_result(model, request_id, completed);
+    post_batch_result(~post, model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
     switch (timed_eval(() => start_evaluation(req_value))) {
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
+        ~post,
         model,
         request_id,
         [(key, response), ...completed],
@@ -531,96 +535,119 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
       model;
     }
   }
-and begin_latest_batch = model =>
+and begin_latest_batch = (~post=post_message, model) =>
   switch (model.latest_request) {
   | None => {
       ...model,
       runtime: Idle,
     }
   | Some({ request_id, batch }) =>
-    evaluate_next_batch_item(model, request_id, [], batch)
+    evaluate_next_batch_item(~post, model, request_id, [], batch)
   }
-and finish_current_item = (model, running, response) =>
+and finish_current_item = (~post=post_message, model, running, response) =>
   evaluate_next_batch_item(
+    ~post,
     model,
     running.request_id,
     [(running.key, response), ...running.completed],
     running.remaining,
   )
-and plan_latest_batch = model =>
+and plan_latest_batch = (~post=post_message, model) =>
   switch (model.latest_request) {
   | None => {
       ...model,
       runtime: Idle,
     }
   | Some(request) =>
-    post_reuse_plan(model, request);
+    post_reuse_plan(~post, model, request);
     {
       ...model,
       runtime: Starting,
     };
   }
-and run_scheduled_slice = model => {
+and run_scheduled_slice =
+    (
+      ~post=post_message,
+      ~step_budget=slice_step_budget,
+      ~step_limit=total_step_limit,
+      model,
+    ) => {
   let model = {
     ...model,
     slice_already_scheduled: false,
   };
   switch (model.runtime) {
   | Idle => model
-  | Planning => plan_latest_batch(model)
-  | Starting => begin_latest_batch(model)
+  | Planning => plan_latest_batch(~post, model)
+  | Starting => begin_latest_batch(~post, model)
   | Running(running) when !is_latest(model, running.request_id) =>
-    plan_latest_batch(model)
+    plan_latest_batch(~post, model)
   | Running(running) =>
     let total_before = eval_total^;
     switch (
       timed_eval(() =>
         Language.Evaluator.run_yielding_slice(
-          ~step_budget=slice_step_budget,
+          ~step_budget,
           running.evaluation,
         )
       )
     ) {
     | exception exn =>
-      finish_current_item(model, running, error_response(exn))
+      flush_stream_update(
+        ~post,
+        model,
+        running.request_id,
+        running.key,
+        running.evaluation,
+      );
+      finish_current_item(~post, model, running, error_response(exn));
     | EvaluationCompleted(value) =>
       /* The result has all that the last update would. It follows at once,
        * unless other items of the batch come first. */
       if (!List.is_empty(running.remaining)) {
         flush_stream_update(
+          ~post,
           model,
           running.request_id,
           running.key,
           running.evaluation,
         );
       };
-      finish_current_item(model, running, Ok(value));
+      finish_current_item(~post, model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
-      let unsent =
-        Core.Time_ns.Span.(running.unsent + eval_total^ - total_before);
-      let (unsent, last_send) =
-        if (stream_is_due(~unsent, ~last_send=running.last_send)) {
-          let (last_send, ()) =
-            TimeUtil.timed(() =>
-              flush_stream_update(
-                model,
-                running.request_id,
-                running.key,
-                evaluation,
-              )
-            );
-          (Core.Time_ns.Span.zero, last_send);
-        } else {
-          (unsent, running.last_send);
-        };
-      if (Language.Evaluator.yielding_step_count(evaluation)
-          >= total_step_limit) {
+      if (Language.Evaluator.yielding_step_count(evaluation) >= step_limit) {
+        flush_stream_update(
+          ~post,
+          model,
+          running.request_id,
+          running.key,
+          evaluation,
+        );
         finish_current_item(
+          ~post,
           model,
           running,
           Error(Language.ProgramResult.Timeout),
         );
       } else {
+        let unsent =
+          Core.Time_ns.Span.(running.unsent + eval_total^ - total_before);
+        let (unsent, last_send) =
+          if (stream_is_due(~unsent, ~last_send=running.last_send)) {
+            let (last_send, ()) =
+              TimeUtil.timed(() =>
+                flush_stream_update(
+                  ~post,
+                  model,
+                  running.request_id,
+                  running.key,
+                  evaluation,
+                )
+              );
+            (Core.Time_ns.Span.zero, last_send);
+          } else {
+            (unsent, running.last_send);
+          };
         {
           ...model,
           runtime:
@@ -631,7 +658,7 @@ and run_scheduled_slice = model => {
               last_send,
             }),
         };
-      };
+      }
     };
   };
 };

@@ -635,6 +635,172 @@ let test_stream_is_due = (): test_case(_) =>
     },
   );
 
+let collect_streamed_tests =
+    (messages: list(WorkerServer.ServerMessage.t), expr: Exp.t) => {
+  let outbox =
+    List.fold_left(messages, ~init=IncrEval.empty_outbox, ~f=(acc, msg) =>
+      switch (msg) {
+      | WorkerServer.ServerMessage.Stream({ update, _ }) =>
+        IncrEval.merge_outbox(update, acc)
+      | Ack(_)
+      | ReusePlan(_)
+      | Result(_)
+      | Coverage(_) => acc
+      }
+    );
+  StreamCollector.collect_stream_state(outbox, expr).tests |> TestMap.count;
+};
+
+let drive_throttled_slices =
+    (
+      ~step_budget: int,
+      ~step_limit: int,
+      req_value: WorkerServer.Request.value,
+    )
+    : list(WorkerServer.ServerMessage.t) => {
+  let req: WorkerServer.Request.t = {
+    request_id: 1,
+    batch: [("cell", req_value)],
+  };
+  let messages = ref([]);
+  let post = msg => messages := messages^ @ [msg];
+  let model =
+    WorkerServer.run_scheduled_slice(
+      ~post,
+      {
+        latest_request: Some(req),
+        runtime: Starting,
+        slice_already_scheduled: false,
+      },
+    );
+  /* Pretend a prior stream update took long enough that stream_is_due stays
+   * false for the rest of the run. */
+  let model =
+    switch (model.runtime) {
+    | Running(r) => {
+        ...model,
+        runtime:
+          Running({
+            ...r,
+            last_send: Time_ns.Span.of_sec(60.),
+          }),
+      }
+    | Idle
+    | Planning
+    | Starting => fail("expected Running")
+    };
+  let rec drive = m =>
+    switch (m.WorkerServer.runtime) {
+    | Idle => ()
+    | Planning
+    | Starting
+    | Running(_) =>
+      drive(
+        WorkerServer.run_scheduled_slice(~post, ~step_budget, ~step_limit, m),
+      )
+    };
+  drive(model);
+  messages^;
+};
+
+let result_error =
+    (messages: list(WorkerServer.ServerMessage.t))
+    : option(ProgramResult.error) =>
+  List.find_map(messages, ~f=msg =>
+    switch (msg) {
+    | WorkerServer.ServerMessage.Result({ response: [(_, Error(err))], _ }) =>
+      Some(err)
+    | Result(_)
+    | Ack(_)
+    | ReusePlan(_)
+    | Stream(_)
+    | Coverage(_) => None
+    }
+  );
+
+let test_timeout_flushes_held_back_stream = (): test_case(_) =>
+  test_case(
+    "worker timeout flushes held-back stream updates",
+    `Quick,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let _ = test 1 == 1 end in let f = fun x -> f(x) in f(0)",
+        );
+      let (_, req_value) = request(exp);
+      let messages =
+        drive_throttled_slices(~step_budget=25, ~step_limit=200, req_value);
+      check(
+        bool,
+        "hit worker timeout",
+        true,
+        switch (result_error(messages)) {
+        | Some(ProgramResult.Timeout) => true
+        | Some(EvaulatorError(_) | UnknownException(_))
+        | None => false
+        },
+      );
+      check(
+        int,
+        "completed test was flushed before Timeout",
+        1,
+        collect_streamed_tests(messages, req_value.expr),
+      );
+    },
+  );
+
+let test_exception_flushes_held_back_stream = (): test_case(_) =>
+  test_case(
+    "worker exception flushes held-back stream updates",
+    `Quick,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let _ = test 1 == 1 end in let x = 1 + 2 in x",
+        );
+      let (_, orig_req) = request(exp);
+      let rec replace_body = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, d, b) => {
+            ...e,
+            term: Let(p, d, replace_body(b)),
+          }
+        /* Only walk the top-level let chain; every other expression is the
+         * final body to replace with the failing builtin call. */
+        | _ =>
+          Exp.fresh(
+            Ap(
+              Forward,
+              Exp.fresh(BuiltinFun("nonexistent_builtin")),
+              Exp.fresh(Atom(Int(Bigint.of_int(0)))),
+            ),
+          )
+        };
+      let req_value = {
+        ...orig_req,
+        expr: replace_body(orig_req.expr),
+      };
+      let messages =
+        drive_throttled_slices(~step_budget=25, ~step_limit=10000, req_value);
+      check(
+        bool,
+        "hit evaluator error",
+        true,
+        switch (result_error(messages)) {
+        | Some(ProgramResult.EvaulatorError(_)) => true
+        | Some(Timeout | UnknownException(_))
+        | None => false
+        },
+      );
+      check(
+        int,
+        "completed test was flushed before exception",
+        1,
+        collect_streamed_tests(messages, orig_req.expr),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -651,6 +817,8 @@ let tests = [
     [
       test_reuse_rule(),
       test_stream_is_due(),
+      test_timeout_flushes_held_back_stream(),
+      test_exception_flushes_held_back_stream(),
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
     ],

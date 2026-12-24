@@ -120,4 +120,12 @@ let stream_is_due:
 let predict_reuse_for_request:
   ((key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let run_scheduled_slice:
+  (
+    ~post: ServerMessage.t => unit=?,
+    ~step_budget: int=?,
+    ~step_limit: int=?,
+    model
+  ) =>
+  model;
 let install_message_handler: unit => unit;
