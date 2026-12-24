@@ -1489,10 +1489,11 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Parens(def)
   | Projector(_, def)
   | Asc(def, _) => may_be_recursive(def)
-  | Tuple(entries) =>
+  | Tuple([_, ..._] as entries) =>
     List.for_all(entries, ~f=entry =>
       may_be_recursive(TupleEntry.value(entry))
     )
+  | Tuple([])
   | Dot(_)
   | Invalid(_)
   | EmptyHole
@@ -1722,18 +1723,16 @@ and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t =>
     (TyAlias(tp, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
     |> rewrap;
   | Fun(p, body, typ, name) =>
+    let (p, ctx_body) = resolve_vars_in_binder(ctx, p);
     (
       Fun(
-        resolve_vars_in_pat(ctx, p),
-        resolve_vars_in_exp(
-          keep_values_written(ctx, Pat.bound_vars(p)),
-          body,
-        ),
+        p,
+        resolve_vars_in_exp(ctx_body, body),
         Option.map(typ, ~f=resolve_vars(ctx)),
         name,
       ): TermBase.Exp.term
     )
-    |> rewrap
+    |> rewrap;
   | Let(p, def, body) =>
     let (p, def, ctx) = resolve_vars_in_binding(ctx, p, def);
     (Let(p, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
@@ -1743,7 +1742,7 @@ and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t =>
     (
       ModuleExp(
         TermBase.MPat.map_term(~f_typ=(_, ty) => resolve_vars(ctx, ty), mp),
-        resolve_vars_in_exp(ctx, def),
+        resolve_vars_in_exp(may_be_recursive(def) ? ctx_body : ctx, def),
         resolve_vars_in_exp(ctx_body, body),
       ): TermBase.Exp.term
     )
@@ -1799,14 +1798,23 @@ and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t =>
           | ModLet(p, def) =>
             let (p, def, ctx) = resolve_vars_in_binding(ctx, p, def);
             (ctx, (ModLet(p, def): TermBase.Mod.term) |> rewrap);
-          | ModuleMod(mp, _) => (
-              keep_values_written(ctx, Option.to_list(MPat.name(mp))),
-              within(),
-            )
-          | ModRenamed(_, p, _) => (
-              keep_values_written(ctx, Pat.bound_vars(p)),
-              within(),
-            )
+          | ModuleMod(mp, def) =>
+            let ctx_body =
+              keep_values_written(ctx, Option.to_list(MPat.name(mp)));
+            let mp =
+              TermBase.MPat.map_term(
+                ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+                mp,
+              );
+            let def =
+              resolve_vars_in_exp(
+                may_be_recursive(def) ? ctx_body : ctx,
+                def,
+              );
+            (ctx_body, (ModuleMod(mp, def): TermBase.Mod.term) |> rewrap);
+          | ModRenamed(labels, p, def) =>
+            let (p, def, ctx) = resolve_vars_in_binding(ctx, p, def);
+            (ctx, (ModRenamed(labels, p, def): TermBase.Mod.term) |> rewrap);
           | ModVal(x, _) => (keep_values_written(ctx, [x]), within())
           | ModExp(_)
           | Invalid(_)
@@ -1841,33 +1849,126 @@ and keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
     )
   )
 and resolve_vars_in_binder =
-    (ctx: Ctx.t, p: TermBase.Pat.t): (TermBase.Pat.t, Ctx.t) => (
-  resolve_vars_in_pat(ctx, p),
-  keep_values_written(ctx, Pat.bound_vars(p)),
-)
+    (ctx: Ctx.t, p: TermBase.Pat.t): (TermBase.Pat.t, Ctx.t) => {
+  let (term, rewrap) = IdTagged.unwrap(p);
+  switch (term) {
+  | Var(x) => (p, keep_values_written(ctx, [x]))
+  | Asc(inner, ty) =>
+    let ty = resolve_vars(ctx, ty);
+    let (inner, ctx) = resolve_vars_in_binder(ctx, inner);
+    ((Asc(inner, ty): TermBase.Pat.term) |> rewrap, ctx);
+  | Tuple(entries) =>
+    let (ctx, entries) =
+      List.fold_map(entries, ~init=ctx, ~f=(ctx, entry) =>
+        switch (entry) {
+        | Grammar.Unlabeled(v) =>
+          let (v, ctx) = resolve_vars_in_binder(ctx, v);
+          (ctx, Grammar.Unlabeled(v));
+        | Grammar.Labeled(eq, l, v) =>
+          let (v, ctx) = resolve_vars_in_binder(ctx, v);
+          (ctx, Grammar.Labeled(eq, l, v));
+        }
+      );
+    ((Tuple(entries): TermBase.Pat.term) |> rewrap, ctx);
+  | ListLit(ps) =>
+    let (ctx, ps) =
+      List.fold_map(
+        ps,
+        ~init=ctx,
+        ~f=(ctx, p) => {
+          let (p, ctx) = resolve_vars_in_binder(ctx, p);
+          (ctx, p);
+        },
+      );
+    ((ListLit(ps): TermBase.Pat.term) |> rewrap, ctx);
+  | Cons(hd, tl) =>
+    let (hd, ctx) = resolve_vars_in_binder(ctx, hd);
+    let (tl, ctx) = resolve_vars_in_binder(ctx, tl);
+    ((Cons(hd, tl): TermBase.Pat.term) |> rewrap, ctx);
+  | Ap(fn, arg) =>
+    let (fn, ctx) = resolve_vars_in_binder(ctx, fn);
+    let (arg, ctx) = resolve_vars_in_binder(ctx, arg);
+    ((Ap(fn, arg): TermBase.Pat.term) |> rewrap, ctx);
+  | Parens(inner) =>
+    let (inner, ctx) = resolve_vars_in_binder(ctx, inner);
+    ((Parens(inner): TermBase.Pat.term) |> rewrap, ctx);
+  | Projector(data, inner) =>
+    let (inner, ctx) = resolve_vars_in_binder(ctx, inner);
+    ((Projector(data, inner): TermBase.Pat.term) |> rewrap, ctx);
+  | Constructor(_)
+  | MultiHole(_) => (resolve_vars_in_pat(ctx, p), ctx)
+  | Invalid(_)
+  | EmptyHole
+  | Wild
+  | Atom(_)
+  | LabelLit(_) => (p, ctx)
+  };
+}
 /* The binding `let p = def`, and ctx for what is under it. A function may name
    itself, and `let f(x) = def` binds x in def too. */
 and resolve_vars_in_binding =
     (ctx: Ctx.t, p: TermBase.Pat.t, def: TermBase.Exp.t)
     : (TermBase.Pat.t, TermBase.Exp.t, Ctx.t) => {
-  let ctx_body = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
   switch (Pat.function_sugar(p)) {
-  | Some((_, args, _)) =>
-    let ctx_def =
-      keep_values_written(
-        ctx_body,
-        List.concat_map(args, ~f=Pat.bound_vars),
-      );
+  | Some(_) =>
+    let ctx_body = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
+    let rec resolve_spine = (p: TermBase.Pat.t): (TermBase.Pat.t, Ctx.t) => {
+      let (term, rewrap) = IdTagged.unwrap(p);
+      switch (term) {
+      | Ap(fn, arg) =>
+        let (fn, ctx) = resolve_spine(fn);
+        let (arg, ctx) = resolve_vars_in_binder(ctx, arg);
+        ((Ap(fn, arg): TermBase.Pat.term) |> rewrap, ctx);
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_) => (resolve_vars_in_pat(ctx, p), ctx_body)
+      };
+    };
+    let (p, ctx_def) = {
+      let (term, rewrap) = IdTagged.unwrap(p);
+      switch (term) {
+      | Asc(inner, ret_ty) =>
+        let (inner, ctx_def) = resolve_spine(inner);
+        (
+          (Asc(inner, resolve_vars(ctx_def, ret_ty)): TermBase.Pat.term)
+          |> rewrap,
+          ctx_def,
+        );
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_) => resolve_spine(p)
+      };
+    };
+    (p, resolve_vars_in_exp(ctx_def, def), ctx_body);
+  | None =>
+    let (p, ctx_body) = resolve_vars_in_binder(ctx, p);
     (
-      resolve_vars_in_pat(ctx_def, p),
-      resolve_vars_in_exp(ctx_def, def),
-      ctx_body,
-    );
-  | None => (
-      resolve_vars_in_pat(ctx, p),
+      p,
       resolve_vars_in_exp(may_be_recursive(def) ? ctx_body : ctx, def),
       ctx_body,
-    )
+    );
   };
 };
 
