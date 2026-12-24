@@ -1490,13 +1490,7 @@ let sample_view =
    through to the editor menu (#2520). In Many mode a non-live preview also
    focuses its sample on click or right-click. */
 let rich_sample_view =
-    (
-      ~live: bool=true,
-      ctx: probe_ctx,
-      view_seg,
-      sample: Sample.t,
-      content: Node.t,
-    )
+    (~live: bool, ctx: probe_ctx, view_seg, sample: Sample.t, content: Node.t)
     : Node.t => {
   let menu = sample_menu(ctx.id, sample);
   let show_env = ctx.editor_active && OpenMenu.is_open(menu);

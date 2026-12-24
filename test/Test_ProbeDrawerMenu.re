@@ -11,10 +11,10 @@ module OpenMenu = Util.OpenMenu;
 let code = {|^^probe([(a=1, b="x"), (a=2, b="y"), (a=3, b="z"),
   (a=4, b="w"), (a=5, b="v"), (a=6, b="u")])|};
 
-/* The probe's statics and its one sample, from a real evaluation. */
-let probe_sample = (): (Statics.Info.t, Sample.t) => {
+/* The probe's statics and its samples, from a real evaluation. */
+let probe_samples = (src: string): (Statics.Info.t, list(Sample.t)) => {
   let (_term, elaborated, info_map, targets) =
-    Test_Evaluator_Prelude.parse_with_probes(code);
+    Test_Evaluator_Prelude.parse_with_probes(src);
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
@@ -22,14 +22,20 @@ let probe_sample = (): (Statics.Info.t, Sample.t) => {
       elaborated,
     );
   switch (Id.Map.to_alist(EvaluatorState.get_probes(state))) {
-  | [(id, [sample])] =>
+  | [(id, samples)] =>
     switch (Statics.Map.lookup(id, info_map)) {
-    | Some(statics) => (statics, sample)
+    | Some(statics) => (statics, samples)
     | None => fail("no statics for the probe")
     }
-  | _ => fail("expected one probe with one sample")
+  | _ => fail("expected one probe")
   };
 };
+
+let probe_sample = (): (Statics.Info.t, Sample.t) =>
+  switch (probe_samples(code)) {
+  | (statics, [sample]) => (statics, sample)
+  | _ => fail("expected one probe with one sample")
+  };
 
 let run = (effect: Ui_effect.t(unit)): unit =>
   Ui_effect.Expert.handle(~on_exn=raise, effect);
@@ -63,40 +69,75 @@ let table_model: ProbeProj.M.model =
   |> Sexplib.Sexp.of_string
   |> ProbeProj.M.model_of_sexp;
 
+let plain_drawer_model = (info: ProjectorBase.info): ProbeProj.M.model => {
+  let plain =
+    ProbeProj.M.init(Exp(IdTagged.FreshGrammar.Exp.int(1)))
+    |> Option.value_exn;
+  ProbeProj.M.update(
+    plain,
+    info,
+    ProbeProj.M.action_of_sexp(
+      ProbeProj.sexp_of_action(SetDrawerMode(true)),
+    ),
+  );
+};
+
 let read_action = (a: ProbeProj.M.action): ProbeProj.action =>
   a |> ProbeProj.M.sexp_of_action |> ProbeProj.action_of_sexp;
 
-let rich_view = (~locals, ~parents, info: ProjectorBase.info) => {
-  let view =
-    ProbeProj.M.view({
-      model: table_model,
-      info,
-      local: record(locals),
-      parent: record(parents),
-      view_seg:
-        (
-          ~background as _=?,
-          ~classes as _=?,
-          ~text_only as _=?,
-          ~bare as _=?,
-          _,
-          _,
-        ) => Virtual_dom.Vdom.Node.none,
-      status: {
-        kind: Probe,
-        sort: Exp,
-        indication: None,
-        selected: false,
-        error: false,
-        warning: false,
-        editor_active: true,
-      },
-      core_settings: CoreSettings.on,
-    });
-  view.below
+let probe_view =
+    (
+      ~model=table_model,
+      ~editor_active=true,
+      ~locals,
+      ~parents,
+      info: ProjectorBase.info,
+    ) =>
+  ProbeProj.M.view({
+    model,
+    info,
+    local: record(locals),
+    parent: record(parents),
+    view_seg:
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        seg,
+      ) =>
+      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    status: {
+      kind: Probe,
+      sort: Exp,
+      indication: None,
+      selected: false,
+      error: false,
+      warning: false,
+      editor_active,
+    },
+    core_settings: CoreSettings.on,
+  });
+
+let drawer_node =
+    (~model=table_model, ~editor_active=true, ~locals, ~parents, info) =>
+  probe_view(~model, ~editor_active, ~locals, ~parents, info).below
   |> Option.value_exn
-  |> H.unsafe_convert_exn
+  |> H.unsafe_convert_exn;
+
+let rich_view = (~locals, ~parents, info: ProjectorBase.info) =>
+  drawer_node(~locals, ~parents, info)
   |> H.select_first_exn(~selector=".rich-sample");
+
+let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+  let before = ProbeProj.Settings.s^;
+  ProbeProj.Settings.s :=
+    {
+      ...before,
+      window,
+    };
+  Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
 
 let with_clean_menu = (menu: OpenMenu.owner, f) =>
@@ -116,7 +157,7 @@ let fake_target =
     |])
   );
 
-let pointerdown = (~button, ~alt=false, ~ctrl=false, node) =>
+let pointerdown = (~button, ~alt=false, ~ctrl=false, ~meta=false, node) =>
   H.trigger(
     node,
     ~event_name="onpointerdown",
@@ -125,7 +166,8 @@ let pointerdown = (~button, ~alt=false, ~ctrl=false, node) =>
         ("button", inject(button)),
         ("altKey", inject(Js_of_ocaml.Js.bool(alt))),
         ("ctrlKey", inject(Js_of_ocaml.Js.bool(ctrl))),
-        ("metaKey", inject(Js_of_ocaml.Js._false)),
+        ("metaKey", inject(Js_of_ocaml.Js.bool(meta))),
+        ("shiftKey", inject(Js_of_ocaml.Js._false)),
         ("clientX", inject(130)),
         ("clientY", inject(70)),
         ("currentTarget", inject(fake_target)),
@@ -135,6 +177,29 @@ let pointerdown = (~button, ~alt=false, ~ctrl=false, node) =>
   );
 
 let right_click = (~ctrl=false, node) => pointerdown(~button=2, ~ctrl, node);
+
+let contextmenu = (~ctrl=false, node): (bool, bool) => {
+  let stopped = ref(false);
+  let prevented = ref(false);
+  H.trigger(
+    node,
+    ~event_name="oncontextmenu",
+    ~extra_fields=
+      Js_of_ocaml.Js.Unsafe.[
+        ("ctrlKey", inject(Js_of_ocaml.Js.bool(ctrl))),
+        ("metaKey", inject(Js_of_ocaml.Js._false)),
+        (
+          "stopPropagation",
+          inject(Js_of_ocaml.Js.wrap_callback(() => stopped := true)),
+        ),
+        (
+          "preventDefault",
+          inject(Js_of_ocaml.Js.wrap_callback(() => prevented := true)),
+        ),
+      ],
+  );
+  (stopped^, prevented^);
+};
 
 let tests = (
   "ProbeDrawerMenu",
@@ -378,6 +443,318 @@ let tests = (
               | [(false, ProbeProj.ToggleRenderer(_))] => true
               | _ => false
               },
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Context menu event is suppressed unless Ctrl is held",
+      `Quick,
+      () => {
+        let (info, _) = mk_info();
+        let locals = ref([]);
+        let parents = ref([]);
+        let node = rich_view(~locals, ~parents, info);
+        check(
+          pair(bool, bool),
+          "plain right-click suppresses native menu",
+          (true, true),
+          contextmenu(node),
+        );
+        check(
+          pair(bool, bool),
+          "Ctrl + right-click leaves native menu alone",
+          (false, false),
+          contextmenu(~ctrl=true, node),
+        );
+      },
+    ),
+    test_case(
+      "Sample chip handles right-click, Ctrl+right-click, plain click and Meta+click",
+      `Quick,
+      () => {
+        let (info, sample) = mk_info();
+        let model = plain_drawer_model(info);
+        let menu = ProbeProj.sample_menu(info.id, sample);
+        with_clean_menu(
+          menu,
+          () => {
+            let locals = ref([]);
+            let parents = ref([]);
+            let chip_val = () =>
+              drawer_node(~model, ~locals, ~parents, info)
+              |> H.select_first_exn(~selector=".sample .value");
+            right_click(~ctrl=true, chip_val());
+            check(
+              bool,
+              "Ctrl+right-click: closed",
+              false,
+              OpenMenu.is_open(menu),
+            );
+            check(
+              int,
+              "Ctrl+right-click: no actions",
+              0,
+              List.length(parents^),
+            );
+            pointerdown(~button=0, chip_val());
+            check(
+              bool,
+              "plain click captures sample",
+              true,
+              List.exists(parents^, ~f=a =>
+                Poly.equal(
+                  a,
+                  ProjectorBase.SampleFocus(
+                    Capture(Sample.capture_of_sample(sample), None),
+                  ),
+                )
+              ),
+            );
+            parents := [];
+            pointerdown(~button=0, ~meta=true, chip_val());
+            check(
+              bool,
+              "Meta+click keeps menu closed",
+              false,
+              OpenMenu.is_open(menu),
+            );
+            parents := [];
+            right_click(chip_val());
+            check(
+              bool,
+              "right-click opens menu",
+              true,
+              OpenMenu.is_open(menu),
+            );
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "chip menu has no pointer anchor",
+              None,
+              OpenMenu.anchor(menu),
+            );
+            let menu_html =
+              drawer_node(~model, ~locals, ~parents, info)
+              |> H.select_first_exn(
+                   ~selector=".sample-context-menu.dropdown-active",
+                 )
+              |> H.to_string_html;
+            check(
+              bool,
+              "anchored to sample chip",
+              true,
+              String.is_substring(
+                menu_html,
+                ~substring="data-float-anchor-class=\"sample\"",
+              ),
+            );
+            check(
+              bool,
+              "anchored to chip bottom edge",
+              true,
+              String.is_substring(
+                menu_html,
+                ~substring="data-float-anchor-edge=\"bottom\"",
+              ),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Many mode: right-clicking a preview table focuses it and opens its menu",
+      `Quick,
+      () => {
+        let many_code = {|let f = fun x -> ^^probe([(a=x, b="x"), (a=x+1, b="y"), (a=x+2, b="z"), (a=x+3, b="w")]) in (f(1), f(2))|};
+        let (statics, samples) = probe_samples(many_code);
+        let s1 = List.nth_exn(samples, 1);
+        let dynamics: Dynamics.Info.t = {
+          samples,
+          sample_focus: Sample.Focus.init,
+          pinned_interval: None,
+        };
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: Some(statics),
+          dynamics: Some(dynamics),
+          elaborated: None,
+          utility: ProjectorInfo.utility,
+        };
+        let menu1 = ProbeProj.sample_menu(info.id, s1);
+        in_window(Many, () =>
+          with_clean_menu(
+            menu1,
+            () => {
+              let locals = ref([]);
+              let parents = ref([]);
+              let preview = () =>
+                drawer_node(~locals, ~parents, info)
+                |> H.select_first_exn(~selector=".rich-sample:not(.live)");
+              pointerdown(~button=0, preview());
+              check(
+                bool,
+                "plain click does not open menu",
+                false,
+                OpenMenu.is_open(menu1),
+              );
+              check(
+                bool,
+                "plain click captures preview sample",
+                true,
+                List.exists(parents^, ~f=a =>
+                  Poly.equal(
+                    a,
+                    ProjectorBase.SampleFocus(
+                      Capture(Sample.capture_of_sample(s1), None),
+                    ),
+                  )
+                ),
+              );
+              parents := [];
+              right_click(preview());
+              check(
+                bool,
+                "right-click opens preview sample's menu",
+                true,
+                OpenMenu.is_open(menu1),
+              );
+              check(
+                bool,
+                "right-click focuses probe",
+                true,
+                List.exists(parents^, ~f=a =>
+                  Poly.equal(a, ProjectorBase.FocusById(info.id))
+                ),
+              );
+              check(
+                bool,
+                "right-click captures preview sample",
+                true,
+                List.exists(parents^, ~f=a =>
+                  Poly.equal(
+                    a,
+                    ProjectorBase.SampleFocus(
+                      Capture(Sample.capture_of_sample(s1), None),
+                    ),
+                  )
+                ),
+              );
+            },
+          )
+        );
+      },
+    ),
+    test_case(
+      "Unanchored open menu defaults to (0, 0); close button clears renderer",
+      `Quick,
+      () => {
+        let (info, sample) = mk_info();
+        let menu = ProbeProj.sample_menu(info.id, sample);
+        with_clean_menu(
+          menu,
+          () => {
+            let locals = ref([]);
+            let parents = ref([]);
+            run(OpenMenu.toggle(menu));
+            let html =
+              rich_view(~locals, ~parents, info)
+              |> H.select_first_exn(
+                   ~selector=".sample-context-menu.dropdown-active",
+                 )
+              |> H.to_string_html;
+            check(
+              bool,
+              "unanchored menu defaults to local-left=0",
+              true,
+              String.is_substring(
+                html,
+                ~substring="data-float-local-left=\"0\"",
+              ),
+            );
+            check(
+              bool,
+              "unanchored menu defaults to local-top=0",
+              true,
+              String.is_substring(
+                html,
+                ~substring="data-float-local-top=\"0\"",
+              ),
+            );
+            H.trigger(
+              drawer_node(~locals, ~parents, info)
+              |> H.select_first_exn(~selector=".rich-drawer-close"),
+              ~event_name="onclick",
+            );
+            check(
+              bool,
+              "close button dispatches ToggleRenderer(None)",
+              true,
+              List.exists(locals^, ~f=a =>
+                Poly.equal(read_action(a), ProbeProj.ToggleRenderer(None))
+              ),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Open menu renders environment bindings; missing dynamics/statics gives no rich drawer",
+      `Quick,
+      () => {
+        let env_code = {|let k = 42 in ^^probe([(a=k, b="x"), (a=2, b="y"), (a=3, b="z"), (a=4, b="w")])|};
+        let (statics, samples) = probe_samples(env_code);
+        let sample = List.hd_exn(samples);
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: Some(statics),
+          dynamics:
+            Some({
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            }),
+          elaborated: None,
+          utility: ProjectorInfo.utility,
+        };
+        let menu = ProbeProj.sample_menu(info.id, sample);
+        with_clean_menu(
+          menu,
+          () => {
+            let locals = ref([]);
+            let parents = ref([]);
+            run(OpenMenu.toggle(~anchor=(10., 15.), menu));
+            let text =
+              rich_view(~locals, ~parents, info)
+              |> H.select_first_exn(~selector=".sample-context-menu")
+              |> H.inner_text;
+            check(
+              bool,
+              "renders bound variable value in menu",
+              true,
+              String.is_substring(text, ~substring="42"),
+            );
+            let no_dyn = {
+              ...info,
+              dynamics: None,
+            };
+            let no_stat = {
+              ...info,
+              statics: None,
+            };
+            check(
+              bool,
+              "no dynamics => no below drawer",
+              true,
+              Option.is_none(probe_view(~locals, ~parents, no_dyn).below),
+            );
+            check(
+              bool,
+              "no statics => no below drawer",
+              true,
+              Option.is_none(probe_view(~locals, ~parents, no_stat).below),
             );
           },
         );

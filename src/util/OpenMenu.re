@@ -62,7 +62,7 @@ let of_probe =
   | None => None
   };
 
-let set = (~anchor=None, owner: owner, menu: Menu.t): unit =>
+let set = (~anchor, owner: owner, menu: Menu.t): unit =>
   current := Option.map(~f=state => (owner, state, anchor), menu);
 
 /* The menu that was open when the latest press began, if that was in its cell:

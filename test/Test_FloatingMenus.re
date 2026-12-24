@@ -472,14 +472,40 @@ let open_menu_tests = [
           () => {
             /* made before the other menu opens, as a view's handlers are */
             let close_sample = OpenMenu.close(sample);
-            run(OpenMenu.toggle(sample));
+            run(OpenMenu.toggle(~anchor=(30., 20.), sample));
             shows("the sample's", [true, false, false]);
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "keeps its pointer anchor",
+              Some((30., 20.)),
+              OpenMenu.anchor(sample),
+            );
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "another owner has no anchor",
+              None,
+              OpenMenu.anchor(column),
+            );
+            run(OpenMenu.update(sample, SetSelected(1)));
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "updating keeps the anchor",
+              Some((30., 20.)),
+              OpenMenu.anchor(sample),
+            );
             run(OpenMenu.toggle(column));
             shows("the column's, in its place", [false, true, false]);
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "anchor cleared when another menu replaces it",
+              None,
+              OpenMenu.anchor(column),
+            );
+            let before_late = redraws^;
             run(close_sample);
             run(OpenMenu.update(sample, SetSelected(1)));
             shows("a late request changes nothing", [false, true, false]);
-            check(int, "nor draws again", 2, redraws^);
+            check(int, "nor draws again", before_late, redraws^);
             run(OpenMenu.toggle(other));
             shows("another probe's", [false, false, true]);
             check(
