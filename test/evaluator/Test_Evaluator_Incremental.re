@@ -2467,6 +2467,33 @@ let test_ascription_edit = () => {
   );
 };
 
+/* A double ascription whose inner type is recursive and whose meet is a
+ * sole-labeled tuple must evaluate the inner ascription first, so that
+ * editing the recursive type invalidates the inner expression's cache entry. */
+let test_recursive_double_ascription_edit = () => {
+  let exp =
+    parse_exp(
+      {|type T = (a=(Int, ?, [T])) in (a=(?, ?, [])) : T : (a=(?, Bool, ?))|},
+    );
+  let edited = replace_annotation(~from="Int", ~to_="String", exp);
+  let (before, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(
+    string,
+    "incremental matches fresh",
+    show(fresh),
+    show(incremental),
+  );
+};
+
 /* An annotated pattern ascribes the value it binds, so what reads `l`
  * depends on the annotation, with the definition as it was. */
 let test_pattern_annotation_edit = () => {
@@ -3458,6 +3485,11 @@ let tests = (
       "Editing an ascription re-evaluates what it is pushed into",
       `Quick,
       test_ascription_edit,
+    ),
+    test_case(
+      "Editing a recursive inner ascription under a labeled tuple ascription invalidates reuse",
+      `Quick,
+      test_recursive_double_ascription_edit,
     ),
     test_case(
       "Editing a pattern's annotation re-evaluates what reads its variables",
