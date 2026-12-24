@@ -131,9 +131,23 @@ module M: Projector = {
     };
   };
 
-  let mode_view = (glyph, description) =>
+  /* A click on the glyph cycles the reading. Both click and dblclick stop
+     here: the browser sends click, click, dblclick for a double-click, and the
+     offside's own double-click toggle must not fire a third time. Stopping
+     click keeps the toggle from reaching ancestors' click handlers; whether
+     the caret moves is decided by pointerdown handlers, which this does not
+     touch. The glyph has no tabindex, role, or key handler so clicking it
+     leaves Space and Enter editing the code instead of flipping the probe. */
+  let mode_view = (~local, glyph, description) =>
     div(
-      ~attrs=[Attr.classes(["mode"]), Attr.title(description)],
+      ~attrs=[
+        Attr.classes(["mode"]),
+        Attr.title(description),
+        Attr.on_click_js_of_ocaml(_ =>
+          Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
+        ),
+        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+      ],
       [text(glyph)],
     );
 
@@ -178,11 +192,19 @@ module M: Projector = {
       [text("unavailable")],
     );
 
+  /* Skip Self when it would show the same ↔ reading as Expected, so every
+     toggle moves to a visually distinct reading. */
   let update = (model, info, a: action) => {
     let has_expected =
       Option.bind(info.statics, ~f=expected_ty) |> Option.is_some;
+    let agree = Option.exists(info.statics, ~f=readings_agree);
     switch (a, model) {
-    | (ToggleDisplay, Expected) => if (has_expected) {Self} else {Dynamic}
+    | (ToggleDisplay, Expected) =>
+      if (has_expected && !agree) {
+        Self;
+      } else {
+        Dynamic;
+      }
     | (ToggleDisplay, Self) => Dynamic
     | (ToggleDisplay, Dynamic) => if (has_expected) {Expected} else {Self}
     };
@@ -209,7 +231,7 @@ module M: Projector = {
               let { glyph, description, content } =
                 reading(~samples=samples_of(info), model, statics);
               [
-                mode_view(glyph, description),
+                mode_view(~local, glyph, description),
                 typ_view(
                   content,
                   info.utility,
