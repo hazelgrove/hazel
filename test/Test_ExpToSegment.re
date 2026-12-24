@@ -163,6 +163,56 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    /* An item needs parens only where it would read as another item, or take
+       in the next one. */
+    test_case("Parentheses around a module's expression items", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            switch (Parser.to_term(text, ~root=Exp)) {
+            | Some(e) =>
+              check(string, text, text, print_seg(exp_to_segment(e)))
+            | None => Alcotest.fail("Failed to parse " ++ text)
+            },
+        [
+          "{ fun (x, y) -> x; 3 }",
+          "{ typfun A -> 1; 2 }",
+          "{ (1; 2); 3 }",
+          "{ (fun x -> 1; 2); 3 }",
+          "{ (let x = 1 in x); 3 }",
+        ],
+      )
+    ),
+    test_case(
+      "Insert parentheses at module item boundaries",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sequence = Exp.seq(Exp.int(1), Exp.int(2));
+        let binding = Exp.let_(Pat.var("x"), Exp.int(1), Exp.var("x"));
+        let check_item = (item, expected) => {
+          let e = Exp.module_([item, Mod.mod_exp(Exp.int(3))]);
+          check(string, expected, expected, print_seg(exp_to_segment(e)));
+        };
+        check_item(Mod.mod_exp(sequence), "{ (1; 2); 3 }");
+        check_item(
+          Mod.mod_let(
+            Pat.var("f"),
+            Exp.fn(Pat.var("x"), sequence, None, None),
+          ),
+          "{ let f = (fun x -> 1; 2); 3 }",
+        );
+        check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
+        check_item(
+          Mod.mod_exp(Exp.(tuple_entries([labeled("a", sequence)]))),
+          "{ (a=1; 2); 3 }",
+        );
+        check_item(
+          Mod.module_mod(MPat.var("M"), binding),
+          "{ module M = (let x = 1 in x); 3 }",
+        );
+      },
+    ),
     test_case(
       "Literals",
       `Quick,
@@ -1164,6 +1214,15 @@ let roundtrip_tests = (
   [
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
+    roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
+    roundtrip_test(
+      "Type function's binder in parentheses",
+      "typfun (a) -> 1",
+    ),
+    roundtrip_test(
+      "Bound type's binders in parentheses",
+      "fun x : (poly (a) -> rec (b) -> a) -> x",
+    ),
     /* Lexeme preservation: non-canonical spellings and hole tokens
        survive via IdTag.lexeme (audit classes B and A4) */
     roundtrip_test({|Int: leading zeros|}, {|007|}),
@@ -1525,6 +1584,37 @@ end|}),
     roundtrip_test({|Module: bare exp item|}, {|{ 1 }|}),
     roundtrip_test({|Module: bare exp items|}, {|{ 1; 2 }|}),
     roundtrip_test({|Module: let then bare exp|}, {|{ let x = 1; x }|}),
+    /* The item's expression run ends at the invalid token; the `:` after
+       it still leads into a type. */
+    roundtrip_test(
+      {|Module: ascription after an invalid token|},
+      {|{ let x = ^w^:Void }|},
+    ),
+    roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
+    roundtrip_test(
+      {|Module: function item|},
+      {|{ fun (x, y) -> x; fun x : Int -> x }|},
+    ),
+    roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
+    roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
+    /* Text only: the editor molds the `M` inside the parentheses at MPat,
+       and the term records only the expression. */
+    roundtrip_text_test(
+      {|Module: parenthesized binder|},
+      {|{ module (M) = 1 }|},
+    ),
+    roundtrip_test(
+      {|Module expression: LLM hole binder|},
+      {|module ?? = 1 in 2|},
+    ),
+    roundtrip_test({|Module: explicit hole item|}, {|{ let x = 1; ? }|}),
+    roundtrip_test({|Signature: explicit hole item|}, {|1 : { let x; ? }|}),
+    roundtrip_test({|Signature: only an explicit hole|}, {|1 : { ? }|}),
+    roundtrip_test({|Module expression: hole binder|}, {|module ? = 1 in 2|}),
+    roundtrip_test(
+      {|Module expression: ascribed hole binder|},
+      {|module ?:Int = 1 in 2|},
+    ),
     roundtrip_test(
       {|Module: with type alias|},
       {|{ type T = Int; let x = 1 }|},
@@ -2002,6 +2092,14 @@ let roundtrip_incomplete_tests = (
     ),
     /* Module/Sig items: masks land on Mod/Sig terms, exercised via the
        f_mod/f_sig map_term hooks */
+    roundtrip_incomplete_test(
+      {|Module: compound binder|},
+      {|{ module x y = 1 }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Module: missing binder|},
+      {|{ module  = 1 }|},
+    ),
     roundtrip_incomplete_test({|Module: incomplete ModLet|}, {|{ type T }|}),
     roundtrip_incomplete_test(
       {|Module: incomplete item + brace|},
