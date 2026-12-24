@@ -37,7 +37,8 @@ let is_explicit_nonlabel = (entry: t('e)): bool =>
   | Unlabeled(_) => false
   };
 
-/* Drop explicit `_=` on tuples of two or more entries; `(_=v)` keeps it. */
+/* An unlabeled entry and `_=` mean the same at run time; a tuple of one entry
+   needs the mark to be one. */
 let drop_explicit_nonlabel =
     (~on_drop: 'e => 'e=Fn.id, entries: list(t('e))): list(t('e)) =>
   switch (entries) {

@@ -1104,18 +1104,58 @@ let explicit_nonlabel_value_tests = [
     `Quick,
     () => {
       check(string, "singleton tuple", "(_=1)", eval_shown("(_=1)"));
-      check(string, "hole in tuple", "(1, _=?)", eval_shown("(1, _=?)"));
+      /* A tuple with a hole drops _=, stays Indet, and does not step again. */
+      let hole_res = {
+        let z =
+          Haz3lcore.Parser.to_zipper(~root=Exp, "(1, _=?)")
+          |> Option.value_exn;
+        let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+        let (_, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+      };
+      check(string, "hole in tuple drops _=", "(1, ?)", show_exp(hole_res));
+      check(
+        bool,
+        "hole in tuple is still Indet",
+        true,
+        Poly.equal(
+          ValueChecker.check_value(Environment.empty, hole_res),
+          ValueChecker.Indet,
+        ),
+      );
+      check(
+        bool,
+        "hole in tuple does not step again",
+        true,
+        switch (
+          EvaluatorStep.get_status(
+            ~settings=CoreSettings.on,
+            hole_res,
+            Builtins.env_init,
+          )
+        ) {
+        | AvailableSteps([]) => true
+        | _ => false
+        },
+      );
       check(
         string,
-        "label hole in tuple",
+        "label hole in tuple keeps _=",
         "(?=1, _=2)",
         eval_shown("(?=1, _=2)"),
       );
       check(
         string,
-        "stuck cast inside tuple keeps _=",
-        "(1, _=2:Bool)",
+        "stuck cast inside tuple drops _=",
+        "(1, 2:Bool)",
         eval_shown("(1, _=(2 : Bool))"),
+      );
+      check(
+        string,
+        "partial application with hole drops _=",
+        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(
         string,
@@ -1129,6 +1169,39 @@ let explicit_nonlabel_value_tests = [
         "(1, 2):(a=Int, b=Int)",
         eval_shown("let x : ? = (1, _=2) in (x : (a=Int, b=Int))"),
       );
+      /* Dropping _= does not walk entry values: same steps and nodes as
+         `(k, xs)` (at most one step per tuple). */
+      let loop_work = (~entry: string, n: int): (int, int) => {
+        let src =
+          Printf.sprintf(
+            "let mk : (Int, [Int]) -> [Int] = fun (n, acc) -> if n == 0 then acc else mk(n - 1, n :: acc) in let xs = mk(%d, []) in let loop : Int -> Int = fun k -> if k == 0 then 0 else let _ = (k, %s) in loop(k - 1) in loop(%d)",
+            n,
+            entry,
+            n,
+          );
+        let z =
+          Haz3lcore.Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+        let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+        let (elab, eval_info) = StandaloneProgram.prepare(term);
+        let before = IdTagged.built^;
+        let (_, steps) =
+          Evaluator.evaluate_counting_work(
+            ~eval_info,
+            ~env=Builtins.env_init,
+            elab,
+          );
+        (steps, IdTagged.built^ - before);
+      };
+      let n = 40;
+      let (plain_steps, plain_nodes) = loop_work(~entry="xs", n);
+      let (nonlabel_steps, nonlabel_nodes) = loop_work(~entry="_=xs", n);
+      check(
+        bool,
+        "loop steps within one step per tuple",
+        true,
+        nonlabel_steps >= plain_steps && nonlabel_steps <= plain_steps + n,
+      );
+      check(int, "loop builds the same nodes", plain_nodes, nonlabel_nodes);
       /* In the stepper, an unstepped entry runs before _= is dropped. */
       let z =
         Haz3lcore.Parser.to_zipper(~root=Exp, "(1 + 1, _=2)")
@@ -1175,7 +1248,7 @@ let explicit_nonlabel_value_tests = [
     },
   ),
   test_case(
-    "probe samples show no _= on finished multi-entry tuples",
+    "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,
     () => {
       let utility = Haz3lcore.ProjectorInfo.utility;
@@ -1208,8 +1281,8 @@ let explicit_nonlabel_value_tests = [
       let hole = eval_probe_sample("^^probe((1, _=?))");
       check(
         string,
-        "unfinished tuple with hole in ProbeText keeps _=",
-        "(1, _=?)",
+        "tuple with hole in ProbeText drops _=",
+        "(1, ?)",
         Haz3lcore.ProbeText.format_value(hole.value),
       );
     },
