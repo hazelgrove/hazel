@@ -178,7 +178,7 @@ module Store = {
       | Documentation => Model.Documentation(load_documentation(~settings))
       | Tutorial =>
         Model.Tutorial(
-          TutorialsMode.Store.load(~settings, ~instructor_mode)
+          TutorialsMode.Store.load()
           |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
         )
       | Exercises =>
@@ -191,7 +191,7 @@ module Store = {
     };
   };
 
-  let save = (~autosave=false, ~instructor_mode, model: Model.t) => {
+  let save = (~autosave=false, model: Model.t) => {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
@@ -201,7 +201,7 @@ module Store = {
       ScratchMode.Persist.save_current(~autosave, "doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
-      TutorialsMode.Store.save(~instructor_mode, m);
+      TutorialsMode.Store.save(m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
       ExercisesMode.Store.save(m);
@@ -214,7 +214,7 @@ module Store = {
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update
      below, and on undo and redo. */
-  let save_left = (~instructor_mode, ~from: Model.t, to_: Model.t) =>
+  let save_left = (~from: Model.t, to_: Model.t) =>
     if (!phys_equal(from, to_)) {
       switch (from, to_) {
       | (Scratch(from), Scratch(to_)) =>
@@ -222,7 +222,7 @@ module Store = {
       | (Documentation(from), Documentation(to_)) =>
         ScratchMode.Persist.save_left("doc", ~from, to_)
       | (Tutorial(from), Tutorial(to_)) =>
-        TutorialsMode.Store.save_left(~instructor_mode, ~from, to_)
+        TutorialsMode.Store.save_left(~from, to_)
       | (Exercises(from), Exercises(to_)) =>
         ExercisesMode.Store.save_left(~from, to_)
       /* Autosave saves every config slide, on screen or not. */
@@ -233,7 +233,7 @@ module Store = {
           Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
           _,
         ) =>
-        save(~instructor_mode, from)
+        save(from)
       };
     };
 
@@ -349,10 +349,7 @@ module Update = {
           Model.Config(Store.load_config(~settings=globals.settings.core))
         | Tutorial =>
           Model.Tutorial(
-            TutorialsMode.Store.load(
-              ~settings=globals.settings.core,
-              ~instructor_mode=globals.settings.instructor_mode,
-            )
+            TutorialsMode.Store.load()
             |> TutorialsMode.Model.unpersist(
                  ~settings=globals.settings.core,
                  ~instructor_mode=globals.settings.instructor_mode,
@@ -398,11 +395,7 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(
-      ~instructor_mode=globals.settings.instructor_mode,
-      ~from=model,
-      updated.model,
-    );
+    Store.save_left(~from=model, updated.model);
     updated;
   };
 

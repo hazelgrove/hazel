@@ -33,6 +33,9 @@ let upat_to_info_map:
     ~is_ap_head: bool=?,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     ~warn_unused: bool=?,
+    /* Whether a list's elements are analyzed again at what they all say of
+       their type; false only for a pattern that is elaborated */
+    ~refine_lists: bool=?,
     Pat.t,
     Map.t
   ) =>

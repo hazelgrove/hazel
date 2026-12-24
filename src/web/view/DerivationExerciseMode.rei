@@ -67,7 +67,8 @@ module Update: {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh;
+    | Refresh
+    | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
   let update:

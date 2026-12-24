@@ -66,7 +66,8 @@ let exp_constructors = {
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
-      ++ "ModItemType ModItemExp ModItemModule Filter(Pause) Filter(Debug) "
+      ++ "ModItemType ModItemExp ModItemModule InvalidMPat VarMPat AscMPat "
+      ++ "Filter(Pause) Filter(Debug) "
       ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
       ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
       ++ "IntOp(LessThanOrEqual) IntOp(GreaterThan) "
@@ -77,7 +78,8 @@ let exp_constructors = {
       ++ "StringOp StringOp(Concat) BoolOp BoolOp(And) BoolOp(Or) PolyOp "
       ++ "PolyOp(Equals) PolyOp(NotEquals) Int Int(Minus) Bool Bool(Not)",
     ),
-  nullary: words("ExplicitNonlabel EmptyHole Undefined Deferral"),
+  nullary:
+    words("ExplicitNonlabel EmptyHole Undefined Deferral EmptyHoleMPat"),
 };
 
 let switched_off = {
@@ -105,6 +107,7 @@ let is_nullary_constructor = (atom: string): bool => {
       || reads(mod_item_of_sexp)
       || reads(sig_item_of_sexp)
       || reads(tpat_of_sexp)
+      || reads(mpat_of_sexp)
     )
   );
 };
@@ -282,12 +285,10 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Constructor => constructor("A", None)
       | Fun => fn(Pat.var("x"), var("x"), None, None)
       | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
-      | Label => label("label")
-      | ExplicitNonlabel => explicit_non_label()
-      | TupLabel => tup_label(label("label"), empty_hole())
+      | LabelLit => label_lit("label")
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
-      | Dot => dot(empty_hole(), empty_hole())
+      | Dot => dot(empty_hole(), Label.empty_hole())
       | LivelitName => livelit_name("^slider")
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
@@ -354,14 +355,12 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Var => var("x")
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
-      | Label => label("label")
-      | TupLabel => tup_label(label("label"), empty_hole())
+      | LabelLit => label_lit("label")
       | Parens => parens(empty_hole())
       | ApCons => ap(constructor("A", None), empty_hole())
       | ApFunc => ap(empty_hole(), empty_hole())
       | Asc => asc(empty_hole(), Typ.string())
       | Wild => wild()
-      | ExplicitNonlabel => explicit_non_label()
       | Projector =>
         projector(
           {
@@ -391,8 +390,6 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Arrow => arrow(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Var => var("x")
       | Prod => prod([])
-      | TupLabel =>
-        tup_label(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Parens => parens(unknown(Hole(EmptyHole)))
       | Rec => rec_(TPat.var("x"), unknown(Hole(EmptyHole)))
       | Poly => poly(TPat.var("x"), unknown(Hole(EmptyHole)))
@@ -401,14 +398,10 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)
       | Label => label("label")
-      | ExplicitNonlabel => explicit_non_label()
       | MultiHole => unknown(Hole(MultiHole([])))
       | Sum => sum([])
       | ProdProjection =>
-        prod_projection(
-          unknown(Hole(EmptyHole)),
-          unknown(Hole(EmptyHole)),
-        )
+        prod_projection(unknown(Hole(EmptyHole)), Label.empty_hole())
       | ProdExtension =>
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor

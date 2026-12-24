@@ -35,7 +35,6 @@ module F:
     });
     let key_string: string;
     let serialize: t => string;
-    let deserialize: (string, t) => t;
     let save: t => unit;
     let reset: unit => t;
     let load: unit => t;

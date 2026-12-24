@@ -103,6 +103,29 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
+/* A saved program can have a probe on a labeled entry: put it on the value. */
+let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  List.fold_left(
+    ~f=
+      (z, (id, entry)) => {
+        let value_id = ProbeTargets.entry_to_value(id, info_map);
+        Id.equal(id, value_id)
+          ? z
+          : Zipper.update_manuals(
+              manuals =>
+                List.Assoc.add(
+                  List.Assoc.remove(manuals, id, ~equal=Id.equal),
+                  value_id,
+                  entry,
+                  ~equal=Id.equal,
+                ),
+              z,
+            );
+      },
+    ~init=z,
+    z.refractors.manuals,
+  );
+
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
   let row_to_probes =
@@ -615,7 +638,9 @@ let step_into_call_stack =
 };
 
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  Info.is_typable_term(
+    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
+  );
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
@@ -740,7 +765,7 @@ let go =
       };
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
-    SampleFocusPerform.toggle_pin_call(z, call_stack, None);
+    SampleFocusPerform.toggle_pin_call(z, call_stack);
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
