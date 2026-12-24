@@ -647,10 +647,15 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
            ]
            : [text("not found")],
     ]
+  /* [called] is the variable that the name means here, and no outer one. */
   | TypVariableCalled({ name, called }) => [
       view_typ_name(~globals, name),
       text("is called"),
-      view_type(Var(TyVar.of_written(called)) |> Typ.fresh),
+      {
+        let written = TyVar.of_written(called);
+        let meant = Ctx.lookup_in_term(ctx, written);
+        view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
+      },
       text("in this definition"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
