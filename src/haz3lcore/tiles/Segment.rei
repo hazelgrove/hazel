@@ -44,7 +44,6 @@ let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: Tile.segment => t;
 let presplit_orphans: t => t;
-let is_multishard_orphan: Piece.t => bool;
 let has_multishard_orphan: t => bool;
 let has_incomplete: t => bool;
 let rescan_changed: t => (t, bool);
