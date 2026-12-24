@@ -2310,7 +2310,8 @@ and uexp_to_info_map =
             m,
           );
         };
-      | _ =>
+      /* Whatever else is marked, the name is a constructor. */
+      | (_, None) =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -3289,7 +3290,28 @@ and uexp_to_info_map =
         | Atom(Int) => Some(Int)
         | Atom(Float) => Some(Float)
         | Atom(SInt) => Some(SInt)
-        | _ => None
+        | Atom(Bool | String)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Sum(_)
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) => None
         };
       let ctx' =
         switch (use_mode) {

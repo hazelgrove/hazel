@@ -310,6 +310,7 @@ let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
   | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
+  /* Only a sum type can say that it has no values. */
   | _ => false
   };
 
@@ -3452,6 +3453,8 @@ let rec weak_head_normalize =
     switch (term_of(t1), term_of(t2)) {
     | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
     | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
+    /* Both are reduced to their heads: whatever these are, product finds the
+       entries. */
     | _ =>
       switch (
         Option.map(product(t1), ~f=term_of),
@@ -3586,6 +3589,7 @@ and project_named =
   | TypParamAp(_)
   | ProdProjection(_)
   | ProdExtension(_) when !apply => Blocked
+  /* Any other head has what is picked from it, or does not. */
   | _ =>
     let pick = ty =>
       switch (term_of(ty)) {
@@ -5087,6 +5091,8 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
         TypDeferral.has_deferral(arg)
           ? None : Option.map(before, ~f=n => n + List.length(slots)),
       );
+    /* Not the variable at arguments, so there is none of its arguments to
+       leave out. */
     | _ => (go(ty), None)
     };
   go(ty);
@@ -6339,6 +6345,7 @@ and meet_terms =
     | (Unknown(_), _) =>
       Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
     | (_, Unknown(_)) => Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+    /* of_heads and of_forms name every form. */
     | _ =>
       switch (of_heads()) {
       | Some(met) => met
@@ -6918,7 +6925,23 @@ let rec is_arrow_like = (ty: t): bool =>
   | Poly(_, t) => is_arrow_like(t)
   | Parens(t)
   | Projector(_, t) => is_arrow_like(t)
-  | _ => false
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_)
+  | TypeMember(_) => false
   };
 
 /* The elements of a tuple of two or more. Written bare as an argument, in

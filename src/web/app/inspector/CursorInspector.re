@@ -51,6 +51,8 @@ let cls_view = (ci: Info.t): Node.t => {
       | Typ(EmptyHole)
       | Exp(EmptyHole)
       | Pat(EmptyHole) => Info.is_label(ci) ? "Label Hole" : Cls.show(cls)
+      /* Info.cls_label names every class; only a hole for a label is called
+         something else here. */
       | _ => Info.cls_label(ci)
       }
     };
@@ -227,7 +229,7 @@ let core_mark_err_view =
         switch (introduced_labels) {
         | [] => []
         | [a] => [text("after automatically added label "), code(a)]
-        | _ => [
+        | [_, _, ..._] => [
             text("after automatically added labels "),
             ...List.intersperse(
                  List.map(~f=code, introduced_labels),
@@ -429,6 +431,7 @@ let common_ok_view =
     | (_, Syn(syn)) =>
       switch (syn.term) {
       | Label(l) => [label_view(l)]
+      /* Every type but a label is shown as a type. */
       | _ => colon_prefix(show_type_colon) @ [view_type(syn)]
       }
     | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ ana, _ }))) =>
@@ -440,6 +443,7 @@ let common_ok_view =
         when Equality.semantic.typ(ana, syn) =>
       switch (syn.term) {
       | Label(l) => [label_view(l), text(" is a valid label")]
+      /* Every type but a label is shown as a type. */
       | _ =>
         colon_prefix(show_type_colon)
         @ [view_type(syn)]
@@ -474,6 +478,7 @@ let common_ok_view =
       (
         switch (syn.term) {
         | Label(l) => [code(l), text(" is a valid label")]
+        /* Every type but a label is shown as a type. */
         | _ =>
           colon_prefix(show_type_colon)
           @ [view_type(syn), text("consistent with expected type")]
@@ -578,6 +583,8 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     @ (
       switch (cls) {
       | Typ(Label) => []
+      /* The type Label is shown by the label alone; every other is said to
+         be a type. */
       | _ => [text("is a type")]
       }
     )
@@ -1240,6 +1247,8 @@ let pat_marks_err_view =
       ])
     };
   | [ExpectedConstructor, ..._] => div_err([text("Expected a constructor")])
+  /* Any other mark is said by itself, the highest one first (Mark.highest);
+     the two above are about the pattern as a whole. */
   | _ =>
     switch (Mark.highest(marks)) {
     | None => div_err([text("(internal) pattern error but no pat syn mark")])

@@ -1103,6 +1103,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Module(_), _)
     | (ModuleExp(_), _) => None
     };
+  /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
 };
