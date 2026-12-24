@@ -114,6 +114,40 @@ let unknown_entry_tests = (
         marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
       )
     ),
+    test_case("only the label at fault is named", `Quick, () =>
+      check_has(
+        "let x : (((?), Int), (a=Int, Int), (b=Int, Int)) = ? in "
+        ++ "let y : ((a=Int, Int), (a=Int, Int), (?, Int)) = x in y",
+        "Expecting type ((a=Int, Int), (a=Int, Int), (?, Int)) but got "
+        ++ "inconsistent type ((?, Int), (a=Int, Int), (b=Int, Int)); "
+        ++ "missing label a",
+      )
+    ),
+    test_case("fault inside a list", `Quick, () =>
+      check_has(
+        "let x : [(((?), Int), (a=Int, Int), (b=Int, Int))] = ? in "
+        ++ "let y : [((a=Int, Int), (a=Int, Int), (?, Int))] = x in y",
+        "Expecting type [((a=Int, Int), (a=Int, Int), (?, Int))] but got "
+        ++ "inconsistent type [((?, Int), (a=Int, Int), (b=Int, Int))]; "
+        ++ "missing label a",
+      )
+    ),
+    test_case("fault inside a function's argument", `Quick, () =>
+      check_has(
+        "let f : (b=Int, Int) -> (a=Int, Int) = ? in "
+        ++ "let g : ((?), Int) -> (a=Int, Int) = f in g",
+        "Expecting type (?, Int) -> (a=Int, Int) but got "
+        ++ "inconsistent type (b=Int, Int) -> (a=Int, Int); "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
+    test_case("fault inside a recursive type ends", `Quick, () =>
+      check_has(
+        "type T = (((?), Int), T) in "
+        ++ "let x : T = ? in let y : ((a=Int, Int), T) = x in y",
+        "; missing label a",
+      )
+    ),
   ],
 );
 

@@ -567,36 +567,99 @@ let hidden_label_message =
     | [first, ...rest] =>
       Option.is_some(Typ.meet_all(~empty=first, ctx, rest))
     };
-  /* Normalized, so that an alias is read as what it stands for. */
-  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (meet(all) || !meet(List.map(all, ~f=shown))) {
+  let norm = Typ.normalize(ctx);
+  if (meet(all) || !meet(List.map(all, ~f=ty => Typ.as_shown(norm(ty))))) {
     None;
   } else {
-    let labels = ty => labels_in(Typ.normalize(ctx, ty));
-    let diff = (xs, ys) =>
-      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let in_any = tys =>
-      List.stable_dedup(
-        List.concat_map(tys, ~f=labels),
-        ~compare=String.compare,
-      );
-    let expected = Option.value_map(ana, ~default=[], ~f=labels);
-    let actual = in_any(tys);
-    let missing =
-      switch (ana) {
-      | Some(_) => diff(expected, actual)
-      /* No type is the expected one: a label that only some have */
-      | None =>
-        diff(
-          actual,
-          List.filter(actual, ~f=name =>
-            List.for_all(tys, ~f=ty =>
-              List.mem(labels(ty), name, ~equal=String.equal)
-            )
-          ),
+    let dedup = List.stable_dedup(~compare=String.compare);
+    let has = (xs, x) => List.mem(xs, x, ~equal=String.equal);
+    let diff = (xs, ys) => List.filter(xs, ~f=x => !has(ys, x));
+    let (left, right, seen) = (ref([]), ref([]), ref([]));
+    let add = (r, e) =>
+      Option.iter(TupleEntry.known_label_name(e), ~f=l => r := [l, ...r^]);
+    let rec walk = (t1: Typ.t, t2: Typ.t) => {
+      let unroll = (r, go) =>
+        if (!
+              List.exists(seen^, ~f=((a, b)) =>
+                Typ.equal(a, t1) && Typ.equal(b, t2)
+              )) {
+          seen := [(t1, t2), ...seen^];
+          Option.iter(Typ.unroll(r), ~f=go);
+        };
+      switch (t1.term, t2.term) {
+      | (Parens(t1) | Projector(_, t1), _) => walk(t1, t2)
+      | (_, Parens(t2) | Projector(_, t2)) => walk(t1, t2)
+      | (Prod(es1), Prod(es2)) when List.length(es1) == List.length(es2) =>
+        List.iter2_exn(
+          es1,
+          es2,
+          ~f=(e1, e2) => {
+            if (!Typ.may_line_up(e1, e2)) {
+              add(left, e1);
+              add(right, e2);
+            };
+            walk(TupleEntry.value(e1), TupleEntry.value(e2));
+          },
         )
+      | (List(t1), List(t2))
+      | (Poly(_, t1), Poly(_, t2))
+      | (Rec(_, t1), Rec(_, t2)) => walk(t1, t2)
+      | (Arrow(a1, r1), Arrow(a2, r2)) =>
+        walk(a1, a2);
+        walk(r1, r2);
+      | (Sum(m1), Sum(m2)) =>
+        List.iter(
+          m1,
+          ~f=
+            fun
+            | ConstructorMap.Variant(c, _, Some(t1)) =>
+              Option.iter(
+                Option.join(ConstructorMap.get_entry(c, m2)),
+                ~f=walk(t1),
+              )
+            | Variant(_, _, None)
+            | BadEntry(_) => (),
+        )
+      | (Rec(_), _) => unroll(t1, walk(_, t2))
+      | (_, Rec(_)) => unroll(t2, walk(t1, _))
+      | _ => ()
       };
-    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
+    };
+    let (ana_n, tys_n) = (
+      Option.map(ana, ~f=norm),
+      List.map(tys, ~f=norm),
+    );
+    let all_n = Option.to_list(ana_n) @ tys_n;
+    switch (all_n) {
+    | [first, ...rest] => List.iter(rest, ~f=walk(first))
+    | [] => ()
+    };
+    let in_any = tys => dedup(List.concat_map(tys, ~f=labels_in));
+    let (expected, missing, unexpected, same) =
+      switch (dedup(List.rev(left^)), dedup(List.rev(right^)), ana_n) {
+      | ([], [], Some(a)) =>
+        let (expected, actual) = (labels_in(a), in_any(tys_n));
+        (
+          expected,
+          diff(expected, actual),
+          diff(actual, expected),
+          in_any(all_n),
+        );
+      | ([], [], None) =>
+        let actual = in_any(tys_n);
+        let missing =
+          List.filter(actual, ~f=name =>
+            List.exists(tys_n, ~f=ty => !has(labels_in(ty), name))
+          );
+        ([], missing, [], actual);
+      | (expected, actual, Some(_)) => (
+          expected,
+          diff(expected, actual),
+          diff(actual, expected),
+          expected,
+        )
+      | (expected, actual, None) => ([], dedup(expected @ actual), [], [])
+      };
     Some(
       switch (missing, unexpected) {
       | ([_, ..._], _) => [
@@ -611,7 +674,7 @@ let hidden_label_message =
             : [Text("; expecting "), ...named_labels_parts(expected)]
         )
       /* The same labels, at different places */
-      | ([], []) => [Text("missing "), ...named_labels_parts(in_any(all))]
+      | ([], []) => [Text("missing "), ...named_labels_parts(same)]
       },
     );
   };
