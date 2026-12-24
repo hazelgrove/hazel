@@ -71,12 +71,11 @@ let try_segment_paste =
   };
 };
 
-/* Line endings as the editor keeps them. Token.to_list segments by
-   grapheme, and "\r\n" is ONE grapheme, so text with Windows line endings
-   arrives as "\r\n" characters, never as a lone "\r": each was inserted as
-   an unknown token, leaving an operator hole at the start of every line.
-   A lone "\r" (old Mac endings, or a stray one) is a line break too:
-   skipping it, as this used to, would glue `in\rx` into `inx`. */
+/* The editor keeps line breaks as "\n". Token.to_list segments by grapheme,
+   and "\r\n" is one grapheme, so Windows text arrives as "\r\n" (never a
+   lone "\r"); inserted as is, it would be an unknown token. A lone "\r"
+   (old Mac endings, or a stray one) is also a line break: dropping it
+   would glue `in\rx` into `inx`. */
 let line_ending = (c: string): string =>
   switch (c) {
   | "\r\n"
