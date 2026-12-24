@@ -148,9 +148,9 @@ ci:
 	dune build @runtest @test-perf --force
 
 # All of Fast checks. In one dune run, so that a failure of either half does not
-# hide the other.
+# hide the other. --force so that running it again runs the tests again.
 ci-quick:
-	dune build @test-quick @test-perf --profile dev
+	dune build @test-quick @test-perf --profile dev --force
 
 # The two halves, which Fast checks runs as a step each. test-quick is alcotest's
 # -q filter, which skips the Slow-tagged QCheck tests that dominate the suite's
