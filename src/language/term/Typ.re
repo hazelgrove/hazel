@@ -3391,7 +3391,7 @@ let rec meet =
   | (Named(n1, tys1), Named(n2, tys2))
       when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
     let* tys = ListUtil.map2_opt(meet', tys1, tys2);
-    let+ tys = OptUtil.sequence(tys);
+    let+ tys = Option.all(tys);
     Named(n1, tys) |> temp;
   | (Named(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>

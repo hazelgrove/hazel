@@ -2984,7 +2984,7 @@ and uexp_to_info_map =
       /* (Cyrus's review of #2873, bug 1) a bind when m is an action by its
          type: StaticsBase.seq_elab, kept out of this function (see there) */
       add(
-        ~elab_term=seq_elab(ctx, e1.ty, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=seq_elab(ctx, e1.elab_syn_ty, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
         ~marks=[],

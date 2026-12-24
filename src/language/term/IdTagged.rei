@@ -360,6 +360,9 @@ module FreshGrammar: {
     let var: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
     let list:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
+    let named:
+      (~ann: IdTag.t=?, string, list(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let arrow:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
