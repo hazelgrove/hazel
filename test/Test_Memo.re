@@ -107,6 +107,30 @@ let tests = (
         );
       },
     ),
+    /* The bound has to be above the number of projectors on a slide: the color
+       slide has 147, and they are asked for in turn (2628/F25). */
+    test_case(
+      "terms of a slide's projectors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(200, ~f=i => parse_segment(string_of_int(i) ++ " + 1"));
+        let pass = () => List.map(segs, ~f=MakeTerm.for_projection);
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "each has a term",
+          true,
+          List.for_all(first, ~f=Option.is_some),
+        );
+        check(
+          bool,
+          "MakeTerm.for_projection",
+          true,
+          List.equal(phys_equal, first, second),
+        );
+      },
+    ),
     test_case("Code token per token and styling", `Quick, () =>
       same("Code.of_delim'", () =>
         Code.of_delim'((
