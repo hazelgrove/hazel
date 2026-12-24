@@ -549,7 +549,8 @@ let open_shared =
       {
         editor: {
           root: Exp,
-          zipper: PersistentZipper.of_text(text),
+          /* The newline is the one that reading stored text strips. */
+          zipper: PersistentZipper.of_text(text ++ "\n"),
         },
         result: EvalResult.Model.init |> EvalResult.Model.persist,
       },

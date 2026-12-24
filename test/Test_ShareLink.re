@@ -115,6 +115,13 @@ let opening = [
     visit(~name="Demo", "2");
     check_stored("under a numbered name", ~current="Demo (2)", pads);
   }),
+  case("a final newline is part of the content", () => {
+    let pads = [("Scratchpad 1", empty), ("Demo", "1\n")];
+    visit(~name="Demo", "1\n");
+    check_stored("kept", ~current="Demo", pads);
+    visit(~name="Demo", "1\n");
+    check_stored("the same content", ~current="Demo", pads);
+  }),
   case("a derivation of the same name is kept", () => {
     let drv = ScratchMode.Scratchpad.blank_drv(~settings, "Demo");
     ScratchMode.Persist.save_current(
