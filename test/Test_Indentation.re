@@ -1975,6 +1975,30 @@ let pending_delimiter_tests = [
       );
     },
   ),
+  test_case(
+    "clamped comment survives materialization and caret_to_start",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z1 = perform(z0, [Insert("n")]);
+      let z2 = perform(z1, [ApplyCompletion(All)]);
+      let z3 = perform(z2, [Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin after ApplyCompletion(All)",
+        "let x =\n  1\n  ~inp¦ # a\nb #",
+        printer(z3),
+      );
+      let z4 = Zipper.caret_to_start(z1);
+      let z5 = perform(z4, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin after caret_to_start",
+        "let x =\n  1\n  ~inp¦ # a\nb #",
+        printer(z5),
+      );
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
