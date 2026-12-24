@@ -7110,6 +7110,12 @@ let entry_probe_tests = {
       ~expected="let (p=⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
     ),
     entry_probe(
+      "Probe an entry with the caret inside its label",
+      ~start="(p¦q=[8], r=2)",
+      ~edit=probe,
+      ~expected="(pq=⟦[8]⟧, r=2)     ≡ [8]",
+    ),
+    entry_probe(
       "Toggle an entry's probe off at its =",
       ~start="(p¦=[8], q=2)",
       ~edit=probe @ probe,

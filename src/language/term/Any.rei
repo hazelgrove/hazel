@@ -23,4 +23,7 @@ let rep_id: TermBase.any_t => Id.t;
 /* The value of the labeled entry whose `=` tile has the id, if it is an entry
    of this term. The tile is the term's: an entry is no term of its own. */
 let value_at_eq: (Id.t, t) => option(t);
+/* The value of the entry whose label has the id, if it is an entry of this
+   term. */
+let value_at_label: (Id.t, t) => option(t);
 let written_apart: t => t;
