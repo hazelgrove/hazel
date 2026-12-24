@@ -467,7 +467,12 @@ let pat_typ =
 
 /* The constructor that `e` is, or is applied to an argument or to some of
    them, if `e` leaves its type and its type arguments out. */
-let written_constructor = (e: Exp.t): option(Constructor.t) => {
+type written_constructor =
+  | Bare(Constructor.t)
+  | Applied(Constructor.t)
+  | Deferred(Constructor.t);
+
+let written_constructor = (e: Exp.t): option(written_constructor) => {
   let unannotated = (e: Exp.t) =>
     switch (Exp.strip_wrappers(e).term) {
     | Constructor(name, None) => Some(name)
@@ -475,12 +480,19 @@ let written_constructor = (e: Exp.t): option(Constructor.t) => {
     | _ => None
     };
   switch (e.term) {
-  | Ap(_, fn, _)
-  | DeferredAp(fn, _) => unannotated(fn)
+  | Ap(_, fn, _) => unannotated(fn) |> Option.map(~f=name => Applied(name))
+  | DeferredAp(fn, _) =>
+    unannotated(fn) |> Option.map(~f=name => Deferred(name))
   /* itself, or neither */
-  | _ => unannotated(e)
+  | _ => unannotated(e) |> Option.map(~f=name => Bare(name))
   };
 };
+
+let written_constructor_name =
+  fun
+  | Bare(name)
+  | Applied(name)
+  | Deferred(name) => name;
 
 type openness =
   | Settled
@@ -500,14 +512,15 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
   | Ap(_)
   | DeferredAp(_) =>
     switch (written_constructor(e)) {
-    | Some(name) =>
+    | Some(written) =>
+      let name = written_constructor_name(written);
       switch (Ctx.newest_var_or_ctr(ctx, name)) {
       | Some(`Ctr({ typ, _ })) => is_poly(typ) ? OpenConstructor : Settled
       /* A type declared around it, inside the expression that is asked about,
          may have it. */
       | None => OpenConstructor
       | Some(`Var(_)) => Settled
-      }
+      };
     | None => Settled
     }
   | Parens(e)
@@ -556,29 +569,64 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
   };
 };
 
+/* Whether [ty] itself (without stripping arrows) denotes a sum declaring
+   [name] at declaration [id]. */
+let has_sum_decl =
+    (ctx: Ctx.t, name: Constructor.t, id: Id.t, ty: Typ.t): bool =>
+  switch (Typ.get_sum_constructors(ctx, ty)) {
+  | None => false
+  | Some(ctrs) =>
+    switch (
+      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
+        switch (v) {
+        | Variant(ctr, { ids: [id', ..._], _ }, _)
+            when String.equal(ctr, name) && !Id.equal(id', Id.invalid) =>
+          Some(id')
+        | Variant(_)
+        | BadEntry(_) => None
+        }
+      )
+    ) {
+    | Some(id') => Id.equal(id, id')
+    | None => false
+    }
+  };
+
 let ana_beside = (ctx: Ctx.t, e: Exp.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
   switch (written_constructor(e)) {
   | None => ana
-  | Some(name) =>
+  | Some(written) =>
+    let name = written_constructor_name(written);
     switch (
       Ctx.newest_var_or_ctr(ctx, name),
       lookup_ctr_for_ana(ctx, name, ana),
-      MatchedTyp.ana_ctr_decl(ctx, name, beside),
     ) {
-    | (Some(`Ctr(_)), Some({ id, typ, _ }), DeclaredInAna(Some(id')))
-        when Id.equal(id, id') && is_poly(typ) =>
-      /* One that is still a function takes the arguments of the type it gives,
-         and not what another function there takes. */
+    | (Some(`Ctr(_)), Some({ id, typ, _ })) when is_poly(typ) =>
+      /* Only take type arguments when [beside] has the same arrow shape as [e]:
+         the sum itself for a value (`N`, `S(arg)`), or a single arrow to that
+         sum for a constructor still expecting its argument (`S`, `S(_, _)`). */
       let says =
-        switch (e.term, MatchedTyp.arrow(ctx, beside)) {
-        | (Ap(_), _)
-        | (_, None) => beside
-        | (_, Some((_, out))) =>
-          Arrow(Unknown(Internal) |> Typ.temp, out) |> Typ.temp
+        switch (written, schema_arrows(typ)) {
+        | (Bare(_), 0)
+        | (Applied(_), 1) =>
+          has_sum_decl(ctx, name, id, beside) ? Some(beside) : None
+        | (Bare(_) | Deferred(_), 1) =>
+          switch (MatchedTyp.arrow(ctx, beside)) {
+          | Some((_, out)) when has_sum_decl(ctx, name, id, out) =>
+            Some(Arrow(Unknown(Internal) |> Typ.temp, out) |> Typ.temp)
+          | Some(_)
+          | None => None
+          }
+        /* Ill-typed applications of nullary constructors, or any other arity */
+        | (Applied(_) | Deferred(_), 0)
+        | (Bare(_) | Applied(_) | Deferred(_), _) => None
         };
-      Typ.meet(ctx, ana, says) |> Option.value(~default=ana);
+      switch (says) {
+      | Some(says) => Typ.meet(ctx, ana, says) |> Option.value(~default=ana)
+      | None => ana
+      };
     /* Another constructor of that name, one without type arguments, or nothing
        said of them */
-    | (Some(`Ctr(_) | `Var(_)) | None, _, _) => ana
-    }
+    | (Some(`Ctr(_) | `Var(_)) | None, _) => ana
+    };
   };

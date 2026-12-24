@@ -235,7 +235,23 @@ let tests = (
           "let r : (c=Int, d=Int) = (1, 2) in let _ = [(x, r), (S((1, true)), (1, 2))] in 0",
           "0",
         ),
+        ("let f : Int -> $ = fun _ -> N in let _ = [f, N] in 0", "0"),
+        (
+          "let f : Int -> $ = fun _ -> N in let _ = [f, S((1, true))] in 0",
+          "0",
+        ),
+        ("let _ = [x, S] in 0", "0"),
+        ("let _ = [x, S(_, _)] in 0", "0"),
+        (
+          "let f : Int -> Int -> $ = fun _ -> fun _ -> N in let _ = [f, S] in 0",
+          "0",
+        ),
       ],
+    ),
+    gives(
+      ~marks=1,
+      "Mismatched arrow-ness in ==",
+      [("x == S", "S(a=1, b=true) == S")],
     ),
     /* Another type with a constructor of that name */
     test_case("A constructor of another type takes nothing", `Quick, () =>
