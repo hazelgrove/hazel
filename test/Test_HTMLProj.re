@@ -314,7 +314,51 @@ let key_tests =
     )
   );
 
+/* The editor's handling of an html projector as syntax. */
+let syntax_tests = {
+  let src = {|^^html(Text("hi"))|};
+  let projector = () =>
+    switch (
+      List.find_map(
+        segment(src),
+        ~f=
+          fun
+          | Base.Projector(pr) => Some(pr)
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_) => None,
+      )
+    ) {
+    | Some(pr) => pr
+    | None => fail("no projector in " ++ src)
+    };
+  [
+    test_case("it prints as its invocation", `Quick, () =>
+      check(
+        string,
+        "printed",
+        src,
+        Printer.of_segment(
+          CompositionView.Local.projector_to_segment(projector()),
+        ),
+      )
+    ),
+    test_case("deleting back over it leaves its syntax", `Quick, () =>
+      switch (Triggers.destruct(Zipper.unzip(segment(src)))) {
+      | Some(z) =>
+        check(string, "left", {|Text("hi")|}, Printer.of_segment(Zipper.zip(z)))
+      | None => fail("nothing deleted")
+      }
+    ),
+  ];
+};
+
 let tests = (
   "HTMLProj",
-  init_tests @ typing_tests @ draw_tests @ commit_tests @ key_tests,
+  init_tests
+  @ typing_tests
+  @ draw_tests
+  @ commit_tests
+  @ key_tests
+  @ syntax_tests,
 );
