@@ -61,6 +61,13 @@ let forms =
       "(%e)",
       "(%e, %e)",
       "[%e, %e]",
+      /* Labels: a name is one by the `=` after it, or the dot before. */
+      "(a = %e, b = %e)",
+      "(`a-b` = %e)",
+      "(_ = %e, %e)",
+      "( = %e)",
+      "f(a = %e)",
+      "(%e) . a",
       "%e + %e",
       "%e - %e",
       "%e * %e",
@@ -90,10 +97,21 @@ let forms =
       "of_alfa_typ %u end",
       "of_alfa_pat %v end",
     ]
-  | P => ["(%p)", "(%p, %p)", "[%p, %p]", "%p::%p", "%p : %t", "A(%p)"]
+  | P => [
+      "(%p)",
+      "(%p, %p)",
+      "(a = %p, `a-b` = %p)",
+      "(_ = %p)",
+      "[%p, %p]",
+      "%p::%p",
+      "%p : %t",
+      "A(%p)",
+    ]
   | T => [
       "(%t)",
       "(%t, %t)",
+      "(a = %t, `a-b` = %t)",
+      "(%t) . a",
       "[%t]",
       "%t -> %t",
       "+ A(%t) + B",
@@ -264,7 +282,23 @@ type case = {
   retyped: int,
 };
 
-let at = (text, thousandths) => String.length(text) * thousandths / 1000;
+/* After a quoted label, and not inside or right before it. Its quotes come in
+   pairs, as a string's do: one typed alone makes both, also where it touches
+   another, and one deleted takes the other along. */
+let at = (text, thousandths) => {
+  let i = String.length(text) * thousandths / 1000;
+  let quotes = String.count(String.prefix(text, i), ~f=Char.equal('`'));
+  let after_quote = i =>
+    String.index_from(text, i, '`')
+    |> Option.value_map(~default=i, ~f=i => i + 1);
+  if (quotes % 2 == 1) {
+    after_quote(i);
+  } else if (i < String.length(text) && Char.equal(text.[i], '`')) {
+    after_quote(i + 1);
+  } else {
+    i;
+  };
+};
 
 /* From left to right, each with its rank. */
 let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
@@ -696,7 +730,9 @@ let chosen_when_typed = (case: case): bool =>
    later operator like it (a type's `->`), and keeps it: complete forms stay as
    they are. If the other form is open already, the inner one hands it back when
    its own is typed, but not where that is read as something else inside the
-   form: an `end` as a variable, a `|` as no rule's. It can also take the last
+   form: an `end` as a variable, a `|` as no rule's. Nor where two forms around
+   it have theirs already, as in `((fix (x` and ` -> a))` before the `)` between:
+   the one in the middle keeps the last. It can also take the last
    half of a longer symbol, and lose it when the first is typed: the `>` of the
    arrow in `f @< a -> a >`. */
 let delimiter_taken = (case: case): bool => {
@@ -730,6 +766,18 @@ let delimiter_taken = (case: case): bool => {
       );
     };
   };
+  let held_by_two_around = (~opener: token, ~own: token) =>
+    List.count(forms, ~f=({ tokens, _ }) =>
+      switch (tokens) {
+      | [] => false
+      | [owner, ...rest] =>
+        owner.start < opener.start
+        && List.exists(words_in([own.word], rest), ~f=t =>
+             own.start < t.start && may_precede(t, own)
+           )
+      }
+    )
+    >= 2;
   let takes_half = (~opener, ~own, t: token) =>
     opener.start < t.start
     && String.length(own.word) < String.length(t.word)
@@ -742,18 +790,19 @@ let delimiter_taken = (case: case): bool => {
     | [] => false
     | [opener, ...rest] =>
       List.exists(rest, ~f=own =>
-        List.exists(forms, ~f=({ tokens, _ }) =>
-          List.exists(tokens, ~f=takes_half(~opener, ~own))
-          || (
-            switch (tokens) {
-            | [] => false
-            | [owner, ..._] =>
-              List.exists(words_in([own.word], tokens), ~f=t =>
-                takes(~opener, ~own, ~owner, ~t)
-              )
-            }
-          )
-        )
+        held_by_two_around(~opener, ~own)
+        || List.exists(forms, ~f=({ tokens, _ }) =>
+             List.exists(tokens, ~f=takes_half(~opener, ~own))
+             || (
+               switch (tokens) {
+               | [] => false
+               | [owner, ..._] =>
+                 List.exists(words_in([own.word], tokens), ~f=t =>
+                   takes(~opener, ~own, ~owner, ~t)
+                 )
+               }
+             )
+           )
       )
     }
   );
@@ -974,6 +1023,24 @@ let known_exceptions: list(exception_) = [
     covers: delimiter_taken,
     shows: [Entering],
     examples: [
+      (
+        example(
+          node(
+            E,
+            "(%e)",
+            [
+              node(
+                E,
+                "(%e)",
+                [node(E, "fix (%p) -> %e", [leaf(P, "x"), leaf(E, "a")])],
+              ),
+            ],
+          ),
+          ["((fix (x", ")", " -> a))"],
+          [1, 3, 2],
+        ),
+        (Entering, In_segment("(")),
+      ),
       (
         example(
           node(
@@ -1746,7 +1813,11 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
     };
   };
   let* tree = int_bound(size) >>= gen_tree(E);
-  let tokens = tokens_of(text_of(tree));
+  /* No quoted label: an edit in one is an edit of its quotes (see `at`). */
+  let tokens =
+    text_of(tree)
+    |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
+    |> tokens_of;
   let* times = int_bound(2);
   let* tokens =
     List.fold(List.range(0, times), ~init=return(tokens), ~f=(tokens, _) =>
@@ -2116,6 +2187,17 @@ let edits_out_of_order = [
 ];
 
 let edits = [
+  /* A label's `=` goes or comes, and nothing else is there to remold. */
+  ("(a =", Key(4, Left)),
+  ("(a = 1)", Key(4, Left)),
+  ("(a = 1)", Cut(3, 5)),
+  ("(1, `a-b` = 1)", Key(11, Left)),
+  ("(a + b = 1)", Cut(2, 5)),
+  ("(e.a = 1)", Key(3, Left)),
+  ("(e.b + a)", Cut(3, 6)),
+  ("(a = 1)", Wrap(1, 2, "(")),
+  ("1 : (a = Int)", Wrap(5, 6, "{")),
+  ("(a = 1)", Folded(1, 2, Key_beside(Right, Left))),
   /* 2888/F29: what follows a wrapped selection. */
   ("1 + - 2", Wrap(2, 3, "(")),
   ("1 + (2)", Wrap(2, 3, "(")),
@@ -2503,6 +2585,27 @@ let typed_last = [
   /* A bracket's last half does not hide the form around it. */
   ["", "test f(", "1) end"],
   ["", "if a ", "then a else 1"],
+  /* A tuple's label is one by the `=` after it, or the dot before it. */
+  ["(a ", "=", " 1)"],
+  ["(1, `a-b` ", "=", " 1)"],
+  ["(_ ", "=", " 1)"],
+  ["(", "a", " = 1)"],
+  ["(1, ", "`a-b`", " = 1)"],
+  ["(b = 1, ", "a", " = 1)"],
+  ["(1 ", "+", " a = 1)"],
+  ["(a = 1", ", ", "b = 2)"],
+  ["(a ", "=", "= 1)"],
+  ["fun (a ", "=", " x) -> x"],
+  ["let (", "a", " = x) = (a = 1) in x"],
+  ["1 : (a ", "=", " Int)"],
+  ["1 : (", "a", " = Int, b = Int)"],
+  ["f(", "a", " = 1)"],
+  ["{ (a ", "=", " 1); 2 }"],
+  ["e", ".", "a"],
+  ["e.", "a", " - 1"],
+  ["(e.", "`a-b`", " = 1)"],
+  ["1 : (e", ".", "a)"],
+  ["case x | A =", ">", " 1 end"],
 ];
 
 let tests = [
