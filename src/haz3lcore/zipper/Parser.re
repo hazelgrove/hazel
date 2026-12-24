@@ -100,12 +100,23 @@ let try_segment_paste = (clipboard: string, z: Zipper.t): option(Zipper.t) => {
 let next_keys = (z: Zipper.t, cs: list(string)) => {
   let is_text =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) => (
+    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
+      /* A grapheme cluster can hold the closing delimiter with combining marks
+         (e.g. `#️⃣`), which also breaks the token's regexp if batched. */
+      let delim =
+        if (Token.is_comment(t)) {
+          '#';
+        } else if (Token.is_string(t)) {
+          '"';
+        } else {
+          '`';
+        };
+      (
         c =>
-          !Token.closing_stringlit_or_comment(c, t)
+          !String.contains(c, delim)
           && !String.is_prefix(c, ~prefix="\r")
           && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
-      )
+      );
     | _ => (_ => false)
     };
   switch (List.split_while(cs, ~f=is_text), cs) {

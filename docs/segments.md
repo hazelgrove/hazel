@@ -384,7 +384,7 @@ Whatever gives a piece an id or puts pieces at another level has to keep this:
 - `Insert.wrap_balanced` cuts the forms that are partly selected. The part
   outside the new tile keeps the id, and the part inside gets a new one.
 - `Destruct.capture` hands a deleted piece's id to a grout of the same edit, and
-  not to a later one, when undo may have brought the piece back.
+  `Perform.go` forgets it when the edit ends: undo may bring the piece back.
 
 ## Complete vs Incomplete Tiles
 
