@@ -385,6 +385,12 @@ let member_programs = [
     1,
   ),
   (
+    "an unclosed paren, in a module on its own",
+    Sort.Exp,
+    `Typed("{\n  let x = 1;\n  let y = (2 + 3;\n  let z = 4\n}"),
+    1,
+  ),
+  (
     "`let` without `=`",
     Sort.Exp,
     `Typed("module M = {\n  let x = 1;\n  let y\n  let z = 4\n} in\nM.x"),

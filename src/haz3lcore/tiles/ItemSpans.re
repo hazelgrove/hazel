@@ -301,16 +301,16 @@ let raw_spans =
 /* ---- definitions ---- */
 
 /* where a definition's body is: the last child of its `…in` head at [h],
-   or the run [from, until) after its member head at [h] */
+   or the run [from, until) after its member head; a statement is its own */
 type site =
   | Kid(int, Tile.t)
-  | Run(int, int, int);
+  | Run(int, int);
 
 /* the body of the definition headed at [h] whose core ends at [until] */
 let site_at = (arr: array(Piece.t), h: int, until: int): option(site) =>
   switch (arr[h]) {
   | Tile(t) when Tile.is_complete(t) =>
-    Some(Tile.ends_with_in(t) ? Kid(h, t) : Run(h, h + 1, until))
+    Some(Tile.ends_with_in(t) ? Kid(h, t) : Run(h + 1, until))
   | _ => None
   };
 
@@ -367,7 +367,7 @@ let brace_of = (arr: array(Piece.t), s: site): option((int, Tile.t)) =>
     Option.bind(only_content_seg(List.last_exn(t.children)), ~f=((m, p)) =>
       Option.map(~f=b => (m, b), module_body(p))
     )
-  | Run(_, a, b) =>
+  | Run(a, b) =>
     Option.bind(only_content(arr, a, b), ~f=m =>
       Option.map(~f=br => (m, br), module_body(arr[m]))
     )
@@ -603,8 +603,14 @@ let build =
             Option.bind(site_at(arr, h, c1), ~f=s =>
               Option.map(~f=((_, b: Tile.t)) => b.id, brace_of(arr, s))
             )
+          /* a module on its own: the program, or a statement */
+          | (Stmt | Tail, _) =>
+            Option.map(
+              ~f=((_, b: Tile.t)) => b.id,
+              brace_of(arr, Run(c0, c1)),
+            )
           | (Def, None)
-          | (Use | Stmt | Tail, _) => None
+          | (Use, _) => None
           };
         {
           anchor,
@@ -707,12 +713,16 @@ let head = (lv: level, k: int): option((int, Tile.t)) => {
   };
 };
 
-/* span [k]'s definition body, if it is a definition */
+/* where span [k]'s definition body is, or its expression; none for a
+   directive */
 let site_of = (lv: level, k: int): option(site) =>
   switch (lv.spans[k].kind, head(lv, k)) {
   | (Def, Some((h, _))) => site_at(lv.pieces, h, snd(lv.spans[k].core))
+  | (Stmt | Tail, _) =>
+    let (c0, c1) = lv.spans[k].core;
+    Some(Run(c0, c1));
   | (Def, None)
-  | (Use | Stmt | Tail, _) => None
+  | (Use, _) => None
   };
 
 /* the member level of a module literal's members, in a level starting at

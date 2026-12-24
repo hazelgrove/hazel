@@ -71,14 +71,15 @@ type level = {
 };
 
 /* where a definition's body is: the last child of its `…in` head at [h],
-   or the run [from, until) after its member head at [h] */
+   or the run [from, until) after its member head; a statement is its own */
 type site =
   | Kid(int, Tile.t)
-  | Run(int, int, int);
+  | Run(int, int);
 
 /* a module literal's brace, and its index in the segment holding it */
 let brace_of: (array(Piece.t), site) => option((int, Tile.t));
-/* the span's definition body, if it is a definition */
+/* where the span's definition body is, or its expression; none for a
+   directive */
 let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);

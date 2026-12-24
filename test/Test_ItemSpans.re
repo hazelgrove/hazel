@@ -82,6 +82,14 @@ let exp_shapes = [
     "module literals",
     "module M = {\n  let x = 1;\n  module N = {\n    let y = 2\n  };\n  test x == 1 end\n} in\nlet m = { let a = 3 } in\nmodule E = {} in\nmodule S : T = {\n  let z = 4\n} in\nM.x",
   ),
+  (
+    "a module on its own",
+    "{\n  let x = 1;\n  let f = fun y ->\n    y + x;\n\n  f(2)\n}",
+  ),
+  (
+    "modules on their own, as statements",
+    "{\n  let x = 1;\n  let y = 2\n};\nlet a = 1 in\n{\n  let z = a\n}",
+  ),
   ("one-line module", "module M = { let x = 1; let y = 2 } in\nM.x"),
   (
     "a module of a let chain",
@@ -404,6 +412,46 @@ let direct = () => {
   );
 };
 
+/* a module that is the program, or a statement, has members like one that is
+   defined */
+let bare = () => {
+  let members = (~root, src, k) =>
+    Option.map(
+      ~f=layout,
+      S.members(S.top(~root, CorpusUtil.seg_of(~root, src)), k),
+    );
+  let want =
+    Some([
+      "def `let x = 1` =`  |let x = 1;\n`",
+      "def `let y = 2` =`  |let y = 2\n`",
+    ]);
+  let src = "{\n  let x = 1;\n  let y = 2\n}";
+  check(
+    option(list(string)),
+    "the program",
+    want,
+    members(~root=Exp, src, 0),
+  );
+  check(
+    option(list(string)),
+    "a statement",
+    want,
+    members(~root=Exp, src ++ ";\n1", 0),
+  );
+  check(
+    option(list(string)),
+    "a member",
+    want,
+    members(~root=Mod, src ++ ";\nlet z = 1", 0),
+  );
+  check(
+    option(list(string)),
+    "no part of a larger expression",
+    None,
+    members(~root=Exp, src ++ ".x", 0),
+  );
+};
+
 let incomplete = () => {
   let t =
     run(
@@ -702,6 +750,7 @@ let tests = (
     test_case("shapes", `Quick, shapes),
     test_case("let chains", `Quick, chains),
     test_case("spans, cores and line slots", `Quick, direct),
+    test_case("a module on its own", `Quick, bare),
     test_case("incomplete programs", `Quick, incomplete),
     test_case("memoized on pieces", `Quick, memo),
     test_case("corpus", `Slow, corpus),
