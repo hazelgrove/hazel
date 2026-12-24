@@ -138,6 +138,42 @@ let tests = (
         );
       },
     ),
+    /* Renaming one binder of a pattern must not take a name another binder in
+       the same pattern already uses. */
+    test_case(
+      "a renamed module binder avoids sibling binders in the same pattern",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("z", Exp.var("x"))]);
+        let expr =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple([Pat.var("x"), Pat.var("x'")]),
+              Exp.tuple([Exp.int(1), Exp.int(2)]),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x"), Exp.var("x'"), Exp.var("z")]),
+            ),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModRenamed(
+                [("x''", "x")],
+                Pat.tuple([Pat.var("x''"), Pat.var("x'")]),
+                Exp.tuple([Exp.int(1), Exp.int(2)]),
+              ),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x''"), Exp.var("x'"), Exp.var("x")]),
+            ),
+          ]);
+        check(named, "x and x' stay distinct", expected, result);
+      },
+    ),
     /* And a later item sees the member, not the substitution. */
     test_case(
       "a later item sees the member it follows",
