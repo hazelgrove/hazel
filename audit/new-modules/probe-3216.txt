@@ -1,0 +1,35 @@
+PROBE x typed before `let c = 3` after `if true;`
+  text: let m = {\n  if true;\n  x let c = 3\n} in m.c
+  tiles: let = in:Exp<m:Pat / { }:Exp<if...:Exp  true:Exp  ;:Exp  x:Exp  let =...:Exp<c:Pat>  3:Exp>>  m:Exp  .:Exp  c:Label
+  errors: 3
+  value: {}.c
+PROBE ( deleted
+  text: let m = {\n  let a = 1;\n  a); let d = 2; let e = 3\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  a:Exp  )...:Exp  ;:Mod  let =:Mod<d:Pat>  2:Exp  ;:Mod  let =:Mod<e:Pat>  3:Exp>>  m:Exp
+  errors: 2
+  value: { let a = ?; let d = 2; let e = 3 }
+PROBE ( deleted and retyped
+  text: let m = {\n  let a = 1;\n  (a); let d = 2; let e = 3\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  ( ):Exp<a:Exp>  ;:Mod  let =:Mod<d:Pat>  2:Exp  ;:Mod  let =:Mod<e:Pat>  3:Exp>>  m:Exp
+  errors: 0
+  value: { let a = 1; let d = 2; let e = 3 }
+PROBE l of `let d` deleted
+  text: let m = {\n  let a = 1;\n  (a); et  d = 2; let e = 3\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  ( ):Exp<a:Exp>  ;:Mod  et:Exp  d:Exp  =...:Mod  2:Exp  ;:Mod  let =:Mod<e:Pat>  3:Exp>>  m:Exp
+  errors: 3
+  value: { let a = 1; let e = 3 }
+PROBE l of `let d` deleted and retyped
+  text: let m = {\n  let a = 1;\n  (a); let d = 2; let e = 3\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  ( ):Exp<a:Exp>  ;:Mod  let =:Mod<d:Pat>  2:Pat  ;:Mod  let =:Mod<e:Pat>  3:Pat>>  m:Exp
+  errors: 0
+  value: { let a = 1; let d = 2; let e = 3 }
+PROBE the let-in-scrutinee text parsed whole
+  text: let m = {\n  let a = 1;\n  let f = case let a = 1 in a | b => 2 end\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  let =:Mod<f:Pat>  case end:Exp<let = in:Exp<a:Pat / 1:Exp>  a:Exp  | =>:Rul<b:Pat>  2:Exp>>>  m:Exp
+  errors: 0
+  value: { let a = 1; let f = 2 }
+PROBE case with a let in its scrutinee, typed
+  text: let m = {\n  let a = 1;\n  let f = case let a = 1 in a | b => 2 end\n} in m
+  tiles: let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  let =:Mod<f:Pat>  case end:Exp<let =:Mod<a:Exp>  1:Exp  in:Exp  a:Exp  | =>:Rul<b:Pat>  2:Exp>>>  m:Exp
+  errors: 2
+  value: { let a = 1; let f = 2 }

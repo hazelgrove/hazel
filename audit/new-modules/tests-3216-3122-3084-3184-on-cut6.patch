@@ -1,0 +1,1078 @@
+diff --git a/src/haz3lcore/ProbePerform.rei b/src/haz3lcore/ProbePerform.rei
+index 46fe983667..2802c0d16a 100644
+--- a/src/haz3lcore/ProbePerform.rei
++++ b/src/haz3lcore/ProbePerform.rei
+@@ -64,3 +64,12 @@ let go:
+   Zipper.t;
+ let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
+ let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
++/* scratch, for PR 3122's test */
++let toggle_probe:
++  (
++    ~syntax: CachedSyntax.t,
++    Language.Id.t,
++    ~info_map: Language.Statics.Map.t,
++    Zipper.t
++  ) =>
++  Zipper.t;
+diff --git a/test/Test_FastParse.re b/test/Test_FastParse.re
+index c04e307acb..33be9ce546 100644
+--- a/test/Test_FastParse.re
++++ b/test/Test_FastParse.re
+@@ -596,3 +596,512 @@ let tests = (
+     }),
+   ],
+ );
++
++/* A module with an empty line, ¦, among its members, and the caret there. */
++let member_line = "let m = {\n  let a = 1;\n  ¦\n} in m";
++let at_member_line = () => Test_TabDispatch.padding_zipper(member_line);
++
++/* The labels and sorts of the tiles at the members' level, in order, after
++   typing `typed` key by key on the member line. */
++let members_typed_in = (name, typed, expected) =>
++  test_case(
++    name ++ " (typed among members)",
++    `Quick,
++    () => {
++      let z =
++        Test_Editing.perform(
++          at_member_line(),
++          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
++        );
++      let tiles = List.filter_map(~f=Piece.is_tile);
++      let rec bodies = seg =>
++        List.concat_map(tiles(seg), ~f=(t: Tile.t) =>
++          Tile.label(t) == ["{", "}"]
++            ? t.children : List.concat_map(t.children, ~f=bodies)
++        );
++      check(
++        list(pair(string, testable(Sort.pp, Sort.equal))),
++        "the members' tiles",
++        [("let =", Sort.Mod), ("1", Exp), (";", Mod), ...expected],
++        bodies(Zipper.unselect_and_zip(z))
++        |> List.concat_map(~f=tiles)
++        |> List.map(~f=(t: Tile.t) =>
++             (String.concat(~sep=" ", Tile.label(t)), t.sort)
++           ),
++      );
++    },
++  );
++
++/* Test_Editing.perform also derives the statics and the syntax cache after
++   each action. These edits do not depend on them, and they take most of the
++   time. */
++let act = (~syntax=?, z: Zipper.t, a: Action.t): Zipper.t =>
++  switch (
++    Perform.go(
++      ~settings=Test_Editing.default_settings,
++      ~statics=CachedStatics.empty,
++      ~syntax=
++        Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
++      ~root=Exp,
++      a,
++      {
++        zipper: z,
++        col_target: None,
++      },
++    )
++  ) {
++  | Ok(z) => z
++  | Error(e) => fail(Action.Failure.show(e))
++  };
++
++/* Type `keys` one by one. */
++let type_keys = (z: Zipper.t, keys: string): Zipper.t => {
++  let syntax = CachedSyntax.init(z);
++  List.fold_left(Token.to_list(keys), ~init=z, ~f=(z, c) =>
++    act(~syntax, z, Insert(c))
++  );
++};
++
++/* Put the caret after `n` characters of the member line's text. */
++let to_member_char = (z: Zipper.t, n: int): Zipper.t =>
++  act(z, Test_Editing.move_point(~row=2, ~col=2 + n, ()));
++
++/* Every tile's text, sort and children, without whitespace and grout. A
++   tile still missing a delimiter is marked `...`. */
++let rec show_tiles = (seg: Segment.t): string =>
++  List.filter_map(seg, ~f=Piece.is_tile)
++  |> List.map(~f=(t: Tile.t) =>
++       String.concat(~sep=" ", Tile.effective_label(t))
++       ++ (Tile.is_complete(t) ? ":" : "...:")
++       ++ Sort.show(t.sort)
++       ++ (
++         List.is_empty(t.children)
++           ? ""
++           : "<"
++             ++ String.concat(
++                  ~sep=" / ",
++                  List.map(t.children, ~f=show_tiles),
++                )
++             ++ ">"
++       )
++     )
++  |> String.concat(~sep="  ");
++
++/* Checks that a program has the tiles and the term of `text` parsed whole. */
++let as_whole = (text: string): ((string, Zipper.t) => unit) =>
++  switch (FastParse.of_text(~root=Exp, text)) {
++  | None => fail("does not parse whole: " ++ text)
++  | Some(whole) =>
++    let tiles = show_tiles(whole);
++    let term = MakeTerm.go(whole).term;
++    (
++      (what, z) => {
++        let typed = Zipper.unselect_and_zip(z);
++        check(string, "tiles of " ++ what, tiles, show_tiles(typed));
++        check(
++          bool,
++          "same term: " ++ what,
++          true,
++          Language.Equality.(
++            equality({
++              ...syntactic_settings,
++              ignore_parens: false,
++            }).
++              exp
++          )(
++            MakeTerm.go(typed).term,
++            term,
++          ),
++        );
++      }
++    );
++  };
++let check_as_whole = (z: Zipper.t, text: string): unit =>
++  as_whole(text, text, z);
++
++let program_with = (member: string): string =>
++  String.substr_replace_first(member_line, ~pattern="¦", ~with_=member);
++
++/* Type each member key by key on the member line, and compare with the text
++   parsed whole twice: when the member is complete, and with a member after
++   it. */
++let members_as_whole = (name, members) =>
++  test_case(
++    name ++ " (typed among members, as parsed whole)",
++    `Quick,
++    () => {
++      let start = at_member_line();
++      List.iter(
++        members,
++        ~f=member => {
++          let z = type_keys(start, member);
++          check_as_whole(z, program_with(member));
++          let next = "; let d = 2";
++          check_as_whole(type_keys(z, next), program_with(member ++ next));
++        },
++      );
++    },
++  );
++
++/* Type a member key by key on the member line, and check all its tiles when
++   it is complete and with a member after it. For what the batch parser does
++   not read, such as a bare `;` in a rule. */
++let member_tiles = (typed, expected) =>
++  test_case(
++    typed ++ " (typed among members, tiles)",
++    `Quick,
++    () => {
++      let check_tiles = (z, members) =>
++        check(
++          string,
++          "the program's tiles",
++          "let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  "
++          ++ members
++          ++ ">>  m:Exp",
++          show_tiles(Zipper.unselect_and_zip(z)),
++        );
++      let z = type_keys(at_member_line(), typed);
++      check_tiles(z, expected);
++      check_tiles(
++        type_keys(z, "; let d = 2"),
++        expected ++ "  ;:Mod  let =:Mod<d:Pat>  2:Exp",
++      );
++    },
++  );
++
++/* Forms for the hole of others, around a `;`. */
++let exp_forms = [
++  e => "(a; " ++ e ++ ")",
++  e => "[a, " ++ e ++ "]",
++  e => "if a then " ++ e ++ " else b",
++  e => "case a | b => " ++ e ++ " | c => d end",
++  e => "fun a -> " ++ e,
++  e => "let a = " ++ e ++ " in b",
++  e => "{let a = " ++ e ++ "; let b = c}",
++];
++let exps = List.map(exp_forms, ~f=form => form("(a; let b = c in d)"));
++let nested_exps =
++  List.concat_map(exp_forms, ~f=form => List.map(exps, ~f=form));
++let nested_typs = {
++  let forms = [
++    t => "(" ++ t ++ ", Int)",
++    t => "[" ++ t ++ "]",
++    t => "Int -> " ++ t,
++    t => "{type t = " ++ t ++ "; let b : t}",
++    t => "{let a : " ++ t ++ "}",
++    t => "{let (a, b) : " ++ t ++ "}",
++  ];
++  List.concat_map(forms, ~f=outer =>
++    List.map(forms, ~f=inner => outer(inner("Bool")))
++  );
++};
++
++/* Left out: a `let ... in` expression at the start of a member. Typed, its
++   `let` is read as a member's `let =`, before any `in` could tell them
++   apart. */
++let not_a_let = List.filter(~f=e => !String.is_prefix(e, ~prefix="let"));
++
++/* Delete and retype each character of each member. The program has to read
++   the same, both with the caret still at the character, which can be inside
++   a token, and after moving on to the member's end. */
++let retyped_as_whole = (name, members) =>
++  test_case(name ++ " (each character retyped, as parsed whole)", `Quick, () =>
++    List.iter(
++      members,
++      ~f=member => {
++        let typed = type_keys(at_member_line(), member);
++        let check = as_whole(program_with(member));
++        List.iteri(
++          Token.to_list(member),
++          ~f=(i, c) => {
++            let what =
++              String.prefix(member, i)
++              ++ "¦"
++              ++ String.drop_prefix(member, i);
++            let z =
++              act(
++                to_member_char(typed, i + 1),
++                Destruct(Local(Left, ByChar)),
++              );
++            let z = type_keys(z, c);
++            check(what, z);
++            check(
++              "moved on, " ++ what,
++              Fn.apply_n_times(
++                ~n=String.length(member) - i - 1,
++                act(_, Move(Local(Right, ByChar))),
++                z,
++              ),
++            );
++          },
++        );
++      },
++    )
++  );
++
++/* At every caret position of each program, type each key and delete it again.
++   The program has to read as before. `except` says where it does not yet, by
++   the text before the caret and the key. */
++let typed_and_deleted = (~except=(_, _) => false, name, programs) =>
++  test_case(
++    name ++ " (each key typed and deleted, as parsed whole)", `Quick, () =>
++    List.iter(
++      programs,
++      ~f=text => {
++        let start = Test_TabDispatch.padding_zipper("¦" ++ text);
++        let check = as_whole(text);
++        for (i in 0 to String.length(text)) {
++          let before = String.prefix(text, i);
++          let z = act(start, Test_Editing.move_point(~col=i, ()));
++          List.iter(["=", "<", ">", "-", "|", ":", "+", ".", "x"], ~f=key =>
++            if (!except(before, key)) {
++              check(
++                key ++ " at " ++ before ++ "¦" ++ String.drop_prefix(text, i),
++                act(type_keys(z, key), Destruct(Local(Left, ByChar))),
++              );
++            }
++          );
++        };
++      },
++    )
++  );
++
++/* Members with a form for each keyword, and members after it. */
++let edited_members = [
++  "(a); let d = 2; let e = 3",
++  "[a]; type t = Int; let d = 2",
++  "case a | b => c end; let d = 2",
++  "if a then b else c; type t = Int",
++  "let f = if a then b else c; type t = Int",
++  "fun x -> x; let d = 2",
++  "test a end; let d = 2",
++  "typfun t -> a; type u = Int",
++  "fix f -> a; let u = b",
++  "(a); module M = {let x = 1}; let d = 2",
++  "let f = (a; let x = 1 in x); let d = 2",
++  "let (a, b) : (t, t) = c; type u = Int; let d = 2",
++  "let b : {let (a, c) : t; type t = Int -> t} = c; let d = 2",
++  "let f = (a; type t = Int in let y = (b) in y); let d = 2",
++  "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end; let d = 2",
++];
++
++/* A letter typed directly before a member that follows an open form is a
++   piece of its own, and the member stays one. */
++let typed_before_member = (opened, member) =>
++  test_case(
++    "a letter typed before `"
++    ++ member
++    ++ "`, after an open `"
++    ++ opened
++    ++ "`",
++    `Quick,
++    () => {
++      let z =
++        Test_Editing.perform(
++          Test_TabDispatch.padding_zipper(
++            "let m = {\n  " ++ opened ++ ";\n  ¦" ++ member ++ "\n} in m.c",
++          ),
++          [Insert("x")],
++        );
++      check(
++        bool,
++        "the letter is a tile",
++        true,
++        String.is_substring(
++          show_tiles(Zipper.unselect_and_zip(z)),
++          ~substring=";:Exp  x:",
++        ),
++      );
++      let (_, elab) =
++        Language.Statics.mk(
++          Language.CoreSettings.on,
++          Language.Builtins.ctx_init(Some(Int)),
++          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
++        );
++      let (value, _) =
++        Language.Evaluator.evaluate(~env=Language.Builtins.env_init, elab);
++      check(
++        bool,
++        "the program is 3",
++        true,
++        Language.Equality.syntactic.exp(
++          value,
++          Language.IdTagged.FreshGrammar.Exp.int(3),
++        ),
++      );
++    },
++  );
++
++/* Edits that leave a form without its first delimiter while its last is
++   also missing. Test_Editing.perform fails if the result has no term. */
++let first_delimiter_broken = (marked, action: Action.t) =>
++  test_case(
++    Action.show(action) ++ " at " ++ String.escaped(marked),
++    `Quick,
++    () => {
++      let start = Test_TabDispatch.padding_zipper(marked);
++      let _: Zipper.t = Test_Editing.perform(start, [action]);
++      ();
++    },
++  );
++
++let tests = (
++  fst(tests),
++  snd(tests)
++  @ [
++    members_typed_in(
++      "a case's first rule",
++      "case a |",
++      [("case end", Exp), ("a", Exp), ("| =>", Rul)],
++    ),
++    members_typed_in(
++      "a case's second rule",
++      "case a | b => c |",
++      [
++        ("case end", Exp),
++        ("a", Exp),
++        ("| =>", Rul),
++        ("c", Exp),
++        ("| =>", Rul),
++      ],
++    ),
++    /* While a form is open, the members typed after it are part of it, so
++       these check it closed. */
++    members_as_whole(
++      "a form through to its closing delimiter",
++      [
++        "case a | b => c end",
++        "let b = case a | b => c end",
++        "(a)",
++        "let b = 1",
++        "let (b) = 1",
++        "type t = Int",
++        "type t = (Int)",
++        "fun x -> x",
++        "(case a | b => c end)",
++        "let b : { type t = (Int); type u = Int } = c",
++        "let b : ({ type t = Int; type u = Int }) = c",
++      ],
++    ),
++    members_as_whole(
++      "a `;` inside a form",
++      [
++        "(a; b)",
++        "let f = (a; b)",
++        "(a; let x = 1 in x)",
++        "let f = fun u -> (a; let x = 1 in x)",
++        "let g = let y = (a; let x = 1 in x) in y",
++      ],
++    ),
++    member_tiles(
++      "case a | b => c; k | e => g end",
++      "case end:Exp<a:Exp  | =>:Rul<b:Pat>  c:Exp  ;:Exp  k:Exp  | =>:Rul<e:Pat>  g:Exp>",
++    ),
++    member_tiles(
++      "let f = case a | b => c; k | e => g end",
++      "let =:Mod<f:Pat>  case end:Exp<a:Exp  | =>:Rul<b:Pat>  c:Exp  ;:Exp  k:Exp  | =>:Rul<e:Pat>  g:Exp>",
++    ),
++    members_as_whole(
++      "definitions of nested forms",
++      List.map(nested_exps, ~f=e => "let f = " ++ e),
++    ),
++    members_as_whole("nested forms as members", not_a_let(nested_exps)),
++    members_as_whole(
++      "forms opening a case and a module",
++      List.concat_map(exps, ~f=e =>
++        [
++          "case " ++ e ++ " | a => b end",
++          "let f = case " ++ e ++ " | a => b end",
++        ]
++      )
++      @ List.map(not_a_let(exps), ~f=e => "let f = {" ++ e ++ "; b}"),
++    ),
++    members_as_whole(
++      "nested types and signatures",
++      List.concat_map(nested_typs, ~f=t =>
++        ["type u = " ++ t, "let b : " ++ t ++ " = c"]
++      ),
++    ),
++    retyped_as_whole("members after a form", edited_members),
++    test_case(
++      "a `=` typed before a definition's `=` and deleted",
++      `Quick,
++      () => {
++        /* The label's `=` must not become the definition's meanwhile. */
++        let member = "let p = 1, b=2; let d = 2";
++        let z = to_member_char(type_keys(at_member_line(), member), 6);
++        let z = act(type_keys(z, "="), Destruct(Local(Left, ByChar)));
++        check_as_whole(z, program_with(member));
++      },
++    ),
++    test_case(
++      "a second `=` typed before a definition's `=`",
++      `Quick,
++      () => {
++        /* This failed when the `let` took the label's `=` as well. */
++        let press = (z, actions) =>
++          List.fold_left(actions, ~init=z, ~f=(z, a) => act(z, a));
++        let right: Action.t = Move(Local(Right, ByChar));
++        let left: Action.t = Move(Local(Left, ByChar));
++        let delete: Action.t = Destruct(Local(Left, ByChar));
++        let z = Test_TabDispatch.padding_zipper("let p¦ = 1, b=2 in p");
++        let z = press(z, [Insert("="), right, right, Insert("=")]);
++        let z = press(z, [delete, left, left, delete]);
++        check_as_whole(z, "let p = 1, b=2 in p");
++      },
++    ),
++    test_case(
++      "a `<` typed before a definition's `=` and deleted",
++      `Quick,
++      () => {
++        /* `<=` is a delimiter, but not one that the `let` is missing. */
++        let z = Test_TabDispatch.padding_zipper("let p ¦= 1, b=2 in p");
++        let z = act(type_keys(z, "<"), Destruct(Local(Left, ByChar)));
++        check_as_whole(z, "let p = 1, b=2 in p");
++      },
++    ),
++    typed_and_deleted(
++      "programs with labels, rules and members",
++      [
++        "let p = 1, b=2 in p",
++        "case a | b => c | d => e end",
++        "if a then b else c",
++        "let m = {let a = 1; type t = Int; let b = [a, 2]; let c = (x=1, y=2)} in m",
++      ],
++    ),
++    typed_and_deleted(
++      "a member with a label",
++      ["let m = {let a = 1; let p = 1, b=2; let d = 2} in m"],
++      /* An operator typed after a member's `=` makes one token with it, and
++         the `let` takes the label's `=` instead. Deleting the operator does
++         not undo that yet. */
++      ~except=(before, key) =>
++      key != "x"
++      && List.mem(
++           ["let m = {let a =", "let m = {let a = 1; let p ="],
++           before,
++           ~equal=String.equal,
++         )
++    ),
++  ]
++  @ List.concat_map(["(1", "case 1 | _ => 3", "if true", "fun x"], ~f=opened =>
++      List.map(
++        [
++          "let c = 3",
++          "type S = Int;\n  let c = 3",
++          "type S = Int;\n  let c : Int = 3",
++          "module N = {let z = 1};\n  let c = 3",
++        ],
++        ~f=typed_before_member(opened),
++      )
++    )
++  @ [
++    first_delimiter_broken("¦type S = Int", Insert("x")),
++    first_delimiter_broken("t¦ype S = Int", Insert("x")),
++    first_delimiter_broken("t¦ype S = Int", Destruct(Local(Left, ByChar))),
++    first_delimiter_broken(
++      "let m = {\n  (1;\n  l¦et c = 3\n} in m.c",
++      Destruct(Local(Left, ByChar)),
++    ),
++  ],
++);
+diff --git a/test/Test_MultiProbe.re b/test/Test_MultiProbe.re
+index 1eda927710..065cac5814 100644
+--- a/test/Test_MultiProbe.re
++++ b/test/Test_MultiProbe.re
+@@ -526,6 +526,100 @@ m.x # no probe #|},
+   ),
+ ];
+ 
++/* Cmd+E (ProbePerform.toggle_probe) on a definition header multi-probes the
++ * definition's lines, the same expansion the placement tests above check.
++ * Lists the probes placed (manual first, then multi) after the first toggle, and again after a second toggle (which removes them). */
++let test_header_toggle =
++    (
++      ~name: string,
++      ~code: string,
++      ~probed: list(string),
++      ~after_second: list(string),
++    )
++    : test_case(_) =>
++  test_case(
++    name,
++    `Quick,
++    () => {
++      let zipper =
++        switch (Parser.to_zipper(~root=Exp, code)) {
++        | Some(z) => z
++        | None => fail("Failed to parse code: " ++ code)
++        };
++      let root_segment = Zipper.unselect_and_zip(zipper);
++      let root_id =
++        Segment.root_id(Segment.skel(root_segment), root_segment);
++      let MakeTerm.{term, _} = MakeTerm.go(root_segment);
++      let (info_map, _) =
++        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
++      let toggle = zipper => {
++        let syntax =
++          CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
++        let z =
++          ProbePerform.toggle_probe(~syntax, root_id, ~info_map, zipper);
++        /* The editor regenerates ephemerals from the multi ids after every
++         * action (ProbeFocus.editor_effects); mirror that here. */
++        let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
++        let manual_ids = List.map(~f=fst, z.refractors.manuals);
++        let multi_ids =
++          Id.Map.keys(z.refractors.multis.ephemerals)
++          |> ProbeTargets.sort_ids_lexically(~syntax);
++        let actual =
++          List.filter_map(
++            ~f=term_id_to_string(_, syntax.terms, syntax.term_data),
++            manual_ids @ multi_ids,
++          );
++        (z, actual);
++      };
++      let (z1, actual1) = toggle(zipper);
++      check(list(string), "probes after first toggle", probed, actual1);
++      let (_, actual2) = toggle(z1);
++      check(
++        list(string),
++        "probes after second toggle",
++        after_second,
++        actual2,
++      );
++    },
++  );
++
++let header_toggle_tests = [
++  test_header_toggle(
++    ~name="let header - multi-probes each line of the definition",
++    ~code={|let m = {
++  let x = 1 + 2;
++  let y = 3 + 4
++} in
++m.x + m.y|},
++    ~probed=["m", "{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
++    ~after_second=[],
++  ),
++  test_header_toggle(
++    ~name="module header - multi-probes each member, like let",
++    ~code={|module m = {
++  let x = 1 + 2;
++  let y = 3 + 4
++} in
++m.x + m.y|},
++    ~probed=["m", "{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
++    ~after_second=[],
++  ),
++  test_header_toggle(
++    ~name="module header with signature - multi-probes definitions only",
++    ~code=
++      {|module m : {
++  let x : Int;
++  let y : Int
++} = {
++  let x = 1 + 2;
++  let y = 3 + 4
++} in
++m.x + m.y|},
++    ~probed=["{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
++    ~after_second=[],
++  ),
++];
++
+ /* MODULE KEYWORD WITH SIGNATURE - probes should only appear on
+  * the definition expression, not the signature or the body. */
+ let module_sig_tests = [
+@@ -625,4 +719,5 @@ let tests = [
+   ("MultiProbe.DelimiterPrefixes", delimiter_prefix_tests),
+   ("MultiProbe.Modules", module_tests),
+   ("MultiProbe.ModuleSig", module_sig_tests),
++  ("MultiProbe.HeaderToggle", header_toggle_tests),
+ ];
+diff --git a/test/Test_Substitution.re b/test/Test_Substitution.re
+index fcaf0ca4d9..b6b5cc4726 100644
+--- a/test/Test_Substitution.re
++++ b/test/Test_Substitution.re
+@@ -503,3 +503,65 @@ let tests = (
+     ),
+   ],
+ );
++
++
++let tests = (
++  fst(tests),
++  snd(tests)
++  @ [
++    /* A module elaborates to a let, so its capitalized name is a binder
++       that capture avoidance may rename. `'` can't appear in a capitalized
++       name, so the rename must not be `N'` (#2780). */
++    test_case(
++      "capture avoidance renames a capitalized binder to a valid name",
++      `Quick,
++      () => {
++        let env =
++          Environment.of_list([("N", Exp.var("N")), ("y", Exp.var("N"))]);
++        let expr = Exp.let_(Pat.var("N"), Exp.tuple([]), Exp.var("y"));
++        let result = Substitution.in_exp(env, expr);
++        let expected =
++          Exp.let_(Pat.var("N_"), Exp.tuple([]), Exp.var("N"));
++        check(exp, "N -> N, y -> N in let N = () in y", expected, result);
++        /* exp is alpha-equivalence, so check the binder's spelling too */
++        let binder =
++          switch (Language.Exp.term_of(result)) {
++          | Let(p, _, _) =>
++            switch (Language.Pat.term_of(p)) {
++            | Var(x) => x
++            | _ => fail("expected a variable binder")
++            }
++          | _ => fail("expected a let")
++          };
++        check(string, "renamed binder", "N_", binder);
++        check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
++      },
++    ),
++    /* A second collision keeps appending `_`, never `'`. */
++    test_case(
++      "repeated capitalized collision yields N__",
++      `Quick,
++      () => {
++        let env =
++          Environment.of_list([
++            ("N", Exp.var("N")),
++            ("N_", Exp.var("N_")),
++            ("y", Exp.var("N")),
++          ]);
++        let expr = Exp.let_(Pat.var("N"), Exp.tuple([]), Exp.var("y"));
++        let result = Substitution.in_exp(env, expr);
++        let binder =
++          switch (Language.Exp.term_of(result)) {
++          | Let(p, _, _) =>
++            switch (Language.Pat.term_of(p)) {
++            | Var(x) => x
++            | _ => fail("expected a variable binder")
++            }
++          | _ => fail("expected a let")
++          };
++        check(string, "renamed binder", "N__", binder);
++        check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
++      },
++    ),
++  ],
++);
+diff --git a/test/Test_VarHighlight.re b/test/Test_VarHighlight.re
+index 8e716950bc..b58bc84bf5 100644
+--- a/test/Test_VarHighlight.re
++++ b/test/Test_VarHighlight.re
+@@ -1086,3 +1086,86 @@ let tests = (
+     test_projection_label_disambiguates_module_and_type,
+   ],
+ );
++
++/* Find InfoExp entries for the label [name] of a Dot (the x in M.x) */
++let find_dot_labels =
++    (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
++  Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
++    switch (info) {
++    | InfoExp({
++        user_term: {term: Dot(_, {term: Label(l), _} as label), _},
++        _,
++      })
++        when String.equal(l, name) =>
++      let id = Label.rep_id(label);
++      switch (Statics.Map.lookup(id, info_map)) {
++      | Some(label_info) => [(id, label_info), ...acc]
++      | None => acc
++      };
++    | _ => acc
++    }
++  );
++
++let test_module_member =
++  test_case(
++    "Module member: binding and path uses (M.x) highlight each other",
++    `Quick,
++    () => {
++      let exp = parse_exp("module M = { let x = 1; let y = x } in M.x + M.x");
++      let info_map = statics(exp);
++      let (binding_id, _) =
++        Option.value_exn(find_var_binding(info_map, "x"));
++      let members = find_dot_labels(info_map, "x");
++      check(int, "found two M.x uses", 2, List.length(members));
++      let (inner_ref_id, _) = List.hd_exn(find_var_refs(info_map, "x"));
++      /* The path uses (M.x) reference the binding, as does the use inside
++         the module */
++      let referencing =
++        Statics.Map.ids_referencing_binding(info_map, binding_id);
++      List.iter(
++        ~f=
++          id =>
++            check(
++              bool,
++              "references the binding: " ++ Id.to_string(id),
++              true,
++              Id.Set.mem(referencing, id),
++            ),
++        [inner_ref_id, ...List.map(~f=fst, members)],
++      );
++      /* A path use highlights the binding and the other uses */
++      List.iter(
++        ~f=
++          ((_, member_info)) => {
++            let ids = highlight_ids(info_map, member_info);
++            check(bool, "highlights binding", true, has_id(ids, binding_id));
++            check(
++              bool,
++              "highlights inner use",
++              true,
++              has_id(ids, inner_ref_id),
++            );
++            List.iter(
++              ~f=
++                ((other_id, _)) =>
++                  check(
++                    bool,
++                    "highlights path use " ++ Id.to_string(other_id),
++                    true,
++                    has_id(ids, other_id),
++                  ),
++              members,
++            );
++          },
++        members,
++      );
++    },
++  );
++
++let tests = (
++  fst(tests),
++  snd(tests)
++  @ [
++    test_module_member,
++  ],
++);
+diff --git a/test/statics/Test_Statics_Modules.re b/test/statics/Test_Statics_Modules.re
+index e835c77548..b5d10b5db2 100644
+--- a/test/statics/Test_Statics_Modules.re
++++ b/test/statics/Test_Statics_Modules.re
+@@ -5405,3 +5405,267 @@ let tests = (
+   @ test_paths_in_a_proof_type
+   @ test_paths_in_a_function_at_an_outer_module,
+ );
++
++/* ===== GO TO DEFINITION ON MODULE PATHS (#2252) ===== */
++
++open Language;
++
++/* Binding sites (Info.get_binding_site, which go to definition follows) of
++   the infos at the ids `ids_of` picks out, deduplicated. */
++let binding_sites = (m: Statics.Map.t, ids_of: Info.t => list(Id.t)) =>
++  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
++    ids_of(info) @ acc
++  )
++  |> List.filter_map(~f=id => Statics.Map.lookup(id, m))
++  |> List.map(~f=Info.get_binding_site)
++  |> List.dedup_and_sort(~compare=Option.compare(Id.compare));
++
++/* The ids of the labels [name] projected by a Dot (M.x, p.a) or a type
++   path (M.T). */
++let projected_labels = (name, info: Info.t): list(Id.t) =>
++  switch (info) {
++  | InfoExp({
++      user_term: {term: Dot(_, {term: Label(l), _} as label), _},
++      _,
++    })
++      when String.equal(l, name) => [
++      Label.rep_id(label),
++    ]
++  | InfoTyp({
++      user_term: {term: ProdProjection(_, {term: Label(l), _} as label), _},
++      _,
++    })
++      when String.equal(l, name) => [
++      Label.rep_id(label),
++    ]
++  | _ => []
++  };
++
++let testable_site = Alcotest.(list(option(testable(Id.pp, Id.equal))));
++
++/* The member [name] of a module path (the x in M.x, the T in M.T) goes to
++   where the module binds it: the binding a reference to [name] inside the
++   module resolves to. */
++let member_goes_to_definition = (title, program, name) =>
++  Alcotest.test_case(
++    title,
++    `Quick,
++    () => {
++      let m = program |> parse_exp |> statics;
++      let members = binding_sites(m, projected_labels(name));
++      let inner_references =
++        binding_sites(m, (info: Info.t) =>
++          switch (info) {
++          | InfoExp({
++              user_term: {term: Var(n) | Constructor(n, _), _} as e,
++              _,
++            })
++              when String.equal(n, name) => [
++              Exp.rep_id(e),
++            ]
++          | InfoTyp({user_term: {term: Var(n), _} as t, _})
++              when String.equal(TyVar.written(n), name) => [
++              Typ.rep_id(t),
++            ]
++          | _ => []
++          }
++        );
++      switch (inner_references) {
++      | [Some(_)] =>
++        Alcotest.check(
++          testable_site,
++          "member's binding site",
++          inner_references,
++          members,
++        )
++      | _ => Alcotest.fail("expected one resolved reference to " ++ name)
++      };
++    },
++  );
++
++let test_goto_def_value_member =
++  member_goes_to_definition(
++    "Go to definition: a value member (M.x)",
++    {|module M = { let x = 1; let y = x } in M.x + 1|},
++    "x",
++  );
++
++let test_goto_def_function_member =
++  member_goes_to_definition(
++    "Go to definition: a function member (M.f)",
++    {|module M = { let f(a) = a; let g = f } in M.f(1)|},
++    "f",
++  );
++
++let test_goto_def_shadowed_member =
++  member_goes_to_definition(
++    "Go to definition: a shadowed member goes to its last binding",
++    {|module M = { let x = 1; let x = true; let y = x } in M.x|},
++    "x",
++  );
++
++let test_goto_def_member_through_module_alias =
++  member_goes_to_definition(
++    "Go to definition: a member through a module alias (N.x, N = M)",
++    {|module M = { let x = 1; let y = x } in module N = M in N.x|},
++    "x",
++  );
++
++let test_goto_def_member_through_variable_alias =
++  member_goes_to_definition(
++    "Go to definition: a member through a variable alias (n.x, n = M)",
++    {|module M = { let x = 1; let y = x } in let n = M in n.x|},
++    "x",
++  );
++
++let test_goto_def_type_member_through_alias =
++  member_goes_to_definition(
++    "Go to definition: a type member through a module alias (N.T, N = M)",
++    {|module M = { type T = Int; let y : T = 1 } in module N = M in let z : N.T = 6 in z|},
++    "T",
++  );
++
++let test_goto_def_nested_module_member =
++  member_goes_to_definition(
++    "Go to definition: a nested module member (M.N in M.N.z)",
++    {|module M = { module N = { let z = 1 }; let w = N.z } in M.N.z + 1|},
++    "N",
++  );
++
++let test_goto_def_type_member =
++  member_goes_to_definition(
++    "Go to definition: a type member (M.T)",
++    {|module M = { type T = Int; let y : T = 1 } in let z : M.T = 6 in z|},
++    "T",
++  );
++
++let test_goto_def_nested_type_path =
++  member_goes_to_definition(
++    "Go to definition: a nested module in a type path (M.P in M.P.S)",
++    {|module M = { module P = { type S = Int }; let y : P.S = 1 } in let x : M.P.S = 5 in x|},
++    "P",
++  );
++
++let test_goto_def_destructured_member =
++  member_goes_to_definition(
++    "Go to definition: a destructured member (M.a, let (a, b) = ...)",
++    {|module M = { let (a, b) = (1, 2); let c = a } in M.a + 1|},
++    "a",
++  );
++
++/* A projected label [name] (the a in p.a) goes to the label [name] where
++   the product's type declares it: the one type label of that name in
++   [program] (an annotation or a type alias). */
++let projection_goes_to_type_label = (title, program, name) =>
++  Alcotest.test_case(
++    title,
++    `Quick,
++    () => {
++      let m = program |> parse_exp |> statics;
++      let type_labels =
++        Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
++          switch (info) {
++          | InfoTyp({user_term: {term: Prod(es), _}, _}) =>
++            List.filter_map(
++              es,
++              ~f=
++                fun
++                | Grammar.Labeled(_, {term: Label(l), _} as label, _)
++                    when String.equal(l, name) =>
++                  Some(Label.rep_id(label))
++                | _ => None,
++            )
++            @ acc
++          | _ => acc
++          }
++        )
++        |> List.dedup_and_sort(~compare=Id.compare);
++      switch (type_labels) {
++      | [site] =>
++        Alcotest.check(
++          testable_site,
++          "projected label's binding site",
++          [Some(site)],
++          binding_sites(m, projected_labels(name)),
++        )
++      | _ => Alcotest.fail("expected one type label " ++ name)
++      };
++    },
++  );
++
++/* A projected label [name] whose product type does not record where the
++   label is declared has no binding site. */
++let projection_has_no_site = (title, program, name) =>
++  Alcotest.test_case(
++    title,
++    `Quick,
++    () => {
++      let m = program |> parse_exp |> statics;
++      Alcotest.check(
++        testable_site,
++        "projected label's binding site",
++        [None],
++        binding_sites(m, projected_labels(name)),
++      );
++    },
++  );
++
++let test_goto_def_annotated_tuple_label =
++  projection_goes_to_type_label(
++    "Go to definition: an annotated tuple's label (p.a) goes to the annotation",
++    {|let p : (a = Int) = (a = 1) in p.a + 1|},
++    "a",
++  );
++
++let test_goto_def_aliased_tuple_label =
++  projection_goes_to_type_label(
++    "Go to definition: a tuple's label through a type alias (p.a, p : P)",
++    {|type P = (a = Int) in let p : P = (a = 1) in p.a + 1|},
++    "a",
++  );
++
++let test_goto_def_list_column_label =
++  projection_goes_to_type_label(
++    "Go to definition: a list column projection (xs.a) goes to the annotation",
++    {|let xs : [(a = Int)] = [(a = 1)] in xs.a|},
++    "a",
++  );
++
++let test_goto_def_unannotated_tuple_label =
++  projection_has_no_site(
++    "Go to definition: an unannotated tuple's label ((a = 1).a) has no site",
++    {|(a = 1).a + 1|},
++    "a",
++  );
++
++/* A sealed module's type comes from its signature, whose labels record no
++   binding (see PR 3184: whether this should go to the signature or to the
++   implementation is still open). */
++let test_goto_def_sealed_member =
++  projection_has_no_site(
++    "Go to definition: a sealed module's member (M.x) has no site",
++    {|module M : { let x : Int } = { let x = 1 } in M.x + 1|},
++    "x",
++  );
++
++let tests = (
++  fst(tests),
++  snd(tests)
++  @ [
++    test_goto_def_value_member,
++    test_goto_def_function_member,
++    test_goto_def_shadowed_member,
++    test_goto_def_member_through_module_alias,
++    test_goto_def_member_through_variable_alias,
++    test_goto_def_type_member_through_alias,
++    test_goto_def_nested_module_member,
++    test_goto_def_type_member,
++    test_goto_def_nested_type_path,
++    test_goto_def_destructured_member,
++    test_goto_def_annotated_tuple_label,
++    test_goto_def_aliased_tuple_label,
++    test_goto_def_list_column_label,
++    test_goto_def_unannotated_tuple_label,
++    test_goto_def_sealed_member,
++  ],
++);

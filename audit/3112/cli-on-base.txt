@@ -1,0 +1,15 @@
+--- analyze
+Found 1 static error:
+
+error: "1e" isn't a valid token
+  --> /home/cyrus/.local/share/stevedore/machine/runs/j7972-g1/tmp/wt/report/audit/3112/negative-exponent.hz:1:9
+  |
+1 | let x = 1e-3 in x
+  |         ^^
+
+hazel: Static errors found
+--- run
+1e - 3
+--- format
+let x = 1e - 3 in
+x

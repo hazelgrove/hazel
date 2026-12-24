@@ -1,0 +1,41 @@
+HazelTests | 1ex-5¦ delete the x | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1¦2e-5 + | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1"; "+"; "2e-5"]'    Received: `["1"; "+"; "2e"; "-"; "5"]'
+HazelTests | 1¦2.5 e | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e"; "2.5"]'    Received: `["1"; "e"; "2.5"]'
+HazelTests | 1e¦-55 x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+HazelTests | No space between a negative exponent and its argument | test crashed Alcotest assertion failure FAIL Make term segments equivalent: 1e-5(x)     Expected: `[(Tile     { id = Haz3lcore.Id.v("03587400-0000-4000-b137-9119940f0002");       form = (Tok "1e"); sort = Any; shards = [0]; children = [] });   (Tile      { id = Haz3lcore.Id.v("05587400-0000-4000-b13
+HazelTests | 1e+5¦ + to - | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | (1e-5¦a) ) | test crashed Alcotest assertion failure FAIL tokens     Expected: `["("; "1e-5"; ")"; "a"; ")"]'    Received: `["("; "1e"; "-"; "5"; ")"; "a"; ")"]'
+HazelTests | 1e-¦ step over the hole, 5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | ¦1e-55 7 | test crashed Alcotest assertion failure FAIL not one number: 71e-55
+HazelTests | 1e-¦55 x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+HazelTests | Scientific notation with negative exponent | test crashed Alcotest assertion failure FAIL 1e-5     Expected: `{ term = (Atom (Float 1e-05));   annotation =   { ids = <opaque>; secondary = ([], []); incomplete = []; lexeme = None } }'     Received: `{ term =   (BinOp ((Int Minus),      { term = (Invalid "1e");        annotation =        { ids =
+HazelTests | 1e-5a¦ backspace | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e-5a¦ wrap the a | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"; "["; "a"; "]"]'    Received: `["1e"; "-"; "5"; "["; "a"; "]"]'
+HazelTests | 1¦e-55 7 | test crashed Alcotest assertion failure FAIL not one number: 17e-55
+HazelTests | 1e-5¦5 x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+HazelTests | Scientific notation with fraction and negative exponent | test crashed Alcotest assertion failure FAIL 2.5E-10     Expected: `{ term = (Atom (Float 2.5e-10));   annotation =   { ids = <opaque>; secondary = ([], []); incomplete = []; lexeme = None } }'     Received: `{ term =   (BinOp ((Int Minus),      { term = (Invalid "2.5E");        annotation =        
+HazelTests | Type e before the decimal point of a number | test crashed Alcotest assertion failure FAIL 1e~¦2.5     Expected: `1e~¦2.5'    Received: `1e¦2.5'
+HazelTests | 1e-x¦ backspace, 5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e-¦ paste 5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e-5¦a wrap the 1e-5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["("; "1e-5"; ")"; "a"]'    Received: `["("; "1e"; "-"; "5"; ")"; "a"]'
+HazelTests | 1e-¦55 7 | test crashed Alcotest assertion failure FAIL not one number: 1e-755
+HazelTests | 1e-55¦ x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+HazelTests | Negative exponent literal as subtraction operand | test crashed Alcotest assertion failure FAIL 1e-5 -. 2.     Expected: `{ term =   (BinOp ((Float Minus),      { term = (Atom (Float 1e-05));        annotation =        { ids = <opaque>; secondary = ([], []); incomplete = []; lexeme = None          }        },      { term = (Atom (Float 2.));        
+HazelTests | 1e- ¦ backspace, 5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e-5¦6 a, backspace | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-56"]'    Received: `["1e"; "-"; "56"]'
+HazelTests | 1e-¦ paste 5 + x | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"; "+"; "x"]'    Received: `["1e"; "-"; "5"; "+"; "x"]'
+HazelTests | a¦1e-5 wrap the a | test crashed Alcotest assertion failure FAIL tokens     Expected: `["("; "a"; ")"; "1e-5"]'    Received: `["("; "a"; ")"; "1e"; "-"; "5"]'
+HazelTests | 1e-5¦5 7 | test crashed Alcotest assertion failure FAIL not one number: 1e-575
+HazelTests | 1e -5¦ delete the space | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e¦ paste -5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | case 1e-5¦ as typed | test crashed Alcotest assertion failure FAIL tokens     Expected: `["case"; "1e-5"]'    Received: `["case"; "1e"; "-"; "5"]'
+HazelTests | 1e-55¦ 7 | test crashed Alcotest assertion failure FAIL not one number: 1e-557
+HazelTests | 1e- 5¦ delete the space | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | ¦-5 paste 1e | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | case 0 | 0 => 1¦ e-5 | test crashed Alcotest assertion failure FAIL tokens     Expected: `["case"; "0"; "|"; "0"; "=>"; "1e-5"]'    Received: `["case"; "0"; "|"; "0"; "=>"; "1e"; "-"; "5"]'
+HazelTests | ¦1e-55 x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+HazelTests | a1e-5¦ delete the a | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"]'    Received: `["1e"; "-"; "5"]'
+HazelTests | 1e-5¦6 + | test crashed Alcotest assertion failure FAIL tokens     Expected: `["1e-5"; "+"; "6"]'    Received: `["1e"; "-"; "5"; "+"; "6"]'
+HazelTests | ¦5 paste x + 1e- | test crashed Alcotest assertion failure FAIL tokens     Expected: `["x"; "+"; "1e-5"]'    Received: `["x"; "+"; "1e"; "-"; "5"]'
+HazelTests | 1¦e-55 x, backspace | test crashed Alcotest assertion failure FAIL not one number: 1e-55
+failures 40

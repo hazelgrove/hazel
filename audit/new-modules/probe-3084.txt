@@ -1,0 +1,5 @@
+PROBE let N = { type U = Int } in
+let m:(Int) = 1 in
+let N' = { type U = Bool } in
+let n:(Bool) = true in
+(m + 1, n)

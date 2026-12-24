@@ -1,0 +1,1 @@
+let t : (a=Int, Int, a=Int) = (a=1, a=2, 3) in t
