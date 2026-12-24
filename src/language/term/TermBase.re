@@ -175,8 +175,9 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   };
 
 /* Whether anything but types and the names they bind is in [ty]: an expression,
-   a signature, or terms that did not parse. Found once for each type object. */
-let holds_other_terms: typ_t => bool = {
+   terms that did not parse, or a signature. If [through_signatures], what is in
+   a signature counts, and not the signature. Found once for each type object. */
+let holds_others = (~through_signatures: bool): (typ_t => bool) => {
   /* VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let rec in_tpat = (tp: tpat_t) =>
@@ -201,8 +202,18 @@ let holds_other_terms: typ_t => bool = {
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
     | ProofOf(_)
-    | Sig(_)
     | Unknown(Hole(MultiHole(_))) => true
+    | Sig(s) =>
+      !through_signatures
+      || ObjectTable.find_or_add(table, ty, () =>
+           List.exists(
+             switch (s) {
+             | Open(items) => items
+             | Closed(items) => ClosedSig.items(items)
+             },
+             ~f=in_item,
+           )
+         )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -233,9 +244,54 @@ let holds_other_terms: typ_t => bool = {
         )
         || in_parts(go, ty)
       )
+    }
+  and in_item = (item: sig_t) =>
+    switch (item.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole => false
+    | SigLet(p) => in_pat(p)
+    | SigType(tp, ty) => in_tpat(tp) || go(ty)
+    | SigModule(mp) => in_mpat(mp)
+    }
+  and in_mpat = (mp: mpat_t) =>
+    switch (mp.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => false
+    | Asc(mp, ty) => in_mpat(mp) || go(ty)
+    }
+  and in_pat = (p: pat_t) =>
+    switch (p.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | Wild
+    | Atom(_)
+    | Var(_)
+    | LabelLit(_)
+    | Constructor(_, None | Some(None)) => false
+    | Constructor(_, Some(Some(ty))) => go(ty)
+    | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | Cons(p1, p2)
+    | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
+    | Tuple(entries) =>
+      List.exists(
+        entries,
+        ~f=
+          fun
+          | Grammar.Labeled(_, l, p) => in_label(l) || in_pat(p)
+          | Unlabeled(p) => in_pat(p),
+      )
+    | Parens(p)
+    | Projector(_, p) => in_pat(p)
+    | Asc(p, ty) => in_pat(p) || go(ty)
     };
   go;
 };
+let holds_other_terms = holds_others(~through_signatures=false);
+let holds_expressions = holds_others(~through_signatures=true);
 
 /* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
@@ -1077,7 +1133,13 @@ and Typ: {
     && phys_equal(f_tpat, continue)
     && phys_equal(f_label, continue)
     && phys_equal(f_eq, continue)
-    && !holds_other_terms(x)
+    && (
+      !holds_other_terms(x)
+      || phys_equal(f_pat, continue)
+      && phys_equal(f_sig, continue)
+      && phys_equal(f_mpat, continue)
+      && !holds_expressions(x)
+    )
       ? x : f_typ(rec_call, x);
   };
 }

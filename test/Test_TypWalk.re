@@ -55,6 +55,17 @@ let labeled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Prod([TupleEntry.labeled("l", ty), TupleEntry.labeled("m", ty)]))
   );
+/* Signatures, whose items a type goes through apart from its other parts. */
+let signature = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(
+    List.init(n, ~f=Fn.id),
+    ~init=leaf,
+    ~f=(ty, _) => {
+      let member = x =>
+        Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), ty))));
+      t(Sig(Closed(ClosedSig.of_items([member("a"), member("b")]))));
+    },
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -484,11 +495,13 @@ let resolved =
 let shapes = [
   ("doubled", doubled),
   ("labeled", labeled),
+  ("signatures", signature),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
   ("a family", family(doubled)),
   ("a family of functions", family(functions)),
+  ("a family of signatures", family(signature)),
 ];
 let leaves = [
   ("Int", int_ty),
