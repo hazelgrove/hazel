@@ -17,11 +17,6 @@ let sort_testable: testable(Sort.t) =
 let family_testable: testable(Form.family) =
   testable(Fmt.using(Form.show_family, Fmt.string), Form.equal_family);
 
-/* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat.) */
-let all_sorts: list(Sort.t) =
-  [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat]
-  @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);
-
 let all_labels: list(Label.t) =
   Form.forms |> List.map(~f=snd) |> List.map(~f=(f: Form.def) => f.label);
 
@@ -551,7 +546,7 @@ let tests = (
                       );
                     };
                   },
-                all_sorts,
+                Sort.all,
               );
             },
         Form.all_of_family,
@@ -713,7 +708,7 @@ let tests = (
                     },
                   );
                 },
-              all_sorts,
+              Sort.all,
             ),
         all_labels,
       )
@@ -755,7 +750,7 @@ let tests = (
                     );
                   };
                 },
-              all_sorts,
+              Sort.all,
             ),
         token_corpus,
       )
@@ -767,8 +762,7 @@ let tests = (
       () =>
       List.iter(
         ~f=
-          label =>
-            List.iter(~f=sort => check_remold(sort, label), all_sorts),
+          label => List.iter(~f=sort => check_remold(sort, label), Sort.all),
         all_labels @ corpus_labels,
       )
     ),

@@ -1437,6 +1437,32 @@ module SecondaryCollection = {
      List.nth for each of them would be quadratic. */
   type pieces = array(Piece.t);
 
+  /* A segment as collection read it, for the parse after it to read again:
+     its pieces, and its skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces,
+    skel: option(Skel.t),
+  };
+  type levels = Stdlib.Hashtbl.t(Id.t, level);
+
+  let read = (levels: levels, seg: t): level => {
+    let level = {
+      seg,
+      pieces: Array.of_list(seg),
+      skel:
+        switch (skel(seg)) {
+        | skel => Some(skel)
+        | exception Skel.Nonconvex_segment => None
+        },
+    };
+    switch (seg) {
+    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
+    | [] => ()
+    };
+    level;
+  };
+
   /* Collect secondary pieces immediately before index `idx` in segment */
   let collect_before = (seg: pieces, idx: int): list(Secondary.t) => {
     /* Walk backwards from idx-1, collecting consecutive secondary pieces */
@@ -1472,10 +1498,14 @@ module SecondaryCollection = {
   };
 
   /* Recursively collect secondary from a segment (for compound tile children). */
-  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
-    try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
-    | Skel.Nonconvex_segment => acc
-    }
+  let rec collect_from_seg =
+          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+    let level = read(levels, child_seg);
+    switch (level.skel) {
+    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
+    | None => acc
+    };
+  }
   /* Recursively collect secondary for all terms in the skeleton.
 
      IMPORTANT: To avoid duplication, we use selective collection based on
@@ -1494,7 +1524,8 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (seg: pieces, skel: Skel.t, acc: secondary_map): secondary_map => {
+      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      : secondary_map => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -1530,7 +1561,9 @@ module SecondaryCollection = {
             switch (seg[idx]) {
             | Tile({ children, _ }) =>
               List.fold_left(
-                ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
+                ~f=
+                  (acc, child_seg) =>
+                    collect_from_seg(levels, child_seg, acc),
                 ~init=acc,
                 children,
               )
@@ -1538,7 +1571,7 @@ module SecondaryCollection = {
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(inner_seg, acc);
+              collect_from_seg(levels, inner_seg, acc);
             | Grout(_)
             | Secondary(_) => acc
             },
@@ -1550,7 +1583,7 @@ module SecondaryCollection = {
     let children = Aba.get_bs(root);
     let acc =
       List.fold_left(
-        ~f=(acc, child) => collect_from_skel(seg, child, acc),
+        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
         ~init=acc,
         children,
       );
@@ -1558,19 +1591,17 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(seg, left, acc)
+    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
+    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(seg, left, acc);
-      collect_from_skel(seg, right, acc);
+      let acc = collect_from_skel(levels, seg, left, acc);
+      collect_from_skel(levels, seg, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (seg: t): secondary_map =>
-    try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment => Id.Map.empty
-    };
+  let collect = (~levels: levels, seg: t): secondary_map =>
+    collect_from_seg(levels, seg, Id.Map.empty);
 };
 
 /* Sharing check used by scoped structural cleanup. */

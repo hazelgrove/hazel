@@ -23,6 +23,11 @@ type t = {
 };
 let ids: unsorted => list(Language.Id.t);
 let map: ref(TermMap.t);
+/* The levels the last parse read, and Segment.skel at SORT of one of them,
+   which is the collected skeleton where that is the same. For tests. */
+let levels: ref(Segment.SecondaryCollection.levels);
+let skel_of:
+  (~sort: Language.Sort.t, Segment.SecondaryCollection.level) => Skel.t;
 let return:
   (
     Language.IdTagged.t('a) => Language.Any.t,
