@@ -191,7 +191,7 @@ module M : {
   let y = true
 } in
 
-# 24. Limitation: mismatched labels not caught in some cases #
+# 24. Error: a member of another name than the signature's #
 let m : {let x : ?} = {let y = 1} in
 
 # 25. Error: a tuple written with another label than the expected one #

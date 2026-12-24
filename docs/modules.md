@@ -168,10 +168,10 @@ Sig annotations in type position are desugared to labeled tuples before type che
 
 ### No width subtyping
 
-Signatures must exactly match the module's exported bindings:
+A module must have the members of its signature and no others, in any order. Each member has its own error: one that is too many, or of another type, at its name or its definition, and one that is missing at the module:
 
 ```
--- This ERRORS (module has extra member y):
+-- This ERRORS, at y:
 let m : { let x : Int } = { let x = 1; let y = 2 }
 
 -- Unlike real ML modules, the signature must be precise.
@@ -179,6 +179,8 @@ let m : { let x : Int } = { let x = 1; let y = 2 }
 ```
 
 Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
+
+A signature names each `let` or `module` once: a second one of the same name is an error there.
 
 ### Capitalized names require `module` keyword
 
