@@ -229,28 +229,6 @@ let is_lost =
   );
 };
 
-/* What this run settles need not have come with it: turning Auto Probe off can
- * leave a focus on nothing. */
-let is_due =
-    (
-      ~run: Dynamics.run,
-      ~autoprobe_mode: AutoProbe.t,
-      ~info_map: Statics.Map.t,
-      ~dynamics: Dynamics.Map.t,
-      z: Zipper.t,
-    )
-    : bool =>
-  request_due(~run, ~info_map, z)
-  || (
-    switch (run) {
-    | Finished(_) =>
-      let shown = shown_of(~dynamics, z);
-      is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z);
-    | Stopped
-    | Unsettled => false
-    }
-  );
-
 /* Meet the pending request, or end it, if this run can; see THE LIFE OF A
  * REQUEST. */
 let resolve_pending_probe_cursor =
@@ -308,6 +286,40 @@ let resolve_pending_probe_cursor =
     };
   };
 };
+
+/* What this run settles need not have come with it: turning Auto Probe off can
+ * leave a focus on nothing. A run that stopped without a sample for the user's
+ * request leaves it waiting: another pass would find the same. */
+let is_due =
+    (
+      ~run: Dynamics.run,
+      ~autoprobe_mode: AutoProbe.t,
+      ~info_map: Statics.Map.t,
+      ~dynamics: Dynamics.Map.t,
+      z: Zipper.t,
+    )
+    : bool =>
+  request_due(~run, ~info_map, z)
+  && !
+       phys_equal(
+         resolve_pending_probe_cursor(
+           ~run,
+           ~autoprobe_mode,
+           ~dynamics,
+           ~info_map,
+           z,
+         ),
+         z,
+       )
+  || (
+    switch (run) {
+    | Finished(_) =>
+      let shown = shown_of(~dynamics, z);
+      is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z);
+    | Stopped
+    | Unsettled => false
+    }
+  );
 
 /* An automatic request for the caret's line. */
 let request_caret_line =
