@@ -652,6 +652,114 @@ module View = {
     );
   };
 
+  type key_dispatch =
+    | Escape(Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | Ignore;
+
+  /* Pure key-event dispatch for the active code editor: boundary escape,
+   * clipboard shortcuts, then normal editor handling. Extracted from the
+   * Vdom listener so arrow-key boundary behavior is directly testable. */
+  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
+    let z = model.editor.state.zipper;
+    /* 1. Check for arrow key escape at boundaries FIRST.
+     *    Keyboard.handle_key_event always returns Some for arrows,
+     *    so boundary escape must be checked before delegation. */
+    switch (key) {
+    | {
+        key: D("ArrowLeft" | "ArrowUp"),
+        shift: Up,
+        meta: Up,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+        when escapes_at_boundary(Left, z) =>
+      Escape(Left)
+    | {
+        key: D("ArrowRight" | "ArrowDown"),
+        shift: Up,
+        meta: Up,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+        when escapes_at_boundary(Right, z) =>
+      Escape(Right)
+    /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
+    | {
+        key: D("c" | "C"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("c" | "C"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Copy
+    | {
+        key: D("x" | "X"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("x" | "X"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Cut
+    | {
+        key: D("v" | "V"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("v" | "V"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Paste
+    /* Key.t carries open DOM key name strings, not a closed variant; any
+     * key other than boundary-escaping arrows and clipboard shortcuts goes
+     * to normal editor handling. */
+    | _ =>
+      /* 3. Normal editor key handling:
+       *    context menu → projector handoff → Keyboard */
+      switch (Selection.handle_key_event(~selection=(), model, key)) {
+      | Some(action) => Action(action)
+      | None => Ignore
+      }
+    };
+  };
+
   let view =
       (
         ~globals: Globals.t,
@@ -1103,119 +1211,39 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        let z = model.editor.state.zipper;
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
-        Key.listener(~f=key => {
-          /* 1. Check for arrow key escape at boundaries FIRST.
-           *    Keyboard.handle_key_event always returns Some for arrows,
-           *    so boundary escape must be checked before delegation. */
-          switch (key) {
-          | {
-              key: D("ArrowLeft" | "ArrowUp"),
-              shift: Up,
-              meta: Up,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-              when escapes_at_boundary(Left, z) =>
-            Effect.Many([Effect.Prevent_default, escape(Left)])
-          | {
-              key: D("ArrowRight" | "ArrowDown"),
-              shift: Up,
-              meta: Up,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-              when escapes_at_boundary(Right, z) =>
-            Effect.Many([Effect.Prevent_default, escape(Right)])
-          /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
-          | {
-              key: D("c" | "C"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("c" | "C"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+        Key.listener(~f=key =>
+          switch (dispatch_key(model, key)) {
+          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy =>
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
-          | {
-              key: D("x" | "X"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("x" | "X"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+          | Cut =>
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
               inject(Perform(Destruct(Local(Right, ByChar)))),
             ])
-          | {
-              key: D("v" | "V"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("v" | "V"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+          | Paste =>
             Effect.Many([
               paste_from_clipboard(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
-          | _ =>
-            /* 3. Normal editor key handling:
-             *    context menu → projector handoff → Keyboard */
-            switch (Selection.handle_key_event(~selection=(), model, key)) {
-            | Some(action) =>
-              Effect.Many([
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-                inject(action),
-              ])
-            | None => Effect.Ignore
-            }
+          | Action(action) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              inject(action),
+            ])
+          | Ignore => Effect.Ignore
           }
-        });
+        );
       };
     Node.div(
       ~attrs=[

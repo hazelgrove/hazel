@@ -147,6 +147,14 @@ module View: {
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
+  type key_dispatch =
+    | Escape(Util.Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | Ignore;
+  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,
