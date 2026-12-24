@@ -95,7 +95,10 @@ function withNote(prev, marker, text) {
   const k = prev.indexOf(HEADING + '\n');
   if (k < 0) return [MARKER, note, prev.replace(MARKER, '')].join('\n');
   const at = k + HEADING.length + 1;
-  return prev.slice(0, at) + '\n' + note + prev.slice(at);
+  // A headline above the heading belongs to the old report: under the note.
+  const above = prev.slice(0, k).replace(MARKER, '').trim();
+  const head = above ? [MARKER, HEADING, ''].join('\n') : prev.slice(0, at);
+  return head + '\n' + note + (above ? `\n${above}\n` : '') + prev.slice(at);
 }
 
 function staleBody(prev) {

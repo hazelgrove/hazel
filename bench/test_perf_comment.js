@@ -197,6 +197,20 @@ test('nothing measured: posted, saying so above the heading, never resolving', a
   assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'recreate');
 });
 
+test('a later note goes above the headline of nothing measured', async () => {
+  const headline = '**⚠️ Nothing was measured.** `bench/perf_work.re` did not build.';
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir('unmeasured', `${headline}\n\nrest`) });
+  for (const missing of ['timings', 'editor work']) {
+    const dir = reportDir(`incomplete: ${missing}`);
+    assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'mark-incomplete');
+    const { body } = gh.comments[0];
+    assert.ok(body.indexOf(`Not compared as of`) < body.indexOf(headline), body);
+    assert.ok(body.indexOf(pc.INCOMPLETE) < body.indexOf(headline), body);
+    assert.strictEqual(body.split(headline).length, 2);
+  }
+});
+
 test('a run started by hand reports on the pull request it was given', async () => {
   const gh = mockGitHub();
   const pr = { number: 9, head: { sha: 'a'.repeat(40) } };
