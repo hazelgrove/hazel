@@ -1,6 +1,6 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
+  | ProbeAll(option(list(Util.Id.t)))
   | ProbeTargets(SubexpProbeTargets.t, option(list(Util.Id.t)));
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]

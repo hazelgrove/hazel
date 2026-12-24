@@ -4,18 +4,19 @@ open Util;
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
   /* with the pinned call, if it is made within the subexpression */
+  | ProbeAll(option(list(Id.t)))
   | ProbeTargets(SubexpProbeTargets.t, option(list(Id.t)));
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
-  | (ProbeAll, ProbeAll) => true
+  | (ProbeAll(pin_a), ProbeAll(pin_b)) =>
+    Option.equal(List.equal(Id.equal), pin_a, pin_b)
   | (ProbeTargets(a, pin_a), ProbeTargets(b, pin_b)) =>
     SubexpProbeTargets.equal(a, b)
     && Option.equal(List.equal(Id.equal), pin_a, pin_b)
-  | (ProbeAll, ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll) => false
+  | (ProbeAll(_), ProbeTargets(_))
+  | (ProbeTargets(_), ProbeAll(_)) => false
   };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -105,17 +106,15 @@ let of_info_map =
       Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
         switch (info) {
         | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+          let pinned_here = Id.Map.mem(around_pinned, id) ? pinned : None;
           Some({
             elab_term,
             co_ctx,
             probe_targets:
               probe_all
-                ? ProbeAll
-                : ProbeTargets(
-                    probe_targets,
-                    Id.Map.mem(around_pinned, id) ? pinned : None,
-                  ),
-          })
+                ? ProbeAll(pinned_here)
+                : ProbeTargets(probe_targets, pinned_here),
+          });
         | InfoDrv(_)
         | InfoPat(_)
         | InfoTyp(_)

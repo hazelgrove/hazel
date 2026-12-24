@@ -3140,6 +3140,53 @@ classify(5)|},
       },
     ),
     test_case(
+      "Under probe_all, a streamed result without the pin does not end it",
+      `Quick,
+      () => {
+        /* rows: 0 h, 1 g, 2 t, 3 s */
+        let code = "let h = fun s -> string_length(s) in\nlet g(y) = y + 1 in\nlet t = map([\"a\", \"bb\"], h) in\nlet s = g(1) in\n(t, s)";
+        let t = Live.load(~probe_all=true, code);
+        let h_call = enclosing_call(Live.sample(0, 0, t));
+        /* edit h to builtin string_length: the call inside map has no user AST
+           nodes, so only Pin records it; stream so t enters incr_eval without Pin */
+        let edited =
+          Live.retype(~row=0, ~from=8, ~until=33, "string_length", t);
+        let streamed = Live.stream(~steps=500, edited);
+        let pinned =
+          Live.act(Project(SampleFocus(TogglePin(h_call))), streamed);
+        let after2 = Live.finish(pinned);
+        At_caret.has_pin("run 3 queued", Some(h_call), after2);
+        let after3 = Live.finish(after2);
+        At_caret.has_pin(
+          "builtin call inside map stays pinned",
+          Some(h_call),
+          after3,
+        );
+        /* also verify Sample.Map.dominated never drops a nested Pin sample */
+        let top_frame: CallStack.frame = {
+          id: Id.mk(),
+          name: Some("f"),
+          fn_def_id: None,
+        };
+        let inner_frame: CallStack.frame = {
+          id: Id.mk(),
+          name: Some("h"),
+          fn_def_id: None,
+        };
+        let top_pin = Sample.mk_pinned(~step=1, ~frame=top_frame, []);
+        let nested_pin =
+          Sample.mk_pinned(~step=2, ~frame=inner_frame, [top_frame]);
+        let probes =
+          Sample.Map.extend(top_pin.syntax_id, top_pin, Sample.Map.empty);
+        check(
+          bool,
+          "nested Pin is not dominated by top-level Pin at Id.invalid",
+          false,
+          Sample.Map.dominated(nested_pin, probes),
+        );
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {
