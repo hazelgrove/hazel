@@ -635,6 +635,28 @@ module View = {
     );
   };
 
+  /* True when a click location falls within the measured extent of
+     the current selection (approximated by its first/last pieces).
+     Right-click uses this to keep the selection alive so the context
+     menu's Cut/Copy can act on it. */
+  let click_in_selection =
+      (~selection: Segment.t, ~measured: Measured.t, click: Point.t): bool =>
+    switch (selection) {
+    | [] => false
+    | [first, ..._] as content =>
+      switch (
+        Measured.find_p_opt(first, measured),
+        Measured.find_p_opt(List.last_exn(content), measured),
+      ) {
+      | (None, Some(_))
+      | (Some(_), None)
+      | (None, None) => false
+      | (Some(head), Some(tail)) =>
+        Point.compare(click, head.origin) >= 0
+        && Point.compare(click, tail.last) <= 0
+      }
+    };
+
   let view =
       (
         ~globals: Globals.t,
@@ -910,34 +932,6 @@ module View = {
         ? Some(Keyboard.mouse_modifier_chunk(globals.settings.core)) : None;
     };
 
-    /* True when a click location falls within the measured extent of
-       the current selection (approximated by its first/last pieces).
-       Right-click uses this to keep the selection alive so the context
-       menu's Cut/Copy can act on it. */
-    let click_in_selection = (click: Point.t): bool => {
-      let z = model.editor.state.zipper;
-      switch (z.selection.content) {
-      | [] => false
-      | [first, ..._] as content =>
-        let measured = model.editor.syntax.measured;
-        switch (
-          try(
-            Some((
-              Measured.find_p(first, measured),
-              Measured.find_p(List.last_exn(content), measured),
-            ))
-          ) {
-          | _ => None
-          }
-        ) {
-        | None => false
-        | Some((head, tail)) =>
-          Point.compare(click, head.origin) >= 0
-          && Point.compare(click, tail.last) <= 0
-        };
-      };
-    };
-
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
       switch (mouse) {
       | { button: Left, shift: Down, _ } =>
@@ -984,7 +978,11 @@ module View = {
             ),
           ]
           @ (
-            click_in_selection(loc(mouse))
+            click_in_selection(
+              ~selection=model.editor.state.zipper.selection.content,
+              ~measured=model.editor.syntax.measured,
+              loc(mouse),
+            )
               ? [] : [inject(Perform(Move(Point(loc(mouse), None))))]
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],

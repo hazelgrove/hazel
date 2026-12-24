@@ -280,9 +280,6 @@ let find_with_rest
   go(xs, []);
 };
 
-let assoc_err = (x, xs, err: string) =>
-  List.Assoc.find(~equal=Poly.equal, xs, x) |> OptUtil.get_or_fail(err);
-
 /* Give a list of optional 'a, split the
  * list up using the Nones as dividers;
  * n Nones give n + 1 lists */

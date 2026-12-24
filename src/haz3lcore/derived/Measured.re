@@ -95,22 +95,28 @@ let empty = {
   piece_rows: [],
 };
 
+/* Keep each tile's shards strictly increasing so both span lookups agree. */
 let add_s = (id: Id.t, i: int, m, map) => {
-  ...map,
-  tiles:
-    map.tiles
-    |> Id.Map.change(
-         _,
-         id,
-         ~f=
-           fun
-           | None => Some([(i, m)])
-           | Some(ms) =>
-             Some(
-               [(i, m), ...ms]
-               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
-             ),
-       ),
+  let rec insert = shards =>
+    switch (shards) {
+    | [] => [(i, m)]
+    | [(j, _), ..._] when i < j => [(i, m), ...shards]
+    | [(j, _), ..._] when i == j =>
+      failwith(
+        "Measured.add_s: duplicate shard index "
+        ++ Int.to_string(i)
+        ++ " for tile "
+        ++ Id.to_string(id),
+      )
+    | [head, ...tail] => [head, ...insert(tail)]
+    };
+  {
+    ...map,
+    tiles:
+      Id.Map.update(map.tiles, id, ~f=ms =>
+        insert(Option.value(ms, ~default=[]))
+      ),
+  };
 };
 
 let add_g = (g: Grout.t, m, map) => {
@@ -155,52 +161,66 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
-let find_shards = (~msg="", t: Tile.t, map) =>
-  try(Id.Map.find_exn(map.tiles, t.id)) {
-  | _ => failwith("find_shards: " ++ msg)
-  };
-let find_w = (~msg="", w: Secondary.t, map): measurement =>
-  try(Id.Map.find_exn(map.secondary, w.id)) {
-  | _ => failwith("find_w: " ++ msg)
-  };
-let find_g = (~msg="", g: Grout.t, map): measurement =>
-  try(Id.Map.find_exn(map.grout, g.id)) {
-  | _ => failwith("find_g: " ++ msg)
-  };
-let find_pr = (~msg="", p: Base.projector, map): measurement =>
-  try(Id.Map.find_exn(map.projectors, p.id)) {
-  | _ => failwith("find_g: " ++ msg)
-  };
+/* Option-returning lookups: [None] means only that the piece is absent from
+   the map (e.g. it is inside a fold, or belongs to another editor in
+   exercise mode). Inconsistencies between a tile and its shards still raise. */
+let find_shards_opt = (t: Tile.t, map): option(Shards.t) =>
+  Id.Map.find(map.tiles, t.id);
+let find_w_opt = (w: Secondary.t, map): option(measurement) =>
+  Id.Map.find(map.secondary, w.id);
+let find_g_opt = (g: Grout.t, map): option(measurement) =>
+  Id.Map.find(map.grout, g.id);
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
   Id.Map.find(map.projectors, p.id);
-// returns the measurement spanning the whole tile
-let find_t = (t: Tile.t, map): measurement => {
-  let shards = find_shards(t, map);
-  let (first, last) =
-    try({
-      let first = ListUtil.assoc_err(Tile.l_shard(t), shards, "find_t");
-      let last = ListUtil.assoc_err(Tile.r_shard(t), shards, "find_t");
-      (first, last);
-    }) {
-    | _ => failwith("find_t: inconsistent shard infor between tile and map")
-    };
-  {
-    origin: first.origin,
-    last: last.last,
+
+/* The measurement spanning shards [first] through [last] */
+let span = (first: measurement, last: measurement): measurement => {
+  origin: first.origin,
+  last: last.last,
+};
+/* The measurement spanning tile [t], given the measurements of its shards
+   from the tiles map. Raises if those shards don't include [t]'s end shards:
+   the tile and the map disagree, which is a bug, not a missing measurement. */
+let span_of_shards = (t: Tile.t, shards: Shards.t): measurement => {
+  let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
+  switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
+  | (Some(first), Some(last)) => span(first, last)
+  | (None, Some(_))
+  | (Some(_), None)
+  | (None, None) =>
+    failwith(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(t.id),
+    )
   };
 };
-let find_p = (~msg="", p: Piece.t, map): measurement =>
-  try(
-    p
-    |> Piece.get(
-         w => find_w(w, map),
-         g => find_g(g, map),
-         t => find_t(t, map),
-         p => find_pr(p, map),
-       )
-  ) {
-  | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
+let find_t_opt = (t: Tile.t, map): option(measurement) =>
+  Option.map(find_shards_opt(t, map), ~f=span_of_shards(t));
+let find_p_opt = (p: Piece.t, map): option(measurement) =>
+  p
+  |> Piece.get(
+       w => find_w_opt(w, map),
+       g => find_g_opt(g, map),
+       t => find_t_opt(t, map),
+       p => find_pr_opt(p, map),
+     );
+
+/* Raising lookups, for callers that know the piece is measured */
+let found = (name: string, ~msg: string, id: Id.t, m: option('a)): 'a =>
+  switch (m) {
+  | Some(m) => m
+  | None =>
+    let detail = String.is_empty(msg) ? "" : msg ++ " ";
+    failwith(name ++ ": " ++ detail ++ "id: " ++ Id.to_string(id));
   };
+let find_shards = (~msg="", t: Tile.t, map): Shards.t =>
+  find_shards_opt(t, map) |> found("find_shards", ~msg, t.id);
+let find_w = (~msg="", w: Secondary.t, map): measurement =>
+  find_w_opt(w, map) |> found("find_w", ~msg, w.id);
+let find_g = (~msg="", g: Grout.t, map): measurement =>
+  find_g_opt(g, map) |> found("find_g", ~msg, g.id);
+let find_p = (~msg="", p: Piece.t, map): measurement =>
+  find_p_opt(p, map) |> found("find_p", ~msg, Piece.id(p));
 
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
@@ -210,23 +230,11 @@ let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
     | Some(m) => Some(m)
     | None =>
       switch (Id.Map.find(map.tiles, id)) {
+      /* Shards are sorted by index, so the first and last span the tile */
       | Some(shards) =>
-        let first =
-          ListUtil.assoc_err(
-            List.hd_exn(shards) |> fst,
-            shards,
-            "find_by_id",
-          );
-        let last =
-          ListUtil.assoc_err(
-            List.last_exn(shards) |> fst,
-            shards,
-            "find_by_id",
-          );
-        Some({
-          origin: first.origin,
-          last: last.last,
-        });
+        Some(
+          span(List.hd_exn(shards) |> snd, List.last_exn(shards) |> snd),
+        )
       | None => Id.Map.find(map.projectors, id)
       }
     }

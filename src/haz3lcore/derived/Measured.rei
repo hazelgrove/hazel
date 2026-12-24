@@ -33,12 +33,14 @@ type t = {
   piece_rows: list(list(Piece.t)),
 };
 let empty: t;
+let add_s: (Util.Id.t, int, measurement, t) => t;
 let total_rows: t => int;
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
-let find_pr: (~msg: string=?, Base.projector, t) => measurement;
 let find_pr_opt: (Base.projector, t) => option(measurement);
+let find_t_opt: (Tile.t, t) => option(measurement);
+let find_p_opt: (Piece.t, t) => option(measurement);
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
