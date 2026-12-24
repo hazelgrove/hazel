@@ -40,15 +40,15 @@ let pad_ids =
   let rec derived = () => {
     incr(counter);
     let cand = Id.derive(~salt="pad" ++ string_of_int(counter^), base);
-    Id.Set.mem(cand, forbidden_set^) ? derived() : cand;
+    Id.Set.mem(forbidden_set^, cand) ? derived() : cand;
   };
   let replace = id =>
-    if (Id.Set.mem(id, forbidden_set^)) {
+    if (Id.Set.mem(forbidden_set^, id)) {
       let fresh = derived();
-      forbidden_set := Id.Set.add(fresh, forbidden_set^);
+      forbidden_set := Id.Set.add(forbidden_set^, fresh);
       fresh;
     } else {
-      forbidden_set := Id.Set.add(id, forbidden_set^);
+      forbidden_set := Id.Set.add(forbidden_set^, id);
       id;
     };
   let truncated =
@@ -60,24 +60,23 @@ let pad_ids =
   List.map(~f=replace, truncated);
 };
 
-let necessary_ids: Typ.t => int =
-  ty =>
-    switch (ty.term) {
-    /* "()", "Void" and "{}" print from rep_id */
-    | Prod([]) => 1
-    | Sum([]) => 1
-    | Sig([]) => 1
-    /* one id per separator */
-    | Prod(tys) => List.length(tys) - 1
-    /* one id per variant; the single-variant form prints from rep_id */
-    | Sum(tys) => max(1, List.length(tys))
-    /* rep_id for the braces, then one id per `;` between items */
-    | Sig(items) => max(1, List.length(items))
-    /* one grout id between entries */
-    | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
-    /* every other form prints from rep_id alone */
-    | _ => 1
-    };
+let necessary_ids: Typ.t => int = ty =>
+  switch (ty.term) {
+  /* "()", "Void" and "{}" print from rep_id */
+  | Prod([]) => 1
+  | Sum([]) => 1
+  | Sig([]) => 1
+  /* one id per separator */
+  | Prod(tys) => List.length(tys) - 1
+  /* one id per variant; the single-variant form prints from rep_id */
+  | Sum(tys) => max(1, List.length(tys))
+  /* rep_id for the braces, then one id per `;` between items */
+  | Sig(items) => max(1, List.length(items))
+  /* one grout id between entries */
+  | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
+  /* every other form prints from rep_id alone */
+  | _ => 1
+  };
 
 /* Ids a printed variant consumes. */
 let necessary_variant_ann_ids: ConstructorMap.variant(Typ.t) => int =

@@ -48,9 +48,7 @@ let utility: ProjectorBase.utility = {
       };
     };
   };
-  /* NOTE: Setting indent to anything other than "" has serious
-   * perf implications when there are lots of probes on the screen */
-  let seg_to_string = Printer.of_segment(~holes="?", ~indent="");
+  let seg_to_string = Printer.of_segment(~holes="?");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
@@ -60,6 +58,19 @@ let utility: ProjectorBase.utility = {
     seg_to_string,
   };
 };
+
+/* The pinned span's step interval, when a sample resolves it. */
+let pinned_interval =
+    (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
+    : option((int, int)) =>
+  switch (sample_focus.pinned_span) {
+  | None => None
+  | Some(r) =>
+    Dynamics.Map.lookup(r.probe_id, dynamics)
+    |> Option.value(~default=[])
+    |> List.find(~f=s => Sample.ref_matches(r, s))
+    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
+  };
 
 let mk_info =
     (
@@ -76,20 +87,11 @@ let mk_info =
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>
-      let pinned_interval =
-        switch (sample_focus.pinned_span) {
-        | None => None
-        | Some(r) =>
-          Dynamics.Map.lookup(r.probe_id, dynamics)
-          |> Option.value(~default=[])
-          |> List.find(~f=s => Sample.ref_matches(r, s))
-          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-        };
       Some({
         samples,
         sample_focus,
-        pinned_interval,
-      });
+        pinned_interval: pinned_interval(~sample_focus, dynamics),
+      })
     | None => None
     },
   elaborated: {
@@ -136,16 +138,17 @@ module ShapeMapSemantics = {
       : (Id.Map.t(ProjectorCore.Shape.t), Id.Map.t(ProjectorBase.error)) => {
     let both =
       Id.Map.map(
-        from_semantics(
-          refractors.sample_focus,
-          statics,
-          dynamics,
-          ~elaborated,
-        ),
         proj_map,
+        ~f=
+          from_semantics(
+            refractors.sample_focus,
+            statics,
+            dynamics,
+            ~elaborated,
+          ),
       );
-    let shapes = Id.Map.map(((shape, _)) => shape, both);
-    let errors = Id.Map.filter_map((_, (_, err)) => err, both);
+    let shapes = Id.Map.map(both, ~f=((shape, _)) => shape);
+    let errors = Id.Map.filter_map(both, ~f=((_, err)) => err);
     (shapes, errors);
   };
 };

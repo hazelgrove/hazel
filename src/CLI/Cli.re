@@ -31,9 +31,12 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
-  let lines = String.split(s, ~on='\n');
-  let stripped = List.map(~f=String.strip, lines);
+  let lines =
+    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
+  let stripped = List.map(~f=String.rstrip, lines);
   String.concat(~sep="\n", stripped);
 };
 
@@ -98,45 +101,46 @@ let analyze_hazel =
         term,
       );
 
-    /* Get errors with their infos for line numbers */
+    /* Get errors with their infos for line numbers. A term with several ids
+       is in the map once per id, so each diagnostic is kept once per term;
+       two terms under one fold print the same text, and both are kept. */
     let formatted_errors =
-      Id.Map.fold(
-        (_id, info, acc) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
+        switch (
+          Diagnostic.format_error_with_location(
+            ~source=program,
+            ~path,
+            ~info_map=static_map,
+            measured,
+            info,
+          )
+        ) {
+        | None => acc
+        | Some(err) => [(err, Info.id_of(info)), ...acc]
+        }
+      )
+      |> List.dedup_and_sort(~compare=Poly.compare)
+      |> List.map(~f=fst);
+
+    let formatted_warnings =
+      if (show_warnings) {
+        Id.Map.fold(
+          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
           switch (
-            Diagnostic.format_error_with_location(
+            Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
+              ~info_map=static_map,
               measured,
               info,
             )
           ) {
           | None => acc
-          | Some(err) => [err, ...acc]
-          },
-        static_map,
-        [],
-      )
-      |> List.dedup_and_sort(~compare=Poly.compare);
-
-    let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          (_id, info, acc) =>
-            switch (
-              Diagnostic.format_warning_with_location(
-                ~source=program,
-                ~path,
-                measured,
-                info,
-              )
-            ) {
-            | None => acc
-            | Some(w) => [w, ...acc]
-            },
-          static_map,
-          [],
+          | Some(w) => [(w, Info.id_of(info)), ...acc]
+          }
         )
-        |> List.dedup_and_sort(~compare=Poly.compare);
+        |> List.dedup_and_sort(~compare=Poly.compare)
+        |> List.map(~f=fst);
       } else {
         [];
       };
@@ -192,7 +196,7 @@ let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
       if (origin.row == last.row) {
@@ -228,8 +232,8 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{hint, _}, ..._] when hint != "No hint available." => Some(hint)
-    | _ => None
+    | [{ hint, _ }, ..._] => hint
+    | [] => None
     };
 
   /* Skip passing tests unless verbose */
@@ -246,7 +250,7 @@ let format_test_result =
     /* Get line number */
     let location =
       switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({origin, _}) => "line " ++ string_of_int(origin.row + 1)
+      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
 
@@ -259,10 +263,8 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      switch (extract_source_text(~source, ~measured, id)) {
-      | Some(text) => text
-      | None => "<source unavailable>"
-      };
+      extract_source_text(~source, ~measured, id)
+      |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
   };
@@ -387,7 +389,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
             ~f=
               (acc, id_opt) =>
                 switch (id_opt) {
-                | Some(id) => Id.Map.add(id, (), acc)
+                | Some(id) => Id.Map.set(acc, ~key=id, ~data=())
                 | None => acc
                 },
             ~init=Id.Map.empty,
@@ -401,7 +403,10 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Combine base (manual + projector) and auto probes */
     let probe_ids =
-      Id.Map.union((_, _, _) => Some(), base_probe_ids, auto_ids);
+      Id.Map.merge_skewed(
+        base_probe_ids, auto_ids, ~combine=(~key as _, _, _) =>
+        ()
+      );
 
     /* Build probe_map - tells evaluator which expressions to record */
     let sample_map =
@@ -432,11 +437,8 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build a refractor list that includes auto IDs */
         let auto_entries =
-          Id.Map.fold(
-            (id, (), acc) =>
-              [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc],
-            auto_ids,
-            [],
+          Id.Map.fold(auto_ids, ~init=[], ~f=(~key as id, ~data as (), acc) =>
+            [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc]
           );
         zipper.refractors.manuals @ auto_entries;
       } else {

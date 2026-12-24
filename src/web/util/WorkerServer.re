@@ -96,7 +96,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -162,11 +162,10 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
@@ -312,34 +311,32 @@ module MarshalNegZero: {
 
   let skip_double_array_js = Js.bool(marshal_preserves_double_array_neg_zero);
 
-  let to_string: 'a. 'a => string =
-    v => {
-      let (has_neg_zero, bytes): (bool, string) =
-        Js.Unsafe.fun_call(
-          marshal_preserving_neg_zero_js,
-          [|
-            Js.Unsafe.inject(v),
-            Js.Unsafe.inject(marshal_cb),
-            Js.Unsafe.inject(skip_double_array_js),
-          |],
-        );
-      has_neg_zero ? String.of_char(neg_zero_prefix) ++ bytes : bytes;
-    };
+  let to_string: 'a. 'a => string = v => {
+    let (has_neg_zero, bytes): (bool, string) =
+      Js.Unsafe.fun_call(
+        marshal_preserving_neg_zero_js,
+        [|
+          Js.Unsafe.inject(v),
+          Js.Unsafe.inject(marshal_cb),
+          Js.Unsafe.inject(skip_double_array_js),
+        |],
+      );
+    has_neg_zero ? String.of_char(neg_zero_prefix) ++ bytes : bytes;
+  };
 
-  let from_string: 'a. string => 'a =
-    w =>
-      if (String.length(w) > 0 && Char.equal(w.[0], neg_zero_prefix)) {
-        let decoded = Marshal.from_string(w, 1);
-        Js.Unsafe.fun_call(
-          restore_neg_zero_js,
-          [|
-            Js.Unsafe.inject(decoded),
-            Js.Unsafe.inject(skip_double_array_js),
-          |],
-        );
-      } else {
-        Marshal.from_string(w, 0);
-      };
+  let from_string: 'a. string => 'a = w =>
+    if (String.length(w) > 0 && Char.equal(w.[0], neg_zero_prefix)) {
+      let decoded = Marshal.from_string(w, 1);
+      Js.Unsafe.fun_call(
+        restore_neg_zero_js,
+        [|
+          Js.Unsafe.inject(decoded),
+          Js.Unsafe.inject(skip_double_array_js),
+        |],
+      );
+    } else {
+      Marshal.from_string(w, 0);
+    };
 };
 
 module MarshalEncoding: ENCODING = {
@@ -407,7 +404,7 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -455,7 +452,10 @@ let slice_step_budget = 5000;
  *
  * Units are trampoline TRANSITIONS (one per Bind/Next/Done), not evaluator
  * steps — hundreds of transitions per reduction, roughly 1M transitions ≈ 2s
- * of sliced evaluation in-browser. The backstop must sit well beyond the 20s
+ * of sliced evaluation in-browser when this was sized. #2793 roughly halved
+ * the transitions the same work takes (206,834 to 96,438 on PerfBudgets),
+ * so both this limit and slice_step_budget now allow about twice the
+ * work they did. The backstop must sit well beyond the 20s
  * client timer or ordinary heavy programs (e.g. range(1,5000)) get killed at
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
@@ -482,7 +482,7 @@ let incremental_min_statics = 2500;
 let incremental_min_prev_steps = 100_000;
 
 let wants_incremental = (req_value: Request.value): bool =>
-  Util.Id.Map.cardinal(req_value.eval_info_map.statics)
+  Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
 
@@ -496,7 +496,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
@@ -515,8 +515,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
+  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
   (key, stream);
 };
 
@@ -535,15 +534,14 @@ let take_planned_reuse =
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
@@ -561,7 +559,7 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -614,7 +612,7 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({request_id: request.request_id}));
+  post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
 let post_reuse_plan = (model, request: Request.t) =>
   if (is_latest(model, request.request_id)) {
@@ -629,7 +627,9 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
@@ -670,7 +670,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>

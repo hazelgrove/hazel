@@ -18,8 +18,8 @@ let checked = z =>
 
 let expected_type = info =>
   switch (info) {
-  | Some(Language.Info.InfoExp({ana, _}))
-  | Some(Language.Info.InfoPat({ana, _})) =>
+  | Some(Language.Info.InfoExp({ ana, _ }))
+  | Some(Language.Info.InfoPat({ ana, _ })) =>
     Printer.of_segment(
       ~holes="?",
       TypToSegment.typ_to_segment(
@@ -72,7 +72,7 @@ let tests = [
           let changed =
             ZipperBase.MapPiece.go(
               fun
-              | Tile({form: Tok("Int"), _} as t) => [
+              | Tile({ form: Tok("Int"), _ } as t) => [
                   Tile({
                     ...t,
                     form: Tok("Bool"),
@@ -215,6 +215,7 @@ let tests = [
           let cursor: Cursor.cursor(unit) = {
             ...Cursor.empty,
             info: normal,
+            inspected: normal,
             implied_hole:
               Lazy.from_fun(() => ImpliedHole.at_caret(~statics, z)),
             editor_read_only: false,

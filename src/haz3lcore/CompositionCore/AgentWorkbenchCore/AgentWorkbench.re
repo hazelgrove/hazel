@@ -3,18 +3,18 @@ open OptUtil.Syntax;
 
 module Model = {
   module UI = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type active_view =
       | Chat
       | Todos;
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type subtask_ui = {expanded: bool};
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task_ui = {expanded: bool};
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       active_view,
       display_task: option(string),
@@ -22,26 +22,26 @@ module Model = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type completion_status =
     | Completed
     | Failed;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type completion_info = {
     summary: string,
     elapsed_time: float,
     status: completion_status,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type metadata = {
     began_at: float,
     completed_at: option(float),
     last_updated_at: float,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type subtask = {
     title: string, // Will also serve as a unique identifier for the subtask item
     description: string, // Description of the subtask item
@@ -52,7 +52,7 @@ module Model = {
     // TODO: Add fields to tie it to code?
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type task = {
     title: string,
     description: string,
@@ -64,10 +64,10 @@ module Model = {
     metadata,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type task_dict = Maps.StringMap.t(task); // Map of title -> todo_list, (titles are keys)
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_task: option(string), // Title of the active task
     task_dict,
@@ -81,16 +81,12 @@ module Utils = {
     open Model;
     // =============
 
-    let is_completed = (subtask: subtask): bool => {
-      switch (subtask.completion_info) {
-      | Some(_) => true
-      | None => false
-      };
-    };
+    let is_completed = (subtask: subtask): bool =>
+      Option.is_some(subtask.completion_info);
 
     let is_failed = (subtask: subtask): bool => {
       switch (subtask.completion_info) {
-      | Some({status: Failed, _}) => true
+      | Some({ status: Failed, _ }) => true
       | _ => false
       };
     };
@@ -103,13 +99,8 @@ module Utils = {
       );
     };
 
-    let is_active = (task: task, subtask_name: string): bool => {
-      switch (task.active_subtask) {
-      | Some(active_subtask_name) =>
-        String.equal(active_subtask_name, subtask_name)
-      | None => false
-      };
-    };
+    let is_active = (task: task, subtask_name: string): bool =>
+      Option.exists(task.active_subtask, ~f=String.equal(subtask_name));
 
     let subtask_to_pretty_string = (task: task, subtask: subtask): string => {
       "=== Subtask ===\n"
@@ -176,7 +167,7 @@ module Utils = {
     open SubtaskUtils;
     // =============
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task = Model.task;
 
     let ordered_subtasks_of = (task: task): list(subtask) => {
@@ -195,7 +186,7 @@ module Utils = {
 
     let get_next_incomplete_subtask_title = (task: task): option(string) => {
       // Returns the next incompleted subtask in the given task, if any
-      let* subtask = get_incompleted_subtasks(task) |> ListUtil.hd_opt;
+      let* subtask = get_incompleted_subtasks(task) |> List.hd;
       Some(subtask.title);
     };
 
@@ -203,12 +194,8 @@ module Utils = {
       Maps.StringMap.find(model.task_dict, task_name);
     };
 
-    let is_active = (model: t, task_name: string): bool => {
-      switch (model.active_task) {
-      | Some(active_task_name) => String.equal(active_task_name, task_name)
-      | None => false
-      };
-    };
+    let is_active = (model: t, task_name: string): bool =>
+      Option.exists(model.active_task, ~f=String.equal(task_name));
 
     let task_to_pretty_string = (model: t, task: task): string => {
       "=== Task ===\n"
@@ -246,17 +233,15 @@ module Utils = {
         }
       )
       ++ "\nSubtasks:\n"
-      ++ List.fold_left(
-           ~f=
-             (acc: string, subtask: subtask) =>
-               acc ++ subtask_to_pretty_string(task, subtask),
-           ~init="",
-           ordered_subtasks_of(task),
+      ++ String.concat(
+           List.map(ordered_subtasks_of(task), ~f=subtask =>
+             subtask_to_pretty_string(task, subtask)
+           ),
          );
     };
 
     let set_first_subtask_as_active = (task: task): task => {
-      switch (ListUtil.hd_opt(task.subtask_ordering)) {
+      switch (List.hd(task.subtask_ordering)) {
       | Some(subtask_title) => {
           ...task,
           active_subtask: Some(subtask_title),
@@ -410,19 +395,16 @@ module Utils = {
     };
 
     module SafeTaskAssertion = {
-      module StringSet = Stdlib.Set.Make(String);
       let assert_no_duplicates_in_ordering = (~task: task): unit => {
         // Assert no duplicates in subtask_ordering
         let unique_subtask_titles =
           task.subtask_ordering
           |> List.fold_left(
                ~f=
-                 (acc: StringSet.t, title: string) => {
-                   StringSet.add(title, acc)
-                 },
-               ~init=StringSet.empty,
+                 (acc: String.Set.t, title: string) => {Set.add(acc, title)},
+               ~init=String.Set.empty,
              );
-        StringSet.cardinal(unique_subtask_titles)
+        Set.length(unique_subtask_titles)
         == List.length(task.subtask_ordering)
           ? ()
           : raise(
@@ -458,7 +440,7 @@ module Utils = {
             );
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task_write_result =
       | Success(t)
       | Failure(string);
@@ -495,7 +477,7 @@ module Update = {
 
   module Action = {
     module UIAction = {
-      [@deriving (show({with_path: false}), sexp, yojson)]
+      [@deriving (show({ with_path: false }), sexp, yojson)]
       type action =
         // Switches the view between Chat and Todos
         | SwitchView(UI.active_view)
@@ -508,7 +490,7 @@ module Update = {
     };
 
     module BackendAction = {
-      [@deriving (show({with_path: false}), sexp, yojson)]
+      [@deriving (show({ with_path: false }), sexp, yojson)]
       type action =
         | CreateNewTask(task)
         | UnsetActiveTask
@@ -529,12 +511,12 @@ module Update = {
         | DeleteSubtask(string); // subtask title (from active task)
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type action =
       | UIAction(UIAction.action)
       | BackendAction(BackendAction.action);
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type result =
       | Success(Model.t)
       | Failure(string);

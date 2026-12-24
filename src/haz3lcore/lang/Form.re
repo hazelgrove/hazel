@@ -31,21 +31,21 @@ include Language.FormId;
  * information from the grammar. Currently all forms fall into two
  * classes: Either only the leading delimiter triggers expansion,
  * or the leading and trailing delimiters trigger expansion */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion =
   | Non /* Non-expandind: Placeholder for atomic forms */
   | L /* Leading-only: All keyword forms and some special cases */
   | LT; /* Leading and trailing: Used for parethesis-like things */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansions = list((Token.t, (Label.t, Direction.t)));
 
 /* Sort-aware expansions include the form's sort for filtering */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sorted_expansions = list((Token.t, Sort.t, Label.t, Direction.t));
 
 /* A label, a mold, and expansion behavior together determine a form. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type def = {
   label: Label.t,
   mold: Mold.t,
@@ -87,9 +87,14 @@ let mk_parens = (sort: Sort.t) => mk_op_c(LT, sort, [sort]);
  * takes, one row per out sort (exception: Dot's duplicate Typ row,
  * see below). All rows of a family share its outer-nib shape-role,
  * and (out sort -> mold) is a function on them (machine-checked in
- * test/Test_FormId.re). Row order is immaterial: rows at distinct
- * out sorts never compete, and competition between families spelling
- * the same label is ordered by `same_label_rank` below. */
+ * test/Test_FormId.re). Rows at distinct out sorts never compete when
+ * the requested sort matches a row, and competition between families
+ * spelling the same label is ordered by `same_label_rank` below.
+ * Within each language layer (non-Drv vs Drv), row order DOES matter
+ * for multi-token families with multiple rows in that layer: when no
+ * row matches the requested sort (in particular Sort.Any on misplaced
+ * tiles), `fallback_mold_of_family` picks the first row in the
+ * requested layer (cross-layer order is immaterial). */
 let rows_of: family => list(row) =
   fun
   | TypeArrow => [
@@ -402,8 +407,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
   |> List.concat
   |> List.filter(~f=Token.is_potential_operand)
   |> List.dedup_and_sort(~compare=Poly.compare)
-  |> List.map(~f=Token.prefixes)
-  |> List.concat;
+  |> List.concat_map(~f=Token.prefixes);
 
 /* Symbolic analogue: proper prefixes of non-leading symbolic delimiters
  * of compound forms (`-` en route to `->`, `=` en route to `=>`), so
@@ -414,7 +418,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
  * have real molds that must govern. */
 let symbolic_delim_prefixes: list(Token.t) =
   forms
-  |> List.filter_map(~f=((_, {label, _}: def)) =>
+  |> List.filter_map(~f=((_, { label, _ }: def)) =>
        List.length(label) >= 2 ? List.tl(label) : None
      )
   |> List.concat
@@ -428,16 +432,15 @@ let symbolic_delim_prefixes: list(Token.t) =
    (so, superlinearly during text parsing), so membership is a hash set
    rather than a List.mem scan with polymorphic compare. The table is
    closure-private, built once at module init — NOT inlined into a
-   Hashtbl.mem(..., _) partial application, whose desugaring would
+   Hash_set.mem(..., _) partial application, whose desugaring would
    rebuild it on every call. */
 let is_infix_delimiter_op_prefix: Token.t => bool = {
-  let tbl: Hashtbl.t(Token.t, unit) = Stdlib.Hashtbl.create(64);
-  List.iter(
-    ~f=t => Hashtbl.replace(tbl, t, ()),
-    infix_delimiter_ops_prefixes,
-  );
-  List.iter(~f=t => Hashtbl.replace(tbl, t, ()), symbolic_delim_prefixes);
-  t => Hashtbl.mem(tbl, t);
+  let tbl =
+    Hash_set.of_list(
+      (module String),
+      infix_delimiter_ops_prefixes @ symbolic_delim_prefixes,
+    );
+  t => Hash_set.mem(tbl, t);
 };
 
 /* Backup molds handed to delimiter prefixes in operator position. Mold
@@ -458,7 +461,7 @@ let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
 let amiguous_polymorphs: list(Token.t) = {
   let single_token_labels =
     forms
-    |> List.filter_map(~f=((_, {label, _})) =>
+    |> List.filter_map(~f=((_, { label, _ })) =>
          switch (label) {
          | [token] => Some(token)
          | _ => None
@@ -467,7 +470,7 @@ let amiguous_polymorphs: list(Token.t) = {
     |> Token.sort_uniq;
   let appears_in_other_forms = (target_token: Token.t): bool => {
     forms
-    |> List.exists(~f=((_, {label, _})) =>
+    |> List.exists(~f=((_, { label, _ })) =>
          switch (label) {
          | [token] when String.equal(token, target_token) => false
          | label => List.mem(label, target_token, ~equal=Poly.equal)
@@ -478,9 +481,8 @@ let amiguous_polymorphs: list(Token.t) = {
 };
 
 let is_ambiguous_polymorph: Token.t => bool = {
-  let tbl: Stdlib.Hashtbl.t(Token.t, unit) = Stdlib.Hashtbl.create(16);
-  List.iter(~f=t => Stdlib.Hashtbl.replace(tbl, t, ()), amiguous_polymorphs);
-  t => Stdlib.Hashtbl.mem(tbl, t);
+  let tbl = Hash_set.of_list((module String), amiguous_polymorphs);
+  t => Hash_set.mem(tbl, t);
 };
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
@@ -544,11 +546,11 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
 
 module Expansion = {
   /* Sort-agnostic expansion info (for backward compatibility) */
-  let expanding_of = ({expansion, label, _}: def): option(expansions) =>
+  let expanding_of = ({ expansion, label, _ }: def): option(expansions) =>
     switch (expansion, label) {
     | (L, [hd, ..._]) => Some([(hd, (label, Direction.Left))])
     | (LT, [hd, ..._]) =>
-      Some([(hd, (label, Left)), (ListUtil.last(label), (label, Right))])
+      Some([(hd, (label, Left)), (List.last_exn(label), (label, Right))])
     | _ => None
     };
 
@@ -565,14 +567,14 @@ module Expansion = {
      they produce Exp. This causes issues for forms like | that can follow
      ascribed expressions. See Insert.re for the special case handling. */
   let sorted_expanding_of =
-      ({expansion, label, mold}: def): option(sorted_expansions) => {
+      ({ expansion, label, mold }: def): option(sorted_expansions) => {
     let (l_nib, r_nib) = mold.nibs;
     switch (expansion, label) {
     | (L, [hd, ..._]) => Some([(hd, l_nib.sort, label, Direction.Left)])
     | (LT, [hd, ..._]) =>
       Some([
         (hd, l_nib.sort, label, Left),
-        (ListUtil.last(label), r_nib.sort, label, Right),
+        (List.last_exn(label), r_nib.sort, label, Right),
       ])
     | _ => None
     };
@@ -595,13 +597,9 @@ module Expansion = {
   /* Try to get expansion for a token in a specific sort context.
      Returns None if no expansion exists for this sort. */
   let try_get = (sort: Sort.t, t: Token.t): option((Label.t, Direction.t)) => {
-    let matching =
-      sorted_expansions
-      |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort);
-    switch (matching) {
-    | Some((_, _, lbl, dir)) => Some((lbl, dir))
-    | None => None
-    };
+    sorted_expansions
+    |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort)
+    |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
   };
 
   /* Get expansion for a token in a specific sort context.
@@ -632,12 +630,21 @@ module Expansion = {
     };
   };
 
-  /* Check if token is a leading delimiter in ANY sort (sort-agnostic) */
-  let is_leading = (t: Token.t): bool =>
-    switch (List.Assoc.find(expansions, t, ~equal=Poly.equal)) {
-    | Some((_, Left)) => true
-    | _ => false
-    };
+  /* Whether the token is a leading delimiter in any sort. Asked on every
+     shard insertion, so the answers are tabulated once (see
+     is_infix_delimiter_op_prefix). */
+  let is_leading: Token.t => bool = {
+    let tbl =
+      expansions
+      |> List.filter_map(~f=((t, (_, d): (Label.t, Direction.t))) =>
+           switch (d) {
+           | Left => Some(t)
+           | Right => None
+           }
+         )
+      |> Hash_set.of_list((module String));
+    t => Hash_set.mem(tbl, t);
+  };
 };
 
 /* FormId lookup/classification layer (property-tested in
@@ -670,13 +677,13 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
  * the predicate scan above is the expensive part. Token sets are
  * session-bounded. */
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
-  Stdlib.Hashtbl.create(1024);
+  Hashtbl.create(~size=1024, (module String));
 let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
-  switch (Hashtbl.find_opt(atomic_candidates_tbl, t)) {
+  switch (Hashtbl.find(atomic_candidates_tbl, t)) {
   | Some(c) => c
   | None =>
     let c = atomic_candidates_uncached(t);
-    Hashtbl.replace(atomic_candidates_tbl, t, c);
+    Hashtbl.set(atomic_candidates_tbl, ~key=t, ~data=c);
     c;
   };
 
@@ -684,31 +691,24 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
  * first (stable, so ties keep declaration order), memoized. */
 let compound_defs: Label.t => list((family, Mold.t)) = {
   let tbl: Hashtbl.t(Label.t, list((family, Mold.t))) =
-    Stdlib.Hashtbl.create(256);
+    Hashtbl.Poly.create(~size=256, ());
   List.iter(
     ~f=
-      ((fam, {label, mold, _}: def)) => {
-        let prev = Option.value(Hashtbl.find_opt(tbl, label), ~default=[]);
-        Hashtbl.replace(tbl, label, prev @ [(fam, mold)]);
+      ((fam, { label, mold, _ }: def)) => {
+        let prev = Option.value(Hashtbl.find(tbl, label), ~default=[]);
+        Hashtbl.set(tbl, ~key=label, ~data=prev @ [(fam, mold)]);
       },
     forms,
   );
-  Hashtbl.filter_map_inplace(
-    (_, rows) =>
-      Some(
-        List.stable_sort(
-          ~compare=
-            ((f1, m1: Mold.t), (f2, m2: Mold.t)) =>
-              compare(
-                same_label_rank(f1, m1.out),
-                same_label_rank(f2, m2.out),
-              ),
-          rows,
-        ),
-      ),
-    tbl,
+  Hashtbl.map_inplace(tbl, ~f=rows =>
+    List.stable_sort(
+      ~compare=
+        ((f1, m1: Mold.t), (f2, m2: Mold.t)) =>
+          compare(same_label_rank(f1, m1.out), same_label_rank(f2, m2.out)),
+      rows,
+    )
   );
-  label => Option.value(Hashtbl.find_opt(tbl, label), ~default=[]);
+  label => Option.value(Hashtbl.find(tbl, label), ~default=[]);
 };
 
 /* Candidate order breaks ties among junction-fitting molds during
@@ -744,37 +744,21 @@ let base_molds = (label: Label.t): list(Mold.t) =>
  * startup; accessors below are single table lookups. defs_tbl groups
  * the flat table by family (rows in defs_of_rows order). */
 let defs_tbl: Hashtbl.t(family, list(def)) = {
-  let tbl = Stdlib.Hashtbl.create(128);
+  let tbl = Hashtbl.Poly.create(~size=128, ());
   List.iter(
     ~f=
       f =>
-        Hashtbl.replace(
+        Hashtbl.set(
           tbl,
-          f,
-          forms |> List.filter(~f=((g, _)) => g == f) |> List.map(~f=snd),
+          ~key=f,
+          ~data=
+            forms |> List.filter(~f=((g, _)) => g == f) |> List.map(~f=snd),
         ),
     all_of_family,
   );
   tbl;
 };
-let defs_of = (fam: family): list(def) => Hashtbl.find(defs_tbl, fam);
-let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
-  let tbl = Stdlib.Hashtbl.create(256);
-  List.iter(
-    ~f=
-      f =>
-        List.iter(
-          ~f=
-            (def: def) =>
-              if (!Hashtbl.mem(tbl, (f, def.mold.out))) {
-                Hashtbl.add(tbl, (f, def.mold.out), def.mold);
-              },
-          defs_of(f),
-        ),
-    all_of_family,
-  );
-  tbl;
-};
+let defs_of = (fam: family): list(def) => Hashtbl.find_exn(defs_tbl, fam);
 
 let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
   switch (label) {
@@ -784,26 +768,120 @@ let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
   | _ => Mold.mk_op(sort, [])
   };
 
-/* The mold of a form at the tile's stored sort. Compound: the family
- * row with that out sort; rowless Parens wraps one child at the
- * requested sort; other rowless families get the Any-fallback (in
- * particular sort=Any always falls back — no form has out=Any). Tok:
- * the first atomic-candidate mold with that out sort (atomic_form
- * declaration order), else the fallback at the stored sort
- * (editor-classified fallbacks store Any; printer-built leaves store
- * a concrete sort). TokInfix: the InfixDelimiterPrefix bin, uniformly
- * at any sort. */
+/* Fallback mold for a compound family asked for at a sort it has no row
+ * at (in practice stored sort Sort.Any, from classify_label on a
+ * misplaced compound). A multi-token family keeps one of its OWN rows,
+ * preferring the first declared row in the requested language layer
+ * (non-Drv for non-Drv / Sort.Any requests — e.g. Exp for If, Let, Ap,
+ * ListLit, Rul for Rule — and Drv only when the request is Drv, falling
+ * back to the first row only if the family has no row in that layer,
+ * e.g. Drv-only multi-token forms). That way a tile with children never
+ * wears a childless mold: a childless fallback has no inner sorts,
+ * which made MakeTerm and Segment.remold_tile index past `in_` and
+ * raise Invalid_argument("List.nth_exn ...") (formerly Failure("nth") —
+ * e.g. a case rule in a module member parsed at Mod root). The sort
+ * mismatch is for statics to report, not for the mold to erase. A
+ * single-token family gets the Any-fallback. */
+let fallback_mold_of_family = (fam: family, ~want_drv: bool): Mold.t => {
+  let label = label_of_family(fam);
+  switch (label, defs_of(fam)) {
+  | ([_, _, ..._], [first, ..._] as defs) =>
+    /* Stay in the requested language layer: never pick a Drv row for a
+     * non-Drv / Sort.Any fallback when a non-Drv row exists (e.g. If
+     * and Let declare Drv(Exp) before Exp), and pick a Drv row when
+     * the request is Drv. */
+    switch (
+      List.find(defs, ~f=(d: def) =>
+        Bool.equal(Sort.is_drv(d.mold.out), want_drv)
+      )
+    ) {
+    | Some(d) => d.mold
+    | None => first.mold
+    }
+  /* a multi-token family with no rows would bring back the childless
+   * mold (and the List.nth_exn crash); every such family has rows */
+  | ([_, _, ..._], []) =>
+    failwith(
+      "Form.fallback_mold_of_family: multi-token family without rows: "
+      ++ show_family(fam),
+    )
+  | ([] | [_], _) => unmolded_mold(label, Sort.Any)
+  };
+};
+
+let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
+  let tbl = Hashtbl.Poly.create(~size=512, ());
+  List.iter(
+    ~f=
+      f => {
+        List.iter(
+          ~f=
+            (def: def) =>
+              if (!Hashtbl.mem(tbl, (f, def.mold.out))) {
+                Hashtbl.set(tbl, ~key=(f, def.mold.out), ~data=def.mold);
+              },
+          defs_of(f),
+        );
+        /* Cache the Sort.Any fallback (the stored sort for misplaced
+         * compounds) at startup so Tile.mold is a single table lookup
+         * and row-less multi-token families fail at startup. */
+        if (!Hashtbl.mem(tbl, (f, Sort.Any))) {
+          let any_mold =
+            f == Parens
+              ? Mold.mk_op(Sort.Any, [Sort.Any])
+              : fallback_mold_of_family(f, ~want_drv=false);
+          Hashtbl.set(tbl, ~key=(f, Sort.Any), ~data=any_mold);
+        };
+      },
+    all_of_family,
+  );
+  tbl;
+};
+
+/* The mold of a form at the tile's stored sort. By case:
+ * - Compound with a family row whose out sort matches the requested
+ *   sort: that row (preferred via family_mold_tbl lookup).
+ * - Compound, no row matching the requested sort (in particular
+ *   sort=Any always: no form has out=Any; cached in family_mold_tbl
+ *   under (fam, Any) at startup):
+ *   - Parens: wraps one child at the requested sort.
+ *   - multi-token family: falls back to the first declared row in the
+ *     requested language layer (non-Drv for non-Drv / Sort.Any requests
+ *     — e.g. Exp for If, Let, Ap, ListLit, Rul for Rule — and Drv only
+ *     when the request is Drv; first row if the family has no row in
+ *     that layer), so a tile with children never wears a childless
+ *     mold. That row's out sort is kept, so the mold's out can differ
+ *     from the tile's stored sort (callers testing `mold.out` see the
+ *     row's sort, not Any).
+ *   - single-token family: the Any-fallback.
+ * - Tok: the first atomic-candidate mold with that out sort
+ *   (atomic_form declaration order), else the fallback at the stored
+ *   sort (editor-classified fallbacks store Any; printer-built leaves
+ *   store a concrete sort).
+ * - TokInfix: the InfixDelimiterPrefix bin, uniformly at any sort. */
 let mold_of = (f: t, sort: Sort.t): Mold.t =>
   switch (f) {
   | Compound(fam) =>
-    switch (Hashtbl.find_opt(family_mold_tbl, (fam, sort))) {
+    /* Prefer the row whose out sort matches the requested sort; when no
+     * row matches, fall back to the first row in the requested layer
+     * (cached under Sort.Any for non-Drv sorts). */
+    switch (Hashtbl.find(family_mold_tbl, (fam, sort))) {
     | Some(mold) => mold
     /* parens wrap one child at every sort, but the family table only
-     * registers rows at the grammar's declared sorts; the childless
-     * fallback mold below would crash parenthesize at unregistered
+     * registers rows at the grammar's declared sorts (plus Any); the
+     * childless fallback would crash parenthesize at unregistered
      * sorts (Test_MakeTerm parenthesize-at-Any regression) */
     | None when fam == Parens => Mold.mk_op(sort, [sort])
-    | None => unmolded_mold(label_of_family(fam), Sort.Any)
+    | None =>
+      if (Sort.is_drv(sort)) {
+        fallback_mold_of_family(fam, ~want_drv=true);
+      } else {
+        /* Non-Drv fallback matches the cached Sort.Any entry */
+        Hashtbl.find_exn(
+          family_mold_tbl,
+          (fam, Sort.Any),
+        );
+      }
     }
   | Tok(t) =>
     switch (

@@ -13,7 +13,7 @@ let rec collect_stream_state_for =
         (stream: IncrEval.outbox(EvaluatorState.t), d: DHExp.t)
         : EvaluatorState.t => {
   let id = DHExp.rep_id(d);
-  switch (Id.Map.find_opt(id, stream.completed.entries)) {
+  switch (Id.Map.find(stream.completed.entries, id)) {
   | Some(entry) =>
     let state = EvaluatorState.rebase(entry.state);
     let state = EvaluatorState.add_incr_entry(state, id, entry);
@@ -23,7 +23,7 @@ let rec collect_stream_state_for =
     /* Id.invalid is shared by all Exp.temp nodes (probes off). Matching it
      * here collides with temps this walk itself creates and truncates
      * collection — streamed results appear to go backwards. */
-    | Some({id: current_id, state})
+    | Some({ id: current_id, state })
         when Id.equal(id, current_id) && !Id.equal(current_id, Id.invalid) =>
       EvaluatorState.rebase(state)
     | Some(_)
@@ -40,12 +40,12 @@ let rec collect_stream_state_for =
           d,
         );
       switch (rule) {
-      | Step({expr, is_value: false, _}) =>
+      | Step({ expr, is_value: false, _ }) =>
         EvaluatorState.append(
           req_state,
           collect_stream_state_for(stream, expr),
         )
-      | Step({is_value: true, _})
+      | Step({ is_value: true, _ })
       | Constructor
       | Value
       | Indet => req_state
@@ -62,10 +62,11 @@ let collect_stream_state =
     incr_eval: {
       ...state.incr_eval,
       entries:
-        Id.Map.union(
-          (_, existing, _streamed) => Some(existing),
+        Id.Map.add_all(
           state.incr_eval.entries,
           stream.completed.entries,
+          ~combine=(~key as _, existing, _streamed) =>
+          existing
         ),
     },
   };

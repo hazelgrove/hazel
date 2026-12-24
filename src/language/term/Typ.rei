@@ -3,7 +3,7 @@
    them, binding and resolving type variables, substitution, normalizing,
    meet and consistency, and showing them to the user. */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -70,9 +70,11 @@ let is_arrow: t => bool;
 
 let has_fun: t => bool;
 
+let is_sig: t => bool;
+
 let is_void: t => bool;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -146,6 +148,15 @@ let bind_tvar:
    renamed it, and the types in its scope, as bind_tvar would. It is not
    renamed again, since its scope already names it [name]. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
+
+/* ctx with [tp] bound as an abstract type variable, as it is. Only for a
+   binder already named apart from ctx, such as shared_binder's. */
+let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+
+/* One binder to compare the bodies of two binding forms under where ctx is
+   in scope, each form given as its binder and body, with both bodies renamed
+   to it. The second form's binder is kept where it can be. */
+let shared_binder: (Ctx.t, TPat.t, t, TPat.t, t) => (TPat.t, t, t);
 
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
@@ -294,7 +305,7 @@ let equal_up_to_aliases: (Ctx.t, t, t) => bool;
    `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
    [def]'s own free variables are read, so a definition reaching the alias
    through another alias, as in `type y = x in type x = y`, is Plain. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -304,9 +315,11 @@ let recursive_def: (TPat.t, t) => alias_def;
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
    noise — but leaves every alias compact. This is the right form for
-   types EMBEDDED into elaborations (ascriptions, recorded elab_syn_ty):
-   they only need to be resolvable in ctx, and expanding them is what
-   made large-sum programs quadratically slow downstream. */
+   types RECORDED by statics (elab_syn_ty): they only need to be
+   resolvable in ctx, and expanding them is what made large-sum programs
+   quadratically slow downstream. A type embedded in an elaborated term
+   (an ascription, a constructor's type) must be fully normalized instead:
+   the evaluator has no ctx to resolve an alias in. */
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an
@@ -331,6 +344,8 @@ let is_more_precise: (Ctx.t, t, t) => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* Exactly Unknown(SynSwitch), without is_syn's look-through. */
+let is_syn_switch: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

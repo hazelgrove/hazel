@@ -36,7 +36,7 @@ let update_reuse_map_after_effects =
     ~f=
       (reuse_map, effect) =>
         switch (effect) {
-        | EvaluatorState.RecordPatMatch({pat, rhs, _}) =>
+        | EvaluatorState.RecordPatMatch({ pat, rhs, _ }) =>
           let source_id = DHExp.rep_id(rhs);
           IncrEval.update_maps_after_binding(
             ~rhs_reused=rhs_reused(source_id),
@@ -44,7 +44,10 @@ let update_reuse_map_after_effects =
             pat,
             ~reuse_map,
           );
-        | _ => reuse_map
+        | RecordTest(_)
+        | RecordStackFrame(_)
+        | RecordTheorem(_)
+        | RecordPrint(_) => reuse_map
         },
     ~init=reuse_map,
     effects,
@@ -74,10 +77,10 @@ let rec reuse_pass_for =
         d,
       );
     switch (rule) {
-    | Step({expr, side_effects, is_value: false, _}) =>
+    | Step({ expr, side_effects, is_value: false, _ }) =>
       let reuse_map =
         update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(source_id, req_stream.entries),
+          ~rhs_reused=source_id => Id.Map.mem(req_stream.entries, source_id),
           ~reuse_map,
           side_effects,
         );
@@ -85,7 +88,7 @@ let rec reuse_pass_for =
         req_stream,
         reuse_pass_for(~prev, ~eval_info, ~reuse_map, expr),
       );
-    | Step({is_value: true, _})
+    | Step({ is_value: true, _ })
     | Constructor
     | Value
     | Indet => req_stream

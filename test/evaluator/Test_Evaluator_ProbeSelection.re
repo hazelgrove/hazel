@@ -18,7 +18,7 @@ let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
 };
 
 let get_all_samples = (code: string): list(Sample.t) =>
-  get_probes_map(code) |> Id.Map.bindings |> List.concat_map(~f=snd);
+  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
 
 let partition_by_depth =
     (samples: list(Sample.t)): (list(Sample.t), list(Sample.t)) =>
@@ -143,8 +143,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -199,7 +198,7 @@ in f(5)|};
           bool,
           "inner sample should have depth >= 1",
           true,
-          List.length(s.call_stack) >= 1,
+          !List.is_empty(s.call_stack),
         );
         /* Cursor at the shallowest frame only */
         let outermost_frame = List.last_exn(s.call_stack);
@@ -221,8 +220,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -380,8 +378,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -460,7 +457,7 @@ in [f(1), f(2), f(3)]|};
         "all samples should have depth >= 1",
         true,
         List.for_all(
-          ~f=(s: Sample.t) => List.length(s.call_stack) >= 1,
+          ~f=(s: Sample.t) => !List.is_empty(s.call_stack),
           inner_samples,
         ),
       );
@@ -478,10 +475,10 @@ in [f(1), f(2), f(3)]|};
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "should preserve inner selection at index 1 (not reset to 0)",
-        true,
-        found_idx == Some(1),
+        Some(1),
+        found_idx,
       );
     },
   ),
@@ -507,10 +504,10 @@ in [f(10), f(20), f(30)]|};
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "cursor should be at preserved position (index 2)",
-        true,
-        cursor_idx == Some(2),
+        Some(2),
+        cursor_idx,
       );
     },
   ),
@@ -543,10 +540,10 @@ in ^^probe(f(1))
         ~f=
           (i, inner_sample: Sample.t) => {
             check(
-              bool,
+              int,
               "inner sample should have 1-frame call stack",
-              true,
-              List.length(inner_sample.call_stack) == 1,
+              1,
+              List.length(inner_sample.call_stack),
             );
             let app_id = List.hd_exn(inner_sample.call_stack).id;
             let cursor = mk_cursor(~indicated_call=Some(app_id), []);
@@ -645,10 +642,10 @@ in ^^probe(f(1))
         );
       /* Without indicated_call, falls to is_related → always index 0 */
       check(
-        bool,
+        option(int),
         "without indicated_call, always picks first",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -665,7 +662,7 @@ let cur_var_ap_tests = [
       let code = {|let f : (Int -> Int) = fun x -> x + 1
 in ^^probe(f(2))|};
       let (_term, _elaborated, info_map, targets) = parse_with_probes(code);
-      let probe_ids = Id.Map.bindings(targets) |> List.map(~f=fst);
+      let probe_ids = Id.Map.keys(targets);
       check(int, "should have 1 probe", 1, List.length(probe_ids));
       let probe_id = List.hd_exn(probe_ids);
       switch (Statics.Map.lookup(probe_id, info_map)) {
@@ -688,7 +685,7 @@ in ^^probe(f(2))|};
       let code = {|let f : (Int -> Int) = fun x -> ^^probe(x) + 1
 in f(2)|};
       let (_term, _elaborated, info_map, targets) = parse_with_probes(code);
-      let probe_ids = Id.Map.bindings(targets) |> List.map(~f=fst);
+      let probe_ids = Id.Map.keys(targets);
       check(int, "should have 1 probe", 1, List.length(probe_ids));
       let probe_id = List.hd_exn(probe_ids);
       switch (Statics.Map.lookup(probe_id, info_map)) {
@@ -714,7 +711,7 @@ in f(2)|};
       let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
 in ^^probe(f(42))|};
       let (term, _elaborated, info_map, targets) = parse_with_probes(code);
-      let probe_ids = Id.Map.bindings(targets) |> List.map(~f=fst);
+      let probe_ids = Id.Map.keys(targets);
       check(int, "should have 2 probes", 2, List.length(probe_ids));
       /* Evaluate to get samples */
       let elaborated = elaborate(term);
@@ -727,25 +724,23 @@ in ^^probe(f(42))|};
       let probes_map = EvaluatorState.get_probes(state);
       /* Find the call probe (wrapping f(42)) and inner probe (on x) */
       let call_probe_id =
-        List.find_exn(probe_ids, ~f=id => {
-          switch (Statics.Map.lookup(id, info_map)) {
-          | Some(info) => Option.is_some(Sample.Focus.cur_var_ap(info))
-          | None => false
-          }
-        });
+        List.find_exn(probe_ids, ~f=id =>
+          Statics.Map.lookup(id, info_map)
+          |> Option.exists(~f=info =>
+               Option.is_some(Sample.Focus.cur_var_ap(info))
+             )
+        );
       let inner_probe_id =
-        List.find_exn(probe_ids, ~f=id => {
-          switch (Statics.Map.lookup(id, info_map)) {
-          | Some(info) => Sample.Focus.cur_var_ap(info) == None
-          | None => false
-          }
-        });
+        List.find_exn(probe_ids, ~f=id =>
+          Statics.Map.lookup(id, info_map)
+          |> Option.exists(~f=info =>
+               Option.is_none(Sample.Focus.cur_var_ap(info))
+             )
+        );
       /* Get ap_id from call probe's statics */
       let ap_id =
-        switch (Statics.Map.lookup(call_probe_id, info_map)) {
-        | Some(info) => Sample.Focus.cur_var_ap(info)
-        | None => None
-        };
+        Statics.Map.lookup(call_probe_id, info_map)
+        |> Option.bind(~f=Sample.Focus.cur_var_ap);
       check(
         bool,
         "call probe should have ap_id",
@@ -754,10 +749,7 @@ in ^^probe(f(42))|};
       );
       let ap_id = Option.value_exn(ap_id);
       let inner_samples =
-        switch (Id.Map.find_opt(inner_probe_id, probes_map)) {
-        | Some(samples) => samples
-        | None => []
-        };
+        Id.Map.find(probes_map, inner_probe_id) |> Option.value(~default=[]);
       check(
         int,
         "inner probe should have 1 sample",
@@ -767,10 +759,10 @@ in ^^probe(f(42))|};
       /* The inner sample's call stack frame ID should match ap_id */
       let inner_sample = List.hd_exn(inner_samples);
       check(
-        bool,
+        int,
         "inner sample should have 1-frame call stack",
-        true,
-        List.length(inner_sample.call_stack) == 1,
+        1,
+        List.length(inner_sample.call_stack),
       );
       let frame_id = List.hd_exn(inner_sample.call_stack).id;
       check(
@@ -795,7 +787,7 @@ let fold_pin_repro_tests = [
       let code = {|let update = fun (m, a) -> ^^probe(m + a) in
 let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3])|};
-      let probes = get_probes_map(code) |> Id.Map.bindings;
+      let probes = get_probes_map(code) |> Id.Map.to_alist;
       check(int, "should have 2 probes", 2, List.length(probes));
       /* The body probe's samples have the deeper stacks (inside update). */
       let depth = ((_, samples)) =>
@@ -858,7 +850,7 @@ run(0, [1, 2, 3])|};
 
 /* Repro: pin liveness must be checked against the samples, not the statics
  * map — stacks through builtin frames (fold_left) carry ap ids absent from
- * user statics (and worker-minted), so the old statics check dropped them. */
+ * user statics, so the old statics check dropped them. */
 
 let dead_pin_tests = [
   test_case(
@@ -869,7 +861,7 @@ let dead_pin_tests = [
 let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3])|};
       let dynamics = get_probes_map(code);
-      let samples = dynamics |> Id.Map.bindings |> List.concat_map(~f=snd);
+      let samples = dynamics |> Id.Map.to_alist |> List.concat_map(~f=snd);
       /* Pick a deep sample: its stack passes through fold_left's internal
        * frames, which are absent from any user statics map. Pin it the way
        * pin_call does: prepend the probed ap's syntax id. */
@@ -894,7 +886,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           pin_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, z);
       check(
@@ -921,7 +912,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           dead_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, z);
       check(
@@ -935,7 +925,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           dead_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics=Id.Map.empty, z);
       check(
@@ -991,7 +980,7 @@ let interval_breadcrumb_tests = [
       let code = {|let f = fun x -> ^^probe(x + 1) in
 let g = fun y -> ^^probe(f(y)) * 2 in
 ^^probe(g(10) + 100)|};
-      let probes = get_probes_map(code) |> Id.Map.bindings;
+      let probes = get_probes_map(code) |> Id.Map.to_alist;
       /* Identify probes by their sample values: f-body → 11 (depth 2),
        * f-call → 11 (depth 1), outer +100 → 122 (depth 0). */
       let depth_of = ((_, ss)) =>
@@ -1074,14 +1063,15 @@ in fold_left([10, 20, 30], go, 0)|},
         );
       let last = List.nth_exn(by_step, 2);
       let first = List.hd_exn(by_step);
-      /* Reality check (empirical): fold iterations carry FRESH
-       * worker-minted frame ids, so stacks are distinguishable within
-       * a run — but those ids regenerate on re-execution, so they are
-       * NOT stable across runs. That is why the ref also carries
+      /* Iteration stacks are distinguishable within a run because
+       * fold_left is recursive: each iteration is one frame deeper. The
+       * frame ids are the library's own, the same in every run (see
+       * Test_Evaluator_ProbeCallStack), but an edit that rebuilds a call
+       * site changes stack ids. That is why the ref also carries
        * `opened` and why by_ref has a step fallback. */
       check(
         bool,
-        "iteration stacks are distinguishable within a run (fresh ids)",
+        "iteration stacks are distinguishable within a run (by depth)",
         false,
         CallStack.ids_of_stack(first.call_stack)
         == CallStack.ids_of_stack(last.call_stack),
@@ -1102,9 +1092,9 @@ in fold_left([10, 20, 30], go, 0)|},
         )
       | None => fail("anchored cursor found no sample")
       };
-      /* Cross-run shape: same program re-executed → same step timeline,
-       * regenerated frame ids. A ref whose stack ids match nothing must
-       * still recover the exact iteration via its start step. */
+      /* Cross-run shape: same step timeline, frame ids that match
+       * nothing. A ref whose stack ids match nothing must still recover
+       * the exact iteration via its start step. */
       let stale_stack: CallStack.t =
         List.map(
           ~f=
@@ -1151,7 +1141,7 @@ let fact_pin_alignment_tests = [
     () => {
       let code = {|let fact = fun x -> if x < 2 then 1 else ^^probe(x) * ^^probe(fact(x - 1))
 in fact(4)|};
-      let probes = get_probes_map(code) |> Id.Map.bindings;
+      let probes = get_probes_map(code) |> Id.Map.to_alist;
       /* The call probe sits on an Ap, so its samples carry args. */
       let (call_probes, body_probes) =
         List.partition_tf(

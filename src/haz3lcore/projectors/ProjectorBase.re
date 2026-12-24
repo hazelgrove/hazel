@@ -13,7 +13,7 @@ open Language;
 
 /* The type of syntax which a projector can replace.
  * Right now projectors can replace a single piece */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax = Base.piece;
 
 /* Global actions available to handlers in all projectors */
@@ -24,11 +24,12 @@ type external_action =
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */
+  | JoinTextLines(int, int, Direction.t) /* Delete the final linebreak and return to a string */
   | FocusById(Util.Id.t); /* Focus a projector by its term id */
 
 /* Syntax utility functions/values for projector use,
  * provided here to resolve cyclic dependency issues */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   /* Convert a segment to a term */
   seg_to_term: Base.segment => option(Any.t),
@@ -55,15 +56,15 @@ module Focusable = {
    * keyboard input? If so, how can it take focus? */
 
   /* Callbacks for projectors to react to getting focus */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_keyboard = (Id.t, Direction.t) => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_pointer = Id.t => unit;
 
   /* If keyboard is not None, the projector can get focus
    * from keyboard arrow movement into it. If pointer is
    * not None, it can get focus from pointer interaction */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     pointer: option(focus_pointer),
     keyboard: option(focus_keyboard),
@@ -77,7 +78,7 @@ module Focusable = {
 };
 
 /* External info proivded to all projectors */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type info = {
   /* The id of the projector, equal to the id of the root
    * term of the syntax, provided directly here for convenience.
@@ -130,29 +131,34 @@ module View = {
     error: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Sort.t, /* What sort does the parent editor attribute to the projector? */
+    /* Is the parent editor the selected one? Exercises may draw a program,
+     * and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Direction.t), /* Is the parent editor caret adjacent? */
     selected: bool, /* Is the projector contained within a selection? */
     error: bool, /* Is there an error mark on the projector? */
     warning: bool /* Is there a warning mark on the projector? */
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type seg =
     (
-      ~single_line: bool=?,
       ~background: bool=?,
       ~classes: Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Sort.t,
       list(syntax)
     ) =>
     Node.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
@@ -195,12 +201,12 @@ module type Projector = {
   /* The internal model type of the projector which will
    * be serialized and persisted. Use `unit` if you don't
    * need other state beyond the underlying syntax */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
   /* An internal action type to be used in actions which
    * update the model. Use `unit` if the basic projector
    * actions (type `action`) above suffice */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
   /* Init should return None if the projector doesn't want
    * to handle the provided term. Otherwise, it should
@@ -262,9 +268,9 @@ module type Cooked =
   Projector with type model = string and type action = string;
 
 module Cook = (C: Projector) : Cooked => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = string;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = string;
   let serialize_m = m => m |> C.sexp_of_model |> Sexplib.Sexp.to_string;
   let deserialize_m = s => s |> Sexplib.Sexp.of_string |> C.model_of_sexp;
@@ -285,17 +291,17 @@ module Cook = (C: Projector) : Cooked => {
     });
   /* Memoize the per-refractor sexp parse by exact model string (called on
    * every shape refresh, mostly with unchanged strings). Bounded cache. */
-  let placeholder_models: Stdlib.Hashtbl.t(string, C.model) =
-    Stdlib.Hashtbl.create(32);
+  let placeholder_models: Hashtbl.t(string, C.model) =
+    Hashtbl.create(~size=32, (module String));
   let parse_model_memo = (s: string): C.model =>
-    switch (Stdlib.Hashtbl.find_opt(placeholder_models, s)) {
+    switch (Hashtbl.find(placeholder_models, s)) {
     | Some(m) => m
     | None =>
-      if (Stdlib.Hashtbl.length(placeholder_models) > 512) {
-        Stdlib.Hashtbl.clear(placeholder_models);
+      if (Hashtbl.length(placeholder_models) > 512) {
+        Hashtbl.clear(placeholder_models);
       };
       let m = deserialize_m(s);
-      Stdlib.Hashtbl.add(placeholder_models, s, m);
+      Hashtbl.set(placeholder_models, ~key=s, ~data=m);
       m;
     };
   let placeholder = m => m |> parse_model_memo |> C.placeholder;

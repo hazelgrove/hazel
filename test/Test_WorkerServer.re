@@ -12,14 +12,13 @@ open Alcotest;
 open Language;
 
 /* The same serializer postMessage applies to its argument. */
-let structured_clone: 'a. 'a => 'a =
-  x =>
-    Js_of_ocaml.Js.Unsafe.fun_call(
-      Js_of_ocaml.Js.Unsafe.pure_js_expr(
-        "(function (x) { return structuredClone(x); })",
-      ),
-      [|Js_of_ocaml.Js.Unsafe.inject(x)|],
-    );
+let structured_clone: 'a. 'a => 'a = x =>
+  Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.pure_js_expr(
+      "(function (x) { return structuredClone(x); })",
+    ),
+    [|Js_of_ocaml.Js.Unsafe.inject(x)|],
+  );
 
 /* Encode -> (clone?) -> decode through one encoding; the abstract encoded type
  * stays inside the closure so this composes over all encodings uniformly. */
@@ -88,14 +87,14 @@ let parse = (s: string): Exp.t =>
  * matched exhaustively, so a new constructor has to be considered here rather
  * than slipping past a shape assertion. */
 let batch_of_request = (msg: WorkerServer.ClientMessage.t) => {
-  let WorkerServer.ClientMessage.Evaluate({batch, _}) = msg;
+  let WorkerServer.ClientMessage.Evaluate({ batch, _ }) = msg;
   batch;
 };
 
 let response_of_message =
     (msg: WorkerServer.ServerMessage.t): WorkerServer.Response.t =>
   switch (msg) {
-  | WorkerServer.ServerMessage.Result({response, _}) => response
+  | WorkerServer.ServerMessage.Result({ response, _ }) => response
   | WorkerServer.ServerMessage.Ack(_)
   | WorkerServer.ServerMessage.ReusePlan(_)
   | WorkerServer.ServerMessage.Stream(_)
@@ -166,7 +165,7 @@ let test_eval_time_round_trips = (): test_case(_) =>
     () => {
       let rt = rt_of_encoding((module WorkerServer.MarshalEncoding));
       switch (rt(~clone=true, response_of_exp(parse("1 + 1")))) {
-      | WorkerServer.ServerMessage.Result({eval_time: span, _}) =>
+      | WorkerServer.ServerMessage.Result({ eval_time: span, _ }) =>
         check(
           bool,
           "same span",
@@ -279,7 +278,7 @@ let test_marshal_float_round_trip = (): test_case(_) =>
           let e = Exp.fresh(Atom(Float(f)));
           /* Request direction */
           let req_msg = request_of_exp(e);
-          let {expr: e', _}: WorkerServer.Request.value =
+          let { expr: e', _ }: WorkerServer.Request.value =
             request_cell(rt_req(~clone=true, req_msg));
           check_float_bits("req " ++ name, f, extract_float_exp(e'));
           /* Caller's input must remain unmutated after encode */
@@ -314,7 +313,7 @@ let test_marshal_float_round_trip = (): test_case(_) =>
         Exp.fresh(
           Tuple(List.map(mixed, ~f=f => Exp.fresh(Atom(Float(f))))),
         );
-      let {expr: e', _}: WorkerServer.Request.value =
+      let { expr: e', _ }: WorkerServer.Request.value =
         request_cell(rt_req(~clone=true, request_of_exp(tuple_exp)));
       List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
         check_float_bits("req mixed", a, b)
@@ -335,7 +334,7 @@ let test_marshal_float_round_trip = (): test_case(_) =>
       check(
         string,
         "-0.0 formats with minus sign",
-        "-0.000000",
+        "-0.0",
         Atom.to_literal(Float(extract_float_exp(e'))),
       );
     },
@@ -395,11 +394,10 @@ let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
     () => {
       let rt_req = rt_request_of_encoding((module WorkerServer.Active));
       let rt_resp = rt_of_encoding((module WorkerServer.Active));
-      let rt_val: 'a. 'a => 'a =
-        x =>
-          WorkerServer.MarshalNegZero.from_string(
-            structured_clone(WorkerServer.MarshalNegZero.to_string(x)),
-          );
+      let rt_val: 'a. 'a => 'a = x =>
+        WorkerServer.MarshalNegZero.from_string(
+          structured_clone(WorkerServer.MarshalNegZero.to_string(x)),
+        );
 
       /* 1. Exception-path rollback when Marshal raises on a closure. */
       let neg_zero_exp = Exp.fresh(Atom(Float(-0.0)));
@@ -451,7 +449,7 @@ let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
           );
         | _ => fail(label ++ ": expected 2-element Tuple")
         };
-      let {expr: e', _}: WorkerServer.Request.value =
+      let { expr: e', _ }: WorkerServer.Request.value =
         request_cell(rt_req(~clone=true, request_of_exp(dag_exp)));
       check_dag("req DAG", e');
       check_float_bits(
@@ -562,7 +560,7 @@ let test_marshal_float_in_state_and_program = (): test_case(_) =>
       let rt_resp = rt_of_encoding((module WorkerServer.Active));
       /* Typical program round-trip in both directions */
       let prog = parse("let x = 1.5 +. -0.0 in (x, 0.0, -0.0)");
-      let {expr: prog', _}: WorkerServer.Request.value =
+      let { expr: prog', _ }: WorkerServer.Request.value =
         request_cell(rt_req(~clone=true, request_of_exp(prog)));
       check(
         bool,
@@ -1001,7 +999,7 @@ let set_addend = (n: int, exp: Exp.t): Exp.t => {
         ...e,
         term: Let(p, def, go(body)),
       }
-    | BinOp(op, lhs, {term: Atom(Int(_)), _} as rhs) => {
+    | BinOp(op, lhs, { term: Atom(Int(_)), _ } as rhs) => {
         ...e,
         term:
           BinOp(
@@ -1059,7 +1057,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         bool,
         "small enough that the size gate alone would skip incremental",
         true,
-        Id.Map.cardinal(req1.eval_info_map.statics)
+        Id.Map.length(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
       let (plan1, incr1) = run(exp1);
@@ -1089,7 +1087,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         bool,
         "the reuse plan includes fib(19)",
         true,
-        Id.Map.mem(fib_id, plan2.entries),
+        Id.Map.mem(plan2.entries, fib_id),
       );
       /* replayed entries carry their steps, so the gate stays on */
       check(int, "cost survives reuse", cold_steps, incr2.steps);
@@ -1100,7 +1098,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         bool,
         "and the next edit reuses fib(19) again",
         true,
-        Id.Map.mem(fib_id, plan3.entries),
+        Id.Map.mem(plan3.entries, fib_id),
       );
     },
   );
@@ -1142,7 +1140,7 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
 
 /* Regression for the #2993 browser bug:
  * 1. Evaluating `-0.0` across the worker boundary must return `-0.0` (displayed
- *    as `-0.000000`, not `0.000000`).
+ *    as `-0.0`, not `0.0`).
  * 2. Sending `case -0.0 | -0.0 => true | 0.0 => false end` (where the pattern
  *    literal `-0.0` is folded in the main thread while the scrutinee negation
  *    runs in the worker) must preserve `-0.0` on the pattern across the request
@@ -1183,7 +1181,7 @@ let test_worker_neg_zero_regression = (): test_case(_) =>
       check(
         string,
         "evaluated -0.0 display",
-        "-0.000000",
+        "-0.0",
         Atom.to_literal(Float(f)),
       );
       /* 2. `case -0.0 | -0.0 => true | 0.0 => false end` with folded pattern
@@ -1211,8 +1209,8 @@ let test_worker_neg_zero_regression = (): test_case(_) =>
       | Match(
           _,
           [
-            ({term: Atom(Float(p1)), _}, _),
-            ({term: Atom(Float(p2)), _}, _),
+            ({ term: Atom(Float(p1)), _ }, _),
+            ({ term: Atom(Float(p2)), _ }, _),
           ],
         ) =>
         check_float_bits("decoded pattern 1 (-0.0)", -0.0, p1);

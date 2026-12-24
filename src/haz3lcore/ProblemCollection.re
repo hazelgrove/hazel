@@ -4,7 +4,7 @@ open Poly;
 
 /* ---------- Problem category ---------- */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type problem_category =
   | Syntax
   | Hole
@@ -46,17 +46,8 @@ type problem_context = {
   nearest_measured_id: Id.t => option(Id.t),
 };
 
-/* Walk `id` and its ancestors (innermost-first via Statics.Map) and
-   return the first one present in `measured`. The ancestor lookup is
-   only forced if `id` itself is missing from `measured`. */
-let nearest_measured_id =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) =>
-  Stdlib.Seq.cons(id, () =>
-    Stdlib.List.to_seq(Statics.Map.ancestors_of(id, info_map), ())
-  )
-  |> Stdlib.Seq.find(anc =>
-       Option.is_some(Measured.find_by_id(anc, measured))
-     );
+/* `id`, or its nearest ancestor present in `measured`. */
+let nearest_measured_id = ErrorSites.located;
 
 let make_problem_context =
     (
@@ -107,8 +98,12 @@ let make_problem_context =
     List.fold_right(
       ~f=
         (id, (syn, stat)) =>
-          switch (Statics.Map.lookup(id, info_map)) {
-          | Some(ci) when Info.is_error(ci) && id_in_this_editor(id) =>
+          /* Each problem keeps its own id: several can be folded into one
+             projector. Whether it is in this editor is judged where it is
+             shown, as syntax a projector folds away has no piece here. */
+          switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+          | (Some(ci), Some(shown))
+              when Info.is_error(ci) && id_in_this_editor(shown) =>
             if (Info.is_syntax_error(ci)) {
               ([(id, ci), ...syn], stat);
             } else {
@@ -125,8 +120,9 @@ let make_problem_context =
       List.filter_map(
         ~f=
           id =>
-            switch (Statics.Map.lookup(id, info_map)) {
-            | Some(ci) when Info.is_warning(ci) && id_in_this_editor(id) =>
+            switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+            | (Some(ci), Some(shown))
+                when Info.is_warning(ci) && id_in_this_editor(shown) =>
               Some((id, ci))
             | _ => None
             },
@@ -142,13 +138,13 @@ let make_problem_context =
   /* Collect projector errors with their kinds */
   let projector_errors =
     Id.Map.fold(
-      (id, err: ProjectorBase.error, acc) =>
-        switch (Id.Map.find_opt(id, syntax.projectors)) {
-        | Some(p) => [(id, p.kind, err), ...acc]
-        | None => acc
-        },
       syntax.projector_errors,
-      [],
+      ~init=[],
+      ~f=(~key as id, ~data as err: ProjectorBase.error, acc) =>
+      switch (Id.Map.find(syntax.projectors, id)) {
+      | Some(p) => [(id, p.kind, err), ...acc]
+      | None => acc
+      }
     );
   {
     info_map,
@@ -169,13 +165,13 @@ let make_problem_context =
 /* ---------- Per-category collection (lazy) ---------- */
 
 let collect_category =
-    (ctx: problem_context, cat: problem_category): Stdlib.Seq.t(problem) =>
+    (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
   | Syntax =>
     let grout_seq =
       ctx.concave_holes
-      |> Stdlib.List.to_seq
-      |> Stdlib.Seq.map((g: Grout.t) =>
+      |> Sequence.of_list
+      |> Sequence.map(~f=(g: Grout.t) =>
            {
              id: g.id,
              category: Syntax,
@@ -184,8 +180,8 @@ let collect_category =
          );
     let incomplete_seq =
       Segment.incomplete_tiles_deep(ctx.segment)
-      |> Stdlib.List.to_seq
-      |> Seq.map((t: Tile.t) => {
+      |> Sequence.of_list
+      |> Sequence.map(~f=(t: Tile.t) => {
            let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
            let missing_labels =
              List.filter(
@@ -204,22 +200,22 @@ let collect_category =
          });
     let syntax_info_seq =
       ctx.syntax_error_ids
-      |> Stdlib.List.to_seq
-      |> Stdlib.Seq.map(((id, ci)) =>
+      |> Sequence.of_list
+      |> Sequence.map(~f=((id, ci)) =>
            {
              id,
              category: Syntax,
              source: FromInfo(ci),
            }
          );
-    Stdlib.Seq.append(
+    Sequence.append(
       grout_seq,
-      Stdlib.Seq.append(incomplete_seq, syntax_info_seq),
+      Sequence.append(incomplete_seq, syntax_info_seq),
     );
   | Hole =>
     ctx.hole_ids
-    |> Stdlib.List.to_seq
-    |> Stdlib.Seq.map((g: Grout.t) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=(g: Grout.t) =>
          {
            id: g.id,
            category: Hole,
@@ -228,8 +224,8 @@ let collect_category =
        )
   | Static =>
     ctx.static_error_ids
-    |> Stdlib.List.to_seq
-    |> Stdlib.Seq.map(((id, ci)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, ci)) =>
          {
            id,
            category: Static,
@@ -238,8 +234,8 @@ let collect_category =
        )
   | Warning =>
     ctx.warning_ids
-    |> Stdlib.List.to_seq
-    |> Stdlib.Seq.map(((id, ci)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, ci)) =>
          {
            id,
            category: Warning,
@@ -248,8 +244,8 @@ let collect_category =
        )
   | Projector =>
     ctx.projector_errors
-    |> Stdlib.List.to_seq
-    |> Stdlib.Seq.map(((id, kind, err)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, kind, err)) =>
          {
            id,
            category: Projector,
@@ -262,9 +258,7 @@ let collect_category =
 
 let collect_all_problems = (ctx: problem_context): list(problem) => {
   [Syntax, Hole, Static, Warning, Projector]
-  |> List.concat_map(~f=cat =>
-       collect_category(ctx, cat) |> Stdlib.List.of_seq
-     );
+  |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
 /* ---------- Grouped multi-editor collection ---------- */
@@ -325,8 +319,7 @@ type problem_collection = {
 let make =
     (~display_warnings: bool, inputs: list(editor_group_input))
     : problem_collection => {
-  let seen: Stdlib.Hashtbl.t((Id.t, problem_category), unit) =
-    Stdlib.Hashtbl.create(64);
+  let seen: Hash_set.t((Id.t, problem_category)) = Hash_set.Poly.create();
   let collect_source = (source: editor_source) => {
     let ctx =
       make_problem_context(
@@ -340,16 +333,16 @@ let make =
           cat => {
             let deduped =
               collect_category(ctx, cat)
-              |> Stdlib.Seq.filter((p: problem) => {
+              |> Sequence.filter(~f=(p: problem) => {
                    let key = (p.id, cat);
-                   if (Stdlib.Hashtbl.mem(seen, key)) {
+                   if (Hash_set.mem(seen, key)) {
                      false;
                    } else {
-                     Stdlib.Hashtbl.add(seen, key, ());
+                     Hash_set.add(seen, key);
                      true;
                    };
                  })
-              |> Stdlib.List.of_seq;
+              |> Sequence.to_list;
             let located =
               deduped
               |> List.map(~f=p =>
@@ -417,15 +410,12 @@ let make =
     |> List.map(~f=cat =>
          (
            cat,
-           groups
-           |> Stdlib.List.to_seq
-           |> Stdlib.Seq.map((g: problem_group) =>
-                Option.value(
-                  List.Assoc.find(g.counts, cat, ~equal=Poly.equal),
-                  ~default=0,
-                )
-              )
-           |> Stdlib.Seq.fold_left((+), 0),
+           List.sum((module Int), groups, ~f=(g: problem_group) =>
+             Option.value(
+               List.Assoc.find(g.counts, cat, ~equal=Poly.equal),
+               ~default=0,
+             )
+           ),
          )
        );
   {

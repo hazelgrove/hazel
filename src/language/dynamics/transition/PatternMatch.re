@@ -1,7 +1,7 @@
 open Util;
 open Unboxing;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_result = unboxed(list(Environment.binding(Exp.t)));
 
 let ( let* ) = Unboxing.( let* );
@@ -35,9 +35,9 @@ let match_pattern =
       ),
     )
   | Atom(c) =>
-    let V(value, kind) = Atom.unpack(c);
+    let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
-    Poly.equal(value, d') ? Matches([]) : DoesNotMatch;
+    Atom.equal(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
   | ListLit(xs) =>
     let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
     List.map2_exn(xs, s', ~f=recur)
@@ -114,7 +114,7 @@ let rec matches_inner =
         : match_result => {
   let d = Ascriptions.transition_multiple(d);
   let pat_id = Pat.rep_id(dp);
-  let maybe_spec = Id.Map.find_opt(pat_id, targets);
+  let maybe_spec = Id.Map.find(targets, pat_id);
   let recur = matches_inner(targets, sample_closures);
 
   let result = match_pattern(recur, dp, d);

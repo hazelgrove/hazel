@@ -14,7 +14,7 @@ let subtree_of =
     : Statics.Map.t => {
   let map =
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(pat, def, body) when Option.is_some(FunctionSugar.detect(pat)) =>
         /* The surface f(args) binder is only a function definition in
@@ -25,13 +25,11 @@ let subtree_of =
           (of_pat ? [Pat.rep_id(pat)] : [])
           @ (of_def ? [Exp.rep_id(def)] : [])
           @ (of_body ? [Exp.rep_id(body)] : []);
-        Id.Map.filter(
-          (id, child) =>
-            List.mem(roots, id, ~equal=Id.equal)
-            || List.exists(roots, ~f=root =>
-                 List.mem(Info.ancestors_of(child), root, ~equal=Id.equal)
-               ),
-          orig_info_map,
+        Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as child) =>
+          List.mem(roots, id, ~equal=Id.equal)
+          || List.exists(roots, ~f=root =>
+               List.mem(Info.ancestors_of(child), root, ~equal=Id.equal)
+             )
         );
       | Let(pat, def, body) =>
         let pat_info = pat_to_pat(pat, orig_info_map);
@@ -206,7 +204,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -276,7 +274,7 @@ let get_refs_to_after_pattern_edit =
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -318,7 +316,7 @@ let get_refs_to_after_pattern_edit =
       let head_name = Option.value_exn(sugar_head_name(p_old));
       let def_refs =
         switch (exp_to_info(def)) {
-        | InfoExp({co_ctx, _}) =>
+        | InfoExp({ co_ctx, _ }) =>
           VarMap.filter(
             ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
             co_ctx,
@@ -345,7 +343,7 @@ let get_refs_to_after_pattern_edit =
 
 let get_var_names_from_pat = (curr: Info.t): list(string) => {
   switch (curr) {
-  | InfoPat({user_term: term, _}) => var_names_of_pat(term)
+  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
   | _ => raise(Failure("Pat is not a pattern"))
   };
 };
@@ -356,25 +354,29 @@ let get_var_names_from_pat = (curr: Info.t): list(string) => {
     even one already shadowed locally — counts. */
 let name_occurs_within =
     (~root_id: Id.t, ~info_map: Id.Map.t(Info.t), name: string): bool => {
-  Id.Map.exists(
-    (_id, info: Info.t) =>
-      List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
-      && (
-        switch (info) {
-        | InfoExp({user_term, _}) =>
-          switch (Exp.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
-        | InfoPat({user_term, _}) =>
-          switch (Pat.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
+  Id.Map.exists(info_map, ~f=(info: Info.t) =>
+    List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
+    && (
+      switch (info) {
+      | InfoExp({ user_term, _ }) =>
+        switch (Exp.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
         | _ => false
         }
-      ),
-    info_map,
+      | InfoPat({ user_term, _ }) =>
+        switch (Pat.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
+        | _ => false
+        }
+      | InfoDrv(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => false
+      }
+    )
   );
 };
 
@@ -397,12 +399,8 @@ let update_use_sites_of_var =
                 let id = entry.CoCtx.id;
                 switch (Select.tile(id, acc_z')) {
                 | Some(z') =>
-                  switch (
-                    Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
-                  ) {
-                  | Some(z'') => z''
-                  | None => z'
-                  }
+                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
+                  |> Option.value(~default=z')
                 | None => acc_z'
                 };
               },
@@ -433,7 +431,7 @@ let update_use_sites_of_pat =
    that case up front (see the Update(Pattern) arm in [[CompositionGo]]), so
    hitting it here is a hard error rather than a silent no-op.
    */
-  switch (ListUtil.opt_zip(old_names, new_names)) {
+  switch (ListUtil.combine_opt(old_names, new_names)) {
   | None =>
     raise(
       Failure(

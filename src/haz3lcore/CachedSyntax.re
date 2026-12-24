@@ -48,12 +48,14 @@ let t_of_sexp = _ => failwith("Editor.Meta.t_of_sexp");
 let yojson_of_t = _ => failwith("Editor.Meta.yojson_of_t");
 let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
 
-/* fallback Secondary covers ids with no resolvable segment yet
- * (early frames before MakeTerm has populated term_data). */
+/* The refractor's syntax in the storage wrapper that ProjectorInfo.mk_info
+ * removes. The term keeps its own parens: unwrapping them as well would
+ * leave a tuple (e.g. a card) as a bare comma sequence, which no renderer
+ * can read back. The fallback Secondary covers ids with no resolvable
+ * segment yet (early frames before MakeTerm has populated term_data). */
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
     TermData.segment(id, term_data)
-    |> Option.map(~f=Segment.unparenthesize)
     |> Option.map(~f=Segment.trim_secondary(Left))
     |> Option.map(~f=Segment.trim_secondary(Right))
     |> Option.map(~f=Segment.parenthesize),
@@ -74,13 +76,15 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries =
-    Id.Map.union(
-      (_, _, b) => Some(b),
+    Id.Map.merge_skewed(
       z.refractors.manuals |> Id.Map.of_list,
       z.refractors.multis.ephemerals,
+      ~combine=(~key as _, _, b) =>
+      b
     );
-  Id.Map.filter_map(
-    (id, entry: Refractors.entry) => {
+  Id.Map.filter_mapi(
+    entries,
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -101,13 +105,12 @@ let mk_refractor_rows =
       | Block(n) => Some(n)
       };
     },
-    entries,
   );
 };
 
 let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
@@ -145,11 +148,10 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
 let init = (z: Zipper.t) =>
   mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */

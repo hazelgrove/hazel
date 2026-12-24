@@ -100,23 +100,18 @@ let tests = (
     test_case("Invalid constructor match", `Quick, () => {
       evaluation_test(
         "let T = 1 in ?",
-        let_(
-          Pat.(
-            constructor(
-              "T",
-              Some(
-                Some(
-                  Typ.sum([
-                    Variant("T", ConstructorMap.empty_variant_ann, None),
-                    BadEntry(Typ.unknown(Internal)),
-                  ]),
-                ),
-              ),
-            )
-          ),
-          int(1),
-          empty_hole(),
-        ),
+        {
+          let t =
+            Typ.sum([
+              Variant("T", ConstructorMap.empty_variant_ann, None),
+              BadEntry(Typ.unknown(Internal)),
+            ]);
+          let_(
+            Pat.(constructor("T", Some(Some(t)))),
+            asc(int(1), t),
+            empty_hole(),
+          );
+        },
         elaborate(
           let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         ),
@@ -170,7 +165,19 @@ let tests = (
           "Indet when unboxing constructor as list",
           let_(
             Pat.list_lit([]),
-            constructor("On", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "On",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("On", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("type g = + On in let [] = On in")),
@@ -179,7 +186,19 @@ let tests = (
           "Indet when unboxing constructor as cons",
           let_(
             Pat.(cons(wild(), list_lit([]))),
-            constructor("B", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("B", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let (_:: []) = type y = + B in B in ?")),
@@ -187,9 +206,30 @@ let tests = (
         evaluation_test(
           "Indet when unboxing constructor as bool",
           if_(
-            constructor("B", Some(Some(Typ.bool()))),
-            asc(bool(false), Typ.unknown(SynSwitch)),
-            asc(constructor("A", Some(None)), Typ.unknown(SynSwitch)),
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.(
+                      arrow(
+                        float(),
+                        sum([
+                          Variant(
+                            "B",
+                            ConstructorMap.empty_variant_ann,
+                            Some(float()),
+                          ),
+                        ]),
+                      )
+                    ),
+                  ),
+                ),
+              ),
+              Typ.bool(),
+            ),
+            asc(bool(false), Typ.unknown(Internal)),
+            asc(constructor("A", Some(None)), Typ.unknown(Internal)),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),
@@ -199,7 +239,19 @@ let tests = (
           "Indet when unboxing constructor as tuple",
           let_(
             Pat.tuple([]),
-            constructor("A", Some(Some(Typ.(prod([]))))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(prod([])),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let () = type x = + A in A in ?")),
@@ -254,13 +306,40 @@ let tests = (
           bin_op(
             String(Concat),
             string(""),
-            constructor("A", Some(Some(Typ.string()))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.string(),
+            ),
           ),
           elaborate(parse_exp({|type y = + A in ""++A|})),
         );
         evaluation_test(
           "Indet when unboxing constructor as int",
-          un_op(Int(Minus), constructor("A", Some(Some(Typ.int())))),
+          un_op(
+            Int(Minus),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.int(),
+            ),
+          ),
           elaborate(parse_exp("type y = + A in -A")),
         );
       },
@@ -272,6 +351,56 @@ let tests = (
       parse_and_evaluate_test(
         "1",
         "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
+      )
+    ),
+    /* In each, the branches meet at a type known by an alias, and the branch
+       that runs has type ?, so statics casts it to that type. */
+    test_case("A branch cast to an alias of a sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "type T = A + B(Int) in let u : ? = B(2) in case (if true then u else A) | B(y) => y | A => 0 end",
+      )
+    ),
+    test_case("A branch cast to a builtin sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let u : ? = Some(2) in case (case 1 | 1 => u | _ => None end) | Some(y) => y | None => 0 end",
+      )
+    ),
+    test_case(
+      "A branch cast to a recursive builtin sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let u : ? = Int(2) in case (if true then u else Bool(true)) | Int(y) => y | _ => 0 end",
+      )
+    ),
+    test_case(
+      "A color builtin's result cast to ColorValue is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "(50., 0.)",
+        {|let alpha = fun (c : ColorValue) -> case c | Fade(_, a) => a | _ => 0. end in
+          let u : ? = color_with_lightness(Transparent, 50.) in
+          (
+            alpha(color_fade(Transparent, 50.)),
+            alpha(if true then u else Oklch(1., 0., 0.))
+          )|},
+      )
+    ),
+    test_case("List elements cast to a builtin sum are matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "(2, 3)",
+        {|let u : ? = Some(2) in
+          let us : ? = [Some(3)] in
+          (
+            case [None, u] | [_, Some(y)] => y | _ => 0 end,
+            case None :: us | [_, Some(y)] => y | _ => 0 end
+          )|},
+      )
+    ),
+    test_case("A branch cast to an alias of a function is applied", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        "type F = Int -> Int in let f : F = fun x -> x in let u : ? = fun x -> x + 1 in (if true then u else f)(2)",
       )
     ),
   ],

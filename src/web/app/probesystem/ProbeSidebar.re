@@ -57,14 +57,9 @@ let legend_sample =
   let cursor_clss =
     ProbeProj.cursor_clss(~settings, ~ap_id, dynamics, sample);
   let caption_node =
-    div(
-      ~attrs=[clss(["code"])],
-      [
-        span(
-          ~attrs=[clss(["code-text"])],
-          [span(~attrs=[clss(["token"])], [text(caption)])],
-        ),
-      ],
+    div_c(
+      "code",
+      [span_c("code-text", [span_c("token", [text(caption)])])],
     );
   div(~attrs=[Attr.classes(["value"] @ cursor_clss)], [caption_node])
   |> div_cs(["sample"])
@@ -75,12 +70,9 @@ let legend_sample =
 };
 
 let legend_item = (~tooltip: string, sample_view: Node.t) =>
-  div(
-    ~attrs=[clss(["legend-item"])],
-    [
-      sample_view,
-      div(~attrs=[clss(["legend-tooltip"])], [text(tooltip)]),
-    ],
+  div_c(
+    "legend-item",
+    [sample_view, div_c("legend-tooltip", [text(tooltip)])],
   );
 
 let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
@@ -201,7 +193,7 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
       legend_item(
         ~tooltip=
           "Samples not shown as they are not within the probe focus; click to realign the focus and show them.",
-        div(~attrs=[clss(["legend-not-aligned"])], [text({js|⊖|js})]),
+        div_c("legend-not-aligned", [text({js|⊖|js})]),
       )
     | Many =>
       legend_item(
@@ -250,36 +242,32 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         ["legend", "panel"] @ (color_scheme == Simple ? ["simple"] : []),
       ),
     ],
-    [div(~attrs=[clss(["title"])], [text("Sample Focus Legend")])]
+    [div_c("title", [text("Sample Focus Legend")])]
     @ (color_scheme == Simple ? simple_items : standard_items)
     @ [
-      div(~attrs=[clss(["legend-divider"])], []),
-      div(~attrs=[clss(["title"])], [text("Sample Color Scheme")]),
+      div_c("legend-divider", []),
+      div_c("title", [text("Sample Color Scheme")]),
       {
-        let next_mode: ProbeProj.Settings.sample_base =
-          switch (color_scheme) {
-          | Simple => Calls
-          | Calls => Hybrid
-          | Hybrid => StepRange
-          | StepRange => Simple
-          };
         let segment = (label, tooltip, mode) =>
           div(
             ~attrs=[
               clss(["segment"] @ (color_scheme == mode ? ["active"] : [])),
-              Attr.on_pointerdown(_ => {
-                let target = color_scheme == mode ? next_mode : mode;
-                ProbeProj.Settings.go(SetSampleBase(target));
-                explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-              }),
+              /* Each segment sets its scheme; the active one is a no-op */
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                if (color_scheme == mode) {
+                  Effect.Ignore;
+                } else {
+                  ProbeProj.Settings.go(SetSampleBase(mode));
+                  explain_this_inject(
+                    ExplainThisUpdate.SpecificityOpen(true),
+                  );
+                }
+              ),
             ],
-            [
-              text(label),
-              div(~attrs=[clss(["legend-tooltip"])], [text(tooltip)]),
-            ],
+            [text(label), div_c("legend-tooltip", [text(tooltip)])],
           );
-        div(
-          ~attrs=[clss(["segmented-control"])],
+        div_c(
+          "segmented-control",
           [
             segment(
               "Simple",
@@ -320,25 +308,31 @@ let toggle_controls_view = (~globals: Globals.t, ~explain_this_inject) => {
           div(
             ~attrs=[
               clss(["segment"] @ (active ? ["active"] : [])),
-              Attr.on_pointerdown(_ => {
-                ProbeProj.Settings.go(ToggleAutoRichDefault);
-                /* piggyback an app action so the toggle repaints (the
-                   settings ref alone doesn't re-render) */
-                explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-              }),
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                if (active) {
+                  Effect.Ignore;
+                } else {
+                  ProbeProj.Settings.go(ToggleAutoRichDefault);
+                  /* piggyback an app action so the toggle repaints (the
+                     settings ref alone doesn't re-render) */
+                  explain_this_inject(
+                    ExplainThisUpdate.SpecificityOpen(true),
+                  );
+                }
+              ),
             ],
             [text(label)],
           );
-        div(
-          ~attrs=[clss(["toggle-group"])],
+        div_c(
+          "toggle-group",
           [
-            div(~attrs=[clss(["toggle-label"])], [text("Rich Views")]),
-            div(
-              ~attrs=[clss(["segmented-control"])],
+            div_c("toggle-label", [text("Rich Views")]),
+            div_c(
+              "segmented-control",
               [segment("On", on), segment("Off", !on)],
             ),
-            div(
-              ~attrs=[clss(["legend-tooltip"])],
+            div_c(
+              "legend-tooltip",
               [
                 text(
                   "Show samples as cards etc. when possible; double-click a sample to toggle it.",
@@ -353,71 +347,6 @@ let toggle_controls_view = (~globals: Globals.t, ~explain_this_inject) => {
   );
 };
 
-let toggle =
-    (~tooltip, ~explain_this_inject, ~label1, ~label2, ~active, ~action) =>
-  Widgets.toggle_named(
-    ~name=tooltip,
-    active ? label1 : label2,
-    active,
-    _ => {
-      ProbeProj.Settings.go(action);
-      explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-    },
-  );
-
-let settings = (~globals as _: Globals.t, ~explain_this_inject) => {
-  div(
-    ~attrs=[clss(["settings"])],
-    [
-      toggle(
-        ~tooltip="Samples Before/Above Focus",
-        ~explain_this_inject,
-        ~label1="∞",
-        ~label2="1",
-        ~active=ProbeProj.Settings.s^.before_cutoff == None,
-        ~action=ToggleBeforeCutoff,
-      ),
-      toggle(
-        ~tooltip="Samples After/Below Focus",
-        ~explain_this_inject,
-        ~label1="∞",
-        ~label2="1",
-        ~active=ProbeProj.Settings.s^.after_cutoff == None,
-        ~action=ToggleAfterCutoff,
-      ),
-      toggle(
-        ~tooltip="Callsites containing Focus",
-        ~explain_this_inject,
-        ~label1="∞",
-        ~label2="1",
-        ~active=ProbeProj.Settings.s^.caller_cutoff == None,
-        ~action=ToggleCallerCutoff,
-      ),
-      toggle(
-        ~tooltip="Samples Inside Call at Focus",
-        ~explain_this_inject,
-        ~label1="∞",
-        ~label2="1",
-        ~active=ProbeProj.Settings.s^.callee_cutoff == None,
-        ~action=ToggleCalleeCutoff,
-      ),
-    ],
-  );
-};
-
-let sketch_view = (~globals: Globals.t, ~explain_this_inject): Node.t =>
-  details(
-    ~attrs=[clss(["sketch"])],
-    [
-      settings(~globals, ~explain_this_inject),
-      summary(
-        ~attrs=[clss(["sketch-toggle"])],
-        [div(~attrs=[clss(["sketch-toggle-image"])], [])],
-      ),
-      div(~attrs=[clss(["sketch-body"])], []),
-    ],
-  );
-
 type print_entry = {
   seq: int,
   value_str: string,
@@ -427,17 +356,14 @@ type print_entry = {
 let collect_print_entries =
     (probes: Sample.Map.t, measured: Measured.t): list(print_entry) => {
   let samples =
-    Id.Map.fold(
-      (_, samples, acc) =>
-        List.fold_left(
-          ~f=
-            (acc, sample) =>
-              sample.Sample.origin == Sample.Print ? [sample, ...acc] : acc,
-          ~init=acc,
-          samples,
-        ),
-      probes,
-      [],
+    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
+      List.fold_left(
+        ~f=
+          (acc, sample) =>
+            sample.Sample.origin == Sample.Print ? [sample, ...acc] : acc,
+        ~init=acc,
+        samples,
+      )
     );
   samples
   |> List.sort(~compare=(a, b) => Int.compare(a.Sample.seq, b.Sample.seq))
@@ -450,10 +376,8 @@ let collect_print_entries =
             )
          |> Printer.of_segment(~holes="");
        let line =
-         switch (Measured.find_by_id(sample.syntax_id, measured)) {
-         | Some(m) => Some(m.origin.row + 1)
-         | None => None
-         };
+         Measured.find_by_id(sample.syntax_id, measured)
+         |> Option.map(~f=(m: Measured.measurement) => m.origin.row + 1);
        {
          seq: sample.seq + 1,
          value_str,
@@ -482,13 +406,13 @@ let mode_title = (~explain_this_inject) => {
     explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
   };
   let is_probes = mode^ == Probes;
-  div(
-    ~attrs=[clss(["main-title"])],
+  div_c(
+    "main-title",
     [
       span(
         ~attrs=
           [clss(["mode-label"] @ (is_probes ? ["active"] : ["inactive"]))]
-          @ (is_probes ? [] : [Attr.on_pointerdown(switch_mode)]),
+          @ (is_probes ? [] : [Attr.on_pointerdown_js_of_ocaml(switch_mode)]),
         [text("Probearium")],
       ),
       span(
@@ -498,7 +422,7 @@ let mode_title = (~explain_this_inject) => {
       span(
         ~attrs=
           [clss(["mode-label"] @ (is_probes ? ["inactive"] : ["active"]))]
-          @ (is_probes ? [Attr.on_pointerdown(switch_mode)] : []),
+          @ (is_probes ? [Attr.on_pointerdown_js_of_ocaml(switch_mode)] : []),
         [text("Printarium")],
       ),
     ],
@@ -511,7 +435,7 @@ let run_button = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
     ~attrs=[
       clss(["run-button"]),
       Attr.title("Run and refresh print output"),
-      Attr.on_click(_ => {
+      Attr.on_click_js_of_ocaml(_ => {
         let entries = collect_print_entries(editor.dynamics, measured);
         cached_print_entries := List.is_empty(entries) ? None : Some(entries);
         explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
@@ -522,12 +446,12 @@ let run_button = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
 };
 
 let render_print_entry = (entry: print_entry): Node.t =>
-  div(
-    ~attrs=[clss(["print-entry"])],
+  div_c(
+    "print-entry",
     [
-      span(~attrs=[clss(["print-value"])], [text(entry.value_str)]),
-      span(
-        ~attrs=[clss(["print-line"])],
+      span_c("print-value", [text(entry.value_str)]),
+      span_c(
+        "print-line",
         [
           text(
             switch (entry.line) {
@@ -547,14 +471,11 @@ let printarium_body = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
     switch (eval_mode_ref^) {
     | Auto =>
       let es = collect_print_entries(editor.dynamics, measured);
-      List.is_empty(es) ? Stdlib.Option.none : Some(es);
+      Option.some_if(!List.is_empty(es), es);
     | Manual => cached_print_entries^
     };
   [
-    div(
-      ~attrs=[clss(["eval-controls"])],
-      [run_button(~explain_this_inject, ~editor)],
-    ),
+    div_c("eval-controls", [run_button(~explain_this_inject, ~editor)]),
     div(
       ~attrs=[clss(["panel", "prints"])],
       [
@@ -576,36 +497,35 @@ let printarium_body = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
 };
 
 let printarium = (~explain_this_inject, ~editor) =>
-  [div(~attrs=[clss(["header"])], [mode_title(~explain_this_inject)])]
+  [div_c("header", [mode_title(~explain_this_inject)])]
   @ printarium_body(~explain_this_inject, ~editor);
 
 let probearium =
     (~globals: Globals.t, ~explain_this_inject, ~editor: CodeEditable.Model.t) => {
   let z = editor.editor.state.zipper;
   let indicated_id = Indicated.index(z);
-  let indicated_has_probe =
-    switch (indicated_id) {
-    | Some(id) =>
-      List.exists(~f=((rid, _)) => rid == id, z.refractors.manuals)
-      || Id.Map.mem(id, z.refractors.multis.ephemerals)
-    | None => false
-    };
   let indicated_has_manual =
-    switch (indicated_id) {
-    | Some(id) =>
+    Option.exists(indicated_id, ~f=id =>
       List.exists(~f=((rid, _)) => rid == id, z.refractors.manuals)
-    | None => false
-    };
+    );
+  let indicated_has_probe =
+    indicated_has_manual
+    || Option.exists(indicated_id, ~f=id =>
+         Id.Map.mem(z.refractors.multis.ephemerals, id)
+       );
   let indicated_can_probe =
-    switch (indicated_id) {
-    | Some(id) =>
+    Option.exists(indicated_id, ~f=id =>
       switch (Statics.Map.lookup(id, editor.statics.info_map)) {
       | Some(InfoExp(_) | InfoPat(_)) => true
-      | _ => false
+      | Some(
+          InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+          InfoMPat(_) |
+          Secondary(_),
+        )
+      | None => false
       }
-    | None => false
-    };
-  [div(~attrs=[clss(["header"])], [mode_title(~explain_this_inject)])]
+    );
+  [div_c("header", [mode_title(~explain_this_inject)])]
   @ [toggle_controls_view(~globals, ~explain_this_inject)]
   @ ProbeControls.quick_ref_panel(
       ~context_clss=

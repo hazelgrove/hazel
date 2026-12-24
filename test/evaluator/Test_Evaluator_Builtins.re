@@ -121,5 +121,23 @@ let tests = (
         ),
       )
     ),
+    test_case("string_of_float writes a float as Hazel shows it", `Quick, () =>
+      List.iter(
+        [
+          ("string_of_float(4.0)", {|"4.0"|}),
+          ("string_of_float(0.0000172)", {|"0.0000172"|}),
+          ("string_of_float(0.1 +. 0.2)", {|"0.30000000000000004"|}),
+          (
+            "string_of_float(12345678901234567890.0 *. 1000.0)",
+            {|"12345678901234568000000.0"|},
+          ),
+          ("string_of_float(infinity)", {|"inf"|}),
+          ("string_of_float(neg_infinity)", {|"-inf"|}),
+          ("string_of_float(nan)", {|"nan"|}),
+        ],
+        ~f=((program, expected)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
   ],
 );

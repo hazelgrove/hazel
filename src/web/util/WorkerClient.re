@@ -98,7 +98,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
             | Expire => on_expire()
             }
           ),
-          float_of_int(delay_ms),
+          Js.float(float_of_int(delay_ms)),
         ),
       );
   };
@@ -109,7 +109,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
  * and timers for superseded requests are dropped. */
 let with_latest = (request_id, f) =>
   switch (latest_request^) {
-  | Some({request: {request_id: latest_id, _}, _} as latest)
+  | Some({ request: { request_id: latest_id, _ }, _ } as latest)
       when request_id == latest_id =>
     f(latest)
   | Some(_)
@@ -169,7 +169,7 @@ let retire_worker = () =>
 let fail_worker = message => {
   retire_worker();
   switch (latest_request^) {
-  | None => Firebug.console##error(Js.string(message))
+  | None => Console.console##error(Js.string(message))
   | Some(latest) =>
     cancel();
     EvalMetrics.record_failure(~id=latest.request.request_id);
@@ -200,12 +200,12 @@ let setup_worker_message_handler = worker => {
       switch (Active.decode_response(evt##.data)) {
       | exception exn => fail(decode_error("response", exn))
       | ServerMessage.DecodeError(message) => fail(message)
-      | ServerMessage.Ack({request_id}) =>
+      | ServerMessage.Ack({ request_id }) =>
         /* Liveness only — reuse tinting arrives next via ReusePlan. */
         with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({request_id, initial}) =>
+      | ServerMessage.ReusePlan({ request_id, initial }) =>
         with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-      | ServerMessage.Stream({request_id, key, update}) =>
+      | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
         )
@@ -228,12 +228,13 @@ let setup_worker_message_handler = worker => {
     });
 };
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
-  () => {
-    let worker = Worker.create(name);
-    setup_worker_message_handler(worker);
-    worker;
-  };
+let init_worker
+    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+    () => {
+  let worker = Worker.create(name);
+  setup_worker_message_handler(worker);
+  worker;
+};
 
 let get_worker = () =>
   switch (worker_ref.contents) {

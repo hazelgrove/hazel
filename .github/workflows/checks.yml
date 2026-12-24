@@ -1,42 +1,42 @@
-# The checks themselves, called by ci.yml (in-repo pushes and the merge queue)
-# and by fork-ci.yml (pull requests from forks). Defined once here so the two
-# entry points differ only in what triggers them.
-#
-# Three jobs, no `needs:` between them: they start together, and any can be
-# re-run alone. Callers toggle `Static checks` and `Full tests` via inputs
-# (draft PRs run only `Fast checks`; `Full tests` runs only on `dev` and in the
-# merge queue). `Static checks` (formatting and strict warnings) is split from
-# `Fast checks` (the quick suite) even though each job re-installs the
-# toolchain: the warnings check builds in the release profile and the quick
-# suite in the dev profile, so they share no build output, and running them
-# side by side takes the warnings build off the merge queue's critical path.
-# Which checks are required is set in the `dev` ruleset (Settings -> Rules),
-# not here.
+# The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
+# (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
+# choose which to run. Three independent jobs: they start together and each
+# re-runs alone. Static and Fast are separate jobs because they build different
+# dune profiles and share no output. Which checks are required is set in the
+# `dev` ruleset, not here.
 name: Checks
 
 on:
   workflow_call:
     inputs:
       run-static:
-        description: >
-          Run Static checks (formatting and strict warnings). Off for draft
-          PRs; re-run when a PR is marked ready for review.
+        description: Run Static checks (interface files, formatting, release-profile warnings).
+        type: boolean
+        default: true
+      run-fast:
+        description: Run Fast checks (the suite without Slow-tagged tests, and the performance tests).
         type: boolean
         default: true
       run-full:
-        description: >
-          Run Full tests (including Slow-tagged QCheck tests and Codecov
-          upload). On for merge_group and pushes to dev; off for PRs and other
-          branch pushes to avoid saturating the runner limit.
+        description: Run Full tests (the whole suite, QCheck properties included).
         type: boolean
         default: true
       upload-coverage:
         description: >
-          Send the coverage report to Codecov. Off for fork pull requests: they
-          get no secrets, so the upload has no token. The test reports
-          themselves are job summaries and need nothing, so they run either way.
+          Send coverage to Codecov and keep it as a run artifact: Fast checks'
+          and Full tests' (which adds the Slow-tagged QCheck paths). Off for
+          forks and pre-land runs, which get no token.
         type: boolean
         default: true
+      runs-on:
+        description: >
+          JSON array of runner labels for Static checks and Fast checks.
+          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
+          pre-land-full-tests.yml never run on self-hosted runners. Full tests
+          always runs on ubuntu-24.04-arm so dev keeps the hosted fallback
+          switch cache warm.
+        type: string
+        default: '["ubuntu-24.04-arm"]'
     secrets:
       CODECOV_TOKEN:
         required: false
@@ -45,7 +45,7 @@ jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -54,7 +54,23 @@ jobs:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
+      # Offline and instant, so it runs before the toolchain setup. The second
+      # script tests the first against fixture trees it should reject.
+      - name: Check interface files
+        run: |
+          bash scripts/check-interfaces.sh
+          bash scripts/test-check-interfaces.sh
+
       - uses: ./.github/actions/setup-hazel-toolchain
+
+      # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
+      # passes. Here because the toolchain setup provides node.
+      - name: Test the CI check planner
+        run: node --test .github/scripts/plan-checks.test.js
+
+      # Offline and about a second; stubs bisect-ppx-report and needs node.
+      - name: Test the coverage report script
+        run: bash .github/scripts/test-write-coverage-report.sh
 
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
@@ -63,7 +79,8 @@ jobs:
 
       # Strict warnings over src and test/. dune's release profile promotes them
       # to errors; @check type-checks both trees without linking, so this costs
-      # no js_of_ocaml build (issue #2456).
+      # no js_of_ocaml build (issue #2456). Also checks that every dune stanza
+      # uses ppx_fuse_fun.
       - name: Check warnings
         run: |
           export DUNE_CACHE=enabled
@@ -71,7 +88,8 @@ jobs:
 
   Fast:
     name: Fast checks
-    runs-on: ubuntu-latest
+    if: ${{ inputs.run-fast }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -80,15 +98,45 @@ jobs:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
-      - uses: ./.github/actions/setup-hazel-toolchain
+      # Offline and about a second, so it runs before the toolchain setup.
+      - name: Test opam repository pinning
+        run: bash scripts/test-opam-repositories.sh
 
-      # alcotest's -q filter drops the Slow-tagged cases, which dominate the
-      # full suite's wall clock. That is what makes a test signal here, rather
-      # than only in `Full tests`, affordable. Slow is a speed tag and not a
-      # synonym for QCheck -- most Slow-tagged cases are ordinary tests.
+      - uses: ./.github/actions/setup-hazel-toolchain
+        id: toolchain
+
+      # alcotest's -q filter skips Slow-tagged tests, which include every QCheck
+      # property and dominate the full suite's runtime.
       - name: Run quick tests
-        run: make ci-quick
+        run: make ci-test-quick
         timeout-minutes: 20
+
+      # Coverage is informational (codecov.yml); a Codecov outage must not fail
+      # a required check.
+      - name: Send coverage report to Codecov
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
@@ -99,34 +147,32 @@ jobs:
           path: ./_build/default/test/junit_tests*.xml
           reporter: java-junit
           fail-on-error: true
-          # An earlier step failing leaves no report to read, and the job is
-          # already red for that reason -- don't stack a second failure on it.
+          # A failed build leaves no report, and the job is already red for it.
           fail-on-empty: false
-          # Only the failing cases. At `all` every case gets its own row, which
-          # for the full suite is some 3800 of them and several hundred
-          # kilobytes of green, burying the handful of rows anyone opened the
-          # report for. list-suites stays
-          # at its `all` default on purpose: haz3ltest.re builds a single
-          # testsuite, so filtering suites would save one table row while
-          # dropping the summary that carries the totals, and would leave a
-          # green run with a blank report rather than the count that says the
-          # suite ran everything it was meant to.
+          # Only failing cases; listing all ~3800 buries them. list-suites
+          # stays at its `all` default: haz3ltest.re builds one testsuite, so
+          # its row is the summary carrying the totals, which keeps a green run
+          # showing how many tests ran rather than a blank report.
           list-tests: failed
-          # use-actions-summary defaults to true: the report is written to this
-          # job's summary and no check run is created. That is deliberate. A
-          # check run is created for a commit, not for a workflow, and GitHub
-          # picks which of the commit's check suites it joins -- it used to pick
-          # Deploy's, so the test results rendered under "Deploy branch preview"
-          # and a red suite made the deploy look broken. The summary is the only
-          # placement that is actually ours to choose. Nothing is lost as a
-          # gate: `Static checks`, `Fast checks` and `Full tests` are the
-          # statuses to require,
-          # and the steps above already fail them.
+          # use-actions-summary stays true: a check run would join whichever of
+          # the commit's check suites GitHub picks, which used to be Deploy's.
+
+      # The tests that count work (docs/performance.md): the evaluator's budgets
+      # and the scaling check. In this job to reuse its build, and to block a
+      # merge without a required check of their own; a step of their own, so
+      # that a failure names itself, and run even if the quick tests failed.
+      # Last, because dune deletes files it does not know from _build/default
+      # when it starts, such as the coverage and the JUnit report that the steps
+      # above read.
+      - name: Performance tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: make ci-test-perf
+        timeout-minutes: 10
 
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 90
     permissions:
@@ -137,11 +183,54 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
+      # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
+      # includes the Slow/QCheck paths that Fast checks skips. Not gated on the
+      # ref: the planner reuses a successful Full tests check for the same
+      # commit, so every run of it must produce the same coverage. Callers that
+      # don't want the slowdown pass upload-coverage: false.
+      #
+      # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
+      # the change under test. Extended Tests tries new seeds.
       - name: Run tests
-        run: make ci
+        env:
+          # An env var rather than inline ${{ }}: one step covers both modes.
+          COVERAGE: ${{ inputs.upload-coverage }}
+        run: |
+          if [ "$COVERAGE" = true ]; then
+            dune runtest --force --instrument-with bisect_ppx
+          else
+            dune runtest --force
+          fi
         timeout-minutes: 60
 
-      # Results UI, not the gate: the step above already fails on a red suite.
+      # Informational, as in Fast checks: a Codecov outage must not fail the
+      # run. Merges with the Fast checks upload for the same commit.
+      - name: Send coverage report to Codecov
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-full.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-full
+          path: coverage-full.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
+
+      # Results UI, not the gate: the Run tests step above already fails on a red suite.
       - name: Test Report
         if: ${{ always() }}
         uses: dorny/test-reporter@v3
@@ -150,13 +239,6 @@ jobs:
           path: ./_build/default/test/junit_tests*.xml
           reporter: java-junit
           fail-on-error: true
-          # See Quick Test Report above for these, for list-suites staying at
-          # its default, and for the summary default.
+          # As in Quick Test Report above, list-suites included.
           fail-on-empty: false
           list-tests: failed
-
-      - name: Send coverage report to Codecov
-        if: ${{ inputs.upload-coverage }}
-        run: bisect-ppx-report send-to Codecov --verbose
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -14,34 +14,33 @@ module Slider: BuiltinLivelit = {
     | SetModel(model_t);
 
   let hazel_model_t: TermBase.Typ.t = Typ.temp(Atom(Int));
-  let model_to_hazel: model_t => model_exp =
-    (x: model_t) => DHExp.fresh(Atom(Int(x)));
-  let model_from_hazel: model_exp => option(model_t) =
-    (x: model_exp) => {
-      switch (x.term) {
-      | Atom(Int(n)) => Some(n)
-      | _ => None
-      };
+  let model_to_hazel: model_t => model_exp = (x: model_t) =>
+    DHExp.fresh(Atom(Int(x)));
+  let model_from_hazel: model_exp => option(model_t) = (x: model_exp) => {
+    switch (x.term) {
+    | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
+    | _ => None
     };
+  };
   let model_default: model_t = Bigint.of_int(50);
 
   let hazel_expansion_t: TermBase.Typ.t = Typ.temp(Atom(Int));
-  let expand: model_t => expansion_t =
-    (x: model_t) =>
-      switch (x) {
-      | n => n
-      };
-  let expand_to_hazel: expansion_t => expansion_exp =
-    (x: expansion_t) =>
-      switch (x) {
-      | n => DHExp.fresh(Atom(Int(n)))
-      };
-  let update: (action_t, model_t) => model_t =
-    (action: action_t, _model: model_t) => {
-      switch (action) {
-      | SetModel(n) => n
-      };
+  let expand: model_t => expansion_t = (x: model_t) =>
+    switch (x) {
+    | n => n
     };
+  let expand_to_hazel: expansion_t => expansion_exp = (x: expansion_t) =>
+    switch (x) {
+    | n => DHExp.fresh(Atom(Int(n)))
+    };
+  let update: (action_t, model_t) => model_t =
+      (action: action_t, _model: model_t) => {
+    switch (action) {
+    | SetModel(n) => n
+    };
+  };
 
   let hazel_action_t: TermBase.Typ.t =
     Sum([
@@ -52,37 +51,36 @@ module Slider: BuiltinLivelit = {
       ),
     ])
     |> Typ.fresh;
-  let action_to_hazel: action_t => action_exp =
-    (action: action_t) =>
-      switch (action) {
-      | SetModel(n) =>
-        Ap(
-          Forward,
-          Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
-          |> DHExp.fresh,
-          Atom(Int(n)) |> DHExp.fresh,
-        )
-        |> DHExp.fresh
-      };
-  let action_from_hazel: action_exp => option(action_t) =
-    (action: action_exp) => {
-      switch (action.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {term: Atom(Int(n)), _},
-        ) =>
-        Some(SetModel(n))
-      | _ => None
-      };
+  let action_to_hazel: action_t => action_exp = (action: action_t) =>
+    switch (action) {
+    | SetModel(n) =>
+      Ap(
+        Forward,
+        Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
+        |> DHExp.fresh,
+        Atom(Int(n)) |> DHExp.fresh,
+      )
+      |> DHExp.fresh
     };
+  let action_from_hazel: action_exp => option(action_t) =
+      (action: action_exp) => {
+    switch (action.term) {
+    | Ap(
+        Forward,
+        { term: Constructor("SetModel", _), _ },
+        { term: Atom(Int(n)), _ },
+      ) =>
+      Some(SetModel(n))
+    | _ => None
+    };
+  };
 
   let view = (model: model_t, send_action) => {
     let n = model;
 
     Util.WebUtil.range(
       ~attrs=[
-        Attr.on_input((_, v: string) => {
+        Attr.on_input_js_of_ocaml((_, v: string) => {
           send_action(SetModel(Bigint.of_string(v)))
         }),
       ],
@@ -111,15 +109,16 @@ module Emotion: BuiltinLivelit = {
   /* Hazel model type is an integer */
   let hazel_model_t: TermBase.Typ.t = Typ.temp(Atom(Int));
 
-  let model_to_hazel: model_t => model_exp =
-    (x: model_t) => DHExp.fresh(Atom(Int(x)));
+  let model_to_hazel: model_t => model_exp = (x: model_t) =>
+    DHExp.fresh(Atom(Int(x)));
 
-  let model_from_hazel: model_exp => option(model_t) =
-    (x: model_exp) =>
-      switch (x.term) {
-      | Atom(Int(n)) => Some(n)
-      | _ => None
-      };
+  let model_from_hazel: model_exp => option(model_t) = (x: model_exp) =>
+    switch (x.term) {
+    | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
+    | _ => None
+    };
 
   /* Default model value is 50 */
   let model_default: model_t = Bigint.of_int(50);
@@ -131,28 +130,25 @@ module Emotion: BuiltinLivelit = {
      - less than 40: "sad"
      - greater than 70: "happy"
      - otherwise: "neutral" */
-  let expand: model_t => expansion_t =
-    (x: model_t) => {
-      let n = int_of_string(Bigint.to_string(x));
-      if (n < 40) {
-        "sad";
-      } else if (n > 70) {
-        "happy";
-      } else {
-        "neutral";
-      };
+  let expand: model_t => expansion_t = (x: model_t) =>
+    if (Bigint.(x < of_int(40))) {
+      "sad";
+    } else if (Bigint.(x > of_int(70))) {
+      "happy";
+    } else {
+      "neutral";
     };
 
-  let expand_to_hazel: expansion_t => expansion_exp =
-    (x: expansion_t) => DHExp.fresh(Atom(String(x)));
+  let expand_to_hazel: expansion_t => expansion_exp = (x: expansion_t) =>
+    DHExp.fresh(Atom(String(x)));
 
   let update: (action_t, model_t) => model_t =
-    (action: action_t, _model: model_t) => {
-      /* Update the model based on the action */
-      switch (action) {
-      | SetModel(n) => n
-      };
+      (action: action_t, _model: model_t) => {
+    /* Update the model based on the action */
+    switch (action) {
+    | SetModel(n) => n
     };
+  };
 
   /* Define the action type for Hazel */
   let hazel_action_t: TermBase.Typ.t =
@@ -165,30 +161,29 @@ module Emotion: BuiltinLivelit = {
     ])
     |> Typ.fresh;
 
-  let action_to_hazel: action_t => action_exp =
-    (action: action_t) =>
-      switch (action) {
-      | SetModel(n) =>
-        Ap(
-          Forward,
-          Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
-          |> DHExp.fresh,
-          Atom(Int(n)) |> DHExp.fresh,
-        )
-        |> DHExp.fresh
-      };
+  let action_to_hazel: action_t => action_exp = (action: action_t) =>
+    switch (action) {
+    | SetModel(n) =>
+      Ap(
+        Forward,
+        Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
+        |> DHExp.fresh,
+        Atom(Int(n)) |> DHExp.fresh,
+      )
+      |> DHExp.fresh
+    };
 
   let action_from_hazel: action_exp => option(action_t) =
-    (action: action_exp) =>
-      switch (action.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {term: Atom(Int(n)), _},
-        ) =>
-        Some(SetModel(n))
-      | _ => None
-      };
+      (action: action_exp) =>
+    switch (action.term) {
+    | Ap(
+        Forward,
+        { term: Constructor("SetModel", _), _ },
+        { term: Atom(Int(n)), _ },
+      ) =>
+      Some(SetModel(n))
+    | _ => None
+    };
 
   let size =
     Util.ProjectorShape.{
@@ -198,9 +193,11 @@ module Emotion: BuiltinLivelit = {
 
   let view = (model: model_t, send_action) => {
     let n = model;
-    let n_int = int_of_string(Bigint.to_string(n));
     /* Calculate mouth curvature from the model value */
-    let smile = (100.0 -. float_of_int(n_int)) /. 100.0 *. 50.0 -. 25.0;
+    /* Clamped to the slider's range: the model can be any integer, and the
+       mouth leaves the face outside of it. */
+    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(n)));
+    let smile = (100.0 -. level) /. 100.0 *. 50.0 -. 25.0;
     let pathData =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
 
@@ -254,7 +251,7 @@ module Emotion: BuiltinLivelit = {
       ),
       Util.WebUtil.range(
         ~attrs=[
-          Attr.on_input((_, v) => {
+          Attr.on_input_js_of_ocaml((_, v) => {
             send_action(SetModel(Bigint.of_string(v)))
           }),
         ],
@@ -287,28 +284,26 @@ module Js: BuiltinLivelit = {
     Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))]) |> Typ.fresh;
 
   /* Convert model to a Hazel expression. */
-  let model_to_hazel: model_t => model_exp =
-    (m: model_t) => {
-      let code_expr = DHExp.fresh(Atom(String(m.code)));
-      let result_expr = DHExp.fresh(Atom(String(m.result)));
-      DHExp.fresh(Tuple([code_expr, result_expr]));
-    };
+  let model_to_hazel: model_t => model_exp = (m: model_t) => {
+    let code_expr = DHExp.fresh(Atom(String(m.code)));
+    let result_expr = DHExp.fresh(Atom(String(m.result)));
+    DHExp.fresh(Tuple([code_expr, result_expr]));
+  };
 
   /* Convert a Hazel expression back to the model. */
-  let model_from_hazel: model_exp => option(model_t) =
-    (expr: model_exp) => {
-      switch (expr.term) {
-      | Tuple([
-          {term: Atom(String(code)), _},
-          {term: Atom(String(result)), _},
-        ]) =>
-        Some({
-          code,
-          result,
-        })
-      | _ => None
-      };
+  let model_from_hazel: model_exp => option(model_t) = (expr: model_exp) => {
+    switch (expr.term) {
+    | Tuple([
+        { term: Atom(String(code)), _ },
+        { term: Atom(String(result)), _ },
+      ]) =>
+      Some({
+        code,
+        result,
+      })
+    | _ => None
     };
+  };
 
   /* Default model: "1 + 1" with empty result. */
   let model_default: model_t = {
@@ -322,15 +317,15 @@ module Js: BuiltinLivelit = {
   /* The expansion is just the current `result`. */
   let expand: model_t => expansion_t = (m: model_t) => m.result;
 
-  let expand_to_hazel: expansion_t => expansion_exp =
-    (res: expansion_t) => DHExp.fresh(Atom(String(res)));
+  let expand_to_hazel: expansion_t => expansion_exp = (res: expansion_t) =>
+    DHExp.fresh(Atom(String(res)));
 
   /* Updating the model means storing the new model. */
   let update: (action_t, model_t) => model_t =
-    (action: action_t, _oldModel: model_t) =>
-      switch (action) {
-      | SetModel(m) => m
-      };
+      (action: action_t, _oldModel: model_t) =>
+    switch (action) {
+    | SetModel(m) => m
+    };
 
   /* Hazel action type: single variant with our product type. */
   let hazel_action_t: TermBase.Typ.t =
@@ -347,59 +342,57 @@ module Js: BuiltinLivelit = {
     |> Typ.fresh;
 
   /* Convert action -> Hazel expression. */
-  let action_to_hazel: action_t => action_exp =
-    (action: action_t) =>
-      switch (action) {
-      | SetModel(m) =>
-        let code_expr = DHExp.fresh(Atom(String(m.code)));
-        let result_expr = DHExp.fresh(Atom(String(m.result)));
-        let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
+  let action_to_hazel: action_t => action_exp = (action: action_t) =>
+    switch (action) {
+    | SetModel(m) =>
+      let code_expr = DHExp.fresh(Atom(String(m.code)));
+      let result_expr = DHExp.fresh(Atom(String(m.result)));
+      let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
 
-        Ap(
-          Forward,
-          Constructor(
-            "SetModel",
+      Ap(
+        Forward,
+        Constructor(
+          "SetModel",
+          Some(
             Some(
-              Some(
-                Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
-                |> Typ.fresh,
-              ),
+              Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+              |> Typ.fresh,
             ),
-          )
-          |> DHExp.fresh,
-          tuple_expr,
+          ),
         )
-        |> DHExp.fresh;
-      };
+        |> DHExp.fresh,
+        tuple_expr,
+      )
+      |> DHExp.fresh;
+    };
 
   /* Convert Hazel expression -> action. */
-  let action_from_hazel: action_exp => option(action_t) =
-    (expr: action_exp) =>
-      switch (expr.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {
-            term:
-              Tuple([
-                {term: Atom(String(code)), _},
-                {term: Atom(String(result)), _},
-              ]),
-            _,
-          },
-        ) =>
-        Some(
-          SetModel({
-            code,
-            result,
-          }),
-        )
-      | _ => None
-      };
+  let action_from_hazel: action_exp => option(action_t) = (expr: action_exp) =>
+    switch (expr.term) {
+    | Ap(
+        Forward,
+        { term: Constructor("SetModel", _), _ },
+        {
+          term:
+            Tuple([
+              { term: Atom(String(code)), _ },
+              { term: Atom(String(result)), _ },
+            ]),
+          _,
+        },
+      ) =>
+      Some(
+        SetModel({
+          code,
+          result,
+        }),
+      )
+    | _ => None
+    };
 
   /* Render: show code input, a compute button, and the result. */
   let view = (model: model_t, send_action) => {
-    let {code, result} = model;
+    let { code, result } = model;
 
     Node.div([
       /* Code input field */
@@ -407,7 +400,7 @@ module Js: BuiltinLivelit = {
         ~attrs=[
           Attr.type_("text"),
           Attr.value(code),
-          Attr.on_input((_, v: string) => {
+          Attr.on_input_js_of_ocaml((_, v: string) => {
             /* Update the code, keep the same result */
             send_action(
               SetModel({
@@ -422,7 +415,7 @@ module Js: BuiltinLivelit = {
       /* Compute button */
       Node.button(
         ~attrs=[
-          Attr.on_click(_ => {
+          Attr.on_click_js_of_ocaml(_ => {
             /* Evaluate the code and set the result */
             let evaluated =
               Js_of_ocaml.Js.Unsafe.eval_string("String(" ++ code ++ ")");
