@@ -12,9 +12,21 @@ module type RichProbe = {
   let init: value => model;
   let empty: model;
   let drawer_rows: value => int;
+  /* Draws only in the drawer, at any height: for renderings whose controls
+     act on the value, since content in a sample chip is inert. */
+  let drawer_only: bool;
   let badge: Virtual_dom.Vdom.Node.t;
+  /* `scope` distinguishes this rendering's DOM ids from those of the probe's
+     other renderings (one per sample in Many mode). */
   let render:
     (
+      ~scope: string,
+      /* For a preview (a sample beside the focused one, in Many mode): how
+         many rows it may take, header included. A taller one says how much
+         it leaves out, and is as wide as the whole. None: the whole. */
+      ~max_rows: option(int),
+      /* As in ProjectorBase.View.status: a menu shows only if so. */
+      ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~value: value,
@@ -39,9 +51,13 @@ type packed_renderer = {
   empty_model: packed_model,
   update_model: (packed_model, packed_action) => packed_model,
   drawer_rows: (Language.Sort.t, Language.Exp.t) => option(int),
+  drawer_only: bool,
   render_model:
     (
       packed_model,
+      ~scope: string,
+      ~max_rows: option(int),
+      ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,
