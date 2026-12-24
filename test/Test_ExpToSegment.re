@@ -200,6 +200,17 @@ let tests = (
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
+          /* Terms that have left an ascribed type, which parentheses would make
+             types */
+          ("1 : rec t -> t + Int", "1:rec t -> t + Int"),
+          ("1 : fun x -> 1 -> Int", "1:fun x -> 1 -> Int"),
+          ("fun x : Int !: 1 -> 1", "fun x:Int !: 1 -> 1"),
+          ("1 : Int -> a !: rec t -> A - A", "1:Int -> a !: rec t -> A - A"),
+          ("1 : poly t -> ? - ? + A", "1:poly t -> ? - ? + A"),
+          /* and an operator that would leave it */
+          ("1 : (a ; b)", "1:(a; b)"),
+          ("fun x : Int a + b -> 1", "fun x:Int  a + b -> 1"),
+          ("type u : u u = Int in A", "type u:u  u = Int in A"),
         ],
       )
     ),
@@ -235,7 +246,7 @@ let tests = (
            concave-grout precedence (#3094), keeping `;` inside the item. */
         check_item(
           Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
-          "{ 4  (1; 2); 3 }",
+          "{ (4  (1; 2)); 3 }",
         );
       },
     ),
@@ -2643,6 +2654,13 @@ let operator_hole_operand_tests = {
     },
   };
   let evar = x => Exp.fresh(Var(x));
+  let fun_ = p => Exp.fresh(Fun(p, unit, None, None));
+  let prefix = (op, p) =>
+    Pat.fresh(MultiHole([Pat(p)])) |> with_op_lexeme(op);
+  let sum_a =
+    IdTagged.FreshGrammar.Typ.sum([
+      ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, None),
+    ]);
   let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
   let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
   let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
@@ -2677,14 +2695,18 @@ let operator_hole_operand_tests = {
       name,
       `Quick,
       () => {
+        let seg = ExpToSegment.exp_to_segment(~settings, exp);
         let printed =
           Printer.of_segment(
             ~holes="?",
             ~concave_holes=Token.concave_hole_marker,
             ~refractors=[],
-            ExpToSegment.exp_to_segment(~settings, exp),
+            seg,
           );
         check(string, "printed", expected, printed);
+        /* The editor reads the segment itself: this fails if two pieces side
+           by side do not fit. */
+        ignore(MakeTerm.go(seg));
       },
     );
   (
@@ -2945,6 +2967,84 @@ let operator_hole_operand_tests = {
             unit,
             None,
             None,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "holes nested behind prefix operators",
+        "fun " ++ String.concat(List.init(49, ~f=_ => "- ")) ++ "-x -> ()",
+        fun_(Fn.apply_n_times(~n=50, prefix("-"), var("x"))),
+      ),
+      /* Operators side by side would read as one. One that is a whole term gets
+         operands, for MakeTerm to read it. */
+      prints_with_hole_as(
+        "minus before a negative literal",
+        "- -2",
+        hole([Exp(int(-2))]) |> with_op_lexeme("-"),
+      ),
+      prints_with_hole_as(
+        "ascription before a negative literal",
+        "1: -2",
+        Exp.fresh(Asc(int(1), typ_hole([Exp(int(-2))]))),
+      ),
+      prints_with_hole_as(
+        "operator as a pattern's label",
+        "fun (?!:? =x) -> ()",
+        fun_(Pat.fresh(TupLabel(Pat.fresh(Invalid("!:")), var("x")))),
+      ),
+      prints_with_hole_as(
+        "operator as a type's label",
+        "1:(?!:? =a)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              TupLabel(
+                Typ.fresh(Unknown(Hole(Invalid("!:")))),
+                tvar("a"),
+              ),
+            ),
+          ),
+        ),
+      ),
+      /* Molded without a look at the grout before them, the minus, the sum's
+         plus and the stray operator would have no operand on one side */
+      prints_with_hole_as(
+        "prefix operator after grout",
+        "fun a ⧖-x -> ()",
+        fun_(
+          Pat.fresh(
+            MultiHole([Pat(var("a")), Pat(prefix("-", var("x")))]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator",
+        "1:(1 !: + A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Unknown(Hole(Invalid("1"))))),
+              Typ(sum_a),
+            ])
+            |> with_op_lexeme("!:"),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator and grout",
+        "1:(a > b ⧖+ A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(
+                typ_hole([Typ(tvar("a")), Typ(tvar("b"))])
+                |> with_op_lexeme(">"),
+              ),
+              Typ(sum_a),
+            ]),
           ),
         ),
       ),
