@@ -218,7 +218,7 @@ let refractor_to_invoke_text =
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
   refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
-let expand_livelit = (~ctx, z: t): option(t) =>
+let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
@@ -233,7 +233,10 @@ let expand_livelit = (~ctx, z: t): option(t) =>
       switch (ll.impl) {
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
-      | Defined(def) => Result.ok(Language.UserLivelitEval.init(def))
+      | Defined(def) =>
+        Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
+        |> Result.bind(~f=Language.UserLivelitEval.init)
+        |> Result.ok
       };
     let seg = exp_to_seg(model);
     let seg =
@@ -263,14 +266,20 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * functions which conditionally perform a syntax operation which may
  * (or may not) take caret position into account. Morally these should
  * be mutually exclusive; otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert =
+    (
+      ~ci: option(Language.Info.t),
+      ~statics_at: Id.t => option(Language.Info.t),
+      z: t,
+    )
+    : t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
+  let triggers = [expand_projector, expand_livelit(~ctx, ~statics_at)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,

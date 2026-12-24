@@ -274,6 +274,7 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
+          statics_at: _ => None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility,
         };

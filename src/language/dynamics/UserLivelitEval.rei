@@ -1,9 +1,16 @@
 /* The members of a livelit defined in the program, run in the editor: see
-   UserLivelitEval.re. Each takes def elaborated (LivelitCtx.Defined) and
-   gives the answer of the command the member makes, or an error to show
-   in the use's box. */
+   UserLivelitEval.re. Each gives its answer, or an error to show in the
+   use's box. */
 
-/* The model a new use starts from. */
+/* The definition's value: def elaborated (LivelitCtx.Defined), whose
+   `let ^name` pattern is at [binder], run with the lets it depends on,
+   found through [statics_at], the program's statics. The last run per
+   livelit is kept while that term reads the same. */
+let definition:
+  (~statics_at: Util.Id.t => option(Info.t), ~binder: Util.Id.t, Exp.t) =>
+  result(Exp.t, string);
+
+/* Given the definition's value: the model a new use starts from. */
 let init: Exp.t => result(Exp.t, string);
 
 /* The HTML a use with this model draws. */

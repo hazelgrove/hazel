@@ -87,6 +87,7 @@ let mk_info =
   id: p.id,
   syntax: Piece.unparenthesize(p.syntax),
   statics: Statics.Map.lookup(p.id, statics),
+  statics_at: id => Statics.Map.lookup(id, statics),
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>

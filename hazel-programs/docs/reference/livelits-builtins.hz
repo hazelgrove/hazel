@@ -35,8 +35,8 @@ let current_mood = ^^livelit(^emotion(0)) in
 # draws a model as HTML, whose handlers make Actions; update makes the #
 # new model from an Action; expand is what a use means to the program. #
 # init, update and view answer Pure(...). Drag the slider: the model in #
-# the text changes, and what the use means with it. The editor runs the #
-# definition alone, so it may use only its own members and the builtins. #
+# the text changes, and what the use means with it. A definition may use #
+# lets above it, but not a function's parameter. #
 let ^pct = {
   type Model = Int;
   type Action = Int;

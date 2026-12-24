@@ -756,7 +756,12 @@ let rec go =
   | Insert(char) =>
     LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
       z
-      |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
+      |> Insert.go(
+           char,
+           ~ci=Indicated.ci_of(z, statics.info_map),
+           ~statics_at=id => Language.Statics.Map.lookup(id, statics.info_map),
+           ~root,
+         )
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_insert)

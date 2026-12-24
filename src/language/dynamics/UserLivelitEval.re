@@ -7,11 +7,19 @@ open Util;
    `update(model)(action)` answers, which the editor writes into the
    program in place of the old one, as it does for a built-in livelit.
 
-   The members are evaluated here, under the builtins alone, as the HTML
-   projector evaluates a msg. The editor has def elaborated (in the
-   livelit's context entry), not def's value: a use is drawn from the
-   statics, before or without a run of the program. So a definition that
-   uses a variable bound outside it can't be run here, and says so.
+   The editor runs def together with the definitions it depends on: the
+   lets that bind its free variables, and the lets theirs refer to, in
+   program order, read from the statics (each `let` as elaborated):
+
+     let x1 = d1 in ... let xn = dn in def
+
+   That term is closed, so it runs under the builtins alone. As Hazel is
+   pure, it gives def the value the program's own run gives it, without
+   waiting for that run, and a part of the program def doesn't use can't
+   stop it by failing or looping. A let anywhere qualifies, even inside a
+   function body, as long as what it uses qualifies too. What it can't
+   reach is a variable bound by a function's parameter or a case's
+   pattern: those have a value only in a run of the program.
 
    Until splices, a command has only Pure (BuiltinsADT.LivelitCmd), so
    running one is reading its answer.
@@ -22,17 +30,141 @@ open Util;
 
 module F = IdTagged.FreshGrammar;
 
+/* Enough for any livelit's own work; a dependency that loops stops here
+   and says so, rather than hanging the editor. */
+let step_limit = 1000000;
+
 let evaluate = (e: Exp.t): result(Exp.t, string) =>
-  try(Ok(fst(Evaluator.evaluate(~env=Builtins.env_init, e)))) {
+  try(
+    switch (
+      Evaluator.evaluate_and_limit(~step_limit, ~env=Builtins.env_init, e)
+    ) {
+    | LimitedCompleted((value, _)) => Ok(value)
+    | StepLimitExceeded =>
+      Error(
+        "Evaluation took more than " ++ string_of_int(step_limit) ++ " steps",
+      )
+    }
+  ) {
   | exn => Error(Exn.to_string(exn))
   };
 
-/* The variables def uses that neither it nor the builtins bind. */
-let bound_outside = (def: Exp.t): list(Var.t) =>
-  Exp.free_vars(def)
-  |> List.filter(~f=x =>
-       Option.is_none(Environment.lookup(Builtins.env_init, x))
-     );
+/* The `let` whose pattern binds a variable: the Let's id, how deep it is
+   in the program, its elaboration's pattern and definition, and the ctx
+   the definition was checked in, which resolves its own free variables. */
+type binding = {
+  let_id: Id.t,
+  depth: int,
+  pat: Pat.t,
+  def: Exp.t,
+  ctx: Ctx.t,
+};
+
+/* The binding of variable x, by its binding site. */
+let binding_of =
+    (~statics_at: Id.t => option(Info.t), x: Var.t, site: Id.t)
+    : result(binding, string) => {
+  let no_value = "Variable " ++ x ++ " has a value only when the program runs";
+  switch (statics_at(site)) {
+  | Some(InfoPat({ ctx, ancestors, _ })) =>
+    /* The innermost term around the pattern that is not a pattern. */
+    let rec enclosing = (ids: list(Id.t)) =>
+      switch (ids) {
+      | [] => Error(no_value)
+      | [id, ...rest] =>
+        switch (statics_at(id)) {
+        | Some(InfoPat(_)) => enclosing(rest)
+        | Some(InfoExp({ elab_term: { term: Let(pat, def, _), _ }, _ })) =>
+          Ok({
+            let_id: id,
+            depth: List.length(rest),
+            pat,
+            def,
+            ctx,
+          })
+        | Some(InfoExp({ elab_term: { term: Fun(_), _ }, _ })) =>
+          Error(
+            "Variable "
+            ++ x
+            ++ " is a function's parameter, which has a value only when the function is applied",
+          )
+        /* A case's pattern, a module item, or any other binder: only the
+           program's run gives what it binds a value. */
+        | Some(_)
+        | None => Error(no_value)
+        };
+      };
+    enclosing(ancestors);
+  /* A site without a pattern's statics, such as a name statics made. */
+  | Some(_)
+  | None => Error(no_value)
+  };
+};
+
+/* The lets def depends on, read in ctx, added to found. Each is taken
+   once, by its id, however many paths reach it. */
+let rec dependencies =
+        (~statics_at, ctx: Ctx.t, def: Exp.t, found: list(binding))
+        : result(list(binding), string) =>
+  List.fold(
+    Exp.free_vars(def)
+    |> List.filter(~f=x =>
+         Option.is_none(Environment.lookup(Builtins.env_init, x))
+       ),
+    ~init=Ok(found),
+    ~f=(found, x) =>
+    Result.bind(found, ~f=found =>
+      switch (Ctx.lookup_var(ctx, x)) {
+      | None => Error("Variable " ++ x ++ " is not bound")
+      | Some({ id: site, _ }) =>
+        Result.bind(binding_of(~statics_at, x, site), ~f=b =>
+          List.exists(found, ~f=(d: binding) => Id.equal(d.let_id, b.let_id))
+            ? Ok(found)
+            : dependencies(~statics_at, b.ctx, b.def, [b, ...found])
+        )
+      }
+    )
+  );
+
+/* The last run per livelit, by its binder's id: the closed term run and
+   what it gave. A drag rewrites the program at each step, so statics runs
+   again and makes every term anew; the result is reused while the closed
+   term reads the same (Exp.fast_equal, which ignores ids), and the term is
+   run again when the definition or any let it depends on reads otherwise. */
+let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
+  Stdlib.Hashtbl.create(8);
+
+let definition =
+    (~statics_at: Id.t => option(Info.t), ~binder: Id.t, def: Exp.t)
+    : result(Exp.t, string) => {
+  let closed =
+    switch (statics_at(binder)) {
+    | Some(InfoPat({ ctx, _ })) =>
+      dependencies(~statics_at, ctx, def, [])
+      |> Result.map(~f=deps =>
+           /* Innermost first, so each let wraps those inside it. */
+           List.sort(deps, ~compare=(a: binding, b: binding) =>
+             Int.compare(b.depth, a.depth)
+           )
+           |> List.fold(~init=def, ~f=(body, d: binding) =>
+                F.Exp.let_(d.pat, d.def, body)
+              )
+         )
+    /* The binder is the `let ^name` pattern, which statics analyzes. */
+    | Some(_)
+    | None => Error("The livelit's definition has no statics")
+    };
+  Result.bind(closed, ~f=closed =>
+    switch (Stdlib.Hashtbl.find_opt(ran, binder)) {
+    | Some((last, result)) when Exp.fast_equal(last, closed) => result
+    | Some(_)
+    | None =>
+      let result = evaluate(closed);
+      Stdlib.Hashtbl.replace(ran, binder, (closed, result));
+      result;
+    }
+  );
+};
 
 /* What a command answers: Pure(x) answers x. */
 let answer = (~member: string, cmd: Exp.t): result(Exp.t, string) =>
@@ -44,30 +176,24 @@ let answer = (~member: string, cmd: Exp.t): result(Exp.t, string) =>
   | DoesNotMatch => Error("Expected " ++ member ++ " to answer Pure(...)")
   };
 
-/* def.member applied to args, run. */
+/* value.member applied to args, run. */
 let run =
-    (~member: string, def: Exp.t, args: list(Exp.t)): result(Exp.t, string) =>
-  switch (bound_outside(def)) {
-  | [] =>
-    let call =
-      List.fold(
-        args, ~init=F.Exp.dot(def, F.Label.label(member)), ~f=(f, arg) =>
-        F.Exp.ap(Operators.Forward, f, arg)
-      );
-    Result.bind(evaluate(call), ~f=answer(~member));
-  | [x, ..._] =>
-    Error(
-      "Variable "
-      ++ x
-      ++ " is bound outside the livelit's definition, which the editor runs alone",
-    )
-  };
+    (~member: string, value: Exp.t, args: list(Exp.t))
+    : result(Exp.t, string) => {
+  let call =
+    List.fold(
+      args, ~init=F.Exp.dot(value, F.Label.label(member)), ~f=(f, arg) =>
+      F.Exp.ap(Operators.Forward, f, arg)
+    );
+  Result.bind(evaluate(call), ~f=answer(~member));
+};
 
-let init = (def: Exp.t): result(Exp.t, string) =>
-  run(~member="init", def, []);
+let init = (value: Exp.t): result(Exp.t, string) =>
+  run(~member="init", value, []);
 
-let view = (def: Exp.t, model: Exp.t): result(Exp.t, string) =>
-  run(~member="view", def, [model]);
+let view = (value: Exp.t, model: Exp.t): result(Exp.t, string) =>
+  run(~member="view", value, [model]);
 
-let update = (def: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
-  run(~member="update", def, [model, action]);
+let update =
+    (value: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
+  run(~member="update", value, [model, action]);

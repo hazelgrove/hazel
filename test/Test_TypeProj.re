@@ -36,6 +36,7 @@ let shown_on = (x: string, code: string): string => {
           syntax: [],
           statics: Some(info),
           dynamics: None,
+          statics_at: _ => None,
           elaborated: None,
           utility: ProjectorInfo.utility,
         },

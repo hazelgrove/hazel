@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Language;
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
@@ -61,15 +62,25 @@ let pair =
     ~expand="fun m -> case m | (x, y) => x + y end",
   );
 
-/* A definition whose update uses k, bound outside it. */
-let outside = body =>
-  "let k = 2 in "
+/* A definition that uses k, bound by the program around it: it starts at
+   k, adds k at a click, and draws its model times k. */
+let uses_k = (~lets, body) =>
+  lets
+  ++ " "
   ++ def(
        ~name="dbl",
+       ~init="Pure(k)",
        ~update="fun m -> fun a -> Pure(m + k)",
-       ~view={|fun m -> Pure(Text("n"))|},
+       ~view=
+         {|fun m -> Pure(Button([OnClick(1)], [Text(string_of_int(m * k))]))|},
        body,
      );
+
+/* k bound by a let just around the definition. */
+let outside = uses_k(~lets="let k = 2 in");
+
+/* A function that loops, for definitions that use it and that don't. */
+let loop = "let loop = fun x -> loop(x) in";
 
 /* The first use's box in src, and the program text of each SetSyntax it
    sends, latest first. */
@@ -117,6 +128,24 @@ let draw_table: list((string, string, string)) = [
     "button('1,2')",
   ),
   (
+    "a definition that uses a let around it draws with its value",
+    outside("^^livelit(^dbl(1))"),
+    "button('2')",
+  ),
+  (
+    "a let a dependency uses is run too",
+    uses_k(~lets="let j = 3 in let k = j + 1 in", "^^livelit(^dbl(1))"),
+    "button('4')",
+  ),
+  (
+    "a let the definition doesn't use can loop",
+    uses_k(
+      ~lets=loop ++ " let bad = loop(1) in let k = 2 in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('2')",
+  ),
+  (
     "a use inside an expression is drawn the same",
     counter("1 + ^^livelit(^ctr(7))"),
     "div('7' button('+'))",
@@ -160,6 +189,11 @@ let event_table: list((string, list(string), string)) = [
     click(pair("^^livelit(^pair(1, 2))")),
     "^pair(2, 2)",
   ),
+  (
+    "a click adds the let's k",
+    click(outside("^^livelit(^dbl(1))")),
+    "^dbl(3)",
+  ),
 ];
 
 let event_tests =
@@ -181,18 +215,48 @@ let event_tests =
     )
   );
 
+let parameter_k = "Variable k is a function's parameter, which has a value only when the function is applied";
+
 let error_tests = [
   test_case(
-    "a definition that uses a variable bound outside it is not drawn",
+    "a definition that uses a function's parameter is not drawn",
     `Quick,
     () => {
-      let src = outside("^^livelit(^dbl(1))");
+      let src =
+        "let f = fun k -> "
+        ++ uses_k(~lets="", "^^livelit(^dbl(1))")
+        ++ " in f(2)";
       check(bool, "an error box", true, fst(boxed(src)).error);
       check(
         string,
         "what it says",
-        "div[title=Variable k is bound outside the livelit's definition, which the editor runs alone,class=livelit-error]('Variable k is bound outside the livelit's definition, which the editor runs alone')",
+        "div[title="
+        ++ parameter_k
+        ++ ",class=livelit-error]('"
+        ++ parameter_k
+        ++ "')",
         Test_HazelDOM.shape(inline(src)),
+      );
+    },
+  ),
+  test_case(
+    "a dependency that loops stops at the step limit, in the box",
+    `Quick,
+    () => {
+      /* Drawn once: the loop runs to the limit each time. */
+      let (view, _) =
+        boxed(
+          uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+        );
+      check(bool, "an error box", true, view.error);
+      check(
+        bool,
+        "says so",
+        true,
+        String.is_substring(
+          Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
+          ~substring="Evaluation took more than",
+        ),
       );
     },
   ),
@@ -235,7 +299,7 @@ let init_tests = {
     let (_, info) = Test_LivelitProj.info_of_first_projector(program);
     /* The statics at a use, whose ctx has the livelit. */
     let typed = Test_Editing.parse_with_caret("^" ++ name ++ " ¦");
-    Printer.of_zipper(~holes="?", Triggers.insert(~ci=info.statics, typed));
+    Printer.of_zipper(~holes="?", Triggers.insert(~ci=info.statics, ~statics_at=info.statics_at, typed));
   };
   [
     test_case(
@@ -264,18 +328,82 @@ let init_tests = {
         );
       },
     ),
+    test_case("a new use starts at init's k, from the let", `Quick, () => {
+      let text = started(outside("^^livelit(^dbl(1))"), "dbl");
+      check(
+        bool,
+        "^dbl(2) in " ++ text,
+        true,
+        String.is_substring(text, ~substring="^dbl(2)"),
+      );
+    }),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,
         "typed",
         "^dbl",
-        String.strip(started(outside("^^livelit(^dbl(1))"), "dbl")),
+        String.strip(
+          started(
+            uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+            "dbl",
+          ),
+        ),
       )
     ),
   ];
 };
 
+/* The definition's value is kept while the definition and the lets it uses
+   read the same, and run again when one changes. */
+let cache_tests = {
+  /* The statics, the binder's id and def elaborated for the livelit dbl
+     in src. */
+  let defined = (src: string) => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(src);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "dbl")) {
+    | Some({ impl: Defined(def), id, _ }) => (info.statics_at, id, def)
+    | Some({ impl: Builtin(_), _ })
+    | None => fail("no defined livelit dbl in " ++ src)
+    };
+  };
+  let value = (~statics_at, ~binder, def) =>
+    switch (UserLivelitEval.definition(~statics_at, ~binder, def)) {
+    | Ok(value) => value
+    | Error(err) => fail(err)
+    };
+  let started_at = value =>
+    switch (UserLivelitEval.init(value)) {
+    | Ok(model) =>
+      ProjectorInfo.utility.seg_to_string(
+        ProjectorInfo.utility.exp_to_seg(~inline=true, model),
+      )
+    | Error(err) => fail(err)
+    };
+  [
+    test_case("an unchanged definition is not run again", `Quick, () => {
+      let (statics_at, binder, def) = defined(outside("^^livelit(^dbl(1))"));
+      let first = value(~statics_at, ~binder, def);
+      check(
+        bool,
+        "the same value",
+        true,
+        phys_equal(first, value(~statics_at, ~binder, def)),
+      );
+    }),
+    test_case("a changed let the definition uses runs it again", `Quick, () => {
+      let (statics_at, binder, def) = defined(outside("^^livelit(^dbl(1))"));
+      check(string, "k is 2", "2", started_at(value(~statics_at, ~binder, def)));
+      /* The same livelit, by its binder's id, with k now 5. */
+      let (statics_at5, binder5, def5) =
+        defined(uses_k(~lets="let k = 5 in", "^^livelit(^dbl(1))"));
+      let statics_at = id =>
+        Id.equal(id, binder) ? statics_at5(binder5) : statics_at5(id);
+      check(string, "k is 5", "5", started_at(value(~statics_at, ~binder, def5)));
+    }),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
-  draw_tests @ event_tests @ error_tests @ key_tests @ init_tests,
+  draw_tests @ event_tests @ error_tests @ key_tests @ init_tests @ cache_tests,
 );

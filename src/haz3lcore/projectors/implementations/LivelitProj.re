@@ -187,22 +187,21 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  /* A defined livelit's use (LivelitCtx.Defined): its box draws what the
-     definition's view answers for the model, and an action from it writes
-     the model update answers (UserLivelitEval). They are given the model
-     as the statics elaborated it, as its expansion is. On an error the box
-     says what went wrong. */
+  /* A defined livelit's use (LivelitCtx.Defined), given the definition's
+     value: its box draws what view answers for the model, and an action
+     from it writes the model update answers (UserLivelitEval). They are
+     given the model as the statics elaborated it, as its expansion is. */
   let defined_view =
-      (~write: Exp.t => Ui_effect.t(unit), def: Exp.t, model: Exp.t)
+      (~write: Exp.t => Ui_effect.t(unit), value: Exp.t, model: Exp.t)
       : result(Node.t, string) => {
     let inject = action =>
-      switch (UserLivelitEval.update(def, model, action)) {
+      switch (UserLivelitEval.update(value, model, action)) {
       | Ok(new_model) => write(new_model)
       | Error(err) =>
         prerr_endline("LivelitProj: " ++ err);
         Ui_effect.Ignore;
       };
-    Result.map(UserLivelitEval.view(def, model), ~f=html =>
+    Result.map(UserLivelitEval.view(value, model), ~f=html =>
       HazelDOM.render({ HazelDOM.inject: inject }, html)
     );
   };
@@ -251,10 +250,17 @@ module M: Projector = {
                 HazelDOM.render({ HazelDOM.inject: send }, html),
               ))
             };
-          | Some({ impl: LivelitCtx.Defined(def), _ }) =>
+          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
             switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
             | Some(model_elab) =>
-              defined_view(~write, def, model_elab)
+              UserLivelitEval.definition(
+                ~statics_at=info.statics_at,
+                ~binder,
+                def,
+              )
+              |> Result.bind(~f=value =>
+                   defined_view(~write, value, model_elab)
+                 )
               |> Result.map(~f=node => ("defined-livelit", node))
             /* The statics elaborate every use's model in place. */
             | None => Error("No elaborated model")

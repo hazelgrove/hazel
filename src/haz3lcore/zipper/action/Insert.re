@@ -779,6 +779,9 @@ let go =
     (
       ~auto_indent: bool=true,
       ~ci: option(Language.Info.t)=None,
+      /* No statics, as when parsing text: a defined livelit's use is not
+         started. */
+      ~statics_at: Id.t => option(Language.Info.t)=(_ => None),
       char: string,
       z: t,
       ~root,
@@ -787,7 +790,7 @@ let go =
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
-  let z = Triggers.insert(~ci, z);
+  let z = Triggers.insert(~ci, ~statics_at, z);
   let z =
     switch (z.caret) {
     | Inner(_) => z

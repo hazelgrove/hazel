@@ -109,6 +109,7 @@ let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
       syntax: segment(src),
       statics: None,
       dynamics: None,
+      statics_at: _ => None,
       elaborated: None,
       utility: ProjectorInfo.utility,
     },
