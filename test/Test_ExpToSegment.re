@@ -254,6 +254,8 @@ let tests = (
           /* No parentheses: an entry of a tuple type that is a hole may still
              have a label, and one in parentheses has none */
           ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
+          /* An operator no form has binds tighter than the dot */
+          ("b.c !!! 1", "b.c !!! 1"),
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
@@ -606,6 +608,87 @@ let tests = (
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    /* A name after `.` that isn't a label keeps its parens, and the `let`
+       elaboration makes of a module binding prints as one. */
+    test_case(
+      "Names after a dot keep parentheses unless they are labels",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        module Label = IdTagged.FreshGrammar.Label;
+        let project = rhs => dot(var("t"), rhs);
+        let check_rhs = (rhs, text, parsed_rhs) => {
+          let printed = print_seg(exp_to_segment(project(rhs)));
+          check(Alcotest.string, text, text, printed);
+          let expected = project(parsed_rhs);
+          Test_MakeTerm.exp_check(expected, printed);
+          Test_Menhir.menhir_matches(expected, printed);
+        };
+        let no_label = e => Label.multi_hole([Exp(e)]);
+        let enclosed = e => no_label(parens(e));
+        check_rhs(no_label(var("x")), "t. (x)", enclosed(var("x")));
+        let c = constructor("C", None);
+        check_rhs(no_label(c), "t. (C)", enclosed(c));
+        /* Built-ins read back as variables until evaluation resolves them. */
+        check_rhs(
+          no_label(builtin_fun("float_mod")),
+          "t. (float_mod)",
+          enclosed(var("float_mod")),
+        );
+        check_rhs(Label.label("C"), "t.C", Label.label("C"));
+        check(
+          Alcotest.string,
+          "a name in parentheses is no entry's label either",
+          "((x)=1)",
+          print_seg(
+            exp_to_segment(
+              tuple_entries([labeled'(no_label(var("x")), int(1))]),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated module binding prints as one",
+      `Quick,
+      () => {
+        let printed =
+          print_seg(
+            exp_to_segment(
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("module M = 1 in M"))
+              ),
+            ),
+          );
+        check(
+          bool,
+          printed,
+          true,
+          String.is_prefix(printed, ~prefix="module M"),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated recursive module binding hides its fix",
+      `Quick,
+      () => {
+        let printed = hide_fixpoints =>
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                hide_fixpoints,
+              },
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("{ module M = fun x -> M(x) }"))
+              ),
+            ),
+          );
+        let shows_fix = String.is_substring(~substring="fix ");
+        check(bool, "hidden", false, shows_fix(printed(true)));
+        check(bool, "shown", true, shows_fix(printed(false)));
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
