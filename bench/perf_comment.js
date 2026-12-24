@@ -11,15 +11,17 @@
 //                                              collapsed
 //   not significant, comment says resolved  -> nothing (it says so already)
 //   not significant, no comment             -> nothing
-// A report where something was not measured because the run failed, or where
-// nothing was compared ("unmeasured"), is posted like a significant one, with
-// its first line, which says so, above the heading.
+// An "unmeasured" report (nothing compared, or the run failed with nothing
+// significant in the rest) is posted like a significant one, with its first
+// line, which says so, above the heading. But an earlier report's findings
+// stay: they get a note saying that nothing was measured, and why.
 // An "incomplete" report (nothing significant, but something was not compared)
 // never resolves: a comment showing a change keeps its report and gets a note
 // that names what was not compared; otherwise nothing.
 // On conversion to a draft (no report runs for drafts), a comment showing a
 // change is marked out of date until the PR is ready again and a new report
 // replaces or resolves it.
+// A report from a job that failed, for whatever reason, resolves nothing.
 // A run for a commit that is no longer the PR's head (a re-run of an old
 // run) does nothing, so it cannot overwrite newer results.
 
@@ -30,6 +32,9 @@ const MARKER = '<!-- hazel-perf-report -->';
 const RESOLVED = '<!-- hazel-perf-report:resolved -->';
 const STALE = '<!-- hazel-perf-report:stale -->';
 const INCOMPLETE = '<!-- hazel-perf-report:incomplete -->';
+// On a comment with no findings of its own, only the headline of an unmeasured
+// report.
+const UNMEASURED = '<!-- hazel-perf-report:unmeasured -->';
 const START = '<!-- report-start -->';
 const END = '<!-- report-end -->';
 const HEADING = '## Performance report';
@@ -51,12 +56,14 @@ function decideDraft(existingBody) {
   return 'mark-stale';
 }
 
-function reportBody(report, sha, run) {
+function reportBody(report, sha, run, verdict) {
   const [first, ...rest] = report.split('\n');
   const unmeasured = first.includes('Nothing was measured');
   return [
     MARKER,
-    ...(unmeasured ? [first, ''] : []),
+    ...(unmeasured ? [first] : []),
+    ...(verdict === 'unmeasured' ? [UNMEASURED] : []),
+    ...(unmeasured ? [''] : []),
     HEADING,
     '',
     START,
@@ -107,15 +114,30 @@ function staleBody(prev) {
       'out of date.** A new one runs when it is marked ready for review.');
 }
 
-// The old report stays; earlier notes are replaced. missing: what was not
-// compared.
-function incompleteBody(prev, sha, run, missing) {
+// The old report stays; earlier notes are replaced.
+function noteBody(prev, text) {
   const clean = prev.replace(
     /\n?<!-- hazel-perf-report:(?:stale|incomplete) -->\n[^\n]*\n/g, '');
-  return withNote(clean, INCOMPLETE,
+  return withNote(clean, INCOMPLETE, text);
+}
+
+// missing: what was not compared.
+function incompleteBody(prev, sha, run, missing) {
+  return noteBody(prev,
     `⚠️ **Not compared as of ${sha}: ${missing}. So this comment is not marked ` +
       `resolved.** The report below is from an earlier push; the ` +
       `[job summary](${run}) has the current results.`);
+}
+
+// headline: the first line of the unmeasured report, which says why.
+function unmeasuredBody(prev, sha, run, headline) {
+  const m = headline.match(
+    /^\*\*⚠️ Nothing was measured( for [^*]*?)?\.\*\* (.*?) ?Advisory only:/);
+  const [which, why] = m ? [m[1] || '', m[2]] : ['', ''];
+  return noteBody(prev,
+    `⚠️ **Nothing was measured${which} as of ${sha}.** ${why ? `${why} ` : ''}` +
+      `The report below is from an earlier push; the [job summary](${run}) ` +
+      'has the current results.');
 }
 
 async function stickyComment({ github, context }, number) {
@@ -129,9 +151,11 @@ async function stickyComment({ github, context }, number) {
 
 // After a report: reportDir holds its `significant` (perf_report.py's
 // `verdict`) and `comment.md`. pr is the pull request measured, as { number,
-// head: { sha } }: the event's, unless the run was started by hand.
+// head: { sha } }: the event's, unless the run was started by hand. failed:
+// the job that wrote the report did not succeed.
 async function run({
   github, context, core, reportDir, pr = context.payload.pull_request,
+  failed = false,
 }) {
   const verdict = fs.readFileSync(path.join(reportDir, 'significant'), 'utf8').trim();
   // Whether there is something to post, and not merely to resolve.
@@ -151,13 +175,25 @@ async function run({
   }
 
   const existing = await stickyComment({ github, context }, pr.number);
-  const action = decide(post, existing ? existing.body : null,
+  let action = decide(post, existing ? existing.body : null,
     !post && verdict !== 'false');
+  if (verdict === 'unmeasured' && action === 'update'
+      && !existing.body.includes(UNMEASURED)) action = 'mark-unmeasured';
+  if (failed && action === 'resolve') action = 'nothing';
   core.info(`Verdict: ${verdict}; comment: ` +
     `${existing ? existing.html_url : 'none'}; action: ${action}`);
 
+  const report = () =>
+    fs.readFileSync(path.join(reportDir, 'comment.md'), 'utf8');
   switch (action) {
     case 'nothing':
+      return action;
+    case 'mark-unmeasured':
+      await github.rest.issues.updateComment({
+        owner, repo, comment_id: existing.id,
+        body: unmeasuredBody(existing.body, sha, runUrl, report().split('\n')[0]),
+      });
+      core.info(`Kept comment ${existing.html_url}: nothing measured`);
       return action;
     case 'mark-incomplete':
       await github.rest.issues.updateComment({
@@ -176,8 +212,7 @@ async function run({
     case 'update':
       await github.rest.issues.updateComment({
         owner, repo, comment_id: existing.id,
-        body: reportBody(fs.readFileSync(path.join(reportDir, 'comment.md'), 'utf8'),
-          sha, runUrl),
+        body: reportBody(report(), sha, runUrl, verdict),
       });
       core.info(`Updated comment ${existing.html_url}`);
       return action;
@@ -190,8 +225,7 @@ async function run({
     case 'create': {
       const { data } = await github.rest.issues.createComment({
         owner, repo, issue_number: pr.number,
-        body: reportBody(fs.readFileSync(path.join(reportDir, 'comment.md'), 'utf8'),
-          sha, runUrl),
+        body: reportBody(report(), sha, runUrl, verdict),
       });
       core.info(`Posted comment ${data.html_url}`);
       return action;

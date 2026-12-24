@@ -238,6 +238,12 @@ class Failures(unittest.TestCase):
                         self.assertIn(f"{name} line 99", text)
                         self.assertNotIn(f"{name} line 0\n", text)
 
+    def test_failure_with_a_finding_in_the_rest_is_the_finding(self):
+        rep = report(work=pr.compare_work(work_side(a=1000), work_side(a=2000)))
+        rep["failures"] = [{"message": "x did not build", "targets": [], "logs": []}]
+        self.assertEqual(pr.verdict(rep), "true")
+        self.assertTrue(pr.render(rep).startswith("**⚠️ Nothing was measured"))
+
     def test_base_from_before_the_harness(self):
         for base, expected in ((self.ALL, "false"), ([], "unmeasured"),
                                (["perf_incr"], "incomplete: editor work, "

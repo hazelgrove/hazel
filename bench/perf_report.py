@@ -1054,14 +1054,17 @@ def failures(report, built, base_own, out):
 
 
 def verdict(report):
-    """What perf_comment.js acts on: "unmeasured" if the run failed or nothing
-    was compared; otherwise "true" if anything is significant, "false" if
+    """What perf_comment.js acts on: "unmeasured" if nothing was compared, or
+    the run failed and found nothing significant in the rest (an earlier
+    comment's findings then stay); "true" if anything is significant; "false" if
     everything was compared, or "incomplete: " and the names of what was not,
     in which case an alert must not be resolved."""
-    if report.get("failures") or nothing_compared(report):
+    if nothing_compared(report):
         return "unmeasured"
     if summary(report):
         return "true"
+    if report.get("failures"):
+        return "unmeasured"
     missing = not_compared(report)
     return "incomplete: " + ", ".join(missing) if missing else "false"
 
@@ -1076,7 +1079,7 @@ def render(report, full=True):
     missing = not_compared(report)
     advisory = "Advisory only: this check never blocks a merge."
     failed = report.get("failures", [])
-    unmeasured = verdict(report) == "unmeasured"
+    unmeasured = bool(failed) or nothing_compared(report)
     if not unmeasured:
         lines.extend([head_line, ""])
     if unmeasured:

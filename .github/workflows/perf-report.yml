@@ -244,11 +244,13 @@ jobs:
         env:
           NUMBER: ${{ needs.report.outputs.number }}
           HEAD_SHA: ${{ needs.report.outputs.head-sha }}
+          RESULT: ${{ needs.report.result }}
         with:
           script: |
             const comment = require(`${process.env.GITHUB_WORKSPACE}/bench/perf_comment.js`);
             const pr = { number: Number(process.env.NUMBER), head: { sha: process.env.HEAD_SHA } };
-            await comment.run({ github, context, core, reportDir: 'perf-report', pr });
+            const failed = process.env.RESULT !== 'success';
+            await comment.run({ github, context, core, reportDir: 'perf-report', pr, failed });
 
   draft:
     name: Mark the comment out of date

@@ -220,3 +220,36 @@ test('a run started by hand reports on the pull request it was given', async () 
   assert.strictEqual(await pc.run({ ...gh, pr, reportDir: reportDir(true) }), 'create');
   assert.strictEqual(listed, 9);
 });
+
+test('a failed job resolves nothing', async () => {
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
+  const before = gh.comments[0].body;
+  assert.strictEqual(
+    await pc.run({ ...gh, reportDir: reportDir(false), failed: true }), 'nothing');
+  assert.strictEqual(gh.comments[0].body, before);
+});
+
+test('nothing measured keeps earlier findings, under a note', async () => {
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
+  for (const target of ['perf_work', 'perf_incr']) {
+    const dir = reportDir('unmeasured', `**⚠️ Nothing was measured.** ` +
+      `\`bench/${target}.re\` did not build. Advisory only: never blocks.`);
+    assert.strictEqual(
+      await pc.run({ ...gh, reportDir: dir, failed: true }), 'mark-unmeasured');
+  }
+  const { body } = gh.comments[0];
+  assert.match(body, /Nothing was measured as of aaaaaaa\.\*\* `bench\/perf_incr\.re` did not build\./);
+  assert.doesNotMatch(body, /perf_work|Advisory only/);
+  assert.ok(body.indexOf('Nothing was measured') < body.indexOf('slower'), body);
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(false) }), 'resolve');
+});
+
+test('nothing measured twice with no findings: the newer headline', async () => {
+  const gh = mockGitHub();
+  const dir = why => reportDir('unmeasured', `**⚠️ Nothing was measured.** ${why}`);
+  await pc.run({ ...gh, reportDir: dir('first') });
+  assert.strictEqual(await pc.run({ ...gh, reportDir: dir('second') }), 'update');
+  assert.doesNotMatch(gh.comments[0].body, /first/);
+});

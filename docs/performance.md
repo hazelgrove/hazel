@@ -52,11 +52,11 @@ run does. It refuses pull requests from forks, because a run started by hand
 may write `dev`'s caches.
 
 Click into the check (its job summary) for the tables. A **PR comment** appears
-only when something changed significantly, or nothing was measured (below). It is one comment, edited on later
-pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push that compared everything no longer shows it. If a
-later push makes a change significant again, the resolved comment is replaced
-by a new one, so that it notifies. Converting the PR back to a draft marks a
+only when something changed significantly, or nothing was measured (below). It
+is one comment, edited on later pushes: updated while the change persists, and
+marked resolved, with the old report collapsed, once a push that compared
+everything no longer shows it. If a later push makes a change significant again,
+the resolved comment is replaced by a new one, so that it notifies. Converting the PR back to a draft marks a
 comment that shows a change as out of date until the PR is ready again. A run
 for a commit that is no longer the PR's head (a re-run of an old run) leaves
 the comment alone.
@@ -76,7 +76,11 @@ compared. The message names which and ends with the end of the build log. One
 exception: a base from before a harness existed, which has no file of its own
 to build, is not a failure. When the job fails this way, or nothing was
 compared at all, the report starts with **Nothing was measured** (for the
-comparisons concerned), and that is commented like a significant change.
+comparisons concerned), and that is commented like a significant change. An
+earlier comment's findings are not replaced by it, though: they stay, under a
+note that nothing was measured, and why. (A failed run that did find a
+significant change in the rest replaces them with its report.) A failed job
+never marks a comment resolved.
 
 An incomplete report posts no comment of its own. So once the check has
 finished green, no comment means nothing significant was found in what was
