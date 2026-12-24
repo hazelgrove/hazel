@@ -2267,41 +2267,43 @@ and uexp_to_info_map =
         lazy({
           let bound = Pat.bound_vars(p);
           let is_bound = x => List.mem(bound, x, ~equal=String.equal);
-          /* The uses free_vars does not count: a module's name is written as a
-             constructor, and a derivation quotes names (any derivation counts,
-             whatever it quotes). */
-          let other_use = () => {
-            let found = ref(false);
-            let f_exp = (continue, e: Exp.t) => {
-              switch (e.term) {
-              | Constructor(x, _) when is_bound(x) => found := true
-              | DrvQuote(_) => found := true
-              /* Every other form writes a name as a variable, or has it in an
-                 expression inside, whatever forms there are. */
-              | _ => ()
-              };
-              continue(e);
+          /* Most definitions do not have the names at all, which this one walk
+             settles. It also finds the uses free_vars does not count: a
+             module's name is written as a constructor, and a derivation quotes
+             names (any derivation counts, whatever it quotes). */
+          let has_name = ref(false);
+          let has_other_use = ref(false);
+          let f_exp = (continue, e: Exp.t) => {
+            switch (e.term) {
+            | Var(x) when is_bound(x) => has_name := true
+            | Constructor(x, _) when is_bound(x) => has_other_use := true
+            | DrvQuote(_) => has_other_use := true
+            /* Every other form has a name in an expression inside, whatever
+               forms there are. */
+            | _ => ()
             };
-            let f_any = (continue, any: Any.t) => {
-              switch (any) {
-              | Drv(_) => found := true
-              | Exp(_)
-              | Pat(_)
-              | TPat(_)
-              | Typ(_)
-              | Rul(_)
-              | Mod(_)
-              | Sig(_)
-              | MPat(_)
-              | Label(_)
-              | Any(_) => ()
-              };
-              continue(any);
-            };
-            ignore(Exp.map_term(~f_exp, ~f_any, def));
-            found^;
+            has_other_use^ ? e : continue(e);
           };
-          List.exists(Exp.free_vars(def), ~f=is_bound) || other_use();
+          let f_any = (continue, any: Any.t) => {
+            switch (any) {
+            | Drv(_) => has_other_use := true
+            | Exp(_)
+            | Pat(_)
+            | TPat(_)
+            | Typ(_)
+            | Rul(_)
+            | Mod(_)
+            | Sig(_)
+            | MPat(_)
+            | Label(_)
+            | Any(_) => ()
+            };
+            continue(any);
+          };
+          ignore(Exp.map_term(~f_exp, ~f_any, def));
+          has_other_use^
+          || has_name^
+          && List.exists(Exp.free_vars(def), ~f=is_bound);
         });
       let may_be_final =
         lazy(
