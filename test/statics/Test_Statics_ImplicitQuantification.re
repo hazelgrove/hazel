@@ -1748,5 +1748,119 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+  ]
+  @ List.map(
+      /* A recursive let is analyzed for its type alone before its final pass
+         (Statics, Let), and each pass quantifies and puts in the `typfun`s
+         again. An extra full pass at each level would multiply with the depth. A type
+         that differs between passes would be an error. LEVEL(i, inner) is the
+         i-th let, whose type variable has a name of its own. */
+      [
+        (
+          "annotated functions",
+          12,
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+              i,
+              i,
+              inner,
+              i,
+              i,
+              i,
+            ),
+        ),
+        (
+          "functions quantified by their header",
+          12,
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d(y : t%d)(x : Int) : Int = (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+              i,
+              i,
+              inner,
+              i,
+              i,
+              i,
+            ),
+        ),
+        (
+          "functions with an ascribed definition",
+          12,
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
+              i,
+              i,
+              inner,
+              i,
+              i,
+              i,
+              i,
+            ),
+        ),
+        (
+          "functions in a module declared by name",
+          /* A signature doubles the work of each level, quantifiers or not. */
+          8,
+          (i, inner) =>
+            Printf.sprintf(
+              "module M%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in M%d.f@<Bool>(true)",
+              i,
+              i,
+              i,
+              inner,
+              i,
+              i,
+            ),
+        ),
+        (
+          "functions in a module with a signature",
+          /* A signature doubles the work of each level, quantifiers or not. */
+          8,
+          (i, inner) =>
+            Printf.sprintf(
+              "let m%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in m%d.f@<Bool>(true)",
+              i,
+              i,
+              i,
+              inner,
+              i,
+              i,
+            ),
+        ),
+      ],
+      ~f=((what, depth, level)) =>
+      test_case(
+        Printf.sprintf("%d nested recursive %s", depth, what), `Quick, () =>
+        no_errors(
+          List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level),
+        )
+      )
+    )
+  @ [
+    test_case(
+      "an error in a recursive function is found in another one too",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=
+          def => {
+            let outer =
+              Printf.sprintf(
+                "let g : b -> Int = fun z -> (%s) + g@<b>(z) in g@<Int>(1)",
+                def,
+              );
+            check(int, def, 1, List.length(marks(def)));
+            check(int, outer, 1, List.length(marks(outer)));
+          },
+        [
+          {|let f : a -> Int = fun x -> f@<a>(1) in f@<Int>(1)|},
+          {|let f(x : a) : Int = f@<a>(1) in f@<Int>(1)|},
+          {|let f : a -> Int = ((fun x -> f@<a>(1)) : a -> Int) in f@<Int>(1)|},
+          {|let f(x : a) : Int = f@<a, a>(x) in f@<Int>(1)|},
+        ],
+      )
+    }),
   ],
 );

@@ -122,14 +122,8 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   | Constructor(_) => pat
   };
 
-/* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
-   descends an Ap pattern's ARGUMENT (right for constructor patterns,
-   wrong here — it would export the parameters instead of the function). */
 let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  switch (FunctionSugar.detect(pat)) {
-  | Some((f_name, _, _)) => Pat.bound_vars(f_name)
-  | None => Pat.bound_vars(pat)
-  };
+  Pat.bound_vars(FunctionSugar.binder(pat));
 
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {

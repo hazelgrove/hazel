@@ -1,19 +1,11 @@
 include (module type of StaticsBase);
-let multi:
-  (
-    ~ctx: Ctx.t,
-    ~ancestors: Info.ancestors,
-    ~probe_ids: Util.Id.Map.t(unit)=?,
-    Map.t,
-    list(Any.t)
-  ) =>
-  (list(CoCtx.t), list(Any.t), Map.t);
 let uexp_to_info_map:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t=?,
     ~is_in_filter: bool=?,
     ~is_ap_head: bool=?,
+    ~only_type: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     /* For ImplicitQuantification.wrap_exp: what the `let` that the term

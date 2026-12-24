@@ -4911,18 +4911,15 @@ and meet_terms =
       let claims = List.map(~f=label_claim);
       /* Entries meet in place: products are not reordered by label here. A
          label not known yet meets any, or with `labels_known` only itself. */
-      switch (TupleEntry.line_up_all(claims(entries1), claims(entries2))) {
+      switch (
+        TupleEntry.line_up_all(
+          ~shared_holes=known.labels_known,
+          claims(entries1),
+          claims(entries2),
+        )
+      ) {
       | Misfit => None
-      | MayFit(_)
-          when
-            known.labels_known
-            && !
-                 List.equal(
-                   same_written_claim,
-                   claims(entries1),
-                   claims(entries2),
-                 ) =>
-        None
+      | MayFit(_) when known.labels_known => None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =
