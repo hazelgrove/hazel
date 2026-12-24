@@ -100,18 +100,7 @@ let tests = (
     test_case("Invalid constructor match", `Quick, () => {
       evaluation_test(
         "let T = 1 in ?",
-        {
-          let t =
-            Typ.sum([
-              Variant("T", ConstructorMap.empty_variant_ann, None),
-              BadEntry(Typ.unknown(Internal)),
-            ]);
-          let_(
-            Pat.(constructor("T", Some(Some(t)))),
-            asc(int(1), t),
-            empty_hole(),
-          );
-        },
+        let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         elaborate(
           let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         ),
@@ -228,8 +217,8 @@ let tests = (
               ),
               Typ.bool(),
             ),
-            asc(bool(false), Typ.unknown(Internal)),
-            asc(constructor("A", Some(None)), Typ.unknown(Internal)),
+            bool(false),
+            asc(constructor("A", Some(None)), Typ.bool()),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),
@@ -401,6 +390,42 @@ let tests = (
       parse_and_evaluate_test(
         "3",
         "type F = Int -> Int in let f : F = fun x -> x in let u : ? = fun x -> x + 1 in (if true then u else f)(2)",
+      )
+    ),
+    test_case(
+      "A constructor lifted into a singleton labeled tuple is matched",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "2",
+        "let x : (a=(+A+B)) = B in case x | B => 2 | A => 1 end",
+      )
+    ),
+    test_case(
+      "A constructor application lifted into a singleton labeled tuple",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "let x : (a=(+A(Int))) = A(1) in case x.a | A(n) => n end",
+      )
+    ),
+    test_case(
+      "A constructor application shadowing a module is lifted under a singleton label",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "module M = { let a = 1 } in type t = +M in let y : (a=(+M(Int))) = M(1) in case y.a | M(n) => n end",
+      )
+    ),
+    test_case(
+      "A partial constructor application with different outer arity is lifted under a singleton label",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "3",
+        "type t = +A(Int) in let f : (a=(Int -> (+A(Int, Int)))) = A(1, _) in case f.a(2) | A(x, y) => x + y end",
       )
     ),
   ],
