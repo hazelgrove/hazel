@@ -386,7 +386,12 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | _ => Exp.ctr_name(e)
     };
   switch (name) {
-  | Some(name) => Option.is_none(Ctx.lookup_var(ctx, name))
+  | Some(name) =>
+    switch (Ctx.newest_var_or_ctr(ctx, name)) {
+    | Some(`Var(_)) => false
+    | Some(`Ctr(_))
+    | None => true
+    }
   | None => false
   };
 };

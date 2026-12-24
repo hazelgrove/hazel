@@ -410,5 +410,14 @@ let tests = (
         "let x : (a=(+A(Int))) = A(1) in case x.a | A(n) => n end",
       )
     ),
+    test_case(
+      "A constructor application shadowing a module is lifted under a singleton label",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "module M = { let a = 1 } in type t = +M in let y : (a=(+M(Int))) = M(1) in case y.a | M(n) => n end",
+      )
+    ),
   ],
 );

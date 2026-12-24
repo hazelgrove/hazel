@@ -590,6 +590,13 @@ end
       {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
       Some(int()),
     ),
+    /* When a constructor shadows a module of the same name, its application
+       still lifts under a singleton label */
+    fully_consistent_typecheck(
+      "constructor application shadowing a module is lifted into a singleton labeled tuple",
+      {|module M = { let a = 1 } in type t = +M in let y : (a=(+M(Int))) = M(1) in 1|},
+      Some(int()),
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
