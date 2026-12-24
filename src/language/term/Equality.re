@@ -24,9 +24,28 @@ module Any = TermBase.Any;
      - not traverse big environments for performance reasons
      - have the equality check look up free variables in an environment
 
- At the bottom of this file, you will find two convenience records, syntactic and semantic equality,
- which hopefuly provide sensible defaults for most use cases.
+ At the bottom of this file, you will find convenience records which hopefully provide sensible
+ defaults for most use cases: syntactic and semantic equality, and semantic equality ignoring
+ ascriptions.
  */
+
+/* Two quoted derivation terms are equal when they have the same forms and
+   names, whatever their ids and whitespace. What only the printer shows
+   ([IdTagged.annotation_entry]) is compared here, as [annotation_trace] does
+   not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
+   compares holes by id and renames [rec] binders. */
+let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
+  DrvGrammar.equal_any_t(
+    (a, b) =>
+      IdTagged.IdTag.(
+        equal_annotation_entry(
+          annotation_entry_of(a),
+          annotation_entry_of(b),
+        )
+      ),
+    d1,
+    d2,
+  );
 
 type equality = {
   exp: (Exp.t, Exp.t) => bool,
@@ -81,7 +100,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool,
+  ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -353,7 +372,7 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
+    | (Atom(c1), Atom(c2)) => Atom.equal(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -443,7 +462,7 @@ let equality =
       | None => false
       }
     | (ModuleExp(_, _, _), _) => false
-    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && d1 == d2
+    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && drv_equal(d1, d2)
     | (DrvQuote(_, _), _) => false
     };
   }
@@ -528,6 +547,12 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
+        when ignore_explicit_unlabelling =>
+      pat'(x, p2)
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
+        when ignore_explicit_unlabelling =>
+      pat'(p1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -584,7 +609,7 @@ let equality =
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.equal(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
@@ -824,7 +849,7 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(Alphas.empty, Alphas.empty), xs1, xs2) =>
       Some(Alphas.empty)
     | (MultiHole(_), _) => None
     };
@@ -861,7 +886,7 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
       true
     | (MultiHole(_), _) => false
     };
@@ -912,7 +937,7 @@ let equality =
     | (MPat(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
-    | (Drv(d1), Drv(d2)) => d1 == d2
+    | (Drv(d1), Drv(d2)) => drv_equal(d1, d2)
     | (Drv(_), _) => false
     };
   };

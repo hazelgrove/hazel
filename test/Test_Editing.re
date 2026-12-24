@@ -526,6 +526,23 @@ let basic_tests = [
   ),
 ];
 
+/* Disconnected shards can print just like a complete tile. After retyping
+   an opener, only the gaps left deliberately elsewhere should remain. */
+let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), acts);
+      check(string, "text and caret", goal, printer(z));
+      let remaining =
+        Zipper.zip(z)
+        |> Segment.global_missing_shards
+        |> List.concat_map(~f=Tile.effective_label);
+      check(list(string), "missing delimiters", missing, remaining);
+    },
+  );
+
 let insertion_tests = [
   /* INSERTION : BASIC*/
   test(
@@ -968,6 +985,138 @@ let insertion_tests = [
     ~name="Tuple label keyword-expanding to `let` doesn't crash",
     ~acts=string_to_ltr_actions("(le=)") @ mv_l(3) @ [Insert("t")],
     ~goal={|(let¦?=?)|},
+  ),
+  /* A retyped opener takes back its closer past the incomplete forms around
+     them. */
+  test_reconnection(
+    ~name="Retype a deleted ( under a let missing its in",
+    ~acts=
+      mk("let a = f(x) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="let a = f(¦x) ~ a",
+    ~missing=["in"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted ( under a case missing its end",
+    ~acts=
+      mk("case 1 | _ => f(x) end¦")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="case 1 | _ => f(¦x) ",
+    ~missing=["end"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted inner ( under an orphaned outer )",
+    ~acts=
+      mk("(¦1 + f(x))")
+      @ [Destruct(Local(Left, ByChar))]
+      @ mv_r(6)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="1 + f(¦x))",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted let under a case missing its end",
+    ~acts=
+      mk("case 1 | _ => let a = 1 in a end¦")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(12)
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("l"),
+        Insert("e"),
+        Insert("t"),
+      ],
+    ~goal="case 1 | _ => let¦ a = 1 in a ",
+    ~missing=["end"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted let whose in is gone",
+    ~acts=
+      mk("let a = f(x) in a¦")
+      @ mv_l(2)
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(10)
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("l"),
+        Insert("e"),
+        Insert("t"),
+      ],
+    ~goal="let¦ a = f(x) ~ a",
+    ~missing=["in"],
+  ),
+  /* `=>` is also an operator by itself (`e => t` in derivations), so a rule
+     takes it only at the top of the missing-shard stack. Typed left to right,
+     it joins its `|` past a closed paren in the pattern, and stays apart past
+     an unclosed one. */
+  test_case(
+    "Type a case rule's => past a paren in its pattern",
+    `Quick,
+    () => {
+      let rule_shards = (typed: string): list(int) => {
+        let z = string_to_ltr_actions(typed) |> perform(Zipper.init());
+        Zipper.zip(z)
+        |> List.filter_map(~f=Piece.is_tile)
+        |> List.find(~f=Tile.is_case_rule)
+        |> Option.value_map(~default=[], ~f=(t: Tile.t) => t.shards);
+      };
+      check(
+        list(int),
+        "closed paren",
+        [0, 1],
+        rule_shards("case 1 | (a) =>"),
+      );
+      check(
+        list(int),
+        "unclosed paren",
+        [0],
+        rule_shards("case 1 | (a =>"),
+      );
+    },
+  ),
+  test_reconnection(
+    ~name="Retype a deleted test inside parens",
+    ~acts=
+      mk("let a = (1 + test¦ 2 end) in a")
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("t"),
+        Insert("e"),
+        Insert("s"),
+        Insert("t"),
+      ],
+    ~goal="let a = (1 + test¦ 2 end) in a",
+    ~missing=[],
+  ),
+  /* Both closers wait here, the `)` before the `in`. If `let` did not take
+     back its `in` past the `)`, then `(` would take the `)` without a rescan,
+     and leave the `in` cut off. */
+  test_reconnection(
+    ~name="Retype a deleted let a = ( in one go",
+    ~acts=
+      mk("let a = (¦1, 2) in a")
+      @ List.init(9, ~f=_ => Destruct(Local(Left, ByChar)))
+      @ string_to_ltr_actions("let a = ("),
+    ~goal="let a = (¦1, 2) in a",
+    ~missing=[],
+  ),
+  /* The inner `test` must not fill the hint's own `test`, which would then
+     be filled twice. */
+  test_reconnection(
+    ~name="Type a hint whose hint expression holds a test",
+    ~acts=string_to_ltr_actions("hint (test 1 end) test 2 end"),
+    ~goal="hint (test 1 end) test 2 end¦",
+    ~missing=[],
+  ),
+  /* TODO(#2755): tell a hint's `test` from a test's own. */
+  test(
+    ~name="Test typed past an unclosed paren in a hint starts its own test",
+    ~acts=string_to_ltr_actions("hint (1 test"),
+    ~goal="hint (1 ~test¦?",
   ),
 ];
 
@@ -3214,6 +3363,181 @@ let shard_theft_tests = [
     ~goal={|y ¦~let x = 1 in x|},
   ),
 ];
+
+/* ===== TYPING BEFORE AN UNFINISHED FORM =====
+   As above, but the form after the caret still misses a delimiter. */
+
+/* A program that ends before a form has all its delimiters, and the rest of it. */
+let unfinished_forms = [
+  ("let c = 3", " in c"),
+  ("let f = fun a -> a", " in f(1)"),
+  ("let a = 1 in let b = 2", " in b"),
+  ("type S = Int", " in 1"),
+  ("theorem t = 1", " in t"),
+  ("module M = {let a = 1}", " in M"),
+  ("if true then 1", " else 2"),
+  ("if true", " then 1 else 2"),
+  ("case 1 | _ => 3", " end"),
+  ("fun a", " -> a"),
+  ("typfun a", " -> 1"),
+  ("fix a", " -> a"),
+  ("test 1", " end"),
+  ("hint 1 test 2", " end"),
+  ("use Int", " in 1"),
+  ("hide 1", " in 2"),
+  ("(1", ")"),
+  ("[1", "]"),
+  ("{let a = 1", "}"),
+];
+
+let check_reads_as = (text: string, z: Zipper.t) => {
+  let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  switch (Parser.to_zipper(text, ~root=Exp)) {
+  | None => fail("Cannot parse " ++ text)
+  | Some(parsed) =>
+    check(
+      testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
+        Language.Equality.syntactic.exp(e1, e2)
+      ),
+      text,
+      program(parsed),
+      program(z),
+    )
+  };
+};
+
+let type_before_and_finish = ((form, rest)) =>
+  test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
+    List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
+      string_to_ltr_actions(form)
+      @ [Move(Start)]
+      @ string_to_ltr_actions(typed)
+      @ [Move(End)]
+      @ string_to_ltr_actions(rest)
+      |> perform(Zipper.init())
+      |> check_reads_as(typed ++ form ++ rest)
+    )
+  );
+
+/* A letter put into the form's first delimiter and deleted again, and each of
+   the delimiter's own letters deleted and put back. */
+let break_and_restore_first_delimiter = ((form, _)) =>
+  test_case(
+    "Break and restore the first delimiter of `" ++ form ++ "`",
+    `Quick,
+    () => {
+      let first = List.hd_exn(String.split(form, ~on=' '));
+      let edit_at = (n, edit) =>
+        string_to_ltr_actions(form)
+        @ [Move(Start)]
+        @ mv_r(n)
+        @ edit
+        |> perform(Zipper.init())
+        |> check_reads_as(form);
+      let backspace = Destruct(Local(Left, ByChar));
+      List.iteri(
+        Token.to_list(first),
+        ~f=(n, char) => {
+          edit_at(n, [Insert("x"), backspace]);
+          edit_at(n + 1, [backspace, Insert(char)]);
+        },
+      );
+    },
+  );
+
+let edit_unfinished_form = {
+  let edits = [
+    Insert("x"),
+    Insert("1"),
+    Insert("+"),
+    Insert(" "),
+    Destruct(Local(Left, ByChar)),
+    Destruct(Local(Right, ByChar)),
+    Move(Local(Left, ByChar)),
+    Move(Local(Right, ByChar)),
+  ];
+  let arb =
+    QCheck.make(
+      ~print=
+        ((form, n, edits)) =>
+          Printf.sprintf(
+            "`%s`, %d right of its start: %s",
+            form,
+            n,
+            String.concat(~sep=", ", List.map(edits, ~f=Action.show)),
+          ),
+      ~shrink=
+        ((form, n, edits)) =>
+          QCheck.Iter.map(
+            edits => (form, n, edits),
+            QCheck.Shrink.list(edits),
+          ),
+      QCheck.Gen.(
+        oneof_list(List.map(unfinished_forms, ~f=fst))
+        >>= (
+          form =>
+            triple(
+              return(form),
+              int_bound(String.length(form)),
+              list_size(int_range(1, 4), oneof_list(edits)),
+            )
+        )
+      ),
+    );
+  QCheck.Test.make(
+    ~name="Every short edit of an unfinished form has a term",
+    ~count=100,
+    arb,
+    ((form, n, edits)) => {
+      let edit = (z, action) =>
+        switch (perform_one(action, z)) {
+        | Ok(z) =>
+          let _: derived = derive(~settings=default_settings, z);
+          z;
+        /* Such as a move past the end. */
+        | Error(_) => z
+        };
+      let start =
+        string_to_ltr_actions(form)
+        @ [Move(Start)]
+        |> perform(Zipper.init());
+      let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
+      true;
+    },
+  );
+};
+
+let unfinished_form_tests =
+  [
+    test(
+      ~name="A letter before an unfinished let is a piece of its own",
+      ~acts=mk("¦let c = 3") @ [Insert("x")],
+      ~goal="x¦~let c = 3",
+    ),
+    test(
+      ~name="A letter before an unfinished if is a piece of its own",
+      ~acts=mk("¦if true then 1") @ [Insert("x")],
+      ~goal="x¦~if true then 1",
+    ),
+    test(
+      ~name="Joining the lines of two lets keeps the unfinished one",
+      ~acts=
+        mk("let a = 1 in\n¦let b = 2") @ [Destruct(Local(Left, ByChar))],
+      ~goal="let a = 1 in¦let b = 2",
+    ),
+    test(
+      ~name="An operator joins the = left by deleting a let",
+      ~acts=
+        mk("¦let a = 3 in a")
+        @ List.init(4, ~f=_ => Destruct(Local(Right, ByChar)))
+        @ mv_r(2)
+        @ [Insert("!")],
+      ~goal="a !¦= 3 in a",
+    ),
+  ]
+  @ List.map(unfinished_forms, ~f=type_before_and_finish)
+  @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
+  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -6461,6 +6785,172 @@ let shard_merge_tests = [
   ),
 ];
 
+/* Delete the opener before the caret and type it again. */
+let retype = (opener: string): list(Action.t) => [
+  Action.Destruct(Local(Left, ByToken)),
+  ...string_to_ltr_actions(opener),
+];
+
+/* A retyped opener takes back the closer that waits for it, though another
+ * delimiter is missing between the two or around them. */
+let retype_opener_tests = [
+  /* Read anew, these would be other forms where they stand, or none: `type`
+     that of an expression, with an `in`, and `poly` just a word. */
+  test_reconnection(
+    ~name="Retype a module's type past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ type T = Int }")
+      @ [backspace, backspace]
+      @ mv_r(6)
+      @ retype("type"),
+    ~goal="{ let x = (1 ~type¦ T = Int }",
+    ~missing=[")"],
+  ),
+  test_reconnection(
+    ~name="Retype a module's module past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ module M = {} }")
+      @ [backspace, backspace]
+      @ mv_r(8)
+      @ retype("module"),
+    ~goal="{ let x = (1~ module¦ M = {} }",
+    ~missing=[")"],
+  ),
+  test_reconnection(
+    ~name="Retype poly in a type missing its =",
+    ~acts=
+      mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
+    ~goal="type T ~ poly¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype rec in a type missing its =",
+    ~acts=
+      mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
+    ~goal="type T ~ rec¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype proof_of in a type missing its =",
+    ~acts=
+      mk("type T =¦ proof_of 1 end")
+      @ [backspace]
+      @ mv_r(10)
+      @ retype("proof_of"),
+    ~goal="type T ~ proof_of¦ 1 end",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype a rule's | past an unclosed paren, its case gone",
+    ~acts=
+      mk("case¦ 1 | a => (1 | b => 2 end")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_r(14)
+      @ retype("|"),
+    ~goal=" 1 | a => (1 |¦ b => 2 end",
+    ~missing=[")", "case"],
+  ),
+  /* A closer without its opener stands between the two. */
+  test_reconnection(
+    ~name="Retype a ( past an unopened ]",
+    ~acts=mk("(¦1 + 2] + 3)") @ retype("("),
+    ~goal="(¦1 + 2] + 3)",
+    ~missing=["["],
+  ),
+  test_reconnection(
+    ~name="Retype a [ past an unopened )",
+    ~acts=mk("[¦1 + 2) + 3]") @ retype("["),
+    ~goal="[¦1 + 2) + 3]",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype test past an unopened )",
+    ~acts=mk("test¦ 1) end") @ retype("test"),
+    ~goal="test¦ 1) end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened )",
+    ~acts=mk("if¦ a) then 1 else 2") @ retype("if"),
+    ~goal="if¦ a) then 1 else 2",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype fun past an unopened )",
+    ~acts=mk("fun¦ x) -> 1") @ retype("fun"),
+    ~goal="fun¦ x) -> 1",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype case past an unopened )",
+    ~acts=mk("case¦ x) | 1 => 1 end") @ retype("case"),
+    ~goal="case¦ x) | 1 => 1 end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype let past an unopened )",
+    ~acts=mk("let¦ a) = 1 in a") @ retype("let"),
+    ~goal="let¦ a) = 1 in a",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened ) between its then and else",
+    ~acts=mk("let a = if¦ true then 1) else 2") @ retype("if"),
+    ~goal="let a = if¦ true then 1) else 2",
+    ~missing=["in", "("],
+  ),
+  /* And here an opener without its closer, in a `let` without its `in`. */
+  test_reconnection(
+    ~name="Retype a ( past an unclosed [",
+    ~acts=
+      mk("let a = (1 + [2) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(8)
+      @ retype("("),
+    ~goal="let a = (¦1 + [2) ~ a",
+    ~missing=["in", "]"],
+  ),
+  test_reconnection(
+    ~name="Retype a ( past a let missing its in",
+    ~acts=
+      mk("let a = (let b = 1) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(11)
+      @ retype("("),
+    ~goal="let a = (¦let b = 1) ~ a",
+    ~missing=["in", "in"],
+  ),
+  /* The form is the same one as before, with its id and so its probe. */
+  probe_survives(
+    "Probe survives retyping a call's ( in a let being typed",
+    ~start="let a = f(x)¦",
+    ~edit=mv_l(2) @ retype("("),
+    ~expected="let a = ⟦f(x)⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping a call's ( in a let whose in is gone",
+    ~start="let a = f(x)¦ in a",
+    ~edit=
+      mv_r(3)
+      @ [Action.Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ retype("("),
+    ~expected="let a = ⟦f(x)⟧ ⧖ a",
+  ),
+  probe_survives(
+    "Probe survives retyping a list's [ in a let being typed",
+    ~start="let a = [1, 2]¦",
+    ~edit=mv_l(5) @ retype("["),
+    ~expected="let a = ⟦[1, 2]⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping an if in a let being typed",
+    ~start="let a = if¦ true then 1 else 2",
+    ~edit=retype("if"),
+    ~expected="let a = ⟦if true then 1 else 2⟧",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6613,6 +7103,7 @@ let tests = [
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),
+  ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),
@@ -6633,4 +7124,5 @@ let tests = [
   ("Editing.Grapheme", grapheme_tests),
   ("Editing.HoleParens", hole_parens_tests),
   ("Editing.ShardMerge", shard_merge_tests),
+  ("Editing.RetypeOpener", retype_opener_tests),
 ];
