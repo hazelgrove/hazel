@@ -112,7 +112,11 @@ let arb_body_text =
   );
 
 /* The law over generated texts. It also fails if fewer than [min_cut_percent]
-   of them are cut, as it would then say little about cuts. */
+   of them are cut, as it would then say little about cuts.
+
+   The share that is cut varies with the seed, and in a long run of many cases
+   comes close to the share for this generator. So each limit is far below that
+   share: then a run of any length fails only if fewer texts can be cut. */
 let law =
     (
       ~name,
@@ -303,6 +307,7 @@ let tests = (
       ~name="any tokens in a module body, cut everywhere",
       ~count=100,
       ~min_segment_size=1,
+      /* About 10% of these texts are cut. */
       ~min_cut_percent=5,
       ~root=Mod,
       arb_tokens,
