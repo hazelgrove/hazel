@@ -118,9 +118,23 @@ def read_trace(events, root):
     return steps, run, passed, scripts
 
 
-def with_cached(steps, root, history):
+def cached_seconds(entry, own_rate):
+    """Processor seconds of a cached step at `own_rate`, from its history entry
+    `[seconds, rate]` (or a plain number in an older history file)."""
+    seconds, saved_rate = entry if isinstance(entry, list) else (entry, None)
+    if seconds is None:
+        return None
+    if saved_rate and own_rate:
+        return seconds * saved_rate / own_rate
+    if saved_rate:
+        return seconds * saved_rate / REFERENCE_RATE
+    return None if own_rate else seconds
+
+
+def with_cached(steps, root, history, own_rate=None):
     """{step: [digest, seconds]}, with the steps that came from dune's cache:
-    their seconds are from the run on this machine that did them, or None."""
+    their seconds are from the run on this machine that did them, scaled to
+    `own_rate`, or None."""
     done = {name: [digest(os.path.join(root, name)), seconds]
             for name, seconds in steps.items()
             if os.path.isfile(os.path.join(root, name))}
@@ -129,7 +143,7 @@ def with_cached(steps, root, history):
             name = os.path.relpath(os.path.join(folder, file), root)
             if name not in done and file.endswith((".cmo", ".cmi", ".pp.ml", ".js")):
                 key = digest(os.path.join(root, name))
-                done[name] = [key, history.get(f"{name} {key}")]
+                done[name] = [key, cached_seconds(history.get(f"{name} {key}"), own_rate)]
     return done
 
 
@@ -176,7 +190,6 @@ def measure(args):
                            text=True, check=True).stdout
     root = os.path.abspath(f"{args.build_dir}/default")
     ran, run_secs, passed, scripts = read_trace(trace.split("\n"), root)
-    steps = with_cached(ran, root, history)
     if run_secs is None:
         # What is on disk is of an earlier run.
         tests, shards, instructions = {}, 0, None
@@ -184,11 +197,14 @@ def measure(args):
               "stopped before them): there are no times of the run.")
     else:
         tests, shards, instructions = read_tests(args.build_dir)
+    run = {"secs": run_secs and round(run_secs, 1), "passed": passed,
+           "instructions": instructions, "tests": tests}
+    own_rate = rate(run)
+    steps = with_cached(ran, root, history, own_rate)
     data = {"version": VERSION, "head": args.head, "kind": machine(), "shards": shards,
             "build": {"secs": round(sum(ran.values()), 1), "steps": {
                 n: [d, s if s is None else round(s, 4)] for n, (d, s) in sorted(steps.items())}},
-            "run": {"secs": run_secs and round(run_secs, 1), "passed": passed,
-                    "instructions": instructions, "tests": tests},
+            "run": run,
             "scripts": {"secs": round(scripts, 1)}}
     with open(args.out, "w") as f:
         json.dump(data, f, ensure_ascii=False)
@@ -196,7 +212,9 @@ def measure(args):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             f.write(f"kind={data['kind']}\n")
     # Beside dune's cache, and as long-lived: the newest 50,000 steps.
-    history.update({f"{n} {d}": s for n, (d, s) in data["build"]["steps"].items() if n in ran})
+    for n, (d, s) in data["build"]["steps"].items():
+        if n in ran and (own_rate or f"{n} {d}" not in history):
+            history[f"{n} {d}"] = [s, own_rate]
     os.makedirs(os.path.dirname(args.history), exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(args.history), delete=False) as f:
         json.dump(dict(list(history.items())[-50_000:]), f)

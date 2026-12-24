@@ -67,6 +67,44 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual({n: s for n, (_, s) in steps.items()},
                          {"Ran.cmo": 1.5, "Known.cmo": 7, "Unknown.cmo": None})
 
+    def test_cached_step_is_scaled_with_the_speed_it_was_measured_at(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(f"{root}/default/test")
+            os.makedirs(f"{root}/haz3ltest-shards/r")
+            with open(f"{root}/default/test/M.cmo", "w") as f:
+                f.write("m")
+            open(f"{root}/haz3ltest-shards/r/0.log", "w").close()
+            with open(f"{root}/haz3ltest-shards/r/0.times", "w") as f:
+                f.write("S\tt\t1\n")
+
+            def run_measure(trace_events, rate, out_name):
+                with open(f"{root}/haz3ltest-shards/r/0.perf", "w") as f:
+                    f.write(f"{int(100 * rate)},,instructions:u,1,100.00,,\n")
+                args = argparse.Namespace(build_dir=root, out=f"{root}/{out_name}", head="h",
+                                          history=f"{root}/history/steps.json", github_output=False)
+                with mock.patch.object(tt.subprocess, "run",
+                                       return_value=mock.Mock(stdout="\n".join(trace_events))):
+                    tt.measure(args)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return tt.limits(argparse.Namespace(numbers=args.out))
+
+            run_event = finish(["./run_node.sh", "-q"], 100)
+            compile_event = finish(["-c"], 50, [f"{root}/default/test/M.cmo"])
+            # 50 s at half speed is 25 reference seconds: passes here and when cached at full speed
+            self.assertEqual(run_measure([compile_event, run_event], tt.REFERENCE_RATE / 2, "slow.json"), 0)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "fast.json"), 0)
+            # 35 s at full speed is over the limit, also when cached at half speed
+            with open(f"{root}/default/test/M.cmo", "w") as f:
+                f.write("m2")
+            self.assertEqual(run_measure([finish(["-c"], 35, [f"{root}/default/test/M.cmo"]), run_event],
+                                         tt.REFERENCE_RATE, "over.json"), 1)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE / 2, "over-slow.json"), 1)
+            # an old history file with plain seconds does not break a run
+            key = tt.digest(f"{root}/default/test/M.cmo")
+            with open(f"{root}/history/steps.json", "w") as f:
+                json.dump({f"test/M.cmo {key}": 50.0}, f)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "old.json"), 0)
+
     def test_tests_of_the_latest_run(self):
         with tempfile.TemporaryDirectory() as build:
             for when, run, seconds in ((1, "old", 9), (2, "new", 1)):
