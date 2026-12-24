@@ -142,6 +142,92 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
+/* Edits around labels, from programs that have some: what comes before and
+   after a label is typed and deleted, and parts are selected and wrapped. */
+let label_programs = [|
+  "(a=1, b=2)",
+  "e.a",
+  "f(a=x).b",
+  "a=1",
+  "let t : T.a = ? in t",
+  "let (a=x, b=y) : (a=Int, b=T) = e in x",
+  "case x | (a=y) => y | A => 1 end",
+  "{ let a = 1; .b }",
+  "let t : { let a : (b=Int); type T = (c=Int) } = ? in t",
+  "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
+|];
+/* Those that make or unmake a label come often. */
+let label_chars =
+  Array.of_list(
+    List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
+    @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
+  );
+let label_edit = (n: int): list(Action.t) => {
+  let k = n / 14;
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (n mod 14) {
+  | 0
+  | 1
+  | 2
+  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
+  | 4 => [Insert(" ")]
+  | 5
+  | 6 => [Move(Local(d, ByToken))]
+  | 7 => [Move(Local(d, ByChar))]
+  | 8 => [Select(Resize(Local(d, ByToken)))]
+  | 9
+  | 10
+  | 11
+  | 12 =>
+    let opener = List.nth_exn(["(", "{", "["], k / 2 mod 3);
+    [Select(Resize(Local(d, ByToken))), Insert(opener)];
+  | _ => [Destruct(Local(d, ByChar))]
+  };
+};
+let fuzz_labels =
+  QCheck.Test.make(
+    ~name="editor-action fuzz: a tile molded as a label is read as one",
+    ~count=800,
+    /* the program, how many tokens from its end the caret starts, and edits */
+    QCheck.(
+      triple(
+        int_bound(Array.length(label_programs) - 1),
+        int_bound(24),
+        list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      )
+    ),
+    ((start, left, ns)) => {
+      let actions =
+        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+        @ List.concat_map(ns, ~f=label_edit);
+      let z =
+        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
+      let final = List.fold_left(~f=apply, ~init=z, actions);
+      /* After an unmatched closing delimiter the zipper takes a parent's sort
+         from what is before it, and a program molded as a whole does not:
+         `1 : ?)(e.b)` is a call there. */
+      let has_unmatched_closer =
+        EditingPrelude.find_tiles(
+          t => !List.mem(t.shards, 0, ~equal=Int.equal),
+          Zipper.zip(final),
+        )
+        |> (closers => !List.is_empty(closers));
+      switch (
+        has_unmatched_closer ? [] : EditingPrelude.misread_label_tiles(final)
+      ) {
+      | [] => true
+      | tiles =>
+        QCheck.Test.fail_reportf(
+          "%s, after %s: `%s` has %s",
+          label_programs[start],
+          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          EditingPrelude.print_seg(Zipper.zip(final)),
+          String.concat(~sep="; ", tiles),
+        )
+      };
+    },
+  );
+
 let fuzz_roundtrip =
   QCheck.Test.make(
     ~name="editor-action fuzz: completion roundtrip on reachable states",
@@ -205,6 +291,8 @@ let typed_regressions = (
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
+    typed_case("infix op left of a lone =", "?+?=?"),
+    typed_case("orphan closer left of a lone =", "?]=?"),
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
@@ -636,10 +724,10 @@ module Written = {
   let atoms = (sort: Sort.t) =>
     switch (sort) {
     | Pat => [|"x", "_", "1", "?", "A"|]
-    | Typ => [|"Int", "a", "?"|]
+    | Typ => [|"Int", "a", "?", "a.b"|]
     | TPat => [|"t", "u"|]
     /* the generator asks for these four sorts only */
-    | _ => [|"x", "1", "2.5", "?", "A"|]
+    | _ => [|"x", "1", "2.5", "?", "A", "x.a", "x.`a b`"|]
     };
 
   /* Forms that end with a delimiter, and those that go on with an operand. */
@@ -668,6 +756,27 @@ module Written = {
         ),
       |]
     };
+  /* A tuple or an argument with labels: a name, one in quotes, none, and one
+     still to be written. */
+  let labeled = (sort: Sort.t): array((list(string), list(Sort.t))) => {
+    let after = opened => [|
+      ([opened ++ " a =", ")"], [sort]),
+      ([opened ++ " `a b` =", ", b =", ")"], [sort, sort]),
+      ([opened, ", _ =", ", ? =", ")"], [sort, sort, sort]),
+    |];
+    switch (sort) {
+    | Pat => Array.append(after("("), after("A ("))
+    | Typ =>
+      Array.append(after("("), [|(["( + A( a =", ") + a )"], [Typ])|])
+    /* the others with labels are expressions */
+    | _ =>
+      Array.concat([
+        after("("),
+        after("f ("),
+        [|(["[ a =", ", b =", "]"], [Exp, Exp])|],
+      ])
+    };
+  };
   let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
     | Pat => [|(["-"], [])|]
@@ -729,6 +838,7 @@ module Written = {
           flatten_list(List.map(sorts, ~f=sort => run(sort, depth + 1))),
         );
       let closed = map(f => [f], oneof_array(closed(sort)) >>= form);
+      let labeled = map(f => [f], oneof_array(labeled(sort)) >>= form);
       let prefixed = {
         let* f = oneof_array(prefix(sort)) >>= form;
         let+ operand = run(sort, depth + 1);
@@ -738,7 +848,13 @@ module Written = {
       | _ when depth >= 3 => atom
       | TPat => oneof_weighted([(3, atom), (1, closed)])
       /* the others have prefix forms */
-      | _ => oneof_weighted([(3, atom), (1, closed), (1, prefixed)])
+      | _ =>
+        oneof_weighted([
+          (3, atom),
+          (1, closed),
+          (1, labeled),
+          (1, prefixed),
+        ])
       };
     };
     run(Exp, 0);
@@ -796,7 +912,8 @@ let rec has_implied_operand = (seg: Segment.t): bool =>
 /* The same program without the parentheses that only group expressions: not
    those that apply a hole (MakeTerm.hole_parens_id), nor those of a label, which
    is a name without them, nor those around code of another sort, which are what
-   is read at that sort. Other sorts keep theirs: without them some terms have no
+   is read at that sort, nor those around a tuple with a `_`, which without them
+   makes a call a partial one (`f((_, 1))`). Other sorts keep theirs: without them some terms have no
    spelling (`-(1)` in a pattern, `(1  x)` in a type). */
 let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   open Language;
@@ -813,19 +930,24 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   let keep = id => kept := Id.Set.add(kept^, id);
   let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
   Exp.map_term(
+    /* what stands where a label should be shares its ids */
+    ~f_label=
+      (continue, l) => {
+        keep(Label.rep_id(l));
+        continue(l);
+      },
     ~f_exp=
-      (continue, e) => {
-        switch (e.term) {
-        | TupLabel(label, _) => keep(Exp.rep_id(label))
-        /* no other form has a label */
-        | _ => ()
-        };
+      (continue, e) =>
         switch (continue(e)) {
         | { term: Parens({ term: MultiHole([_]), _ }), _ } as e => e
+        | { term: Parens({ term: Tuple(es), _ }), _ } as e
+            when
+              List.exists(es, ~f=entry =>
+                Exp.is_deferral(TupleEntry.value(entry))
+              ) => e
         | { term: Parens(inner), _ } as e when groups(Exp.rep_id(e)) => inner
         | e => e
-        };
-      },
+        },
     e,
   );
 };
@@ -1044,6 +1166,9 @@ let tests = [
   ),
   (
     "Round-Trip: Fuzz",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip)],
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip),
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
+    ],
   ),
 ];

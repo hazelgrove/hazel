@@ -152,9 +152,41 @@ let to_zipper =
        `x : (T) ... U`, is not one: there the sort is another. Nor is it after
        a token that no sort has a form for, as in `x : ^w^ T`, where the run of
        another sort goes on.
+     The shape does make a difference to a name after the cut that may still
+     become a tuple's label: an `=` after it takes `a` as one at the start or
+     after a `,`, but not after a `+`. See [reads_alike].
 
    The left siblings are as remolding and regrouting leave them, as each key is
    settled, and what it triggers (a `)` that expands a `^^probe(...)`) too. */
+
+/* Whether what is after a cut is read the same with [shape] before it as with
+   the concave shape that reading starts from. If only one of them lets an `=`
+   have the first operand as its label, what follows that operand has to show
+   that it is none. */
+let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
+  let rec first_piece = (seg: Segment.t) =>
+    switch (seg) {
+    | [Secondary(_) | Grout(_), ...rest] => first_piece(rest)
+    | [(Tile(_) | Projector(_)) as p, ...rest] => Some((p, rest))
+    | [] => None
+    };
+  Segment.label_fits_after(shape)
+  || (
+    switch (first_piece(seg)) {
+    | None => false
+    | Some((Tile(t), rest)) =>
+      Option.is_none(Segment.remold_tile(Label, Nib.Shape.concave(), t))
+      || (
+        switch (first_piece(rest)) {
+        | None => false
+        | Some((Tile(next), _)) => !Tile.has_label_of(next, TupleLabeled)
+        | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
+        }
+      )
+    | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
+    }
+  );
+};
 
 /* The last place for a cut in the left siblings: the settled pieces, and the
    zipper without them. None if there is none, or no piece before it. */
@@ -173,44 +205,57 @@ let split_settled =
   /* [before] is what is left of [seg], reversed. [cut] is the last place that
      has a blank or a comment after it, and [next] a later one still without.
      [at_root]: the state's sort is the root's. [due]: its shape is also
-     concave, with no hole since. */
+     concave, with no hole since. [shape]: that shape. */
   let rec go =
-          (~cut, ~next, ~at_root, ~due, before: Segment.t, seg: Segment.t) =>
+          (
+            ~cut,
+            ~next,
+            ~at_root,
+            ~due,
+            ~shape,
+            before: Segment.t,
+            seg: Segment.t,
+          ) =>
     switch (seg) {
     | [] => cut
     | [Secondary(_) as p, ...rest] =>
       let before = [p, ...before];
       go(
         ~cut=Option.is_some(next) ? next : cut,
-        ~next=due ? Some((before, rest)) : None,
+        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : None,
         ~at_root,
         ~due,
+        ~shape,
         before,
         rest,
       );
     | [Grout(_) as p, ...rest] =>
-      go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest)
+      go(~cut, ~next, ~at_root, ~due=false, ~shape, [p, ...before], rest)
     | [Projector(pr) as p, ...rest] =>
       let (l, r) = ProjectorCore.shapes(pr);
       let is_operand =
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;
-      go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest);
+      go(~cut, ~next, ~at_root, ~due=false, ~shape=r, [p, ...before], rest);
     | [Tile(t), ..._]
         when
           !Tile.has_end(Right, t)
           || !Tile.is_complete(t)
           && !List.for_all(t.children, ~f=Segment.deep_tile_complete) => cut
     | [Tile(t) as p, ...rest] =>
-      let next = at_root && is_operand(t) ? Some((before, seg)) : next;
+      let next =
+        at_root && is_operand(t) && reads_alike(shape, seg)
+          ? Some((before, seg)) : next;
       let before = [p, ...before];
       let at_root = has_root_sort(t);
-      let due = at_root && !Nib.Shape.equal(snd(Tile.shapes(t)), Convex);
+      let shape = snd(Tile.shapes(t));
+      let due = at_root && !Nib.Shape.equal(shape, Convex);
       go(
         ~cut,
-        ~next=due ? Some((before, rest)) : next,
+        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : next,
         ~at_root,
         ~due,
+        ~shape,
         before,
         rest,
       );
@@ -218,7 +263,17 @@ let split_settled =
   switch (z.relatives) {
   | { ancestors: [_, ..._], _ } => None
   | { ancestors: [], siblings: (l, r) } =>
-    switch (go(~cut=None, ~next=None, ~at_root=true, ~due=true, [], l)) {
+    switch (
+      go(
+        ~cut=None,
+        ~next=None,
+        ~at_root=true,
+        ~due=true,
+        ~shape=Nib.Shape.concave(),
+        [],
+        l,
+      )
+    ) {
     | None
     | Some(([], _)) => None
     | Some((settled, l)) =>

@@ -65,6 +65,61 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "TypToSegment highlights the changed temporary label",
+      `Quick,
+      () => {
+        let mk = names => {
+          let fields =
+            List.map(names, ~f=name =>
+              Typ.labeled_entry(name, Typ.temp(Atom(Int)))
+            );
+          Typ.temp(Prod(fields));
+        };
+        let (seg, changed) =
+          TypToSegment.typ_to_segment_with_diff_ids(
+            ~settings=exp_to_segment_settings,
+            ~against=mk(["a", "b"]),
+            Typ.replace_temp(mk(["a", "c"])),
+          );
+        let rec marked = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) =>
+                (Id.Set.mem(changed, t.id) ? Tile.label(t) : [])
+                @ List.concat_map(t.children, ~f=marked)
+              | Piece.Secondary(_)
+              | Piece.Grout(_)
+              | Piece.Projector(_) => [],
+          );
+        check(list(string), "only c is highlighted", ["c"], marked(seg));
+      },
+    ),
+    test_case(
+      "Labeled tuple serialization adds exactly one pair of parens", `Quick, () => {
+      TempGrammar.Exp.(
+        List.iter(
+          [
+            (tuple_entries([labeled("a", int(1))]), "(a=1)"),
+            (
+              tuple_entries([labeled("a", int(1)), Unlabeled(int(2))]),
+              "(a=1, 2)",
+            ),
+          ],
+          ~f=((tuple, expected)) => {
+          List.iter([tuple, parens(tuple)], ~f=exp =>
+            check(
+              option(segment),
+              "labeled tuple parentheses",
+              Parser.to_segment(expected, ~root=Exp),
+              Some(exp_to_segment(exp)),
+            )
+          )
+        })
+      )
+    }),
+    test_case(
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
       () =>
@@ -196,6 +251,11 @@ let tests = (
           ("x a if y then 1 else 2", "x  a  if y then 1 else 2"),
           ("x a 1 + 2", "x  a  1 + 2"),
           ("(fun y -> 1) a", "(fun y -> 1)  a"),
+          /* No parentheses: an entry of a tuple type that is a hole may still
+             have a label, and one in parentheses has none */
+          ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
+          /* An operator no form has binds tighter than the dot */
+          ("b.c !!! 1", "b.c !!! 1"),
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
@@ -235,7 +295,7 @@ let tests = (
         );
         check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
         check_item(
-          Mod.mod_exp(Exp.tup_label(Exp.label("a"), sequence)),
+          Mod.mod_exp(Exp.(tuple_entries([labeled("a", sequence)]))),
           "{ (a=1; 2); 3 }",
         );
         check_item(
@@ -404,7 +464,7 @@ let tests = (
           option(segment),
           "Singleton Labeled",
           Parser.to_segment("(x=1)", ~root=Exp),
-          Some(exp_to_segment(tuple([tup_label(label("x"), int(1))]))),
+          Some(exp_to_segment(tuple_entries([labeled("x", int(1))]))),
         );
         equivalent_to_make_term({|(x=1, y=2)|});
       },
@@ -435,6 +495,24 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "A label spelled like a form's opening keyword prints quoted", `Quick, () =>
+      List.iter(
+        ~f=
+          kw =>
+            check(
+              option(segment),
+              kw ++ " opens a form, so as a label it keeps its quotes",
+              Parser.to_segment("(`" ++ kw ++ "`=1)", ~root=Exp),
+              Some(
+                exp_to_segment(
+                  TempGrammar.Exp.(tuple_entries([labeled(kw, int(1))])),
+                ),
+              ),
+            ),
+        ["fix", "typfun", "hide", "eval", "pause", "debug", "use"],
+      )
+    ),
     test_case("Labels in types with single quotes", `Quick, () => {
       equivalent_to_make_term({|type t = (``=Int, ab=String) in 7|})
     }),
@@ -448,6 +526,7 @@ let tests = (
       `Quick,
       () => {
         open IdTagged.FreshGrammar.Exp;
+        module Label = IdTagged.FreshGrammar.Label;
         let project = rhs => dot(var("t"), rhs);
         let check_rhs = (rhs, text, parsed_rhs) => {
           let printed = print_seg(exp_to_segment(project(rhs)));
@@ -456,17 +535,34 @@ let tests = (
           Test_MakeTerm.exp_check(expected, printed);
           Test_Menhir.menhir_matches(expected, printed);
         };
-        let enclosed = e => multi_hole([Exp(parens(e))]);
-        check_rhs(var("x"), "t. (x)", enclosed(var("x")));
+        let no_label = e => Label.multi_hole([Exp(e)]);
+        let enclosed = e => no_label(parens(e));
+        check_rhs(no_label(var("x")), "t. (x)", enclosed(var("x")));
         let c = constructor("C", None);
-        check_rhs(c, "t. (C)", enclosed(c));
+        check_rhs(no_label(c), "t. (C)", enclosed(c));
         /* Built-ins read back as variables until evaluation resolves them. */
         check_rhs(
-          builtin_fun("float_mod"),
+          no_label(builtin_fun("float_mod")),
           "t. (float_mod)",
           enclosed(var("float_mod")),
         );
-        check_rhs(label("C"), "t.C", label("C"));
+        check_rhs(Label.label("C"), "t.C", Label.label("C"));
+        check(
+          Alcotest.string,
+          "the minus of a literal does not join the dot",
+          "t. (-5)",
+          print_seg(exp_to_segment(project(no_label(int(-5))))),
+        );
+        check(
+          Alcotest.string,
+          "a name in parentheses is no entry's label either",
+          "((x)=1)",
+          print_seg(
+            exp_to_segment(
+              tuple_entries([labeled'(no_label(var("x")), int(1))]),
+            ),
+          ),
+        );
       },
     ),
     test_case(
@@ -541,6 +637,357 @@ let tests = (
           "Match statement",
           "case x | A => 1| B => 2 end",
           serialized,
+        );
+      },
+    ),
+    /* A singleton tuple has no comma, so its `=` is the one tile that can
+       draw a mark on it, as on a value a cast failed on */
+    test_case(
+      "A labeled singleton tuple's = tile carries the tuple's id",
+      `Quick,
+      () => {
+        let tuple =
+          IdTagged.FreshGrammar.Exp.(tuple_entries([labeled("a", int(2))]));
+        let hidden_ascription = {
+          ...exp_to_segment_settings,
+          show_ascriptions: false,
+        };
+        List.iter(
+          [
+            ("alone", exp_to_segment(tuple)),
+            (
+              "under a hidden ascription",
+              ExpToSegment.exp_to_segment(
+                ~settings=hidden_ascription,
+                IdTagged.FreshGrammar.(
+                  Exp.asc(
+                    tuple,
+                    Typ.prod_entries([Typ.labeled("b", Typ.int())]),
+                  )
+                ),
+              ),
+            ),
+          ],
+          ~f=((name, segment)) =>
+          check(
+            list(string),
+            name,
+            [Id.to_string(Exp.rep_id(tuple))],
+            Segment.ids(segment)
+            |> List.filter(~f=Id.equal(Exp.rep_id(tuple)))
+            |> List.map(~f=Id.to_string),
+          )
+        );
+      },
+    ),
+    /* A malformed label, as `x + y` in `(x + y = 1)`, holds terms that
+       print with the parentheses they need */
+    test_case(
+      "A malformed label's terms are parenthesized",
+      `Quick,
+      () => {
+        let sum_times_3 =
+          IdTagged.FreshGrammar.Exp.(
+            bin_op(
+              Int(Times),
+              bin_op(Int(Plus), int(1), int(2)),
+              int(3),
+            )
+          );
+        let label =
+          IdTagged.FreshGrammar.Label.multi_hole([Exp(sum_times_3)]);
+        check(
+          string,
+          "tuple entry",
+          "((1 + 2) * 3=4)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(
+                tuple_entries([labeled'(label, int(4))])
+              ),
+            ),
+          ),
+        );
+        check(
+          string,
+          "projection",
+          "x. ((1 + 2) * 3)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(dot(var("x"), label)),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A label of several terms has grout between them",
+      `Quick,
+      () => {
+        let label =
+          IdTagged.FreshGrammar.(
+            Label.multi_hole([Exp(Exp.var("a")), Exp(Exp.var("b"))])
+          );
+        check(
+          string,
+          "tuple entry",
+          "(a  b=1)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(
+                tuple_entries([labeled'(label, int(1))])
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    /* parenthesize descends into labels wherever they are */
+    test_case(
+      "A malformed label's terms are parenthesized in every position",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sum_times_3 =
+          Exp.(
+            bin_op(
+              Int(Times),
+              bin_op(Int(Plus), int(1), int(2)),
+              int(3),
+            )
+          );
+        let bad_label = () => Label.multi_hole([Exp(sum_times_3)]);
+        let print_any = any =>
+          print_seg(
+            ExpToSegment.any_to_segment(
+              ~settings=exp_to_segment_settings,
+              any,
+            ),
+          );
+        check(
+          list(string),
+          "printed",
+          [
+            "f((1 + 2) * 3=4, _)",
+            "((1 + 2) * 3=x, y)",
+            "((1 + 2) * 3=Int, Int)",
+            "(a=Int, Int). ((1 + 2) * 3)",
+          ],
+          [
+            print_seg(
+              exp_to_segment(
+                IdTagged.fresh(
+                  Grammar.DeferredAp(
+                    Exp.var("f"),
+                    [
+                      Exp.labeled'(bad_label(), Exp.int(4)),
+                      Unlabeled(Exp.deferral(InAp)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            print_any(
+              Pat(
+                Pat.(
+                  tuple_entries([
+                    labeled'(bad_label(), var("x")),
+                    Unlabeled(var("y")),
+                  ])
+                ),
+              ),
+            ),
+            print_any(
+              Typ(
+                Typ.(
+                  prod_entries([
+                    labeled'(bad_label(), int()),
+                    Unlabeled(int()),
+                  ])
+                ),
+              ),
+            ),
+            print_any(
+              Typ(
+                Typ.(
+                  prod_projection(
+                    prod_entries([labeled("a", int()), Unlabeled(int())]),
+                    bad_label(),
+                  )
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+    /* parenthesize gives a singleton's = its tuple's ids; the = keeps its
+       own whitespace and shard mask */
+    test_case(
+      "A singleton's = keeps its secondary and incomplete mask",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let eq = () => {
+          let tag = IdTagged.IdTag.fresh();
+          {
+            ...tag,
+            secondary: (
+              [
+                {
+                  id: Id.mk(),
+                  content: Whitespace(" "),
+                },
+              ],
+              [],
+            ),
+            incomplete: [
+              (
+                List.hd_exn(tag.ids),
+                {
+                  present: [0],
+                  prefixes: [],
+                },
+              ),
+            ],
+          };
+        };
+        let kept = (eq: IdTagged.IdTag.t, eq': IdTagged.IdTag.t) =>
+          IdTagged.IdTag.equal_secondary_runs(eq.secondary, eq'.secondary)
+          && IdTagged.IdTag.equal_incomplete_tiles(
+               eq.incomplete,
+               eq'.incomplete,
+             );
+        let exp_eq = eq();
+        let exp =
+          IdTagged.fresh(
+            Tuple([Labeled(exp_eq, Label.label("a"), Exp.int(1))]):
+                                                                    Grammar.exp_term(
+                                                                    IdTagged.IdTag.t,
+                                                                    ),
+          );
+        let pat_eq = eq();
+        let pat =
+          IdTagged.fresh(
+            Grammar.Tuple([
+              Labeled(pat_eq, Label.label("a"), Pat.var("x")),
+            ]),
+          );
+        let typ_eq = eq();
+        let typ =
+          IdTagged.fresh(
+            Prod([Labeled(typ_eq, Label.label("a"), Typ.int())]):
+                                                                    Grammar.typ_term(
+                                                                    IdTagged.IdTag.t,
+                                                                    ),
+          );
+        let eq_of = entries =>
+          switch (entries) {
+          | [Grammar.Labeled(eq, _, _)] => eq
+          | _ => fail("expected one labeled entry")
+          };
+        let exp_eq' =
+          switch (
+            ExpToSegment.parenthesize(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              exp,
+            ).
+              term
+          ) {
+          | Tuple(entries) => eq_of(entries)
+          | _ => fail("expected a tuple")
+          };
+        let pat_eq' =
+          switch (
+            ExpToSegment.parenthesize_pat(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              pat,
+            ).
+              term
+          ) {
+          | Tuple(entries) => eq_of(entries)
+          | _ => fail("expected a tuple pattern")
+          };
+        let typ_eq' =
+          switch (
+            ExpToSegment.parenthesize_typ(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              typ,
+            ).
+              term
+          ) {
+          | Prod(entries) => eq_of(entries)
+          | _ => fail("expected a product")
+          };
+        check(
+          list(bool),
+          "expression, pattern, type",
+          [true, true, true],
+          [
+            kept(exp_eq, exp_eq'),
+            kept(pat_eq, pat_eq'),
+            kept(typ_eq, typ_eq'),
+          ],
+        );
+      },
+    ),
+    /* Patterns and types print their singletons the same way */
+    test_case(
+      "A singleton pattern or type's = tile carries the tuple's id",
+      `Quick,
+      () => {
+        let occurrences = (id, segment) =>
+          Segment.ids(segment)
+          |> List.filter(~f=Id.equal(id))
+          |> List.map(~f=Id.to_string);
+        let in_let = (p: Pat.t) =>
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(let_(p, empty_hole(), var("x"))),
+          );
+        let labeled_pat =
+          IdTagged.FreshGrammar.Pat.(
+            tuple_entries([labeled("a", var("x"))])
+          );
+        let unlabeled_pat = IdTagged.FreshGrammar.Pat.(tuple([var("x")]));
+        let labeled_typ =
+          IdTagged.FreshGrammar.Typ.(prod_entries([labeled("b", int())]));
+        List.iter(
+          [
+            (
+              "labeled pattern",
+              Pat.rep_id(labeled_pat),
+              in_let(labeled_pat),
+            ),
+            (
+              "unlabeled pattern",
+              Pat.rep_id(unlabeled_pat),
+              in_let(unlabeled_pat),
+            ),
+            (
+              "labeled type",
+              Typ.rep_id(labeled_typ),
+              TypToSegment.typ_to_segment(
+                ~settings=exp_to_segment_settings,
+                labeled_typ,
+              ),
+            ),
+          ],
+          ~f=((name, id, segment)) =>
+          check(
+            list(string),
+            name,
+            [Id.to_string(id)],
+            occurrences(id, segment),
+          )
         );
       },
     ),
@@ -867,7 +1314,12 @@ let tests = (
         {|1.23 . 4.56|},
         print_seg(
           exp_to_segment(
-            IdTagged.FreshGrammar.Exp.(dot(float(1.23), float(4.56))),
+            IdTagged.FreshGrammar.(
+              Exp.dot(
+                Exp.float(1.23),
+                Label.multi_hole([Exp(Exp.float(4.56))]),
+              )
+            ),
           ),
         ),
       )
@@ -1110,6 +1562,28 @@ let roundtrip_tests = (
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),
     roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
     roundtrip_test({|Label: backticked typ|}, {|1 : (`a`=Int)|}),
+    roundtrip_test({|Label: an expression|}, {|(x + y = 1)|}),
+    /* A `?` and a dropped hole print the same text, so count `?` tiles */
+    test_case({|Label: an explicit hole keeps its ?|}, `Quick, () =>
+      switch (Parser.to_term({|(? = 1)|}, ~root=Exp)) {
+      | Some(term) =>
+        let rec holes = (seg: Segment.t): int =>
+          List.sum(
+            (module Int),
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) =>
+                (List.equal(String.equal, Tile.label(t), ["?"]) ? 1 : 0)
+                + List.sum((module Int), t.children, ~f=holes)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => 0,
+          );
+        check(int, "? tiles", 1, holes(exp_to_segment_roundtrip(term)));
+      | None => fail("Failed to parse")
+      }
+    ),
     /* Unknown infix operators survive as MultiHole + op lexeme */
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
@@ -1449,6 +1923,24 @@ end|}),
       {|ModuleExp: nested module keyword|},
       {|module M = { module N = { let x = 1 } } in M|},
     ),
+    roundtrip_test({|ModuleExp: hole binder|}, {|module ? = 1 in 2|}),
+    roundtrip_test({|ModuleExp: LLM hole binder|}, {|module ?? = 1 in 2|}),
+    test_case("ModuleExp: an empty binder prints as grout", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "module \xc2\xbf = 1 in 2",
+        Printer.of_segment(
+          ~holes="\xc2\xbf",
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            IdTagged.FreshGrammar.(
+              Exp.(module_exp(MPat.empty_hole(), int(1), int(2)))
+            ),
+          ),
+        ),
+      )
+    ),
     /* Module: with module keyword item */
     roundtrip_test(
       {|Module: module keyword item|},
@@ -1596,7 +2088,10 @@ let roundtrip_defensive_paren_tests = (
           Fresh.Exp.(
             module_exp(
               Fresh.MPat.(
-                asc(var("M"), Fresh.Typ.(tup_label(label("a"), int())))
+                asc(
+                  var("M"),
+                  Fresh.Typ.(prod_entries([labeled("a", int())])),
+                )
               ),
               int(1),
               int(2),
@@ -2380,7 +2875,9 @@ let pad_ids_tests = (
             ),
           );
         let ids =
-          Exp.fresh(Tuple([case(1, 2), case(3, 4)]))
+          Exp.fresh(
+            Tuple([Unlabeled(case(1, 2)), Unlabeled(case(3, 4))]),
+          )
           |> exp_to_segment
           |> tile_ids;
         Alcotest.(check(int))(
@@ -2990,6 +3487,8 @@ let operator_hole_operand_tests = {
   let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
   let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
   let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
+  /* An expression where a label should be */
+  let no_label = e => IdTagged.FreshGrammar.Label.multi_hole([Exp(e)]);
   let typ_hole = (xs: list(Any.t)) =>
     Typ.fresh(Unknown(Hole(MultiHole(xs))));
   /* The annotations of a hole that is an application, and of its `(…)` */
@@ -3194,7 +3693,7 @@ let operator_hole_operand_tests = {
       prints_with_hole_as(
         "application first in a projected hole",
         "a. (f(y) -> z)",
-        Exp.fresh(Dot(evar("a"), arrow(f_y, evar("z")))),
+        Exp.fresh(Dot(evar("a"), no_label(arrow(f_y, evar("z"))))),
       ),
       /* A stranded `(…)` is an application: a type's binds tighter than a
          term's */
@@ -3228,7 +3727,23 @@ let operator_hole_operand_tests = {
       prints_with_hole_as(
         "stranded application, projected",
         "a. (1(2))",
-        Exp.fresh(Dot(evar("a"), exp_ap(int(1), int(2)))),
+        Exp.fresh(Dot(evar("a"), no_label(exp_ap(int(1), int(2))))),
+      ),
+      prints_with_hole_as(
+        "forms where a label should be",
+        "(a + b=1, (let x = 1 in x)=2)",
+        IdTagged.FreshGrammar.(
+          Exp.tuple_entries([
+            Exp.labeled'(
+              no_label(Exp.bin_op(Int(Plus), evar("a"), evar("b"))),
+              Exp.int(1),
+            ),
+            Exp.labeled'(
+              no_label(Exp.let_(Pat.var("x"), Exp.int(1), Exp.var("x"))),
+              Exp.int(2),
+            ),
+          ])
+        ),
       ),
       prints_with_hole_as(
         "sum after a type",
@@ -3251,7 +3766,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "type binder's pieces",
-        "typfun(a + b) * c -> 1",
+        "typfun (a + b) * c -> 1",
         {
           let hole = (op, l: TPat.t, r: TPat.t) =>
             TPat.fresh(MultiHole([TPat(l), TPat(r)]))
@@ -3316,7 +3831,13 @@ let operator_hole_operand_tests = {
       prints_with_hole_as(
         "operator as a pattern's label",
         "fun (?!:? =x) -> ()",
-        fun_(Pat.fresh(TupLabel(Pat.fresh(Invalid("!:")), var("x")))),
+        fun_(
+          IdTagged.FreshGrammar.(
+            Pat.tuple_entries([
+              Pat.labeled'(Label.invalid("!:"), Pat.var("x")),
+            ])
+          ),
+        ),
       ),
       prints_with_hole_as(
         "operator as a type's label",
@@ -3324,11 +3845,10 @@ let operator_hole_operand_tests = {
         Exp.fresh(
           Asc(
             int(1),
-            Typ.fresh(
-              TupLabel(
-                Typ.fresh(Unknown(Hole(Invalid("!:")))),
-                tvar("a"),
-              ),
+            IdTagged.FreshGrammar.(
+              Typ.prod_entries([
+                Typ.labeled'(Label.invalid("!:"), Typ.var("a")),
+              ])
             ),
           ),
         ),

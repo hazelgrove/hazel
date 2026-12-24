@@ -3,8 +3,25 @@
  * queries over statics/syntax; ProbePerform applies them. */
 open Language;
 
+/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`,
+ * a probe is on its value. Any other id is itself. */
+let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t =>
+  switch (
+    Statics.Map.lookup(id, info_map)
+    |> Option.bind(~f=Info.any_of)
+    |> Option.bind(~f=Any.value_at_eq(id))
+  ) {
+  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
+  | None => id
+  };
+
+/* The term at the caret, as probes see it */
+let indicated = (~info_map: Statics.Map.t, z: Zipper.t): option(Id.t) =>
+  Indicated.index(z) |> Option.map(~f=id => entry_to_value(id, info_map));
+
 let rec target_subterm_ids =
-        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) =>
+        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
+  let id = entry_to_value(id, info_map);
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
@@ -68,6 +85,7 @@ let rec target_subterm_ids =
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };
+};
 
 type probe_status =
   | Manual(list(Id.t))
@@ -97,7 +115,18 @@ let probe_status =
       );
     all_statics ? Statics(target_ids) : Manual(target_ids);
   } else if (List.exists(
-               ~f=id => Id.Map.mem(refractors.multis.ids, id),
+               ~f=
+                 id =>
+                   Id.Map.mem(refractors.multis.ids, id)
+                   /* Auto Probe's own anchor is not the user's to remove
+                      (it would come back at once, the focus gone): it counts
+                      as the line it is */
+                   && !
+                        List.mem(
+                          refractors.autoprobe_target,
+                          id,
+                          ~equal=Id.equal,
+                        ),
                target_ids,
              )) {
     Multi;
