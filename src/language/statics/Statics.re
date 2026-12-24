@@ -344,7 +344,10 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
-    let elab_term = elab_exp_node(elab_term);
+    /* Nobody reads the elaboration of a pass for a type alone, and clearing
+       it walks the types it carries, which such a pass is not to do: nested
+       proof types were then checked in quadratic work. */
+    let elab_term = only_type ? elab_term : elab_exp_node(elab_term);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
     let marks =
@@ -3292,7 +3295,8 @@ and upat_to_info_map =
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
-    let elab_term = elab_pat_node(elab_term);
+    /* As in uexp_to_info_map's add. */
+    let elab_term = only_type ? elab_term : elab_pat_node(elab_term);
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
     let mismatch =
