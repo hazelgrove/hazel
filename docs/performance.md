@@ -52,7 +52,7 @@ run does. It refuses pull requests from forks, because a run started by hand
 may write `dev`'s caches.
 
 Click into the check (its job summary) for the tables. A **PR comment** appears
-only when something changed significantly. It is one comment, edited on later
+only when something changed significantly, or nothing was measured (below). It is one comment, edited on later
 pushes: updated while the change persists, and marked resolved, with the old
 report collapsed, once a push that compared everything no longer shows it. If a
 later push makes a change significant again, the resolved comment is replaced
