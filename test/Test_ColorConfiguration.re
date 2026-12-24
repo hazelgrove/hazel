@@ -568,12 +568,13 @@ let render_theme_css = (): string => {
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
 
-   These are DEFAULTS. At startup the app evaluates the slide and writes every
-   one of these properties onto the document, so what a running editor shows
-   comes from the slide, not from this file. This is what the first frame uses,
-   before that happens, and what remains if the slide does not evaluate --
-   which is why it is the light scheme, byte-for-byte, rather than anything
-   hand-chosen.
+   These are the colors of the slide as committed, and the app embeds this file
+   to read them from it. At startup it writes every one of these properties
+   onto the document: with the values here, or, if the user has changed the
+   slide, with those their slide evaluates to. As a stylesheet this file is
+   what the first frame uses, before that happens, and what remains if a
+   changed slide does not evaluate -- which is why it is the light scheme,
+   byte-for-byte, rather than anything hand-chosen.
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
