@@ -269,21 +269,14 @@ let keep_textarea_focus = (): unit => {
     | None => ()
     }
   | _ =>
-    let fell_to_nothing =
-      switch (active) {
-      | None => true
-      | Some(el) =>
-        let id = Js.to_string(el##.id);
-        String.equal(Js.to_string(el##.tagName), "BODY")
-        || String.equal(id, "page")
-        || String.equal(id, "clipboard-shim");
-      };
     switch (kept_textarea^) {
     | Some(TextAreaFocus(id, start, finish, direction))
         /* A press elsewhere (e.g. on the blank editor area) is a deliberate
            blur, not a vdom drop: let focus go. */
         when
-          fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
+          fell_to_nothing(active)
+          && ! blur_expected^
+          && ! textarea_pressed_elsewhere^ =>
       switch (
         JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
@@ -300,7 +293,7 @@ let keep_textarea_focus = (): unit => {
     | Some(TextAreaFocus(_))
     | Some(EditorFocus)
     | None => kept_textarea := None
-    };
+    }
   };
 };
 
