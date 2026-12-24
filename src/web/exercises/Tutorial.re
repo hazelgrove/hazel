@@ -207,6 +207,11 @@ let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
     }
   };
 
+let unstitch = (eds: p('a), cells: stitched('a)): p('a) =>
+  List.fold(positioned_editors(eds), ~init=eds, ~f=(eds, (pos, _)) =>
+    put_main_editor(~selection=pos, eds, get_stitched(pos, cells))
+  );
+
 let wrap = (term, editor: Editor.t): TermItem.t => {
   term,
   editor,

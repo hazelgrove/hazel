@@ -38,9 +38,11 @@ type select =
   | SetFocus(Util.Direction.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
-  | Capture(Language.Sample.Capture.t, option(Util.Id.t))
-  | TogglePin(Language.CallStack.t)
-  | SetIndex(int)
+  | Capture(Language.Sample.Capture.t)
+  /* a call, by the ids of the applications that lead to it, innermost first */
+  | TogglePin(list(Util.Id.t))
+  /* a call on the focus bar; the top level is [] */
+  | MoveTo(list(Util.Id.t))
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type chooser =
@@ -95,8 +97,9 @@ type probe =
   | ToggleManual
   | ToggleAuto
   | ToggleStatics
-  | StepInto(Language.CallStack.t, Language.CallStack.frame)
-  | Pin(Language.CallStack.t, Util.Id.t)
+  /* the call of this frame, made in that call */
+  | StepInto(list(Util.Id.t), Language.CallStack.frame)
+  | Pin(list(Util.Id.t))
   | RemoveAll;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
@@ -162,5 +165,7 @@ module Result: {
   type t('success) = Util.Result.t('success, Failure.t);
 };
 let is_edit: t => bool;
+/* An edit of the program itself, which the probe actions are not. */
+let is_program_edit: t => bool;
 let is_historic: t => bool;
 let should_animate: t => bool;

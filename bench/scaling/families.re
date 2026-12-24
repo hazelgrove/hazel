@@ -57,6 +57,26 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
+/* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
+   let f : Int -> T = fun x -> C0(L(x)) in
+   let xs : [T] = [f(1000), f(1001), ...] in xs
+   n constructors and 4n expressions expected to be a T, each of a type that is
+   known. What statics asks about an expected type at each expression must not
+   go through all of it: work would grow as n^2. No tuple in T, so that asking
+   whether it has labels goes all the way (#2782). Calls rather than
+   constructors, whose own statics goes through T at each of them, and four
+   for each, so that they outweigh the definition of T, which also grows a
+   little faster than n: so its largest size is 16. */
+let sum_type_values = (n: int): string =>
+  "type A = Int in\ntype B = + L(A) + R(A) in\ntype T ="
+  ++ repeat(n, i => Printf.sprintf(" + C%d(B)", i))
+  ++ " in\nlet f : Int -> T = fun x -> C0(L(x)) in\nlet xs : [T] = ["
+  ++ String.concat(
+       ", ",
+       List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
+     )
+  ++ "] in\nxs";
+
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -75,6 +95,15 @@ let nested_lets = (n: int): string =>
          Printf.sprintf(" in x%d + %s", i, lit(i));
        },
      );
+
+/* (l0=1000, l1=1001, ...) */
+let labeled_tuple = (n: int): string =>
+  "("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=%s", i, lit(i))),
+     )
+  ++ ")";
 
 /* let f0 = fun x : Int -> if x < 1 then 1000 else (let f1 = ... in f1(1))
      + f0(x - 1) in f0(1)
@@ -103,6 +132,12 @@ let all: list(t) = [
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+  },
+  {
+    name: "values of a sum type",
+    text: sum_type_values,
+    edit_after: n => lit(2 * n),
+    largest: 16,
   },
   {
     name: "function chain",
@@ -151,6 +186,12 @@ let all: list(t) = [
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+  },
+  {
+    name: "labeled tuple",
+    text: labeled_tuple,
+    edit_after: middle_lit,
+    largest: 256,
   },
   {
     name: "nested recursive",

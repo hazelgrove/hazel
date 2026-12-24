@@ -114,6 +114,17 @@ module Model = {
     | ProgramResult.ResultFail(_) => false
     };
 
+  /* The run that `dynamics` come from. A result that has just arrived is not
+     in them until `calculate` makes it old. */
+  let run = (model: t): Dynamics.run =>
+    switch (model.result) {
+    | NewValue(_)
+    | OldValue(ProgramResult.ResultPending(_)) => Unsettled
+    | OldValue(ProgramResult.ResultFail(_)) => Stopped
+    | OldValue(ProgramResult.ResultOk(_)) =>
+      Finished(Calc.get_saved(Sample.no_targets, model.cached_targets))
+    };
+
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
 
@@ -461,6 +472,7 @@ module Update = {
                    ~is_dynamic_term=true,
                    ~stitch=_ => exp,
                    ~dynamics=Dynamics.Map.empty,
+                   ~run=Unsettled,
                    ~is_edited=is_edited || result_changed,
                    editor,
                  ),

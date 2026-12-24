@@ -13,6 +13,9 @@ and incr_eval = IncrEval.t(t);
 type effect =
   | RecordTest(TestMap.instance_report)
   | RecordStackFrame(option(string), option(DHExp.t), option(Util.Id.t))
+  /* The argument of a partial application, which is the one written at the
+     call, if this comes to a call (RecordStackFrame) */
+  | RecordPartialArg(DHExp.t)
   | RecordPatMatch({
       pat: Pat.t,
       rhs: DHExp.t,

@@ -9,7 +9,8 @@ type t = {
   error_ids: list(Id.t),
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
-  targets: Sample.targets /* Maps expr/pat IDs to capture specs for sampling */
+  targets: Sample.targets, /* Maps expr/pat IDs to capture specs for sampling */
+  outdated: bool /* See CachedStatics.rei */
 };
 
 let empty: t = {
@@ -26,6 +27,7 @@ let empty: t = {
   warning_ids: [],
   completion: None,
   targets: Sample.no_targets,
+  outdated: false,
 };
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
@@ -131,6 +133,7 @@ let init_from_term =
     warning_ids,
     completion: None,
     targets,
+    outdated: false,
   };
 };
 

@@ -484,19 +484,16 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          | Some((m, _, right, _)) when slot_lo == m => right
+          /* It was molded for the slot that it is taken out of. */
+          | Some((m, _, right, _)) when slot_lo == m =>
+            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
               slot_id := Id.next(slot_id^);
-              [
-                Piece.Grout({
-                  id: slot_id^,
-                  shape: Convex,
-                }),
-              ];
+              [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
         },
@@ -854,7 +851,7 @@ let opener_schedule =
         | [(j, tok, id)] =>
           let debris =
             switch (List.nth(subseg, j + 1)) {
-            | Some(Piece.Grout({ id, shape: Concave })) => Some(id)
+            | Some(Piece.Grout({ id, shape: Concave, _ })) => Some(id)
             | _ => None
             };
           Some((
@@ -2225,7 +2222,7 @@ let rec complete_segment =
       seg_with_shards
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
-    /* Reassemble to combine same-ID shards; remold to get correct
+    /* Reassemble to combine same-ID shards; settle to get correct
        molds. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
        top-level pass never revisits. */
@@ -2242,7 +2239,8 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled = deep_reassemble(regrouted) |> Segment.remold(_, sort);
+    let reassembled =
+      Segment.settle(~was=seg, deep_reassemble(regrouted), sort);
 
     /* Regrout again: remold may have changed shapes */
     let completed_seg =
@@ -2397,6 +2395,7 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
+  let seg = Segment.take_back(seg);
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
