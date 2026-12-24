@@ -5859,28 +5859,33 @@ and meet_terms =
       let+ compared =
         Option.all(List.map2_exn(items1, read1, ~f=compare_item));
       /* An item keeps its form, and its type as written where the meet is that.
-         If a type member's definition is another now, a reference to it no
-         longer says what it did, so the type is given as read on its own. */
-      let same_types =
-        List.for_all(compared, ~f=((_, item, met: option(met))) =>
-          switch (item.term, met) {
-          | (SigType(_), Some({ left, _ })) => left
-          | (SigType(_), None)
-          | (
-              SigLet(_) | SigModule(_) | Invalid(_) | EmptyHole | MultiHole(_),
-              _,
-            ) =>
-            true
-          }
+         If an earlier member's type is another now (a type member, or a module
+         or value member a later path goes through), a reference to it no longer
+         says what it did, so later items are given as read on their own. */
+      let (_, items) =
+        List.fold_map(
+          compared,
+          ~init=true,
+          ~f=(same_before, (written, item, met: option(met))) => {
+            let same_after =
+              same_before
+              && (
+                switch (item.term, met) {
+                | (SigType(_) | SigLet(_) | SigModule(_), Some({ left, _ })) => left
+                | (SigType(_) | SigLet(_) | SigModule(_), None)
+                | (Invalid(_) | EmptyHole | MultiHole(_), _) => true
+                }
+              );
+            let out =
+              switch (met) {
+              | None => None
+              | Some({ left: true, _ }) when same_before => Some(written)
+              | Some({ ty, _ }) => Some(Sig.map_typ(_ => ty, item))
+              };
+            (same_after, out);
+          },
         );
-      let items =
-        List.filter_map(compared, ~f=((written, item, met: option(met))) =>
-          switch (met) {
-          | None => None
-          | Some({ left: true, _ }) when same_types => Some(written)
-          | Some({ ty, _ }) => Some(Sig.map_typ(_ => ty, item))
-          }
-        );
+      let items = List.filter_opt(items);
       let hole = hole1 && hole2 ? [TempGrammar.Sig.empty_hole()] : [];
       whole(
         Sig(
