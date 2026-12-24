@@ -781,9 +781,14 @@ let compound_defs: FormLabel.t => list((family, Mold.t)) = {
   label => Option.value(Hashtbl.find(tbl, label), ~default=[]);
 };
 
-/* Whether there is a compound form with this label, at any sort */
-let is_compound = (label: FormLabel.t): bool =>
-  !List.is_empty(compound_defs(label));
+/* Whether there is a compound form with this label where the sort is wanted. A
+ * module's member can be an expression. */
+let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
+  List.exists(compound_defs(label), ~f=((_, mold)) =>
+    Sort.equal(mold.out, sort)
+    || Sort.equal(mold.out, Exp)
+    && Sort.equal(sort, Mod)
+  );
 
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix

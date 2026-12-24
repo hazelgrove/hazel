@@ -1370,61 +1370,118 @@ let presplit_orphans = (seg: t): t =>
      );
 
 /* A delimiter whose form has lost its first token, and which is a form by
- * itself too (the `=` of a label, the `->` of a type, `>`), is that again, as
- * reading the text anew makes it: the `=` that a `let` took is a label's once
- * the word is `letter`. Should the word be a `let` again, `rescan` finds the
- * `=` by its text. `opened` has the forms around that have their first token. */
-let set_free = (~opened: list(Id.t), seg: t): t => {
+ * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
+ * again, as reading the text anew makes it: the `=` that a `let` took is a
+ * label's once the word is `letter`. Should the word be a `let` again, `rescan`
+ * finds the `=` by its text. `opened` has the forms around that have their
+ * first token, and `sort` is that of the place. The molds are to be right. */
+let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
-  let rec go = (opened, acc: t, seg: t): t =>
+  let freed = ref(false);
+  let next_sort = (sort, t: Tile.t) =>
+    is_unmolded(t) ? sort : snd(Tile.nibs(t)).sort;
+  let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Tile(t), ...tl] when is_lost(opened, t) =>
       let token = Tile.token(t, Tile.l_shard(t));
-      Form.is_compound([token])
-        ? {
-          let (form, sort) = Form.classify_label(t.sort, [token]);
-          let free =
-            Piece.Tile({
-              id: Id.mk(),
-              form,
-              sort,
-              shards: [0],
-              children: [],
-            });
-          let rest =
-            switch (t.shards, t.children) {
-            | ([_, ...shards], [child, ...children]) =>
-              child
-              @ [
-                Piece.Tile({
-                  ...t,
-                  shards,
-                  children,
-                }),
-              ]
-            | (_, []) => []
-            | ([], _) => raise(Tile.Empty_tile)
-            };
-          go(opened, [free, ...acc], rest @ tl);
-        }
-        : go(opened, [Tile(t), ...acc], tl);
+      if (Form.is_compound([token], sort)) {
+        freed := true;
+        let (form, own_sort) = Form.classify_label(sort, [token]);
+        let free: Tile.t = {
+          id: Id.mk(),
+          form,
+          sort: own_sort,
+          shards: [0],
+          children: [],
+        };
+        let rest =
+          switch (t.shards, t.children) {
+          | ([_, ...shards], [child, ...children]) =>
+            child
+            @ [
+              Piece.Tile({
+                ...t,
+                shards,
+                children,
+              }),
+            ]
+          | (_, []) => []
+          | ([], _) => raise(Tile.Empty_tile)
+          };
+        go(opened, next_sort(sort, free), [Tile(free), ...acc], rest @ tl);
+      } else {
+        go(opened, next_sort(sort, t), [Tile(t), ...acc], tl);
+      };
     | [Tile(t) as p, ...tl] =>
-      go(Tile.is_complete(t) ? opened : [t.id, ...opened], [p, ...acc], tl)
+      go(
+        Tile.is_complete(t) ? opened : [t.id, ...opened],
+        next_sort(sort, t),
+        [p, ...acc],
+        tl,
+      )
     | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-      go(opened, [p, ...acc], tl)
+      go(opened, sort, [p, ...acc], tl)
     };
-  List.exists(
-    seg,
-    ~f=
-      fun
-      | Piece.Tile(t) => is_lost(opened, t)
-      | Secondary(_)
-      | Grout(_)
-      | Projector(_) => false,
-  )
-    ? go(opened, [], seg) : seg;
+  if (List.exists(tiles(seg), ~f=is_lost(opened))) {
+    let seg' = go(opened, sort, [], seg);
+    freed^ ? seg' : seg;
+  } else {
+    seg;
+  };
+};
+
+/* For who completes the program: a form that lost its first token, and has a
+ * later one that is nothing by itself, takes back what `set_free` took from
+ * between: with the `in`, the `=` in `le x = 1 in x` is a `let`'s. */
+let take_back = (seg: t): t => {
+  let owes = (t: Tile.t) =>
+    Tile.l_shard(t) > 1
+    && !
+         List.exists(
+           seg,
+           ~f=
+             fun
+             | Piece.Tile(t') =>
+               Id.equal(t'.id, t.id) && Tile.l_shard(t') < Tile.l_shard(t)
+             | Secondary(_)
+             | Grout(_)
+             | Projector(_) => false,
+         );
+  let owed_by = (t: Tile.t): Tile.t => {
+    ...t,
+    shards: [Tile.l_shard(t) - 1],
+    children: [],
+  };
+  /* From right to left, the innermost form first */
+  let (_, seg', taken) =
+    List.fold_right(
+      seg, ~init=([], [], false), ~f=(p: Piece.t, (owed, acc, taken)) =>
+      switch (p, owed) {
+      | (Tile(t), [shard, ...owed])
+          when
+            Poly.equal(
+              Tile.label(t),
+              [Tile.token(shard, Tile.l_shard(shard))],
+            ) => (
+          Tile.l_shard(shard) > 1 ? [owed_by(shard), ...owed] : owed,
+          [Piece.Tile(shard), ...acc],
+          true,
+        )
+      | (Tile(t), _) when owes(t) => (
+          [owed_by(t), ...owed],
+          [p, ...acc],
+          taken,
+        )
+      | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => (
+          owed,
+          [p, ...acc],
+          taken,
+        )
+      }
+    );
+  taken ? reassemble(seg') : seg;
 };
 
 let rescan = (seg: t): t => {
