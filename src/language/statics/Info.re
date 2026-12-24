@@ -763,59 +763,128 @@ let get_binding_site = (info: t): option(Id.t) => {
       }
     };
   };
-  switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
-  /* A capitalized name that statics found to be a variable, a module: its
-     class says so, whatever constructors share the name. */
-  | InfoExp({
-      cls: Exp(Var),
-      user_term: { term: Constructor(name, _), _ },
-      ctx,
-      _,
-    }) =>
+  let var_binding_id = (ctx, name) =>
     switch (Ctx.lookup_value(ctx, name)) {
     | Some(Variable({ id, _ })) =>
       Id.equal(id, Id.invalid) ? None : Some(id)
     | Some(Constructor(_))
     | None => None
+    };
+  switch (info) {
+  | InfoExp({ user_term: { term, _ }, cls, ctx, ana, syn_ty, _ }) =>
+    switch (term) {
+    | Var(name) => var_binding_id(ctx, name)
+    /* A capitalized name that statics found to be a variable, a module: its
+       class says so, whatever constructors share the name. */
+    | Constructor(name, _) when Cls.equal(cls, Exp(Var)) =>
+      var_binding_id(ctx, name)
+    | Constructor(name, _) => ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     }
-  | InfoExp({
-      user_term: { term: Constructor(name, _), _ },
-      ctx,
-      ana,
-      syn_ty,
-      _,
-    }) =>
-    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
-  | InfoPat({
-      user_term: { term: Constructor(name, _), _ },
-      ctx,
-      ana,
-      syn_ty,
-      _,
-    }) =>
-    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
-  /* A Var where a constructor is expected is that constructor's own
-     binding site in a sum, not a reference to a type variable */
-  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
-      when typ_is_constructor_expected(typ_info) =>
-    None
-  /* At a single dot the root can only name a value. */
-  | InfoTyp({
-      user_term: { term: Var(name), _ },
-      expects: ProjectionExpected,
-      ctx,
-      _,
-    }) =>
-    let* { id, _ } = Ctx.lookup_var_named(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoPat({ user_term: { term, _ }, ctx, ana, syn_ty, _ }) =>
+    switch (term) {
+    | Constructor(name, _) => ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Qualified(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | TypeParams(_)
+    | Asc(_) => None
+    }
+  | InfoTyp({ user_term: { term, _ }, expects, ctx, _ } as typ_info) =>
+    switch (term) {
+    /* A Var where a constructor is expected is that constructor's own
+       binding site in a sum, not a reference to a type variable */
+    | Var(_) when typ_is_constructor_expected(typ_info) => None
+    /* At a single dot the root can only name a value. */
+    | Var(name) =>
+      switch (expects) {
+      | ProjectionExpected =>
+        let* { id, _ } = Ctx.lookup_var_named(ctx, name);
+        Id.equal(id, Id.invalid) ? None : Some(id);
+      | TypeExpected
+      | AnyKindExpected
+      | ProductExpected
+      | EntryExpected
+      | VariantExpected(_, _)
+      | ConstructorExpected(_) =>
+        let* id = Ctx.lookup_tvar_id(ctx, name);
+        Id.equal(id, Id.invalid) ? None : Some(id);
+      }
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_)
+    | Path(_) => None
+    }
   | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
