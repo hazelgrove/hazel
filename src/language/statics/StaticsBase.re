@@ -648,8 +648,18 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
       ),
     )
     |> Typ.temp
-  /* A type written on a part of any other pattern is a cast of that part. */
-  | _ => ty
+  /* No type is written on these. One written on a part of any but a tuple is
+     a cast of that part, and a tuple gets here only where the definition's type
+     has no entry for each of its own. */
+  | (
+      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
+      ListLit(_) |
+      Constructor(_) |
+      Cons(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) => ty
   };
 
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
