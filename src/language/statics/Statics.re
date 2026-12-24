@@ -117,6 +117,8 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
 /* The parts of `e` that its type does not depend on, so that a pass for the
    type alone leaves them out. This is the one place that says so: a rule goes
    to its parts as ever, and its `go` does nothing at these.
+   `go` knows them by object, not by place. That is enough, as no term has one
+   object in two places: substitution copies a value wherever it puts it.
 
    It lists the parts that are checked against a type written elsewhere. A
    labeled tuple type written there has the part looked at twice, once for its

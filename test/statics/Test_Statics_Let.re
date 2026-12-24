@@ -50,7 +50,9 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
    those with a proof type or a derivation, which AtOnce has to type, took ten
    times as long to read as to check. */
 let nested = (~depth, level): Exp.t => {
-  /* No type, wherever it stands, as a name in `Int (inner)` would be. */
+  /* No type, wherever it stands, as a name in `Int (inner)` would be. But a
+     let takes in all that follows it, as the `, 1` of `(inner, 1)`, which would
+     be lost with it: only one with no more than its `1` is replaced. */
   let inner = "let inner = 1 in 1";
   let put = (outer, held) => {
     let places = ref(0);
@@ -59,7 +61,7 @@ let nested = (~depth, level): Exp.t => {
         ~f_exp=
           (continue, e) =>
             switch (Language.Exp.term_of(e)) {
-            | Let({ term: Var("inner"), _ }, _, _) =>
+            | Let({ term: Var("inner"), _ }, _, { term: Atom(_), _ }) =>
               places := places^ + 1;
               held;
             /* Any other expression may have it inside. */
@@ -376,24 +378,13 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   go(size) >|= sp("type T = (a=?) in %s");
 };
 
-/* As a slide's text is parsed. Typing it in, as parse_exp does, takes most of
-   the time of a law over many programs. */
-let parse_quickly = (code: string): Exp.t =>
-  switch (
-    Haz3lcore.PersistentZipper.parse_text(~source="test", ~root=Exp, code)
-  ) {
-  | Some(zipper) =>
-    Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term
-  | None => Alcotest.fail("Failed to parse expression: " ++ code)
-  };
-
 let qcheck_type_only_agrees =
   QCheck.Test.make(
     ~name="a pass for the type alone gives the full pass's type",
     ~count=100,
     QCheck.make(~print=Fn.id, QCheck.Gen.(int_range(1, 5) >>= gen_labeled)),
     code =>
-    switch (type_only_disagreements(parse_quickly(code))) {
+    switch (type_only_disagreements(AtOnce.exp(code))) {
     | [] => true
     | [_, ..._] as found =>
       QCheck.Test.fail_report(String.concat(~sep="\n", found))
@@ -801,7 +792,7 @@ let tests = (
           "lets annotated with a labeled tuple that is unknown in part",
           (i, inner) =>
             Printf.sprintf(
-              "let y%d : (a=(Int, ?)) = (%s, 1) in let (y, _) = y%d.a in y",
+              "let y%d : (a=(Int, ?)) = ((%s), 1) in let (y, _) = y%d.a in y",
               i,
               inner,
               i,
