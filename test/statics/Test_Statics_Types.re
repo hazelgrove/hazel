@@ -191,22 +191,6 @@ let derive_typ_tests = [
   ),
   /* Unknown(EmptyHole) */
   test_case(
-    "EmptyHole under LabelExpected => EmptyLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Unknown(Hole(EmptyHole)) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Empty label",
-        ([], Some(Message.EmptyLabel)),
-        status,
-      );
-    },
-  ),
-  test_case(
     "EmptyHole under TypeExpected => Type(ty)",
     `Quick,
     () => {
@@ -293,8 +277,10 @@ let derive_typ_tests = [
           ctx0,
           {
             name: TyVar.of_written("T"),
+            in_term: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
+            typ_kind: TypKind.Type,
           },
         );
       let ty = Var(TyVar.of_written("T")) |> Typ.temp;
@@ -303,22 +289,6 @@ let derive_typ_tests = [
         typ_status_testable,
         "Abstract type variable",
         ([], Some(Message.Type(Var(TyVar.of_written("T")) |> Typ.temp))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Var non-label under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel",
-        ([Mark.TypWantLabel], None),
         status,
       );
     },
@@ -389,96 +359,6 @@ let derive_typ_tests = [
     },
   ),
   test_case(
-    "Label under LabelExpected Unique => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Label ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (present) => Duplicate",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let dupes = ["a", "b"];
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, dupes), ty);
-      check(
-        typ_status_testable,
-        "Duplicate label",
-        ([Mark.DuplicateLabel("a", ty)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (absent) => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, ["x"]), ty);
-      check(
-        typ_status_testable,
-        "WantLabel when not expected duplicate",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (included) => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["p", "q"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Projection ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (not included) => InvalidLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let labels = ["x", "y"];
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(labels)),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Invalid projection label",
-        ([Mark.InvalidLabel("p", labels)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
     "Label under ConstructorExpected => WantConstructorFoundType",
     `Quick,
     () => {
@@ -531,42 +411,6 @@ let derive_typ_tests = [
     },
   ),
   test_case(
-    "Other type under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel for non-label",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Other type under LabelProjectionExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["a"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "WantLabel for non-label (projection)",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
     "Other type under ConstructorExpected => WantConstructorFoundType",
     `Quick,
     () => {
@@ -581,6 +425,62 @@ let derive_typ_tests = [
         "Constructor expected elsewhere",
         ([Mark.TypWantConstructorFoundType(ty)], None),
         status,
+      );
+    },
+  ),
+  test_case(
+    "Parens and Projector under VariantExpected/ConstructorExpected => WantConstructorFoundType",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Var(TyVar.of_written("Some")) |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          proj_ty,
+        ),
       );
     },
   ),
@@ -615,6 +515,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) => acc
     }
   );
@@ -1425,20 +1326,28 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.int()),
     ),
     test_case(
-      "Type parse failure",
+      "Type application kind failure",
       `Quick,
       () => {
-        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics
+        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics.
+        // With type-level application syntax, it is now a kind error rather than a parse failure.
         let exp = parse_exp("type x = Int(Float) in let y : x =  1");
         let s = statics(exp);
-
-        let errors = errors(s) |> List.map(~f=((_, ms)) => Marks(ms));
+        let marks = errors(s) |> List.map(~f=snd) |> List.concat;
 
         check(
-          list(testable_issue),
-          "Has parse failure error",
-          [Marks([Mark.TypParseFailure])],
-          errors,
+          bool,
+          "Has kind error",
+          true,
+          List.exists(
+            ~f=
+              mark =>
+                equal_mark(
+                  mark,
+                  Mark.TypParamApplyNonArrowKind(TypKind.Type),
+                ),
+            marks,
+          ),
         );
       },
     ),

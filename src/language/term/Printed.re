@@ -2,7 +2,7 @@ open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
    when these are the same. What it loses is dropped (parentheses, projectors,
-   dynamic errors, closures, a function's name, a constructor's type), and what
+   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
    prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
    named apart first, as the printer does it, so every name below is the one
@@ -55,38 +55,46 @@ let form = (any: Any.t): Any.t => {
     lexeme: None,
   };
 
-  /* A labeled field `a=e` is a field of the tuple, or an argument of the
-     partial application, that it stands directly in (`~field`). Anywhere
-     else, in parentheses too, it is a tuple of that one field:
-     `((a=1), 2)` holds a tuple and `(a=1, 2)` doesn't. */
-  let rec exp = (~field=false, continue, e: Exp.t): Exp.t => {
+  /* An entry alone in a tuple needs a label or the mark `_=` in print, or the
+     tuple's parentheses would only group: without either it gets the mark. */
+  let marked = (annotation: IdTagged.IdTag.t, value) => {
+    let annotation = without_token(annotation);
+    Grammar.Labeled(
+      annotation,
+      {
+        term: ExplicitNonlabel,
+        annotation,
+      },
+      value,
+    );
+  };
+
+  let label = (continue, l: Label.t): Label.t =>
+    switch (l.term) {
+    | EmptyHole
+    | MultiHole(_) => continue(l)
+    | Invalid(_)
+    | Label(_)
+    | ExplicitNonlabel =>
+      continue({
+        ...l,
+        annotation: without_token(l.annotation),
+      })
+    };
+
+  let rec exp = (continue, e: Exp.t): Exp.t => {
     let rewrap = (term: Exp.term): Exp.t => {
       term,
       annotation: without_token(e.annotation),
     };
-    let fields = List.map(~f=exp(~field=true, continue));
     switch (e.term) {
     | Parens(x)
-    | Projector(_, x) => exp(continue, x)
+    | Projector(_, x)
     | DynamicErrorHole(x, _)
     | Closure(_, x)
-    | Filter(Residue(_), x) => exp(~field, continue, x)
-    | TupLabel(_) =>
-      field
-        ? continue(rewrap(e.term))
-        : rewrap(Tuple([continue(rewrap(e.term))]))
-    | Tuple([x]) =>
-      switch (exp(~field=true, continue, x)) {
-      | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
-      /* Whatever else is alone in a tuple needs the mark `_=` in print, or
-         its parentheses would only group. */
-      | x =>
-        let nonlabel = rewrap(Deferral(OutsideAp));
-        rewrap(Tuple([rewrap(TupLabel(nonlabel, x))]));
-      }
-    | Tuple(xs) => rewrap(Tuple(fields(xs)))
-    | DeferredAp(f, args) =>
-      rewrap(DeferredAp(exp(continue, f), fields(args)))
+    | Filter(Residue(_), x) => exp(continue, x)
+    | Tuple([Unlabeled(x)]) =>
+      continue(rewrap(Tuple([marked(e.annotation, x)])))
     /* An ascription is the only way to write the argument's type. */
     | Fun(p, body, Some(t), _) =>
       let p: Pat.t = {
@@ -99,7 +107,6 @@ let form = (any: Any.t): Any.t => {
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | BuiltinFun(f) => rewrap(Var(f))
-    | ExplicitNonlabel
     | Deferral(_) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
@@ -110,7 +117,8 @@ let form = (any: Any.t): Any.t => {
     | Undefined
     | DrvQuote(_)
     | ListLit(_)
-    | Label(_)
+    | Tuple(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -122,6 +130,7 @@ let form = (any: Any.t): Any.t => {
     | Use(_)
     | Ap(_)
     | TypAp(_)
+    | DeferredAp(_)
     | If(_)
     | Seq(_)
     | Test(_)
@@ -137,7 +146,7 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
-  let rec pat = (~field=false, continue, p: Pat.t): Pat.t => {
+  let rec pat = (continue, p: Pat.t): Pat.t => {
     let rewrap = (term: Pat.term): Pat.t => {
       term,
       annotation: without_token(p.annotation),
@@ -145,20 +154,9 @@ let form = (any: Any.t): Any.t => {
     switch (p.term) {
     | Parens(x)
     | Projector(_, x) => pat(continue, x)
-    | TupLabel(_) =>
-      field
-        ? continue(rewrap(p.term))
-        : rewrap(Tuple([continue(rewrap(p.term))]))
-    | Tuple([x]) =>
-      switch (pat(~field=true, continue, x)) {
-      | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
-      /* Whatever else is alone in a tuple is marked, as in an expression. */
-      | x => rewrap(Tuple([rewrap(TupLabel(rewrap(Wild), x))]))
-      }
-    | Tuple(xs) =>
-      rewrap(Tuple(List.map(~f=pat(~field=true, continue), xs)))
+    | Tuple([Unlabeled(x)]) =>
+      continue(rewrap(Tuple([marked(p.annotation, x)])))
     | Constructor(c, _) => rewrap(Constructor(c, None))
-    | ExplicitNonlabel => rewrap(Wild)
     | Atom(a) => rewrap(Atom(atom(a)))
     | EmptyHole
     | MultiHole(_) => continue(p)
@@ -167,13 +165,36 @@ let form = (any: Any.t): Any.t => {
     | ListLit(_)
     | Cons(_)
     | Var(_)
-    | Label(_)
+    | Tuple(_)
+    | LabelLit(_)
     | Ap(_)
     | Asc(_) => continue(rewrap(p.term))
     };
   };
 
-  let rec typ = (~field=false, continue, t: Typ.t): Typ.t => {
+  /* The payload of a constructor written as the application of a type: its
+     arguments are a tuple, and nothing is deferred. */
+  let payload = (arg: Typ.t): Typ.t => {
+    let arg =
+      TypDeferral.map_slots(arg, ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          }
+          : slot
+      );
+    switch (arg.term) {
+    | TypTuple(args) => {
+        ...arg,
+        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
+      }
+    /* Any other is one argument. */
+    | _ => arg
+    };
+  };
+
+  let rec typ = (continue, t: Typ.t): Typ.t => {
     let rewrap = (term: Typ.term): Typ.t => {
       term,
       annotation: without_token(t.annotation),
@@ -186,10 +207,18 @@ let form = (any: Any.t): Any.t => {
          applied, and as a bad entry whatever else it is. */
       | BadEntry({ term: Var(name), _ }) =>
         Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
+      | BadEntry({ term: TypParamAp({ term: Var(name), _ }, arg), _ }) =>
+        Variant(
+          TyVar.written(name),
+          ConstructorMap.empty_variant_ann,
+          Some(typ(continue, payload(arg))),
+        )
       | BadEntry(t) =>
         switch (typ(continue, t)) {
-        /* A name in parentheses is something else, so these stay. */
-        | { term: Var(_), _ } as name => BadEntry(rewrap(Parens(name)))
+        /* A name in parentheses, alone or applied, is something else, so these
+           stay. */
+        | { term: Var(_) | TypParamAp({ term: Var(_), _ }, _), _ } as name =>
+          BadEntry(rewrap(Parens(name)))
         /* Whatever else it is, its parentheses tell nothing. */
         | t => BadEntry(t)
         }
@@ -197,17 +226,21 @@ let form = (any: Any.t): Any.t => {
     switch (t.term) {
     | Parens(x)
     | Projector(_, x) => typ(continue, x)
-    | TupLabel(_) =>
-      field
-        ? continue(rewrap(t.term))
-        : rewrap(Prod([continue(rewrap(t.term))]))
-    | Prod([x]) =>
-      switch (typ(~field=true, continue, x)) {
-      | { term: TupLabel(_), _ } as x => rewrap(Prod([x]))
-      /* Whatever else is alone in a tuple is marked, as in an expression. */
-      | x => rewrap(Prod([rewrap(TupLabel(rewrap(ExplicitNonlabel), x))]))
-      }
-    | Prod(xs) => rewrap(Prod(List.map(~f=typ(~field=true, continue), xs)))
+    | Prod([Unlabeled(x)]) =>
+      continue(rewrap(Prod([marked(t.annotation, x)])))
+    | Prod(entries) =>
+      let formed = continue(rewrap(t.term));
+      switch (formed.term) {
+      | Prod(formed_entries) =>
+        /* `((?), Int)` is not `(?, Int)`: only a bare `?` leaves its label
+           open (TupleEntry.type_claim), so there the parentheses stay. */
+        let entry = (written, formed) =>
+          TupleEntry.both_or_neither_open(written, formed)
+            ? formed : TupleEntry.map(t => rewrap(Parens(t)), formed);
+        rewrap(Prod(List.map2_exn(entries, formed_entries, ~f=entry)));
+      /* `continue` only goes to the parts, so it is still a Prod. */
+      | _ => formed
+      };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
     | Unknown(Internal | SynSwitch | Hole(EmptyHole)) => {
         ...t,
@@ -220,7 +253,10 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | List(_)
     | Arrow(_)
-    | ExplicitNonlabel
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
     | Label(_)
     | Rec(_)
     | Poly(_)
@@ -231,12 +267,30 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  let rec tpat = (continue, tp: TPat.t): TPat.t =>
+    switch (tp.term) {
+    | Parens(x) => tpat(continue, x)
+    | EmptyHole
+    | MultiHole(_) => continue(tp)
+    | Invalid(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_) =>
+      continue({
+        ...tp,
+        annotation: without_token(tp.annotation),
+      })
+    };
+
   any
   |> Any.written_apart
   |> Any.map_term(
-       ~f_exp=(continue, e) => exp(continue, e),
-       ~f_pat=(continue, p) => pat(continue, p),
-       ~f_typ=(continue, t) => typ(continue, t),
+       ~f_exp=exp,
+       ~f_pat=pat,
+       ~f_typ=typ,
+       ~f_tpat=tpat,
+       ~f_label=label,
+       ~f_eq=without_token,
      );
 };
 
