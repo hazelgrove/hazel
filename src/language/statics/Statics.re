@@ -3738,21 +3738,24 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, hd_first_elab, m_first) =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined_inner =
-        refine_lists
-          ? Typ.meet(ctx, inner_ty, hd_first.ty)
-            |> Option.value(~default=inner_ty)
-          : inner_ty;
+      let (refined_inner, is_refined) = {
+        let refined =
+          refine_lists
+            ? Typ.meet(ctx, inner_ty, hd_first.ty)
+              |> Option.value(~default=inner_ty)
+            : inner_ty;
+        let is_refined = !Typ.fast_equal(refined, inner_ty);
+        (is_refined ? refined : inner_ty, is_refined);
+      };
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. As for lists, the first
-         pass can stand in for this one only under only_type, and this one takes
-         `inner_ty` itself if nothing was refined. */
-      let is_refined = !Typ.fast_equal(refined_inner, inner_ty);
+         pass can stand in for this one only under only_type, and both head
+         and tail take `inner_ty` itself if nothing was refined. */
       let (hd, hd_elab, m) =
         only_type && !is_refined
           ? (hd_first, hd_first_elab, m_first)
-          : go(~ctx, ~ana=is_refined ? refined_inner : inner_ty, hd, m);
+          : go(~ctx, ~ana=refined_inner, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=refined_tail, tl, m);
       let hd_constraint =
