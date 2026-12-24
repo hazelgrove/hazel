@@ -2140,6 +2140,11 @@ let plain_program: Gen.t(string) = {
 
 let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
 
+/* `c` says less than `a` and `b`, which do not fit each other. */
+let lists =
+  sums
+  ++ "let a : O((a=Int)) = N in let b : O((b=Int)) = N in let c : O(?) = N in ";
+
 /* Only a program with a label hole can be filled, and one with many can be
    in many ways. */
 let program_with_hole: Gen.t(string) = {
@@ -3367,6 +3372,25 @@ let tests = (
       sums
       ++ "let a : O((a=Int)) = N in let b : O((?=Int)) = N in (a : ?) == (b : ?)",
     ),
+    /* The elements of both lists have one type, whichever comes first. */
+    waits(
+      "Nor two lists, whose first element may say less than the others",
+      lists ++ "[(c : ?), (a : ?)] == [(b : ?)]",
+    ),
+    waits(
+      "And the other way round",
+      lists ++ "[(b : ?)] == [(c : ?), (a : ?)]",
+    ),
+    waits(
+      "And in a tuple in the lists",
+      lists ++ "[((c : ?), 1), ((a : ?), 1)] == [((b : ?), 1)]",
+    ),
+    waits(
+      "And in lists in them",
+      lists ++ "[[(c : ?)], [(a : ?)]] == [[], [(b : ?)]]",
+    ),
+    gives("false", lists ++ "[(c : ?), (a : ?)] == [(c : ?)]"),
+    gives("true", lists ++ "[(c : ?), (a : ?)] == [(a : ?), (c : ?)]"),
     waits(
       "A constructor function waits for the label it is cast to",
       sums
