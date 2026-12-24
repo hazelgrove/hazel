@@ -641,6 +641,7 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
   and in_exp = (names, ana, continue, e) => {
     let ana = Option.map(ana, ~f=Typ.strip_wrappers);
     switch (e.term, Option.map(ana, ~f=Typ.term_of)) {
+    | (Parens(e) | Projector(_, e), _) => exp(~ana?, names, e)
     | (TypFun(tp, body, _), Some(Poly(_, ana))) =>
       exp(~ana, but(names, TPat.tyvars_of(tp)), body)
     | (TypFun(tp, body, _), _) =>
@@ -669,7 +670,6 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
     | (Cons(hd, tl), Some(List(ty))) =>
       exp(~ana=ty, names, hd);
       exp(~ana?, names, tl);
-    | (Parens(e) | Projector(_, e), _) => exp(~ana?, names, e)
     | (Asc(e, t), _) =>
       look(names, t);
       exp(~ana=t, names, e);

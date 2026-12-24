@@ -1996,6 +1996,8 @@ let y : O.I.T = ? in y|},
             {|let f : a -> a = let x : (rec a -> [a]) = [(let _ = ([] : [a]) in [])] in fun (z : a) -> z in f@<Int>(1)|},
             {|let f : a -> a = let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0) in fun (z : a) -> z in f@<Int>(1)|},
             {|let f : a -> a = let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([]) in fun (x : a) -> x in f@<Int>(1)|},
+            /* parentheses around a written `typfun` do not hide an outer variable */
+            {|let f : a -> a = let g : poly a -> a -> a = (typfun b -> fun (x : b) -> let _ = ([] : [a]) in x) in fun (z : a) -> z in f@<Int>(1)|},
           ],
         );
         List.iter(
