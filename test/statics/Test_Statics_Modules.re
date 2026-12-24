@@ -1119,9 +1119,8 @@ let test_let_of_variable_aliases_shadowed_type =
     )
   );
 
-/* [M]'s signature names the [T] in scope, Bool, also where [M]'s definition is
-   checked a second time, against the signature as written. */
-let test_module_sig_rechecked_unresolved =
+/* [M]'s signature names the [T] in scope, Bool. */
+let test_module_sig_names_type_in_scope =
   reports_errors(
     0,
     "A module's signature names the type in scope where it is written",
@@ -1171,6 +1170,19 @@ let test_let_sig_unbound_type_reported_once =
     "An unbound type in a module's signature is reported once",
     {|let m : { let x : T } = { let x = 1 } in m|},
   );
+
+/* Checked twice at each depth, the innermost would be checked 2^18 times. */
+let test_nested_module_definitions_checked_once = {
+  let rec nested = i =>
+    i > 18
+      ? "{ let x = 1 }"
+      : Printf.sprintf("(module M%d = %s in M%d)", i, nested(i + 1), i);
+  reports_errors(
+    0,
+    "The definition of a module in a module's definition is checked once",
+    nested(1) ++ ".x",
+  );
+};
 
 let test_module_param_base_typ_not_bound =
   Alcotest.test_case(
@@ -1337,13 +1349,14 @@ let tests = (
     test_error_nested_module_names_outer_item,
     test_let_of_variable_is_not_a_type_alias,
     test_let_of_variable_aliases_shadowed_type,
-    test_module_sig_rechecked_unresolved,
+    test_module_sig_names_type_in_scope,
     test_sig_annotation_not_captured_by_module_item,
     test_module_sig_by_name_checked,
     test_module_sig_of_variable_checked,
     test_module_sig_not_captured_by_own_type,
     test_module_sig_checked_beside_own_type,
     test_let_sig_unbound_type_reported_once,
+    test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
   ],
 );
