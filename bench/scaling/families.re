@@ -102,6 +102,16 @@ let sum_type_values = (n: int): string =>
      )
   ++ "] in\nxs";
 
+/* type O(t) = + N + S(t) in let x : O((a=Int, b=Bool)) = S((1, true)) in
+   if 1000 == 0 then x else if 1001 == 0 then x ... else S((1, true))
+   The last S takes its type arguments from the other branches. To know that
+   there is one, and what the branches say, statics goes through all the ifs
+   ahead of time: once, since once for each if would grow as n^2. */
+let else_ifs = (n: int): string =>
+  "type O(t) = + N + S(t) in\nlet x : O((a=Int, b=Bool)) = S((1, true)) in\n"
+  ++ repeat(n, i => Printf.sprintf("if %s == 0 then x else\n", lit(i)))
+  ++ "S((1, true))";
+
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -373,6 +383,12 @@ let all: list(t) = [
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+  },
+  {
+    name: "else ifs to a constructor",
+    text: else_ifs,
+    edit_after: middle_lit,
+    largest: 64,
   },
   {
     name: "nested parens",

@@ -23,6 +23,10 @@
    - Plainness: a program without labels shows none, nor a `_` for one.
    - Families: a program gives the same, or is stuck or marked as well, with
      its tuple types written as uses of parameterized types.
+   - Beside: a constructor takes its type arguments from what stands beside it.
+     So a program gives the same, and has as many marks, with a sum type that has
+     parameters as with one that has none, if one of those beside each other, as
+     the sides of `==` are, says its type.
    - In part: a partial application applied to the rest, written in the order of
      the `_`s, by position or with their labels, is what its function is with the
      `_`s filled in. It is the same applied where it is written and by a name, and
@@ -1403,6 +1407,154 @@ let same_in_families = ((src, src'): (string, string)): verdict => {
   };
 };
 
+/* Values of a sum type beside each other, one of which says its type, with a type
+   that has parameters and with one that has none. In the text, `$` is the type. */
+let beside_each_other: Gen.t((string, string)) = {
+  let* (params, use, body, plain, payloads) = {
+    let pair = [
+      "(1, true)",
+      "(a=1, b=true)",
+      "(b=true, a=1)",
+      "(1, b=true)",
+      "(true, 1)",
+      "1",
+    ];
+    pick([
+      ("t", "(a=Int, b=Bool)", "t", "(a=Int, b=Bool)", pair),
+      ("t", "Int", "(a=t, b=Bool)", "(a=Int, b=Bool)", pair),
+      ("s, t", "Bool, Int", "(a=t, b=s)", "(a=Int, b=Bool)", pair),
+      ("t", "(a=Int)", "t", "(a=Int)", ["1", "(a=1)", "true"]),
+      ("t", "Float", "t", "Float", ["1", "1.5"]),
+      ("t", "(a=Int)", "[t]", "[(a=Int)]", ["[1]", "[(a=1), 2]", "[]"]),
+    ]);
+  };
+  let sprintf = Printf.sprintf;
+  let constructor =
+    Gen.oneof_weighted([
+      (3, Gen.map(sprintf("S(%s)"), pick(payloads))),
+      (1, Gen.return("N")),
+    ]);
+  let bool = pick(["true", "false"]);
+  let branches = (e1, e2) => {
+    let* swapped = Gen.bool;
+    let (e1, e2) = swapped ? (e2, e1) : (e1, e2);
+    let* cond = bool;
+    pick([
+      sprintf("(if %s then %s else %s)", cond, e1, e2),
+      sprintf("(case %s | true => %s | _ => %s end)", cond, e1, e2),
+    ]);
+  };
+  /* One that says its type, and one that need not */
+  let rec known = depth => {
+    let* s = constructor;
+    let leaf = pick(["x", "f(0)", "(" ++ s ++ " : $)"]);
+    depth == 0
+      ? leaf
+      : Gen.oneof_weighted([
+          (2, leaf),
+          (
+            1,
+            {
+              let* e1 = known(depth - 1);
+              let* e2 = any(depth - 1);
+              branches(e1, e2);
+            },
+          ),
+        ]);
+  }
+  and any = depth =>
+    depth == 0
+      ? constructor
+      : Gen.oneof_weighted([
+          (4, constructor),
+          (1, known(depth - 1)),
+          (1, Gen.map(sprintf("(let k = 1 in %s)"), any(depth - 1))),
+          (
+            1,
+            {
+              let* e1 = any(depth - 1);
+              let* e2 = any(depth - 1);
+              branches(e1, e2);
+            },
+          ),
+        ]);
+  let known = known(2);
+  let any = any(2);
+  let list = es => "[" ++ String.concat(~sep=", ", es) ++ "]";
+  let any_list = Gen.map(list, Gen.list_size(Gen.int_range(0, 2), any));
+  let known_list = {
+    let* e = known;
+    let* es = Gen.list_size(Gen.int_range(0, 2), any);
+    let* es = Gen.shuffle_list([e, ...es]);
+    let* e' = any;
+    let* l = any_list;
+    pick([
+      list(es),
+      sprintf("(%s :: %s)", e', list(es)),
+      sprintf("(%s :: %s :: %s)", e', e, l),
+      sprintf("(%s :: %s)", e, l),
+      sprintf("(%s @ %s)", l, list(es)),
+      sprintf("(%s @ %s)", list(es), l),
+    ]);
+  };
+  let* e = known;
+  let* e' = any;
+  let* l = known_list;
+  let* l' = any_list;
+  let* op = pick(["==", "==", "!="]);
+  let* use_ =
+    pick([
+      sprintf("%s %s %s", e, op, e'),
+      sprintf("%s %s %s", e', op, e),
+      sprintf("%s %s %s", l, op, l'),
+      sprintf("%s %s %s", l', op, l),
+      sprintf("(%s, %s) %s (%s, x)", e, e', op, e'),
+      sprintf("(%s, 1) %s (%s, 1)", e', op, e),
+      sprintf("[%s, %s]", l', l),
+      l,
+      sprintf("case %s | y : $ => y == x end", e'),
+      sprintf("((fun (y, z) -> y == z) : ($, $) -> Bool)(%s, %s)", e', e),
+    ]);
+  let* payload = pick(List.take(payloads, 2));
+  let program = (def, ty) =>
+    def
+    ++ String.substr_replace_all(
+         sprintf(
+           "let x : $ = S(%s) in let f : Int -> $ = fun _ -> x in %s",
+           payload,
+           use_,
+         ),
+         ~pattern="$",
+         ~with_=ty,
+       );
+  Gen.return((
+    program(sprintf("type O = + N + S(%s) in ", plain), "O"),
+    program(
+      sprintf("type O(%s) = + N + S(%s) in ", params, body),
+      "O(" ++ use ++ ")",
+    ),
+  ));
+};
+
+/* Unlike same_in_families, a program that waits is not the same as one that
+   gives a value. */
+let same_beside = ((src, src'): (string, string)): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  let (map', elab') = statics(parse_exp(src'));
+  let fails = (say, say') =>
+    Fails(Printf.sprintf("`%s` %s, but `%s` %s", src, say, src', say'));
+  let marks = map => List.length(errors(map));
+  let say_marks = map => Printf.sprintf("has %d marks", marks(map));
+  if (parse_failed(map) || parse_failed(map')) {
+    SaysNothing;
+  } else if (marks(map) != marks(map')) {
+    fails(say_marks(map), say_marks(map'));
+  } else {
+    let (v, v') = (show(evaluate(elab)), show(evaluate(elab')));
+    String.equal(v, v') ? Holds : fails("gives " ++ v, "gives " ++ v');
+  };
+};
+
 /* What a builtin on a tuple's labels returns, of a tuple whose type may know
    less of it: taken apart, at a type, or as it is */
 type label_operation = {
@@ -2604,6 +2756,14 @@ let tests = (
       ~print=((src, src')) => src ++ " and " ++ src',
       with_families,
       same_in_families,
+    ),
+    law(
+      "And with a sum type parameterized, where one beside the others says its type",
+      ~count=1000,
+      ~enough=1000,
+      ~print=((src, src')) => src ++ " and " ++ src',
+      beside_each_other,
+      same_beside,
     ),
     law(
       "A polymorphic function on tuples gives a value of its type, or a reason",
