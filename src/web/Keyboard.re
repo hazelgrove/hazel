@@ -33,33 +33,6 @@ let kbd_modifier_chunk: Action.chunkiness = BySmart;
 let typed = (key: string): option(Action.t) =>
   Unicode.length(key) == 1 ? Some(Insert(key)) : None;
 
-/* Physical key name from KeyboardEvent.code when Option transforms
-   KeyboardEvent.key into a composed character (e.g. Option+F reports
-   key="ƒ" and code="KeyF"). */
-let key_name_of_code = (code: string): option(string) =>
-  if (String.length(code) == 4 && String.is_prefix(code, ~prefix="Key")) {
-    Some(String.lowercase(String.suffix(code, 1)));
-  } else if (String.length(code) == 6
-             && String.is_prefix(code, ~prefix="Digit")) {
-    Some(String.suffix(code, 1));
-  } else {
-    switch (code) {
-    | "Minus" => Some("-")
-    | "Equal" => Some("=")
-    | "BracketLeft" => Some("[")
-    | "BracketRight" => Some("]")
-    | "Backslash" => Some("\\")
-    | "Semicolon" => Some(";")
-    | "Quote" => Some("'")
-    | "Backquote" => Some("`")
-    | "Comma" => Some(",")
-    | "Period" => Some(".")
-    | "Slash" => Some("/")
-    | "Space" => Some("space")
-    | _ => None
-    };
-  };
-
 let is_configured_option_shortcut =
     (
       ~overrides: list((string, option(string))),
@@ -74,7 +47,7 @@ let is_configured_option_shortcut =
     | Up => [ShortcutAction.Alt]
     };
   let names =
-    [String.lowercase(key)] @ Option.to_list(key_name_of_code(code));
+    [String.lowercase(key)] @ Option.to_list(Key.name_of_code(code));
   let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
   List.exists(ShortcutAction.all, ~f=action =>
     ShortcutAction.hotkey(~overrides, action)

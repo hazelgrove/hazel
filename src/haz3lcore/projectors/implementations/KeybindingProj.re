@@ -211,7 +211,10 @@ module M: Projector = {
     );
 
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only
-     presses yield None so holding ⌘ alone does not commit a binding. */
+     presses yield None so holding ⌘ alone does not commit a binding. On macOS,
+     Option replaces KeyboardEvent.key with a composed character (or "Dead" for
+     accent keys), which hotkeys-js cannot match by keyCode; recover the base
+     key name from KeyboardEvent.code instead. */
   let key_name_of = (key: Key.t): option(string) => {
     let raw =
       switch (key.key) {
@@ -228,7 +231,17 @@ module M: Projector = {
     | "ArrowLeft" => Some("left")
     | "ArrowRight" => Some("right")
     | " " => Some("space")
-    | k => Some(String.lowercase(k))
+    | k =>
+      switch (key.sys, key.alt) {
+      | (Mac, Down) =>
+        switch (Key.name_of_code(key.code)) {
+        | Some(name) => Some(name)
+        | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
+        }
+      | (Mac, Up)
+      | (PC, Up | Down) =>
+        String.equal(k, "Dead") ? None : Some(String.lowercase(k))
+      }
     };
   };
 

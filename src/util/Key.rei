@@ -85,6 +85,10 @@ let mk:
     })
   ) =>
   t;
+/* Physical key name from KeyboardEvent.code (e.g. "KeyF" -> Some("f"),
+   "Space" -> Some("space")), used when Option on macOS replaces
+   KeyboardEvent.key with a composed character or "Dead". */
+let name_of_code: string => option(string);
 /* Whether a key press types a character: Option may be held on a Mac, where it
    is for typing, but not Alt elsewhere. */
 let types_character: t => bool;

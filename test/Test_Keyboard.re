@@ -288,6 +288,164 @@ let option_shortcuts_beat_typing = () => {
   );
 };
 
+/* Recording an Option shortcut in KeybindingProj on macOS must store the base
+   key name (e.g. "f", "space", "e") rather than the Option-composed character
+   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
+let keybinding_proj_records_mac_option_base_key = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  module P = Haz3lcore.KeybindingProj.M;
+  let record = (~shift=false, ~cmd=false, ~ctrl=false, ~code, key) => {
+    let initial = A.S.Unbound;
+    let syntax_exp = A.S.exp_of_binding(initial);
+    let syntax =
+      List.hd_exn(
+        Haz3lcore.ProjectorInfo.utility.term_to_seg(
+          ~inline=true,
+          Exp(syntax_exp),
+        ),
+      );
+    let id = Haz3lcore.Id.mk();
+    let info =
+      Haz3lcore.ProjectorInfo.mk_info(
+        Haz3lcore.ProjectorCore.mk(~id, Keybinding, syntax, ""),
+        ~sample_focus=Language.Sample.Focus.init,
+        ~statics=Language.Statics.Map.empty,
+        ~dynamics=Id.Map.empty,
+        ~elaborated=None,
+      );
+    let model = ref(Option.value_exn(P.init(Exp(syntax_exp))));
+    let written = ref(None);
+    let local = a =>
+      Ui_effect.of_sync_fun(() => model := P.update(model^, info, a), ());
+    let parent = (a: Haz3lcore.ProjectorBase.external_action) =>
+      Ui_effect.of_sync_fun(
+        () =>
+          switch (a) {
+          | SetSyntax(seg) =>
+            switch (info.utility.seg_to_term(seg)) {
+            | Some(Exp(e)) => written := A.S.binding_of_exp(e)
+            | Some(_)
+            | None => ()
+            }
+          | SampleFocus(_)
+          | Probe(_)
+          | Escape(_)
+          | EscapeToLineEnd(_)
+          | JoinTextLines(_)
+          | FocusById(_) => ()
+          },
+        (),
+      );
+    let render = () =>
+      P.view({
+        model: model^,
+        info,
+        local,
+        parent,
+        view_seg:
+          (
+            ~background as _=?,
+            ~classes as _=?,
+            ~text_only as _=?,
+            ~bare as _=?,
+            _,
+            _,
+          ) => Virtual_dom.Vdom.Node.none,
+        status: {
+          kind: Keybinding,
+          sort: Exp,
+          editor_active: true,
+          indication: None,
+          selected: false,
+          error: false,
+          warning: false,
+        },
+        core_settings: Language.CoreSettings.on,
+      }).
+        inline
+      |> H.unsafe_convert_exn
+      |> H.select_first_exn(~selector="input.keybinding-capture");
+    let bool = b => Js.Unsafe.inject(Js.bool(b));
+    let string = s => Js.Unsafe.inject(Js.string(s));
+    let noop = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+    let no_alt_gr = Js.Unsafe.inject(Js.wrap_callback(_ => Js._false));
+    H.trigger(
+      render(),
+      ~event_name="onfocus",
+      ~extra_fields=[("stopPropagation", noop)],
+    );
+    H.trigger(
+      render(),
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", string(key)),
+        ("code", string(code)),
+        ("ctrlKey", bool(ctrl)),
+        ("shiftKey", bool(shift)),
+        ("altKey", bool(true)),
+        ("metaKey", bool(cmd)),
+        ("getModifierState", no_alt_gr),
+        ("stopPropagation", noop),
+        ("preventDefault", noop),
+      ],
+    );
+    H.trigger(
+      render(),
+      ~event_name="onblur",
+      ~extra_fields=[("stopPropagation", noop)],
+    );
+    Option.bind(written^, ~f=A.S.string_of_binding);
+  };
+  on(
+    Mac,
+    () => {
+      check(
+        option(string),
+        "Option+F records alt+f",
+        Some("alt+f"),
+        record(~code="KeyF", {js|ƒ|js}),
+      );
+      check(
+        option(string),
+        "Shift+Option+T records alt+shift+t",
+        Some("alt+shift+t"),
+        record(~shift=true, ~code="KeyT", {js|ˇ|js}),
+      );
+      check(
+        option(string),
+        "Option+5 records alt+5",
+        Some("alt+5"),
+        record(~code="Digit5", {js|∞|js}),
+      );
+      check(
+        option(string),
+        "Option+Space records alt+space",
+        Some("alt+space"),
+        record(~code="Space", "\xc2\xa0"),
+      );
+      check(
+        option(string),
+        "Option+E dead key records alt+e",
+        Some("alt+e"),
+        record(~code="KeyE", "Dead"),
+      );
+      check(
+        option(string),
+        "Cmd+Option+F records cmd+alt+f",
+        Some("cmd+alt+f"),
+        record(~cmd=true, ~code="KeyF", {js|ƒ|js}),
+      );
+      check(
+        option(string),
+        "Option+ArrowLeft records alt+left",
+        Some("alt+left"),
+        record(~code="ArrowLeft", "ArrowLeft"),
+      );
+    },
+  );
+};
+
 let old_keys = () => {
   let free = (name, key) => {
     check(
@@ -736,6 +894,11 @@ let tests = [
         "configured Option shortcuts beat character insertion",
         `Quick,
         option_shortcuts_beat_typing,
+      ),
+      test_case(
+        "recording macOS Option shortcuts stores base key names",
+        `Quick,
+        keybinding_proj_records_mac_option_base_key,
       ),
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),
