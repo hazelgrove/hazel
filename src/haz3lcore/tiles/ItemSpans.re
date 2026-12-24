@@ -30,18 +30,12 @@ type span = {
   hi: int,
   /* the item without edge whitespace or its `;`: what a cell holds */
   core: (int, int),
-  /* its place by line, (lo, term, hi): from its first line's start, with
-     that line's indentation and the comment lines directly above it,
-     through the last linebreak after its terminator and what shares that
-     line (from its first piece of content when it shares its first line).
-     [term]: its terminator's end (its `in` or `;`, or the hole the parser
-     leaves after a module's last `;`), else its content's */
-  slot: (int, int, int),
-  /* the slot's [lo, hi) when it is whole lines; None when it shares a
-     line */
+  /* its line slot [lo, hi), when that is whole lines (None: it shares a
+     line): from its first line's start, with that line's indentation and
+     the comment lines directly above it, through the last linebreak after
+     its terminator (its `in` or `;`, or the hole the parser leaves after a
+     module's last `;`) and what shares that line */
   lines: option((int, int)),
-  /* the indentation of the line its core starts on */
-  base_col: int,
   /* a module literal's brace tile, whose child is the member level */
   body: option(Id.t),
   /* the index of the `;` that ends it, if one */
@@ -59,25 +53,14 @@ type ends =
   | Written
   | Read;
 
-type owner =
-  | Top
-  /* a module literal's members: the child of this brace tile */
-  | Members(Id.t)
-  /* a module member that is a let chain: its core, under the member's
-     anchor */
-  | Chain(Id.t);
-
 type level = {
   sort: Sort.t,
-  owner,
   ends,
   /* a Read level whose unfinished member ended at its member line */
   cut: bool,
   seg: Segment.t,
   pieces: array(Piece.t),
   spans: array(span),
-  /* the indentation of the line the level starts on */
-  indent: int,
   /* the level of the line pieces[0] is on, when the level starts mid-line
      (MemberLines): past a module's `{`, the module's member level */
   line: option(int),
@@ -87,9 +70,6 @@ type level = {
   /* where pieces[0] sits in the segment holding the level: 0 but for a
      let chain or a member's body run, which lie in their member level */
   offset: int,
-  /* anchors to span indices, made on first use (not a
-     lazy value, so levels stay comparable) */
-  mutable index: option(Id.Map.t(int)),
 };
 
 let is_ws = (p: Piece.t): bool =>
@@ -179,102 +159,6 @@ let module_body = (p: Piece.t): option(Tile.t) =>
     Some(t)
   | _ => None
   };
-
-/* ---- line indentation: a line's leading spaces, where only a linebreak
-   starts a line. Projectors are opaque ---- */
-
-/* the spaces right after [j] (a linebreak, or -1 for the start), before
-   [stop] */
-let spaces_after = (arr: array(Piece.t), j: int, stop: int): int => {
-  let rec go = (i, n) =>
-    i < stop && Piece.is_space(arr[i]) ? go(i + 1, n + 1) : n;
-  go(j + 1, 0);
-};
-
-/* the indentation after [seg]'s last linebreak, at any depth, if it has
-   one: found from the end, so a multi-line tile costs its last line */
-let rec last_line = (seg: Segment.t): option(int) => {
-  let arr = Array.of_list(seg);
-  let rec back = j =>
-    j < 0
-      ? None
-      : (
-        switch (arr[j]) {
-        | Secondary(w) when Secondary.is_linebreak(w) =>
-          Some(spaces_after(arr, j, Array.length(arr)))
-        | Tile(t) =>
-          switch (last_line_tile(t)) {
-          | Some(_) as r => r
-          | None => back(j - 1)
-          }
-        | _ => back(j - 1)
-        }
-      );
-  back(Array.length(arr) - 1);
-}
-and last_line_tile = (t: Tile.t): option(int) =>
-  List.fold_right(
-    ~f=
-      (kid, found) =>
-        switch (found) {
-        | Some(_) => found
-        | None => last_line(kid)
-        },
-    t.children,
-    ~init=None,
-  );
-
-/* the indentation of the line holding [arr]'s piece [i]. [outer]: where
-   [arr] starts (None: a program's start, whose leading spaces count);
-   [known]: an earlier piece and its line's indentation, where the search
-   may stop */
-let indent_at =
-    (
-      ~outer: option(int),
-      ~known: option((int, int))=?,
-      arr: array(Piece.t),
-      i: int,
-    )
-    : int => {
-  let rec back = j =>
-    if (j < 0) {
-      switch (outer) {
-      | Some(n) => n
-      | None => spaces_after(arr, -1, i)
-      };
-    } else {
-      switch (arr[j], known) {
-      | (Secondary(w), _) when Secondary.is_linebreak(w) =>
-        spaces_after(arr, j, i)
-      | (Tile(t), _) =>
-        switch (last_line_tile(t), known) {
-        | (Some(n), _) => n
-        | (None, Some((k, n))) when j <= k => n
-        | (None, _) => back(j - 1)
-        }
-      | (_, Some((k, n))) when j <= k => n
-      | _ => back(j - 1)
-      };
-    };
-  back(i - 1);
-};
-
-/* the indentation where child [c] of tile [t] (piece [h] of [arr])
-   starts */
-let kid_indent =
-    (~outer: option(int), arr: array(Piece.t), h: int, t: Tile.t, c: int)
-    : int => {
-  let rec earlier = (k, kids) =>
-    switch (kids) {
-    | [] => indent_at(~outer, arr, h)
-    | [kid, ...kids] =>
-      switch (k < c ? last_line(kid) : None) {
-      | Some(n) => n
-      | None => earlier(k - 1, kids)
-      }
-    };
-  earlier(List.length(t.children) - 1, List.rev(t.children));
-};
 
 /* ---- the cut rule ---- */
 
@@ -500,15 +384,6 @@ let opens_chain = (arr: array(Piece.t), c0: int, c1: int): bool => {
 
 /* ---- levels ---- */
 
-let index_of = (spans: array(span)): Id.Map.t(int) => {
-  let m = ref(Id.Map.empty);
-  Array.iteri(
-    ~f=(k, sp) => {m := Id.Map.set(m^, ~key=sp.anchor, ~data=k)},
-    spans,
-  );
-  m^;
-};
-
 /* a Read member level's raws: each Written item cut where completion
    ends an unfinished member (its units), each part divided as written;
    and whether a member line cut one */
@@ -586,11 +461,9 @@ let build =
       ~ends=Written,
       ~line=None,
       ~sort: Sort.t,
-      ~owner: owner,
       ~nested: bool,
       ~bol: bool,
       ~eol: bool,
-      ~indent: option(int),
       ~offset: int,
       seg: Segment.t,
     )
@@ -641,8 +514,6 @@ let build =
     };
   let line_start = i => i == 0 ? bol : Piece.is_linebreak(arr[i - 1]);
   let floor = ref(0);
-  /* the last core start and its line's indentation */
-  let known = ref(None);
   let spans =
     Array.init(
       count,
@@ -726,8 +597,6 @@ let build =
           line_start(lo)
           && (Piece.is_linebreak(arr[hi - 1]) || hi == len && eol)
             ? Some((lo, hi)) : None;
-        let base_col = indent_at(~outer=indent, ~known=?known^, arr, c0);
-        known := Some((c0, base_col));
         let body =
           switch (r.r_kind, r.r_head) {
           | (Def, Some(h)) =>
@@ -743,9 +612,7 @@ let build =
           lo: k == 0 ? 0 : raws[k - 1].r_cut,
           hi: last ? len : r.r_cut,
           core: (c0, c1),
-          slot: (lo, term, hi),
           lines,
-          base_col,
           body,
           sep: r.r_semi,
         };
@@ -753,36 +620,20 @@ let build =
     );
   {
     sort,
-    owner,
     ends,
     cut,
     seg,
     pieces: arr,
     spans,
-    indent:
-      switch (indent) {
-      | Some(n) => n
-      | None => spaces_after(arr, -1, len)
-      },
     line,
     bol,
     eol,
     offset,
-    index: None,
   };
 };
 
-let index = (lv: level): Id.Map.t(int) =>
-  switch (lv.index) {
-  | Some(m) => m
-  | None =>
-    let m = index_of(lv.spans);
-    lv.index = Some(m);
-    m;
-  };
-
 /* levels by owner, valid while their pieces are physically the same and
-   they start at the same indentation. The top level is keyed by its first
+   their first line is at the same level. The top level is keyed by its first
    piece too, so editors don't evict each other */
 type key =
   | KTop(ends, Sort.t, Id.t)
@@ -797,7 +648,6 @@ let memo =
     (
       key: key,
       ~offset=0,
-      ~indent: option(int),
       ~line: option(int),
       ~bol: bool,
       ~eol: bool,
@@ -810,7 +660,6 @@ let memo =
       when
         Segment.ptr_eq(lv.seg, seg)
         && lv.offset == offset
-        && Option.for_all(indent, ~f=n => lv.indent == n)
         && Option.equal(Int.equal, lv.line, line)
         && Bool.equal(lv.bol, bol)
         && Bool.equal(lv.eol, eol) => lv
@@ -831,35 +680,10 @@ let top = (~ends=Written, ~root: Sort.t, seg: Segment.t): level => {
     | [p, ..._] => Piece.id(p)
     | [] => Id.invalid
     };
-  memo(
-    KTop(ends, sort, first),
-    ~indent=None,
-    ~line=None,
-    ~bol=true,
-    ~eol=true,
-    seg,
-    () =>
-    build(
-      ~ends,
-      ~sort,
-      ~owner=Top,
-      ~nested=false,
-      ~bol=true,
-      ~eol=true,
-      ~indent=None,
-      ~offset=0,
-      seg,
-    )
+  memo(KTop(ends, sort, first), ~line=None, ~bol=true, ~eol=true, seg, () =>
+    build(~ends, ~sort, ~nested=false, ~bol=true, ~eol=true, ~offset=0, seg)
   );
 };
-
-/* the indentation [build] takes for a level inside [lv] */
-let outer = (lv: level): option(int) =>
-  switch (lv.owner) {
-  | Top => None
-  | Members(_)
-  | Chain(_) => Some(lv.indent)
-  };
 
 /* span [k]'s head tile and its index, when it is a definition or a
    directive */
@@ -916,37 +740,18 @@ let members = (lv: level, k: int): option(level) =>
     let s = site_of(lv, k);
     switch (Option.bind(s, ~f=brace_of(lv.pieces)), s) {
     | (Some((m, brace)), Some(s)) =>
-      let indent =
-        switch (s) {
-        | Kid(h, t) =>
-          let c = List.length(t.children) - 1;
-          indent_at(
-            ~outer=Some(kid_indent(~outer=outer(lv), lv.pieces, h, t, c)),
-            Array.of_list(List.last_exn(t.children)),
-            m,
-          );
-        | Run(_) => indent_at(~outer=outer(lv), lv.pieces, m)
-        };
       let seg = List.hd_exn(brace.children);
       let line = Some(members_line(~line=lv.line, lv.pieces, s, m));
       Some(
         memo(
-          KMembers(lv.ends, brace.id),
-          ~indent=Some(indent),
-          ~line,
-          ~bol=false,
-          ~eol=false,
-          seg,
-          () =>
+          KMembers(lv.ends, brace.id), ~line, ~bol=false, ~eol=false, seg, () =>
           build(
             ~ends=lv.ends,
             ~line,
             ~sort=Sort.Mod,
-            ~owner=Members(brace.id),
             ~nested=false,
             ~bol=false,
             ~eol=false,
-            ~indent=Some(indent),
             ~offset=0,
             seg,
           )
@@ -967,28 +772,17 @@ let chain = (lv: level, k: int): option(level) => {
   | (Mod, Stmt) when opens_chain(arr, c0, c1) =>
     let bol = c0 == 0 ? lv.bol : Piece.is_linebreak(arr[c0 - 1]);
     let eol = c1 == Array.length(arr) ? lv.eol : Piece.is_linebreak(arr[c1]);
-    let indent = Some(sp.base_col);
     let seg = Array.to_list(Array.sub(arr, ~pos=c0, ~len=c1 - c0));
     let line = Some(MemberLines.level_at(~line=lv.line, arr, c0));
     Some(
-      memo(
-        KChain(lv.ends, sp.anchor),
-        ~offset=c0,
-        ~indent,
-        ~line,
-        ~bol,
-        ~eol,
-        seg,
-        () =>
+      memo(KChain(lv.ends, sp.anchor), ~offset=c0, ~line, ~bol, ~eol, seg, () =>
         build(
           ~ends=lv.ends,
           ~line,
           ~sort=Sort.Exp,
-          ~owner=Chain(sp.anchor),
           ~nested=false,
           ~bol,
           ~eol,
-          ~indent,
           ~offset=c0,
           seg,
         )
@@ -998,24 +792,10 @@ let chain = (lv: level, k: int): option(level) => {
   };
 };
 
-/* the level under span [k]: a module literal's members, or the items of a
-   member that is a let chain */
-let children = (lv: level, k: int): option(level) =>
-  switch (members(lv, k)) {
-  | Some(_) as m => m
-  | None => chain(lv, k)
-  };
-
 /* span [k]'s pieces [lo, hi) */
 let slice = (lv: level, k: int): Segment.t => {
   let sp = lv.spans[k];
   Array.to_list(Array.sub(lv.pieces, ~pos=sp.lo, ~len=sp.hi - sp.lo));
-};
-
-/* span [k]'s core: the item without edge whitespace or its `;` */
-let core = (lv: level, k: int): Segment.t => {
-  let (c0, c1) = lv.spans[k].core;
-  Array.to_list(Array.sub(lv.pieces, ~pos=c0, ~len=c1 - c0));
 };
 
 /* the level's partition, each slice keyed by its span's anchor; a level
@@ -1042,11 +822,9 @@ let module_item =
     build(
       ~line,
       ~sort=Sort.equal(root, Sort.Mod) ? Sort.Mod : Sort.Exp,
-      ~owner=Top,
       ~nested=false,
       ~bol=true,
       ~eol=true,
-      ~indent=None,
       ~offset=0,
       item,
     );
@@ -1059,11 +837,9 @@ let module_item =
             let members =
               build(
                 ~sort=Sort.Mod,
-                ~owner=Members(brace.id),
                 ~nested=false,
                 ~bol=false,
                 ~eol=false,
-                ~indent=Some(0),
                 ~offset=0,
                 List.hd_exn(brace.children),
               );
@@ -1095,27 +871,23 @@ let chain_item =
     build(
       ~line,
       ~sort=Sort.Mod,
-      ~owner=Top,
       ~nested=false,
       ~bol=true,
       ~eol=true,
-      ~indent=None,
       ~offset=0,
       item,
     );
   switch (lv.spans) {
-  | [|{ kind: Stmt, core: (c0, c1), anchor, _ }|]
+  | [|{ kind: Stmt, core: (c0, c1), _ }|]
       when opens_chain(lv.pieces, c0, c1) =>
     let sub = (a, b) =>
       Array.to_list(Array.sub(lv.pieces, ~pos=a, ~len=b - a));
     let chain =
       build(
         ~sort=Sort.Exp,
-        ~owner=Chain(anchor),
         ~nested=false,
         ~bol=false,
         ~eol=false,
-        ~indent=Some(0),
         ~offset=c0,
         sub(c0, c1),
       );

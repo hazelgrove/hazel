@@ -196,7 +196,7 @@ let brace_line = (name, (root, src, lines), ()) => {
   );
   /* the member's slice in the syntax parse: its own lines */
   let top = ItemSpans.top(~ends=Read, ~root, seg);
-  let members = Option.value_exn(ItemSpans.children(top, 0));
+  let members = Option.value_exn(CorpusUtil.children(top, 0));
   check(
     int,
     name ++ ": the syntax parse's member ends with its lines",
@@ -295,7 +295,7 @@ let brace_nested = () => {
   /* the syntax parse cuts M's members alike: N through its `;`, then c */
   let top =
     ItemSpans.top(~ends=Read, ~root, Zipper.unselect_and_zip(on_brace));
-  let members = Option.value_exn(ItemSpans.children(top, 0));
+  let members = Option.value_exn(CorpusUtil.children(top, 0));
   check(
     list(string),
     "the syntax parse's members",

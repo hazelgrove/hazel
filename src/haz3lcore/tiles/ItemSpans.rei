@@ -28,18 +28,12 @@ type span = {
   hi: int,
   /* the item without edge whitespace or its `;`: what a cell holds */
   core: (int, int),
-  /* its place by line, (lo, term, hi): from its first line's start, with
-     that line's indentation and the comment lines directly above it,
-     through the last linebreak after its terminator and what shares that
-     line (from its first piece of content when it shares its first line).
-     [term]: its terminator's end (its `in` or `;`, or the hole the parser
-     leaves after a module's last `;`), else its content's */
-  slot: (int, int, int),
-  /* the slot's [lo, hi) when it is whole lines; None when it shares a
-     line */
+  /* its line slot [lo, hi), when that is whole lines (None: it shares a
+     line): from its first line's start, with that line's indentation and
+     the comment lines directly above it, through the last linebreak after
+     its terminator (its `in` or `;`, or the hole the parser leaves after a
+     module's last `;`) and what shares that line */
   lines: option((int, int)),
-  /* the indentation of the line its core starts on */
-  base_col: int,
   /* a module literal's brace tile, whose child is the member level */
   body: option(Id.t),
   /* the index of the `;` that ends it, if one */
@@ -57,25 +51,14 @@ type ends =
   | Written
   | Read;
 
-type owner =
-  | Top
-  /* a module literal's members: the child of this brace tile */
-  | Members(Id.t)
-  /* a module member that is a let chain: its core, under the member's
-     anchor */
-  | Chain(Id.t);
-
 type level = {
   sort: Sort.t,
-  owner,
   ends,
   /* a Read level whose unfinished member ended at its member line */
   cut: bool,
   seg: Segment.t,
   pieces: array(Piece.t),
   spans: array(span),
-  /* the indentation of the line the level starts on */
-  indent: int,
   /* the level of the line pieces[0] is on, when the level starts mid-line
      (MemberLines): past a module's `{`, the module's member level */
   line: option(int),
@@ -85,9 +68,6 @@ type level = {
   /* where pieces[0] sits in the segment holding the level: 0 but for a
      let chain or a member's body run, which lie in their member level */
   offset: int,
-  /* anchors to span indices, made on first use (not a
-     lazy value, so levels stay comparable) */
-  mutable index: option(Id.Map.t(int)),
 };
 
 /* where a definition's body is: the last child of its `…in` head at [h],
@@ -102,8 +82,6 @@ let brace_of: (array(Piece.t), site) => option((int, Tile.t));
 let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
-/* anchors to span indices */
-let index: level => Util.Id.Map.t(int);
 /* levels built, cumulative: observability for tests */
 let built: ref(int);
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
@@ -113,13 +91,8 @@ let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
-/* the level under the span: a module literal's members, or the items of a
-   member that is a let chain */
-let children: (level, int) => option(level);
 /* the span's pieces [lo, hi) */
 let slice: (level, int) => Segment.t;
-/* the span's core: the item without edge whitespace or its `;` */
-let core: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 let slices: level => list(Segment.t);

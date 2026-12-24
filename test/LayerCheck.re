@@ -706,7 +706,7 @@ let is_cut = (~root: Sort.t, seg: Segment.t): bool => {
   let rec go = (lv: ItemSpans.level) =>
     lv.cut
     || List.exists(List.init(Array.length(lv.spans), ~f=Fn.id), ~f=k =>
-         switch (ItemSpans.children(lv, k)) {
+         switch (CorpusUtil.children(lv, k)) {
          | Some(below) => go(below)
          | None => false
          }

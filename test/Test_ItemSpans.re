@@ -3,10 +3,9 @@ open Haz3lcore;
 open Poly;
 
 /* ItemSpans at every level of the corpora (module members and definition
-   bodies included): slices partition each level, base_col is the line's
-   indentation, the top level cuts where Segment.top_items does, and find
-   reaches every span. Spans, cores and slots are checked directly on
-   hand-written programs */
+   bodies included): slices partition each level, and the top level cuts where
+   Segment.top_items does. Spans, cores and line slots are checked directly
+   on hand-written programs */
 
 module S = ItemSpans;
 
@@ -95,43 +94,6 @@ let exp_shapes = [
   ),
 ];
 
-/* every piece's line indentation, in one walk */
-let indents = (seg: Segment.t): Stdlib.Hashtbl.t(Id.t, int) => {
-  let tbl = Stdlib.Hashtbl.create(1024);
-  let ind = ref(0);
-  let lead = ref(true);
-  let rec go = (ps: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) => {
-          Stdlib.Hashtbl.replace(tbl, Piece.id(p), ind^);
-          switch (p) {
-          | Secondary(w) when Secondary.is_linebreak(w) =>
-            ind := 0;
-            lead := true;
-          | Secondary(w) when Secondary.is_space(w) =>
-            if (lead^) {
-              ind := ind^ + 1;
-            }
-          | Tile(t) =>
-            lead := false;
-            List.iter(
-              ~f=
-                ch => {
-                  go(ch);
-                  lead := false;
-                },
-              t.children,
-            );
-          | _ => lead := false
-          };
-        },
-      ps,
-    );
-  go(seg);
-  tbl;
-};
-
 type tally = {
   mutable programs: int,
   mutable levels: int,
@@ -159,15 +121,8 @@ let sub = (arr: array(Piece.t), a: int, b: int): string =>
     Array.to_list(Array.sub(arr, ~pos=a, ~len=max(0, b - a))),
   );
 
-/* one level: its slices partition it, each core lies in its slice, and
-   base_col is the indentation of the line the core starts on */
-let check_level =
-    (
-      ~name: string,
-      ~indent_of: Stdlib.Hashtbl.t(Id.t, int),
-      t: tally,
-      lv: S.level,
-    ) => {
+/* one level: its slices partition it, and each core lies in its slice */
+let check_level = (~name: string, t: tally, lv: S.level) => {
   t.levels = t.levels + 1;
   let len = Array.length(lv.pieces);
   let n = Array.length(lv.spans);
@@ -191,12 +146,6 @@ let check_level =
         if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
           diff(Stdlib.Printf.sprintf("span %d breaks the partition", k));
         };
-        let id = Piece.id(lv.pieces[c0]);
-        if (Stdlib.Hashtbl.find_opt(indent_of, id) != Some(sp.base_col)) {
-          diff(
-            Stdlib.Printf.sprintf("span %d: base_col %d", k, sp.base_col),
-          );
-        };
       },
     lv.spans,
   );
@@ -205,11 +154,10 @@ let check_level =
 /* every level of a program: members and definition bodies, recursively */
 let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => {
   t.programs = t.programs + 1;
-  let indent_of = indents(seg);
   let rec walk = (lv: S.level) => {
-    check_level(~name, ~indent_of, t, lv);
+    check_level(~name, t, lv);
     Array.iteri(
-      ~f=(k, _) => {Option.iter(~f=walk, S.children(lv, k))},
+      ~f=(k, _) => {Option.iter(~f=walk, CorpusUtil.children(lv, k))},
       lv.spans,
     );
   };
@@ -325,16 +273,10 @@ let chains = () => {
       "module Holes = {\n  let a = 1 in\n  let b = 2 in\n  a + b\n};\nHoles",
     );
   let top = S.top(~root=Mod, seg);
-  let members = Option.value_exn(S.children(top, 0));
+  let members = Option.value_exn(CorpusUtil.children(top, 0));
   check(list(string), "one member", ["stmt"], kinds(members));
-  let chain = Option.value_exn(S.children(members, 0));
+  let chain = Option.value_exn(CorpusUtil.children(members, 0));
   check(bool, "an expression level", true, Sort.equal(chain.sort, Sort.Exp));
-  check(
-    bool,
-    "under the member",
-    true,
-    chain.owner == Chain(members.spans[0].anchor),
-  );
   check(list(string), "its items", ["def", "def", "tail"], kinds(chain));
   check(
     list(string),
@@ -346,7 +288,7 @@ let chains = () => {
     bool,
     "a plain statement has none",
     true,
-    Option.is_none(S.children(top, 1)),
+    Option.is_none(CorpusUtil.children(top, 1)),
   );
   /* a module literal in a let chain has its members */
   let seg =
@@ -354,14 +296,15 @@ let chains = () => {
       ~root=Mod,
       "module H = {\n  let a = 1 in\n  module N = {\n    let c = 3\n  } in\n  a + N.c\n};\nH",
     );
-  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
-  let chain = Option.value_exn(S.children(members, 0));
+  let members =
+    Option.value_exn(CorpusUtil.children(S.top(~root=Mod, seg), 0));
+  let chain = Option.value_exn(CorpusUtil.children(members, 0));
   check(list(string), "the chain", ["def", "def", "tail"], kinds(chain));
   check(
     list(string),
     "the module in it",
     ["def"],
-    kinds(Option.value_exn(S.children(chain, 1))),
+    kinds(Option.value_exn(CorpusUtil.children(chain, 1))),
   );
   /* a definition's body is not split into items */
   let seg =
@@ -369,33 +312,36 @@ let chains = () => {
       ~root=Mod,
       "module M = {\n  let summarize = fun xs ->\n    let total = 1 in\n    total;\n  let k = 2\n};\nM.k",
     );
-  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
+  let members =
+    Option.value_exn(CorpusUtil.children(S.top(~root=Mod, seg), 0));
   check(list(string), "members", ["def", "def"], kinds(members));
   check(
     bool,
     "no child level",
     true,
-    Option.is_none(S.children(members, 0)),
+    Option.is_none(CorpusUtil.children(members, 0)),
   );
 };
 
-/* each span as (kind, core, slot, base_col): the slot's text with `|`
-   at its core's start and at its terminator's end, and `=` before it when
-   it is whole lines */
+/* each span's kind and core, and its line slot if it has one, with `|` at
+   its core's start */
 let layout = (lv: S.level): list(string) =>
   Array.to_list(lv.spans)
   |> List.map(~f=(sp: S.span) => {
-       let (lo, term, hi) = sp.slot;
        let (c0, c1) = sp.core;
        Stdlib.Printf.sprintf(
-         "%s `%s` %s`%s|%s|%s` %d",
+         "%s `%s`%s",
          kind_name(sp.kind),
          sub(lv.pieces, c0, c1),
-         Option.is_none(sp.lines) ? "" : "=",
-         sub(lv.pieces, lo, c0),
-         sub(lv.pieces, c0, term),
-         sub(lv.pieces, term, hi),
-         sp.base_col,
+         switch (sp.lines) {
+         | Some((lo, hi)) =>
+           " =`"
+           ++ sub(lv.pieces, lo, c0)
+           ++ "|"
+           ++ sub(lv.pieces, c0, hi)
+           ++ "`"
+         | None => ""
+         },
        );
      });
 
@@ -406,42 +352,35 @@ let direct = () => {
   expect(
     "comments above go with the item below",
     [
-      "def `let a = 1 in` =`# doc #\n|let a = 1 in|\n` 0",
-      "def `let b = 2 in` =`# two #\n# lines #\n|let b = 2 in|\n` 0",
-      "tail `a + b` =`|a + b|` 0",
+      "def `let a = 1 in` =`# doc #\n|let a = 1 in\n`",
+      "def `let b = 2 in` =`# two #\n# lines #\n|let b = 2 in\n`",
+      "tail `a + b` =`|a + b`",
     ],
     spans("# doc #\nlet a = 1 in\n# two #\n# lines #\nlet b = 2 in\na + b"),
   );
   expect(
     "items sharing a line are not whole lines",
-    [
-      "def `let a =\n  1\nin` `|let a =\n  1\nin| ` 0",
-      "def `let b = 2 in` `|let b = 2 in|\n` 0",
-      "tail `b` =`|b|` 0",
-    ],
+    ["def `let a =\n  1\nin`", "def `let b = 2 in`", "tail `b` =`|b`"],
     spans("let a =\n  1\nin let b = 2 in\nb"),
   );
   expect(
     "indentation",
-    ["def `let a = 1 in` =`  |let a = 1 in|\n` 2", "tail `a` =`  |a|` 2"],
+    ["def `let a = 1 in` =`  |let a = 1 in\n`", "tail `a` =`  |a`"],
     spans("  let a = 1 in\n  a"),
   );
   expect(
     "statements end at their `;`",
     [
-      "def `let f = fun x -> x in` =`|let f = fun x -> x in|\n` 0",
-      "stmt `f(1)` =`|f(1);|\n` 0",
-      "stmt `test f(1) == 1 end` =`|test f(1) == 1 end;|\n` 0",
-      "tail `f(2)` =`|f(2)|` 0",
+      "def `let f = fun x -> x in` =`|let f = fun x -> x in\n`",
+      "stmt `f(1)` =`|f(1);\n`",
+      "stmt `test f(1) == 1 end` =`|test f(1) == 1 end;\n`",
+      "tail `f(2)` =`|f(2)`",
     ],
     spans("let f = fun x -> x in\nf(1);\ntest f(1) == 1 end;\nf(2)"),
   );
   expect(
     "a trailing comment is the tail's",
-    [
-      "def `let a = 1 in` =`|let a = 1 in|\n` 0",
-      "tail `a\n# end #` =`|a|\n` 0",
-    ],
+    ["def `let a = 1 in` =`|let a = 1 in\n`", "tail `a\n# end #` =`|a\n`"],
     spans("let a = 1 in\na\n# end #"),
   );
   let src = "let x = 1;\nmodule M = {\n  let y = 2;\n  let z = 3\n};\nM.z";
@@ -449,19 +388,19 @@ let direct = () => {
   expect(
     "members end at their `;`",
     [
-      "def `let x = 1` =`|let x = 1;|\n` 0",
-      "def `module M = {\n  let y = 2;\n  let z = 3\n}` =`|module M = {\n  let y = 2;\n  let z = 3\n};|\n` 0",
-      "stmt `M.z` =`|M.z|` 0",
+      "def `let x = 1` =`|let x = 1;\n`",
+      "def `module M = {\n  let y = 2;\n  let z = 3\n}` =`|module M = {\n  let y = 2;\n  let z = 3\n};\n`",
+      "stmt `M.z` =`|M.z`",
     ],
     layout(top),
   );
   expect(
     "a module's members",
     [
-      "def `let y = 2` =`  |let y = 2;|\n` 2",
-      "def `let z = 3` =`  |let z = 3|\n` 2",
+      "def `let y = 2` =`  |let y = 2;\n`",
+      "def `let z = 3` =`  |let z = 3\n`",
     ],
-    layout(Option.value_exn(S.children(top, 1))),
+    layout(Option.value_exn(CorpusUtil.children(top, 1))),
   );
 };
 
@@ -506,7 +445,7 @@ let memo = () => {
       |> List.fold_left(
            ~f=
              (acc, k) =>
-               switch (S.children(lv, k)) {
+               switch (CorpusUtil.children(lv, k)) {
                | Some(m) => go([(lv, k), ...acc], m)
                | None => [(lv, k), ...acc]
                },
@@ -543,7 +482,7 @@ let memo = () => {
   let levels = l =>
     List.dedup_and_sort(
       ~compare=Poly.compare,
-      List.map(~f=((lv: S.level, _)) => lv.owner, l),
+      List.map(~f=((lv: S.level, _)) => lv.spans[0].anchor, l),
     );
   check(
     int,
@@ -596,12 +535,15 @@ let read_finished = () => {
               bool,
               name ++ ": the same spans",
               true,
-              w.spans == r.spans && w.owner == r.owner && !r.cut,
+              w.spans == r.spans && !r.cut,
             );
             Array.iteri(
               ~f=
                 (k, _) =>
-                  switch (S.children(w, k), S.children(r, k)) {
+                  switch (
+                    CorpusUtil.children(w, k),
+                    CorpusUtil.children(r, k),
+                  ) {
                   | (Some(w), Some(r)) => same(w, r)
                   | (None, None) => ()
                   | _ => fail(name ++ ": a child level in one division only")
@@ -677,7 +619,7 @@ let read_typing = () => {
   let members = (lv: S.level) =>
     List.init(Array.length(lv.spans), ~f=k => k)
     |> List.find_map(~f=k =>
-         lv.spans[k].body == None ? None : S.children(lv, k)
+         lv.spans[k].body == None ? None : CorpusUtil.children(lv, k)
        )
     |> Option.value_exn;
   let typed = "\nlet q = (1 + 2";
@@ -759,7 +701,7 @@ let tests = (
   [
     test_case("shapes", `Quick, shapes),
     test_case("let chains", `Quick, chains),
-    test_case("spans, cores and slots", `Quick, direct),
+    test_case("spans, cores and line slots", `Quick, direct),
     test_case("incomplete programs", `Quick, incomplete),
     test_case("memoized on pieces", `Quick, memo),
     test_case("corpus", `Slow, corpus),
