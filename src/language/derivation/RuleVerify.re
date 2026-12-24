@@ -270,7 +270,7 @@ let go_test = (map: map, test: test): option(failure) => {
       let specced = lookup(s);
       switch (Drv.Exp.term_of(exp_of_specced(specced))) {
       | NumLit(i) => i
-      | Neg({ term: NumLit(i), _ }) => - i
+      | Neg({ term: NumLit(i), _ }) => Bigint.neg(i)
       | _ => raise(Failure(FailUnbox(specced, Exp(NumLit))))
       };
     | UnboxNumLit(_) => raise(Unreachable)
@@ -339,6 +339,17 @@ let go_test = (map: map, test: test): option(failure) => {
         | Pair(_) => raise(Failure(FailUnbox(specced, Pat(Var))))
         };
       f(pat_of_specced(specced));
+    /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
+       that a number is never a pattern. */
+    | UnboxPatVar({
+        term: UnboxNumLit(_) | Neg(_) | Plus(_) | Minus(_) | Times(_),
+        _,
+      })
+    | UnboxTPatVar({
+        term: UnboxNumLit(_) | Neg(_) | Plus(_) | Minus(_) | Times(_),
+        _,
+      }) =>
+      raise(Unreachable)
     | UnboxTypVar({ term: LookUpTyp(s), _ }) =>
       let specced = lookup(s);
       let rec f = t =>
@@ -395,21 +406,21 @@ let go_test = (map: map, test: test): option(failure) => {
       Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
     | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
-    | Neg(e) => - go(e)
-    | Plus(e1, e2) => go(e1) + go(e2)
-    | Minus(e1, e2) => go(e1) - go(e2)
-    | Times(e1, e2) => go(e1) * go(e2)
+    | Neg(e) => Bigint.neg(go(e))
+    | Plus(e1, e2) => Bigint.(go(e1) + go(e2))
+    | Minus(e1, e2) => Bigint.(go(e1) - go(e2))
+    | Times(e1, e2) => Bigint.(go(e1) * go(e2))
     | TypVar(s) => Var(go(s)) |> Drv.Typ.fresh
     | Rec(t, a) => Rec(go(t), go(a)) |> Drv.Typ.fresh
     | Glb(a, b) => Drv.Typ.glb(go(a), go(b))
     | SubstTy(v, x, e) => Drv.Typ.subst(go(v), go(x), go(e))
     | Ignore(a) => go(a) |> (_ => true)
-    | Gt(a, b) => go(a) > go(b)
-    | Lt(a, b) => go(a) < go(b)
-    | Eq(a, b) => go(a) == go(b)
-    | NotGt(a, b) => go(a) <= go(b)
-    | NotLt(a, b) => go(a) >= go(b)
-    | NotEq(a, b) => go(a) != go(b)
+    | Gt(a, b) => Bigint.(go(a) > go(b))
+    | Lt(a, b) => Bigint.(go(a) < go(b))
+    | Eq(a, b) => Bigint.equal(go(a), go(b))
+    | NotGt(a, b) => Bigint.(go(a) <= go(b))
+    | NotLt(a, b) => Bigint.(go(a) >= go(b))
+    | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
     | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)

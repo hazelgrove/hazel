@@ -466,7 +466,7 @@ and Exp: {
       List.length(es1) == List.length(es2)
       && List.for_all2_exn(es1, es2, ~f=eq)
     | (Tuple(_), _) => false
-    | (NumLit(n1), NumLit(n2)) => n1 == n2
+    | (NumLit(n1), NumLit(n2)) => Util.Bigint.equal(n1, n2)
     | (NumLit(_), _) => false
     | (Neg(e1), Neg(e2)) => eq(e1, e2)
     | (Neg(_), _) => false

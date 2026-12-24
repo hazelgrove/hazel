@@ -717,7 +717,7 @@ let other_exps = (e: Drv.Exp.t): list(Drv.Exp.t) => {
   let w: Drv.Exp.term = Var("w");
   let terms: list(Drv.Exp.term) =
     switch (Drv.Exp.term_of(e)) {
-    | NumLit(_) => [NumLit(99), w]
+    | NumLit(_) => [NumLit(Util.Bigint.of_int(99)), w]
     | Ctx([]) => [Ctx([Drv.Exp.fresh(w)])]
     | Ctx([_, ..._] as es) => [Ctx([]), Ctx([Drv.Exp.fresh(w), ...es])]
     | HasType(e, t) => [Syn(e, t), Ana(e, t)]
