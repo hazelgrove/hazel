@@ -2033,6 +2033,63 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* A partial application that takes a label is cast to its type, and what is
+ * bound is the cast. It has an entry of its own, or everything that uses the
+ * function would run again. */
+let test_cast_partial_application_reuse = () => {
+  let exp =
+    parse_exp(
+      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
+    );
+  let ap = nth_top_level_rhs(2, exp);
+  let (r1, _, incr1) = eval_incr(exp);
+  let (r2, _, _, plan2) =
+    eval_incr_with_plan(
+      ~prev=incr1,
+      replace_int_lit(~from=55, ~to_=77, exp),
+    );
+  check(dhexp_typ, "result unchanged", r1, r2);
+  check(
+    bool,
+    "the call is reused after an unrelated edit",
+    true,
+    directly_reused(Exp.rep_id(ap), plan2),
+  );
+  let edited = replace_int_lit(~from=3, ~to_=4, exp);
+  let (expected, _, _) = eval_incr(edited);
+  let (r3, _, _) = eval_incr(~prev=incr1, edited);
+  check(dhexp_typ, "an edit of the argument given counts", expected, r3);
+};
+
+/* Statics puts a cast around a partial application, with an id of its own. The
+ * entry there is of the cast as the program has it, so it names what the
+ * application reads, and not the module of the type alias around it. */
+let test_cast_has_the_entry_of_its_term = () => {
+  let exp =
+    parse_exp(
+      "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+    );
+  let (_, eval_info) = StandaloneProgram.prepare(exp);
+  let casts =
+    Id.Map.data(eval_info.statics)
+    |> List.filter(~f=(entry: EvalInfo.entry) =>
+         switch (Exp.term_of(entry.program_term)) {
+         | Asc(_) => List.mem(entry.names, "f", ~equal=String.equal)
+         /* only casts are asked about */
+         | _ => false
+         }
+       );
+  check(bool, "there is a cast", false, List.is_empty(casts));
+  List.iter(casts, ~f=entry =>
+    check(
+      list(string),
+      "the variables of the partial application",
+      ["f"],
+      entry.names,
+    )
+  );
+};
+
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
@@ -3865,6 +3922,16 @@ let tests = (
       "Reuse provenance distinguishes pattern projection shapes",
       `Quick,
       test_reuse_provenance_distinguishes_pattern_shapes,
+    ),
+    test_case(
+      "The entry of a cast is that of the term it is around",
+      `Quick,
+      test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "What uses a partial application that is cast is reused",
+      `Quick,
+      test_cast_partial_application_reuse,
     ),
     test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",

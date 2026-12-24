@@ -364,12 +364,18 @@ let equality_keeping =
       }
     | (Fun(_), _) => false
     | (Let(p1, e1, e2), Let(p2, e3, e4)) =>
+      /* Which names function sugar binds where shows once it is written with
+         `fun`. Without alpha equivalence the two are told apart, and names
+         are compared as they are, so where they are bound does not matter. */
+      let desugar = (p, e) => exp_alpha ? SugaredLet.desugar(p, e) : (p, e);
+      let (p1, e1) = desugar(p1, e1);
+      let (p2, e3) = desugar(p2, e3);
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
         && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
       | None => false
-      }
+      };
     | (Let(_, _, _), _) => false
     | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
       switch (pat'(p1, p2)) {

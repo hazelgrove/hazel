@@ -69,6 +69,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),
@@ -145,6 +146,7 @@ let tests = (
             Ascription,
             RemoveTypeAlias,
             RemoveParens,
+            RemoveExplicitNonlabel,
           ],
         );
       },

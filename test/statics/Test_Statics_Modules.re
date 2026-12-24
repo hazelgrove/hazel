@@ -226,111 +226,105 @@ f@<{ let y : Int }>(m)|},
 let test_error_type_mismatch =
   inconsistent_typecheck(
     "Type mismatch in module annotation",
-    {|let m : (x=Int) = { let x = "hello" } in m|} |> parse_exp,
+    {|let m : (x=Int) = { let x = "hello" } in m|},
   );
 
 /* Type mismatch with multiple bindings */
 let test_error_type_mismatch_multi =
   inconsistent_typecheck(
     "Type mismatch in one of multiple bindings",
-    {|let m : (x=Int, y=Bool) = { let x = 1; let y = "oops" } in m|}
-    |> parse_exp,
+    {|let m : (x=Int, y=Bool) = { let x = 1; let y = "oops" } in m|},
   );
 
 /* Sec 14: Module member type doesn't match sig annotation */
 let test_error_sig_type_mismatch =
   inconsistent_typecheck(
     "Module member type mismatch with sig annotation",
-    {|let annotated : { let x : Int } = { let x = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int } = { let x = true } in annotated|},
   );
 
 /* Sec 15: Module with matching and non-matching members */
 let test_error_sig_partial_mismatch =
   inconsistent_typecheck(
     "Sig annotation with one matching and one mismatched member",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|},
   );
 
 /* Sec 16: Module missing members (sig wider than module) */
 let test_error_sig_too_wide =
   inconsistent_typecheck(
     "Module missing members required by sig",
-    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|},
   );
 
 /* Sec 17: Singleton module missing a member (sig wider) */
 let test_error_sig_too_wide_singleton =
   inconsistent_typecheck(
     "Singleton module missing member required by sig",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1 } in annotated|},
   );
 
 /* Sec 18: Empty module missing all members */
 let test_error_sig_too_wide_empty =
   inconsistent_typecheck(
     "Empty module missing all members required by sig",
-    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|},
   );
 
 /* Wrong type used in module body */
 let test_error_wrong_type_in_body =
   inconsistent_typecheck(
     "Wrong type in annotated module body",
-    {|{ let x = 1 + true }|} |> parse_exp,
+    {|{ let x = 1 + true }|},
   );
 
 /* Free variable in module */
 let test_error_free_variable =
   inconsistent_typecheck(
     "Free variable in module",
-    {|{ let x = unbound_var }|} |> parse_exp,
+    {|{ let x = unbound_var }|},
   );
 
 /* Type error in nested module */
 let test_error_nested_type_mismatch =
   inconsistent_typecheck(
     "Type error in nested module",
-    {|{ let inner = { let x = 1 + true } }|} |> parse_exp,
+    {|{ let inner = { let x = 1 + true } }|},
   );
 
 /* Dot access on non-existent field */
 let test_error_bad_field_access =
   inconsistent_typecheck(
     "Access non-existent module field",
-    {|{ let x = 1 }.y|} |> parse_exp,
+    {|{ let x = 1 }.y|},
   );
 
 /* Dot access on non-existent field via variable */
 let test_error_bad_field_via_var =
   inconsistent_typecheck(
     "Access non-existent field via module variable",
-    {|let m = { let x = 1 } in m.y|} |> parse_exp,
+    {|let m = { let x = 1 } in m.y|},
   );
 
 /* Type error from using module field with wrong type */
 let test_error_field_type_mismatch =
   inconsistent_typecheck(
     "Using module field where wrong type expected",
-    {|let m = { let x = "hello" } in m.x + 1|} |> parse_exp,
+    {|let m = { let x = "hello" } in m.x + 1|},
   );
 
 /* Type annotation with wrong type on binding inside module */
 let test_error_binding_annotation_mismatch =
   inconsistent_typecheck(
     "Annotated binding type mismatch inside module",
-    {|{ let x : Int = "hello" }|} |> parse_exp,
+    {|{ let x : Int = "hello" }|},
   );
 
 /* Type error in sequential binding reference */
 let test_error_sequential_type =
   inconsistent_typecheck(
     "Type error from sequential binding",
-    {|{ let x = "hello"; let y = x + 1 }|} |> parse_exp,
+    {|{ let x = "hello"; let y = x + 1 }|},
   );
 
 /* ===== LIMITATIONS: Module/Tuple equivalence =====
@@ -357,13 +351,13 @@ let test_limitation_sig_tuple_compat_tm =
 let test_limitation_cross_error_mt =
   inconsistent_typecheck(
     "Limitation: sig annotation catches tuple type error",
-    {|let mt : { let x : Int } = (x=true) in mt|} |> parse_exp,
+    {|let mt : { let x : Int } = (x=true) in mt|},
   );
 
 let test_limitation_cross_error_tm =
   inconsistent_typecheck(
     "Limitation: prod annotation catches module type error",
-    {|let tm : (x=Int) = { let x = true } in tm|} |> parse_exp,
+    {|let tm : (x=Int) = { let x = true } in tm|},
   );
 
 /* Sec 22-24: Precise width matching required (limitation).
@@ -372,21 +366,19 @@ let test_limitation_cross_error_tm =
 let test_limitation_extra_member =
   inconsistent_typecheck(
     "Limitation: extra module member errors (should pass with full modules)",
-    {|let annotated : {} = { let x = 1 } in annotated|} |> parse_exp,
+    {|let annotated : {} = { let x = 1 } in annotated|},
   );
 
 let test_limitation_extra_member_multi =
   inconsistent_typecheck(
     "Limitation: extra member in multi-member module errors",
-    {|let annotated : { let x : Int } = { let x = 1; let y = 2 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int } = { let x = 1; let y = 2 } in annotated|},
   );
 
 let test_limitation_sig_too_narrow =
   inconsistent_typecheck(
     "Limitation: sig narrower than module errors",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|},
   );
 
 /* Sec 26: Label mismatch with hole type produces no error (limitation) */
@@ -472,14 +464,14 @@ let test_module_keyword_multi_annotation =
 let test_error_module_keyword_annotation_mismatch =
   inconsistent_typecheck(
     "Module keyword annotation type mismatch",
-    {|module M : (x=Int) = { let x = "hello" } in M|} |> parse_exp,
+    {|module M : (x=Int) = { let x = "hello" } in M|},
   );
 
 /* Test module keyword sig annotation mismatch */
 let test_error_module_keyword_sig_mismatch =
   inconsistent_typecheck(
     "Module keyword sig annotation mismatch",
-    {|module M : { let x : Int } = { let x = true } in M|} |> parse_exp,
+    {|module M : { let x : Int } = { let x = true } in M|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS TESTS (Phase 1) ===== */
@@ -538,7 +530,7 @@ let test_qualified_type_shadowing =
 let test_error_qualified_type_unknown =
   inconsistent_typecheck(
     "Qualified type access: unknown member M.U",
-    {|module M = { type T = Int } in let x : M.U = 5 in x|} |> parse_exp,
+    {|module M = { type T = Int } in let x : M.U = 5 in x|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
@@ -788,7 +780,7 @@ string_length(M.y)|},
 let test_alias_loop_through_module_name =
   inconsistent_typecheck(
     "An alias loop through a module name reports the unbound name",
-    {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
+    {|{ type y = x; module x = y; type z = x }|},
   );
 
 /* Only termination is pinned: the module [m] shadows the type variable

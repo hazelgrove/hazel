@@ -81,7 +81,7 @@ let parse_all = (data: string): all =>
   };
 
 let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_specs) => {
+    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
   let all = parse_all(data);
   Settings.Store.import(all.settings);
   let settings = Settings.Store.load();
@@ -103,7 +103,7 @@ let import_all =
   TutorialsMode.Store.import(
     ~settings=settings.core,
     all.tutorial,
-    ~tutorial_specs,
+    ~tutorial_lessons,
     ~instructor_mode,
   );
   import_log(all.log);

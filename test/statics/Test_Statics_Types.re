@@ -908,23 +908,19 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "A recursive occurrence under a differently named binder is not a hole",
-      parse_exp("fun (f : rec a -> (a, Int)) -> (f : rec b -> (Bool, Int))"),
+      "fun (f : rec a -> (a, Int)) -> (f : rec b -> (Bool, Int))",
     ),
     inconsistent_typecheck(
       "A name free beside a hole binder is not the other type's bound variable",
-      parse_exp(
-        "type x = Int in fun (f : rec x -> (x, Int)) -> (f : rec ? -> (x, Int))",
-      ),
+      "type x = Int in fun (f : rec x -> (x, Int)) -> (f : rec ? -> (x, Int))",
     ),
     inconsistent_typecheck(
       "Renaming one recursive type's binder to the other's captures no free name",
-      parse_exp(
-        "type b = Int in fun (f : rec b -> (b, b)) -> (f : rec a -> (a, b))",
-      ),
+      "type b = Int in fun (f : rec b -> (b, b)) -> (f : rec a -> (a, b))",
     ),
     inconsistent_typecheck(
       "Renaming one polymorphic type's binder to the other's captures no free name",
-      parse_exp("type b = Int in fun (f : poly b -> b) -> (f : poly a -> b)"),
+      "type b = Int in fun (f : poly b -> b) -> (f : poly a -> b)",
     ),
     fully_consistent_typecheck(
       "A type application checks against an arrow type",
@@ -1143,7 +1139,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "An argument is checked against the parameter type of a recursive arrow alias",
-      parse_exp("type T = Int -> T in fun (f : T) -> f(true)"),
+      "type T = Int -> T in fun (f : T) -> f(true)",
     ),
     fully_consistent_typecheck(
       "A constructor argument checks against a recursive alias through its unrolling",

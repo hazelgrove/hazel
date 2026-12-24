@@ -130,7 +130,8 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -182,7 +183,8 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({ may_delegate: false })
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
@@ -238,7 +240,8 @@ let stays_in_place: step_kind => bool =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 /* The type of the ascription that a step of `d` pushes into the expression
    under it. What the step goes on with has that expression's id, but not
@@ -935,9 +938,9 @@ module Transition = (EV: EV_MODE) => {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
               |> Option.value_or_thunk(~default=() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
+                   /* Never raised on an elaborated term: Builtins.env_init
+                      only makes a BuiltinFun of a name in forms_init, and
+                      Statics elaborates one of any other name to Invalid. */
                    raise(
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
@@ -1219,16 +1222,39 @@ module Transition = (EV: EV_MODE) => {
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
         otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
-      and. _ =
+      and. vs =
         req_all_final_entries(
           req(env),
           (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
           ds,
         );
-      /* A label not known yet is a hole in the value */
-      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Constructor;
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
@@ -1246,7 +1272,12 @@ module Transition = (EV: EV_MODE) => {
         Indet;
       } else {
         Step({
-          expr: tuple_entries(TupleEntry.extension(e1_entries, e2_entries)),
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
           side_effects: [],
           kind: TupleExtension,
           is_value: true,
@@ -1487,7 +1518,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 let stepper_justification: step_kind => string =
   fun
@@ -1537,6 +1569,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

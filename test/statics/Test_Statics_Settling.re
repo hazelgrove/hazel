@@ -338,7 +338,7 @@ let other_marks_on_a_typ =
           BadTrivAp(ty),
           DotOperatorRequiresTuple,
           TupleExtensionRequiresTuples,
-          LabelNotFound("a", []),
+          LabelNotFound(Tuple, "a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
           BadTheorem(ty),
@@ -2031,6 +2031,17 @@ let tests = (
          ],
        ),
   ]
+  @ List.map(
+      [
+        "select_labels((a=1, b=2), a)",
+        "project_labels((a=1, b=2), 1, a)",
+        "select_labels((a=1, b=2), ?)",
+        "omit_labels(?, 1)",
+        "group_by_label([(a=1, b=2)], a)",
+      ],
+      ~f=p =>
+      self_typed("The arguments of a label builtin: " ++ p, p)
+    )
   @ List.map(
       ~f=p => self_typed("Elaboration synthesizes: " ++ p, p),
       programs,
