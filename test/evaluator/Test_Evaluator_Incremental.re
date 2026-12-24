@@ -1747,17 +1747,9 @@ let test_toplevel_cast_edit = () => {
 let test_cast_partial_application_reuse = () => {
   let exp =
     parse_exp(
-      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let _ = 55 in g(10)",
+      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
     );
-  let ap = {
-    let rec body = (e: Exp.t) =>
-      switch (e.term) {
-      | Let(_, _, e) => body(e)
-      /* the end of the chain */
-      | _ => e
-      };
-    body(exp);
-  };
+  let ap = nth_top_level_rhs(2, exp);
   let (r1, _, incr1) = eval_incr(exp);
   let (r2, _, _, plan2) =
     eval_incr_with_plan(
