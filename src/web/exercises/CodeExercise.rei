@@ -133,6 +133,5 @@ let blank_spec:
     ~num_wrong_impls: int
   ) =>
   spec;
-let persist: (state, ~instructor_mode: bool) => persistent_state;
-let unpersist:
-  (persistent_state, ~spec: spec, ~instructor_mode: bool) => state;
+let persist: (state, ~spec: spec) => persistent_state;
+let unpersist: (persistent_state, ~spec: spec) => state;
