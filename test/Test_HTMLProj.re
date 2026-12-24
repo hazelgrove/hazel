@@ -1,0 +1,262 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* The html projector: which programs it takes, what it draws for them,
+   and how its handlers rewrite the program. */
+
+let parse = Test_Statics_Prelude.parse_exp;
+
+let taken = (src: string): bool =>
+  Option.is_some(HTMLProj.M.init(Exp(parse(src))));
+
+/* Programs, and whether the projector takes them. */
+let init_table: list((string, bool)) = [
+  ({|Text("hi")|}, true),
+  ("Br", true),
+  ({|(Div([], [Text("a")]))|}, true),
+  /* An HTML constructor with a mistyped argument: the statics report it,
+     as the typing table checks. */
+  ("Text(1)", true),
+  ("1", false),
+  ({|"hi"|}, false),
+  ({|Class("x")|}, false),
+  ("Some(1)", false),
+  ({|f(Text("hi"))|}, false),
+];
+
+let init_tests =
+  List.map(init_table, ~f=((src, ok)) =>
+    test_case(src, `Quick, () => check(bool, "taken", ok, taken(src)))
+  );
+
+/* The projector a program puts outermost, under any parentheses. */
+let rec projector_kind = (e: Exp.t): option(ProjectorKind.t) =>
+  switch (e.term) {
+  | Projector({ kind, _ }, _) => Some(kind)
+  | Parens(inner) => projector_kind(inner)
+  /* Only a Projector term is a projector. */
+  | _ => None
+  };
+
+/* Programs under the projector, and whether they are well typed: the
+   projector hides no type error. */
+let typing_table: list((string, bool)) = [
+  ({|^^html(Text("hi"))|}, true),
+  ({|^^html(Div([], [Button([OnClick(fun h -> h)], [Text("+")])]))|}, true),
+  ("^^html(Text(1))", false),
+];
+
+let typing_tests =
+  List.map(typing_table, ~f=((src, ok)) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let e = parse(src);
+        check(
+          option(string),
+          "projector",
+          Some("html"),
+          Option.map(projector_kind(e), ~f=ProjectorKind.name),
+        );
+        check(
+          bool,
+          "well typed",
+          ok,
+          List.is_empty(
+            Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e)),
+          ),
+        );
+      },
+    )
+  );
+
+let segment = (src: string): Segment.t =>
+  switch (Parser.to_segment(src, ~root=Exp)) {
+  | Some(seg) => seg
+  | None => fail("Failed to parse: " ++ src)
+  };
+
+/* Draws src under the projector. Returns what is drawn inside the
+   projector's box, and the syntax each SetSyntax it sends carries,
+   latest first. */
+let view = (src: string): (H.t, ref(list(Segment.t))) => {
+  let sent = ref([]);
+  let model =
+    switch (HTMLProj.M.init(Exp(parse(src)))) {
+    | Some(model) => model
+    | None => fail("not taken: " ++ src)
+    };
+  let parent = (action: ProjectorBase.external_action) =>
+    switch (action) {
+    | SetSyntax(seg) =>
+      sent := [seg, ...sent^];
+      Virtual_dom.Vdom.Effect.Ignore;
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => fail("the projector sent something other than syntax")
+    };
+  let args: ProjectorBase.View.args(HTMLProj.M.model, HTMLProj.M.action) = {
+    model,
+    info: {
+      id: Id.mk(),
+      syntax: segment(src),
+      statics: None,
+      dynamics: None,
+      elaborated: None,
+      utility: ProjectorInfo.utility,
+    },
+    local: _ => Virtual_dom.Vdom.Effect.Ignore,
+    parent,
+    view_seg:
+      (
+        ~background as _background=?,
+        ~classes as _classes=?,
+        ~text_only as _text_only=?,
+        ~bare as _bare=?,
+        _sort,
+        _syntax,
+      ) =>
+      Virtual_dom.Vdom.Node.none,
+    status: {
+      kind: HTML,
+      sort: Exp,
+      editor_active: true,
+      indication: None,
+      selected: false,
+      error: false,
+      warning: false,
+    },
+    core_settings: CoreSettings.on,
+  };
+  switch (H.unsafe_convert_exn(HTMLProj.M.view(args).inline)) {
+  | Element({ children: [drawn], _ }) => (drawn, sent)
+  /* The box holds exactly what HazelDOM draws. */
+  | Element(_)
+  | Text(_)
+  | Widget => fail("expected the projector's box around one drawing")
+  };
+};
+
+let hole = "span[title=Expected a value of type HTML,class=hazel-dom-error]('?')";
+
+/* Programs, and what the projector draws for them. It draws the syntax:
+   a part computed rather than written out is a marked hole. */
+let draw_table: list((string, string)) = [
+  ({|Text("hi")|}, "'hi'"),
+  (
+    {|Div([], [Text("0"), Button([OnClick(fun h -> h)], [Text("+")])])|},
+    "div('0' button('+'))",
+  ),
+  ("Text(1)", hole),
+  ("Div([], [Text(string_of_int(1))])", "div(" ++ hole ++ ")"),
+];
+
+let draw_tests =
+  List.map(draw_table, ~f=((src, expected)) =>
+    test_case(src, `Quick, () =>
+      check(string, "drawn", expected, Test_HazelDOM.shape(fst(view(src))))
+    )
+  );
+
+/* A counter: its model is the number written in the program, and its
+   button's msg rewrites it. */
+let counter = {|Div([], [Text("0"), Button([OnClick(fun h -> case h | Div(a, [Text(n), b]) => Div(a, [Text(string_of_int(int_of_string(n) + 1)), b]) | _ => h end)], [Text("+")])])|};
+
+/* Fires an event at the first element `selector` picks in src's drawing,
+   and returns the program text of each SetSyntax sent. */
+let fire = (src: string, selector: string, act: H.t => unit): list(string) => {
+  let (drawn, sent) = view(src);
+  act(H.select_first_exn(drawn, ~selector));
+  List.rev_map(sent^, ~f=ProjectorInfo.utility.seg_to_string);
+};
+
+let click = src =>
+  fire(src, "button", node => H.User_actions.click_on(node));
+
+let only = (what: string, sent: list(string)): string =>
+  switch (sent) {
+  | [src] => src
+  /* none, or more than one */
+  | _ => fail(what ++ ": expected one rewrite")
+  };
+
+let commit_tests = [
+  test_case(
+    "a click rewrites the counter's 0 to 1 in the program",
+    `Quick,
+    () => {
+      let after = only("click", click(counter));
+      check(
+        bool,
+        {|Text("1") written|},
+        true,
+        String.is_substring(after, ~substring={|Text("1")|}),
+      );
+      /* The text it writes is again the projector's, and draws the 1. */
+      check(
+        string,
+        "drawn after",
+        "div('1' button('+'))",
+        Test_HazelDOM.shape(fst(view(after))),
+      );
+    },
+  ),
+  test_case(
+    "a second click on the rewritten program counts to 2",
+    `Quick,
+    () => {
+      let twice = only("second click", click(only("click", click(counter))));
+      check(
+        string,
+        "drawn",
+        "div('2' button('+'))",
+        Test_HazelDOM.shape(fst(view(twice))),
+      );
+    },
+  ),
+  test_case(
+    "an input's text reaches its msg, which rewrites the HTML",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "input",
+          fire(
+            {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|},
+            "input",
+            node => H.User_actions.input_text(node, ~text="typed"),
+          ),
+        );
+      check(
+        string,
+        "drawn after",
+        "div('typed')",
+        Test_HazelDOM.shape(fst(view(after))),
+      );
+    },
+  ),
+  test_case(
+    "a msg that makes something other than HTML writes nothing",
+    `Quick,
+    () =>
+    check(
+      list(string),
+      "rewrites",
+      [],
+      click({|Button([OnClick(fun h -> 1)], [Text("x")])|}),
+    )
+  ),
+];
+
+let tests = (
+  "HTMLProj",
+  init_tests @ typing_tests @ draw_tests @ commit_tests,
+);

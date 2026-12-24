@@ -10,6 +10,10 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
    evaluated; an error if evaluation raises. */
 let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
 
+/* Which constructor a value is, and its argument, if it is a constructor
+   alone or applied. */
+let constructor_of: DHExp.t => option((string, option(DHExp.t)));
+
 /* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
    BuiltinsADT.HTML.attr. */
 let element_names: list(string);

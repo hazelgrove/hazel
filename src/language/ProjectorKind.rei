@@ -11,6 +11,7 @@ type t =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color;
 let livelit_projectors: list(t);
