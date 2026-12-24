@@ -466,6 +466,8 @@ let is_meet =
      for them, and it has a hole if both do. */
   let sums = (ls, rs, ms) => {
     let is_open = ConstructorMap.has_bad_entry;
+    /* Each with how often its name comes before: an error, but one that a sum
+       type can have, and it is the same type as itself. */
     let named = sm =>
       List.filter_map(
         sm,
@@ -473,9 +475,17 @@ let is_meet =
           fun
           | ConstructorMap.Variant(c, _, ty) => Some((c, ty))
           | BadEntry(_) => None,
-      );
+      )
+      |> List.folding_map(~init=[], ~f=(before, (c, ty)) =>
+           (
+             [c, ...before],
+             ((c, List.count(before, ~f=String.equal(c))), ty),
+           )
+         );
     let find = (sm, c) =>
-      List.Assoc.find(named(sm), c, ~equal=String.equal);
+      List.Assoc.find(named(sm), c, ~equal=((c, i), (c', i')) =>
+        String.equal(c, c') && i == i'
+      );
     let has_all = (sm, others) =>
       List.for_all(named(others), ~f=((c, _)) =>
         Option.is_some(find(sm, c))
