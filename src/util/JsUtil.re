@@ -475,8 +475,9 @@ module CodeScroll = {
   };
 
   /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
-   * for an element outside a code scroller. */
-  let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
+   * for an element outside a code scroller. [offset]: how far right of its
+   * place el stands for now. */
+  let scroll_into_view = (~offset: float, el: Js.t(Dom_html.element)): unit =>
     switch (containing(el)) {
     | None => ()
     | Some(scroller) =>
@@ -487,8 +488,8 @@ module CodeScroll = {
         reveal_delta(
           ~left,
           ~right,
-          ~el_left=Js.to_float(el_rect##.left),
-          ~el_right=Js.to_float(el_rect##.right),
+          ~el_left=Js.to_float(el_rect##.left) -. offset,
+          ~el_right=Js.to_float(el_rect##.right) -. offset,
         ),
       );
     };

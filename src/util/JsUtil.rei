@@ -58,9 +58,10 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
   /** Scrolls the element's code scroller, if it is in one, so that the element
-      shows sideways. */
+      shows sideways. [offset] is how far right of its place the element
+      stands for now, as in an animation. */
   let scroll_into_view:
-    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
+    (~offset: float, Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => unit;
   /** Pixels to scroll right (negative: left) to bring the element spanning
       [el_left, el_right] within [left, right], less a 10% margin each side;
       zero if it already is. */

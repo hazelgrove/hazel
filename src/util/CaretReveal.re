@@ -62,6 +62,22 @@ let animating = (el: Js.t(Dom_html.element)): bool =>
   | _ => false
   };
 
+/* How far the caret now stands, in x and y, from where its glide ends. The
+   glide starts right after the render, so a read after layout finds the
+   caret at the place it left, which may be in view when the new one isn't. */
+let glide_offset = (caret: Js.t(Dom_html.element)): (float, float) => {
+  let transform = Dom_html.window##getComputedStyle(caret)##.transform;
+  let matrix =
+    Js.Unsafe.new_obj(
+      Js.Unsafe.global##._DOMMatrixReadOnly,
+      [|Js.Unsafe.inject(transform)|],
+    );
+  (
+    Js.to_float(Js.Unsafe.get(matrix, "m41")),
+    Js.to_float(Js.Unsafe.get(matrix, "m42")),
+  );
+};
+
 let set_scroll_top = (g: geom, v: float): unit => {
   g.container##.scrollTop := Js.float(v);
   /* browser clamps; keep the mirror exact */
@@ -194,16 +210,16 @@ let schedule_cold = (): unit =>
           )
         | Some(container) =>
           let caret_r = caret##getBoundingClientRect;
+          let (_, glide_y) = glide_offset(caret);
+          let caret_top = Js.to_float(caret_r##.top) -. glide_y;
+          let caret_bottom = Js.to_float(caret_r##.bottom) -. glide_y;
           let cont_r = container##getBoundingClientRect;
           let height = Js.to_float(cont_r##.height);
           let margin = height *. margin_ratio;
           let scroll_pre = Js.to_float(container##.scrollTop);
-          let top_gap =
-            Js.to_float(caret_r##.top)
-            -. (Js.to_float(cont_r##.top) +. margin);
+          let top_gap = caret_top -. (Js.to_float(cont_r##.top) +. margin);
           let bottom_gap =
-            Js.to_float(caret_r##.bottom)
-            -. (Js.to_float(cont_r##.bottom) -. margin);
+            caret_bottom -. (Js.to_float(cont_r##.bottom) -. margin);
           let delta =
             if (Float.(top_gap < 0.)) {
               top_gap;
@@ -214,8 +230,8 @@ let schedule_cold = (): unit =>
             };
           JsUtil.adjust_scroll(container, delta);
           if (animating(caret)) {
-            /* a mid-glide rect is off by at most the glide; don't
-               anchor on it, a later reveal will */
+            /* a new caret grows from nothing, so its rect is off by up to
+               half a row; don't anchor on it, a later reveal will */
             geom := None;
           } else {
             let g = {
@@ -223,7 +239,7 @@ let schedule_cold = (): unit =>
               caret_el: caret,
               editor_top:
                 anchor_of(
-                  ~caret_top=Js.to_float(caret_r##.top),
+                  ~caret_top,
                   ~cont_top=Js.to_float(cont_r##.top),
                   ~scroll_top=scroll_pre,
                   row,
@@ -251,7 +267,10 @@ let schedule_sideways = (): unit =>
       sideways_scheduled := false;
       Option.iter(
         JsUtil.get_elem_by_id_opt("caret"),
-        ~f=JsUtil.CodeScroll.scroll_into_view,
+        ~f=caret => {
+          let (glide_x, _) = glide_offset(caret);
+          JsUtil.CodeScroll.scroll_into_view(~offset=glide_x, caret);
+        },
       );
       () => ();
     });
