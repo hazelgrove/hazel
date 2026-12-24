@@ -99,8 +99,11 @@ module Map = {
     let* id =
       switch (Typ.path_sig(ctx, carrier)) {
       | Some(items) =>
+        let resolved = Typ.resolved_items(Closed(items));
+        let is_module_item = (item: Sig.t) =>
+          Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
         let declared = (~as_module) =>
-          List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
+          List.find_map(resolved, ~f=(item: Sig.t) =>
             switch (item.term) {
             | SigType(tp, _)
                 when
@@ -112,8 +115,16 @@ module Map = {
             | SigModule(p)
                 when
                   as_module
-                  && Option.exists(MPat.name(p), ~f=String.equal(name)) =>
+                  && Option.exists(MPat.name(p), ~f=String.equal(name))
+                  && is_module_item(item) =>
               MPat.name_id(p)
+            | SigLet(p) when as_module && is_module_item(item) =>
+              switch (Pat.bindings(SugaredLet.binder(p))) {
+              | [{ name: x, id, _ }] when String.equal(x, name) => Some(id)
+              | []
+              | [_]
+              | [_, _, ..._] => None
+              }
             | SigType(_)
             | SigModule(_)
             | SigLet(_)
@@ -1124,6 +1135,8 @@ let module_depth: Typ.t => int = {
               }
             ),
           )
+      /* What a function takes is no part of it. */
+      | Arrow(_, ty) => go(ty)
       /* Any other form has one only in its parts. */
       | _ => deepest(TypWalk.parts(ty))
       }
@@ -1141,6 +1154,8 @@ let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
   let rec go = (~level, ty) =>
     TypWalk.visit(visits_at(level), ty, () =>
       switch (Typ.term_of(ty)) {
+      /* What a function takes is as it was: only its results come from it. */
+      | Arrow(ty_in, ty) => Arrow(ty_in, go(~level, ty)) |> Typ.temp
       | Sig(s) =>
         level == 0 || module_depth(ty) == 1
           ? Typ.any_module
@@ -1189,6 +1204,7 @@ let at_unknown =
       Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
     )
   and within = (~visits, ~level, ~ana, ty) => {
+    let go_with = (~visits) => go(~visits, ~level);
     let go = go(~visits, ~level);
     switch (
       Typ.term_of(Typ.strip_wrappers(ty)),
@@ -1261,14 +1277,50 @@ let at_unknown =
             |> Typ.temp,
           )
         : None;
-    /* Of a type of another form it is not looked at which part goes where, only
-       whether [ana] leaves out anything: at its own type nothing goes through
-       `?`. A type of which statics asks only the form (`syn`) expects nothing. */
-    | _ =>
-      Typ.has_unknown(ana)
-      && !Typ.has_synswitch(ana)
-      && !Typ.is_more_precise(ctx, ana, ty)
-        ? go(~ana=unknown, ty) : None
+    | (Poly(tp, ty), Poly(tp', ana)) =>
+      switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
+      | Some((tp, ty, ana)) =>
+        go_with(~visits=TypWalk.under(TPat.tyvars_of(tp), visits), ~ana, ty)
+        |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
+      | None => None
+      }
+    | (Sum(sm), Sum(ana_sm)) =>
+      let ana_has_hole = ConstructorMap.has_bad_entry(ana_sm);
+      let changed =
+        List.map(
+          sm,
+          ~f=
+            fun
+            | ConstructorMap.Variant(c, ann, Some(ty)) => {
+                let ana_ty =
+                  switch (ConstructorMap.get_entry(c, ana_sm)) {
+                  | Some(Some(ana_ty)) => Some(ana_ty)
+                  | Some(None) => None
+                  | None => ana_has_hole ? Some(unknown) : None
+                  };
+                let ty' = Option.bind(ana_ty, ~f=ana => go(~ana, ty));
+                (
+                  Option.is_some(ty'),
+                  ConstructorMap.Variant(
+                    c,
+                    ann,
+                    Some(Option.value(ty', ~default=ty)),
+                  ),
+                );
+              }
+            | ConstructorMap.Variant(_, _, None) as v => (false, v)
+            | ConstructorMap.BadEntry(ty) as entry =>
+              switch (ana_has_hole ? go(~ana=unknown, ty) : None) {
+              | Some(ty') => (true, ConstructorMap.BadEntry(ty'))
+              | None => (false, entry)
+              },
+        );
+      List.exists(changed, ~f=fst)
+        ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
+    /* Two types of any other forms do not show that a module goes where [ana] has
+       a `?`, and a module that does not must not wait: recursive types, and
+       tuples whose entries are not lined up yet. */
+    | _ => None
     };
   };
   /* Most programs have no such module, and are not normalized for this. */

@@ -316,7 +316,7 @@ and judge_within = (~judged, ctx, ty) => {
   | Prod(ts) => proper(Prod(List.map(~f=TupleEntry.map_type(go), ts)))
   | List(t) => proper(List(go(t)))
   | Sum(variants) =>
-    proper(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
+    proper(Sum(ConstructorMap.map_preserving(go, variants)))
   | Poly(tp, body) =>
     proper(
       Poly(tp, erase(~judged=under(tp), Typ.bind_apart(ctx, tp), body)),

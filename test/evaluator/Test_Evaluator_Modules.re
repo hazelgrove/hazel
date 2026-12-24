@@ -722,6 +722,23 @@ let test_hole_items_through_unknown =
           "{ let x = 1 }",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in (m : { let x : Int })|},
         ),
+        /* What is after the last hole is known, whatever is before it. */
+        (
+          "(2, 3)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m.z, m.a)|},
+        ),
+        (
+          "{ let z = 2 }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m : { let z : Int })|},
+        ),
+        (
+          "{ type U = Int }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
+        ),
+        (
+          "({ let y = 1; ?; let z = 2; ?; let a = 3; let w = 4 }:{ ? }, 4)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
+        ),
         /* However the module comes to the `?`: by its name, as an argument, as a
            result, in a list, in a tuple. */
         (
@@ -751,6 +768,10 @@ let test_hole_items_through_unknown =
         (
           "({ let x = 1 }, { let x = 1; ? }:{ ? }:{ let x:Int })",
           {|let p : ({ let x : Int }, ?) = ({ let x = 1; ? }, { let x = 1; ? }) in (p : ({ let x : Int }, { let x : Int }))|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let r = ((a={ let x = 1; ? }) ... ((b=2) : ?)) in (r.a : { let x : Int }).x|},
         ),
       ],
       ~f=((expected, program)) =>
@@ -791,6 +812,21 @@ let test_modules_in_sums =
             "1",
             {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ x,
           ),
+          /* A `?` in another variant does not mark an unaffected module. */
+          (
+            "1",
+            {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
+            ++ x,
+          ),
+          /* A `?` in another tuple component under `poly` does not mark the module. */
+          (
+            "1",
+            {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
+          ),
+          (
+            "1",
+            {|type L = + N + C({ let x : Int; ? }, L) + D(Int) in type L2 = + N + C({ let x : Int; ? }, L2) + D(?) in let l : L = C({ let x = 1; ? }, N) in let l2 : L2 = l in case l2 | C(m, _) => m.x | _ => 0 end|},
+          ),
           /* No module of the other type. */
           (
             "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
@@ -799,6 +835,35 @@ let test_modules_in_sums =
         ],
         ~f=((expected, program)) =>
         check_results(~expected, types ++ program)
+      );
+    },
+  );
+
+/* Statics casts what goes through `?` in every program, and a constructor and a
+   function keep a cast that says something. One of these says nothing. */
+let test_functions_of_modules_through_unknown =
+  test_case(
+    "A constructor or function of modules is itself after it went through ?",
+    `Quick,
+    () => {
+      let start = {|type S = + A({ let x : Int }) + B(Int) in type P(a) = + C(a, { let x : Int }) + D in let f = fun (m : { let x : Int }, n : Int) -> m in let id = fun x -> x in |};
+      List.iter(
+        [
+          ("A", {|id(A)|}),
+          ("A", {|(id(A) : { let x : Int } -> S)|}),
+          ("A({ let x = 1 })", {|id(A)({ let x = 1 })|}),
+          (
+            "A({ let x = 1 })",
+            {|(id(A) : { let x : Int } -> S)({ let x = 1 })|},
+          ),
+          ("[A, A]", {|id([A, A])|}),
+          ("{ let c = A }", {|id({ let c = A })|}),
+          ("C", {|id(C)|}),
+          ("C", {|id(C@<Int>)|}),
+          ("1", {|id(f(_, 1))({ let x = 1 }).x|}),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, start ++ program)
       );
     },
   );
@@ -1162,6 +1227,7 @@ let tests = (
     test_casts_through_unknown,
     test_hole_items_through_unknown,
     test_modules_in_sums,
+    test_functions_of_modules_through_unknown,
     test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
     test_hole_item_annotation_closed,

@@ -136,7 +136,11 @@ is none.
   binder or application argument seals the extras away. The runtime already
   drops them (see Dynamics).
 - **Abstract type members.** Signatures cannot yet declare `type T` without a
-  definition, so there is no sealing of representations and no path types.
+  definition, so there is no sealing of representations. `type T;` is read as an
+  item that is not finished: `T` is unknown, not hidden.
+- **Second names.** `module N = M` gives `N` the signature of `M`. That `N.T` and
+  `M.T` are one type is known because both definitions are visible, not from the
+  names; hidden types will need it.
 - `open` / `include` (issues #2260, #2261).
 
 ## Architecture
@@ -362,9 +366,20 @@ module that has a hole item (`Ascriptions.through_unknown`). Where nothing goes
 through `?`, statics has said what the members are: `let m : { let x : Int } = { let
 x = 1; ? } in m.x` is 1, and a member that the module lacks is `?` at its type. A
 member that a hole signature does not declare is as one that went through `?`.
+A module without a hole item never waits, and neither does one that goes where the
+type has no `?`, whatever else in it is `?`.
 A module that is a constructor's argument does the same: the sum types only have to
-agree but for signatures with a hole item (`Ascriptions.meet_of_sums`), and the
+agree but for signatures with a hole item (`Ascriptions.meet_with_payload`), and the
 argument's own cast decides.
+
+Statics sees this from the types, so there is a limit: some modules with a hole item
+go through `?` and do not wait. These are one that a type variable stands for
+(`(typfun a -> fun (x : a) -> (x : ?))@<M>(m)`), one deeper in a recursive type than
+its definition shows, and one in a type whose entries are not lined up yet, for a
+label that is a hole. Filling the hole can change the result there. A hole in a
+signature that a sum type names, too, is not waited for by a value that does not
+use it: with `type S = + A({ let x : Int; ? }) + B`, `B` goes through at any sum
+that has a `B` and an `A` of a module with an `x`.
 
 `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized

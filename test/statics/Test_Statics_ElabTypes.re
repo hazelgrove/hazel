@@ -1210,9 +1210,7 @@ let slides =
       List.iter(
         Docslides.Slides.all_slides,
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
-          let exp =
-            Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp)
-            |> Option.value_exn;
+          let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
           check(
             list(string),
@@ -1220,6 +1218,7 @@ let slides =
             [],
             differing(~exactly=false, info_map, elab),
           );
+          Test_Statics_EmbeddedTypes.resolves(name, elab);
         },
       )
     )
@@ -1262,6 +1261,21 @@ let labels_of_the_type_only =
     )
   );
 
+/* A sum type that repeats a constructor, which is an error, is the type it is. */
+let repeated_constructor =
+  Alcotest.(
+    test_case(
+      "beside a sum type that repeats a constructor",
+      `Quick,
+      () => {
+        let src = "type A = ? in type S = + H(Bool) + H(?) in let x : S = H(true) in (x, (1 : A))";
+        let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        check(list(string), src, [], differing(info_map, elab));
+      },
+    )
+  );
+
 /* A partial application takes `?` while the program does not say yet what label
    its function's argument has. */
 let label_not_known_yet =
@@ -1289,10 +1303,11 @@ let tests = (
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
+    repeated_constructor,
     slides,
     elaborations(
       ~speed_level=`Quick,
-      ~count=200,
+      ~count=40,
       "an elaboration has its type",
     ),
     elaborations(

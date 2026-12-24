@@ -1052,6 +1052,49 @@ let test_projection_label_disambiguates_module_and_type =
         false,
         has_id(mid_ids, type_id),
       );
+      /* Middle of path `Q.p.U` where `p` is bound with `let`: must highlight
+         `let p`, not `type p`. */
+      let info_let =
+        statics(
+          parse_exp(
+            "module Q = { type p = { type U = Bool }; let p = { type U = Int } } in let x : Q.p.U = 1 in x",
+          ),
+        );
+      let label_p =
+        Id.Map.fold(
+          info_let, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoLabel({ user_term: { term: Label("p"), _ }, _ }) => [
+              info,
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> first("label p");
+      let (type_p_id, _) =
+        Option.value_exn(find_tvar_binding(info_let, "p"));
+      let let_p_id =
+        Id.Map.fold(
+          info_let, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Var("p"), _ }, _ }) => Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let let_ids = highlight_ids(info_let, label_p);
+      check(bool, "Q.p.U highlights let p", true, has_id(let_ids, let_p_id));
+      check(
+        bool,
+        "Q.p.U does not highlight type p",
+        false,
+        has_id(let_ids, type_p_id),
+      );
     },
   );
 

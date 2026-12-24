@@ -723,6 +723,31 @@ let test_signature_hole_declares_extra_members =
     {|let m : { let x : Int; ? } = { let x = 1; let y = 2 } in m|},
   );
 
+/* Such an entry is an error, and its type is read like any other in the sum. */
+let test_type_member_in_an_entry_that_is_no_constructor =
+  Alcotest.test_case(
+    "A type member, in a sum's entry that is no constructor, is what it stands for",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        source => {
+          let exp = parse_exp(source);
+          Alcotest.check(
+            Alcotest.option(testable_typ),
+            source,
+            Some(parse_typ("+ [Int] + B")),
+            synthesized_type(~normalize=true, statics(exp), exp),
+          );
+        },
+      [
+        {|let m : { type T = Int; let a : + [T] + B } = { type T = Int; let a : + [T] + B = B } in m.a|},
+        {|module M = { type T = Int; let a : + [T] + B = B } in M.a|},
+        {|module M = { type T = Int } in let b : + [M.T] + B = B in b|},
+      ],
+    )
+  );
+
 let test_signature_hole_member_is_unknown =
   Alcotest.test_case(
     "A member a hole item in the signature could declare is unknown",
@@ -5011,6 +5036,10 @@ let test_path_root_by_definition =
           {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
           [],
         ),
+        (
+          {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m.T } in fun (s : S) -> s.x + 1|},
+          [],
+        ),
         /* In a program. */
         (
           {|module M = { type T = Int } in type M(a) = { type T = a } in let x : M.T = 1 in x|},
@@ -5122,6 +5151,7 @@ let tests = (
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
+    test_type_member_in_an_entry_that_is_no_constructor,
     test_signature_hole_member_is_unknown,
     test_signature_hole_type_member_in_path,
     test_error_missing_member_of_recursive_signature,

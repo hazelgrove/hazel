@@ -2090,6 +2090,64 @@ let partial_completion_edit_test =
     },
   );
 
+/* [exp] with the type [from] written as [to_] where it is used, each node with
+   the id it has. */
+let replace_type_name = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, ty: Typ.t): Typ.t =>
+    switch (ty.term) {
+    | Var(x) when String.equal(TyVar.written(x), from) => {
+        ...ty,
+        term: Var(TyVar.of_written(to_)),
+      }
+    | _ => continue(ty)
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* A result is shown with the names its types were written by, so one from
+   before an edit of such a name is stale, though the types are equal. */
+let type_name_edit_test = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp1 = parse_exp(src);
+      let exp2 = replace_type_name(~from="Age", ~to_="Size", exp1);
+      let (elab1, elab2) = (
+        snd(statics_and_elab(exp1)),
+        snd(statics_and_elab(exp2)),
+      );
+      check(
+        bool,
+        "recompute gate sees no edit where there is none",
+        true,
+        Exp.fast_equal_with_annotations(elab1, snd(statics_and_elab(exp1))),
+      );
+      check(
+        bool,
+        "recompute gate sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(elab1, elab2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let (again, _, _) = eval_incr(~prev=incr1, exp2);
+      let (afresh, _, _) = eval_incr(exp2);
+      check(
+        bool,
+        "the result is as from scratch, names too",
+        true,
+        Exp.fast_equal_with_annotations(again, afresh),
+      );
+      let (before, _, _) = eval_incr(exp1);
+      check(
+        bool,
+        "and not as before",
+        false,
+        Exp.fast_equal_with_annotations(again, before),
+      );
+    },
+  );
+
 /* Regression (#2462): directly under a `Closure`, a function value is left
  * unwrapped, since the enclosing `Closure` supplies its environment. Here
  * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
@@ -2360,6 +2418,18 @@ let tests = (
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    type_name_edit_test(
+      "a result is called by the name a type is edited to",
+      "type Age = Int in type Size = Int in let f = fun (x : Age) -> x in f",
+    ),
+    type_name_edit_test(
+      "and so where it reads a variable of that type",
+      "type Age = Int in type Size = Int in let u : ? = fun x -> x in let (g : Age -> Age) = u in let h = g in h",
+    ),
+    type_name_edit_test(
+      "and where the name is an argument of a name",
+      "type Age = Int in type Size = Int in type F(a) = a -> a in let f : F(Age) = fun x -> x in f",
+    ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,

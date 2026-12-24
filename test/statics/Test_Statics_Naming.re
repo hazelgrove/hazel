@@ -446,6 +446,78 @@ let shown_tests = [
     | _ => Alcotest.fail("not a poly type")
     };
   }),
+  shows(
+    "A hidden nested module path resolves relative to its own signature",
+    "module it = { type A = String; module P = { type A = Int; module M = { type T = A }; module Inner = { let x : M.T = 1; module M = { type T = Bool } } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ type T = A }; module Inner:{ let x:M.T; module M:{ type T = Bool } } } }",
+  ),
+  shows(
+    "A hidden doubly-nested module path does not mis-index into an inner A",
+    "module it = { type A = String; module P = { type A = Int; module M = { module N = { type T = A } }; module Inner = { type A = Bool; let x : M.N.T = 1; module M = { module N = { type T = Bool } } } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ module N:{ type T = A } }; module Inner:{ type A = Bool; let x:M.N.T; module M:{ module N:{ type T = Bool } } } } }",
+  ),
+  shows(
+    "A hidden module path through a sibling signature alias resolves",
+    "module it = { type S = { type T = Int }; module M : S = { type T = Int }; module Inner = { let x : M.T = 1; module M = { type T = Bool } } } in it",
+    "{ type S = { type T = Int }; module M:S; module Inner:{ let x:M.T; module M:{ type T = Bool } } }",
+  ),
+  shows(
+    "So does one that a module before it hides",
+    "module it = { type A = String; module P = { type A = Int; module M = { type T = A; let v : T = 1 }; let v = M.v; module Inner = { module M = { type T = Bool }; let x = v } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ type T = A; let v:T }; let v:M.T; module Inner:{ module M:{ type T = Bool }; let x:A } } }",
+  ),
+  shows(
+    "And where the name of its definition is hidden too",
+    "module it = { type A = String; module P = { type A = Int; module M = { module N = { type T = A; let v : T = 1 } }; let v = M.N.v; module Inner = { type A = Bool; module M = { module N = { type T = Bool } }; let x = v } } } in it",
+    "{ type A = String; module P:{ type A = Int; module M:{ module N:{ type T = A; let v:T } }; let v:M.N.T; module Inner:{ type A = Bool; module M:{ module N:{ type T = Bool } }; let x:Int } } }",
+  ),
+  shows(
+    "And in a module at a signature that goes by a name",
+    "module it = { type S = { type T = Int; let v : T }; module M : S = { type T = Int; let v = 1 }; let v = M.v; module Inner = { module M = { type T = Bool }; let x = v } } in it",
+    "{ type S = { type T = Int; let v:T }; module M:S; let v:M.T; module Inner:{ module M:{ type T = Bool }; let x:Int } }",
+  ),
+  shows(
+    "A type member hidden by a poly binder inside the signature",
+    "type F(a) = poly T -> a in module it = { type T = Int; let x : F(T) = typfun T -> 1 } in type F = Bool in it",
+    "{ type T = Int; let x:poly T -> Int }",
+  ),
+  shows(
+    "A type member directly under a poly binder inside the signature",
+    "module it = { type T = Int; let x = (type F(a) = poly T -> a in let z : F(T) = typfun T -> 1 in z) } in it",
+    "{ type T = Int; let x:poly T -> Int }",
+  ),
+  shows(
+    "A type member path hidden by a later module member of the same name",
+    "module it = { type T = (a=Int, b=Bool); let v : T.a = 1; module T = { type a = String }; let w = v } in it",
+    "{ type T = (a=Int, b=Bool); let v:T.a; module T:{ type a = String }; let w:Int }",
+  ),
+  shows(
+    "A module member path hidden by a later type member of the same name",
+    "module it = { module M = { type T = Int; let v : T = 1 }; let a = M.v; type M = { type T = Bool }; let b = a } in it",
+    "{ module M:{ type T = Int; let v:T }; let a:M.T; type M = { type T = Bool }; let b:Int }",
+  ),
+  test("A shadowed type function with a large DAG argument finishes fast", () => {
+    let n = 20;
+    let defs =
+      String.concat(
+        List.init(n, ~f=i =>
+          sprintf("type T%d = (T%d, T%d) in ", i + 1, i, i)
+        ),
+      );
+    let shadows =
+      String.concat(
+        List.init(n + 1, ~f=i => sprintf("type T%d = Bool in ", i)),
+      );
+    let src =
+      sprintf(
+        "type F(a) = Int in type T0 = Int in %s let it : F(T%d) = 1 in type F = Bool in %s it",
+        defs,
+        n,
+        shadows,
+      );
+    let (ctx, ty) = last(src);
+    Alcotest.(check(string))("result", "Int", shown(ctx, ty));
+  }),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */

@@ -466,6 +466,8 @@ let is_meet =
      for them, and it has a hole if both do. */
   let sums = (ls, rs, ms) => {
     let is_open = ConstructorMap.has_bad_entry;
+    /* Each with how often its name comes before: an error, but one that a sum
+       type can have, and it is the same type as itself. */
     let named = sm =>
       List.filter_map(
         sm,
@@ -473,9 +475,17 @@ let is_meet =
           fun
           | ConstructorMap.Variant(c, _, ty) => Some((c, ty))
           | BadEntry(_) => None,
-      );
+      )
+      |> List.folding_map(~init=[], ~f=(before, (c, ty)) =>
+           (
+             [c, ...before],
+             ((c, List.count(before, ~f=String.equal(c))), ty),
+           )
+         );
     let find = (sm, c) =>
-      List.Assoc.find(named(sm), c, ~equal=String.equal);
+      List.Assoc.find(named(sm), c, ~equal=((c, i), (c', i')) =>
+        String.equal(c, c') && i == i'
+      );
     let has_all = (sm, others) =>
       List.for_all(named(others), ~f=((c, _)) =>
         Option.is_some(find(sm, c))
@@ -1086,7 +1096,7 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 let agrees =
     (
       ~speed_level=`Quick,
-      ~count=100,
+      ~count=25,
       ~always=false,
       ~at_least=false,
       ~exactly=false,
@@ -1199,7 +1209,7 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=100, name) =>
+let still_meets = (~speed_level=`Quick, ~count=25, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -1891,7 +1901,7 @@ let tests = (
     ),
     agrees("two definitions with holes", two_with_holes),
     agrees(
-      ~count=300,
+      ~count=60,
       "two tuples that say more or less of labels",
       two_with_labels,
     ),

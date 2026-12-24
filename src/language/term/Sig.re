@@ -178,6 +178,10 @@ let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
 let type_item = (~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
   Build.Sig.sig_type(named_by(id, Build.TPat.var(name)), ty);
 
+/* `let x : ty` — a value member. */
+let val_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
+  Build.Sig.sig_let(Build.Pat.asc(named_by(id, Build.Pat.var(name)), ty));
+
 /* `module m : ty` — a sub-module member. */
 let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
   Build.Sig.sig_module(
