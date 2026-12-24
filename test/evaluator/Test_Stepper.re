@@ -653,6 +653,14 @@ let tests = (
             "(fun x -> let m = { let y = 1; let w = x; let y = y + 1 } in (m.y, m.w))(y)",
           ),
         );
+        check(
+          string,
+          "a tuple pattern whose second binder has the next name",
+          "(1, 2, (1, 2, y))",
+          result(
+            "(fun x -> let m = { let (y, y') = (1, 2); let u = (y, y', x) } in (m.y, m.y', m.u))(y)",
+          ),
+        );
       },
     ),
     /* The same program without the module wrapper. */

@@ -181,6 +181,10 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
 and go_mod_items =
     (avoid: avoid, env: Environment.t(Exp.t), items: list(Mod.t))
     : list(Mod.t) => {
+  /* Avoid every name bound by any item here so renaming one binder neither
+     collides with a later binder in the same pattern (`let (x, x') = …`) nor
+     forces an unrelated later item to rename. */
+  let avoid = List.concat_map(items, ~f=Mod.bound_names) @ avoid;
   /* The names free in the values put into the items. */
   let captured =
     ref(
