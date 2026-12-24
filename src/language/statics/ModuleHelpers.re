@@ -524,5 +524,6 @@ let rec names_module = (e: Exp.t): bool =>
   | Constructor(_) => true
   | Dot(_, { term: Label(name), _ }) =>
     String.length(name) > 0 && Char.is_uppercase(name.[0])
+  /* Of any other form, its type alone does not say that it is a module. */
   | _ => false
   };
