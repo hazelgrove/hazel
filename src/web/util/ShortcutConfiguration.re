@@ -79,7 +79,12 @@ let expected_type = {
               label(A.section_label(s)),
               prod(
                 List.map(
-                  ~f=a => tup_label(label(A.label(a)), var("Shortcut")),
+                  ~f=
+                    a =>
+                      tup_label(
+                        label(A.label(a)),
+                        Typ.fresh(Var(TyVar.at("Shortcut", Builtin))),
+                      ),
                   A.in_section(s),
                 ),
               ),

@@ -260,5 +260,7 @@ let type_aliases: list((string, Typ.t)) = [
 ];
 
 /* What the Colors slide is analyzed against. The alias rather than its
-   expansion, so the buffer's error message names the type. */
-let typ: Typ.t = var("ColorScheme");
+   expansion, so the buffer's error message names the type. Builtin types are
+   registered under the Builtin site in Builtins.re, and ~ana is not run
+   through Typ.resolve_vars, so name the Builtin site directly. */
+let typ: Typ.t = Typ.fresh(Var(TyVar.at("ColorScheme", Builtin)));
