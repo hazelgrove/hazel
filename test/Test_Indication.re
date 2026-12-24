@@ -32,6 +32,9 @@ let string_to_ltr_actions = (s: string): list(Action.t) =>
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
+let mv_r = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Move(Local(Right, ByChar)));
+
 let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
   let perform = (a: Action.t, z: Zipper.t) =>
     Perform.go(
@@ -1022,23 +1025,24 @@ let drawn_at = (program: string, col: int): string => {
 };
 
 /* A tuple is drawn with its commas and its entries' `=`s, wherever among them
-   the caret is. Each line of marks is one form of the program. */
+   the caret is. Each line of marks is one form of the program. The `=`s have a
+   blank before them, as next to a label the label is indicated. */
 let test_tuple_forms_drawn = () =>
   List.iter(
     [
-      ("(b=3, a=10)", ["  ^ ^  ^"]),
-      ("(ab=3)", ["   ^"]),
+      ("(b =3, a =10)", ["   ^ ^   ^"]),
+      ("(ab =3)", ["    ^"]),
       (
-        "((a=1, b=2), c=(d=3))",
-        ["   ^ ^  ^", "           ^  ^", "                 ^"],
+        "((a =1, b =2), c =(d =3))",
+        ["    ^ ^   ^", "             ^   ^", "                     ^"],
       ),
-      ("f(b=3, a=10)", ["   ^ ^  ^"]),
-      ("f(a=_, b=2)", [" ^ ^ ^  ^ ^"]),
-      ("f(a=_)", [" ^ ^ ^"]),
-      ("let (a=x, b=y) = 1 in 2", ["      ^ ^  ^"]),
-      ("let (ab=x) = 1 in 2", ["       ^"]),
-      ("type T = (a=Int, b=Bool) in 1", ["           ^   ^  ^"]),
-      ("type T = (ab=Int) in 1", ["            ^"]),
+      ("f(b =3, a =10)", ["    ^ ^   ^"]),
+      ("f(a =_, b =2)", [" ^  ^ ^   ^ ^"]),
+      ("f(a =_)", [" ^  ^ ^"]),
+      ("let (a =x, b =y) = 1 in 2", ["       ^ ^   ^"]),
+      ("let (ab =x) = 1 in 2", ["        ^"]),
+      ("type T = (a =Int, b =Bool) in 1", ["            ^   ^   ^"]),
+      ("type T = (ab =Int) in 1", ["             ^"]),
     ],
     ~f=((program, forms)) =>
     List.iter(forms, ~f=marks =>
@@ -1057,7 +1061,51 @@ let test_tuple_forms_drawn = () =>
     )
   );
 
+/* The error at the caret in (a=1, a¦=2) is the label's */
+let test_duplicate_label = () => {
+  let editor = Test_ProblemCollection.editor_of_src("(a=1, a=2)");
+  let info_map = Test_ProblemCollection.statics_of_editor(editor).info_map;
+  let z = perform(editor.state.zipper, [Move(Start)] @ mv_r(7));
+  switch (Indicated.ci_of(z, info_map)) {
+  | Some(info) =>
+    check(
+      string,
+      "message",
+      "Duplicate label",
+      ErrorPrint.string_of_marks(info, Language.Info.marks_of(info)),
+    )
+  | None => Alcotest.fail("nothing indicated")
+  };
+};
+
+/* --- Between a label and its `=` the label is indicated --- */
+let label_tests = [
+  ind(~name="0", ~input="¦(b=3, a=10)", ~indicated="(b=3, a=10) [R,S]"),
+  ind(~name="1", ~input="(¦b=3, a=10)", ~indicated="b [R,S]"),
+  ind(~name="2: label", ~input="(b¦=3, a=10)", ~indicated="b [L,S]"),
+  ind(~name="3", ~input="(b=¦3, a=10)", ~indicated="3 [R,S]"),
+  ind(~name="4", ~input="(b=3¦, a=10)", ~indicated=", [R,S]"),
+  ind(~name="5", ~input="(b=3,¦ a=10)", ~indicated=", [L,S]"),
+  ind(~name="6", ~input="(b=3, ¦a=10)", ~indicated="a [R,S]"),
+  ind(~name="7: label", ~input="(b=3, a¦=10)", ~indicated="a [L,S]"),
+  ind(~name="8", ~input="(b=3, a=¦10)", ~indicated="10 [R,S]"),
+  ind(~name="9", ~input="(b=3, a=1¦0)", ~indicated="10 [R,S]"),
+  ind(~name="10", ~input="(b=3, a=10¦)", ~indicated="10 [L,S]"),
+  ind(~name="11", ~input="(b=3, a=10)¦", ~indicated="(b=3, a=10) [L,S]"),
+  ind(~name="blank", ~input="(b ¦=3, a=10)", ~indicated="= [R,S]"),
+  ind(~name="pattern", ~input="let (a¦=x) = 1 in 2", ~indicated="a [L,S]"),
+  ind(~name="type", ~input="type T = (a¦=Int) in 1", ~indicated="a [L,S]"),
+  ind(~name="call", ~input="f(b=3, a¦=10)", ~indicated="a [L,S]"),
+  ind(~name="wild", ~input="(_¦=1, a=2)", ~indicated="_ [L,S]"),
+  ind(~name="invalid", ~input="(1¦=1, a=2)", ~indicated="1 [L,S]"),
+  ind(~name="hole", ~input="(?¦=1, a=2)", ~indicated="? [L,S]"),
+  /* No entry's `=`: the general bias */
+  ind(~name="projection", ~input="(p.a¦, m)", ~indicated=", [R,S]"),
+  test_case("duplicate label", `Quick, test_duplicate_label),
+];
+
 let tests = [
+  ("Indication.Labels", label_tests),
   (
     "Indication.TupleForms",
     [

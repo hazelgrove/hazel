@@ -7075,45 +7075,46 @@ let entry_probe = (name, ~start, ~edit, ~expected) =>
     },
   );
 
-/* A labeled entry is no term, so a probe at its `=` is on its value. */
+/* A labeled entry is no term, so a probe at its `=` is on its value. The caret
+   is at the `=` with a blank before it: next to the label it is at the label. */
 let entry_probe_tests = {
   let probe = [Probe(ToggleManual)];
   [
     entry_probe(
       "Probe an entry of a tuple",
-      ~start="(p¦=[8], q=2)",
+      ~start="(p ¦=[8], q=2)",
       ~edit=probe,
-      ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+      ~expected="(p =⟦[8]⟧, q=2)     ≡ [8]",
     ),
     entry_probe(
       "Probe the only entry of a tuple",
-      ~start="(p¦=[8])",
+      ~start="(p ¦=[8])",
       ~edit=probe,
-      ~expected="(p=⟦[8]⟧)     ≡ [8]",
+      ~expected="(p =⟦[8]⟧)     ≡ [8]",
     ),
     entry_probe(
       "Probe a labeled argument, then add another",
-      ~start="(fun x -> x)(p¦=[8])",
+      ~start="(fun x -> x)(p ¦=[8])",
       ~edit=probe @ mv_r(4) @ [Paste(", q=2")],
-      ~expected="(fun x -> x)(p=⟦[8]⟧, q=2)     ≡ [8]",
+      ~expected="(fun x -> x)(p =⟦[8]⟧, q=2)     ≡ [8]",
     ),
     entry_probe(
       "Probe a labeled argument of a partial application",
-      ~start="(fun (p=x, q=y) -> x)(p¦=[8], q=_)(2)",
+      ~start="(fun (p=x, q=y) -> x)(p ¦=[8], q=_)(2)",
       ~edit=probe,
-      ~expected="(fun (p=x, q=y) -> x)(p=⟦[8]⟧, q=_)(2)     ≡ [8]",
+      ~expected="(fun (p=x, q=y) -> x)(p =⟦[8]⟧, q=_)(2)     ≡ [8]",
     ),
     entry_probe(
       "Probe an entry of a tuple pattern",
-      ~start="let (p¦=x, q=y) = (p=[8], q=2) in x",
+      ~start="let (p ¦=x, q=y) = (p=[8], q=2) in x",
       ~edit=probe,
-      ~expected="let (p=⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
+      ~expected="let (p =⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
     ),
     entry_probe(
       "Toggle an entry's probe off at its =",
-      ~start="(p¦=[8], q=2)",
+      ~start="(p ¦=[8], q=2)",
       ~edit=probe @ probe,
-      ~expected="(p=[8], q=2)",
+      ~expected="(p =[8], q=2)",
     ),
     entry_probe(
       "A saved probe on an entry",
