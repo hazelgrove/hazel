@@ -700,7 +700,7 @@ and Typ: {
       SumTyp(sumterms);
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
-    /* Cell(T), Act(T) */
+    /* Cell(T), JS(T) */
     | Named(name, ts) => NamedType(name, List.map(~f=of_core, ts))
     | Projector(_, t) => of_core(t)
     | Splice(t) => of_core(t)

@@ -98,7 +98,7 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   /* a builtin type constructor applied to its parameters, as
-     Cell(Float) or Act(()) (Typ.parameterized) */
+     Cell(Float) or JS(()) (Typ.parameterized) */
   | Named(string, list(typ_t('a)))
   | Arrow(typ_t('a), typ_t('a))
   | Sum(ConstructorMap.t(typ_t('a)))

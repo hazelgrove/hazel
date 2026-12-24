@@ -5,7 +5,7 @@
    of evaluation. As builtins:
 
    - Floats32, Bytes and Ints32 are builtin names the statics hold abstract, consistent with themselves and with ?;
-     Cell(T) and Act(T) are builtin type constructors with a parameter (Typ.parameterized, the type Named), invariant
+     Cell(T) and JS(T) are builtin type constructors with a parameter (Typ.parameterized, the type Named), invariant
      in it, as List; the builtins' own types are gradual where an array's element type or an
      action's answer goes (an array's element type is not in its type yet);
    - here, in the interpreter, an array is a handle (the constructor %arr:N) to contents kept in [arrays]; a cell and
@@ -24,16 +24,16 @@
      record itself stays a value;
    - a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, so an array made in the run (floats32_in, of
      type Floats32In(s)) cannot be its answer: the answer's type a is chosen outside the scope of s. The actions with a
-     scope are the actions above (the same constructors; ST(s, T) is Act(T) with a scope), each builtin of them given a
+     scope are the actions above (the same constructors; ST(s, T) is JS(T) with a scope), each builtin of them given a
      polymorphic type (poly_vars, quantify), its type applications erased when run (Transition's TypAp of a builtin). */
 open BuiltinsUtil;
 module Fresh = IdTagged.FreshGrammar;
 
 open Fresh.Typ;
 
-/* Cell(T) and Act(T) */
+/* Cell(T) and JS(T) */
 let cell_of = (t: Typ.t): Typ.t => named("Cell", [t]);
-let act_of = (t: Typ.t): Typ.t => named("Act", [t]);
+let js_of = (t: Typ.t): Typ.t => named("JS", [t]);
 let q = (): Typ.t => unknown(Internal);
 /* Obj(T); ST(s, T); Floats32In(s) */
 let obj_of = (t: Typ.t): Typ.t => named("Obj", [t]);
@@ -182,7 +182,7 @@ let transaction = (f: unit => 'a): 'a => {
   };
 };
 
-/* Cell and Act are not here: they take a parameter, so they are Named types (Typ.parameterized), not names */
+/* Cell and JS are not here: they take a parameter, so they are Named types (Typ.parameterized), not names */
 let type_names = ["Floats32", "Bytes", "Ints32"];
 let ctx_entries: list(Ctx.entry) =
   List.map(type_names, ~f=name =>
@@ -558,35 +558,35 @@ let fns: list(fn) = [
   {
     name: "get",
     arg: Named("Cell", [q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: c => Some(ctr("%Get", c)),
     custom_statics: None,
   },
   {
     name: "set",
     arg: Prod([cell_of(q()), unknown(Internal)]),
-    ret: Named("Act", [prod([])]),
+    ret: Named("JS", [prod([])]),
     imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
     custom_statics: None,
   },
   {
     name: "pure",
     arg: Unknown(Internal),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: v => Some(ctr("%Pure", v)),
     custom_statics: None,
   },
   {
     name: "bind",
-    arg: Prod([act_of(q()), arrow(unknown(Internal), act_of(q()))]),
-    ret: Named("Act", [q()]),
+    arg: Prod([js_of(q()), arrow(unknown(Internal), js_of(q()))]),
+    ret: Named("JS", [q()]),
     imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
     custom_statics: None,
   },
   {
     name: "each",
-    arg: Prod([int(), int(), arrow(int(), act_of(q()))]),
-    ret: Named("Act", [prod([])]),
+    arg: Prod([int(), int(), arrow(int(), js_of(q()))]),
+    ret: Named("JS", [prod([])]),
     imp: d => {
       let-unbox ds = (Tuple(3), d);
       Some(ctr("%Each", Fresh.Exp.tuple(ds)));
@@ -595,7 +595,7 @@ let fns: list(fn) = [
   },
   {
     name: "run_act",
-    arg: Named("Act", [q()]),
+    arg: Named("JS", [q()]),
     ret: Unknown(Internal),
     /* a run that cannot take its next step has stopped: the transaction it is in undoes its
        writes when it ends */
@@ -627,7 +627,7 @@ let fns: list(fn) = [
   {
     name: "fields",
     arg: Named("Obj", [q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: o => Some(ctr("%Fields", o)),
     custom_statics: None,
   },
@@ -637,7 +637,7 @@ let fns: list(fn) = [
        the interpreter, it has no host to call, and stays as it is */
     name: "call",
     arg: Prod([q(), string(), q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -647,7 +647,7 @@ let fns: list(fn) = [
        (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
        then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
     name: "callback",
-    arg: Arrow(q(), act_of(q())),
+    arg: Arrow(q(), js_of(q())),
     ret: Unknown(Internal),
     imp: _ => None,
     custom_statics: None,
@@ -659,8 +659,8 @@ let fns: list(fn) = [
     /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
        operations, which still propagate), answer d instead */
     name: "try_act",
-    arg: Prod([act_of(q()), q()]),
-    ret: Named("Act", [q()]),
+    arg: Prod([js_of(q()), q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -668,8 +668,8 @@ let fns: list(fn) = [
     /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
        action answers instead */
     name: "try_catch",
-    arg: Prod([act_of(q()), arrow(string(), act_of(q()))]),
-    ret: Named("Act", [q()]),
+    arg: Prod([js_of(q()), arrow(string(), js_of(q()))]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -677,8 +677,8 @@ let fns: list(fn) = [
     /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
        what it threw, thrown on (JavaScript's try ... finally) */
     name: "try_finally",
-    arg: Prod([act_of(q()), act_of(prod([]))]),
-    ret: Named("Act", [q()]),
+    arg: Prod([js_of(q()), js_of(prod([]))]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -686,7 +686,7 @@ let fns: list(fn) = [
     /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: Atom(String),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -694,7 +694,7 @@ let fns: list(fn) = [
     /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
     name: "construct",
     arg: Prod([q(), q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -702,7 +702,7 @@ let fns: list(fn) = [
     /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
     name: "defined",
     arg: Prod([q(), string()]),
-    ret: Named("Act", [bool()]),
+    ret: Named("JS", [bool()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -710,7 +710,7 @@ let fns: list(fn) = [
     /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
     name: "field_or",
     arg: Prod([q(), string(), q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -718,7 +718,7 @@ let fns: list(fn) = [
     /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
     name: "obj_with",
     arg: Prod([q(), q()]),
-    ret: Named("Act", [q()]),
+    ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -776,7 +776,7 @@ let fns: list(fn) = [
     /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
 
     name: "lift_in",
-    arg: Named("Act", [var("a")]),
+    arg: Named("JS", [var("a")]),
     ret: Named("ST", [var("s"), var("a")]),
     imp: m => Some(m),
     custom_statics: None,

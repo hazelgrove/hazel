@@ -1694,9 +1694,9 @@ let decide =
       Prose(
         "`Cell(T)` is the type of a cell: one element of an array, or one field of an object, holding a `T`. Make one with `cell(a, i)`; `get` and `set` give actions that read and write it.",
       )
-    | Named("Act", _) =>
+    | Named("JS", _) =>
       Prose(
-        "`Act(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when the action is run (`run_act`). `pure`, `bind` and `each` build actions from others.",
+        "`JS(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when the action is run (`run_act`). `pure`, `bind` and `each` build actions from others.",
       )
     | Named("Obj", _) =>
       Prose(

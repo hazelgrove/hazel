@@ -52,7 +52,7 @@ let strip_wrappers: t => t;
 
 let rep_id: t => Id.t;
 
-/* The builtin type constructors that take parameters (Cell(T), Act(T), ...), with how many: the
+/* The builtin type constructors that take parameters (Cell(T), JS(T), ...), with how many: the
    type Named. */
 let parameterized: list((string, int));
 let parameterized_arity: string => option(int);

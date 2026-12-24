@@ -296,7 +296,7 @@ let qcheck_menhir_serialized_equivalent_test =
     },
   );
 
-/* Conversion both ways for a parameterized builtin type, Act(()) */
+/* Conversion both ways for a parameterized builtin type, JS(()) */
 let named_type_conversion =
   test_case(
     "Named to the menhir AST and back",
@@ -307,13 +307,13 @@ let named_type_conversion =
           type t = bool;
           let default_value = () => false;
         });
-      let t = G.Typ.named("Act", [G.Typ.prod([])]);
+      let t = G.Typ.named("JS", [G.Typ.prod([])]);
       let ast = Conversion.Typ.of_core(t);
       Alcotest.check(
         Alcotest.bool,
         "of_core gives NamedType",
         true,
-        Poly.equal(ast, AST.NamedType("Act", [AST.TupleType([])])),
+        Poly.equal(ast, AST.NamedType("JS", [AST.TupleType([])])),
       );
       Alcotest.check(
         Alcotest.bool,
@@ -517,8 +517,8 @@ let tests =
       /* a parameterized builtin type applied, in type position, is Named (Language.Typ.parameterized);
          first in a sum without the leading plus, an applied constructor is still a variant */
       menhir_maketerm_equivalent_test(
-        "parameterized builtin types: Cell(Float) -> Act(())",
-        "let f : Cell(Float) -> Act(()) = fun c -> set(c, 1.) in f",
+        "parameterized builtin types: Cell(Float) -> JS(())",
+        "let f : Cell(Float) -> JS(()) = fun c -> set(c, 1.) in f",
       ),
       menhir_maketerm_equivalent_test(
         "a parameterized builtin type in a parenthesized ascription",
@@ -530,7 +530,7 @@ let tests =
       ),
       menhir_maketerm_equivalent_test(
         "a parameterized name first in a sum without the leading plus is a variant",
-        "type T = Act(Int) + Other in 1",
+        "type T = JS(Int) + Other in 1",
       ),
       named_type_conversion,
       menhir_maketerm_equivalent_test(

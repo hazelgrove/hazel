@@ -1330,7 +1330,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
     ),
-    /* Cell(T) and Act(T), builtin types with a parameter, invariant in it */
+    /* Cell(T) and JS(T), builtin types with a parameter, invariant in it */
     fully_consistent_typecheck(
       "A cell annotated Cell(Float)",
       "let c : Cell(Float) = cell(floats32(1), 0) in 1",
@@ -1343,28 +1343,28 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.named("Cell", [FTemp.Typ.float()])),
     ),
     fully_consistent_typecheck(
-      "A step's result annotated Act(())",
-      "let a = floats32(2) in let w : (Int, Float) -> Act(()) = fun (i, v) -> set(cell(a, i), v) in let m : Act(()) = bind(w(0, 1.), fun _ -> each(0, 2, fun i -> w(i, 2.))) in 1",
+      "A step's result annotated JS(())",
+      "let a = floats32(2) in let w : (Int, Float) -> JS(()) = fun (i, v) -> set(cell(a, i), v) in let m : JS(()) = bind(w(0, 1.), fun _ -> each(0, 2, fun i -> w(i, 2.))) in 1",
       Some(FTemp.Typ.int()),
     ),
     inconsistent_typecheck(
-      "An Int is not an Act(Int)",
-      parse_exp("let x : Act(Int) = 3 in x"),
+      "An Int is not an JS(Int)",
+      parse_exp("let x : JS(Int) = 3 in x"),
     ),
     inconsistent_typecheck(
-      "Act(Int) is not Act(Float)",
-      parse_exp("let m : Act(Int) = pure(1) in let n : Act(Float) = m in 1"),
+      "JS(Int) is not JS(Float)",
+      parse_exp("let m : JS(Int) = pure(1) in let n : JS(Float) = m in 1"),
     ),
     inconsistent_typecheck(
       "A set answers (), not Int",
       parse_exp(
-        "let a = floats32(1) in let m : Act(Int) = set(cell(a, 0), 1.) in 1",
+        "let a = floats32(1) in let m : JS(Int) = set(cell(a, 0), 1.) in 1",
       ),
     ),
     inconsistent_typecheck(
-      "A Cell(Float) is not an Act(Float)",
+      "A Cell(Float) is not an JS(Float)",
       parse_exp(
-        "let c : Cell(Float) = cell(floats32(1), 0) in let m : Act(Float) = c in 1",
+        "let c : Cell(Float) = cell(floats32(1), 0) in let m : JS(Float) = c in 1",
       ),
     ),
     /* a record that can be written, Obj(T); a run with a scope, run_in : forall a -> (forall s

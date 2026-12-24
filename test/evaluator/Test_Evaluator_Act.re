@@ -4,7 +4,7 @@ open Test_Evaluator_Prelude;
 
 /* Mutable arrays, cells, objects and actions (BuiltinsAct), and the syntax for actions (ActSugar, made by MakeTerm):
      let p <- m in e    bind(m, fun p -> e)
-     m; e               bind(m, fun _ -> e), when m is an action by its type (Act(T) or ST(s, T))
+     m; e               bind(m, fun _ -> e), when m is an action by its type (JS(T) or ST(s, T))
      a[i]               get(cell(a, i))
      c := v             set(c, v), and a[i] := v is set(cell(a, i), v)
    Each program is run by the interpreter and its answer compared with the one expected. */
@@ -137,7 +137,7 @@ let syntax = [
     "44",
   ),
   /* m; e binds when m is an action: by its form (a set, a get, a bind, a :=, ...) as MakeTerm builds it, and by its
-     type, Act(T), as Statics elaborates it; let _ <- m in e runs it too */
+     type, JS(T), as Statics elaborates it; let _ <- m in e runs it too */
   /* (since Cyrus's review of #2873, bug 1, and Matthew's "Yes, by type": an
      action before ; runs, whatever its form, as its type says it is one) */
   desugars(
@@ -156,8 +156,8 @@ let syntax = [
     "7",
   ),
   desugars(
-    "the action syntax, typed with Cell and Act",
-    "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+    "the action syntax, typed with Cell and JS",
+    "let f : (Cell(Float), Float) -> JS(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
     "1.5",
   ),
 ];
@@ -191,8 +191,8 @@ let objects = [
     "(ab = 7, b = 2)",
   ),
   evaluates_to(
-    "an object typed: Obj((x = Int, y = Float)), its answer Act((x = Int, y = Float))",
-    {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : Act((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
+    "an object typed: Obj((x = Int, y = Float)), its answer JS((x = Int, y = Float))",
+    {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : JS((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
     "(x = 1, y = 0.5)",
   ),
   desugars(
@@ -266,10 +266,10 @@ let review_5_6 = [
     "0.",
   ),
   test_case(
-    "a cell through ? to Act(Float) is a failed cast",
+    "a cell through ? to JS(Float) is a failed cast",
     `Quick,
     () => {
-      let p = "let x : ? = cell(floats32(1), 0) in let m : Act(Float) = x in run_act(m)";
+      let p = "let x : ? = cell(floats32(1), 0) in let m : JS(Float) = x in run_act(m)";
       let shown = Exp.show(parse_and_evaluate(p));
       check(
         bool,

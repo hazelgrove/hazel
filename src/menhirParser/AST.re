@@ -432,7 +432,7 @@ type typ =
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
-  /* a parameterized builtin type applied, Cell(T) or Act(()) (Language.Typ.parameterized).
+  /* a parameterized builtin type applied, Cell(T) or JS(()) (Language.Typ.parameterized).
      Not generated, like `BinHoleTPat`: only a few names make one. */
   | [@weight 0] NamedType(
       [@gen not_generated] string,

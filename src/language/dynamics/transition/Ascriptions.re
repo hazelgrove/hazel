@@ -198,14 +198,14 @@ let unrolled_consistent = (ctx: Ctx.t, ty_rec: Typ.t, ty: Typ.t): bool =>
 
 /* (#2873's review, bug 6) Whether a value the action builtins made, by its
    internal constructor (BuiltinsAct), is one of the Named type [name]: a
-   cell is a Cell or a CellIn, an action an Act or an ST, an object's handle
+   cell is a Cell or a CellIn, an action a JS or an ST, an object's handle
    an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
    for any other value under the wrong type. */
 let internal_fits = (c: string, name: string): bool =>
   switch (name) {
   | "Cell"
   | "CellIn" => String.equal(c, "%Cell")
-  | "Act"
+  | "JS"
   | "ST" =>
     List.mem(
       ["%Pure", "%Bind", "%Get", "%Set", "%Each", "%Fields", "%New"],
@@ -615,9 +615,9 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           ) =>
       Some(e)
     /* a cell or an action the builtins made (an internal constructor,
-       %Cell, %Get, %Bind, ...) under Cell(T) or Act(T): the parameter is erased here, so it passes a cast
+       %Cell, %Get, %Bind, ...) under Cell(T) or JS(T): the parameter is erased here, so it passes a cast
        between consistent ones as it is, but only under its own kind of
-       Named type (internal_fits): a cell under Act(T) is stuck, a cast error */
+       Named type (internal_fits): a cell under JS(T) is stuck, a cast error */
     | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named(name, _))
     | (Constructor(c, _), Named(name, _))
         when String.is_prefix(c, ~prefix="%") =>

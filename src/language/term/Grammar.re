@@ -121,7 +121,7 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   /* a builtin type constructor applied to its parameters, as
-     Cell(Float) or Act(()): one constructor for every name in Typ.parameterized (MakeTerm reads
+     Cell(Float) or JS(()): one constructor for every name in Typ.parameterized (MakeTerm reads
      Name(T) in type position as this only for those names) */
   | Named(string, list(typ_t('a)))
   | Arrow(typ_t('a), typ_t('a))

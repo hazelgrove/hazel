@@ -14,7 +14,7 @@ let act_assign c v =
   | _ -> ApExp (BuiltinFun "set", TupleExp [c; v])
 
 (* Name(T) in type position, outside a sum, is the Named type when Name is a parameterized builtin type
-   (Language.Typ.parameterized: Cell, Act), as MakeTerm reads it; with n > 1 parameters, Name(T1, ..., Tn). Any other
+   (Language.Typ.parameterized: Cell, JS), as MakeTerm reads it; with n > 1 parameters, Name(T1, ..., Tn). Any other
    name so applied, not in a sum, is no type here (as before: the parse fails and FastParse falls back). *)
 let named_typ c ts =
   match Language.Typ.parameterized_arity c with
@@ -306,7 +306,7 @@ sumTyp:
     
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
-    (* Cell(T), Act(()) (named_typ above). %prec SUM_TYP, below PLUS: followed by +, C(T) is the
+    (* Cell(T), JS(()) (named_typ above). %prec SUM_TYP, below PLUS: followed by +, C(T) is the
        first variant of a sum without the leading plus, as before *)
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { named_typ c [t] } %prec SUM_TYP
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; tl = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { named_typ_n c (hd :: tl) } %prec SUM_TYP

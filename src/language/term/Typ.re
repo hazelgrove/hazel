@@ -121,7 +121,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
    here to give it the parameterized form. */
 let parameterized: list((string, int)) = [
   ("Cell", 1),
-  ("Act", 1),
+  ("JS", 1),
   /* a record that can be written, Obj(T), T its record type; an action with a scope s,
      ST(s, T); an array made in a scope, Floats32In(s), and a cell of one, CellIn(s, T) */
   ("Obj", 1),

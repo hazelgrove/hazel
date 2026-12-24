@@ -438,7 +438,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       },
       Some(u),
     )
-  /* a constructor named as a parameterized builtin type (Cell, Act)
+  /* a constructor named as a parameterized builtin type (Cell, JS)
      applied, parsed as Named outside the sum: back to a variant, its ids as above (typ gives the Named node
      the ap tile's id first, then the name's, and the name's leading secondary with the ap's trailing) */
   | {
@@ -1636,7 +1636,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           ),
         ),
       );
-    /* a parameterized builtin type applied, Cell(Float) or Act(()):
+    /* a parameterized builtin type applied, Cell(Float) or JS(()):
        Named, with the name's ids (typ puts them after the ap tile's). In a sum, parse_sum_term reads it
        back as a variant. A name taking n > 1 parameters reads them from a tuple of n. */
     | ([(_id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])

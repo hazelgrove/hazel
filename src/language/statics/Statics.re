@@ -6604,7 +6604,7 @@ and resolved_utyp_to_info_map =
   | Splice(t) =>
     let (t, m) = go(t, m);
     add(~ty=Splice(t.ty) |> rewrap, m);
-  /* Cell(T), Act(T): the parameters are types; MakeTerm made this only for a name in
+  /* Cell(T), JS(T): the parameters are types; MakeTerm made this only for a name in
      Typ.parameterized */
   | Named(name, ts) =>
     let (ts, m) = map_m(go, ts, m);
