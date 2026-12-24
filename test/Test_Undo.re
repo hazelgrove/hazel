@@ -2116,7 +2116,7 @@ let tests = (
               };
               /* Different slide count */
               check_case("different names", apply(blank, insert("1")));
-              /* Same slide names (chat_slides equal across redo) */
+              /* Same slide names (dormancy still differs across redo) */
               check_case("same names", two);
             },
         );

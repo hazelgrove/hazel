@@ -130,26 +130,24 @@ module Update = {
      here, so this is where slides that leave it have their chats kept: stored
      if the slide is no longer on screen, and returned, for the history entry,
      if it no longer exists. An import's own action stores nothing, as the
-     file's chats are stored by then; an import and its undo and redo replace
-     slides rather than delete them. */
+     file's chats are stored by then; non-historic actions, and an import and
+     its undo and redo, record no gone chats. */
   let leave =
       (
         ~stores: bool,
-        ~replaces: bool,
+        ~records: bool,
         ~from: Editors.Model.t,
         editors: Editors.Model.t,
       )
-      : list((string, Agent.Persistent.t)) => {
-    if (stores
-        && !
-             Poly.equal(
-               Editors.Model.chat_slides(from),
-               Editors.Model.chat_slides(editors),
-             )) {
-      Editors.Store.save_chats(from);
+      : list((string, Agent.Persistent.t)) =>
+    if (phys_equal(from, editors)) {
+      [];
+    } else {
+      if (stores && !Editors.Model.same_chat_slides(from, editors)) {
+        Editors.Store.save_chats(from);
+      };
+      records ? Editors.Model.gone_chats(~from, editors) : [];
     };
-    replaces ? [] : Editors.Model.gone_chats(~from, editors);
-  };
 
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
@@ -182,7 +180,7 @@ module Update = {
       let gone_chats =
         leave(
           ~stores=true,
-          ~replaces=entry.full_import,
+          ~records=!entry.full_import,
           ~from=model.current.editors,
           current.editors,
         );
@@ -250,7 +248,7 @@ module Update = {
       let gone_chats =
         leave(
           ~stores=!full_import,
-          ~replaces=full_import,
+          ~records=current.historic && !full_import,
           ~from=model.current.editors,
           current.model.editors,
         );

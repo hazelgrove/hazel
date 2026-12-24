@@ -18,8 +18,9 @@ module Model: {
   /* `model`, from the undo history, with the header editors of its exercises
      open or closed as they are now; `from` is what the page shows. */
   let with_present_editing: (~from: t, t) => t;
-  /* What is on screen and in memory among the slides that have chats. */
-  let chat_slides: t => (mode, option((int, list((string, bool)))));
+  /* Whether two pages have the same slides with chats on screen and in
+     memory. */
+  let same_chat_slides: (t, t) => bool;
   /* The slides of `from` that `model`, in the same mode, no longer has, with
      their chats; and `model` with such chats put back. */
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));

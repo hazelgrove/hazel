@@ -86,24 +86,35 @@ module Model = {
     | Config(_) => model
     };
 
-  /* What is on screen and in memory among the slides that have chats. */
-  let chat_slides =
-      (model: t): (mode, option((int, list((string, bool))))) => (
-    mode_of(model),
-    switch (model) {
-    | Scratch(m)
-    | Documentation(m) =>
-      Some((
-        m.current,
-        List.map(m.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) =>
-          (s.name, s.dormant)
-        ),
-      ))
-    | Tutorial(_)
-    | Exercises(_)
-    | Config(_) => None
-    },
-  );
+  /* Whether two pages have the same slides with chats on screen and in
+     memory. */
+  let same_chat_slides = (a: t, b: t): bool => {
+    let same_scratch = (x: ScratchMode.Model.t, y: ScratchMode.Model.t) =>
+      Int.equal(x.current, y.current)
+      && List.equal(
+           (s1: ScratchMode.Scratchpad.t, s2: ScratchMode.Scratchpad.t) =>
+             String.equal(s1.name, s2.name)
+             && Bool.equal(s1.dormant, s2.dormant),
+           x.scratchpads,
+           y.scratchpads,
+         );
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Scratch(x), Scratch(y))
+      | (Documentation(x), Documentation(y)) => same_scratch(x, y)
+      | (Tutorial(_), Tutorial(_))
+      | (Exercises(_), Exercises(_))
+      | (Config(_), Config(_)) => true
+      /* Different modes never share slides, even if another mode is added. */
+      | (
+          Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+          _,
+        ) =>
+        false
+      }
+    );
+  };
 
   /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
      stored. */
