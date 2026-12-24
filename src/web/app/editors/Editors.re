@@ -21,24 +21,51 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
-  /* `model` with `from`'s titles for the chats they share; `model` itself when
-     no title differs. Only scratchpads have chats, and chats of one mode are
-     never in the other. */
-  let keep_chat_titles = (~from: t, model: t): t => {
-    let keep = (~wrap, from, m) => {
-      let kept = ScratchMode.Model.keep_chat_titles(~from, m);
-      phys_equal(kept, m) ? model : wrap(kept);
+  /* Only scratchpads have an assistant (ScratchMode). */
+  let without_chats = (model: t): t =>
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
+    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
     };
-    switch (from, model) {
-    | (Scratch(from), Scratch(m)) => keep(~wrap=m => Scratch(m), from, m)
-    | (Documentation(from), Documentation(m)) =>
-      keep(~wrap=m => Documentation(m), from, m)
-    | (
-        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
-        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
-      ) => model
+
+  let with_present_chats = (~from: t, ~full_import, model: t): t =>
+    switch (model) {
+    | Scratch(m) =>
+      let live =
+        switch (from) {
+        | Scratch(live) => Some(live)
+        | Documentation(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Scratch(
+        ScratchMode.Persist.with_present_chats(
+          "scratch",
+          ~live,
+          ~full_import,
+          m,
+        ),
+      );
+    | Documentation(m) =>
+      let live =
+        switch (from) {
+        | Documentation(live) => Some(live)
+        | Scratch(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Documentation(
+        ScratchMode.Persist.with_present_chats("doc", ~live, ~full_import, m),
+      );
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
     };
-  };
 
   let mode_string: t => string =
     fun

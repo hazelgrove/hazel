@@ -153,49 +153,27 @@ module Model = {
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
-  let chat_title = (model: t, chat_id: Id.t): option(string) =>
-    List.find_map(model.scratchpads, ~f=(s: Scratchpad.t) =>
-      switch (s.kind) {
-      | Code({ agent, _ }) =>
-        Id.Map.find(agent.chat_system.chat_map, chat_id)
-        |> Option.map(~f=(chat: Chat.Model.t) => chat.title)
-      | Drv(_) => None
-      }
-    );
+  /* The assistant has no undo steps of its own, so an undo entry holds none of
+     its state: each slide carries this one instead, until
+     Persist.with_present_chats gives the slide its own. */
+  let no_chats: Lazy.t(Agent.Model.t) = lazy(Agent.Utils.init());
 
-  /* `model` with `from`'s titles for the chats they share; `model` itself when
-     no title differs. */
-  let keep_chat_titles = (~from: t, model: t): t => {
-    let retitle = (s: Scratchpad.t): Scratchpad.t =>
-      switch (s.kind) {
-      | Code({ editor, agent }) =>
-        let chat_system =
-          ChatSystem.Utils.set_titles(
-            ~title_of=chat_title(from),
-            agent.chat_system,
-          );
-        phys_equal(chat_system, agent.chat_system)
-          ? s
-          : {
+  let without_chats = (model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind) {
+        | Code({ editor, agent: _ }) => {
             ...s,
             kind:
               Code({
                 editor,
-                agent: {
-                  ...agent,
-                  chat_system,
-                },
+                agent: Lazy.force(no_chats),
               }),
-          };
-      | Drv(_) => s
-      };
-    let scratchpads = List.map(model.scratchpads, ~f=retitle);
-    List.for_all2_exn(scratchpads, model.scratchpads, ~f=phys_equal)
-      ? model
-      : {
-        ...model,
-        scratchpads,
-      };
+          }
+        | Drv(_) => s
+        }
+      ),
   };
 };
 
@@ -471,6 +449,79 @@ module Persist = {
       };
     } else {
       model;
+    };
+  };
+
+  /* `restored`, a state from the undo history, with the assistant of each slide
+     as it is now: in `live`, the page's slides of this mode if it shows them,
+     and otherwise in storage. A slide that now has another name is found by its
+     place, unless an import replaced the whole list of slides. */
+  let with_present_chats =
+      (
+        prefix: string,
+        ~live: option(Model.t),
+        ~full_import: bool,
+        restored: Model.t,
+      )
+      : Model.t => {
+    let names = Model.scratchpad_names(restored);
+    let present_names =
+      switch (live, load_meta(prefix)) {
+      | (Some(live), _) => Model.scratchpad_names(live)
+      | (None, Some(meta)) => meta.names
+      | (None, None) => names
+      };
+    let present_name = (i: int, name: string): string =>
+      switch (List.nth(present_names, i)) {
+      | Some(other)
+          when
+            !full_import
+            && List.length(present_names) == List.length(names)
+            && !List.mem(present_names, name, ~equal=String.equal)
+            && !List.mem(names, other, ~equal=String.equal) => other
+      | Some(_)
+      | None => name
+      };
+    let slide = (i: int, s: Scratchpad.t): Scratchpad.t => {
+      let name = present_name(i, s.name);
+      let loaded =
+        Option.bind(live, ~f=(live: Model.t) =>
+          List.find(live.scratchpads, ~f=(l: Scratchpad.t) =>
+            !l.dormant && String.equal(l.name, name)
+          )
+        );
+      switch (s.dormant, s.kind, loaded) {
+      /* a placeholder stands for the slide as it is now, which is loaded */
+      | (true, _, Some(l)) => {
+          ...l,
+          name: s.name,
+        }
+      | (true, _, None)
+      | (false, Drv(_), _) => s
+      | (false, Code({ editor, agent: _ }), _) =>
+        let agent =
+          switch (loaded) {
+          | Some({ kind: Code({ agent, _ }), _ }) => agent
+          | Some({ kind: Drv(_), _ })
+          | None =>
+            switch (load_agent(prefix, name)) {
+            | Some(p) => Agent.Persistent.unpersist(p)
+            | None => Agent.Utils.init()
+            }
+          };
+        {
+          ...s,
+          kind:
+            Code({
+              editor,
+              agent,
+            }),
+        };
+      };
+    };
+    {
+      ...restored,
+      scratchpads: List.mapi(restored.scratchpads, ~f=slide),
     };
   };
 

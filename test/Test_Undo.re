@@ -207,6 +207,39 @@ let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
   | Config(_) => fail("expected scratch mode")
   };
 
+let assistant = (a: Agent.Update.Action.t): Page.Update.t =>
+  Editors(Scratch(AgentAction(a)));
+let chat_id = (m: History.Model.t) =>
+  scratchpad_of(m).agent.chat_system.current;
+let transcript = (m: History.Model.t, id): list(string) =>
+  ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system)
+  |> Chat.Utils.linearize
+  |> List.map(~f=(msg: Message.Model.t) => msg.content);
+let says = (m: History.Model.t, id, content): bool =>
+  List.mem(transcript(m, id), content, ~equal=String.equal);
+let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
+  HandleLLMResponse(
+    {
+      content,
+      tool_calls,
+      usage: None,
+      reasoning: None,
+    },
+    id,
+    0,
+    0,
+  );
+
+/* Whether two pages show the same editor, chats and settings, physically. A
+   restored page is rebuilt around the present chats, so is not itself the old
+   one. */
+let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
+  let (x, y) = (scratchpad_of(a), scratchpad_of(b));
+  phys_equal(x.editor, y.editor)
+  && phys_equal(x.agent, y.agent)
+  && phys_equal(a.current.globals.settings, b.current.globals.settings);
+};
+
 /* An export with these settings, one blank scratchpad, and no saved work for
    exercises or tutorials, open at `cur_tutorial`. */
 let import_json =
@@ -397,7 +430,7 @@ let tests = (
           bool,
           "undo restores the exact pre-edit model",
           true,
-          phys_equal(m2.current, m0.current),
+          same_parts(m2, m0),
         );
         check(int, "undo stack is empty again", 0, undo_len(m2));
         check(int, "undone edit moved to redo stack", 1, redo_len(m2));
@@ -458,7 +491,7 @@ let tests = (
           bool,
           "redo restores the exact post-edit model",
           true,
-          phys_equal(m3.current, m1.current),
+          same_parts(m3, m1),
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
@@ -1462,7 +1495,151 @@ let tests = (
       },
     ),
     test_case(
-      "running a slash command that only fetches its output is not undoable",
+      "a reply between an edit and its undo stays, and redo still works",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), insert("1"));
+        let id = chat_id(m);
+        let replied = apply(m, assistant(llm_reply("Hello", id)));
+        check(int, "no undo entry", undo_len(m), undo_len(replied));
+        let undone = apply(replied, undo);
+        check(
+          bool,
+          "the edit is undone",
+          true,
+          !String.equal(text_of(undone), "1"),
+        );
+        check(bool, "undo keeps the reply", true, says(undone, id, "Hello"));
+        let redone = apply(undone, redo);
+        check(string, "redo", "1", text_of(redone));
+        check(bool, "redo keeps the reply", true, says(redone, id, "Hello"));
+      },
+    ),
+    test_case(
+      "a reply stays through undo from another mode",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () => {
+              let m = apply(mk_model(), insert("1"));
+              let id = chat_id(m);
+              let m = apply(m, assistant(llm_reply("Hello", id)));
+              let away =
+                apply(apply(m, Save), Editors(SwitchMode(Documentation)));
+              let back = apply(away, undo);
+              check(bool, "back in scratch", true, says(back, id, "Hello"));
+              let undone = apply(back, undo);
+              check(
+                bool,
+                "the edit is undone",
+                true,
+                !String.equal(text_of(undone), "1"),
+              );
+              check(bool, "and stays", true, says(undone, id, "Hello"));
+            },
+        );
+      },
+    ),
+    test_case(
+      "undo keeps the chats of the other slides",
+      `Quick,
+      () => {
+        let switch_to = i => Page.Update.Editors(Scratch(SwitchSlide(i)));
+        let m = apply(mk_model(), Editors(Scratch(AddSlide)));
+        let second = scratchpad_of(m).agent.chat_system.current;
+        let m = apply(m, insert("1"));
+        let m = apply(m, assistant(llm_reply("Hello", second)));
+        let m = apply(m, switch_to(0));
+        let undone = apply(m, undo);
+        check(
+          bool,
+          "undo returns to the second slide with its reply",
+          true,
+          says(undone, second, "Hello"),
+        );
+      },
+    ),
+    test_case(
+      "a renamed slide keeps its chats through undo",
+      `Quick,
+      () => {
+        let scratch = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch(s) => s
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("expected scratch mode")
+          };
+        let m = apply(mk_model(), insert("1"));
+        let id = chat_id(m);
+        let entry = ScratchMode.Model.without_chats(scratch(m));
+        let live = scratch(apply(m, assistant(llm_reply("Hello", id))));
+        let renamed = {
+          ...live,
+          scratchpads:
+            List.map(live.scratchpads, ~f=s =>
+              {
+                ...s,
+                name: s.name ++ " renamed",
+              }
+            ),
+        };
+        let restored =
+          ScratchMode.Persist.with_present_chats(
+            "scratch",
+            ~live=Some(renamed),
+            ~full_import=false,
+            entry,
+          );
+        check(
+          bool,
+          "the reply is found under the old name",
+          true,
+          says(with_editors(m, Scratch(restored)), id, "Hello"),
+        );
+      },
+    ),
+    test_case(
+      "an edit by the assistant is undoable",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), insert("1"));
+        let id = chat_id(m);
+        /* at the program's end, so that no statics are needed for a path */
+        let edit: Util.OpenRouter.Reply.Model.tool_call = {
+          id: "call-1",
+          name: "insert_after",
+          args: `Assoc([("code", `String("+ 2"))]),
+        };
+        let edited =
+          apply(
+            m,
+            assistant(llm_reply(~tool_calls=[edit], "Changing it", id)),
+          );
+        check(
+          bool,
+          "edited",
+          true,
+          !String.equal(text_of(edited), text_of(m)),
+        );
+        check(int, "one undo entry", undo_len(m) + 1, undo_len(edited));
+        let undone = apply(edited, undo);
+        check(string, "undone", text_of(m), text_of(undone));
+        check(bool, "reply kept", true, says(undone, id, "Changing it"));
+        check(
+          string,
+          "redone",
+          text_of(edited),
+          text_of(apply(undone, redo)),
+        );
+      },
+    ),
+    test_case(
+      "the assistant's other actions take no undo step and keep redo",
       `Quick,
       () => {
         let m = apply(apply(mk_model(), insert("1")), undo);
@@ -1480,6 +1657,23 @@ let tests = (
             ("key", RunSlashCommandShowKey(id)),
             ("credits", RunSlashCommandFetchCredits(id)),
             ("usage", RunSlashCommandFetchUsage(id)),
+            ("reply", llm_reply("Hello", id)),
+            ("title", HandleChatNamingResponse("Sum", id)),
+            (
+              "error",
+              ApiErrorResponse(
+                id,
+                Message.Utils.mk_api_failure_message("down"),
+                MainRequest(0),
+              ),
+            ),
+            (
+              "command output",
+              AppendSlashCommandOutput(id, Notice("done")),
+            ),
+            ("send", SendMessage(Message.Utils.mk_user_message("hi"), id)),
+            ("new chat", ChatSystemAction(NewChat("system", "notes"))),
+            ("delete chat", ChatSystemAction(DeleteChat(id))),
           ],
         );
       },

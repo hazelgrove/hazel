@@ -451,14 +451,26 @@ let update =
       settings: Settings.t,
       schedule_action: Action.t => unit,
     )
-    : (Model.t, Updated.t(CellEditor.Model.t)) =>
-  switch (chat_of(action)) {
-  /* Answers arrive late and go to whichever slide is current, so any action
-     may name a chat that is not here. */
-  | Some(chat_id) when !Id.Map.mem(model.chat_system.chat_map, chat_id) => (
-      release_chat(chat_id, model),
-      editor |> Updated.return_quiet,
-    )
-  | Some(_)
-  | None => update_present(action, model, editor, settings, schedule_action)
-  };
+    : (Model.t, Updated.t(CellEditor.Model.t)) => {
+  let (model, updated) =
+    switch (chat_of(action)) {
+    /* Answers arrive late and go to whichever slide is current, so any action
+       may name a chat that is not here. */
+    | Some(chat_id) when !Id.Map.mem(model.chat_system.chat_map, chat_id) => (
+        release_chat(chat_id, model),
+        editor |> Updated.return_quiet,
+      )
+    | Some(_)
+    | None => update_present(action, model, editor, settings, schedule_action)
+    };
+  /* The conversation is not undone, so the only undo step is for an edit of
+     the program. */
+  let zipper = (e: CellEditor.Model.t) => e.editor.editor.state.zipper;
+  (
+    model,
+    {
+      ...updated,
+      historic: !phys_equal(zipper(updated.model), zipper(editor)),
+    },
+  );
+};

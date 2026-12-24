@@ -10,9 +10,11 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
-  /* The model with `from`'s titles for the chats they share; the model itself
-     when no title differs. */
-  let keep_chat_titles: (~from: t, t) => t;
+  /* `model` as an undo entry holds it, with none of the assistant's state. */
+  let without_chats: t => t;
+  /* `model`, from the undo history, with the assistant of each slide as it is
+     now; `from` is what the page shows. */
+  let with_present_chats: (~from: t, ~full_import: bool, t) => t;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;

@@ -52,10 +52,13 @@ module Update = {
      None for Main.seed_visible_rows to re-measure, as Page.update_model does
      on a slide or mode switch.
 
-     Undoing an ordinary edit also keeps the live panel choices, explanation
-     choices and generated chat titles: changing them takes no undo step, so
-     the snapshot's are only out of date. An import did replace them, so
-     undoing one puts them back. */
+     The assistant's state is always the present one: an entry holds none (see
+     `entry_state`).
+
+     Undoing an ordinary edit also keeps the live panel choices and
+     explanation choices: changing them takes no undo step, so the snapshot's
+     are only out of date. An import did replace them, so undoing one puts them
+     back. */
   let keep_environment =
       (~from: Model.state, ~full_import, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
@@ -70,9 +73,11 @@ module Update = {
       )
         ? f.visible_rows : None;
     let editors =
-      full_import
-        ? state.editors
-        : Editors.Model.keep_chat_titles(~from=from.editors, state.editors);
+      Editors.Model.with_present_chats(
+        ~from=from.editors,
+        ~full_import,
+        state.editors,
+      );
     let explain_this = full_import ? state.explain_this : from.explain_this;
     phys_equal(settings, g.settings)
     && phys_equal(explain_this, state.explain_this)
@@ -99,6 +104,11 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
+
+  let entry_state = (state: Model.state): Model.state => {
+    ...state,
+    editors: Editors.Model.without_chats(state.editors),
+  };
 
   let user_autoprobe = (state: Model.state): Haz3lcore.AutoProbe.t =>
     TutorialSlideInit.user_autoprobe(
@@ -128,7 +138,7 @@ module Update = {
         );
       let left =
         Model.{
-          state: model.current,
+          state: entry_state(model.current),
           focus,
           full_import: entry.full_import,
           user_autoprobe: user_autoprobe(model.current),
@@ -190,7 +200,7 @@ module Update = {
             ...current,
             model:
               Model.{
-                state: model.current,
+                state: entry_state(model.current),
                 focus,
                 full_import: Page.Update.is_full_import(action),
                 user_autoprobe,
