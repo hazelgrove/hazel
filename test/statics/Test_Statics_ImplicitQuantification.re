@@ -1893,5 +1893,19 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+    test_case(
+      "poly binders in tuple and labeled tuple let patterns are in scope in the definition",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=no_errors,
+        [
+          {|let (f, g) : (poly a -> [a] -> Int, poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> [a] -> Int, g : poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f = f, g = g) : (f = poly a -> [a] -> Int, g = poly a -> [a] -> Int) = (f = fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, g = fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> a -> a, g : poly b -> b -> b) = (fun (x : a) -> x, fun (y : b) -> y) in (f@<Int>(1), g@<Bool>(true))|},
+        ],
+      )
+    }),
   ],
 );

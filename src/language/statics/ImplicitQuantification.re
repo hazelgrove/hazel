@@ -935,12 +935,37 @@ let annotation_binders = (ty: Typ.t): binders => {
   ids^;
 };
 
-let pat_binders = (p: Pat.t): binders =>
-  switch (annotated(p)) {
-  | By(t) => annotation_binders(t)
-  | Not
-  | No_name => no_binders
+/* All non-implicit annotations written in [p]. An implicit `Asc` is one
+   that a signature's line gave an item of a module (ModuleHelpers.modlet_pat),
+   whose binders are not in scope in the item. */
+let rec written_pat_annotations = (p: Pat.t): list(Typ.t) =>
+  switch (p.term) {
+  | Asc(inner, t) =>
+    let rest = written_pat_annotations(inner);
+    has_implicit_id(p.annotation.ids) ? rest : [t, ...rest];
+  | Parens(p)
+  | Projector(_, p) => written_pat_annotations(p)
+  | Tuple(entries) =>
+    List.concat_map(entries, ~f=entry =>
+      written_pat_annotations(TupleEntry.value(entry))
+    )
+  | ListLit(ps) => List.concat_map(~f=written_pat_annotations, ps)
+  | Cons(p1, p2)
+  | Ap(p1, p2) => written_pat_annotations(p1) @ written_pat_annotations(p2)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Var(_) => []
   };
+
+let pat_binders = (p: Pat.t): binders =>
+  List.fold(written_pat_annotations(p), ~init=no_binders, ~f=(acc, t) =>
+    union_binders(acc, annotation_binders(t))
+  );
 
 /* What the implicit `typfun` for the binders [tp] of an expected `poly` calls
    them. One of those in [in_scope] has its written name, unless that is
