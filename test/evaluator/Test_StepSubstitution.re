@@ -273,6 +273,15 @@ let tests = (
          )
     ),
     test_case(
+      "Type application without a type variable names nothing", `Quick, () =>
+      first_of(TypFunForm, "(typfun ? -> 1)@<Int>")
+      |> check_step(
+           ~kind=TypFunAp([]),
+           ~justification="apply type function",
+           ~hover_vars=[],
+         )
+    ),
+    test_case(
       "Non-binding steps have no hover variables",
       `Quick,
       () => {
