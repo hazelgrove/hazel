@@ -193,6 +193,10 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;
 
+/* The visits of a pass over a type for which only the number of signatures around a
+   part matters: those of each number. */
+let visits_by_depth: (unit, int) => TypWalk.visits(t);
+
 /* Whether a signature in it has a hole item, which could declare anything. */
 let has_hole_item: t => bool;
 

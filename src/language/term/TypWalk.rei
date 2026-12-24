@@ -33,6 +33,8 @@
      the items of a signature too), Typ.match_synswitch
      (what each pair became), and by a table of
      theirs Typ.reduce_within and size_up_to.
+   - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
+     lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
@@ -84,6 +86,10 @@ let visits: unit => visits('a);
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
 let visit: (visits('a), t, unit => 'a) => 'a;
+
+/* The same for a type with another beside it: what each pair gives, found once.
+   Most types are beside few others. */
+let visit_pair: (visits(list((t, 'a))), t, t, unit => 'a) => 'a;
 
 /* For the scope of a binder of these names. What was found of a type without
    them holds inside as outside, and is found once for both. */

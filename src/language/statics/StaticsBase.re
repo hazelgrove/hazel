@@ -1108,70 +1108,69 @@ let holds_of_definitions =
 };
 
 /* How many modules are in each other in a value of type [ty], a normalized one. */
-let rec module_depth = (ty: Typ.t): int => {
-  let deepest = ref(0);
-  let _: Typ.t =
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty) =>
-          switch (Typ.term_of(ty)) {
-          | Sig(s) =>
-            let inside =
-              List.map(Typ.sig_members(s), ~f=(m: Sig.member) =>
-                switch (m) {
-                | Val(_, ty) => module_depth(ty)
-                | TypeManifest(_) => 0
-                }
-              );
-            deepest :=
-              List.fold(inside, ~init=deepest^, ~f=(n, m) => max(n, m + 1));
-            deepest := max(deepest^, 1);
-            ty;
-          /* Any other form has one only in its parts. */
-          | _ => continue(ty)
-          },
-      ty,
-    );
-  deepest^;
+let module_depth: Typ.t => int = {
+  /* VALID for good: it is asked of the type alone. */
+  let table = ObjectTable.create();
+  let rec go = ty =>
+    ObjectTable.find_or_add(table, ty, () =>
+      switch (Typ.term_of(ty)) {
+      | Sig(s) =>
+        1
+        + deepest(
+            List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
+              switch (m) {
+              | Val(_, ty) => Some(ty)
+              | TypeManifest(_) => None
+              }
+            ),
+          )
+      /* Any other form has one only in its parts. */
+      | _ => deepest(TypWalk.parts(ty))
+      }
+    )
+  and deepest = tys =>
+    List.fold(tys, ~init=0, ~f=(n, ty) => max(n, go(ty)));
+  go;
 };
 
 /* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
    is in it. Those around it are signatures of their members, of which nothing else
    is said, with a hole item, so that a cast to this type leaves their items. */
-let rec without_modules = (~level: int, ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | Sig(s) =>
-          level == 0 || module_depth(ty) == 1
-            ? Typ.any_module
-            : {
-              let items =
-                List.map(Typ.resolved_items(s), ~f=item =>
-                  Sig.map_typ(
-                    ty =>
-                      !Sig.declares_type(item) && module_depth(ty) > 0
-                        ? without_modules(~level=level - 1, ty)
-                        : Unknown(Internal) |> Typ.temp,
-                    item,
-                  )
-                );
-              Sig(
-                Closed(
-                  ClosedSig.of_items(
-                    Sig.has_hole_item(items)
-                      ? items : items @ [Sig.temp(EmptyHole)],
-                  ),
+let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
+  let visits_at = Typ.visits_by_depth();
+  let rec go = (~level, ty) =>
+    TypWalk.visit(visits_at(level), ty, () =>
+      switch (Typ.term_of(ty)) {
+      | Sig(s) =>
+        level == 0 || module_depth(ty) == 1
+          ? Typ.any_module
+          : {
+            let items =
+              List.map(Typ.resolved_items(s), ~f=item =>
+                Sig.map_typ(
+                  ty =>
+                    !Sig.declares_type(item) && module_depth(ty) > 0
+                      ? go(~level=level - 1, ty)
+                      : Unknown(Internal) |> Typ.temp,
+                  item,
+                )
+              );
+            Sig(
+              Closed(
+                ClosedSig.of_items(
+                  Sig.has_hole_item(items)
+                    ? items : items @ [Sig.temp(EmptyHole)],
                 ),
-              )
-              |> Typ.temp;
-            }
-        /* Any other form has one only in its parts. */
-        | _ => continue(ty)
-        },
-    ty,
-  );
+              ),
+            )
+            |> Typ.temp;
+          }
+      /* Any other form has one only in its parts. */
+      | _ => TypWalk.map_parts(go(~level), ty)
+      }
+    );
+  go;
+};
 
 /* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
    what the members of a module are: with `{ ? }` for each module where [ana] has
@@ -1182,16 +1181,21 @@ let rec without_modules = (~level: int, ty: Typ.t): Typ.t =>
    cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
 let at_unknown =
     (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
-  /* Both normalized. None if it stays as it is. */
-  let rec go = (~level, ~ana, ty) => {
-    let go = go(~level);
+  let without_modules = without_modules();
+  let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+  /* Both normalized. None if it stays as it is. [visits]: those of this level. */
+  let rec go = (~visits, ~level, ~ana, ty) =>
+    TypWalk.visit_pair(visits, ty, ana, () =>
+      Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
+    )
+  and within = (~visits, ~level, ~ana, ty) => {
+    let go = go(~visits, ~level);
     switch (
       Typ.term_of(Typ.strip_wrappers(ty)),
       Typ.term_of(Typ.strip_wrappers(ana)),
     ) {
     | (_, Unknown(SynSwitch)) => None
-    | (_, Unknown(_)) =>
-      Typ.knows_a_module(ty) ? Some(without_modules(~level, ty)) : None
+    | (_, Unknown(_)) => Some(without_modules(~level, ty))
     | (Arrow(ty_in, ty), Arrow(_, ana)) =>
       go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
     | (List(ty), List(ana)) =>
@@ -1261,7 +1265,7 @@ let at_unknown =
        type of which statics asks only the form (`syn`) expects nothing. */
     | _ =>
       Typ.has_unknown(ana) && !Typ.has_synswitch(ana)
-        ? go(~ana=Unknown(Internal) |> Typ.temp, ty) : None
+        ? go(~ana=unknown, ty) : None
     };
   };
   /* Most programs have no such module, and are not normalized for this. */
@@ -1274,7 +1278,9 @@ let at_unknown =
     let ty = Typ.normalize(ctx, ty);
     List.range(0, module_depth(ty))
     |> List.rev
-    |> List.filter_map(~f=level => go(~level, ~ana, ty))
+    |> List.filter_map(~f=level =>
+         go(~visits=TypWalk.visits(), ~level, ~ana, ty)
+       )
     |> List.fold(
          ~init=None,
          ~f=(cast, ty) => {

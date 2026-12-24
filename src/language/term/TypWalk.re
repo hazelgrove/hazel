@@ -197,6 +197,22 @@ let visit = (visits: visits('a), ty: t, find: unit => 'a): 'a =>
   is_long(visits)
     ? ObjectTable.find_or_add(table_for([ty], visits), ty, find) : find();
 
+let visit_pair =
+    (visits: visits(list((t, 'a))), ty: t, beside: t, find: unit => 'a): 'a =>
+  if (is_long(visits)) {
+    let table = table_for([ty, beside], visits);
+    let with_ty = Option.value(ObjectTable.find(table, ty), ~default=[]);
+    switch (List.Assoc.find(with_ty, beside, ~equal=phys_equal)) {
+    | Some(found) => found
+    | None =>
+      let found = find();
+      ObjectTable.set(table, ty, [(beside, found), ...with_ty]);
+      found;
+    };
+  } else {
+    find();
+  };
+
 let once = (f: (t => t, t) => t): ((t => t, t) => t) => {
   let visits = visits();
   (continue, ty) => visit(visits, ty, () => f(continue, ty));
