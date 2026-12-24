@@ -236,9 +236,15 @@ let attrs: list((string, attr)) = [
         ),
     ),
   ),
-  ("OnMouseDown", Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h)))),
+  (
+    "OnMouseDown",
+    Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h))),
+  ),
   ("OnMouseUp", Handler((dom, h) => Attr.on_mouseup(on_mouse(dom, h)))),
-  ("OnMouseMove", Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h)))),
+  (
+    "OnMouseMove",
+    Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h))),
+  ),
   ("OnClickAt", Handler((dom, h) => Attr.on_click(on_mouse_at(dom, h)))),
   (
     "OnMouseDownAt",
@@ -248,7 +254,10 @@ let attrs: list((string, attr)) = [
     "OnMouseMoveAt",
     Handler((dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
   ),
-  ("OnMouseUpAt", Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h)))),
+  (
+    "OnMouseUpAt",
+    Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h))),
+  ),
   ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
   ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
   ("OnInput", Handler((dom, h) => Attr.on_input(on_text(dom, h)))),
@@ -345,7 +354,10 @@ let elements: list((string, elem)) = [
     /* The property, as for Value. */
     Labeled(
       (attrs, s) =>
-        Node.textarea(~attrs=attrs @ [Attr.string_property("value", s)], []),
+        Node.textarea(
+          ~attrs=attrs @ [Attr.string_property("value", s)],
+          [],
+        ),
     ),
   ),
   ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
@@ -363,8 +375,14 @@ let elements: list((string, elem)) = [
   ("Footer", Parent((attrs, kids) => Node.create("footer", ~attrs, kids))),
   ("Nav", Parent((attrs, kids) => Node.create("nav", ~attrs, kids))),
   ("Main", Parent((attrs, kids) => Node.create("main", ~attrs, kids))),
-  ("Section", Parent((attrs, kids) => Node.create("section", ~attrs, kids))),
-  ("Article", Parent((attrs, kids) => Node.create("article", ~attrs, kids))),
+  (
+    "Section",
+    Parent((attrs, kids) => Node.create("section", ~attrs, kids)),
+  ),
+  (
+    "Article",
+    Parent((attrs, kids) => Node.create("article", ~attrs, kids)),
+  ),
   ("Aside", Parent((attrs, kids) => Node.create("aside", ~attrs, kids))),
   ("Br", Break),
   ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),

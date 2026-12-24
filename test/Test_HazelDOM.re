@@ -181,7 +181,7 @@ let render_table: list((string, string)) = [
   /* Not an HTML value: drawn as a marked hole. */
   (
     "1",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[title=Expected a value of type HTML,class=hazel-dom-error]('?')",
   ),
 ];
 
@@ -317,7 +317,11 @@ let livelit_tests = [
     () => {
       let (sent, stopped) =
         fire(html_view("slider", int_exp(42)), (node, extra) =>
-          H.User_actions.input_text(node, ~text="7", ~extra_event_fields=extra)
+          H.User_actions.input_text(
+            node,
+            ~text="7",
+            ~extra_event_fields=extra,
+          )
         );
       switch (sent) {
       | [action] =>
