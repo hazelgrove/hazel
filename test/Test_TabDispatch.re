@@ -296,12 +296,12 @@ let sweep = (z: Zipper.t): list(string) =>
        List.filter_opt([unfaithful(z), display_broken(z)])
      );
 
-let check_sweep = (name, z) =>
+let check_sweep = (name, z: Lazy.t(Zipper.t)) =>
   test_case(name ++ ": faithful + drawn at every caret", `Quick, () =>
     check(list(string), name, [], sweep(Lazy.force(z)))
   );
 
-let check_tab = (name, ~expected, z) =>
+let check_tab = (name, ~expected, z: Lazy.t(Zipper.t)) =>
   test_case(name ++ ": tab types " ++ String.escaped(expected), `Quick, () =>
     check(option(string), name, Some(expected), tab_head(Lazy.force(z)))
   );
@@ -316,26 +316,29 @@ let rec dedent = (z: Zipper.t): Zipper.t =>
   };
 
 /* andrew's program: a let over a case over an if, mid-entry after
-   `then 4`. These states are lazy: typing them takes longer than listing
-   the tests. */
-let typed = s => lazy(type_string(Zipper.init(), s));
+   `then 4` */
 let stack =
-  typed(
-    "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
+  lazy(
+    type_string(
+      Zipper.init(),
+      "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
+    )
   );
-let after = (z, f) => lazy(f(Lazy.force(z)));
-let stack_enter = after(stack, apply(_, Insert("\n")));
-let stack_blank = after(stack_enter, apply(_, Insert("\n")));
+let stack_enter = lazy(apply(Lazy.force(stack), Insert("\n")));
+let stack_blank = lazy(apply(Lazy.force(stack_enter), Insert("\n")));
 let stack_col0 =
-  after(stack_enter, z =>
+  lazy(
     apply(
-      apply(z, Destruct(Local(Left, ByChar))),
+      apply(Lazy.force(stack_enter), Destruct(Local(Left, ByChar))),
       Destruct(Local(Left, ByChar)),
     )
   );
 let stack_mid_indent =
-  after(stack_enter, apply(_, Move(Local(Left, ByChar))));
-let stack_witness = after(stack_enter, type_string(_, "e"));
+  lazy(apply(Lazy.force(stack_enter), Move(Local(Left, ByChar))));
+let stack_witness = lazy(type_string(Lazy.force(stack_enter), "e"));
+
+/* A state typed into an empty editor, when first asked for */
+let typed = (s: string) => lazy(type_string(Zipper.init(), s));
 
 let curated = [
   check_tab("stack after 4", ~expected=" else ", stack),

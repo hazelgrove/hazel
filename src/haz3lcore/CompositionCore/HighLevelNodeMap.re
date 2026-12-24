@@ -74,22 +74,21 @@ module Utils = {
     | TypAp(e, _)
     | TypFun(_, e, _)
     | DeferredAp(e, _)
+    | Dot(e, _)
     | HintedTest(e, _) => [e]
     | Let(_, e1, e2)
     | Seq(e1, e2)
     | Ap(_, e1, e2)
-    | Dot(e1, e2)
     | TupleExtension(e1, e2)
-    | TupLabel(e1, e2)
     | Cons(e1, e2)
     | ListConcat(e1, e2)
     | BinOp(_, e1, e2) => [e1, e2]
-    | Tuple(es)
+    | Tuple(es) => List.map(~f=TupleEntry.value, es)
     | ListLit(es) => es
     | If(e1, e2, e3) => [e1, e2, e3]
     | Match(e, branches) => [e, ...List.map(~f=snd, branches)]
     | BuiltinFun(_)
-    | Label(_)
+    | LabelLit(_)
     | EmptyHole
     | Undefined
     | Invalid(_)
@@ -100,7 +99,6 @@ module Utils = {
     | Constructor(_, _)
     | LivelitName(_)
     | TyAlias(_)
-    | ExplicitNonlabel
     | Theorem(_, _, _)
     | ProofObject(_)
     | Forall(_, _)
@@ -217,14 +215,28 @@ module Namer = {
     switch (pat.term) {
     | Var(name)
     | Constructor(name, _)
-    | Label(name) => name
+    | LabelLit(name) => name
     | Parens(pat)
     | Asc(pat, _) => mk_name_from_pat(pat)
     | Cons(pat1, pat2) =>
       mk_name_from_pat(pat1) ++ "::" ++ mk_name_from_pat(pat2)
     | Tuple(pats) =>
       "("
-      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_pat, pats))
+      ++ String.concat(
+           ~sep=", ",
+           List.map(
+             ~f=
+               fun
+               | Grammar.Labeled(_, l, pat) =>
+                 "("
+                 ++ Option.value(Label.name(l), ~default="{label}")
+                 ++ " : "
+                 ++ mk_name_from_pat(pat)
+                 ++ ")"
+               | Unlabeled(pat) => mk_name_from_pat(pat),
+             pats,
+           ),
+         )
       ++ ")"
     | ListLit(pats) =>
       "["
@@ -236,10 +248,7 @@ module Namer = {
     /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
        the bare head name; collisions fall to the #k ambiguity machinery. */
     | Ap(pat1, _) => mk_name_from_pat(pat1)
-    | TupLabel(pat1, pat2) =>
-      "(" ++ mk_name_from_pat(pat1) ++ " : " ++ mk_name_from_pat(pat2) ++ ")"
     | Atom(_) => "{atom}"
-    | ExplicitNonlabel => "{explicit nonlabel}"
     | Invalid(_) => "{invalid}"
     | Projector(_, _) => "{projector}"
     };

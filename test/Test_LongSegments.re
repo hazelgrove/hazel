@@ -20,8 +20,8 @@ let linebreak = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
 
 let repeat = (mk: unit => Segment.t): Segment.t =>
   List.concat(List.init(n / 2, ~f=_ => mk()));
-/* The segments are lazy: making them takes much longer than listing the
-   tests, which every test process does. */
+/* Built by the first test that needs them: a run of other suites must not
+   pay for hundreds of thousands of pieces. */
 let words = lazy(repeat(() => [tile(["a"]), space()]));
 let lines = lazy(repeat(() => [linebreak(), space()]));
 let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
@@ -42,7 +42,7 @@ let safe = (name, f) =>
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
   );
-let on_each = (segs, f, ()) =>
+let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
   List.iter(~f=seg => ignore(f(Lazy.force(seg))), segs);
 
 let remold_tests =
@@ -53,7 +53,7 @@ let remold_tests =
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Drv(Exp)],
+    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
   );
 
 let concave = Nib.Shape.(concave(), concave());
@@ -70,6 +70,31 @@ let tests = (
           lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
         Segment.remold(_, Sort.Exp),
+      ),
+    ),
+    safe(
+      "remold labels, and a child with none",
+      on_each(
+        [
+          lazy(repeat(() => [tile(["."]), tile(["a"])])),
+          lazy(
+            repeat(() =>
+              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+            )
+          ),
+          lazy([
+            Piece.mk_tile(
+              Form.classify_label(Exp, ["(", ")"]),
+              [Lazy.force(words)],
+            ),
+          ]),
+          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
+        ],
+        seg => {
+          ignore(Segment.remold(seg, Sort.Typ));
+          ignore(Segment.remold(seg, Sort.Pat));
+          Segment.remold(seg, Sort.Exp);
+        },
       ),
     ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),

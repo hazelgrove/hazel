@@ -5,7 +5,7 @@ type projection =
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   | Ascribed;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =

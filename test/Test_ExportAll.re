@@ -48,13 +48,15 @@ let derivation_doc_slides_round_trip = () => {
   HazelDB.kv_clear();
   import(all);
   let m = Editors.Store.load_documentation(~settings);
+  let drv_names = Init.documentation_drv_slide_names();
   let kinds =
-    List.map(
-      ~f=
-        (sp: ScratchMode.Scratchpad.t) =>
-          ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name),
-      m.scratchpads,
-    );
+    m.scratchpads
+    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
+         List.mem(drv_names, sp.name, ~equal=String.equal)
+       )
+    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
+         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
+       );
   List.iter(
     ~f=
       drv =>
@@ -75,7 +77,7 @@ let derivation_doc_slides_round_trip = () => {
             kinds,
           ),
         ),
-    Init.documentation_drv_slide_names(),
+    drv_names,
   );
 };
 
@@ -190,15 +192,9 @@ let edited_slides = ((_, slides): CM.Model.persistent): list(string) =>
 /* A real edit to the Shortcuts slide, made current, normalized through
    persist the way the store holds it: Shortcuts Some(..), Colors None. */
 let edited_config = (): CM.Model.persistent => {
-  let text = ShortcutConfiguration.source.backup_text;
-  let edited =
-    Str.global_replace(Str.regexp_string("shortcuts"), "my_shortcuts", text);
-  check(
-    bool,
-    "the edit actually changed the source",
-    true,
-    !String.equal(edited, text),
-  );
+  /* A short program of the slide's kind of text: the whole built-in slide
+     takes seconds to parse, and what is exported is the stored text. */
+  let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
   CM.Model.persist(
     CM.Model.unpersist(
       ~settings,
@@ -310,29 +306,36 @@ let pre_configuration_import_keeps_configuration = () => {
    not survive Share on this one. */
 let share_params_need_text = () => {
   HazelDB.kv_clear();
-  let slides =
-    List.map(
-      ~f=
-        (sp: ScratchMode.Scratchpad.t) =>
-          ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name),
-      Editors.Store.load_documentation(~settings).scratchpads,
+  /* One slide of each kind. */
+  let drv_names = Init.documentation_drv_slide_names();
+  let (drv_slides, code_slides) =
+    Editors.Store.load_documentation(~settings).scratchpads
+    |> List.partition_tf(~f=(sp: ScratchMode.Scratchpad.t) =>
+         List.mem(drv_names, sp.name, ~equal=String.equal)
+       );
+  let load = (slides: list(ScratchMode.Scratchpad.t)) =>
+    ScratchMode.Persist.load_scratchpad(
+      ~settings,
+      "doc",
+      List.hd_exn(slides).name,
     );
   let is_drv = (sp: ScratchMode.Scratchpad.t) =>
     switch (sp.kind) {
     | Drv(_) => true
     | Code(_) => false
     };
-  let drv =
-    List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_params;
+  let drv_slide = load(drv_slides);
+  check(bool, "a derivation slide", true, is_drv(drv_slide));
+  let drv = ScratchMode.Update.share_params(drv_slide);
   check(
     list(pair(string, option(string))),
     "derivation slide removes both",
     [("name", None), ("share", None)],
     drv,
   );
-  let code =
-    List.find_exn(slides, ~f=sp => !is_drv(sp))
-    |> ScratchMode.Update.share_params;
+  let code_slide = load(code_slides);
+  check(bool, "a code slide", false, is_drv(code_slide));
+  let code = ScratchMode.Update.share_params(code_slide);
   check(
     list(pair(string, bool)),
     "code slide sets both",

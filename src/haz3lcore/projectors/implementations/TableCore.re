@@ -108,13 +108,13 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
     );
   switch (abbreviated.term) {
   | Atom(_)
-  | Label(_) => Some(0)
-  | Invalid(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
+  | LabelLit(_) => Some(0)
+  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
     Some(0)
   | Parens(e) => uncounted(e)
-  | TupLabel(label, e) => all([label, e])
   | ListLit(es) => all(es)
-  | Tuple(es) => Option.map(all(es), ~f=(+)(2))
+  | Tuple(es) =>
+    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
   | _ => None
   };
 };
@@ -205,12 +205,13 @@ let table_preview =
 
 type table_data = (list(option(string)), list(list(Exp.t)));
 
-let rec extract_entry = (e: Exp.t): option((option(string), Exp.t)) =>
-  switch (e.term) {
-  | Parens(inner) => extract_entry(inner)
-  | TupLabel({ term: Label(l), _ }, v) => Some((Some(l), v))
-  | TupLabel({ term: EmptyHole, _ }, v) => Some((None, v))
-  | _ => None
+let extract_entry =
+    (entry: TupleEntry.t(Exp.t)): option((option(string), Exp.t)) =>
+  switch (entry) {
+  | Labeled(_, { term: Label(l), _ }, v) => Some((Some(l), v))
+  | Labeled(_, { term: EmptyHole, _ }, v) => Some((None, v))
+  | Labeled(_, { term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ }, _)
+  | Unlabeled(_) => None
   };
 
 /* Peel Parens and push outer Asc wrappers into the tuple so labeled
