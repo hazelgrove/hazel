@@ -557,7 +557,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           | Val(x, _) => has_hole || Set.mem(names, x)
           | TypeManifest(name, ty) =>
             switch (Map.find(types, name)) {
-            | Some(own) => Typ.is_consistent(Ctx.empty, own, ty)
+            | Some(own) => Option.is_some(meet_for_good(own, ty))
             | None => has_hole
             }
           }

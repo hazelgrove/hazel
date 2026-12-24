@@ -944,9 +944,27 @@ let test_hole_signature_sealed_at_branch_meet =
     )
   );
 
+let test_cast_waits_on_label_and_signature_holes_in_type_member =
+  test_case(
+    "Casting a module through ? waits when a type member differs in a label or signature hole",
+    `Quick,
+    () => {
+      check_results(
+        ~expected="{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
+        {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
+      );
+      check_results(
+        ~expected=
+          "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
+        {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_cast_waits_on_label_and_signature_holes_in_type_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
     retained_type_stepper_regression,
