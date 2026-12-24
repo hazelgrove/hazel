@@ -29,7 +29,15 @@ let left = {
 
 /* A keydown on [node], and what its handler did with the event */
 let press =
-    (~ctrl=false, ~shift=false, ~alt=false, ~in_probe=true, node, key)
+    (
+      ~ctrl=false,
+      ~meta=false,
+      ~shift=false,
+      ~alt=false,
+      ~in_probe=true,
+      node,
+      key,
+    )
     : outcome => {
   let stopped = ref(false);
   let prevented = ref(false);
@@ -45,7 +53,7 @@ let press =
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
       ("altKey", bool(alt)),
-      ("metaKey", bool(false)),
+      ("metaKey", bool(meta)),
       ("target", Test_PaletteHotkeys.target(~in_probe)),
       ("stopPropagation", sets(stopped)),
       ("preventDefault", sets(prevented)),
@@ -104,15 +112,147 @@ let probe_leaves_keys = () => {
   let is = (name, expected, actual) =>
     check(outcome, name, expected, actual);
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
+  is("Cmd+S", left, press(~meta=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
+  is("Space toggles window mode", taken, press(probe, " "));
   is("Ctrl+Space", left, press(~ctrl=true, probe, " "));
+  is("Cmd+Space", left, press(~meta=true, probe, " "));
   is("/ toggles sticky samples", taken, press(probe, "/"));
   is("Ctrl+/ does not", left, press(~ctrl=true, probe, "/"));
   is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
+};
+
+/* Events without a target are not from a probe, and probe navigation walks
+   probes matching the same selector within the active editor. */
+let probe_target_and_navigation = () => {
+  let no_target: Js.t(Js_of_ocaml.Dom_html.event) =
+    Js.Unsafe.obj([|("target", Js.Unsafe.inject(Js.null))|])
+    |> Js.Unsafe.coerce;
+  check(
+    bool,
+    "event without target is not from a probe",
+    false,
+    Util.JsUtil.from_probe(no_target),
+  );
+  let id1 = Util.Id.mk();
+  let id2 = Util.Id.mk();
+  let focused = ref(None);
+  let probes = ref([||]);
+  let editor =
+    Js.Unsafe.obj([|
+      (
+        "querySelectorAll",
+        Js.Unsafe.inject(
+          Js.wrap_callback(selector => {
+            let matching =
+              String.equal(Js.to_string(selector), ".live-offside[tabindex]")
+                ? probes^ : [||];
+            Js.Unsafe.obj([|
+              ("length", Js.Unsafe.inject(Array.length(matching))),
+              (
+                "item",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(i =>
+                    i >= 0 && i < Array.length(matching)
+                      ? Js.some(matching[i]) : Js.null
+                  ),
+                ),
+              ),
+            |]);
+          }),
+        ),
+      ),
+    |]);
+  let mk_probe = (~id, ~top: float, ~left: float) => {
+    let el =
+      Js.Unsafe.obj([|
+        ("parentNode", Js.Unsafe.inject(Js.null)),
+        (
+          "getBoundingClientRect",
+          Js.Unsafe.inject(
+            Js.wrap_callback(() =>
+              Js.Unsafe.obj([|
+                ("top", Js.Unsafe.inject(top)),
+                ("left", Js.Unsafe.inject(left)),
+              |])
+            ),
+          ),
+        ),
+        (
+          "getAttribute",
+          Js.Unsafe.inject(
+            Js.wrap_callback(name =>
+              String.equal(Js.to_string(name), "data-probe-id")
+                ? Js.some(Js.string(Util.Id.to_string(id))) : Js.null
+            ),
+          ),
+        ),
+      |]);
+    Js.Unsafe.set(
+      el,
+      "closest",
+      Js.wrap_callback(selector => {
+        let s = Js.to_string(selector);
+        if (String.equal(s, ".live-offside[tabindex]")) {
+          Js.some(el);
+        } else if (String.equal(s, ".code-editor")) {
+          Js.some(editor);
+        } else {
+          Js.null;
+        };
+      }),
+    );
+    Js.Unsafe.set(
+      el,
+      "focus",
+      Js.wrap_callback(_ => {
+        focused := Some(id);
+        Js.Unsafe.set(FakePage.document(), "activeElement", el);
+      }),
+    );
+    el;
+  };
+  let p1 = mk_probe(~id=id1, ~top=10., ~left=0.);
+  let p2 = mk_probe(~id=id2, ~top=30., ~left=0.);
+  probes := [|p2, p1|];
+  let id_opt =
+    option(testable(Fmt.of_to_string(Util.Id.to_string), Util.Id.equal));
+  FakePage.with_props(
+    FakePage.document(),
+    [("activeElement", Js.Unsafe.inject(p1))],
+    () => {
+      check(
+        id_opt,
+        "Down moves to the next probe",
+        Some(id2),
+        Util.JsUtil.navigate_probes(`Down),
+      );
+      check(id_opt, "second probe focused", Some(id2), focused^);
+      check(
+        id_opt,
+        "Down past the last probe returns None",
+        None,
+        Util.JsUtil.navigate_probes(`Down),
+      );
+      check(
+        id_opt,
+        "Up returns to the first probe",
+        Some(id1),
+        Util.JsUtil.navigate_probes(`Up),
+      );
+      check(id_opt, "first probe focused", Some(id1), focused^);
+      check(
+        id_opt,
+        "Up past the first probe returns None",
+        None,
+        Util.JsUtil.navigate_probes(`Up),
+      );
+    },
+  );
 };
 
 /* What a key pressed in the code editor, or in a probe in it, does to the
@@ -252,6 +392,11 @@ let tests = [
         "a probe leaves the keys it has no use for",
         `Quick,
         probe_leaves_keys,
+      ),
+      test_case(
+        "probe selector matches targets and navigates probes",
+        `Quick,
+        probe_target_and_navigation,
       ),
       test_case(
         "the editor ignores keys pressed in a probe",
