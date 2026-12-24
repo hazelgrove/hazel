@@ -212,14 +212,16 @@ let static_errors =
     : list(error) =>
   Language.(
     Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | marks =>
+      if (Info.is_error(info)) {
         let diagnostic =
           error(
             ~source,
             ~path,
-            ~message=Haz3lcore.ErrorPrint.string_of_marks(info, marks),
+            ~message=
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
             ~fallback=
               "in term: " ++ Haz3lcore.ErrorPrint.term_string_of(info),
             Haz3lcore.Measured.find_by_id(
@@ -228,6 +230,8 @@ let static_errors =
             ),
           );
         [(diagnostic, Info.id_of(info)), ...acc];
+      } else {
+        acc;
       }
     )
     |> List.dedup_and_sort(~compare=Poly.compare)
