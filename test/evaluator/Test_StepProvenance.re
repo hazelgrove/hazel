@@ -31,7 +31,6 @@ let tests = (
             check(bool, show_step_kind(k) ++ " proper", true, is_proper(k)),
         [
           FunAp,
-          DeferredAp,
           TypFunAp,
           BuiltinAp("string_length"),
           LetBind("x"),
@@ -73,7 +72,7 @@ let tests = (
       )
     }),
     test_case(
-      "Cast/ascription steps are the delegating class",
+      "Steps that rebuild their redex are the delegating class",
       `Quick,
       () => {
         List.iter(
@@ -85,20 +84,20 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp, AscriptionTypAp, DeferredAp],
         );
-        /* The delegating class is exactly the ascription family: any rule
-         * that starts rebuilding redexes under preserved ids outside it
-         * must either join the class or stop preserving ids. */
+        /* The delegating class is exactly the ascription family and the
+         * completing of a partial application: any other rule that starts
+         * rebuilding redexes under preserved ids must either join the class or
+         * stop preserving ids. */
         check(
           bool,
-          "no delegating kinds outside the ascription family",
+          "no other delegating kinds",
           false,
           List.exists(
             ~f=may_delegate,
             [
               FunAp,
-              DeferredAp,
               WrapClosure,
               FixClosure,
               FixUnwrap,
