@@ -801,7 +801,8 @@ let import_log_from =
       configuration: "",
       log: "()",
     })
-    |> Yojson.Safe.to_string;
+    |> Yojson.Safe.to_string
+    |> Keyless.File.of_string;
   let imported =
     Logged.Update.update(
       ~import_log=_ => (),

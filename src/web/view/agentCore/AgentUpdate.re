@@ -136,7 +136,7 @@ let update =
     );
     (model, editor |> Updated.return);
   | RunSlashCommandShowKey(chat_id) =>
-    let key = Option.value(settings.agent_globals.api_key, ~default="");
+    let key = ApiKey.hint_of_slot(settings.agent_globals.api_key);
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );

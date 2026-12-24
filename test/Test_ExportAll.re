@@ -13,7 +13,10 @@ let export = () =>
 let import = (all: Export.all) =>
   Export.import_all(
     ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+    all
+    |> Export.yojson_of_all
+    |> Yojson.Safe.to_string
+    |> Keyless.File.of_string,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
   );
@@ -289,7 +292,7 @@ let pre_configuration_import_keeps_configuration = () => {
   CM.StoreConfig.save(edited);
   Export.import_all(
     ~import_log=_ => (),
-    old_export,
+    Keyless.File.of_string(old_export),
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
   );
@@ -413,7 +416,10 @@ let import_all_keeps_environment = () => {
      be shorter than the scroll position: the rows go back to unset. */
   let same_editor = Page.Store.load() |> with_live_environment;
   let after_same =
-    same_editor |> page_update(Globals(FinishImportAll(Some(data))));
+    same_editor
+    |> page_update(
+         Globals(FinishImportAll(Some(Keyless.File.of_string(data)))),
+       );
   check_live_environment(
     ~label="FinishImportAll (same editor)",
     ~expect_rows=None,
@@ -424,7 +430,11 @@ let import_all_keeps_environment = () => {
      is not tracked there, so the range would go stale. */
   let after_off =
     same_editor
-    |> page_update(Globals(FinishImportAll(Some(data_probes_off))));
+    |> page_update(
+         Globals(
+           FinishImportAll(Some(Keyless.File.of_string(data_probes_off))),
+         ),
+       );
   check_live_environment(
     ~label="FinishImportAll (auto-probe off)",
     ~expect_rows=None,
@@ -448,7 +458,10 @@ let import_all_keeps_environment = () => {
       ),
   );
   let after_other =
-    other_editor |> page_update(Globals(FinishImportAll(Some(data))));
+    other_editor
+    |> page_update(
+         Globals(FinishImportAll(Some(Keyless.File.of_string(data)))),
+       );
   check_live_environment(
     ~label="FinishImportAll (different editor)",
     ~expect_rows=None,
@@ -475,7 +488,7 @@ let log_import_keeps_environment = () => {
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action=_ => (),
-      Globals(Log(FinishImport(Some(data)))),
+      Globals(Log(FinishImport(Some(Keyless.File.of_string(data))))),
       {
         current: {
           current: page,

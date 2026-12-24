@@ -388,7 +388,7 @@ let import_all_keeps_what_the_file_lacks =
           switch_mode(Documentation),
           MakeActive(Scratch(Cell(MainEditor))),
           paste,
-          Globals(FinishImportAll(Some(file))),
+          Globals(FinishImportAll(Some(Keyless.File.of_string(file)))),
         ],
       );
     check(
@@ -414,7 +414,11 @@ let import_all_ends_the_undo_history =
       run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
     check(bool, "something to undo", false, List.is_empty(m.undo_stack));
     check(bool, "something to redo", false, List.is_empty(m.redo_stack));
-    let m = run(m, Globals(FinishImportAll(Some(file))));
+    let m =
+      run(
+        m,
+        Globals(FinishImportAll(Some(Keyless.File.of_string(file)))),
+      );
     check(int, "undo", 0, List.length(m.undo_stack));
     check(int, "redo", 0, List.length(m.redo_stack));
   });

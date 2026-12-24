@@ -19,7 +19,10 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
-    api_key: option(string),
+    api_key: ApiKey.slot,
+    /* Why the key last entered was not saved. Globals.Model.load drops it. */
+    [@yojson.default None] [@sexp.default None]
+    key_refusal: option(ApiKey.refusal),
     active_llm: option(OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: OpenRouter.AvailableLLMs.Model.t,
     [@yojson.default ""] [@sexp.default ""]
@@ -54,6 +57,7 @@ let next_session_mode = (m: Model.session_mode): Model.session_mode =>
 let init = (): Model.t => {
   active_screen: MainMenu,
   api_key: None,
+  key_refusal: None,
   active_llm: None,
   available_llms: [],
   model_filter: "",
@@ -131,7 +135,11 @@ let active_supports_reasoning = (model: Model.t): bool => {
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
-    | SetApiKey(string)
+    /* Always Some, except in an action read back from text: see ApiKey */
+    | SetApiKey(ApiKey.slot)
+    | RemoveApiKey
+    | SetKeyRefusal(option(ApiKey.refusal))
+    | ReloadModels
     | SetActiveLlm(OpenRouter.AvailableLLMs.Model.llm_info)
     | SetAvailableLLMs(OpenRouter.AvailableLLMs.Model.t)
     | SetModelFilter(string)
@@ -142,31 +150,50 @@ module Update = {
     | CycleSessionMode
     | SwitchInterface(Model.screen);
 
+  let fetch_models = (key: ApiKey.t, schedule_action: action => unit): unit =>
+    OpenRouter.AvailableLLMs.Utils.get_models(~key, ~handler=response => {
+      switch (response) {
+      | Some(json) =>
+        switch (
+          OpenRouter.AvailableLLMs.Utils.parse_available_models_response(json)
+        ) {
+        | Some(available_llms) =>
+          schedule_action(SetAvailableLLMs(available_llms))
+        | None => ()
+        }
+      | None => ()
+      }
+    });
+
   let update =
       (action: action, model: Model.t, schedule_action: action => unit)
       : Model.t => {
     switch (action) {
-    | SetApiKey(api_key) =>
-      OpenRouter.AvailableLLMs.Utils.get_models(
-        ~key=api_key, ~handler=response => {
-        switch (response) {
-        | Some(json) =>
-          switch (
-            OpenRouter.AvailableLLMs.Utils.parse_available_models_response(
-              json,
-            )
-          ) {
-          | Some(available_llms) =>
-            schedule_action(SetAvailableLLMs(available_llms))
-          | None => ()
-          }
-        | None => ()
-        }
-      });
+    | SetApiKey(None) => model
+    | SetApiKey(Some(api_key)) =>
+      ApiKeyStore.save(api_key);
+      fetch_models(api_key, schedule_action);
       {
         ...model,
         api_key: Some(api_key),
+        key_refusal: None,
       };
+    /* A refusal stays: it is about what is still in the field */
+    | RemoveApiKey =>
+      ApiKeyStore.remove();
+      {
+        ...model,
+        api_key: None,
+      };
+    | SetKeyRefusal(key_refusal) => {
+        ...model,
+        key_refusal,
+      }
+    | ReloadModels =>
+      Option.iter(model.api_key, ~f=key =>
+        fetch_models(key, schedule_action)
+      );
+      model;
     | SetActiveLlm(active_llm) => {
         ...model,
         active_llm: Some(active_llm),

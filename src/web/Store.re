@@ -56,6 +56,21 @@ let off_screen_unsaved =
     && (phys_equal(item, left) || !List.mem(before, item, ~equal=phys_equal))
   );
 };
+/* The settings of earlier versions held the user's API key: see Keyless. The
+   others never did, and hold the user's work, so they are read as saved. */
+let without_api_key = (key: key, data: string): option(string) =>
+  switch (key) {
+  | Settings => Keyless.clean(data)
+  | ExplainThis
+  | Mode
+  | Configuration
+  | Tutorial(_)
+  | CurrentTutorial
+  | CurrentExercise
+  | Exercise(_)
+  | CurrentDerivation
+  | Derivation(_) => Some(data)
+  };
 
 module F =
        (
@@ -95,26 +110,24 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
-  let load = (): t =>
+  /* From the IndexedDB cache, falling back to legacy localStorage for
+     migration of pre-existing data. */
+  let read = (): option(string) =>
     switch (HazelDB.kv_get(key_string)) {
+    | Some(data) => without_api_key(key, data)
+    | None => Option.bind(legacy_get(key_string), ~f=without_api_key(key))
+    };
+
+  let load = (): t =>
+    switch (read()) {
     | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
+    | None => default()
     };
 
   let export = () =>
-    switch (HazelDB.kv_get(key_string)) {
+    switch (read()) {
     | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
+    | None => serialize(default())
     };
 
   let import = data => {

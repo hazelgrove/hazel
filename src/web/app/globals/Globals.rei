@@ -21,7 +21,7 @@ module Action: {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImport(option(string))
+    | FinishImport(option(Keyless.File.t))
     | NextLog
     | SkipLog
     | ToggleReplay
@@ -34,7 +34,7 @@ module Action: {
     | JumpToTile(Haz3lcore.Id.t)
     | JumpToTileInActiveEditor(Haz3lcore.Id.t)
     | InitImportAll(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImportAll(option(string))
+    | FinishImportAll(option(Keyless.File.t))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
     | Undo
