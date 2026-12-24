@@ -88,22 +88,9 @@ let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
-/* When the worker posts streamed updates; see the implementation. */
-module StreamPacing: {
-  type held('update) = {
-    key,
-    update: 'update,
-    failed: bool,
-  };
-  type t('update);
-  let start: (~now: float) => t('update);
-  let yielded:
-    (~now: float, ~drain: unit => (key, 'update), t('update)) =>
-    (list((key, 'update)), t('update));
-  let finished:
-    (~now: float, ~last: bool, held('update), t('update)) =>
-    (list((key, 'update)), t('update));
-  let flush_failed: t('update) => list((key, 'update));
+type unposted = {
+  finished: list((key, ServerMessage.stream_update)),
+  due: float,
 };
 type running = {
   request_id: int,
@@ -111,7 +98,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
-  pacing: StreamPacing.t(ServerMessage.stream_update),
+  unposted,
 };
 type runtime =
   | Idle

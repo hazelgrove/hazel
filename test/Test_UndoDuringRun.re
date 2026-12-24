@@ -1,11 +1,10 @@
 open Alcotest;
-open Js_of_ocaml;
 open Web;
 open Test_Undo;
 
-/* Undo and redo while the worker evaluates: the page (History, with the mode's
- * own calculate), the real WorkerClient and the real worker, whose message
- * loop the test runs slice by slice. */
+/* Undo and redo while the worker evaluates, and leaving a slide: the page
+ * (History, with the mode's own calculate), the real WorkerClient and the real
+ * worker, whose message loop the test runs slice by slice. */
 
 type page = {
   mutable model: History.Model.t,
@@ -46,40 +45,10 @@ let act = (page, action) => {
 /* The statics debounce fires. */
 let refresh = page => act(page, Editors(Scratch(RefreshStatics)));
 
-/* What the worker has posted reaches the page's client, which schedules
- * actions; `settle` applies them. */
-let receive = (~take_posted) =>
-  List.iter(take_posted(), ~f=message =>
-    ignore(
-      Js.Unsafe.meth_call(
-        WorkerClient.get_worker(),
-        "onmessage",
-        [|
-          Js.Unsafe.obj([|
-            (
-              "data",
-              Js.Unsafe.inject(WorkerServer.Active.encode_response(message)),
-            ),
-          |]),
-        |],
-      ),
-    )
-  );
-
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page = f =>
-  Test_WorkerServer.Loop.with_worker((~send, ~take_posted) => {
-    let on_request = (_, message) => {
-      let WorkerServer.ClientMessage.Evaluate(request) =
-        WorkerServer.Active.decode_request(message);
-      send(request);
-    };
-    Js.Unsafe.set(
-      Js.Unsafe.global,
-      "on_worker_request",
-      Js.wrap_callback(on_request),
-    );
+  Test_WorkerServer.Loop.with_client((~receive) => {
     let page = {
       model: mk_model(),
       scheduled: Queue.create(),
@@ -90,25 +59,18 @@ let with_page = f =>
           Test_WorkerServer.Loop.run_slice();
         };
       };
-      receive(~take_posted);
+      receive();
       settle(page);
     };
     let finish = () => {
       ignore(Test_WorkerServer.Loop.drain());
-      receive(~take_posted);
+      receive();
       settle(page);
     };
     Exn.protect(
       ~f=() => f(page, ~run, ~finish),
       ~finally=
         () => {
-          WorkerClient.cancel();
-          ignore(Test_WorkerServer.Loop.drain());
-          Js.Unsafe.set(
-            Js.Unsafe.global,
-            "on_worker_request",
-            Js.Unsafe.inject(Js.undefined),
-          );
           /* no timer fires while tests run */
           CodeWithStatics.StaticsDebounce.timer_id := None;
           CodeWithStatics.StaticsDebounce.force_on_next := false;
@@ -201,6 +163,29 @@ let tests = (
         act(page, undo);
         finish();
         check_shown("after undo", ("1", "1"), page);
+      })
+    ),
+    /* Not undo, but the page drops the run in the same way. */
+    test_case(
+      "A slide left while it runs gets its result on coming back", `Quick, () =>
+      with_page((page, ~run, ~finish) => {
+        let slide =
+          switch (page.model.current.editors) {
+          | Scratch({ current, _ }) => current
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("not in Scratch mode")
+          };
+        type_(page, "1");
+        refresh(page);
+        run(1);
+        act(page, Editors(Scratch(AddSlide)));
+        finish();
+        check_shown("another slide", ("?", "another value"), page);
+        act(page, Editors(Scratch(SwitchSlide(slide))));
+        finish();
+        check_shown("back", ("1", "1"), page);
       })
     ),
     /* The result comes in between the undo key and the page's handling it. */

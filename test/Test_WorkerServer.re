@@ -397,11 +397,11 @@ let test_cancel_drops_in_flight = () =>
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
 let request =
-    (~prev=IncrEval.empty, exp: Exp.t)
+    (~key="cell", ~prev=IncrEval.empty, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
   let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
   (
-    "cell",
+    key,
     {
       expr: elab,
       eval_info_map:
@@ -476,7 +476,8 @@ let fib_19_id = (elab: Exp.t): Id.t => {
 };
 
 /* the bug report's program, verbatim */
-let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(19) + 1";
+let fib = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\n";
+let fib_src = fib ++ "fib(19) + 1";
 
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
@@ -570,165 +571,16 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
-module Pacing = WorkerServer.StreamPacing;
-
-/* Posts as "key:update" strings; updates are strings here. */
-let posted = (posts: list((string, string))) =>
-  List.map(posts, ~f=((key, update)) => key ++ ":" ++ update);
-
-let held = (~failed=false, key, update): Pacing.held(string) => {
-  key,
-  update,
-  failed,
-};
-
-let pacing_tests = [
-  test_case(
-    "Nothing is posted before the first post is due",
-    `Quick,
-    () => {
-      let p = Pacing.start(~now=0.);
-      let (posts, p) =
-        Pacing.yielded(~now=100., ~drain=() => fail("drained early"), p);
-      check(list(string), "first yield", [], posted(posts));
-      let (posts, _) =
-        Pacing.finished(~now=200., ~last=false, held("a", "1"), p);
-      check(list(string), "item finished", [], posted(posts));
-    },
-  ),
-  test_case(
-    "Held updates are posted oldest first, then the running item's",
-    `Quick,
-    () => {
-      let p = Pacing.start(~now=0.);
-      let (_, p) =
-        Pacing.finished(~now=100., ~last=false, held("a", "1"), p);
-      let (_, p) =
-        Pacing.finished(~now=200., ~last=false, held("b", "2"), p);
-      let (posts, _) =
-        Pacing.yielded(~now=600., ~drain=() => ("c", "3"), p);
-      check(list(string), "posts", ["a:1", "b:2", "c:3"], posted(posts));
-    },
-  ),
-  test_case(
-    "Gaps double up to the cap",
-    `Quick,
-    () => {
-      let rec post_times = (now, p, acc) =>
-        if (Float.(now > 4000.)) {
-          List.rev(acc);
-        } else {
-          let (posts, p) = Pacing.yielded(~now, ~drain=() => ("a", ""), p);
-          post_times(
-            now +. 100.,
-            p,
-            List.is_empty(posts) ? acc : [Float.to_int(now), ...acc],
-          );
-        };
-      check(
-        list(int),
-        "post times",
-        [500, 1500, 2500, 3500],
-        post_times(0., Pacing.start(~now=0.), []),
-      );
-    },
-  ),
-  /* The Result carries a successful item's state, not a failed one's. */
-  test_case(
-    "Before the Result only failed items' updates are posted",
-    `Quick,
-    () => {
-      let p = Pacing.start(~now=0.);
-      let (_, p) =
-        Pacing.finished(
-          ~now=100.,
-          ~last=false,
-          held(~failed=true, "a", "1"),
-          p,
-        );
-      let (_, p) =
-        Pacing.finished(~now=200., ~last=false, held("b", "2"), p);
-      let (posts, p_succeeded) =
-        Pacing.finished(~now=600., ~last=true, held("c", "3"), p);
-      check(list(string), "the last item posts nothing", [], posted(posts));
-      check(
-        list(string),
-        "last succeeded",
-        ["a:1"],
-        posted(Pacing.flush_failed(p_succeeded)),
-      );
-      let (_, p_failed) =
-        Pacing.finished(
-          ~now=600.,
-          ~last=true,
-          held(~failed=true, "c", "3"),
-          p,
-        );
-      check(
-        list(string),
-        "last failed",
-        ["a:1", "c:3"],
-        posted(Pacing.flush_failed(p_failed)),
-      );
-    },
-  ),
-  /* A last item that fails as it starts never streams, so it is never
-     `finished`; the earlier failed item's updates are still posted. */
-  test_case(
-    "A last item failing at start still posts held failed updates",
-    `Quick,
-    () => {
-      let (_, p) =
-        Pacing.finished(
-          ~now=100.,
-          ~last=false,
-          held(~failed=true, "a", "1"),
-          Pacing.start(~now=0.),
-        );
-      check(
-        list(string),
-        "held",
-        ["a:1"],
-        posted(Pacing.flush_failed(p)),
-      );
-    },
-  ),
-  /* The step limit ends the item right after a yield that may have
-     posted; what it streamed since still reaches the page. */
-  test_case(
-    "A step-limited last item posts what it streamed since",
-    `Quick,
-    () => {
-      let p = Pacing.start(~now=0.);
-      let (posts, p) =
-        Pacing.yielded(~now=600., ~drain=() => ("a", "1"), p);
-      check(list(string), "the yield posts", ["a:1"], posted(posts));
-      let (_, p) =
-        Pacing.finished(
-          ~now=650.,
-          ~last=true,
-          held(~failed=true, "a", "2"),
-          p,
-        );
-      check(
-        list(string),
-        "the timeout posts the rest",
-        ["a:2"],
-        posted(Pacing.flush_failed(p)),
-      );
-    },
-  ),
-];
-
 /* The worker's message loop with its two message sources, requests and
- * slices, in the test's hands, so that it can put them in any order. */
+ * slices, in the test's hands, so that it can put them in any order; and the
+ * clock, which stands still unless the test moves it. */
 module Loop = {
   open Js_of_ocaml;
 
-  /* Slice messages posted and not yet delivered. The handler makes its
-   * channel once per process, so the fake one is never replaced. */
+  /* Slice messages posted and not yet delivered. */
   let queued = ref(0);
   let deliver_slice: ref(unit => unit) = ref(() => ());
+  let now = ref(0.);
 
   let make_channel = () => {
     let port1 = Js.Unsafe.obj([||]);
@@ -760,6 +612,17 @@ module Loop = {
     let globals = [
       ("onmessage", Js.Unsafe.inject(Js.null)),
       (
+        "performance",
+        Js.Unsafe.obj([|
+          (
+            "now",
+            Js.Unsafe.inject(
+              Js.wrap_callback(_ => Js.number_of_float(now^)),
+            ),
+          ),
+        |]),
+      ),
+      (
         "postMessage",
         Js.Unsafe.inject(
           Js.wrap_callback(msg => posted := [msg, ...posted^]),
@@ -783,6 +646,8 @@ module Loop = {
     let set =
       List.iter(~f=((k, v)) => Js.Unsafe.set(Js.Unsafe.global, k, v));
     set(globals);
+    /* those of the worker before */
+    queued := 0;
     WorkerServer.install_message_handler();
     let send = (request: WorkerServer.Request.t) =>
       ignore(
@@ -824,6 +689,47 @@ module Loop = {
       run_slice();
       drain(~ran=ran + 1, ());
     };
+
+  /* Run f with this worker as the one that WorkerClient talks to. f gets a way
+   * to hand the page what the worker has posted. */
+  let with_client = (f: (~receive: unit => unit) => unit) =>
+    with_worker((~send, ~take_posted) => {
+      let set_on_request = value =>
+        Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
+      let on_request = (_, message) => {
+        let WorkerServer.ClientMessage.Evaluate(request) =
+          WorkerServer.Active.decode_request(message);
+        send(request);
+      };
+      set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
+      let receive = () =>
+        List.iter(take_posted(), ~f=message =>
+          ignore(
+            Js.Unsafe.meth_call(
+              Web.WorkerClient.get_worker(),
+              "onmessage",
+              [|
+                Js.Unsafe.obj([|
+                  (
+                    "data",
+                    Js.Unsafe.inject(
+                      WorkerServer.Active.encode_response(message),
+                    ),
+                  ),
+                |]),
+              |],
+            ),
+          )
+        );
+      Exn.protect(
+        ~f=() => f(~receive),
+        ~finally=
+          () => {
+            Web.WorkerClient.cancel();
+            set_on_request(Js.Unsafe.inject(Js.undefined));
+          },
+      );
+    });
 };
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
@@ -858,11 +764,7 @@ let test_request_among_slices = (): test_case(_) =>
         request_id,
         batch: [request(Test_Evaluator_Prelude.parse_exp(src))],
       };
-      let slow =
-        request_of(
-          1,
-          "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(9) + 1",
-        );
+      let slow = request_of(1, fib ++ "fib(9) + 1");
       let quick = request_of(2, "1 + 2");
       Loop.with_worker((~send, ~take_posted) => {
         let shown = () => List.filter_map(take_posted(), ~f=show_message);
@@ -894,6 +796,138 @@ let test_request_among_slices = (): test_case(_) =>
     },
   );
 
+/* The keys streamed and the results, each with the time since the batch
+ * began, when a slice takes 100 ms. */
+let streamed = (batch): list((int, string)) =>
+  Loop.with_worker((~send, ~take_posted) => {
+    Loop.now := 0.;
+    send({
+      request_id: 1,
+      batch,
+    });
+    /* the plan, and the start of the batch */
+    Loop.run_slice();
+    Loop.run_slice();
+    let rec go = acc => {
+      let acc =
+        acc
+        @ List.filter_map(take_posted(), ~f=msg =>
+            switch (msg) {
+            | WorkerServer.ServerMessage.Stream({ key, _ }) =>
+              Some((Float.to_int(Loop.now^), key))
+            | Result(_) => Some((Float.to_int(Loop.now^), "result"))
+            | Ack(_)
+            | ReusePlan(_)
+            | Coverage(_) => None
+            }
+          );
+      if (Loop.queued^ == 0) {
+        acc;
+      } else {
+        Loop.now := Loop.now^ +. 100.;
+        Loop.run_slice();
+        go(acc);
+      };
+    };
+    go([]);
+  });
+
+let test_streams_when_due = (): test_case(_) =>
+  test_case(
+    "a long evaluation streams after half a second, then every second",
+    `Quick,
+    () => {
+      let posts =
+        streamed([
+          request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(14)")),
+        ]);
+      check(
+        list(pair(int, string)),
+        "the first three",
+        [(500, "cell"), (1500, "cell"), (2500, "cell")],
+        List.take(posts, 3),
+      );
+      check(
+        option(string),
+        "and at the end the result",
+        Some("result"),
+        Option.map(List.last(posts), ~f=snd),
+      );
+    },
+  );
+
+/* An exercise's cells go to the worker together, and all their results come
+ * back together. */
+let test_finished_item_streams_with_the_next = (): test_case(_) =>
+  test_case(
+    "a finished cell is shown while the next one runs",
+    `Quick,
+    () => {
+      let posts =
+        streamed([
+          request(
+            ~key="quick",
+            Test_Evaluator_Prelude.parse_exp(
+              "let f = fun x -> x + 1 in f(1)",
+            ),
+          ),
+          request(
+            ~key="slow",
+            Test_Evaluator_Prelude.parse_exp(fib ++ "fib(12)"),
+          ),
+        ]);
+      check(
+        list(pair(int, string)),
+        "both stream when the first is due, the quick one once",
+        [(500, "quick"), (500, "slow"), (1500, "slow")],
+        List.take(posts, 3),
+      );
+    },
+  );
+
+/* A failed item's result has none of its state: what it did reaches the page
+ * only as a stream. */
+let test_failed_item_streams = (): test_case(_) =>
+  test_case(
+    "what a failed cell did is streamed, however short it ran",
+    `Quick,
+    () => {
+      let (key, value) =
+        request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(3)"));
+      /* a call that no program can write, once fib is done */
+      let expr =
+        Exp.fresh(
+          Tuple([
+            value.expr,
+            Exp.fresh(
+              Ap(
+                Forward,
+                Exp.fresh(BuiltinFun("no such builtin")),
+                Exp.fresh(Tuple([])),
+              ),
+            ),
+          ]),
+        );
+      check(
+        list(string),
+        "its values, then the failure",
+        ["cell", "result"],
+        List.map(
+          streamed([
+            (
+              key,
+              {
+                ...value,
+                expr,
+              },
+            ),
+          ]),
+          ~f=snd,
+        ),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -912,8 +946,15 @@ let tests = [
       test_cheap_small_program_skips_prepass(),
     ],
   ),
-  ("WorkerServer stream pacing", pacing_tests),
-  ("WorkerServer message loop", [test_request_among_slices()]),
+  (
+    "WorkerServer message loop",
+    [
+      test_request_among_slices(),
+      test_streams_when_due(),
+      test_finished_item_streams_with_the_next(),
+      test_failed_item_streams(),
+    ],
+  ),
   (
     "WorkerServer encodings",
     [

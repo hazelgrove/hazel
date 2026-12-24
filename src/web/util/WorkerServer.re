@@ -250,79 +250,19 @@ type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
 
-/* Stream pacing, per request. Each Stream message costs the client a full
- * recalculation and render, so one per slice (dozens a second, each
- * carrying the evaluator's accumulated state) made a large program's
- * keystroke several times slower than its evaluation. Updates are held and
- * posted when due: first first_post_ms into the request, so a short
- * evaluation posts none and shows only its Result, then at gaps doubling up
- * to max_gap_ms. Pure (the caller supplies the clock and posts what is
- * returned) so it can be tested. */
-module StreamPacing = {
-  type held('update) = {
-    key,
-    update: 'update,
-    /* the item ended in an error, so the Result carries none of its state */
-    failed: bool,
-  };
+/* Each Stream costs the page a recalculation and a render, which took far
+ * longer than the evaluation when every slice posted one. So a request's first
+ * is due after first_stream_ms, and a shorter evaluation posts only its Result;
+ * the next are due stream_gap_ms after the one before. */
+let first_stream_ms = 500.;
+let stream_gap_ms = 1000.;
 
-  type t('update) = {
-    /* updates of items finished before the request's Result, newest first */
-    held: list(held('update)),
-    due: float,
-    gap: float,
-  };
-
-  let first_post_ms = 500.;
-  let max_gap_ms = 1000.;
-
-  let start = (~now: float): t('update) => {
-    held: [],
-    due: now +. first_post_ms,
-    gap: first_post_ms,
-  };
-
-  let post_all = (~now, posts, pacing: t('update)) => {
-    let gap = Float.min(2. *. pacing.gap, max_gap_ms);
-    (
-      List.rev_map(pacing.held, ~f=h => (h.key, h.update)) @ posts,
-      {
-        held: [],
-        due: now +. gap,
-        gap,
-      },
-    );
-  };
-
-  /* The running item yielded. If due: what is held, oldest first, then the
-     running item's updates, which `drain` takes only then. */
-  let yielded =
-      (~now: float, ~drain: unit => (key, 'update), pacing: t('update))
-      : (list((key, 'update)), t('update)) =>
-    Float.(now < pacing.due)
-      ? ([], pacing) : post_all(~now, [drain()], pacing);
-
-  /* An item finished; its updates are held with the rest. The last item's
-     Result follows at once, so nothing is posted for it here. */
-  let finished =
-      (~now: float, ~last: bool, held: held('update), pacing: t('update))
-      : (list((key, 'update)), t('update)) => {
-    let pacing = {
-      ...pacing,
-      held: [held, ...pacing.held],
-    };
-    if (last || Float.(now < pacing.due)) {
-      ([], pacing);
-    } else {
-      post_all(~now, [], pacing);
-    };
-  };
-
-  /* Before the Result: it carries the state of every item that succeeded,
-     so only failed items' held updates still need posting. */
-  let flush_failed = (pacing: t('update)): list((key, 'update)) =>
-    List.rev(pacing.held)
-    |> List.filter_map(~f=h => h.failed ? Some((h.key, h.update)) : None);
+/* What a request has yet to stream. */
+type unposted = {
+  /* from the items that have succeeded; the Result will have it too */
+  finished: list((key, ServerMessage.stream_update)),
+  /* when it is to be posted, with the running item's */
+  due: float,
 };
 
 type running = {
@@ -331,7 +271,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
-  pacing: StreamPacing.t(ServerMessage.stream_update),
+  unposted,
 };
 
 type runtime =
@@ -505,10 +445,32 @@ let post_stream_update =
     );
   };
 
-let post_stream_updates = (model, request_id, posts) =>
-  List.iter(posts, ~f=((key, update)) =>
-    post_stream_update(model, request_id, key, update)
+let flush_stream_update = (model, { request_id, key, evaluation, _ }) =>
+  post_stream_update(
+    model,
+    request_id,
+    key,
+    Language.Evaluator.drain_streaming_outbox(evaluation),
   );
+
+let stream_if_due = (model, running): running => {
+  let now = JsUtil.precise_timestamp();
+  if (Float.(now < running.unposted.due)) {
+    running;
+  } else {
+    List.iter(running.unposted.finished, ~f=((key, update)) =>
+      post_stream_update(model, running.request_id, key, update)
+    );
+    flush_stream_update(model, running);
+    {
+      ...running,
+      unposted: {
+        finished: [],
+        due: now +. stream_gap_ms,
+      },
+    };
+  };
+};
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
@@ -525,66 +487,14 @@ let post_reuse_plan = (model, request: Request.t) =>
     );
   };
 
-/* Yield between slices through a MessageChannel, not setTimeout(0): nested
- * timers are clamped to at least 4 ms, a slice runs in about 1 ms, and the
- * clamp made evaluation several times slower (Growth Plotter: 800 ms
- * against 130 ms of slices).
- *
- * A request that arrives meanwhile waits for at most the slice already
- * queued ahead of it, by the HTML Standard (sections "Message ports" and
- * "Event loops"). The worker's implicit port and the two ports made here were
- * never transferred, so their messages all reach the event loop through one
- * task source, its "unshipped port message queue", in the order they were
- * added; and a task source is never processed out of order. (A timer is
- * another task source: against it no order is promised.)
- *
- * Only latency would suffer in a browser that broke this. A slice reads the
- * model when it runs, so a late request supersedes whatever it finds; the
- * client drops messages of superseded requests; and it restarts a worker
- * that does not acknowledge in time (WorkerClient.start_ack_timeout).
- *
- * Made on first use: the page and the test binary link this module too. A
- * FIFO of closures is safe because at most one slice is ever in flight
- * (`slice_already_scheduled`), so each message dequeues the slice that was
- * just posted. */
-let slice_queue: Queue.t(unit => unit) = Queue.create();
-let slice_port: ref(option(Js.Unsafe.any)) = ref(None);
-
-let schedule_async = (callback: unit => unit): unit => {
-  Queue.enqueue(slice_queue, callback);
-  let port =
-    switch (slice_port^) {
-    | Some(port) => port
-    | None =>
-      let channel =
-        Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
-      Js.Unsafe.set(
-        Js.Unsafe.get(channel, "port1"),
-        "onmessage",
-        Js.wrap_callback(_ => Queue.dequeue_exn(slice_queue, ())),
-      );
-      let port = Js.Unsafe.get(channel, "port2");
-      slice_port := Some(port);
-      port;
-    };
-  ignore(
-    Js.Unsafe.meth_call(port, "postMessage", [|Js.Unsafe.inject(0)|]),
-  );
-};
-
 let rec evaluate_next_batch_item =
-        (model, request_id, pacing, completed, remaining) =>
+        (model, request_id, unposted, completed, remaining) =>
   switch (remaining) {
   | [] =>
     let model = {
       ...model,
       runtime: Idle,
     };
-    post_stream_updates(
-      model,
-      request_id,
-      StreamPacing.flush_failed(pacing),
-    );
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
@@ -593,7 +503,7 @@ let rec evaluate_next_batch_item =
       evaluate_next_batch_item(
         model,
         request_id,
-        pacing,
+        unposted,
         [(key, response), ...completed],
         remaining,
       )
@@ -607,7 +517,7 @@ let rec evaluate_next_batch_item =
             remaining,
             completed,
             evaluation,
-            pacing,
+            unposted,
           }),
       };
       model;
@@ -623,28 +533,36 @@ and begin_latest_batch = model =>
     evaluate_next_batch_item(
       model,
       request_id,
-      StreamPacing.start(~now=JsUtil.precise_timestamp()),
+      {
+        finished: [],
+        due: JsUtil.precise_timestamp() +. first_stream_ms,
+      },
       [],
       batch,
     )
   }
 and finish_current_item = (model, running, response) => {
-  let (posts, pacing) =
-    StreamPacing.finished(
-      ~now=JsUtil.precise_timestamp(),
-      ~last=List.is_empty(running.remaining),
-      {
-        key: running.key,
-        update: Language.Evaluator.drain_streaming_outbox(running.evaluation),
-        failed: Result.is_error(response),
-      },
-      running.pacing,
-    );
-  post_stream_updates(model, running.request_id, posts);
+  let unposted =
+    switch (response) {
+    | Ok(_) => {
+        ...running.unposted,
+        finished: [
+          (
+            running.key,
+            Language.Evaluator.drain_streaming_outbox(running.evaluation),
+          ),
+          ...running.unposted.finished,
+        ],
+      }
+    | Error(_) =>
+      /* the Result will have nothing of it but the error */
+      flush_stream_update(model, running);
+      running.unposted;
+    };
   evaluate_next_batch_item(
     model,
     running.request_id,
-    pacing,
+    unposted,
     [(running.key, response), ...running.completed],
     running.remaining,
   );
@@ -687,23 +605,14 @@ and run_scheduled_slice = model => {
     | EvaluationCompleted(value) =>
       finish_current_item(model, running, Ok(value))
     | EvaluationYielded(evaluation) =>
-      let (posts, pacing) =
-        StreamPacing.yielded(
-          ~now=JsUtil.precise_timestamp(),
-          ~drain=
-            () =>
-              (
-                running.key,
-                Language.Evaluator.drain_streaming_outbox(evaluation),
-              ),
-          running.pacing,
+      let running =
+        stream_if_due(
+          model,
+          {
+            ...running,
+            evaluation,
+          },
         );
-      post_stream_updates(model, running.request_id, posts);
-      let running = {
-        ...running,
-        evaluation,
-        pacing,
-      };
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -725,7 +634,17 @@ and run_scheduled_slice = model => {
 let install_message_handler = () => {
   let model = ref(initial_model);
 
-  let rec commit = next_model => {
+  /* A slice asks for the next one by a message to itself, and so lets requests
+   * in between. Not by setTimeout(0): browsers make nested timers wait 4 ms, and
+   * a slice can take less than one.
+   *
+   * A request waits for one slice at most: by the HTML Standard all of these
+   * messages come through one queue, in order. In a browser that broke this only
+   * time would be lost: a slice reads the model when it runs, so it drops what
+   * a later request has overtaken. */
+  let channel = Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
+
+  let commit = next_model => {
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle => false
@@ -741,9 +660,11 @@ let install_message_handler = () => {
         }
         : next_model;
     if (should_schedule_slice) {
-      schedule_async(() => commit(run_scheduled_slice(model^)));
+      ignore(channel##.port2##postMessage(0));
     };
   };
+  channel##.port1##.onmessage :=
+    Js.wrap_callback(_ => commit(run_scheduled_slice(model^)));
 
   let on_request = (req: Active.request): unit => {
     let ClientMessage.Evaluate(request) = Active.decode_request(req);
