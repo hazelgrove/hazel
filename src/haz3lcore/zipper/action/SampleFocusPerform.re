@@ -9,169 +9,208 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
   );
 
 let update_pinned_call =
-    (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
+    (z: Zipper.t, f: option(list(Id.t)) => option(list(Id.t))) =>
   update(z, sample_focus =>
     {
       ...sample_focus,
-      pinned_stack: f(sample_focus.pinned_stack),
+      pinned: f(sample_focus.pinned),
     }
   );
 
-/* Sightline write side: updates the sightline on click/navigation.
- *
- * Suffix preservation: when the new sample's stack is a suffix of the
- * current sightline, keep the full sightline and lower the index.
- * This retains below-focus frames for alignment recovery.
- *
- * Perspective extension: when clicking an app probe (id = Some(ap_id)),
- * prepend the application as a frame below the focus. This extends
- * the sightline downward (peeking into a call without entering it).
- *
- * See Sample.Focus module comment and plans/sample-focus-sightline.md. */
-let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
-  update(z, sample_focus =>
+let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
+  Zipper.update_refractors(z, r =>
     {
-      ...sample_focus,
-      time: Some(data.time),
-      seq: data.seq,
-      /* The clicked sample's identity, stored directly (the
-       * coordinate fields below are its projections). */
-      anchor:
-        Some({
-          probe_id: data.probe_id,
-          stack: data.call_stack,
-          opened: Some(data.step_start),
-        }),
-      indicated_call:
-        Option.is_some(id) ? id : z.refractors.sample_focus.indicated_call,
-      call_stack:
-        switch (id) {
-        | Some(ap_id) =>
-          /* Perspective extension: see CallStack.extend. Index stays at
-             the original depth, so this frame appears "below" (ghosted).
-             When the extended view is a suffix of the current sightline
-             (we're stepping up an existing chain), preserve the full
-             sightline so below-focus frames aren't lost — symmetric
-             with the None branch below. */
-          let extended = CallStack.extend(ap_id, data.call_stack);
-          List.is_suffix(
-            sample_focus.call_stack,
-            ~suffix=extended,
-            ~equal=CallStack.equal_frame,
-          )
-            ? sample_focus.call_stack : extended;
-        | None =>
-          /* When data.call_stack is a suffix of the current sightline,
-             preserve below-focus frames from the old call_stack but
-             refresh the overlapping suffix with data's frames. Samples
-             always carry real fn_def_ids (from RecordStackFrame via
-             the closure), whereas the Some(ap_id) branch above can
-             seed synthetic frames with fn_def_id=None. This refresh
-             ensures consumers reading fn_def_id off sample_focus.call_stack
-             see accurate values the moment the user walks into a sample
-             that would overlap a previously-seeded synthetic frame. */
-          if (List.is_suffix(
-                sample_focus.call_stack,
-                ~suffix=data.call_stack,
-                ~equal=CallStack.equal_frame,
-              )) {
-            let prefix_len =
-              List.length(sample_focus.call_stack)
-              - List.length(data.call_stack);
-            List.take(sample_focus.call_stack, prefix_len) @ data.call_stack;
-          } else {
-            data.call_stack;
-          }
-        },
-      index: List.length(data.call_stack) - 1,
-      step_range: Some((data.step_start, data.step_end)),
+      ...r,
+      pending_probe_cursor: None,
     }
   );
-};
 
-let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
-  update(z, sample_focus => {
-    switch (sample_focus.pinned_stack) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => {
-        ...sample_focus,
-        pinned_stack: None,
-        pinned_span: None,
-      }
-    | _ =>
-      /* The pin stack [call_frame, ...sample_stack] names the call, whose
-       * span is the call site's sample at sample_stack (opened=None
-       * takes the first). If the call site is not probed, nothing
-       * resolves the span and the pin filters by stack instead
-       * (Selection.filter_by_pin). */
-      let pinned_span: option(Sample.span_ref) =
-        switch (call_stack) {
-        | [head, ...sample_stack] =>
-          Some({
-            probe_id: head.id,
-            stack: sample_stack,
-            opened: None,
-          })
-        | [] => None
-        };
-      {
-        ...sample_focus,
-        pinned_stack: Some(call_stack),
-        pinned_span,
-      };
-    }
-  });
+/* Nothing moves the focus by itself under a pin: see set_pending_probe, which
+ * all requests go through. */
+let auto_focus = (z: Zipper.t): bool =>
+  Option.is_none(z.refractors.sample_focus.pinned);
 
-let reset = (z: Zipper.t): Zipper.t =>
-  update(z, _ => Language.Sample.Focus.init);
+/* Those that take samples: a type (Statics) in the margin does not. */
+let probes = (z: Zipper.t): list(Id.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+    ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
+  )
+  @ Id.Map.keys(z.refractors.multis.ephemerals);
 
-/* Resolve pending focus after step-into by finding and focusing
-   the sample that matches the target stack. Called from Probes
-   after it looks up the samples from dynamics. */
-let resolve_pending_focus =
-    (z: Zipper.t, samples: list(Sample.t), target_stack: CallStack.t)
-    : Zipper.t => {
-  let matching_sample =
-    List.find(
-      ~f=(s: Sample.t) => CallStack.equal(s.call_stack, target_stack),
-      samples,
-    );
-  switch (matching_sample) {
-  | Some(sample) =>
-    update(z, sample_focus =>
-      {
-        ...sample_focus,
-        time: Some(sample.time),
-        seq: sample.seq,
-        anchor: Some(Sample.ref_of_sample(sample)),
-        indicated_call: None,
-        call_stack: sample.call_stack,
-        index: List.length(sample.call_stack) - 1,
-        step_range: Some((sample.step_start, sample.step_end)),
-        pending_focus: None,
-      }
+let has_probe = (id: Id.t, z: Zipper.t): bool =>
+  Id.Map.mem(z.refractors.multis.ephemerals, id)
+  || List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
+  |> Option.exists(~f=(entry: Refractors.entry) =>
+       ProjectorCore.Kind.equal(entry.kind, Probe)
+     );
+
+/* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
+ * never replaces a pending explicit one, which would make that request
+ * conditional; it joins a pending automatic one. */
+let set_pending_probe =
+    (
+      ~kind: Refractors.request_kind=Explicit,
+      ~replace: bool=false,
+      ids: list(Id.t),
+      z: Zipper.t,
     )
-  | None => z
+    : Zipper.t => {
+  let set = ids =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        pending_probe_cursor:
+          Some({
+            ids,
+            kind,
+          }),
+      }
+    );
+  switch (kind, z.refractors.pending_probe_cursor) {
+  | (Explicit, _) => set(ids)
+  | (Fill_gap, _) when !auto_focus(z) => z
+  | (Fill_gap, Some({ kind: Explicit, _ })) => z
+  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) when !replace =>
+    /* Also those with no probe now: Auto Probe may be at another definition
+       for a while, and one that has none when the run finishes is passed
+       over. */
+    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
+    set(waiting @ List.filter(~f=is_new, ids));
+  | (Fill_gap, Some({ kind: Fill_gap | If_lost, _ }) | None)
+  | (If_lost, _) => set(ids)
   };
 };
 
-let set_index = (z: Zipper.t, i: int): Zipper.t =>
-  update(
+/* Every move of the focus by hand goes through this (and a pin does the same):
+ * it ends a request that still waits, which would later move the focus away
+ * from where the user has just put it. */
+let move_by_hand = (z: Zipper.t, f): Zipper.t =>
+  update(z, f) |> clear_pending_probe_cursor;
+
+/* Probes have moved to other terms, and the focus and a request with them. */
+let move_probes = (~f: Id.t => Id.t, z: Zipper.t): Zipper.t => {
+  let { sample_focus, pending_probe_cursor, _ }: Refractors.t = z.refractors;
+  let moves = id => !Id.equal(id, f(id));
+  let request_moves =
+    Option.exists(
+      pending_probe_cursor, ~f=({ ids, _ }: Refractors.pending_probe_cursor) =>
+      List.exists(ids, ~f=moves)
+    );
+  Option.exists(sample_focus.probe, ~f=moves) || request_moves
+    ? Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          sample_focus: {
+            ...sample_focus,
+            probe: Option.map(sample_focus.probe, ~f),
+          },
+          pending_probe_cursor:
+            Option.map(
+              pending_probe_cursor,
+              ~f=(request: Refractors.pending_probe_cursor) =>
+              {
+                ...request,
+                ids: List.map(request.ids, ~f),
+              }
+            ),
+        }
+      )
+    : z;
+};
+
+let runs_through = (calls: list(Id.t), call: list(Id.t)): bool =>
+  List.is_suffix(calls, ~suffix=call, ~equal=Id.equal);
+
+/* The user is in the call where the sample was taken; a call clicked where it is
+ * called is the next one on the path. What the path has beyond that is kept, for
+ * coming back to. */
+let capture =
+    (z: Zipper.t, { probe_id, stack, is_call }: Sample.Capture.t): Zipper.t =>
+  move_by_hand(
     z,
-    sample_focus => {
-      let max_index = List.length(sample_focus.call_stack) - 1;
-      /* Allow -1 for top-level (outside all calls) */
-      let clamped_index = max(-1, min(i, max_index));
+    focus => {
+      let path = is_call ? [probe_id, ...stack] : stack;
       {
-        ...sample_focus,
-        index: clamped_index,
+        ...focus,
+        calls: runs_through(focus.calls, path) ? focus.calls : path,
+        index: List.length(stack) - 1,
+        probe: Some(probe_id),
       };
     },
   );
 
+/* The pinned call is where you are, with nothing remembered: after stepping
+ * into it, pinning it from elsewhere, or losing the call focused inside it. */
+let focus_on_pinned = (pinned: list(Id.t)): Sample.Focus.t => {
+  calls: pinned,
+  index: List.length(pinned) - 1,
+  probe: None,
+  pinned: Some(pinned),
+};
+
+/* The pinned call becomes the focus, if there is one; or else there is none. */
+let lose_focus = (z: Zipper.t): Zipper.t =>
+  update(z, focus =>
+    Option.value_map(
+      focus.pinned,
+      ~default=Sample.Focus.init,
+      ~f=focus_on_pinned,
+    )
+  );
+
+let forget_line = (z: Zipper.t): Zipper.t => {
+  let forgotten =
+    update(z, focus =>
+      {
+        ...focus,
+        probe: None,
+      }
+    );
+  if (Sample.Focus.is_set(forgotten.refractors.sample_focus)) {
+    forgotten;
+  } else {
+    let lost = lose_focus(forgotten);
+    Option.is_none(z.refractors.pending_probe_cursor) && auto_focus(lost)
+      ? set_pending_probe(~kind=If_lost, [], lost) : lost;
+  };
+};
+
+let toggle_pin_call = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
+  switch (z.refractors.sample_focus.pinned) {
+  | Some(existing) when List.equal(Id.equal, call, existing) =>
+    /* The focus may be on a call that a run since has not sampled, and no
+       other run need follow. */
+    update_pinned_call(z, _ => None)
+    /* for the caret's line, which the next pass can tell */
+    |> set_pending_probe(~kind=If_lost, [])
+  | Some(_)
+  | None =>
+    move_by_hand(z, focus =>
+      runs_through(focus.calls, call)
+        ? {
+          ...focus,
+          pinned: Some(call),
+        }
+        : focus_on_pinned(call)
+    )
+  };
+
+let reset = (z: Zipper.t): Zipper.t =>
+  move_by_hand(z, _ => Sample.Focus.init);
+
+let move_to = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
+  move_by_hand(z, focus =>
+    {
+      ...focus,
+      calls: runs_through(focus.calls, call) ? focus.calls : call,
+      index: List.length(call) - 1,
+    }
+  );
+
 let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
   switch (a) {
-  | Capture(sample, id) => capture(z, sample, id)
-  | TogglePin(call_stack) => toggle_pin_call(z, call_stack)
-  | SetIndex(i) => set_index(z, i)
+  | Capture(sample) => capture(z, sample)
+  | TogglePin(call) => toggle_pin_call(z, call)
+  | MoveTo(call) => move_to(z, call)
   | Reset => reset(z)
   };

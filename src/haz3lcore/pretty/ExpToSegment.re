@@ -364,10 +364,8 @@ let rec sides = (piece: Any.t): sides =>
     | Asc(_, t) => asc_sides(t)
     | Seq(_) => infix(Precedence.semi)
     | Ap(Reverse, _, _) => infix(Precedence.eqs)
-    /* Tighter than a comma: bare in a tuple. Elsewhere parenthesize has
-       wrapped it. */
-    | TupLabel(_) => infix(Precedence.lab)
     | Tuple([]) => closed // the atomic () token (#2296)
+    | Tuple([_]) => infix(Precedence.lab) // its `=` is its only tile
     | Tuple(_) => infix(Precedence.comma)
 
     | Ap(Forward, _, _)
@@ -396,10 +394,9 @@ let rec sides = (piece: Any.t): sides =>
     | DrvQuote(_)
     | EmptyHole
     | Deferral(_)
-    | ExplicitNonlabel
     | BuiltinFun(_)
     | Undefined
-    | Label(_)
+    | LabelLit(_)
     | Constructor(_)
     | LivelitName(_)
     | Parens(_)
@@ -421,18 +418,17 @@ let rec sides = (piece: Any.t): sides =>
     | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
     | Cons(_) => infix(Precedence.cons)
     | Asc(_, t) => asc_sides(t)
-    | TupLabel(_) => infix(Precedence.lab)
     | Tuple([]) => closed
+    | Tuple([_]) => infix(Precedence.lab)
     | Tuple(_) => infix(Precedence.comma)
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole
     | Wild
-    | ExplicitNonlabel
     | Invalid(_)
     | Var(_)
     | Constructor(_)
-    | Label(_)
+    | LabelLit(_)
     | ListLit(_)
     | Parens(_)
     | Projector(_) => closed
@@ -440,10 +436,10 @@ let rec sides = (piece: Any.t): sides =>
     }
   | Typ(t) =>
     switch (t.term) {
-    | TupLabel(_) => infix(Precedence.lab)
-    | ProdProjection(_) => infix(Precedence.dot)
+    | ProdProjection(_) => infix(Precedence.type_dot)
     | ProdExtension(_) => infix(Precedence.ap)
     | Prod([]) => closed
+    | Prod([_]) => infix(Precedence.lab)
     | Prod(_) => infix(Precedence.comma)
     | Arrow(_) => infix(Precedence.type_arrow)
     | Sum([]) => closed // the atomic token Void
@@ -456,7 +452,6 @@ let rec sides = (piece: Any.t): sides =>
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
     | Parens(_)
     | Projector(_)
     | ProofOf(_)
@@ -474,6 +469,14 @@ let rec sides = (piece: Any.t): sides =>
     /* prints in parens: see tpat_to_pretty */
     | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
+    }
+  | Label(l) =>
+    switch (l.term) {
+    | Label(_)
+    | ExplicitNonlabel
+    | Invalid(_)
+    | EmptyHole => closed
+    | MultiHole(pieces) => hole_sides(Sort.Label, l.annotation, pieces)
     }
   /* Sorts this pass keeps no precedence for, so their operands are left as is */
   | Rul(_)
@@ -606,16 +609,17 @@ let rec holds_terms = (~after_prefix=false, typ: Typ.t): bool => {
       | Mod(_)
       | Sig(_)
       | MPat(_)
+      | Label(_)
       | Any(_) => false
       }
     )
   | Rec(_, t)
   | Poly(_, t) => holds_terms(~after_prefix=true, t)
-  | TupLabel(_, t) => go(t)
+  /* a label's own pieces are no ascribed type's */
+  | ProdProjection(t, _) => go(t)
   | Arrow(l, r)
-  | ProdProjection(l, r)
   | ProdExtension(l, r) => go(l) || go(r)
-  | Prod(ts) => List.exists(ts, ~f=go)
+  | Prod(ts) => List.exists(ts, ~f=t => go(TupleEntry.value(t)))
   /* A sum's entries print as they are. */
   | Sum(_)
   | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
@@ -623,7 +627,6 @@ let rec holds_terms = (~after_prefix=false, typ: Typ.t): bool => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel
   /* What is in brackets is a type's. */
   | Parens(_)
   | Projector(_)
@@ -697,15 +700,13 @@ let rec ends_in_type = (e: Exp.t): bool =>
   | ListConcat(_, e)
   | TupleExtension(_, e)
   | UnOp(_, e)
-  | TupLabel(_, e)
-  | Dot(_, e)
   | DynamicErrorHole(e, _)
   | Closure(_, e)
   /* `x |> f` */
   | Ap(Reverse, e, _) => ends_in_type(e)
   | Tuple(es) =>
     switch (List.last(es)) {
-    | Some(e) => ends_in_type(e)
+    | Some(e) => ends_in_type(TupleEntry.value(e))
     | None => false
     }
   | MultiHole(pieces) =>
@@ -713,7 +714,10 @@ let rec ends_in_type = (e: Exp.t): bool =>
     | Some(Exp(e)) => ends_in_type(e)
     | Some(Pat(p)) => pat_ends_in_type(p)
     | Some(Typ(_)) => true
-    | Some(TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Any(_))
+    | Some(
+        TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) |
+        Any(_),
+      )
     | None => false
     }
   | Invalid(_)
@@ -724,11 +728,12 @@ let rec ends_in_type = (e: Exp.t): bool =>
   | DrvQuote(_)
   | ListLit(_)
   | Constructor(_)
-  | Label(_)
-  | ExplicitNonlabel
+  | LabelLit(_)
   | LivelitName(_)
   | Var(_)
   | ProofObject(_)
+  /* what follows the `.` is one token or enclosed (parenthesize_label) */
+  | Dot(_)
   | Ap(Forward, _, _)
   | TypAp(_)
   | DeferredAp(_)
@@ -743,11 +748,10 @@ let rec ends_in_type = (e: Exp.t): bool =>
 and pat_ends_in_type = (p: Pat.t): bool =>
   switch (p.term) {
   | Asc(_) => true
-  | Cons(_, p)
-  | TupLabel(_, p) => pat_ends_in_type(p)
+  | Cons(_, p) => pat_ends_in_type(p)
   | Tuple(ps) =>
     switch (List.last(ps)) {
-    | Some(p) => pat_ends_in_type(p)
+    | Some(p) => pat_ends_in_type(TupleEntry.value(p))
     | None => false
     }
   | MultiHole(pieces) =>
@@ -755,18 +759,20 @@ and pat_ends_in_type = (p: Pat.t): bool =>
     | Some(Exp(e)) => ends_in_type(e)
     | Some(Pat(p)) => pat_ends_in_type(p)
     | Some(Typ(_)) => true
-    | Some(TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Any(_))
+    | Some(
+        TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) |
+        Any(_),
+      )
     | None => false
     }
   | Invalid(_)
   | EmptyHole
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Var(_)
-  | Label(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Ap(_) => false
@@ -783,6 +789,7 @@ let piece_ends_in_type = (piece: Any.t): bool =>
   | Mod(_)
   | Sig(_)
   | MPat(_)
+  | Label(_)
   | Any(_) => false
   };
 
@@ -821,8 +828,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | Atom(Bool(_))
     | DrvQuote(_)
     | Constructor(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | LivelitName(_)
     | Var(_)
     | ProofObject(_)
@@ -846,10 +852,15 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | If(_)
     | UnOp(_)
     | Tuple(_)
-    | TupLabel(_)
     | DynamicErrorHole(_)
     | Closure(_) => false
     }
+  | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
+  | Label({
+      term:
+        MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
+      _,
+    })
   | Pat(_)
   | TPat(_)
   | Rul(_)
@@ -873,6 +884,7 @@ let enclose = (piece: Any.t): Any.t =>
   | Mod(_)
   | Sig(_)
   | MPat(_)
+  | Label(_)
   | Any(_) => piece
   };
 
@@ -967,13 +979,11 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | DrvQuote(_)
   | EmptyHole
   | Deferral(_)
-  | ExplicitNonlabel
   | BuiltinFun(_)
   | Undefined
-  | Label(_)
+  | LabelLit(_)
   | Constructor(_)
   | LivelitName(_)
-  | TupLabel(_)
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
@@ -1018,26 +1028,27 @@ let rec parenthesize =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_tpat =
     parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_at = paren_at(~parenthesization);
   let paren_assoc_at = paren_assoc_at(~parenthesization);
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
-  /* Menhir reads a tuple or a labeled field (`a=1`) only inside parens, so
-     one takes its own unless a parent (a tuple, parens, an application's
-     arguments) already encloses it. */
+  /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
+     inside parens, so one takes its own unless a parent (parens, an
+     application's argument) already encloses it. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Exp.fresh;
-  /* A field `lab=e` inside a tuple's or an application's `(…)` needs no
-     parens of its own. */
-  let prints_as_tup_label = (e: Exp.t) =>
-    switch (e.term) {
-    | TupLabel(_) => true
-    /* only a labeled field prints as `lab=…` */
-    | _ => false
-    };
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   // Indivisible forms dont' change
@@ -1049,10 +1060,9 @@ let rec parenthesize =
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
   | Deferral(_)
-  | ExplicitNonlabel
   | BuiltinFun(_)
   | Tuple([])
-  | Label(_)
+  | LabelLit(_)
   | Undefined => exp
 
   /* any_to_segment removes these before parenthesizing. */
@@ -1096,63 +1106,57 @@ let rec parenthesize =
       n,
     )
     |> rewrap
-  | Tuple([e]) when !prints_as_tup_label(e) =>
+  | Tuple([Unlabeled(e)]) =>
     // Single-element tuples are printed as (_ = e)
     let inner =
-      TupLabel(
-        ExplicitNonlabel |> Exp.temp,
-        parenthesize(e) |> paren_at(Precedence.comma),
-      )
+      Tuple([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(exp)),
+          Label.temp(ExplicitNonlabel),
+          parenthesize(e) |> paren_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+
+    enclosed(inner);
+  | Tuple([Labeled(eq, l, e)]) =>
+    /* A singleton tuple has no comma: its `=` is its only tile, so it draws
+       the tuple's id, as MakeTerm gives it (list_element). Otherwise a mark
+       on the tuple, as from a failed cast, has nowhere to be drawn. */
+    let inner =
+      Tuple([
+        Labeled(
+          {
+            ...eq,
+            ids: IdTagged.ids(exp),
+          },
+          parenthesize_label(~beside=Precedence.lab, l),
+          parenthesize(e) |> paren_at(Precedence.comma),
+        ),
+      ])
       |> rewrap;
 
     enclosed(inner);
   | Tuple(es) =>
-    /* Fields are already inside `(…)` when we auto-wrap, so a labeled field
-       doesn't become `((a=1), (b=2))`. A field that is itself a tuple still
-       needs its own parens. */
     let inner =
       Tuple(
         es
-        |> List.map(~f=e =>
-             parenthesize(~already_paren=prints_as_tup_label(e), e)
-           )
-        |> List.map(~f=paren_at(Precedence.comma)),
+        |> List.map(
+             ~f=
+               parenthesize_entry(e =>
+                 parenthesize(e) |> paren_at(Precedence.comma)
+               ),
+           ),
       )
       |> rewrap;
 
     enclosed(inner);
-  | TupLabel(l, e) =>
-    let inner =
-      TupLabel(
-        parenthesize(l) |> paren_at(Precedence.comma),
-        parenthesize(e) |> paren_at(Precedence.comma),
-      )
-      |> rewrap;
-    enclosed(inner);
   | Dot(e, l) =>
-    /* After `.` a name is a projection and `?` a hole. Anything else reads
-       as a hole of one piece. That hole prints bare when its piece is
-       enclosed or a literal, as the piece reads the same way again; any
-       other piece takes parens, or each reprint would add a pair. */
-    let l = parenthesize(l);
-    let l =
-      switch (l.term) {
-      | MultiHole([Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ })])
-          when Option.is_none(op_lexeme(l.annotation)) => l
-      | MultiHole([_]) => paren_at(Precedence.max, l)
-      | Label(_)
-      | Var(_)
-      | BuiltinFun(_)
-      | Constructor(_)
-      | EmptyHole
-      | Parens(_)
-      | Tuple([])
-      | Atom(_)
-      | MultiHole(_) => paren_at(Precedence.dot, l)
-      /* everything else, as said above */
-      | _ => paren_at(Precedence.max, l)
-      };
-    Dot(parenthesize(e) |> paren_at(Precedence.dot), l) |> rewrap;
+    Dot(
+      parenthesize(e) |> paren_at(Precedence.dot),
+      parenthesize_label(~beside=Precedence.dot, l),
+    )
+    |> rewrap
   | TupleExtension(l, r) =>
     TupleExtension(
       parenthesize(l) |> paren_at(Precedence.dot),
@@ -1203,23 +1207,12 @@ let rec parenthesize =
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
-    /* Menhir accepts f(x=1) directly but needs f((_=1)) for a lone
-       unlabeled field. Tuples of one value also print with an underscore. */
-    let argument_enclosed =
-      switch (e2.term) {
-      | Tuple([{ term: TupLabel({ term: Label(_), _ }, _), _ }]) => true
-      | Tuple([_])
-      | TupLabel({ term: ExplicitNonlabel, _ }, _) => false
-      /* Only the singleton spelling with an underscore needs its own pair. */
-      | _ => true
-      };
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=argument_enclosed, e2)
-      |> paren_at(Precedence.min),
+      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
     )
-    |> rewrap;
+    |> rewrap
   | Ap(Reverse, e1, e2) =>
     Ap(
       Reverse,
@@ -1236,13 +1229,13 @@ let rec parenthesize =
   | DeferredAp(e, es) =>
     DeferredAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
-      /* Already inside the application's `(…)`: a labeled argument
-         wrapped again would read as a one-field record. */
       es
-      |> List.map(~f=e =>
-           parenthesize(~already_paren=prints_as_tup_label(e), e)
-         )
-      |> List.map(~f=paren_at(Precedence.comma)),
+      |> List.map(
+           ~f=
+             parenthesize_entry(e =>
+               parenthesize(e) |> paren_at(Precedence.comma)
+             ),
+         ),
     )
     |> rewrap
   | If(e1, e2, e3) =>
@@ -1422,10 +1415,7 @@ and parenthesize_mod_item =
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
-    | DynamicErrorHole(body, _)
-    /* its value is only parenthesized against `,`, which binds looser than
-       `;` */
-    | TupLabel(_, body) => needs_parens(~at_start=false, body)
+    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
     | MultiHole(pieces) when reads_as_items(e.annotation, pieces) => true
     /* If a hole's last piece stays bare, a `;` inside it still ends the item. */
     | MultiHole(pieces) =>
@@ -1434,6 +1424,7 @@ and parenthesize_mod_item =
       | Some(
           Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
           MPat(_) |
+          Label(_) |
           Any(_),
         )
       | None => false
@@ -1452,8 +1443,7 @@ and parenthesize_mod_item =
     | ListLit(_)
     | Constructor(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -1479,7 +1469,6 @@ and parenthesize_mod_item =
     switch (parenthesization) {
     | Structural => e
     | Defensive =>
-      /* not `paren_at`, which never wraps a labeled value */
       needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
     };
   };
@@ -1556,6 +1545,15 @@ and parenthesize_pat =
     parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
@@ -1564,12 +1562,6 @@ and parenthesize_pat =
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Pat.fresh;
-  let prints_as_tup_label = (p: Pat.t) =>
-    switch (p.term) {
-    | TupLabel(_) => true
-    /* only a labeled field prints as `lab=…` */
-    | _ => false
-    };
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   // Indivisible forms dont' change
@@ -1582,7 +1574,6 @@ and parenthesize_pat =
 
   // Other forms
   | Wild => pat
-  | ExplicitNonlabel => pat
   | Parens(p) => Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
@@ -1593,32 +1584,46 @@ and parenthesize_pat =
       parenthesize_pat(p2) |> paren_pat_assoc_at(Precedence.cons),
     )
     |> rewrap
-  | Tuple([p]) when !prints_as_tup_label(p) =>
-    /* Match exp: single-element tuples print as (_=p). */
+  /* A singleton tuple's `=` draws the tuple's id, as in parenthesize */
+  | Tuple([Unlabeled(p)]) =>
     let inner =
-      TupLabel(
-        ExplicitNonlabel |> Pat.fresh,
-        parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
-      )
+      Tuple([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(pat)),
+          Label.temp(ExplicitNonlabel),
+          parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+    enclosed(inner);
+  | Tuple([Labeled(eq, l, p)]) =>
+    let inner =
+      Tuple([
+        Labeled(
+          {
+            ...eq,
+            ids: IdTagged.ids(pat),
+          },
+          parenthesize_label(~beside=Precedence.lab, l),
+          parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
+        ),
+      ])
       |> rewrap;
     enclosed(inner);
   | Tuple(ps) =>
     let inner =
       Tuple(
         ps
-        |> List.map(~f=p =>
-             parenthesize_pat(~already_paren=prints_as_tup_label(p), p)
-           )
-        |> List.map(~f=paren_pat_at(Precedence.comma)),
+        |> List.map(
+             ~f=
+               parenthesize_entry(p =>
+                 parenthesize_pat(p) |> paren_pat_at(Precedence.comma)
+               ),
+           ),
       )
       |> rewrap;
     enclosed(inner);
-  | Label(_) => pat
-  | TupLabel(l, p) =>
-    let inner =
-      TupLabel(l, parenthesize_pat(p) |> paren_pat_at(Precedence.comma))
-      |> rewrap;
-    enclosed(inner);
+  | LabelLit(_) => pat
   | ListLit(ps) =>
     ListLit(
       ps
@@ -1627,21 +1632,12 @@ and parenthesize_pat =
     )
     |> rewrap
   | Ap(p1, p2) =>
-    /* Menhir allows fields directly in a constructor pattern only when a
-       comma separates them. A single field is a parenthesized pattern. */
-    let argument_enclosed =
-      switch (p2.term) {
-      | Tuple([_])
-      | TupLabel(_) => false
-      /* Only a lone field lacks the comma that introduces a tuple. */
-      | _ => true
-      };
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(~already_paren=argument_enclosed, p2)
+      parenthesize_pat(~already_paren=true, p2)
       |> paren_pat_at(Precedence.min),
     )
-    |> rewrap;
+    |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -1672,12 +1668,10 @@ and parenthesize_pat =
       | Unknown(Hole(EmptyHole)) => t
       | Unknown(_)
       | DrvQuoteTy(_)
-      | ExplicitNonlabel
       | Label(_)
       | Projector(_)
       | ProofOf(_)
       | Prod(_)
-      | TupLabel(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | Arrow(_)
@@ -1705,6 +1699,15 @@ and parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_tpat =
     parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_at = paren_at(~parenthesization);
@@ -1717,15 +1720,6 @@ and parenthesize_typ =
   let binder_body = t =>
     holds_terms(~after_prefix=true, t)
       ? t : paren_typ_assoc_at(Precedence.type_binder, t);
-  let projection_or_atom = t => {
-    let t = parenthesize_typ(t);
-    switch (t.term) {
-    | ProdProjection(_) => t
-    /* Only projection has a shared binding rule in these positions.
-       Every other operand must satisfy the tighter arrow threshold. */
-    | _ => paren_typ_at(Precedence.type_arrow, t)
-    };
-  };
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
@@ -1751,66 +1745,65 @@ and parenthesize_typ =
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   | Prod([]) => typ
-  | Prod([t])
-      when
-        switch (t.term) {
-        | TupLabel(_) => false
-        | _ => true
-        } =>
-    // Single-element tuples are printed as (_ = e)
+  | Prod([Unlabeled(t)]) =>
+    // Single-element tuples are printed as (_ = t)
     let inner =
-      TupLabel(
-        ExplicitNonlabel |> Typ.temp,
-        parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
-      )
+      Prod([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
+          Label.temp(ExplicitNonlabel),
+          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ),
+      ])
       |> rewrap;
 
     enclosed(inner);
-  | Prod([{ term: TupLabel(_), _ } as field]) =>
-    /* A labeled singleton prints as its field alone, so no tile would carry
-       the Prod's ids. Print it as the parenthesized field MakeTerm parses
-       `(a=T)` back to, the parens taking the Prod's ids; inside parens that
-       are already there the Prod has nothing to print as. */
-    let field =
-      parenthesize_typ(~already_paren=true, field)
-      |> paren_typ_at(Precedence.comma);
-    already_paren || !should_auto_wrap_tuple
-      ? field : Parens(field) |> rewrap;
+  | Prod([Labeled(eq, l, t)]) =>
+    /* A singleton tuple's `=` draws the tuple's id, as in parenthesize */
+    let inner =
+      Prod([
+        Labeled(
+          {
+            ...eq,
+            ids: IdTagged.ids(typ),
+          },
+          parenthesize_label(~beside=Precedence.lab, l),
+          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+    enclosed(inner);
   | Prod(ts) =>
     let inner =
       Prod(
         ts
-        |> List.map(~f=(t: Typ.t) =>
-             switch (t.term) {
-             | TupLabel(_) => parenthesize_typ(~already_paren=true, t)
-             /* any other type is wrapped or not on its own account */
-             | _ => parenthesize_typ(t)
-             }
-           )
-        |> List.map(~f=paren_typ_at(Precedence.comma)),
+        |> List.map(
+             ~f=
+               parenthesize_entry(t =>
+                 parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+               ),
+           ),
       )
       |> rewrap;
     enclosed(inner);
-  | ExplicitNonlabel => typ
   | Label(_) => typ
-  | TupLabel(l, t) =>
-    let inner =
-      TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
-      |> rewrap;
-    enclosed(inner);
-  | ProdProjection(t1, t2) =>
-    /* Both parsers associate projections to the left, but disagree
-       about arrows. A projection on the right needs its own parens. */
+  | ProdProjection(t, l) =>
     ProdProjection(
-      projection_or_atom(t1),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
+      /* The parsers disagree about arrows. What binds tighter, a projection
+         or a constructor's argument, reads the same bare. */
+      parenthesize_typ(t) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_label(~beside=Precedence.type_dot, l),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
     /* MakeTerm groups extensions to the right and binds arrows tighter.
        Menhir does the opposite. Projections bind tighter than extensions
        in both parsers. */
-    ProdExtension(projection_or_atom(t1), projection_or_atom(t2)) |> rewrap
+    ProdExtension(
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
+    )
+    |> rewrap
   | Rec(tp, t) =>
     Rec(parenthesize_tpat(tp), binder_body(parenthesize_typ(t))) |> rewrap
   | Poly(tp, t) =>
@@ -1828,30 +1821,22 @@ and parenthesize_typ =
     )
     |> rewrap
   | Sum(ts) =>
-    /* As in constructor patterns, a comma lets the argument delimiters
-       enclose the fields. A single field needs its own pair. Bad entries
-       have no argument delimiters, so keep their parens and ids. */
+    /* A payload is printed as its constructor's argument, in the
+       application's parentheses. Bad entries have none, so they keep their
+       own parens and ids. */
     Sum(
       List.map(
         ~f=
           fun
-          | ConstructorMap.Variant(c, ann, Some(t)) => {
-              let argument_enclosed =
-                switch (t.term) {
-                | Prod([_])
-                | TupLabel(_) => false
-                /* Only a lone field lacks the comma that introduces a product. */
-                | _ => true
-                };
-              ConstructorMap.Variant(
-                c,
-                ann,
-                Some(
-                  parenthesize_typ(~already_paren=argument_enclosed, t)
-                  |> paren_typ_at(Precedence.min),
-                ),
-              );
-            }
+          | ConstructorMap.Variant(c, ann, Some(t)) =>
+            ConstructorMap.Variant(
+              c,
+              ann,
+              Some(
+                parenthesize_typ(~already_paren=true, t)
+                |> paren_typ_at(Precedence.min),
+              ),
+            )
           | Variant(_, _, None) as v => v
           | BadEntry(t) =>
             BadEntry(
@@ -2140,7 +2125,87 @@ and parenthesize_any =
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
   | Sig(_) => any
+  | Label(l) =>
+    Label(
+      parenthesize_label(
+        ~beside=Precedence.min, // it is a hole's piece
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        l,
+      ),
+    )
   | Any(_) => any
+  }
+/* A label's own parts are only a malformed one's kids. They are an operand of
+   the `.` or `=` beside the label, whose precedence [beside] is. */
+and parenthesize_label =
+    (
+      ~beside: Precedence.t,
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      l: Label.t,
+    )
+    : Label.t =>
+  switch (l.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Label(_)
+  | ExplicitNonlabel => l
+  | MultiHole(kids) =>
+    let kids =
+      List.map(
+        kids,
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+      )
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Label, l.annotation);
+    {
+      ...l,
+      term:
+        MultiHole(
+          switch (parenthesization, kids) {
+          | (Defensive, [kid]) when external_precedence(kid) >= beside => [
+              enclose(kid),
+            ]
+          | (Defensive | Structural, _) => kids
+          },
+        ),
+    };
+  }
+/* An entry with its label parenthesized and its value by [f] */
+and parenthesize_entry
+    :
+        'v.
+        (
+          ~parenthesization: Settings.parenthesization,
+          ~show_filters: bool,
+          ~show_ascriptions: bool,
+          'v => 'v,
+          TupleEntry.t('v)
+        ) =>
+        TupleEntry.t('v)
+       =
+    (~parenthesization, ~show_filters, ~show_ascriptions, f, entry) =>
+  switch (entry) {
+  | Labeled(eq, l, v) =>
+    Labeled(
+      eq,
+      parenthesize_label(
+        ~beside=Precedence.lab,
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        l,
+      ),
+      f(v),
+    )
+  | Unlabeled(v) => Unlabeled(f(v))
   };
 
 /* Whether two tokens side by side would read as one operator and what is left
@@ -2253,7 +2318,7 @@ let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
        )
   };
 
-/* A variable keeps its sort even if its name is no token of the language:
+/* A variable, or a cut label, keeps its sort even if its name is no token of the language:
    Abbreviate writes cut values as such variables (`0.33…`), and at Sort.Any,
    where classify_label puts them, they would look like errors. */
 let var_to_pretty = (id, sort, name): pretty =>
@@ -3149,6 +3214,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let entry_to_pretty = tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go);
   switch (exp |> Exp.term_of) {
   /* Runtime-only wrappers; parenthesize should already have removed these.
      Strip rather than fail so printing can't abort. */
@@ -3226,8 +3292,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | ListLit([]) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
-    wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
-  | ExplicitNonlabel =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
   | ListLit([x, ...xs]) =>
     /* ID order: [bracket_id] @ comma_ids (outer first, then adopted).
@@ -3393,18 +3457,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     );
   | Tuple([]) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_tuple))
-  /* MakeTerm puts the = tile's id on the synthesized singleton Tuple
-     (the inner TupLabel is fresh) -- carry it back onto the TupLabel so
-     the reprinted = tile keeps the parse's id, mirroring MakeTerm's own
-     singleton-unwrap convention for comma children. */
-  | Tuple([{ term: TupLabel(_), _ } as le]) =>
-    let (le_term, _) = IdTagged.unwrap(le);
-    let (_, rewrap_tup) = IdTagged.unwrap(exp);
-    go(rewrap_tup(le_term));
   | Tuple([x, ...xs]) =>
     // TODO: Add optional newlines
-    let+ x = go(x)
-    and+ xs = xs |> List.map(~f=go) |> all;
+    let+ x = entry_to_pretty(x)
+    and+ xs = xs |> List.map(~f=entry_to_pretty) |> all;
     let ids = IdTagged.ids(exp) |> PadIds.pad_ids(List.length(xs));
     wrap(
       exp,
@@ -3415,7 +3471,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           ),
         ),
     );
-  | Label(l) =>
+  | LabelLit(l) =>
     wrap(
       exp,
       label_to_pretty(
@@ -3427,54 +3483,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
         exp |> Exp.rep_id,
       ),
     )
-  | TupLabel(l, e) =>
-    let* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Exp,
-            l',
-            l |> Exp.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
-    and* e = go(e);
-
+  | Dot(e, l) =>
+    let* e = go(e);
     wrap(
       exp,
-      labeled_segment(
-        ~secondary=settings.secondary,
-        Sort.Exp,
-        exp |> Exp.rep_id,
-        l,
-        e,
-      ),
+      e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  | Dot(e, l) =>
-    let* e = go(e)
-    and* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Exp,
-            l',
-            l |> Exp.rep_id,
-          ),
-        )
-      | _ => go(l)
-      };
-    wrap(exp, e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ l);
   | Let(p, e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3566,7 +3580,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
-    and+ es = es |> List.map(~f=go) |> all;
+    and+ es = es |> List.map(~f=entry_to_pretty) |> all;
     /* ids = [ap tile, comma tiles...]: n args have n-1 commas, so pad
        the tail to n-1 and use it directly (padding to n and dropping
        the head would mint a fresh id for the first comma) */
@@ -3818,6 +3832,38 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
     );
   };
 }
+/* A labeled entry's annotation is its `=` tile's */
+and tuple_entry_to_pretty
+    :
+        'v.
+        (
+          ~settings: Settings.t,
+          ~sort: Sort.t,
+          ~go: 'v => pretty,
+          TupleEntry.t('v)
+        ) =>
+        pretty
+       =
+    (~settings, ~sort, ~go, entry) =>
+  switch (entry) {
+  | Unlabeled(v) => go(v)
+  | Labeled(eq, l, v) =>
+    let* v = go(v);
+    wrap_with_secondary(
+      ~secondary=settings.secondary,
+      {
+        term: (),
+        annotation: eq,
+      },
+      labeled_segment(
+        ~secondary=settings.secondary,
+        sort,
+        IdTagged.IdTag.rep_id(eq),
+        label_to_seg(~settings, l),
+        v,
+      ),
+    );
+  }
 and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   let go = pat_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
@@ -3840,8 +3886,6 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       };
     wrap(pat, seg);
   | Wild =>
-    wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
-  | ExplicitNonlabel =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
   | Var(v) => wrap(pat, var_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
   | Atom(c) =>
@@ -3901,8 +3945,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Tuple([]) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.empty_tuple))
   | Tuple([x, ...xs]) =>
-    let+ x = go(x)
-    and+ xs = xs |> List.map(~f=go) |> all;
+    let entry_to_pretty =
+      tuple_entry_to_pretty(~settings, ~sort=Sort.Pat, ~go);
+    let+ x = entry_to_pretty(x)
+    and+ xs = xs |> List.map(~f=entry_to_pretty) |> all;
     let ids = IdTagged.ids(pat) |> PadIds.pad_ids(List.length(xs));
     wrap(
       pat,
@@ -3913,35 +3959,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
           ),
         ),
     );
-  | TupLabel(l, p) =>
-    let* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Pat,
-            l',
-            l |> Pat.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
-    and* p = go(p);
-    wrap(
-      pat,
-      labeled_segment(
-        ~secondary=settings.secondary,
-        Sort.Pat,
-        pat |> Pat.rep_id,
-        l,
-        p,
-      ),
-    );
-  | Label(l) =>
+  | LabelLit(l) =>
     wrap(
       pat,
       text_to_pretty(
@@ -4095,8 +4113,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Prod([]) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_tuple))
   | Prod([t, ...ts]) =>
-    let+ t = go(t)
-    and+ ts = ts |> List.map(~f=go) |> all;
+    let entry_to_pretty =
+      tuple_entry_to_pretty(~settings, ~sort=Sort.Typ, ~go);
+    let+ t = entry_to_pretty(t)
+    and+ ts = ts |> List.map(~f=entry_to_pretty) |> all;
     wrap(
       typ,
       t
@@ -4109,8 +4129,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ),
         ),
     );
-  | ExplicitNonlabel =>
-    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
   | Label(l) =>
     wrap(
       typ,
@@ -4120,54 +4138,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         quoted_label_lexeme(~settings, typ.annotation, l),
       ),
     )
-  | TupLabel(l, t) =>
-    let+ l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Typ,
-            l',
-            l |> Typ.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
-    and+ t = go(t);
-
+  | ProdProjection(t, l) =>
+    let+ t = go(t);
     wrap(
       typ,
-      labeled_segment(
-        ~secondary=settings.secondary,
-        Sort.Typ,
-        typ |> Typ.rep_id,
-        l,
-        t,
-      ),
+      t @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  | ProdProjection(t1, t2) =>
-    let* t1 = go(t1)
-    and* t2 =
-      switch (t2.term) {
-      | Label(l') =>
-        wrap(
-          t2,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? t2.annotation.lexeme : None,
-            Sort.Typ,
-            l',
-            t2 |> Typ.rep_id,
-          ),
-        )
-      | _ => go(t2)
-      };
-    wrap(typ, t1 @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ t2);
   | ProdExtension(t1, t2) =>
     let+ t1 = go(t1)
     and+ t2 = go(t2);
@@ -4389,6 +4365,49 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
+and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let id = l |> Label.rep_id;
+  let content =
+    switch (l.term) {
+    /* Abbreviate cut this name: one that is written in code has the backticks
+       it needs in its recorded spelling */
+    | Label(name)
+        when
+          l.annotation.lexeme == Some(name)
+          && Token.quote_label_when_necessary(name) != name =>
+      var_to_pretty(id, Sort.Label, name)
+    | Label(name) =>
+      label_to_pretty(
+        ~label_format=settings.label_format,
+        ~label_only_position=true,
+        ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+        Sort.Label,
+        name,
+        id,
+      )
+    | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
+    | Invalid(t) => invalid_to_pretty(id, Sort.Label, t)
+    | EmptyHole =>
+      switch (hole_lexeme(l.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.Label, tok)
+      | None =>
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.Label, "?")
+          : p_just([Grout(Grout.mk(~id, Convex))])
+      }
+    | MultiHole(pieces) =>
+      hole_pieces(
+        ~secondary=settings.secondary,
+        Sort.Label,
+        id,
+        l.annotation,
+        pieces,
+        List.map(~f=any_to_pretty(~settings), pieces),
+      )
+    };
+  wrap(l, content);
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -4399,6 +4418,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Mod(m) => mod_to_pretty(~settings, m)
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
+  | Label(l) => p_just(label_to_seg(~settings, l))
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;
@@ -4517,6 +4537,7 @@ let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_label=f,
       any,
     );
   ();
@@ -4787,6 +4808,7 @@ let sort_of_any: Any.t => Sort.t =
   | Mod(_) => Mod
   | Sig(_) => Sig
   | MPat(_) => MPat
+  | Label(_) => Label
   /* a derivation prints with the molds it has */
   | Drv(_)
   | Any(_) => Any;
@@ -4902,9 +4924,7 @@ let any_to_segment =
     | ListLit(_)
     | Constructor(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)

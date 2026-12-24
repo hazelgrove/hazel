@@ -1159,21 +1159,6 @@ body.sample-resizing * {
   cursor: default;
 }
 
-/* Animated spinner while waiting for evaluation */
-.empty-status.evaluating {
-  cursor: wait;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* rich content embedded in a sample chip: inert, so the chip's own
    interactions (dropdown, capture, dbl-click toggle) stay in charge */
 /* a chip holding rich content centers it as a flex box — as an inline

@@ -22,6 +22,9 @@ let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_after: (t, t, Sort.t) => t;
 let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
+/* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
+   to its left */
+let label_fits_after: Nib.Shape.t => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -52,6 +55,8 @@ let reassemble: t => t;
 let settle: (~was: t, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
+let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
+let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
