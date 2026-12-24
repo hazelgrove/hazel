@@ -1394,12 +1394,12 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
+/* In-order trace of the display-significant annotation fields (lexemes,
+   shard-provenance masks, and the names of types) across every IdTagged node of any term sort.
    Paired with structural equality (which guarantees aligned structure),
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
-   for every sort. */
+   for every sort, and an edit from one name of a type to another. */
 let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
   let acc = ref([]);
   let f = (continue, t: IdTagged.t(_)) => {
@@ -1441,7 +1441,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
 };
 
 /* Lift any Equality.equality record so every sort also compares
-   display-significant annotations (lexemes and shard-provenance masks).
+   display-significant annotations ([annotation_trace]).
    Recompute/caching gates comparing terms must use an annotation-aware
    equality (e.g. `fast_equal_with_annotations`) rather than annotation-blind
    structural equality. */

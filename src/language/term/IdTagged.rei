@@ -45,6 +45,7 @@ module IdTag: {
   let rep_id: t => Util.Id.t;
   [@deriving eq]
   type annotation_entry = {
+    called: list(called),
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
   };
