@@ -114,6 +114,50 @@ let tests = (
         ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
       )
     ),
+    test_case(
+      "replace_exp reaches where function sugar does not rebind a variable",
+      `Quick,
+      () => {
+        let program = parse_exp("fun n -> let g(n) = n in (n, g)");
+        let body = {
+          let (m, _) =
+            Language.Statics.mk(
+              Language.CoreSettings.on,
+              Language.Builtins.ctx_init(Some(Int)),
+              program,
+            );
+          switch (program.term) {
+          | Fun(_, body, _, _) =>
+            let uses = name =>
+              Language.CoCtx.singleton(
+                name,
+                Util.Id.invalid,
+                Language.Typ.temp(Unknown(Internal)),
+              );
+            Language.ProofHacks.replace_exp(
+              m,
+              parse_exp("n"),
+              uses("n"),
+              parse_exp("k"),
+              uses("k"),
+              [],
+              body,
+            );
+          | _ => fail("expected a function")
+          };
+        };
+        check(
+          Alcotest.bool,
+          "n becomes k in the body alone",
+          true,
+          Option.equal(
+            Language.Equality.semantic.exp,
+            body,
+            Some(parse_exp("let g(m) = m in (k, g)")),
+          ),
+        );
+      },
+    ),
     test_case("Folded sub-pattern yields one inductive hypothesis", `Quick, () =>
       List.iter(
         ~f=

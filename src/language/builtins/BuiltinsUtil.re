@@ -118,19 +118,12 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
-  /* It is not elaborated, so it is cast to the type it declares, as a let with
-     that type would be. The cast is around the fixpoint: its own calls are
-     not cast. */
-  | HazelFn({ name, imp, arg, ret, _ }) => (
-      name,
-      with_stable_ids(
-        name,
-        Fresh.Exp.asc(
-          imp,
-          Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
-        ),
-      ),
-    )
+  /* It is not elaborated, and nothing casts its argument or its result, as those
+     of an Fn. A call casts an argument that has not the type of the parameter;
+     what the body makes is of the declared type by itself. A cast around it
+     would say nothing of either, and make each function passed to it cast its
+     argument and its result at every call. */
+  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
   | Fn({ name, _ }) => (
       name,
       with_stable_ids(name, Fresh.Exp.builtin_fun(name)),

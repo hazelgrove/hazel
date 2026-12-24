@@ -523,6 +523,17 @@ let tests = (
     one("enumerate([])"),
     one("case enumerate([1]) | _ :: xs => xs | [] => [] end"),
     one("remove_assoc([], 1)"),
+    one("case remove_assoc([(1, 2)], 3) | _ :: xs => xs | [] => [] end"),
+    one(
+      "case group_on_key([1, 2], fun x -> x) | _ :: xs => xs | [] => [] end",
+    ),
+    /* The rest of the argument, which may say more than the builtin does */
+    one({|"a" :: drop([1], 0)|}),
+    one({|["a"] @ drop([1], 0)|}),
+    one({|"a" :: tail([1, 2])|}),
+    one({|"a" :: drop_while([1], fun _ -> false)|}),
+    one({|[drop([1], 0), ["a"]]|}),
+    one({|fold_left(["a"], fun (acc, x) -> x :: acc, [1])|}),
     one({|case string_split("", "a") | _ :: xs => xs | [] => [] end|}),
     one({|cons("a", [1])|}),
     one({|cons("a", [] : [Int])|}),

@@ -343,6 +343,99 @@ let hidden : ? = xs in
   );
 };
 
+/* A call casts an argument only if it does not have its parameter's type. The
+   cast of the others is work that no result shows: a tuple cast as a whole, for
+   one entry of an unknown type, also cast the function below to `? -> ?`, and
+   with that the argument and the result of each call of it. Now `xs` alone is
+   cast, which takes as long however many elements it has. */
+let needless_casts_test = () => {
+  let steps = (~ty, ~n) => {
+    let (_, _, steps) =
+      work(
+        parse_exp(
+          Printf.sprintf(
+            "let xs : %s = [%s] in map(xs, fun n : Int -> n + 1)",
+            ty,
+            String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
+          ),
+        ),
+      );
+    steps;
+  };
+  let steps_of_cast = n => steps(~ty="?", ~n) - steps(~ty="[Int]", ~n);
+  check(
+    int,
+    "the cast of a list of 20 takes the steps of that of a list of 2",
+    steps_of_cast(2),
+    steps_of_cast(20),
+  );
+};
+
+/* Nothing casts what a builtin written in Hazel is given and gives. When it was
+   cast as a whole to the type it declares, a function passed to it was cast to
+   `? -> ?` and cast its argument and its result at every call, and each call of
+   the builtin cast its own. */
+let builtin_casts_test = () => {
+  let steps = src => {
+    let (_, _, steps) = work(parse_exp(src));
+    steps;
+  };
+  let map = (f, n) =>
+    steps(
+      Printf.sprintf(
+        "map([%s], %s)",
+        String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
+        f,
+      ),
+    );
+  let of_elements = f => map(f, 20) - map(f, 2);
+  check(
+    int,
+    "a function that says its type takes the steps of one that does not",
+    of_elements("fun n -> n"),
+    of_elements("fun n : Int -> n"),
+  );
+  /* 87 on 2026-12-24, and 104 with the cast */
+  within_budget(
+    "steps: a call of a builtin",
+    ~budget=95,
+    steps("length([])"),
+  );
+};
+
+/* A tuple in a list is cast only where an entry has another type than the list
+   says. Cast as a whole for its second entry, the first, a function of the type
+   already, was cast along with it. The same for the head of a cons. */
+let element_casts_test = () => {
+  let steps = (~first, ~elem) => {
+    let (_, _, steps) =
+      work(
+        parse_exp(
+          Printf.sprintf(
+            {|let f = fun n : Int -> n in let u : ? = 1 in
+let xs : [(%s, Int)] = %s in 0|},
+            first,
+            elem,
+          ),
+        ),
+      );
+    steps;
+  };
+  let same = (what, elem_of) => {
+    let of_first = (~first, x) => steps(~first, ~elem=elem_of(x));
+    let cast = (~first, x) =>
+      of_first(~first, x ++ ", u") - of_first(~first, x ++ ", 1");
+    check(
+      int,
+      what ++ ": a function beside what is cast takes no more than a number",
+      cast(~first="Int", "2"),
+      cast(~first="Int -> Int", "f"),
+    );
+  };
+  same("a literal", Printf.sprintf("[(%s)]"));
+  same("a cons", Printf.sprintf("(%s) :: []"));
+};
+
 /* The performance report's work counter (bench/perf_work.re) counts under
    a step limit, in one evaluation: the count must be the one the budgets
    see, and a program over the limit must stop rather than hang. */
@@ -436,6 +529,21 @@ let tests = (
       "Adds to a list of each kind: as many nodes for a long one",
       `Quick,
       adds_test,
+    ),
+    test_case(
+      "Casts that change nothing take no steps",
+      `Quick,
+      needless_casts_test,
+    ),
+    test_case(
+      "A builtin written in Hazel casts nothing",
+      `Quick,
+      builtin_casts_test,
+    ),
+    test_case(
+      "Of a tuple in a list, only what needs it is cast",
+      `Quick,
+      element_casts_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

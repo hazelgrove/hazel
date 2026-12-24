@@ -68,8 +68,8 @@ and exp_term('a) =
      steps for Cons and ListConcat give the new list that type, and cast the
      elements of a list that comes with another. A cast to `[t]` casts each
      element and leaves `t`, whatever the list carried (Ascriptions). A builtin
-     written in Hazel is not elaborated: its lists are of `?` or say what of, and its
-     parameter and its result are cast (BuiltinsUtil.imp_of_builtin).
+     written in Hazel is not elaborated: the lists it makes say themselves what
+     they are of, or are of `?` (BuiltinsUtil.imp_of_builtin).
      The tests check that every elaboration has the type statics records
      (Test_Statics_ElabTypes), and every list this (Test_Evaluator_ListTypes).
      A builtin written in OCaml instead gives each list it makes the element
