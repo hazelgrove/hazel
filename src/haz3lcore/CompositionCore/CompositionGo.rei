@@ -39,7 +39,12 @@ module Local: {
     let is_binding_tile: Piece.t => bool;
     let linebreak: unit => Piece.piece;
     let normalize_runs:
-      (~before: list(Piece.t)=?, ~module_body: bool=?, Segment.t) =>
+      (
+        ~before: list(Piece.t)=?,
+        ~module_body: bool=?,
+        ~keep: Id.Map.t(unit)=?,
+        Segment.t
+      ) =>
       list(Piece.t);
     let normalize_top_level_whitespace:
       (~before: list(Piece.t)=?, Segment.t) => Segment.t;
@@ -51,8 +56,9 @@ module Local: {
     let normalize_member_whitespace:
       (~before: list(Piece.t)=?, Segment.t) => Segment.t;
     let normalize_module_bodies:
-      (~before: Segment.t=?, Segment.t) => Segment.t;
-    let normalize_top_level: (~before: Zipper.t=?, Zipper.t) => Zipper.t;
+      (~originals: Id.Map.t(Piece.t), Segment.t) => Segment.t;
+    let materialize: (~before: Zipper.t, Zipper.t) => Zipper.t;
+    let materialize_and_normalize: (~before: Zipper.t, Zipper.t) => Zipper.t;
     let reserved_words: list(Language.Token.t);
     let identifier_words: string => list(string);
     let find_reserved_binder: string => option(string);

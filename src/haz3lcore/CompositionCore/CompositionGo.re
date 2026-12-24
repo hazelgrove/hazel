@@ -273,22 +273,43 @@ module Local = {
       switch (p) {
       | Secondary({ content: Whitespace(s), _ }) =>
         String.equal(s, Token.linebreak)
-      | _ => false
+      | Secondary({ content: Comment(_), _ })
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => false
       };
+    let rec spans_lines = (seg: Segment.t): bool =>
+      List.exists(seg, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => List.exists(t.children, ~f=spans_lines)
+        | Grout(_)
+        | Projector(_) => false
+        | Secondary(_) as p => is_linebreak(p)
+        }
+      );
     let is_binding_tile = (p: Piece.t): bool =>
       switch (p) {
       | Tile(t) => Tile.ends_with_in(t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let linebreak = () =>
       Piece.Secondary({
         id: Id.mk(),
         content: Secondary.Whitespace(Token.linebreak),
       });
-    /* Preserve an existing whitespace run when its two neighbours survive.
-       Newly inserted runs and newly joined boundaries receive the local
-       spacing policy; pre-existing formatting elsewhere is not our scope. */
-    let normalize_runs = (~before=[], ~module_body=false, seg: Segment.t) => {
+    /* Preserve an existing whitespace run when its two neighbours survive,
+       or when its first piece is in ~keep. Newly inserted runs and newly
+       joined boundaries receive the local spacing policy; pre-existing
+       formatting elsewhere is not our scope. */
+    let normalize_runs =
+        (
+          ~before=[],
+          ~module_body=false,
+          ~keep: Id.Map.t(unit)=Id.Map.empty,
+          seg: Segment.t,
+        ) => {
       let rec runs = (prev, member, ps) =>
         switch (ps) {
         | [] => []
@@ -349,7 +370,8 @@ module Local = {
              | `Tok(p) => [p]
              | `Run(left, run, right, witness) => {
                  let preserved =
-                   Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
+                   Id.Map.mem(keep, Piece.id(List.hd_exn(run)))
+                   || Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
                    |> Option.exists(~f=((l, old, r)) =>
                         l == witness && r == id(right) && old == run
                       );
@@ -409,30 +431,89 @@ module Local = {
                },
          );
     };
-    let normalize_top_level_whitespace =
-        (~before=[], seg: Segment.t): Segment.t =>
-      normalize_runs(~before, seg);
-
     /* Module-body hygiene, applied recursively wherever a module literal
-       appears. Two passes over a ModBody child segment:
-       - separators: drop dangling member `;` (leading after `{`, trailing
-         before `}`, or doubled after a member delete);
-       - vertical whitespace: linebreak runs that FOLLOW a member `;`
-         normalize to one blank line (mirroring the top-level policy);
-         every other run to a single linebreak. Runs-only, like the
+       appears. A join is a member `;` with the whitespace on either side of
+       it; an edit keeps every join it did not create. Over a ModBody child:
+       - separators: a deleted member's hole goes together with one
+         adjacent join; dangling member `;` (leading after `{`, trailing
+         before `}`, or doubled) are dropped;
+       - whitespace: old joins stay verbatim and a new join copies one
+         (copy_joins). With none to copy, linebreak runs that FOLLOW a new
+         `;` normalize to one blank line (mirroring the top-level policy),
+         other new runs to a single linebreak. Runs-only, like the
          top-level pass: single-line modules are never exploded. */
     let is_semi = (p: Piece.t): bool =>
       switch (p) {
       | Tile(t) => Tile.is_semi(t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
       | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
-      | _ => false
+      | Secondary({ content: Comment(_), _ })
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => false
       };
+    let is_ws = (p: Piece.t): bool => is_space(p) || is_linebreak(p);
     let is_mod_body = (t: Tile.t): bool =>
       t.form == Form.Compound(ModBody) && Tile.mold(t).in_ == [Sort.Mod];
+    let ids = (ps: Segment.t): Id.Map.t(unit) =>
+      List.fold_left(ps, ~init=Id.Map.empty, ~f=(acc, p) =>
+        Id.Map.set(acc, ~key=Piece.id(p), ~data=())
+      );
+    /* g0 t0 g1 t1 …: each token with the secondaries after it */
+    let tok_gaps =
+        (seg: Segment.t): (Segment.t, list((Piece.t, Segment.t))) => {
+      let rec split = (gap, ps) =>
+        switch (ps) {
+        | [] => (List.rev(gap), [])
+        | [Piece.Secondary(_) as p, ...rest] => split([p, ...gap], rest)
+        | [p, ...rest] =>
+          let (after, items) = split([], rest);
+          (List.rev(gap), [(p, after), ...items]);
+        };
+      split([], seg);
+    };
+    /* the source nearest join i, over (join ordinal, source); ties go to
+       the following join */
+    let nearest = (i: int, sources: list((int, 'a))): option('a) =>
+      List.fold_left(
+        sources,
+        ~init=None,
+        ~f=(best, (i', x)) => {
+          let d = (abs(i' - i), i' > i ? 0 : 1);
+          switch (best) {
+          | Some((d', _)) when compare(d', d) <= 0 => best
+          | _ => Some((d, x))
+          };
+        },
+      )
+      |> Option.map(~f=snd);
+    /* theirs as fresh pieces, or mine when it already reads the same */
+    let copy_ws = (mine: Segment.t, theirs: Segment.t): Segment.t => {
+      let content = (p: Piece.t) =>
+        switch (p) {
+        | Secondary(s) => Some(s.content)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => None
+        };
+      List.map(mine, ~f=content) == List.map(theirs, ~f=content)
+        ? mine
+        : List.map(theirs, ~f=(p: Piece.t) =>
+            switch (p) {
+            | Secondary(s) =>
+              Piece.Secondary({
+                ...s,
+                id: Id.mk(),
+              })
+            | (Tile(_) | Grout(_) | Projector(_)) as p => p
+            }
+          );
+    };
     let clean_member_separators = (~before=[], seg: Segment.t): Segment.t => {
       let rec next_tok = ps =>
         switch (ps) {
@@ -464,27 +545,67 @@ module Local = {
       let unchanged = (prev, p, rest) =>
         Id.Map.find(old_boundaries, Piece.id(p))
         == Some((id(prev), id(next_tok(rest))));
+      let old = ids(before);
+      let is_new = p => !Id.Map.mem(old, Piece.id(p));
       /* Deleting a member leaves a convex grout in its slot (destruct
-         replaces, it does not remove); a hole standing alone between
-         separators/edges is that leftover, and goes together with the
-         separator collapse below. Holes INSIDE a member (e.g. `let x = ?`)
-         have a non-separator neighbor and are kept. */
+         replaces, it does not remove); a new hole standing alone between
+         separators/edges is that leftover. It goes with the join after it,
+         so the join before it now joins the neighbours; a last member takes
+         the join before it instead (as does a hole after a new `;`, the
+         edit's own), and an only member the whitespace after `{`.
+         Whitespace at the braces and comments stay. Holes INSIDE a member
+         (e.g. `let x = ?`) have a non-separator neighbor and are kept. */
       let is_member_boundary = (tok: option(Piece.t)): bool =>
         Option.for_all(tok, ~f=is_semi);
-      let rec drop_hole_members = (prev_tok: option(Piece.t), ps) =>
+      let rec drop_ws = ps =>
+        switch (ps) {
+        | [p, ...rest] when is_ws(p) => drop_ws(rest)
+        | _ => ps
+        };
+      /* The caller only reaches here when the next member token is a `;`,
+         so only whitespace and comments come before it. A comment before
+         the `;` stays, and then so does the whitespace after it, which now
+         ends the comment's line rather than gluing it to the next member.
+         Any other token means there is no join to drop: stop there. */
+      let rec drop_join_after = (~kept_comment=false, ps) =>
         switch (ps) {
         | [] => []
-        | [Piece.Grout(_) as g, ...rest] =>
-          !unchanged(prev_tok, g, rest)
-          && is_member_boundary(prev_tok)
-          && is_member_boundary(next_tok(rest))
-            ? drop_hole_members(prev_tok, rest)
-            : [g, ...drop_hole_members(Some(g), rest)]
-        | [Piece.Secondary(_) as p, ...rest] => [
+        | [p, ...rest] when is_semi(p) =>
+          kept_comment ? rest : drop_ws(rest)
+        | [Piece.Secondary({ content: Whitespace(_), _ }), ...rest] =>
+          drop_join_after(~kept_comment, rest)
+        | [Piece.Secondary({ content: Comment(_), _ }) as p, ...rest] => [
             p,
-            ...drop_hole_members(prev_tok, rest),
+            ...drop_join_after(~kept_comment=true, rest),
           ]
-        | [p, ...rest] => [p, ...drop_hole_members(Some(p), rest)]
+        | [Piece.Tile(_) | Piece.Grout(_) | Piece.Projector(_), ..._] => ps
+        };
+      /* rev: the pieces before the hole, nearest first */
+      let drop_join_before = rev =>
+        switch (drop_ws(rev)) {
+        | [p, ...rest] when is_semi(p) => drop_ws(rest)
+        | _ => rev
+        };
+      let rec drop_hole_members = (rev, prev_tok: option(Piece.t), ps) =>
+        switch (ps) {
+        | [] => List.rev(rev)
+        | [Piece.Grout(_) as g, ...rest]
+            when
+              is_new(g)
+              && is_member_boundary(prev_tok)
+              && is_member_boundary(next_tok(rest)) =>
+          switch (prev_tok, next_tok(rest)) {
+          | (Some(semi), Some(_)) when !is_new(semi) =>
+            drop_hole_members(rev, prev_tok, drop_join_after(rest))
+          | (None, Some(_)) =>
+            drop_hole_members(rev, prev_tok, drop_join_after(rest))
+          | (Some(_), _) =>
+            drop_hole_members(drop_join_before(rev), prev_tok, rest)
+          | (None, None) => drop_hole_members(drop_ws(rev), prev_tok, rest)
+          }
+        | [Piece.Secondary(_) as p, ...rest] =>
+          drop_hole_members([p, ...rev], prev_tok, rest)
+        | [p, ...rest] => drop_hole_members([p, ...rev], Some(p), rest)
         };
       let rec go = (prev_tok: option(Piece.t), ps: list(Piece.t)) =>
         switch (ps) {
@@ -501,37 +622,235 @@ module Local = {
         | [Piece.Secondary(_) as p, ...rest] => [p, ...go(prev_tok, rest)]
         | [p, ...rest] => [p, ...go(Some(p), rest)]
         };
-      /* Canonical `x;` — drop space runs that sit directly before a
-         member separator (deletes leave one behind). */
-      let rec trim_space_before_semi = (prev, ps: list(Piece.t)) =>
+      /* Canonical `x;`: drop new spaces directly before a member
+         separator; an old join keeps its own spacing. */
+      let rec trim_space_before_semi = (ps: list(Piece.t)) =>
         switch (ps) {
         | [] => []
-        | [p, ...rest] when is_space(p) =>
+        | [p, ...rest] when is_space(p) && is_new(p) =>
           let rec upcoming = qs =>
             switch (qs) {
             | [q, ...more] when is_space(q) => upcoming(more)
             | [q, ..._] when is_semi(q) => true
             | _ => false
             };
-          upcoming(rest) && !unchanged(prev, p, rest)
-            ? trim_space_before_semi(prev, rest)
-            : [p, ...trim_space_before_semi(prev, rest)];
-        | [Piece.Secondary(_) as p, ...rest] => [
-            p,
-            ...trim_space_before_semi(prev, rest),
-          ]
-        | [p, ...rest] => [p, ...trim_space_before_semi(Some(p), rest)]
+          upcoming(rest)
+            ? trim_space_before_semi(rest)
+            : [p, ...trim_space_before_semi(rest)];
+        | [p, ...rest] => [p, ...trim_space_before_semi(rest)]
         };
       seg
-      |> drop_hole_members(None, _)
+      |> drop_hole_members([], None, _)
       |> go(None, _)
-      |> trim_space_before_semi(None, _);
+      |> trim_space_before_semi;
     };
-    let normalize_member_whitespace = (~before=[], seg: Segment.t): Segment.t =>
-      normalize_runs(~before, ~module_body=true, seg);
+    /* A new join (its `;` is not in the old body) copies the whitespace of
+       the nearest old join in the same body. Ties go to the following
+       join: insert after X copies X's old join (now after the new member),
+       insert before X copies X's join onward, or the one before X when X
+       is last. Joins holding a comment neither copy nor are copied. Returns
+       the ids of the whitespace that must stay verbatim: old joins and
+       copies. */
+    let copy_joins =
+        (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
+      let old = ids(List.filter(before, ~f=is_semi));
+      let (g0, items) = tok_gaps(seg);
+      let toks = Array.of_list(List.map(items, ~f=fst));
+      let gaps = Array.of_list(List.map(items, ~f=snd));
+      let n = Array.length(toks);
+      /* a `;` at k joins the tokens at k - 1 and k + 1; its whitespace is
+         gaps[k - 1] and gaps[k] */
+      let inner = k => 0 < k && k < n - 1;
+      let joins =
+        List.init(n, ~f=k => k)
+        |> List.filter(~f=k =>
+             inner(k)
+             && is_semi(toks[k])
+             && !is_semi(toks[k - 1])
+             && !is_semi(toks[k + 1])
+           )
+        |> List.mapi(~f=(i, k) => (i, k));
+      let is_old = k => Id.Map.mem(old, Piece.id(toks[k]));
+      let clean = k => List.for_all(gaps[k - 1] @ gaps[k], ~f=is_ws);
+      /* a hole standing alone is a placeholder member (a trailing `;`
+         leaves one): its spacing is no model */
+      let lone_hole = k =>
+        switch (toks[k]) {
+        | Grout(_) =>
+          (k == 0 || is_semi(toks[k - 1]))
+          && (k == n - 1 || is_semi(toks[k + 1]))
+        | Tile(_)
+        | Secondary(_)
+        | Projector(_) => false
+        };
+      let sources =
+        List.filter(joins, ~f=((_, k)) =>
+          is_old(k) && clean(k) && !lone_hole(k - 1) && !lone_hole(k + 1)
+        );
+      let copies =
+        joins
+        |> List.concat_map(~f=((i, k)) =>
+             is_old(k) || !clean(k)
+               ? []
+               : (
+                 switch (nearest(i, sources)) {
+                 | None => []
+                 | Some(src) => [
+                     (k - 1, copy_ws(gaps[k - 1], gaps[src - 1])),
+                     (k, copy_ws(gaps[k], gaps[src])),
+                   ]
+                 }
+               )
+           );
+      /* joins are never adjacent, so their copied gaps are disjoint */
+      let copies_at = Int.Map.of_alist_exn(copies);
+      let gap = k => Option.value(Map.find(copies_at, k), ~default=gaps[k]);
+      let keep =
+        joins
+        |> List.filter(~f=((_, k)) => is_old(k) || Map.mem(copies_at, k))
+        |> List.concat_map(~f=((_, k)) => gap(k - 1) @ gap(k))
+        |> ids;
+      List.for_all(copies, ~f=((k, g)) => phys_equal(g, gaps[k]))
+        ? (seg, keep)
+        : (
+          g0 @ List.concat(List.init(n, ~f=k => [toks[k], ...gap(k)])),
+          keep,
+        );
+    };
+    let normalize_member_whitespace = (~before=[], seg: Segment.t): Segment.t => {
+      let (seg, keep) = copy_joins(~before, seg);
+      normalize_runs(~before, ~module_body=true, ~keep, seg);
+    };
 
-    let normalize_module_bodies = (~before=[], seg: Segment.t): Segment.t => {
-      let originals = EditIdentity.index(before);
+    /* The top level's joins are the gaps between consecutive binding tiles
+       (`let … in`), under the same rule. A gap holding pieces of one old
+       gap is that join, and the edit's whitespace spliced into it goes. A
+       delete merges two old gaps: the one before the removed binding
+       stays, or the one touching the body when it was last (a removed
+       first binding takes its join along). A new join copies the nearest
+       old one; with none, a one-line program joins with a space and a
+       multi-line one gets the blank-line default. Only whitespace is ever
+       dropped. Returns the ids to keep verbatim. */
+    let top_level_joins =
+        (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
+      /* old secondary → the old gap holding it */
+      let origin =
+        snd(tok_gaps(before))
+        |> List.mapi(~f=(j, (_, g)) =>
+             List.map(g, ~f=p => (Piece.id(p), j))
+           )
+        |> List.concat
+        |> Id.Map.of_list;
+      let from = p => Id.Map.find(origin, Piece.id(p));
+      let (g0, items) = tok_gaps(seg);
+      let toks = Array.of_list(List.map(items, ~f=fst));
+      let gaps = Array.of_list(List.map(items, ~f=snd));
+      let n = Array.length(toks);
+      let inner = List.init(max(0, n - 1), ~f=k => k);
+      let binding = k =>
+        is_binding_tile(toks[k]) && is_binding_tile(toks[k + 1]);
+      /* the old gaps each gap draws from, in order */
+      let origins =
+        Array.map(gaps, ~f=gap =>
+          List.fold_left(gap, ~init=[], ~f=(os, p) =>
+            switch (from(p)) {
+            | Some(j) when !List.mem(os, j, ~equal=Int.equal) => [j, ...os]
+            | _ => os
+            }
+          )
+          |> List.rev
+        );
+      /* Whitespace touching the surviving gap's whitespace goes; a comment
+         from another gap stays, with the whitespace on its far side */
+      let settle = (j, gap) => {
+        let survives = p => from(p) == Some(j);
+        let rec go = (run, ps) =>
+          switch (ps) {
+          | [p, ...rest] when is_ws(p) => go([p, ...run], rest)
+          | _ =>
+            let run = List.rev(run);
+            let run =
+              List.exists(run, ~f=survives)
+                ? List.filter(run, ~f=survives) : run;
+            switch (ps) {
+            | [] => run
+            | [p, ...rest] => run @ [p, ...go([], rest)]
+            };
+          };
+        let kept = go([], gap);
+        List.length(kept) == List.length(gap) ? gap : kept;
+      };
+      let settled =
+        inner
+        |> List.filter_map(~f=k =>
+             switch (origins[k]) {
+             | [] => None
+             | os =>
+               let j = binding(k) ? List.hd_exn(os) : List.last_exn(os);
+               Some((k, settle(j, gaps[k])));
+             }
+           );
+      let settled_at = Int.Map.of_alist_exn(settled);
+      let joins =
+        inner |> List.filter(~f=binding) |> List.mapi(~f=(i, k) => (i, k));
+      let clean = List.for_all(~f=is_ws);
+      let sources =
+        joins
+        |> List.filter_map(~f=((i, k)) =>
+             switch (Map.find(settled_at, k)) {
+             | Some(g) when clean(g) => Some((i, g))
+             | _ => None
+             }
+           );
+      let one_line = before != [] && !spans_lines(before);
+      let space = () =>
+        Piece.Secondary({
+          id: Id.mk(),
+          content: Secondary.Whitespace(Token.space),
+        });
+      let copies =
+        joins
+        |> List.filter_map(~f=((i, k)) =>
+             origins[k] == [] && clean(gaps[k])
+               ? switch (nearest(i, sources)) {
+                 | Some(g) => Some((k, copy_ws(gaps[k], g)))
+                 | None when one_line =>
+                   Some((k, copy_ws(gaps[k], [space()])))
+                 | None => None
+                 }
+               : None
+           );
+      /* settled and copied gaps are disjoint: copies have no origins */
+      let fixed = settled @ copies;
+      let fixed_at = Int.Map.of_alist_exn(fixed);
+      let gap = k => Option.value(Map.find(fixed_at, k), ~default=gaps[k]);
+      let keep = fixed |> List.concat_map(~f=snd) |> ids;
+      /* a removed first binding's join leaves the program's start, up to
+         the first comment it carried */
+      let rec lead = ps =>
+        switch (ps) {
+        | [p, ...rest] when is_ws(p) =>
+          from(p) == None ? [p, ...lead(rest)] : lead(rest)
+        | _ => ps
+        };
+      let g0' = lead(g0);
+      List.for_all(fixed, ~f=((k, g)) => phys_equal(g, gaps[k]))
+      && List.length(g0') == List.length(g0)
+        ? (seg, keep)
+        : (
+          g0' @ List.concat(List.init(n, ~f=k => [toks[k], ...gap(k)])),
+          keep,
+        );
+    };
+    let normalize_top_level_whitespace =
+        (~before=[], seg: Segment.t): Segment.t => {
+      let (seg, keep) = top_level_joins(~before, seg);
+      normalize_runs(~before, ~keep, seg);
+    };
+
+    /* `originals` indexes the old program (EditIdentity.index). */
+    let normalize_module_bodies =
+        (~originals: Id.Map.t(Piece.t), seg: Segment.t): Segment.t => {
       let rec walk = ps => {
         let next = List.map(ps, ~f=piece);
         Segment.ptr_eq(next, ps) ? ps : next;
@@ -575,18 +894,53 @@ module Local = {
       walk(seg);
     };
 
-    /* The edit's old program supplies boundary witnesses and sharing.
-       Unchanged subtrees are skipped; only new joins receive formatting.
-       Unchanged results avoid reconstruction; rebuilt results retain overlays. */
-    let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
+    /* Materialize the edit's completions. The spacing repair leaves alone
+       every bare junction the old program already had: that text was
+       lexed, so a junction like `{let` or `;let` is authored, not a glom,
+       even inside a tile the edit changed. Only junctions the edit made
+       are spaced. `unchanged` skips whole subtrees the edit left as they
+       were (all their junctions are old), keeping their sharing; it
+       compares each piece with its old version (`originals` indexes
+       `old`), so on a changed spine it is O(size × depth); fine at slide
+       sizes. */
+    let materialize_against =
+        (~old: Segment.t, ~originals: Id.Map.t(Piece.t), z: Zipper.t)
+        : Zipper.t => {
+      let unchanged = (p: Piece.t) =>
+        switch (Id.Map.find(originals, Piece.id(p))) {
+        | Some(old) => phys_equal(old, p) || Poly.compare(old, p) == 0
+        | None => false
+        };
+      let old_junctions =
+        Set.Poly.of_list(SpaceNormalize.bare_junctions(old));
+      Materialize.all(
+        ~skip=unchanged,
+        ~kept=Set.mem(old_junctions),
+        z,
+        ~root=Exp,
+      );
+    };
+    let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+      let old = Zipper.unselect_and_zip(before);
+      materialize_against(~old, ~originals=EditIdentity.index(old), z);
+    };
+
+    /* Settle an edit from `before` to `z`: materialize its completions,
+       then normalize the top level and module bodies. The old program
+       supplies boundary witnesses and sharing, indexed once for every
+       pass. Unchanged subtrees are skipped; only new joins receive
+       formatting. Unchanged results avoid reconstruction; rebuilt results
+       retain overlays. */
+    let materialize_and_normalize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+      let old = Zipper.unselect_and_zip(before);
+      let originals = EditIdentity.index(old);
+      let z = materialize_against(~old, ~originals, z);
       let after = Zipper.unselect_and_zip(z);
-      let old =
-        Option.value_map(before, ~default=[], ~f=Zipper.unselect_and_zip);
       let next =
         after
         |> normalize_top_level_whitespace(~before=old)
-        |> normalize_module_bodies(~before=old)
-        |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
+        |> normalize_module_bodies(~originals)
+        |> EditIdentity.restore(~originals, old, _);
       Segment.ptr_eq(next, after)
         ? z
         : {
@@ -806,7 +1160,7 @@ module Local = {
         Token.trim_leading_code_whitespace(code)
         |> Unicode.nfc_outside_strings;
       /* module-member chunks carry their `;` separator (insert_member:
-         `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
+         `;` ++ ws ++ m / m ++ `;` ++ ws); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
          member insert fell to the quadratic parser */
@@ -953,10 +1307,20 @@ module Local = {
         )
       ) {
       | Some(z') =>
-        switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
+        /* Delete the selected term and regrout, without the keystroke
+           path's token merge (Destruct.go): a deleted term leaves a hole
+           between its neighbours, never a fused token. In a tight module,
+           `;let y = 2;` would otherwise leave one `;;` token. */
+        Grout.suppressed_space := None;
+        switch (Destruct.destruct(Left, z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(z'')
-        }
+        | Some(z'') =>
+          Ok(
+            z''
+            |> Zipper.remold_regrout(Left, ~root=Exp)
+            |> Zipper.rescan_reassemble(Left, ~root=Exp),
+          )
+        };
       | None => Error(Action.Failure.Cant_select)
       };
     };
@@ -988,9 +1352,11 @@ module Local = {
     };
     /* Insert a new module member adjacent to an existing one. Collapse the
        member's span to the near edge, then let the separator anchor the
-       splice: after → ";\n" ++ code (the member's original following `;` —
-       or `}` for the last member — ends the new code), before → code ++
-       ";\n". `introduce` trims leading whitespace, so the `;` must lead. */
+       splice: after → ";" ++ ws ++ code (ws a space or newline; the member's
+       original following `;` — or `}` for the last member — ends the new
+       code), before → code ++ ";" ++ ws. `introduce` trims leading whitespace, so the `;` must lead.
+       The new join then copies a neighbouring one (copy_joins); the
+       joiner here is the fallback for a body with no other join. */
     /* Member boundaries: `;` at bracket depth 0, outside strings and
        single-line #...# comments. */
     let split_members = (code: string): list(string) => {
@@ -1072,6 +1438,11 @@ module Local = {
           | [] => [code]
           | ms => ms
           };
+        /* single-line module bodies stay single-line */
+        let ws = {
+          let (l, r) = z_caret.relatives.siblings;
+          spans_lines(l @ r) ? "\n" : " ";
+        };
         List.fold(members, ~init=Ok(z_caret), ~f=(acc, m) =>
           switch (acc) {
           | Error(e) => Error(e)
@@ -1081,7 +1452,7 @@ module Local = {
               ~fast,
               ~keep_edge_ws=true,
               z,
-              d == Left ? m ++ ";\n" : ";\n" ++ m,
+              d == Left ? m ++ ";" ++ ws : ";" ++ ws ++ m,
             )
           }
         );
@@ -1548,12 +1919,7 @@ module Local = {
           composition_dispatch(~initial_info_map, a, syntax, z, mk_statics)
         ) {
         | Ok(new_z) =>
-          Ok(
-            PerformUtils.normalize_top_level(
-              ~before=z,
-              Materialize.all(new_z, ~root=Exp),
-            ),
-          )
+          Ok(PerformUtils.materialize_and_normalize(~before=z, new_z))
         | Error(e) => Error(e)
         }
       ) {

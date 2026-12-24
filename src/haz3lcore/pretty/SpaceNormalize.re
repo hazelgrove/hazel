@@ -48,7 +48,9 @@ let is_ap_open = (p: Piece.t): bool =>
       }
     | _ => false
     }
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Comma/semicolon tiles hug their left operand and take one space on
@@ -61,7 +63,9 @@ let is_list_separator = (p: Piece.t): bool =>
     | [";"] => true
     | _ => false
     }
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Binary operators (concave on both sides) get one space around */
@@ -71,9 +75,12 @@ let is_infix_op = (p: Piece.t): bool =>
     let (l, r) = Tile.nibs(t);
     switch (l.shape, r.shape) {
     | (Concave(_), Concave(_)) => true
-    | _ => false
+    | (Concave(_), Convex)
+    | (Convex, Concave(_) | Convex) => false
     };
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Canonical spacing for a token junction, where the policy is
@@ -95,20 +102,22 @@ let canonical_sep =
     None;
   };
 
+/* Adjacent tokens that would lex as one: a longer word, or a longer
+   operator */
+let would_merge = (prev: Token.t, next: Token.t): bool =>
+  Token.is_wordish(prev)
+  && Token.is_wordish(next)
+  || is_symbolic(prev)
+  && is_symbolic(next);
+
 let needs_space = (prev: Token.t, next: Token.t): bool =>
   if (List.mem(tight_after, prev, ~equal=String.equal)
       || List.mem(tight_before, next, ~equal=String.equal)) {
     false;
   } else if (spaced(prev) || spaced(next)) {
     true;
-  } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
-    true;
-        /* would lex as one token */
-  } else if (is_symbolic(prev) && is_symbolic(next)) {
-    true;
-        /* could lex as a longer operator */
   } else {
-    false;
+    would_merge(prev, next);
   };
 
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
@@ -117,25 +126,112 @@ let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
 let last_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
   | Tile(t) => List.last(Tile.effective_label(t))
-  | _ => None
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
 let first_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
   | Tile(t) => List.hd(Tile.effective_label(t))
-  | _ => None
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
+
+/* A token's identity across an edit: its tile's id and shard number */
+type token_key = (Id.t, int);
+let shard_key = (t: Tile.t, i: int): token_key => (
+  t.id,
+  List.nth_exn(t.shards, i),
+);
+let last_key = (p: Piece.t): option(token_key) =>
+  switch (p) {
+  | Tile(t) => Some(shard_key(t, List.length(t.shards) - 1))
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
+  };
+let first_key = (p: Piece.t): option(token_key) =>
+  switch (p) {
+  | Tile(t) => Some(shard_key(t, 0))
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
+  };
+
+/* A token junction `go` inspects. The gap just inside a delimiter
+   belongs to the delimiter, whatever token now sits next to it. */
+type junction =
+  | Between(token_key, token_key) /* sibling pieces */
+  | After_shard(token_key) /* a shard and its child's first piece */
+  | Before_shard(token_key); /* a child's last piece and the next shard */
+
+/* The bare junctions of a segment: those with nothing between the two
+   tokens */
+let rec bare_junctions = (seg: Segment.t): list(junction) =>
+  switch (seg) {
+  | [] => []
+  | [p, ...rest] =>
+    let next =
+      switch (rest) {
+      | [q, ..._] =>
+        Option.both(last_key(p), first_key(q))
+        |> Option.map(~f=((a, b)) => Between(a, b))
+        |> Option.to_list
+      | [] => []
+      };
+    next @ junctions_in(p) @ bare_junctions(rest);
+  }
+and junctions_in = (p: Piece.t): list(junction) =>
+  switch (p) {
+  | Tile(t) =>
+    List.concat_mapi(
+      t.children,
+      ~f=(i, child) => {
+        let opening =
+          Option.bind(List.hd(child), ~f=first_key)
+          |> Option.map(~f=_ => After_shard(shard_key(t, i)));
+        let closing =
+          Option.bind(List.last(child), ~f=last_key)
+          |> Option.map(~f=_ => Before_shard(shard_key(t, i + 1)));
+        Option.to_list(opening)
+        @ Option.to_list(closing)
+        @ bare_junctions(child);
+      },
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => []
+  };
+
+/* Whether a bare junction gets a space. One the text already had
+   (`authored`) was lexed, so `{let` or `;let` is the author's layout,
+   not a glom: it gets a space only if its tokens, which may have been
+   replaced by the edit, would now lex as one. */
+let needs_space_at = (~authored: bool, a: Token.t, b: Token.t): bool =>
+  needs_space(a, b) && (!authored || would_merge(a, b));
 
 /* Normalize one level: insert a space between adjacent tile pieces
  * whose junction has no secondary (and, canonicalizing, collapse
  * token-to-token space runs to policy width); recurse into children,
  * including the shard<->child junctions (a tile's child segment sits
- * between two shard tokens) */
-let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
+ * between two shard tokens). ~skip: pieces whose interior is left as
+ * is (still judged at their outer junctions). ~kept: bare junctions
+ * the text already had before an edit; they were lexed, so they are
+ * authored (`{let`, `;let`), not gloms, and are left bare. */
+let rec go =
+        (
+          ~canonicalize=false,
+          ~skip=_ => false,
+          ~kept=_ => false,
+          seg: Segment.t,
+        )
+        : Segment.t =>
   switch (seg) {
   | [] => []
-  | [p] => [normalize_piece(~canonicalize, p)]
+  | [p] => [normalize_piece(~canonicalize, ~skip, ~kept, p)]
   | [p1, ...rest] =>
-    let p1 = normalize_piece(~canonicalize, p1);
+    let p1 = normalize_piece(~canonicalize, ~skip, ~kept, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
     switch (last_token(p1), rest) {
@@ -147,32 +243,42 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
            existing run collapses to one space and a bare junction is
            preserved as authored (gaining a space only for glom
            repair). Repair mode (run always []) only ever inserts. */
+        let needs_space_here =
+          needs_space_at(
+            ~authored=
+              Option.both(last_key(p1), first_key(p2))
+              |> Option.exists(~f=((k1, k2)) => kept(Between(k1, k2))),
+          );
         let sep =
           if (canonicalize) {
             switch (canonical_sep(p1, a, p2, b), run) {
             | (Some(true), []) => [space()]
             | (Some(true), [first, ..._]) => [first]
             | (Some(false), _) => []
-            | (None, []) => needs_space(a, b) ? [space()] : []
+            | (None, []) => needs_space_here(a, b) ? [space()] : []
             | (None, [first, ..._]) => [first]
             };
           } else {
-            needs_space(a, b) ? [space()] : [];
+            needs_space_here(a, b) ? [space()] : [];
           };
-        [p1] @ sep @ go(~canonicalize, rest);
-      | None => [p1] @ run @ go(~canonicalize, rest)
+        [p1] @ sep @ go(~canonicalize, ~skip, ~kept, rest);
+      | None => [p1] @ run @ go(~canonicalize, ~skip, ~kept, rest)
       }
-    | _ => [p1] @ run @ go(~canonicalize, rest)
+    | (None, _)
+    | (Some(_), []) => [p1] @ run @ go(~canonicalize, ~skip, ~kept, rest)
     };
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece =
+    (~canonicalize=false, ~skip=_ => false, ~kept=_ => false, p: Piece.t)
+    : Piece.t =>
   switch (p) {
+  | _ when skip(p) => p
   | Tile(t) =>
     let shards_tokens = Tile.effective_label(t);
     let children =
       t.children
       |> List.mapi(~f=(i, child) => {
-           let child = go(~canonicalize, child);
+           let child = go(~canonicalize, ~skip, ~kept, child);
            /* pad the child against its surrounding shards */
            let left = List.nth(shards_tokens, i);
            let right = List.nth(shards_tokens, i + 1);
@@ -186,20 +292,35 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
                    (tight_junction(l, b) ? [] : [space()]) @ [hd, ...tl]
                  | None => child
                  }
-               | _ => child
+               /* no space run, nothing after it, a non-tile next to the
+                  shard, or no shard: nothing to collapse */
+               | (([], _), _)
+               | (([_, ..._], []), _)
+               | (
+                   (
+                     [_, ..._],
+                     [Piece.Grout(_) | Secondary(_) | Projector(_), ..._],
+                   ),
+                   _,
+                 )
+               | (([_, ..._], [Piece.Tile(_), ..._]), None) => child
                };
              } else {
                child;
              };
-           let child =
-             switch (child, left) {
-             | ([Piece.Tile(_), ..._], Some(l)) =>
-               switch (first_token(List.hd_exn(child))) {
-               | Some(b) when needs_space(l, b) => [space(), ...child]
-               | _ => child
-               }
-             | _ => child
+           /* first_token is None unless the child starts with a tile */
+           let pad_left =
+             switch (Option.bind(List.hd(child), ~f=first_token), left) {
+             | (Some(b), Some(l)) =>
+               needs_space_at(
+                 ~authored=kept(After_shard(shard_key(t, i))),
+                 l,
+                 b,
+               )
+             | (None, Some(_) | None)
+             | (Some(_), None) => false
              };
+           let child = pad_left ? [space(), ...child] : child;
            let child =
              if (canonicalize) {
                /* collapse a trailing space run against the right shard */
@@ -216,24 +337,36 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
                    )
                  | None => child
                  }
-               | _ => child
+               | (([], _), _)
+               | (([_, ..._], []), _)
+               | (
+                   (
+                     [_, ..._],
+                     [Piece.Grout(_) | Secondary(_) | Projector(_), ..._],
+                   ),
+                   _,
+                 )
+               | (([_, ..._], [Piece.Tile(_), ..._]), None) => child
                };
              } else {
                child;
              };
-           switch (List.rev(child), right) {
-           | ([Piece.Tile(_) as lastp, ...revrest], Some(r)) =>
-             switch (last_token(lastp)) {
-             | Some(a) when needs_space(a, r) =>
-               List.rev([space(), lastp, ...revrest])
-             | _ => child
-             }
-           | _ => child
-           };
+           let pad_right =
+             switch (Option.bind(List.last(child), ~f=last_token), right) {
+             | (Some(a), Some(r)) =>
+               needs_space_at(
+                 ~authored=kept(Before_shard(shard_key(t, i + 1))),
+                 a,
+                 r,
+               )
+             | (None, Some(_) | None)
+             | (Some(_), None) => false
+             };
+           pad_right ? child @ [space()] : child;
          });
     Tile({
       ...t,
       children,
     });
-  | p => p
+  | (Grout(_) | Secondary(_) | Projector(_)) as p => p
   };
