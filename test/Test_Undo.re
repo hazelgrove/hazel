@@ -1386,6 +1386,7 @@ let tests = (
               "Derivation exercise",
               exercise(Ex_EvaluationDerivation.exercise),
             ),
+            ("Theorem exercise", exercise(Ex_ReverseReverse.exercise)),
           ],
         );
       },
