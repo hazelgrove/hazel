@@ -74,7 +74,9 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
       MPat.rep_id(mp),
       Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
-  | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
@@ -195,7 +197,27 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
 let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
   switch (Typ.strip_wrappers(MatchedTyp.head(ctx, ana)).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
-  | _ => []
+  /* The head of a signature is a labeled tuple; no other type has lines. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => []
   };
 
 /* The labeled tuple of a module's type exports, the last of each name
