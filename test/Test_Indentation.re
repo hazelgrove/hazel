@@ -1860,6 +1860,121 @@ let pending_delimiter_tests = [
       );
     },
   ),
+  test_case(
+    "is_first_shard_delimiter classifies every form family",
+    `Quick,
+    () => {
+      let mk = (~shards=[0], form) => {
+        Tile.id: Id.mk(),
+        form,
+        sort: Sort.Exp,
+        shards,
+        children: [],
+      };
+      check(
+        bool,
+        "Tok is not a first-shard delimiter",
+        false,
+        LeadingDelimiter.is_first_shard_delimiter(
+          mk(Language.FormId.Tok("x")),
+        ),
+      );
+      check(
+        bool,
+        "TokInfix is not a first-shard delimiter",
+        false,
+        LeadingDelimiter.is_first_shard_delimiter(
+          mk(Language.FormId.TokInfix("x")),
+        ),
+      );
+      List.iter(
+        Language.FormId.all_of_family,
+        ~f=fam => {
+          let label = Language.FormId.show_family(fam);
+          switch (fam) {
+          | Comma =>
+            check(
+              bool,
+              label,
+              true,
+              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
+            )
+          | Rule =>
+            check(
+              bool,
+              "incomplete Rule",
+              false,
+              LeadingDelimiter.is_first_shard_delimiter(
+                mk(~shards=[0], Compound(fam)),
+              ),
+            );
+            check(
+              bool,
+              "complete Rule",
+              true,
+              LeadingDelimiter.is_first_shard_delimiter(
+                mk(~shards=[0, 1], Compound(fam)),
+              ),
+            );
+          /* Every other FormId.family (including future non-separator forms)
+             must return false as a first shard; LeadingDelimiter.re itself
+             forces each new constructor to be classified explicitly. */
+          | _ =>
+            check(
+              bool,
+              label,
+              false,
+              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
+            )
+          };
+        },
+      );
+    },
+  ),
+  test_case(
+    "clamped comment edited before moving back shifts normally",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z1 = perform(z0, [Insert("n")]);
+      /* edit the clamped comment so the saved original no longer matches */
+      let z2 = perform(z1, [move_point(~row=3, ~col=1, ()), Insert("z")]);
+      let z3 = perform(z2, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "edited comment shifts right with its line",
+        "let x =\n  1\n  ~inp¦ # a\n  bz #",
+        printer(z3),
+      );
+    },
+  ),
+  typed(
+    ~name="rule directly after open let with no body moves to arm level",
+    ~init="case x\n| A =>\n  let y =\n    ¦\nend",
+    ~typed="| B =>",
+    ~expected="case x\n| A =>\n  let y =?\n| B =>¦?\nend",
+  ),
+  typed(
+    ~name=
+      "rule after comment in open let moves to arm level while comment stays",
+    ~init="case x\n| A =>\n  let y =\n    1\n    # c #\n    ¦\nend",
+    ~typed="| B =>",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    # c #\n| B =>¦?\nend",
+  ),
+  test_case(
+    "uncommenting a closer triggers LocalReformat.go and follows comments",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("(\n1\n    + 2 # a\n        b #\n#)#¦");
+      let z1 = perform(~settings=reindent_on, z0, [ToggleLineComment]);
+      check(
+        string,
+        "contents re-indented and multiline comment shifted with its row",
+        "(\n  1\n  + 2 # a\n      b #\n)¦",
+        printer(z1),
+      );
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
