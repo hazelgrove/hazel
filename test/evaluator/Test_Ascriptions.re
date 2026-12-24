@@ -281,7 +281,7 @@ loop(20)(? : (Int, ?))|},
   ),
   cast_case(
     "a constructor applied by a pipe, on a hole",
-    ~expect="?:[Int]:[?] |> C",
+    ~expect="?:[Int] |> C",
     {|type S = + C([Int]) in type S2 = + C([?]) in
 let x : ? = (? |> C) in ((x : S) : S2)|},
   ),
@@ -322,6 +322,116 @@ let g : (+ C(A)) -> Int = f in g(? : A)|},
     ~expect="1",
     {|type A = (Int, (Int, A)) in let f : A -> Int = fun x -> 1 in
 let g : (Int, A) -> Int = f in g(? : A)|},
+  ),
+  cast_case(
+    "alternating singleton-lifting casts on a function are not dropped",
+    ~expect="(a=(b=(a=(b=(a=1)))))",
+    {|let c0 : ? -> ? = fun x -> x in
+let c1 : ? = c0 : (? -> (a=?)) in
+let c2 : ? = c1 : (? -> (b=?)) in
+let c3 : ? = c2 : (? -> (a=?)) in
+let c4 : ? = c3 : (? -> (b=?)) in
+let c5 : ? = c4 : (? -> (a=?)) in
+c5(1)|},
+  ),
+  cast_case(
+    "a non-lifting cast across lifting casts on a function is not dropped",
+    ~expect="(a=1):Int",
+    {|let f0 : ? -> ? = fun x -> x in
+let f1 : ? = f0 : (? -> Int) in
+let f2 : ? = f1 : (? -> (a=?)) in
+let f3 : ? = f2 : (? -> Int) in
+let f4 : ? = f3 : (? -> (b=?)) in
+let f5 : ? = f4 : (? -> Int) in
+f5(1)|},
+  ),
+  cast_case(
+    "two recursive types with the same binder name keep an overriding outer cast",
+    ~expect=
+      "^^fold(fun _:((Int)):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+    {|type A = (Int, [A]) in
+let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
+type A = (?, [A]) in
+let g = f : (Int -> A) in
+g|},
+  ),
+  test_case(
+    "casting a list of a recursive type to a less precise one with the same binder name updates inner list types",
+    `Quick,
+    () => {
+      let value =
+        parse_and_evaluate(
+          {|type A = (Int, [A]) in
+let xs : [A] = [(1, [])] in
+type A = (?, [A]) in
+let ys : [A] = xs in
+ys|},
+        );
+      switch (value.term) {
+      | ListLit((
+          [
+            {
+              term: Tuple([_, Unlabeled({ term: ListLit(([], inner)), _ })]),
+              _,
+            },
+          ],
+          outer,
+        )) =>
+        check(
+          bool,
+          "inner list carries the outer recursive type",
+          true,
+          Typ.fast_equal(inner, outer),
+        )
+      /* Anything else is the wrong value shape and fails the test. */
+      | _ => failf("unexpected value: %s", Exp.show(value))
+      };
+    },
+  ),
+  cast_case(
+    "casting a list of a recursive one-field tuple type to its unrolling keeps the outer cast",
+    ~expect="[?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)]",
+    {|type R = (a = R -> Int) in
+let xs : [R] = [?] in
+let ys : [(a = R -> Int)] = xs in
+ys|},
+  ),
+  cast_case(
+    "casting a list of tuples with a recursive one-field tuple entry keeps the outer cast",
+    ~expect=
+      "[(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int), 1)]",
+    {|type R = (a = R -> Int) in
+let xs : [(R, Int)] = [(?, 1)] in
+let ys : [((a = R -> Int), Int)] = xs in
+ys|},
+  ),
+  cast_case(
+    "nested recursive one-field tuple casts on a function do not merge and lift",
+    ~expect=
+      "(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 1)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int), 1)",
+    {|type R = (a = R -> Int) in
+let f0 : ? -> ? = fun x -> x in
+let f1 : ? -> (R, Int) = f0 in
+let f2 : ? -> ((a = R -> Int), Int) = f1 in
+f2((fun (r : R) -> 1, 1))|},
+  ),
+  cast_case(
+    "contravariant recursive one-field tuple casts on a higher-order function do not merge and lift",
+    ~expect=
+      "^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 1)):(rec S -> (a=S -> ?)):(a=(rec R -> (a=R -> Int)) -> Int)",
+    {|type R = (a = R -> Int) in
+type S = (a = S -> ?) in
+let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
+let h1 : ? -> ((a = R -> Int) -> ?) = h0 in
+let h2 : ? -> (S -> ?) = h1 in
+let f : ? = h2(0) in
+f(fun (r : R) -> 1)|},
+  ),
+  cast_case(
+    "a constructor's argument is cast to a type that says as much, unrolled",
+    ~expect="C(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int))",
+    {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
+let r : R = ? in C(r)|},
   ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */

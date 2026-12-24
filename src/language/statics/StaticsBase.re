@@ -1115,11 +1115,12 @@ let rec ascribe_argument =
     };
   };
 
-/* Casts to `ty` as ascribe does, for what goes into a list of `ty`. Of a tuple
-   that is written out only the entries of another type are cast, as in
-   ascribe_argument, if it is then of the type `ty`: a list says of its elements
-   what they are, so nothing is left for a cast at the list. Applied to the type
-   once and the result to each element. */
+/* Casts to `ty` as ascribe does, for what goes into a list of `ty` or into a
+   constructor that takes a `ty`. Of a tuple that is written out only the entries
+   of another type are cast, as in ascribe_argument, if it is then of the type
+   `ty`: a list says of its elements what they are, and a constructor of its
+   argument, so nothing is left for a cast at the whole. Applied to the type once
+   and the result to each element. */
 let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let whole = ascribe(ctx, Some(ty));
   let entries = ty =>
@@ -1178,6 +1179,14 @@ let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => 
     };
   cast;
 };
+
+/* An argument `d`, of type `t`, of the elaborated `fn`, which takes a `ty_in`.
+   A constructor keeps it, and is taken at its word for what it is of
+   (Grammar's Constructor); any other function casts its parameter. */
+let ascribe_argument_of =
+    (ctx: Ctx.t, ~fn: Exp.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
+  Option.is_some(DHExp.constructor_type(fn))
+    ? ascribe_element(ctx, ty_in, d, t) : ascribe_argument(ctx, d, t, ty_in);
 
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
