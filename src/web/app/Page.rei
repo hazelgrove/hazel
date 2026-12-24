@@ -60,6 +60,19 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  /* Whether the action imports a whole saved state, replacing the settings. */
+  let is_full_import: t => bool;
+  /* Apply or restore the Probes lesson settings after the page changes.
+     `user_autoprobe` is what leaving the lessons will restore;
+     `replaces_settings` says that it replaces a choice saved before. */
+  let sync_tutorial_settings:
+    (
+      ~replaces_settings: bool,
+      ~user_autoprobe: Haz3lcore.AutoProbe.t,
+      ~schedule_action: t => unit,
+      Model.t
+    ) =>
+    unit;
   let update:
     (
       ~import_log: string => unit,

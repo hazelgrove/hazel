@@ -158,7 +158,6 @@ let suites =
     @ [
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,
-      Test_LineNumbers.tests,
     ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests

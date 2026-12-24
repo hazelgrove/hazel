@@ -16,7 +16,62 @@ let tool_allowed_in_mode = AgentSend.tool_allowed_in_mode;
 let backoff_ms = AgentSend.backoff_ms;
 let format_api_error_content = AgentSend.format_api_error_content;
 
-let update =
+/* The chat an action is about, if it names one. */
+let chat_of = (action: Action.t): option(Id.t) =>
+  switch (action) {
+  | ChatSystemAction(ChatAction(_, chat_id))
+  | SendMessage(_, chat_id)
+  | DispatchSend(chat_id)
+  | HandleLLMResponse(_, chat_id, _, _)
+  | HandleCompactionLLMReply(_, chat_id, _)
+  | HandleChatNamingResponse(_, chat_id)
+  | ApiErrorResponse(chat_id, _, _)
+  | RetryApiError(chat_id, _)
+  | DoRetryApiSend(chat_id, _)
+  | RetryEmptyResponse(chat_id, _)
+  | RequestForcedCompaction(chat_id)
+  | FlushPendingSend(chat_id)
+  | RunSlashCommandCost(chat_id)
+  | RunSlashCommandHelp(chat_id)
+  | RunSlashCommandShowKey(chat_id)
+  | RunSlashCommandFetchCredits(chat_id)
+  | RunSlashCommandFetchUsage(chat_id)
+  | AppendSlashCommandOutput(chat_id, _)
+  | StreamDelta(chat_id, _, _, _) => Some(chat_id)
+  | ChatSystemAction(
+      SwitchChat(_) | NewChat(_) | DeleteChat(_) | SwitchScreen(_) |
+      SaveTextBoxContent(_) |
+      SlashMenuAdjustSelection(_),
+    )
+  | StopAgenticLoop
+  | LoadTimelineSegment(_)
+  | RestoreOriginal
+  | LoadSegmentIntoEditor(_)
+  | SetActiveTimelineNode(_)
+  | SetToolEnabled(_)
+  | SetToolsInCategoryEnabled(_)
+  | ToggleToolsViewExpanded(_) => None
+  };
+
+/* Forgets whatever is in flight for a chat that this model does not have: it
+   was deleted, or the answer arrived on another slide. */
+let release_chat = (chat_id: Id.t, model: Model.t): Model.t => {
+  let drop = (pending: option(Id.t)) =>
+    Option.equal(Id.equal, pending, Some(chat_id)) ? None : pending;
+  /* the streamed text is shown under whichever chat is awaited */
+  let model =
+    Option.equal(Id.equal, model.awaiting_response, Some(chat_id))
+      ? AgentUtils.clear_pending_assistant_stream(model) : model;
+  {
+    ...model,
+    awaiting_response: drop(model.awaiting_response),
+    pending_dispatch_send: drop(model.pending_dispatch_send),
+    compaction_in_progress: drop(model.compaction_in_progress),
+  };
+};
+
+/* `update`, for an action whose chat, if any, is one of `model`'s. */
+let update_present =
     (
       action: Action.t,
       model: Model.t,
@@ -116,6 +171,7 @@ let update =
     let msg =
       Message.Utils.mk_slash_command_output_message(~payload, ~content);
     (Utils.append_message(~chat_id, msg, model), editor |> Updated.return);
+  /* These only schedule AppendSlashCommandOutput; the model does not change. */
   | RunSlashCommandHelp(chat_id) =>
     schedule_action(
       Action.AppendSlashCommandOutput(
@@ -123,7 +179,7 @@ let update =
         HelpOutput(ChatSlashCommands.help_payload()),
       ),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandCost(chat_id) =>
     let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
     let payload =
@@ -134,13 +190,13 @@ let update =
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, CostOutput(payload)),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandShowKey(chat_id) =>
     let key = ApiKey.hint_of_slot(settings.agent_globals.api_key);
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandFetchCredits(chat_id) =>
     switch (settings.agent_globals.api_key) {
     | None =>
@@ -150,14 +206,14 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     | Some(api_key) =>
       AgentSlashFormat.fetch_credits_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     }
   | RunSlashCommandFetchUsage(chat_id) =>
     switch (settings.agent_globals.api_key) {
@@ -168,14 +224,14 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     | Some(api_key) =>
       AgentSlashFormat.fetch_key_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     }
   | HandleChatNamingResponse(title, chat_id) =>
     let chat_system =
@@ -192,7 +248,7 @@ let update =
         ...model,
         chat_system,
       },
-      editor |> Updated.return,
+      editor |> Updated.return(~historic=false, ~scroll=Never),
     );
   | ApiErrorResponse(chat_id, api_error_message, origin) =>
     AgentSend.handle_api_error_response(
@@ -389,4 +445,36 @@ let update =
       )
     }
   };
+};
+
+let update =
+    (
+      action: Action.t,
+      model: Model.t,
+      editor: CellEditor.Model.t,
+      settings: Settings.t,
+      schedule_action: Action.t => unit,
+    )
+    : (Model.t, Updated.t(CellEditor.Model.t)) => {
+  let (model, updated) =
+    switch (chat_of(action)) {
+    /* Answers arrive late and go to whichever slide is current, so any action
+       may name a chat that is not here. */
+    | Some(chat_id) when !Id.Map.mem(model.chat_system.chat_map, chat_id) => (
+        release_chat(chat_id, model),
+        editor |> Updated.return_quiet,
+      )
+    | Some(_)
+    | None => update_present(action, model, editor, settings, schedule_action)
+    };
+  /* The conversation is not undone, so the only undo step is for an edit of
+     the program. */
+  let zipper = (e: CellEditor.Model.t) => e.editor.editor.state.zipper;
+  (
+    model,
+    {
+      ...updated,
+      historic: !phys_equal(zipper(updated.model), zipper(editor)),
+    },
+  );
 };

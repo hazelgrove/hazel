@@ -46,14 +46,17 @@ let key_to_string =
 /* The items of `to_` (the current index and all items) that are off screen
    and that the store may lack, given that everything off screen in `from`
    is stored: the one that just left the screen, and any that `from` holds
-   differently, since undo and redo can change a slide while moving to
-   another. */
+   differently (by `same`), since undo and redo can change a slide while
+   moving to another. */
 let off_screen_unsaved =
-    (~from as (left, before): (int, list('a)), (current, items)) => {
+    (
+      ~same=phys_equal,
+      ~from as (left, before): (int, list('a)),
+      (current, items),
+    ) => {
   let left = List.nth_exn(before, left);
   List.filteri(items, ~f=(i, item) =>
-    i != current
-    && (phys_equal(item, left) || !List.mem(before, item, ~equal=phys_equal))
+    i != current && (same(item, left) || !List.mem(before, item, ~equal=same))
   );
 };
 /* The settings of earlier versions held the user's API key: see Keyless. The

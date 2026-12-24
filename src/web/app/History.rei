@@ -5,6 +5,10 @@ module Model: {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    full_import: bool,
+    user_autoprobe: Haz3lcore.AutoProbe.t,
+    stored_work: option(list((string, string))),
+    gone_chats: list((string, Agent.Persistent.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -17,6 +21,8 @@ module Model: {
   let reset: unit => t;
 };
 module Update: {
+  let keep_environment:
+    (~from: Model.state, ~full_import: bool, Model.state) => Model.state;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
   let update:

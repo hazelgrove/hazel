@@ -405,18 +405,31 @@ let import_all_keeps_what_the_file_lacks =
     );
   });
 
-/* An undo entry does not hold what the store had, so an import cannot be
-   undone in part: there is nothing left to undo or redo. */
-let import_all_ends_the_undo_history =
+/* Undoing an import brings back what it wrote over, also in the modes and
+   slides that were not open, and redoing it brings back the file's. */
+let undo_of_import_all_restores_the_store =
   with_clean_store(() => {
+    let scratch = () => marked(exported(all => all.scratch));
+    let _: History.Model.t =
+      run_all(open_in(Scratch), [paste, switch_mode(Documentation)]);
     let file = file_without_documentation();
+    HazelDB.kv_clear();
     let m =
-      run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
-    check(bool, "something to undo", false, List.is_empty(m.undo_stack));
-    check(bool, "something to redo", false, List.is_empty(m.redo_stack));
-    let m = run(m, Globals(FinishImportAll(Some(Keyless.File.of_string(file)))));
-    check(int, "undo", 0, List.length(m.undo_stack));
-    check(int, "redo", 0, List.length(m.redo_stack));
+      run_all(open_in(Scratch), [switch_mode(Documentation), paste]);
+    check(bool, "not there before", false, scratch());
+    let imported =
+      run(m, Globals(FinishImportAll(Some(Keyless.File.of_string(file)))));
+    check(bool, "the file's scratchpad is stored", true, scratch());
+    let undone = run(imported, undo);
+    check(bool, "undo brings back the one before", false, scratch());
+    check(
+      bool,
+      "and keeps the edit made just before",
+      true,
+      marked(exported(all => all.documentation)),
+    );
+    let _: History.Model.t = run(undone, redo);
+    check(bool, "redo brings back the file's", true, scratch());
   });
 
 /* A share link named like a scratchpad leaves that one alone. */
@@ -649,8 +662,8 @@ let tests = (
       untouched_instructor_cells_are_not_stored,
     ),
     quick(
-      "Import All ends the undo history",
-      import_all_ends_the_undo_history,
+      "undo of Import All restores the store",
+      undo_of_import_all_restores_the_store,
     ),
     quick(
       "a share link keeps the scratchpad",

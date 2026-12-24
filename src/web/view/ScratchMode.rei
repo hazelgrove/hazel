@@ -43,6 +43,12 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  /* `model` as an undo entry holds it, with none of the assistant's state. */
+  let without_chats: t => t;
+  /* The loaded slides of `from` that `model` no longer has, with their chats. */
+  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
+  /* `model` with these chats, on the slides of these names. */
+  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -53,8 +59,10 @@ module Persist: {
   let meta_key: string => string;
   let slide_key: (string, string) => string;
   let agent_key: (string, string) => string;
+  let is_agent_key: string => bool;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
+  let save_chats: (string, Model.t) => unit;
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;
   let load_slide_kind: (string, string) => option(Scratchpad.kind_persistent);
   let save_agent: (string, string, Agent.Persistent.t) => unit;
@@ -76,6 +84,10 @@ module Persist: {
     ) =>
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
+  /* `restored`, a state from the undo history, with the assistant of each slide
+     as it is now: `live`, if the page shows this mode, or else storage. */
+  let with_present_chats:
+    (string, ~live: option(Model.t), ~full_import: bool, Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
