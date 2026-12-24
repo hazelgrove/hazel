@@ -172,6 +172,28 @@ let settle = (~was: Segment.t, ~root: Sort.t, rs: t): t => {
   };
 };
 
+/* Segment.set_free beside the caret and beside each form around it. */
+let set_free = ({ siblings, ancestors }: t): t => {
+  let opened =
+    List.filter_map(ancestors, ~f=((a: Ancestor.t, _)) =>
+      List.mem(fst(a.shards), 0, ~equal=Int.equal) ? Some(a.id) : None
+    );
+  let beside = ((pre, suf): Siblings.t): Siblings.t => {
+    let was_opened =
+      List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
+        Tile.has_end(Left, t) ? Some(t.id) : None
+      );
+    (
+      Segment.set_free(~opened, pre),
+      Segment.set_free(~opened=was_opened @ opened, suf),
+    );
+  };
+  {
+    siblings: beside(siblings),
+    ancestors: List.map(ancestors, ~f=((a, sibs)) => (a, beside(sibs))),
+  };
+};
+
 /* Move the shards of `a` that stand among the text inside it, and what is
  * beyond them, into `a`. None if there are none. */
 let absorb =
