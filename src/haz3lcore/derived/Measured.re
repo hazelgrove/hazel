@@ -185,8 +185,9 @@ let span_of_shards = (t: Tile.t, shards: Shards.t): measurement => {
   let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
   switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
   | (Some(first), Some(last)) => span(first, last)
-  | (None, _)
-  | (_, None) =>
+  | (None, Some(_))
+  | (Some(_), None)
+  | (None, None) =>
     failwith(
       "find_t: inconsistent shard info between tile and map, id: "
       ++ Id.to_string(t.id),

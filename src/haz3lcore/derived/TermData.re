@@ -71,8 +71,9 @@ let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
       Measured.find_p_opt(r, measured),
     ) {
     | (Some(l), Some(r)) => Some((l.origin, r.last))
-    | (None, _)
-    | (_, None) => None
+    | (None, Some(_))
+    | (Some(_), None)
+    | (None, None) => None
     }
   | None => None
   };
