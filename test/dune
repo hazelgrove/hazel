@@ -19,6 +19,12 @@
   str
   virtual_dom.vdom_test_helpers)
  (modes js)
+ ; No source map: it is nearly half the bundle, every test process reads it,
+ ; and node does not use it unless asked. To have it (test/README.md):
+ ; HAZEL_TEST_SOURCE_MAP=--source-map
+ (js_of_ocaml
+  (link_flags
+   (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
