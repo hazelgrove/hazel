@@ -383,6 +383,7 @@
           render();
         };
         var finish = function (hud) {
+          if (T.done) return;
           var t = performance.now();
           close(t);
           T.total = t;
@@ -409,11 +410,14 @@
            after the next animation frame callback, which ends the list (and
            draws it, in the same frame). Not a timeout after it: on the game
            slides, the work after the first display holds a timeout back by
-           seconds after the frame is on screen. */
+           seconds after the frame is on screen. Browsers hold back
+           requestAnimationFrame in a background tab, so waiting for a frame
+           there would let "drawing" and the total grow until someone looks:
+           end right away if document.hidden is already true, and also if the
+           tab becomes hidden before the requested frame arrives. */
         var watch = new MutationObserver(function () {
           if (document.body.contains(loading)) return;
           watch.disconnect();
-          window.hazelLoadPhase("drawing");
           /* Without the HUD the list has gone with the loading screen, and
              only window.hazelLoadTimeline is finished. */
           var hud = hudOn();
@@ -421,7 +425,17 @@
             el.classList.add("done");
             document.body.appendChild(el);
           }
-          requestAnimationFrame(function () { finish(hud); });
+          if (document.hidden) { finish(hud); return; }
+          window.hazelLoadPhase("drawing");
+          var raf;
+          var done = function () {
+            cancelAnimationFrame(raf);
+            document.removeEventListener("visibilitychange", onHidden);
+            finish(hud);
+          };
+          var onHidden = function () { if (document.hidden) done(); };
+          raf = requestAnimationFrame(done);
+          document.addEventListener("visibilitychange", onHidden);
         });
         watch.observe(document.body, { childList: true, subtree: true });
         render();
