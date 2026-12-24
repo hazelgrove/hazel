@@ -11,10 +11,10 @@
 # again on exit), or an existing checkout directory, whose own bench/ files
 # are put back as they were on exit. Options not given take
 # bench/perf_report.py's defaults. Run from anywhere, with the opam switch
-# Hazel builds with: loaded (dune on PATH), or else found by `opam exec`. Leaves the report in OUT (default _perf/report):
-# report.md, report.json, significant, and the build logs. Fails, after
-# writing them, if something could not be measured (perf_report.py's
-# `failures`).
+# Hazel builds with: loaded (dune on PATH), or else found by `opam exec`.
+# Leaves the report in OUT (default _perf/report): report.md, report.json,
+# significant, and the build logs. Fails, after writing them, if something
+# could not be measured (perf_report.py's `failures`).
 set -euo pipefail
 
 REPORT_OPTS=()
