@@ -112,43 +112,42 @@ let rec token_roles = (seg: Segment.t): list((Token.t, token_role)) =>
   );
 
 /* The delimiters that a program leaves unfinished though the same text, read
-   anew, has only finished forms, and them in one: brackets that are balanced
-   but not paired. A delimiter that reading makes a token by itself (the `in`
-   whose `let` lost a letter) can be either, and so can one of another form (a
-   `let` in a module has no `in`). There is nothing to compare where reading
-   makes other tokens of the text. */
+   anew, finishes the form of every delimiter: brackets that are balanced but
+   not paired. There is nothing to compare where reading makes another token or
+   form of one (a `let` in a module has no `in`), or a token by itself, such as
+   the `in` whose `let` lost a letter. */
 let left_unfinished = (z: Zipper.t): list(string) => {
-  let is_unfinished = ((_, role)) =>
-    switch (role) {
-    | Unfinished(_) => true
-    | Alone
-    | Finished(_) => false
-    };
   let edited = token_roles(Zipper.unselect_and_zip(~erase_buffer=true, z));
-  if (List.exists(edited, ~f=is_unfinished)) {
+  let unfinished =
+    List.filter_map(edited, ~f=((token, role)) =>
+      switch (role) {
+      | Unfinished(_) => Some(token)
+      | Alone
+      | Finished(_) => None
+      }
+    );
+  let is_finished_by_reading = (((token, edited), (token', read))) =>
+    String.equal(token, token')
+    && (
+      switch (edited, read) {
+      | (Alone, Alone | Finished(_)) => true
+      | (Unfinished(label) | Finished(label), Finished(label')) =>
+        List.equal(String.equal, label, label')
+      | (Unfinished(_) | Finished(_), Alone)
+      | (_, Unfinished(_)) => false
+      }
+    );
+  if (List.is_empty(unfinished)) {
+    [];
+  } else {
     let read =
       Parser.to_segment(Printer.of_zipper(~holes="", z), ~root=Exp)
       |> Option.value_map(~default=[], ~f=token_roles);
     switch (List.zip(edited, read)) {
-    | Ok(pairs)
-        when
-          !List.exists(read, ~f=is_unfinished)
-          && List.for_all(pairs, ~f=(((t1, _), (t2, _))) =>
-               String.equal(t1, t2)
-             ) =>
-      List.filter_map(pairs, ~f=(((token, edited), (_, read))) =>
-        switch (edited, read) {
-        | (Unfinished(label), Finished(label')) =>
-          List.equal(String.equal, label, label') ? Some(token) : None
-        | (Unfinished(_), Alone | Unfinished(_))
-        | (Alone | Finished(_), _) => None
-        }
-      )
+    | Ok(pairs) when List.for_all(pairs, ~f=is_finished_by_reading) => unfinished
     | Ok(_)
     | Unequal_lengths => []
     };
-  } else {
-    [];
   };
 };
 
@@ -1032,6 +1031,14 @@ let split_form_regressions = {
           @ right(8)
           @ [backspace],
         ~expected="let let y = 2 in x = 1 i¦ x",
+      ),
+      split_form_case(
+        "an inner bracket deleted and typed before the outer one",
+        ~program="((1))",
+        ~edits=
+          [start, ...right(1)]
+          @ [Act(Destruct(Local(Right, ByChar))), start, insert("(")],
+        ~expected="(¦(1))",
       ),
       split_form_case(
         "digit before an unfinished let",
