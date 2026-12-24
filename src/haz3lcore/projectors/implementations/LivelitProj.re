@@ -178,7 +178,11 @@ module M: Projector = {
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
         Result.bind(
-          UserLivelitEval.definition(~statics_at=info.statics_at, ~binder, def),
+          UserLivelitEval.definition(
+            ~statics_at=info.statics_at,
+            ~binder,
+            def,
+          ),
           ~f=value =>
           Result.map(UserLivelitEval.view(value, model_elab), ~f=html =>
             (value, model_elab, html)
@@ -214,13 +218,10 @@ module M: Projector = {
         },
       );
     let rows =
-      List.sum(
-        (module Int),
-        lines,
-        ~f=line => max(1, (line + error_columns - 1) / error_columns),
+      List.sum((module Int), lines, ~f=line =>
+        max(1, (line + error_columns - 1) / error_columns)
       );
-    let widest =
-      min(error_columns, List.fold(lines, ~init=0, ~f=Int.max));
+    let widest = min(error_columns, List.fold(lines, ~init=0, ~f=Int.max));
     ProjectorCore.Shape.{
       horizontal: widest + 2,
       vertical: rows <= 1 ? Inline : Block(rows - 1),

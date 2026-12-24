@@ -343,7 +343,9 @@ let too_long = "The definition and the lets it uses took more than 100000 steps,
 let error_shape_table: list((string, string, string)) = [
   (
     "a function's parameter",
-    "let f = fun k -> " ++ uses_k(~lets="", "^^livelit(^dbl(1))") ++ " in f(2)",
+    "let f = fun k -> "
+    ++ uses_k(~lets="", "^^livelit(^dbl(1))")
+    ++ " in f(2)",
     parameter_k,
   ),
   (
@@ -360,23 +362,27 @@ let error_shape_table: list((string, string, string)) = [
 
 let shape_tests =
   List.map(error_shape_table, ~f=((name, src, message)) =>
-    test_case("the box holds the whole message: " ++ name, `Quick, () => {
-      let shape = shape(src);
-      /* A column of padding each side. */
-      let columns = shape.horizontal - 2;
-      check(bool, "at most 60 columns of text", true, columns <= 60);
-      check(
-        bool,
-        Printf.sprintf(
-          "%d columns by %d rows hold %d characters",
-          columns,
-          rows(shape),
-          String.length(message),
-        ),
-        true,
-        columns * rows(shape) >= String.length(message),
-      );
-    })
+    test_case(
+      "the box holds the whole message: " ++ name,
+      `Quick,
+      () => {
+        let shape = shape(src);
+        /* A column of padding each side. */
+        let columns = shape.horizontal - 2;
+        check(bool, "at most 60 columns of text", true, columns <= 60);
+        check(
+          bool,
+          Printf.sprintf(
+            "%d columns by %d rows hold %d characters",
+            columns,
+            rows(shape),
+            String.length(message),
+          ),
+          true,
+          columns * rows(shape) >= String.length(message),
+        );
+      },
+    )
   )
   @ [
     test_case("a drawn use keeps its livelit's size", `Quick, () =>
