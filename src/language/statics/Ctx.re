@@ -72,46 +72,35 @@ type names = {
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
 };
 
-/* What lookups answer from: a lookup goes through the RECENT newest entries,
-   a bounded number, and then asks OLDER, which has the names of all the
-   others. The maps are persistent, so a ctx shares them with the one it
-   extends. Adding the entries to them max_recent at a time rather than one by
-   one leaves small programs without that work, and a large one without a
-   changed path of each map to keep for every ctx its infos hold.
-
-   A ctx is part of the key by which Statics.mk remembers its answers, under
-   polymorphic compare. So this has to be plain data: no closures, nothing
-   lazy, no hash tables. */
-type index = {
-  size: int,
-  recent: int,
-  older: names,
-};
-let max_recent = 16;
-/* More in a ctx made by `retail`: most of those are kept in an info and never
-   looked up in, and there is one for every binding at every level of nested
-   definitions. */
-let max_recent_retailed = 128;
-
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  index,
+  size: int // how many entries
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
-  index: {
-    size: 0,
-    recent: 0,
-    older: {
-      terms: Maps.StringMap.empty,
-      tvars: TyVarMap.empty,
-      tvars_in_term: TyVarMap.empty,
-      livelits: Maps.StringMap.empty,
-    },
-  },
+  size: 0,
+};
+
+let extend = (ctx: t, entry): t => {
+  ...ctx,
+  entries: [entry, ...ctx.entries],
+  size: ctx.size + 1,
+};
+
+let of_entries = (~use_mode=None, entries: list(entry)): t => {
+  use_mode,
+  entries,
+  size: List.length(entries),
+};
+
+let no_names: names = {
+  terms: Maps.StringMap.empty,
+  tvars: TyVarMap.empty,
+  tvars_in_term: TyVarMap.empty,
+  livelits: Maps.StringMap.empty,
 };
 
 let add_name = (entry: entry, names: names): names => {
@@ -159,49 +148,33 @@ let add_name = (entry: entry, names: names): names => {
   };
 };
 
-/* The same ctx, with no entry left to go through. */
-let index_all = ({ entries, index, _ } as ctx: t): t => {
-  ...ctx,
-  index: {
-    ...index,
-    recent: 0,
-    older:
-      List.fold_right(
-        List.take(entries, index.recent),
-        ~init=index.older,
-        ~f=add_name,
-      ),
-  },
-};
+/* A lookup goes through the newest entries, as far as the first list of entries
+   whose length is a multiple of this, and has the rest from that list's names. */
+let stride = 16;
 
-let extend_within = (~max_recent: int, ctx: t, entry): t => {
-  let { entries, index, _ } as ctx =
-    ctx.index.recent < max_recent ? ctx : index_all(ctx);
-  {
-    ...ctx,
-    entries: [entry, ...entries],
-    index: {
-      ...index,
-      size: index.size + 1,
-      recent: index.recent + 1,
-    },
+/* The names of such lists, each made when a lookup first asks for it, from
+   those of the list a stride shorter. A ctx nobody looks up in costs nothing,
+   and those that extend one list share its names, for as long as it is in use.
+
+   Outside the ctx, because a ctx is part of the key by which Statics.mk
+   remembers its answers, under polymorphic compare: what depends on the lookups
+   made so far must not be in it. */
+let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
+let rec names_of = (entries: list(entry)): names =>
+  switch (entries) {
+  | [] => no_names
+  | [_, ..._] =>
+    PhysMemo.find_or_add(
+      names_of_list,
+      entries,
+      ~compute=() => {
+        let (newest, older) = List.split_n(entries, stride);
+        List.fold_right(newest, ~init=names_of(older), ~f=add_name);
+      },
+    )
   };
-};
 
-let extend = extend_within(~max_recent);
-
-let of_entries = (~use_mode=None, entries: list(entry)): t =>
-  List.fold_right(
-    entries,
-    ~init={
-      ...empty,
-      use_mode,
-    },
-    ~f=(entry, ctx) =>
-    extend(ctx, entry)
-  );
-
-/* A ctx is written without its index, which reading it makes again. */
+/* A ctx is written without its size. */
 module Written = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -257,7 +230,7 @@ let extend_alias =
     },
   );
 
-/* The first recent entry for which ENTRY answers, or else what OLDER does. */
+/* The newest entry for which ENTRY answers, or else what OLDER does. */
 let lookup_first =
     (ctx: t, ~entry: entry => option('a), ~older: names => option('a))
     : option('a) => {
@@ -269,9 +242,9 @@ let lookup_first =
       | Some(_) as found => found
       }
     | []
-    | [_, ..._] => older(ctx.index.older)
+    | [_, ..._] => older(names_of(entries))
     };
-  go(ctx.entries, ctx.index.recent);
+  go(ctx.entries, ctx.size mod stride);
 };
 
 let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
@@ -395,12 +368,12 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) => {
     | [_, ...rest] when recent > 0 => go(rest, recent - 1)
     | []
     | [_, ..._] =>
-      switch (Maps.StringMap.find(ctx.index.older.terms, name)) {
+      switch (Maps.StringMap.find(names_of(entries).terms, name)) {
       | Some({ ctrs, _ }) => ctrs
       | None => []
       }
     };
-  go(ctx.entries, ctx.index.recent);
+  go(ctx.entries, ctx.size mod stride);
 };
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
@@ -492,11 +465,7 @@ let retail = (~from: t, ~onto: t): (t => option(t)) => {
         let r =
           switch (entries) {
           | [] => None
-          | [e, ...rest] =>
-            Option.map(
-              go(rest),
-              ~f=extend_within(~max_recent=max_recent_retailed, _, e),
-            )
+          | [e, ...rest] => Option.map(go(rest), ~f=extend(_, e))
           };
         PhysEntries.add(memo, entries, r);
         r;
@@ -604,60 +573,8 @@ let add_ctrs_with_params =
   );
 };
 
-/* NAMES with OLD, one of the entries it was made from, replaced by REPLACEMENT,
-   which has the same names. */
-let replace_name = (names: names, old: entry, replacement: entry): names =>
-  switch (old, replacement) {
-  | (VarEntry(old), VarEntry(v)) =>
-    switch (Maps.StringMap.find(names.terms, old.name)) {
-    | Some({ var: Some(newest), _ } as named) when phys_equal(newest, old) =>
-      let data = {
-        ...named,
-        var: Some(v),
-      };
-      {
-        ...names,
-        terms: Maps.StringMap.set(names.terms, ~key=old.name, ~data),
-      };
-    | Some(_)
-    | None => names
-    }
-  | (ConstructorEntry(old), ConstructorEntry(c)) =>
-    let terms =
-      Maps.StringMap.change(
-        names.terms,
-        old.name,
-        ~f=
-          Option.map(~f=named =>
-            {
-              ...named,
-              ctrs:
-                List.map(named.ctrs, ~f=c' => phys_equal(c', old) ? c : c'),
-            }
-          ),
-      );
-    {
-      ...names,
-      terms,
-    };
-  | (TVarEntry(old), TVarEntry(v)) =>
-    let replace = (tvars, name) =>
-      TyVarMap.change(
-        tvars,
-        name,
-        ~f=Option.map(~f=newest => phys_equal(newest, old) ? v : newest),
-      );
-    {
-      ...names,
-      tvars: replace(names.tvars, old.name),
-      tvars_in_term: replace(names.tvars_in_term, old.in_term),
-    };
-  | (VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), _) => names
-  };
-
 let retype = (ctx: t, ~init: 'acc, ~f): t => {
-  let older = ref(ctx.index.older);
-  let rec go = (acc, recent, entries: list(entry)) =>
+  let rec go = (acc, entries: list(entry)) =>
     switch (entries) {
     | [] => entries
     | [e, ...rest] =>
@@ -683,20 +600,12 @@ let retype = (ctx: t, ~init: 'acc, ~f): t => {
         | (None, _) => e
         };
       let kept = phys_equal(e, e');
-      if (recent <= 0 && !kept) {
-        older := replace_name(older^, e, e');
-      };
-      let rest' = go(acc, recent - 1, rest);
+      let rest' = go(acc, rest);
       kept && phys_equal(rest, rest') ? entries : [e', ...rest'];
     };
-  let entries = go(init, ctx.index.recent, ctx.entries);
   {
     ...ctx,
-    entries,
-    index: {
-      ...ctx.index,
-      older: older^,
-    },
+    entries: go(init, ctx.entries),
   };
 };
 
@@ -706,13 +615,13 @@ let newest = (ctx: t, count: int): t =>
 
 let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   // NOTE: does not check that the prefix is an actual prefix
-  let count = ctx.index.size - prefix_ctx.index.size;
+  let count = ctx.size - prefix_ctx.size;
   count < 0 ? None : Some(newest(ctx, count));
 };
 
 /* Precondition: ctx_after is ctx_before plus some new bindings */
 let added_bindings = (ctx_after: t, ctx_before: t): t =>
-  newest(ctx_after, ctx_after.index.size - ctx_before.index.size);
+  newest(ctx_after, ctx_after.size - ctx_before.size);
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, renamed apart or not. */

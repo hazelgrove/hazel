@@ -39,20 +39,16 @@ type entry =
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
-/* What the lookups below answer from, whatever the length of the ctx. */
-type index;
-/* Private, as the index has to agree with the entries: build one with
-   `extend` and the functions below. It is written without its index. */
+/* Private, as the size has to agree with the entries: build one with `extend`
+   and the functions below. It is written without its size. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode),
     entries: list(entry),
-    index,
+    size: int,
   };
 let empty: t;
-/* The same ctx, looked up in at once. For one that many will extend. */
-let index_all: t => t;
 /* The ctx of these entries, the newest first. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let extend: (t, entry) => t;

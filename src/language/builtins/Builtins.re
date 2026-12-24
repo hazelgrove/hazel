@@ -38,8 +38,8 @@ let ctx_entries =
       BuiltinsColorScheme.type_aliases,
     );
 
-/* Made once: every statics ctx extends it, and shares its index. */
-let builtins_ctx = Ctx.of_entries(ctx_entries) |> Ctx.index_all;
+/* Made once: every statics ctx extends it, and shares the names of its entries. */
+let builtins_ctx = Ctx.of_entries(ctx_entries);
 
 let ctx_init: option(Operators.mode) => Ctx.t =
   Ctx.set_use_mode(builtins_ctx);

@@ -285,7 +285,6 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
             same_entries("set_use_mode", Ctx.set_use_mode(_, Some(Float))),
           ),
         ),
-        (1, return(same_entries("index_all", Ctx.index_all))),
         (
           1,
           return(
