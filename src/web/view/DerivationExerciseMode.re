@@ -206,7 +206,8 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh;
+    | Refresh
+    | RefreshStatics;
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -283,49 +284,57 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action)) =>
+    | Editor(pos, cell_action) =>
+      /* An edit or late worker result may name a cell that a tree-shape edit
+         removed, or an abbreviation leaf (which has no cell); drop it. */
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
-        let editor =
-          DerivationExercise.main_editor_of_state(
-            ~selection=pos,
-            model.editors,
-          );
-        let* new_cell =
-          CellEditor.Update.update(
-            ~settings,
-            ~mode=
-              Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
-                ? Editable : ReadOnly,
-            MainEditor(action),
-            CellEditor.Model.with_editor(editor, cell),
-          );
-        {
-          ...model,
-          pos,
-          editors:
-            DerivationExercise.put_main_editor(
+        let mode: CellEditor.Update.mode =
+          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
+            ? Editable : ReadOnly;
+        switch (cell_action) {
+        | MainEditor(_) =>
+          let editor =
+            DerivationExercise.main_editor_of_state(
               ~selection=pos,
               model.editors,
-              new_cell.editor.editor,
-            ),
-          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
+            );
+          /* Update the cell's own model, not a fresh one: statics, dynamics
+             and the context menu live there, and actions like completion,
+             go-to-definition and the context menu read and write them. */
+          let* new_cell =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode,
+              cell_action,
+              CellEditor.Model.with_editor(editor, cell),
+            );
+          {
+            ...model,
+            pos,
+            editors:
+              DerivationExercise.put_main_editor(
+                ~selection=pos,
+                model.editors,
+                new_cell.editor.editor,
+              ),
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
+        | ResultAction(_) =>
+          let* new_cell =
+            CellEditor.Update.update(~settings, ~mode, cell_action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         };
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      /* A result computed before a tree-shape edit may name a cell that is
-         gone; drop it, as calculate re-evaluates the current cells. */
-      switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-      | None => Updated.return_quiet(model)
-      | Some(cell) =>
-        let* new_cell = CellEditor.Update.update(~settings, action, cell);
-        {
-          ...model,
-          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
-        };
-      }
-    | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
+    | RefreshStatics =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
@@ -355,6 +364,10 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
+        schedule_action(RefreshStatics)
+      );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -379,6 +392,7 @@ module Update = {
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
+               ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
