@@ -68,28 +68,25 @@ let of_int = (n: int): t => (
    names hash alike only if they are the same name. */
 let interned: Hashtbl.t(string, int) =
   Hashtbl.create(~size=256, (module String));
-let of_string = (s: string): t =>
-  of_int(
-    switch (Hashtbl.find(interned, s)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned);
-      Hashtbl.set(interned, ~key=s, ~data=n);
-      n;
-    },
-  );
 let interned_tyvars: Hashtbl.t(TyVar.t, int) =
   Hashtbl.create(~size=256, (module TyVar));
-let of_tyvar = (x: TyVar.t): t =>
+/* It only goes up, so no number is given again when the tables start over
+   ([start_over]). */
+let next_number = ref(0x100000);
+let number = (table: Hashtbl.t('name, int), name: 'name): t =>
   of_int(
-    switch (Hashtbl.find(interned_tyvars, x)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned_tyvars);
-      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
-      n;
-    },
+    Hashtbl.find_or_add(
+      table,
+      name,
+      ~default=() => {
+        let n = next_number^;
+        next_number := n + 1;
+        n;
+      },
+    ),
   );
+let of_string: string => t = number(interned);
+let of_tyvar: TyVar.t => t = number(interned_tyvars);
 let tag = (n: int): t => of_int(n * 1009 + 17);
 /* The fold starts from the tag and the number of parts, so two arities are
    apart before the first part. Otherwise a parent's running hash can equal
@@ -113,13 +110,14 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
-let table: Lazy.t(Js.Unsafe.any) =
+let new_table = (): Lazy.t(Js.Unsafe.any) =>
   lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
+let table: ref(Lazy.t(Js.Unsafe.any)) = ref(new_table());
 
 let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
   let v: Js.Optdef.t(option(t)) =
     Js.Unsafe.meth_call(
-      Lazy.force(table),
+      Lazy.force(table^),
       "get",
       [|Js.Unsafe.inject(ty)|],
     );
@@ -128,7 +126,7 @@ let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
 let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
   ignore(
     Js.Unsafe.meth_call(
-      Lazy.force(table),
+      Lazy.force(table^),
       "set",
       [|Js.Unsafe.inject(ty), Js.Unsafe.inject(h)|],
     ),
@@ -227,4 +225,20 @@ and tpat = (p: TermBase.TPat.t): option(t) =>
   | EmptyHole => Some(tag(22))
   | Invalid(s) => Some(combine(23, [of_string(s)]))
   | MultiHole(_) => None
+  };
+
+/* How many names are numbered before the tables start over. A program has some
+   thousands; every name typed on the way to it, and every binder that was ever
+   in it, is one more. */
+let names_kept = 50_000;
+let names_known = (): int =>
+  Hashtbl.length(interned) + Hashtbl.length(interned_tyvars);
+
+let start_over = (): unit =>
+  if (names_known() > names_kept) {
+    Hashtbl.clear(interned);
+    Hashtbl.clear(interned_tyvars);
+    /* a name in a type hashed before would have another number than in its copy
+       hashed after, and types are told apart by their hashes */
+    table := new_table();
   };
