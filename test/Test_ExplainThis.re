@@ -890,6 +890,8 @@ let number_pat_form_keeps_size = () => {
          | Web.ExplainThisForm.FloatPat
          | Web.ExplainThisForm.IntPat =>
            Some(Printer.of_segment(~holes="?", d.form.syntactic_form))
+         /* This looks for the number pattern's form; no other form is it,
+            including any added later. */
          | _ => None
          }
        );
