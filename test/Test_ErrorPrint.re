@@ -148,6 +148,49 @@ let unknown_entry_tests = (
         "; missing label a",
       )
     ),
+    test_case("fault inside a polymorphic type", `Quick, () =>
+      check_has(
+        "let f : poly T -> (b=T, a=T) = ? in "
+        ++ "let g : poly T -> ((?), a=T) = f in g",
+        "Expecting type poly T -> (?, a=T) but got "
+        ++ "inconsistent type poly T -> (b=T, a=T); "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
+    test_case("fault inside a sum type", `Quick, () =>
+      check_has(
+        "let x : + ? + Z + A((b=Int, a=Int)) = ? in "
+        ++ "let y : + ? + Z + A(((?), a=Int)) + B(Int) = x in y",
+        "Expecting type + ? + Z+ A((?, a=Int))+ B(Int) but got "
+        ++ "inconsistent type + ? + Z+ A((b=Int, a=Int)); "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
+    test_case("fault inside two recursive types", `Quick, () =>
+      check_has(
+        "type T = (((?), a=Int), T) in "
+        ++ "type U = ((b=Int, a=Int), U) in "
+        ++ "let x : ((?, a=Int), U) = ? in let y : T = x in y",
+        "Expecting type T but got inconsistent type ((?, a=Int), U); "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
+    test_case("fault inside an expected recursive type", `Quick, () =>
+      check_has(
+        "type T = (((?), a=Int), T) in "
+        ++ "let x : ((b=Int, a=Int), ?) = ? in let y : T = x in y",
+        "Expecting type T but got inconsistent type ((b=Int, a=Int), ?); "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
+    test_case("fault inside an actual recursive type", `Quick, () =>
+      check_has(
+        "type T = ((b=Int, a=Int), T) in "
+        ++ "let x : T = ? in let y : (((?), a=Int), ?) = x in y",
+        "Expecting type ((?, a=Int), ?) but got inconsistent type T; "
+        ++ "unexpected label b; no labels were expected",
+      )
+    ),
   ],
 );
 
