@@ -153,6 +153,31 @@ let check_hidden_result = () => {
   );
 };
 
+let check_result_hidden_by_settings = () => {
+  let settings = {
+    ...Web.Settings.Model.init.core,
+    dynamics: false,
+  };
+  let cell =
+    cached_result_cell()
+    |> Web.CellEditor.Update.calculate(
+         ~settings, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+         x
+       );
+  let cursor =
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "evaluation off hides cursor editor",
+    false,
+    Option.is_some(cursor.editor),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -217,6 +242,11 @@ let tests = (
       "a failed run says nothing of the last result's editor",
       `Quick,
       check_hidden_result,
+    ),
+    test_case(
+      "with evaluation off, nothing is said of the last result's editor",
+      `Quick,
+      check_result_hidden_by_settings,
     ),
   ],
 );
