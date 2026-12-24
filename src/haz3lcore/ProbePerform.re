@@ -720,7 +720,7 @@ let go =
       };
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
-    SampleFocusPerform.toggle_pin_call(z, call_stack, None);
+    SampleFocusPerform.toggle_pin_call(z, call_stack);
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])

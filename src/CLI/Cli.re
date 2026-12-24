@@ -232,8 +232,8 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
-    | _ => None
+    | [{ hint, _ }, ..._] => hint
+    | [] => None
     };
 
   /* Skip passing tests unless verbose */

@@ -3,10 +3,20 @@
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
 }
-// Js_of_ocaml reads document once, as its module initializes. Drawing the code
-// editor adds listeners to both (MenuListener), which no test needs to fire.
-globalThis.document ??= {addEventListener: () => {}};
-globalThis.addEventListener ??= () => {};
+// An empty page. js_of_ocaml keeps `document` as it is when the test bundle
+// loads, so it has to exist by then for tests to build views that attach
+// listeners to it; a test that needs elements on the page puts them in.
+if (typeof document === "undefined") {
+  globalThis.addEventListener ??= () => {};
+  globalThis.HTMLElement ??= class HTMLElement {};
+  globalThis.document = {
+    addEventListener: () => {},
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    activeElement: null,
+  };
+}
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

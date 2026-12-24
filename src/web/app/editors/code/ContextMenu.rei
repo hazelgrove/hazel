@@ -32,6 +32,8 @@ module WithContext: {
     option(Ui_effect.t(unit));
 };
 
+/* The DOM id of the menu. */
+let element_id: string;
 let view:
   (
     ~key_label: ShortcutAction.t => option(string),

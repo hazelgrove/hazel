@@ -89,6 +89,7 @@ let probe = (): H.t => {
     rich_model: None,
     auto_rich_on: false,
     auto_unbounded: false,
+    editor_active: true,
     p_info,
   };
   node([
