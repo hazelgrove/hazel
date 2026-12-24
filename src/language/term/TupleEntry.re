@@ -545,6 +545,17 @@ let eq_ids = (entries: list(t('e))): list(Id.t) =>
     entries,
   );
 
+/* The value of the entry whose `=` tile has the id */
+let value_at_eq = (id: Id.t, entries: list(t('e))): option('e) =>
+  List.find_map(
+    ~f=
+      fun
+      | Grammar.Labeled(eq: IdTagged.IdTag.t, _, v) =>
+        List.mem(eq.ids, id, ~equal=Id.equal) ? Some(v) : None
+      | Unlabeled(_) => None,
+    entries,
+  );
+
 /* The entries with their values replaced, in order */
 let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
   List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));

@@ -273,6 +273,11 @@ let core_mark_err_view =
     | IsMulti => [text("Broken expression")]
 
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
+    | ModuleExtraMembers(names) =>
+      parts_view(
+        ~view_type,
+        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
+      )
     | DuplicateLabel(name, _) => [
         text("Duplicate Label:"),
         label_view(name),
@@ -316,7 +321,6 @@ let core_mark_err_view =
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
     | ModuleMissingMembers(_)
-    | ModuleExtraMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
@@ -1529,6 +1533,13 @@ let tpat_view =
         ])
       | DuplicateVar(name, _) =>
         div_err([text("Duplicate type variable"), code(name)])
+      | ModuleExtraMembers(names) =>
+        div_err(
+          parts_view(
+            ~view_type,
+            Haz3lcore.ErrorPrint.module_extra_members_parts(names),
+          ),
+        )
       | BuiltinError(_)
       | Free(_)
       | IsBadPartialAp(_)
@@ -1568,7 +1579,6 @@ let tpat_view =
       | ExpectedStringLiteral
       | IsMulti
       | ModuleMissingMembers(_)
-      | ModuleExtraMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
@@ -1582,6 +1592,9 @@ let tpat_view =
     }
   };
 };
+
+let duplicate_label_view = name =>
+  div_err([text("Duplicate Label:"), label_view(name)]);
 
 let label_info_view =
     (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
@@ -1634,8 +1647,7 @@ let label_info_view =
       text(" is not part of the expected labels: "),
       ...List.map(expected, ~f=label_view),
     ])
-  | Some(DuplicateLabel(name, _)) =>
-    div_err([text("Duplicate Label:"), label_view(name)])
+  | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
   | Some(LabelNotFound(name, labels)) =>
     div_err(
       parts_view(Haz3lcore.ErrorPrint.label_not_found_parts(name, labels)),
@@ -1798,6 +1810,21 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
+let mpat_view = (~globals, ~ctx, cls: Cls.t, marks: list(Mark.t)) =>
+  switch (Mark.highest(marks)) {
+  | None => div_ok([text(Cls.show(cls))])
+  | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
+  | Some(ModuleExtraMembers(names)) =>
+    div_err(
+      parts_view(
+        ~view_type=view_type(~globals, ~ctx),
+        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
+      ),
+    )
+  /* The only other mark statics puts on a module's name. */
+  | Some(_) => div_err([text("Invalid module name")])
+  };
+
 let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
@@ -1806,7 +1833,8 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({ cls, marks, ctx, _ }) =>
+    wrapper(mpat_view(~globals, ~ctx, cls, marks))
   | InfoLabel(info) => wrapper(label_info_view(~globals, info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

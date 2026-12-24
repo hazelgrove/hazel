@@ -56,6 +56,8 @@ module Print = {
     segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 
+  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
+    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
   let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
@@ -69,7 +71,20 @@ type part =
   | Label(string)
   | Type(Typ.t);
 
-let string_of_parts = (parts: list(part)): string =>
+let string_of_parts = (~ctx=Ctx.empty, parts: list(part)): string => {
+  let shown =
+    Typ.show_vars_in(
+      ~ctx,
+      List.filter_map(
+        parts,
+        ~f=
+          fun
+          | Type(ty) => Some(ty)
+          | Text(_)
+          | Code(_)
+          | Label(_) => None,
+      ),
+    );
   parts
   |> List.map(
        ~f=
@@ -77,9 +92,10 @@ let string_of_parts = (parts: list(part)): string =>
          | Text(s)
          | Code(s)
          | Label(s) => s
-         | Type(ty) => Print.typ(ty),
+         | Type(ty) => Print.typ_among(shown, ty),
      )
   |> String.concat(~sep="");
+};
 
 let codes = (names: list(Var.t)): list(part) =>
   List.intersperse(
@@ -195,8 +211,11 @@ let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
 let member_not_found_string = (what, not_found) =>
   string_of_parts(member_not_found_parts(what, not_found));
 
-let type_member_mismatch_string = (name, ~expected, ~actual) =>
-  string_of_parts(type_member_mismatch_parts(name, ~expected, ~actual));
+let type_member_mismatch_string = (~ctx, name, ~expected, ~actual) =>
+  string_of_parts(
+    ~ctx,
+    type_member_mismatch_parts(name, ~expected, ~actual),
+  );
 
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
@@ -224,6 +243,8 @@ let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
   | BadLabel(_) => "Invalid label"
+  | ModuleExtraMembers(names) =>
+    string_of_parts(module_extra_members_parts(names))
   | InvalidLabel(name, []) =>
     prn(
       "Unexpected label %s; no labels were expected",
@@ -244,7 +265,7 @@ let core_mark_string =
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
-  | CompareFun(c) => string_of_parts(compare_fun_parts(c))
+  | CompareFun(c) => string_of_parts(~ctx, compare_fun_parts(c))
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
@@ -284,7 +305,6 @@ let core_mark_string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -361,20 +381,23 @@ let exp_mark_to_string =
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
       "All entries in the argument must have labels, but some were not provided: %s",
-      Print.typ(ty),
+      Print.typ_in(ctx, ty),
     )
   | BuiltinError(AtLeast2Arguments) => "Must have 2 or more direct arguments"
   | BuiltinError(Exactly2Arguments) => "Must have exactly 2 direct arguments"
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
-    prn("Pivot column must be a string, but got: %s", Print.typ(ty))
+    prn("Pivot column must be a string, but got: %s", Print.typ_in(ctx, ty))
   | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
-      Print.typ(bad_typ),
+      Print.typ_in(ctx, bad_typ),
     )
   | BadTrivAp(ty) =>
-    prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
+    prn(
+      "Function argument type \"%s\" inconsistent with ()",
+      Print.typ_in(ctx, ty),
+    )
   | DotOperatorRequiresTuple =>
     string_of_parts(dot_requires_module_or_tuple_parts)
   | ExpectedStringLiteral => "Expected a string literal"
@@ -382,7 +405,10 @@ let exp_mark_to_string =
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
-    prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
+    prn(
+      "Theorem pattern is not of the form p : t, got %s",
+      Print.typ_in(ctx, typ),
+    )
   | LabelNotFound(name, labels) =>
     string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
@@ -394,7 +420,7 @@ let exp_mark_to_string =
   | ModuleMemberIsType(name) =>
     string_of_parts(module_member_is_type_parts(name))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
-    type_member_mismatch_string(name, ~expected, ~actual)
+    type_member_mismatch_string(~ctx, name, ~expected, ~actual)
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
@@ -465,22 +491,22 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
-    prn("Expected a constructor, found type %s", Print.typ(ty))
+    prn("Expected a constructor, found type %s", Print.typ_in(ctx, ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
-  | TypWantProduct(ty) => string_of_parts(want_product_parts(ty))
+  | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       TypExpectation.module_member_to_string(member),
       not_found,
     )
   | TypWantModule({ name, typ }) =>
-    string_of_parts(want_module_parts(name, typ))
+    string_of_parts(~ctx, want_module_parts(name, typ))
   | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
-    type_member_mismatch_string(name, ~expected, ~actual)
+    type_member_mismatch_string(~ctx, name, ~expected, ~actual)
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
     prn(
       "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
@@ -612,6 +638,8 @@ let tpat_mark_string: Mark.t => string =
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | ModuleExtraMembers(names) =>
+    string_of_parts(module_extra_members_parts(names))
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>
     prn(
@@ -628,7 +656,6 @@ let tpat_mark_string: Mark.t => string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
@@ -717,6 +744,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
+  /* So has a module's name. */
+  | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
@@ -728,7 +757,6 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(m) => sig_mark_string(m)
     | None => "(static error)"
     }
-  | InfoMPat(_)
   | Secondary(_) => "(static error)"
   };
 
@@ -739,6 +767,13 @@ let term_string_of: Info.t => string =
   fun
   | InfoDrv({ term, _ }) => Print.term(Drv(term))
   | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  /* As it is written, without the label it is inferred to have. */
+  | InfoPat({
+      label_inference:
+        Some(SingletonLabelInference({ pre_labeled_info: written, _ })),
+      _,
+    }) =>
+    Print.term(Pat(written.user_term))
   | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
   | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
   | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))

@@ -4465,7 +4465,7 @@ let test_module_sig_names_type_in_scope =
    is reported, on the two nodes that report it with no outer [T] either. */
 let test_sig_annotation_not_captured_by_module_item =
   reports_errors(
-    2,
+    1,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
@@ -4484,18 +4484,17 @@ let test_module_sig_of_variable_checked =
     {|type T = Int in let m = { let x = true } in module M : { let x : T } = m in M.x + 1|},
   );
 
-/* Of the two below, the module's own type is reported, on the two nodes that
-   report a member the signature does not declare. */
+/* Of the two below, the module's own type is reported, at its name. */
 let test_module_sig_not_captured_by_own_type =
   reports_errors(
-    2,
+    1,
     "A module's signature does not name the module's own type",
     {|type T = Int in module M : { let x : T } = { type T = Bool; let x = 1 } in M.x + 1|},
   );
 
 let test_module_sig_checked_beside_own_type =
   reports_errors(
-    3,
+    2,
     "A module's member is checked at the type its signature names, not at the module's own",
     {|type T = Int in module M : { let x : T } = { type T = Bool; let x = true } in M.x + 1|},
   );
@@ -4638,6 +4637,74 @@ let closed_output_tests = [
     {|module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y|},
   ),
 ];
+
+let test_module_reordered_members_match_sig =
+  Alcotest.test_case(
+    "A module's members match its signature regardless of order", `Quick, () =>
+    List.iter(
+      [
+        {|module M : { let x : Int; let y : Bool } = { let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module M : { let x : Int; let y : Bool } = { let x = "first"; let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module Outer : { module A : { let x : Int }; module B : { let y : Bool } } = { module B = { let y = true }; module A = { let x = 1 } } in (Outer.A.x, Outer.B.y)|},
+        {|let f = fun (m : { let x : Int; let y : Bool }) -> (m.x, m.y) in f({ let y = true; let x = 1 })|},
+      ],
+      ~f=src =>
+      Alcotest.check(
+        Alcotest.int,
+        src,
+        0,
+        src |> parse_exp |> statics |> errors |> List.length,
+      )
+    )
+  );
+
+let test_name_twice_in_sig =
+  Alcotest.test_case(
+    "A name twice in a signature is an error at the second, whatever it names",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "{ let x : Int; let x : Bool }",
+        "{ let x : Int; module x : { let a : Bool } }",
+        "{ module x : { let a : Bool }; let x : Int }",
+        "{ module x : { let a : Int }; module x : { let a : Bool } }",
+      ],
+      ~f=signature => {
+        let exp =
+          parse_exp("module M : " ++ signature ++ " = { let x = ? } in M");
+        let second = ref([]);
+        ignore(
+          Language.TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, ty) => {
+                switch (ty.term) {
+                | Sig(Open([_, item])) =>
+                  second := [Language.Sig.rep_id(item)]
+                /* Only the signature has two items. */
+                | _ => ()
+                };
+                continue(ty);
+              },
+            exp,
+          ),
+        );
+        Alcotest.(
+          check(
+            list(pair(testable(Util.Id.pp, Util.Id.equal), list(string))),
+          )
+        )(
+          signature,
+          List.map(second^, ~f=id => (id, ["SigDuplicateMember"])),
+          statics(exp)
+          |> errors
+          |> List.map(~f=((id, marks)) =>
+               (id, List.map(marks, ~f=Language.Mark.Variants.to_name))
+             ),
+        );
+      },
+    )
+  );
 
 let tests = (
   "Statics.Modules",
@@ -4997,6 +5064,8 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_module_items_sharing_an_id,
+    test_module_reordered_members_match_sig,
+    test_name_twice_in_sig,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

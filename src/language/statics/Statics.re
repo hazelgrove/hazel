@@ -3638,9 +3638,9 @@ and uexp_to_info_map =
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
       /* [syn_items] are the members with what is marked in one, or not known of
          one, as the signature has it. */
-      let (syn_items, marks, fits_without_marked) =
+      let (syn_items, marks, fits_without_marked, m) =
         switch (ana_items) {
-        | None => (have_items, [], false)
+        | None => (have_items, [], false, m)
         | Some(ana_items) =>
           /* A hole among the items may bind the missing members: assume
              them. */
@@ -3662,11 +3662,12 @@ and uexp_to_info_map =
                 ],
               );
             };
-          let extra_marks =
-            switch (ModuleHelpers.extra_members(~ana_items, have_items)) {
-            | [] => []
-            | names => [Mark.ModuleExtraMembers(names)]
-            };
+          let (extra_marks, m) =
+            ModuleHelpers.mark_extra_members(
+              items,
+              ModuleHelpers.extra_members(~ana_items, have_items),
+              m,
+            );
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
@@ -3684,6 +3685,7 @@ and uexp_to_info_map =
             sealed,
             missing_marks @ extra_marks,
             Typ.is_consistent(ctx, ana, as_sig(without_marked)),
+            m,
           );
         };
       add(
@@ -3757,8 +3759,9 @@ and uexp_to_info_map =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
-  /* A literal with labels of its own is not lifted: ana goes down to it, and
-     any other branch is lifted by itself. */
+  /* A literal with labels of its own is not lifted, nor a module that is
+     written out: ana goes down to it, and any other branch is lifted by
+     itself. */
   | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
     let missing =
       LabeledTupleStaticsHelpers.(
@@ -6199,6 +6202,7 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
+        marks: [],
       }),
       m,
     );

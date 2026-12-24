@@ -482,23 +482,99 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
     items,
   );
 
-/* Members the module exports that the analyzed signature does not declare;
-   none when a hole item in the signature could declare them. */
+/* Whether a module written out has a member that its signature lacks is asked
+   as of an entry of a tuple that is written out (check_label): of its values
+   beside the signature's, and of its types beside those. */
 let extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Var.t) =>
+    (~ana_items: list(Sig.t), have: list(Sig.t))
+    : (list(Var.t), list(Var.t)) =>
   if (Sig.has_hole_item(ana_items)) {
-    [];
+    ([], []);
   } else {
     let have = Sig.members(have);
     let want = Sig.members(ana_items);
-    let extra_values =
-      Sig.value_names(have)
-      |> List.filter(~f=x => Option.is_none(Sig.find_value(want, x)));
-    let extra_types =
-      Sig.type_names(have)
-      |> List.filter(~f=t => Option.is_none(Sig.find_type_def(want, t)));
-    extra_values @ extra_types;
+    let beside = (~wanted, names) => {
+      let expected_labels =
+        Some({
+          LabeledTupleStaticsHelpers.names: wanted,
+          set: String.Set.of_list(wanted),
+        });
+      List.filter(names, ~f=name =>
+        LabeledTupleStaticsHelpers.check_label(
+          ~expected_labels,
+          ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+          Label.temp(Label(name)),
+        )
+        |> (marks => !List.is_empty(marks))
+      );
+    };
+    (
+      beside(~wanted=Sig.value_names(want), Sig.value_names(have)),
+      beside(~wanted=Sig.type_names(want), Sig.type_names(have)),
+    );
   };
+
+/* Where the module binds the member of a name: in the last item that has one of
+   that name, the one exported. None for a member that has run, which has no
+   pattern. */
+let value_binding = (items: list(Mod.t), x: Var.t): option(Id.t) => {
+  let in_pat = (x, p: Pat.t) =>
+    List.find(Pat.bindings(p), ~f=({ name, _ }: Binding.t) =>
+      String.equal(name, x)
+    )
+    |> Option.map(~f=({ id, _ }: Binding.t) => id);
+  List.find_map(List.rev(items), ~f=(item: Mod.t) =>
+    switch (item.term) {
+    | ModLet(p, _) => in_pat(x, Pat.binder(p))
+    | ModRenamed(labels, p, _) =>
+      List.Assoc.find(labels, x, ~equal=String.equal)
+      |> Option.bind(~f=bound => in_pat(bound, p))
+    | ModuleMod(mp, _) =>
+      Option.equal(String.equal, MPat.name(mp), Some(x))
+        ? MPat.name_id(mp) : None
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModVal(_) => None
+    }
+  );
+};
+
+let type_binding = (items: list(Mod.t), name: Var.t): option(Id.t) =>
+  List.find_map(List.rev(items), ~f=(item: Mod.t) =>
+    switch (item.term) {
+    | ModType(tpat, _) =>
+      TPat.head_name_of(tpat)
+      |> Option.filter(~f=x => String.equal(TyVar.written(x), name))
+      |> Option.map(~f=_ => TPat.rep_id(tpat))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_)
+    | ModRenamed(_)
+    | ModuleMod(_)
+    | ModExp(_)
+    | ModVal(_) => None
+    }
+  );
+
+let mark_extra_members =
+    (items: list(Mod.t), (values, types), m: StaticsBase.Map.t)
+    : (list(Mark.t), StaticsBase.Map.t) => {
+  let mark = (binding, (unplaced, m), name) =>
+    switch (binding(items, name)) {
+    | Some(id) => (
+        unplaced,
+        StaticsBase.append_mark_at(m, id, [ModuleExtraMembers([name])]),
+      )
+    | None => (unplaced @ [name], m)
+    };
+  let acc = List.fold(values, ~init=([], m), ~f=mark(value_binding));
+  let (unplaced, m) = List.fold(types, ~init=acc, ~f=mark(type_binding));
+  (List.is_empty(unplaced) ? [] : [Mark.ModuleExtraMembers(unplaced)], m);
+};
 
 /* The module's type under the signature it is checked against: each
    member [checked] against the signature on its item at the type

@@ -122,9 +122,11 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
         | InfoLabel(info) =>
           Web.CursorInspector.label_info_view(~globals, info)
-        | InfoPat(_)
+        | InfoPat({ cls, message, _ } as ip) =>
+          Web.CursorInspector.pat_view(~globals, cls, message, ip)
+        | InfoMPat({ cls, marks, ctx, _ }) =>
+          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, marks)
         | InfoDrv(_)
-        | InfoMPat(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
         }
@@ -466,70 +468,60 @@ let tests = (
   "CursorInspector",
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
-    /* A member mismatch beside missing or extra members reads as
-       ErrorPrint has it, joined by "; " (#2493/F37). */
     test_case(
-      "a module's missing and extra members read as one message",
+      "a module says what it lacks, and a member too many is named at its name",
       `Quick,
       () => {
-        let module_info =
-          find(
-            infos(
-              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
-            ),
-            ~f=info =>
-            switch (info) {
-            | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
-            | _ => false
-            }
+        let shows = (program, ~is_at, substrings) => {
+          let info = find(infos(program), ~f=is_at);
+          List.iter(
+            [false, true],
+            ~f=sidebar => {
+              let shown = ref("");
+              ignore(inspect(~sidebar, ~text_out=shown, info));
+              List.iter(substrings, ~f=substring =>
+                check(
+                  bool,
+                  (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+                  true,
+                  String.is_substring(shown^, ~substring),
+                )
+              );
+            },
           );
-        List.iter(
-          [false, true],
-          ~f=sidebar => {
-            let shown = ref("");
-            ignore(inspect(~sidebar, ~text_out=shown, module_info));
-            check(
-              bool,
-              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
-              true,
-              String.is_substring(shown^, ~substring="signature: y ;")
-              && String.is_substring(shown^, ~substring="does not declare: z"),
-            );
-          },
+        };
+        let at_module: Info.t => bool =
+          fun
+          | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
+          | _ => false;
+        let at_name = (name, info: Info.t) =>
+          switch (info) {
+          | InfoPat({ user_term: { term: Var(x), _ }, _ })
+          | InfoMPat({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(x, name)
+          | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), name)
+          | _ => false
+          };
+        shows(
+          "let m : { let x : Int; let y : Int } = { let x = 1 } in m",
+          ~is_at=at_module,
+          ["signature: y"],
         );
-      },
-    ),
-    test_case(
-      "a module's members and member mismatch read as one message",
-      `Quick,
-      () => {
-        let module_info =
-          find(
-            infos(
-              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
-            ),
-            ~f=info =>
-            switch (info) {
-            | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
-            | _ => false
-            }
-          );
-        List.iter(
-          [false, true],
-          ~f=sidebar => {
-            let shown = ref("");
-            ignore(inspect(~sidebar, ~text_out=shown, module_info));
-            check(
-              bool,
-              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
-              true,
-              String.is_substring(shown^, ~substring="does not declare: z ;")
-              && String.is_substring(
-                   shown^,
-                   ~substring="inconsistent with expected type",
-                 ),
-            );
-          },
+        /* What a member of another type adds is joined to it by "; "
+           (#2493/F37). */
+        shows(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true",
+          ~is_at=at_module,
+          ["signature: y ;", "inconsistent with expected type"],
+        );
+        let too_many = "let m : { let x : Int } = { let x = 1; let z = 2; module N = {}; type U = Int } in m";
+        List.iter(["z", "N", "U"], ~f=name =>
+          shows(
+            too_many,
+            ~is_at=at_name(name),
+            ["does not declare: " ++ name],
+          )
         );
       },
     ),

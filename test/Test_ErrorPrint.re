@@ -571,6 +571,34 @@ let tests = [
     ],
   ),
   (
+    "ErrorPrint shadowed types",
+    [
+      test_case(
+        "a shadowed type is told apart in a message of one type, and in a proposition",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "id @< T~",
+          );
+          /* A module's name is not the type that has the same name. */
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
+            "id @< M.T >",
+          );
+        },
+      ),
+    ],
+  ),
+  (
     "ErrorPrint label errors",
     [
       test_case("a projected label missing from the tuple", `Quick, () =>

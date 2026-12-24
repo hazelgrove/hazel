@@ -79,8 +79,9 @@ signature declares, each value member must have the declared type (with the
 signature's own type members substituted) at its last definition — one a later
 item shadows is only synthesized — and each type member must be
 defined as the declared type. A member's type error is reported on its
-definition; missing members (`ModuleMissingMembers`) and extra members
-(`ModuleExtraMembers`) are reported on the module; a differing type member is
+definition; missing members (`ModuleMissingMembers`) are reported on the
+module, and each extra member (`ModuleExtraMembers`) at its name; a differing
+type member is
 reported on its definition type
 (`ModuleTypeMemberMismatch`). When one of the items is a hole (a hole item,
 or a binder with a hole where a member could be bound) it may still become the
@@ -250,8 +251,11 @@ After checking:
   `Typ.is_consistent`, as ordinary type checking does, including alias
   expansion, binder renaming, recursive unfolding and holes. A hole does not
   excuse an inconsistent part elsewhere in the definition.
-- `ModuleHelpers.missing_items` / `extra_members` produce
-  `Mark.ModuleMissingMembers` / `Mark.ModuleExtraMembers` on the module node.
+- `ModuleHelpers.missing_items` gives the module `Mark.ModuleMissingMembers`.
+  `mark_extra_members` gives each member that the signature lacks
+  `Mark.ModuleExtraMembers` at its name, in the last item that binds it; which
+  those are is asked as of a labeled tuple's entries
+  (`LabeledTupleStaticsHelpers.check_label`), of values and types apart.
   A hole in a binding position of the module stands in for the members it
   lacks, and a hole item in the signature for the members it does not
   declare; neither is reported.

@@ -1489,10 +1489,11 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Parens(def)
   | Projector(_, def)
   | Asc(def, _) => may_be_recursive(def)
-  | Tuple(entries) =>
+  | Tuple([_, ..._] as entries) =>
     List.for_all(entries, ~f=entry =>
       may_be_recursive(TupleEntry.value(entry))
     )
+  | Tuple([])
   | Dot(_)
   | Invalid(_)
   | EmptyHole
@@ -1532,6 +1533,251 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Module(_)
   | ModuleExp(_) => false
   };
+
+/* ctx where the names [tp] binds stay as they are written. */
+let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: name,
+          id: TPat.rep_id(TPat.unwrap_parens(b)),
+          kind: Abstract,
+          typ_kind: TypKind.of_param_count(arity),
+        },
+      )
+    | None => ctx
+    }
+  );
+
+/* The parameters of the declaration that [tp] is the head of, and its name. */
+let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+  switch (TPat.unwrap_parens(tp).term) {
+  | Param(head, params) => (head, params)
+  | Var(_)
+  | Tuple(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => (tp, [])
+  };
+
+/* ctx where the values [names] stay as they are written: a path may start at
+   one (`m` in `m.T`), and statics reads it where they are bound. */
+let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
+  List.fold(names, ~init=ctx, ~f=(ctx, x) =>
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name: TyVar.of_written(x),
+        id: Id.invalid,
+        typ: Unknown(Internal) |> temp,
+        custom_statics: None,
+      }),
+    )
+  );
+
+/* What is done with the types in an expression, each where ctx has the names
+   that the expression itself binds above it. */
+type in_exp = {
+  f_typ: (Ctx.t, t) => t,
+  /* The name of a `typfun`. */
+  f_binder: (Ctx.t, TPat.t) => Ctx.t,
+  /* The declaration `type tp = def`, and ctx below it. */
+  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+};
+/* The names are in scope where statics has them: a variable of a pattern in
+   the parts of the pattern after it too, and a function's in the function. */
+let map_types_in_exp =
+    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
+    : TermBase.Exp.t => {
+  let rec go = (ctx, exp) =>
+    TermBase.Exp.map_term(
+      ~f_exp=node(ctx),
+      ~f_typ=(_, ty) => f_typ(ctx, ty),
+      exp,
+    )
+  and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
+    | TypFun(tp, body, name) =>
+      let ctx = f_binder(ctx, tp);
+      (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
+    | TyAlias(tp, def, body) =>
+      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
+    | Fun(p, body, typ, name) =>
+      let (below, p) = pat(ctx, p);
+      let typ = Option.map(typ, ~f=f_typ(ctx));
+      (Fun(p, go(below, body), typ, name): TermBase.Exp.term) |> rewrap;
+    | Let(p, def, body) =>
+      let (below, p, def) = binding(ctx, p, def);
+      (Let(p, def, go(below, body)): TermBase.Exp.term) |> rewrap;
+    | ModuleExp(mp, def, body) =>
+      let (below, mp, def) = module_binding(ctx, mp, def);
+      (ModuleExp(mp, def, go(below, body)): TermBase.Exp.term) |> rewrap;
+    | Theorem(p, def, body) =>
+      let (below, p) = pat(ctx, p);
+      (Theorem(p, go(ctx, def), go(below, body)): TermBase.Exp.term)
+      |> rewrap;
+    | Forall(p, body) =>
+      let (below, p) = pat(ctx, p);
+      (Forall(p, go(below, body)): TermBase.Exp.term) |> rewrap;
+    | FixF(p, body, env) =>
+      let (below, p) = pat(ctx, p);
+      (FixF(p, go(below, body), env): TermBase.Exp.term) |> rewrap;
+    | Match(scrut, rules) =>
+      let rule = ((p, body)) => {
+        let (below, p) = pat(ctx, p);
+        (p, go(below, body));
+      };
+      let scrut = go(ctx, scrut);
+      (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
+    | Module(items) =>
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      (Module(items): TermBase.Exp.term) |> rewrap;
+    /* The forms above are the ones that bind type variables or values. */
+    | _ => continue(exp)
+    };
+  }
+  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+    let (term, rewrap) = IdTagged.unwrap(item);
+    let map = () =>
+      TermBase.Mod.map_term(
+        ~f_exp=node(ctx),
+        ~f_typ=(_, ty) => f_typ(ctx, ty),
+        item,
+      );
+    switch (term) {
+    | ModType(tp, def) =>
+      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
+    | ModLet(p, def) =>
+      let (below, p, def) = binding(ctx, p, def);
+      (below, (ModLet(p, def): TermBase.Mod.term) |> rewrap);
+    | ModRenamed(labels, p, def) =>
+      let (below, p, def) = binding(ctx, p, def);
+      (below, (ModRenamed(labels, p, def): TermBase.Mod.term) |> rewrap);
+    | ModuleMod(mp, def) =>
+      let (below, mp, def) = module_binding(ctx, mp, def);
+      (below, (ModuleMod(mp, def): TermBase.Mod.term) |> rewrap);
+    | ModVal(x, _) => (keep_values_written(ctx, [x]), map())
+    | ModExp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (ctx, map())
+    };
+  }
+  and pat = (ctx, p: TermBase.Pat.t): (Ctx.t, TermBase.Pat.t) => {
+    let (term, rewrap) = IdTagged.unwrap(p);
+    let (ctx, term): (Ctx.t, TermBase.Pat.term) =
+      switch (term) {
+      | Var(x) => (keep_values_written(ctx, [x]), term)
+      | Asc(inner, ty) =>
+        let ty = f_typ(ctx, ty);
+        let (ctx, inner) = pat(ctx, inner);
+        (ctx, Asc(inner, ty));
+      | Tuple(entries) =>
+        let (ctx, entries) =
+          List.fold_map(
+            entries,
+            ~init=ctx,
+            ~f=(ctx, entry) => {
+              let (ctx, value) = pat(ctx, TupleEntry.value(entry));
+              (ctx, TupleEntry.map(_ => value, entry));
+            },
+          );
+        (ctx, Tuple(entries));
+      | ListLit(ps) =>
+        let (ctx, ps) = List.fold_map(ps, ~init=ctx, ~f=pat);
+        (ctx, ListLit(ps));
+      | Cons(hd, tl) =>
+        let (ctx, hd) = pat(ctx, hd);
+        let (ctx, tl) = pat(ctx, tl);
+        (ctx, Cons(hd, tl));
+      | Ap(fn, arg) =>
+        let (ctx, fn) = pat(ctx, fn);
+        let (ctx, arg) = pat(ctx, arg);
+        (ctx, Ap(fn, arg));
+      | Parens(inner) =>
+        let (ctx, inner) = pat(ctx, inner);
+        (ctx, Parens(inner));
+      | Projector(data, inner) =>
+        let (ctx, inner) = pat(ctx, inner);
+        (ctx, Projector(data, inner));
+      | Constructor(_)
+      | MultiHole(_) =>
+        let p =
+          TermBase.Pat.map_term(
+            ~f_exp=node(ctx),
+            ~f_typ=(_, ty) => f_typ(ctx, ty),
+            p,
+          );
+        (ctx, p.term);
+      | Invalid(_)
+      | EmptyHole
+      | Wild
+      | Atom(_)
+      | LabelLit(_) => (ctx, term)
+      };
+    (ctx, term |> rewrap);
+  }
+  /* `let p = def`. In `let f(x)(y) : t = def` each parameter is in scope after
+     it, t and def included, and f with them. */
+  and binding =
+      (ctx, p: TermBase.Pat.t, def): (Ctx.t, TermBase.Pat.t, TermBase.Exp.t) =>
+    switch (Pat.function_sugar(p)) {
+    | Some(_) =>
+      let below = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
+      let rec spine = (p: TermBase.Pat.t): (Ctx.t, TermBase.Pat.t) =>
+        switch (p.term) {
+        | Ap(fn, arg) =>
+          let (ctx, fn) = spine(fn);
+          let (ctx, arg) = pat(ctx, arg);
+          (
+            ctx,
+            {
+              ...p,
+              term: Ap(fn, arg),
+            },
+          );
+        /* What the parameters are applied to is the name, by function_sugar. */
+        | _ => (below, snd(pat(ctx, p)))
+        };
+      let (within, p) =
+        switch (p.term) {
+        | Asc({ term: Ap(_), _ } as inner, ret) =>
+          let (within, inner) = spine(inner);
+          (
+            within,
+            {
+              ...p,
+              term: (Asc(inner, f_typ(within, ret)): TermBase.Pat.term),
+            },
+          );
+        /* Without a type for its result, it is the applications itself. */
+        | _ => spine(p)
+        };
+      (below, p, go(within, def));
+    | None =>
+      let (below, p) = pat(ctx, p);
+      (below, p, go(may_be_recursive(def) ? below : ctx, def));
+    }
+  and module_binding =
+      (ctx, mp: TermBase.MPat.t, def)
+      : (Ctx.t, TermBase.MPat.t, TermBase.Exp.t) => {
+    let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
+    (
+      below,
+      TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
+      go(may_be_recursive(def) ? below : ctx, def),
+    );
+  };
+  go(ctx, exp);
+};
 
 let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
@@ -1602,16 +1848,7 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
     (ctx: Ctx.t, tp: TPat.t, def: t): (Ctx.t, TPat.t, t) => {
-  let (head, params) =
-    switch (TPat.unwrap_parens(tp).term) {
-    | Param(head, params) => (head, params)
-    | Var(_)
-    | Tuple(_)
-    | Parens(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => (tp, [])
-    };
+  let (head, params) = head_and_params(tp);
   let ctx =
     keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
   let (def_ctx, params) =
@@ -1636,24 +1873,6 @@ and resolve_vars_in_decl =
     };
   (ctx, with_params(tp), resolve_vars(def_ctx, def));
 }
-/* ctx where the names [tp] binds stay as they are written. */
-and keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
-  List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-    switch (TPat.tyvar_of_utpat(b)) {
-    | Some(name) =>
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          in_term: name,
-          id: TPat.rep_id(TPat.unwrap_parens(b)),
-          kind: Abstract,
-          typ_kind: TypKind.of_param_count(arity),
-        },
-      )
-    | None => ctx
-    }
-  )
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
@@ -1704,172 +1923,15 @@ and resolve_vars_in_items = (ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
    that the expression binds itself is left to statics, which names it when it
    checks the expression. */
 and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  TermBase.Exp.map_term(
-    ~f_exp=resolve_exp(ctx),
-    ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+  map_types_in_exp(
+    {
+      f_typ: resolve_vars,
+      f_binder: (ctx, tp) => keep_written(ctx, tp),
+      f_decl: resolve_vars_in_decl,
+    },
+    ctx,
     exp,
-  )
-and resolve_exp = (ctx: Ctx.t, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
-  let (term, rewrap) = IdTagged.unwrap(exp);
-  switch (term) {
-  | TypFun(tp, body, name) =>
-    (
-      TypFun(tp, resolve_vars_in_exp(keep_written(ctx, tp), body), name): TermBase.Exp.term
-    )
-    |> rewrap
-  | TyAlias(tp, def, body) =>
-    let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
-    (TyAlias(tp, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
-    |> rewrap;
-  | Fun(p, body, typ, name) =>
-    (
-      Fun(
-        resolve_vars_in_pat(ctx, p),
-        resolve_vars_in_exp(
-          keep_values_written(ctx, Pat.bound_vars(p)),
-          body,
-        ),
-        Option.map(typ, ~f=resolve_vars(ctx)),
-        name,
-      ): TermBase.Exp.term
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    let (p, def, ctx) = resolve_vars_in_binding(ctx, p, def);
-    (Let(p, def, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term)
-    |> rewrap;
-  | ModuleExp(mp, def, body) =>
-    let ctx_body = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
-    (
-      ModuleExp(
-        TermBase.MPat.map_term(~f_typ=(_, ty) => resolve_vars(ctx, ty), mp),
-        resolve_vars_in_exp(ctx, def),
-        resolve_vars_in_exp(ctx_body, body),
-      ): TermBase.Exp.term
-    )
-    |> rewrap;
-  | Theorem(p, def, body) =>
-    let (p, ctx_body) = resolve_vars_in_binder(ctx, p);
-    (
-      Theorem(
-        p,
-        resolve_vars_in_exp(ctx, def),
-        resolve_vars_in_exp(ctx_body, body),
-      ): TermBase.Exp.term
-    )
-    |> rewrap;
-  | Forall(p, body) =>
-    let (p, ctx) = resolve_vars_in_binder(ctx, p);
-    (Forall(p, resolve_vars_in_exp(ctx, body)): TermBase.Exp.term) |> rewrap;
-  | FixF(p, body, env) =>
-    let (p, ctx) = resolve_vars_in_binder(ctx, p);
-    (FixF(p, resolve_vars_in_exp(ctx, body), env): TermBase.Exp.term)
-    |> rewrap;
-  | Match(scrut, rules) =>
-    (
-      Match(
-        resolve_vars_in_exp(ctx, scrut),
-        List.map(
-          rules,
-          ~f=((p, body)) => {
-            let (p, ctx) = resolve_vars_in_binder(ctx, p);
-            (p, resolve_vars_in_exp(ctx, body));
-          },
-        ),
-      ): TermBase.Exp.term
-    )
-    |> rewrap
-  | Module(items) =>
-    let (_, items) =
-      List.fold_map(
-        items,
-        ~init=ctx,
-        ~f=(ctx, item) => {
-          let (term, rewrap) = IdTagged.unwrap(item);
-          let within = () =>
-            TermBase.Mod.map_term(
-              ~f_exp=resolve_exp(ctx),
-              ~f_typ=(_, ty) => resolve_vars(ctx, ty),
-              item,
-            );
-          switch (term) {
-          | ModType(tp, def) =>
-            let (ctx, tp, def) = resolve_vars_in_decl(ctx, tp, def);
-            (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-          | ModLet(p, def) =>
-            let (p, def, ctx) = resolve_vars_in_binding(ctx, p, def);
-            (ctx, (ModLet(p, def): TermBase.Mod.term) |> rewrap);
-          | ModuleMod(mp, _) => (
-              keep_values_written(ctx, Option.to_list(MPat.name(mp))),
-              within(),
-            )
-          | ModRenamed(_, p, _) => (
-              keep_values_written(ctx, Pat.bound_vars(p)),
-              within(),
-            )
-          | ModVal(x, _) => (keep_values_written(ctx, [x]), within())
-          | ModExp(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => (ctx, within())
-          };
-        },
-      );
-    (Module(items): TermBase.Exp.term) |> rewrap;
-  /* The forms above are the ones that bind type variables or values. */
-  | _ => continue(exp)
-  };
-}
-and resolve_vars_in_pat = (ctx: Ctx.t, p: TermBase.Pat.t): TermBase.Pat.t =>
-  TermBase.Pat.map_term(
-    ~f_exp=resolve_exp(ctx),
-    ~f_typ=(_, ty) => resolve_vars(ctx, ty),
-    p,
-  )
-/* ctx where the values [names] stay as they are written: a path may start at
-   one (`m` in `m.T`), and statics reads it where they are bound. */
-and keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
-  List.fold(names, ~init=ctx, ~f=(ctx, x) =>
-    Ctx.extend(
-      ctx,
-      VarEntry({
-        name: TyVar.of_written(x),
-        id: Id.invalid,
-        typ: Unknown(Internal) |> temp,
-        custom_statics: None,
-      }),
-    )
-  )
-and resolve_vars_in_binder =
-    (ctx: Ctx.t, p: TermBase.Pat.t): (TermBase.Pat.t, Ctx.t) => (
-  resolve_vars_in_pat(ctx, p),
-  keep_values_written(ctx, Pat.bound_vars(p)),
-)
-/* The binding `let p = def`, and ctx for what is under it. A function may name
-   itself, and `let f(x) = def` binds x in def too. */
-and resolve_vars_in_binding =
-    (ctx: Ctx.t, p: TermBase.Pat.t, def: TermBase.Exp.t)
-    : (TermBase.Pat.t, TermBase.Exp.t, Ctx.t) => {
-  let ctx_body = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
-  switch (Pat.function_sugar(p)) {
-  | Some((_, args, _)) =>
-    let ctx_def =
-      keep_values_written(
-        ctx_body,
-        List.concat_map(args, ~f=Pat.bound_vars),
-      );
-    (
-      resolve_vars_in_pat(ctx_def, p),
-      resolve_vars_in_exp(ctx_def, def),
-      ctx_body,
-    );
-  | None => (
-      resolve_vars_in_pat(ctx, p),
-      resolve_vars_in_exp(may_be_recursive(def) ? ctx_body : ctx, def),
-      ctx_body,
-    )
-  };
-};
+  );
 
 /* The id of the binder [x] names in ctx: a type variable's, or a value's,
    which roots paths. */
@@ -2036,6 +2098,11 @@ let show_vars_in_applied =
       | None => ctx
       }
     );
+  let collect = (f: (list(var_occurrence) => unit) => unit) => {
+    let found = ref([]);
+    f(xs => found := [xs, ...found^]);
+    List.concat(List.rev(found^));
+  };
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -2053,8 +2120,8 @@ let show_vars_in_applied =
     | Atom(_)
     | DrvQuoteTy(_)
     | Deferral
-    | Label(_)
-    | ProofOf(_) => []
+    | Label(_) => []
+    | ProofOf(e) => occurrences_in_exp(ctx, e)
     | Rec(tp, body)
     | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
@@ -2101,7 +2168,40 @@ let show_vars_in_applied =
             |> List.concat_map(~f=occurrences(ctx));
           },
         );
-    };
+    }
+  /* Those of `type tp = def`, and ctx below it. */
+  and in_decl = (ctx, tp, def) => {
+    let (head, params) = head_and_params(tp);
+    let ctx = bind(ctx, head);
+    (
+      ctx,
+      List.concat_map([head, ...params], ~f=binders)
+      @ occurrences(List.fold(params, ~init=ctx, ~f=bind), def),
+    );
+  }
+  and occurrences_in_exp = (ctx, exp) =>
+    collect(note =>
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => {
+            note(occurrences(ctx, ty));
+            ty;
+          },
+          f_binder: (ctx, tp) => {
+            note(binders(tp));
+            bind(ctx, tp);
+          },
+          f_decl: (ctx, tp, def) => {
+            let (ctx, found) = in_decl(ctx, tp, def);
+            note(found);
+            (ctx, tp, def);
+          },
+        },
+        ctx,
+        exp,
+      )
+      |> ignore
+    );
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
@@ -4950,20 +5050,6 @@ let same_written_claim = (c1: TupleEntry.claim, c2: TupleEntry.claim): bool =>
   | (Open | Closed | Written(_), _) => false
   };
 
-/* Whether a label hole, or a hole among the items of a signature, is in [ty],
-   which the program can still fill so that it is no longer of the same type as
-   another with that hole, or as itself. */
-let has_label_hole =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    | Sig(s) => Sig.has_hole_item(Sig.items(s))
-    /* Only a tuple's entries line up by their labels, and a module's members by
-       their names. */
-    | _ => false
-    }
-  );
-
 /* Whether [side], one of two types, lists all that their meet [met] does, beside
    the parts that both have: the entries of a sum, and how many types a `poly` or
    an `abs` takes. A hole for them says less than the thing itself, and the meet
@@ -5204,10 +5290,6 @@ and meet_terms =
     };
   };
   let first = Some(is_first(ty1));
-  /* Whether two types that are written as [ty] may not meet, if they have to
-     however their label holes are filled: a hole of the one is not that of the
-     other. */
-  let may_be_filled_apart = ty => known.labels_known && has_label_hole(ty);
   let give_up = () => {
     known.given_up = known.given_up + 1;
     None;
@@ -5679,7 +5761,7 @@ and meet_terms =
      meet, for a `?` in one, so do the types where [by_definitions] says. */
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     let fn =
-      same(call1.head, call2.head) && !may_be_filled_apart(call1.head)
+      same(call1.head, call2.head)
         ? {
           let+ met = first;
           {
@@ -5904,12 +5986,9 @@ and meet_terms =
        `?`, how it came about is looked at one by one. */
     | _
         when
-          !may_be_filled_apart(ty1)
-          && (
-            long
-              ? same(ty1, ty2) && !has_unknown(ty1)
-              : Equality.syntactic.typ(ty1, ty2)
-          ) => first
+          long
+            ? same(ty1, ty2) && !has_unknown(ty1)
+            : Equality.syntactic.typ(ty1, ty2) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
@@ -6015,10 +6094,19 @@ and meet_terms =
       let (entries1, entries2) = (dedup(entries1), dedup(entries2));
       let claims = List.map(~f=label_claim);
       /* Entries meet in place: products are not reordered by label here. A
-         label not known yet meets any, unless `labels_known`. */
+         label not known yet meets any, or with `labels_known` only itself. */
       switch (TupleEntry.line_up_all(claims(entries1), claims(entries2))) {
       | Misfit => None
-      | MayFit(_) when known.labels_known => None
+      | MayFit(_)
+          when
+            known.labels_known
+            && !
+                 List.equal(
+                   same_written_claim,
+                   claims(entries1),
+                   claims(entries2),
+                 ) =>
+        None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =
@@ -6614,11 +6702,9 @@ let rec print_written = (ty: t): string =>
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | TypParamAp(t1, t2) =>
-    /* a single tuple argument keeps its own parens: `T((a, b))` */
-    let arg =
-      Option.is_some(tuple_elements(t2))
-        ? "(" ++ print_written(t2) ++ ")" : print_written(t2);
-    print_head(t1) ++ "(" ++ arg ++ ")";
+    /* A single tuple argument has its own parentheses, `T((a, b))`, and several
+       arguments have none, `T(a, b)`. */
+    print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"

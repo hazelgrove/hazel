@@ -389,12 +389,47 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
       )
     | None => m
     }
+  | MPat(mp) =>
+    switch (Map.lookup(MPat.rep_id(mp), m)) {
+    | Some(Info.InfoMPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoMPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
   | Rul(_)
   | Drv(_)
   | Mod(_)
   | Sig(_)
-  | MPat(_)
   | Any(_) => m
+  };
+
+let append_mark_at = (m: Map.t, id: Id.t, extra: list(Mark.t)): Map.t =>
+  switch (Map.lookup(id, m)) {
+  | Some(InfoPat({ user_term, _ })) =>
+    append_mark_any(m, Pat(user_term), extra)
+  | Some(InfoMPat({ user_term, _ })) =>
+    append_mark_any(m, MPat(user_term), extra)
+  | Some(InfoTPat({ user_term, _ })) =>
+    append_mark_any(m, TPat(user_term), extra)
+  | Some(
+      InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoMod(_) |
+      InfoSig(_) |
+      Secondary(_),
+    )
+  | None => m
   };
 
 let map_m = (f, xs, m: Map.t) =>

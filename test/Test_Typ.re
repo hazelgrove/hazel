@@ -1473,6 +1473,44 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "show_vars_in tags the shadowed variables of a signature's items",
+        `Quick,
+        () => {
+          let ctx = twice_shadowed;
+          let (use_let, use_other) = (Id.mk(), Id.mk());
+          let sig_ty =
+            Typ.fresh(
+              Sig(
+                Open([
+                  Sig.fresh(
+                    SigLet(
+                      Pat.fresh(
+                        Asc(Pat.fresh(Var("x")), var_at(use_let, t)),
+                      ),
+                    ),
+                  ),
+                  Sig.fresh(
+                    SigModule(
+                      MPat.fresh(
+                        Asc(
+                          MPat.fresh(Var("M")),
+                          var_at(use_other, renamed("T", 1)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            );
+          check(
+            list(option(string)),
+            "shadowed uses",
+            [Some("T~5b7a"), Some("T~5b7c")],
+            shown_at(~ctx, [use_let, use_other], sig_ty),
+          );
+        },
+      ),
+      test_case(
         "subst keeps the id of a binder it renames",
         `Quick,
         () => {
@@ -3662,6 +3700,40 @@ let type_function_tests = {
             "((?), ?, _=?, l=?)",
           ],
         )
+      ),
+      test_case(
+        "a normalized type application to a tuple keeps one pair of tuple parens",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: TyVar.of_written("F"),
+                in_term: TyVar.of_written("F"),
+                id: Id.invalid,
+                kind: Abstract,
+                typ_kind: TypKind.Type,
+              },
+            );
+          List.iter(
+            ~f=
+              src =>
+                check(
+                  string,
+                  src,
+                  src,
+                  Typ.pretty_print(Typ.normalize(ctx, parse(src))),
+                ),
+            [
+              "F((Int, Bool))",
+              "F((a=Int, b=Bool))",
+              "F((a=Int))",
+              "F((_=Int))",
+              "F(Int, Bool)",
+            ],
+          );
+        },
       ),
       test_case("a written type function is applied for display", `Quick, () =>
         List.iter(
