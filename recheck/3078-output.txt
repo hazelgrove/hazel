@@ -1,0 +1,4 @@
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3078-base.log:FAIL int_mod(7, _)(0)
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3078-base.log:7 failures! in 0.859s. 24 tests run.
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3078-p3036.log:FAIL (7, 0) |> int_mod
+/home/cyrus/.local/share/stevedore/machine/runs/j7923-g1/tmp/t3078-p3036.log:5 failures! in 0.755s. 24 tests run.

@@ -1,0 +1,38 @@
+diff --git a/test/evaluator/Test_Evaluator_DynamicErrors.re b/test/evaluator/Test_Evaluator_DynamicErrors.re
+index f5807b1b5e..cfe51f3e03 100644
+--- a/test/evaluator/Test_Evaluator_DynamicErrors.re
++++ b/test/evaluator/Test_Evaluator_DynamicErrors.re
+@@ -147,26 +147,26 @@ let piped_hole = (name, args, err) =>
+ let pipeline_tests = [
+   evaluates_to(
+     "(7, 0) |> int_mod",
+-    piped_hole("int_mod", [int(7), int(0)], DivideByZero),
++    piped_hole(Mod(Int), [int(7), int(0)], DivideByZero),
+   ),
+   evaluates_to(
+     "(7., 0.) |> float_mod",
+-    piped_hole("float_mod", [float(7.), float(0.)], DivideByZero),
++    piped_hole(Mod(Float), [float(7.), float(0.)], DivideByZero),
+   ),
+   term_evaluates_to(
+     "(7, 0) |> sint_mod",
+-    ap(Reverse, builtin_fun("sint_mod"), tuple([sint(7), sint(0)])),
+-    piped_hole("sint_mod", [sint(7), sint(0)], DivideByZero),
++    ap(Reverse, builtin_fun(Mod(SInt)), tuple([sint(7), sint(0)])),
++    piped_hole(Mod(SInt), [sint(7), sint(0)], DivideByZero),
+   ),
+   term_evaluates_to(
+     "(7, 0) |> nat_mod",
+-    ap(Reverse, builtin_fun("nat_mod"), tuple([nat7, nat0])),
+-    piped_hole("nat_mod", [nat7, nat0], DivideByZero),
++    ap(Reverse, builtin_fun(Mod(Nat)), tuple([nat7, nat0])),
++    piped_hole(Mod(Nat), [nat7, nat0], DivideByZero),
+   ),
+   evaluates_to(
+     {|("abc", 5, 2) |> string_sub|},
+     piped_hole(
+-      "string_sub",
++      String(Sub),
+       [string("abc"), int(5), int(2)],
+       IndexOutOfBounds,
+     ),
