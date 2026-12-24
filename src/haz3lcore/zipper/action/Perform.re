@@ -732,7 +732,12 @@ let rec go_unguarded =
        )
     |> return(Cant_move)
   | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect(None) =>
+    /* at the selection's end, which may be inside a token */
+    Ok(
+      Selection.is_empty(z.selection)
+        ? z : Move.pre_unselect(Line(Right), z),
+    )
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
