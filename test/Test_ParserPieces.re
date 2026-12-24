@@ -298,6 +298,34 @@ let tests = (
       "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
     ),
     same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    same(
+      "an unfinished form inside another that has its end",
+      ~min_segment_size=1,
+      "let (x in a + b ) ; c ",
+    ),
+    Alcotest.test_case(
+      "cut after an unfinished form that has its end",
+      `Quick,
+      () => {
+        let rest =
+          String.concat(
+            List.init(10, ~f=i => Printf.sprintf("let x%d = %d in ", i, i)),
+          )
+          ++ "x0";
+        List.iter(
+          ["let x in ", "if a else b ; ", "type T in ", ") ; "],
+          ~f=first => {
+            let text = first ++ rest;
+            Alcotest.(check(bool))(first, true, is_cut(text, ~root=Exp));
+            Alcotest.(check(bool))(
+              first,
+              true,
+              reads_as_whole(text, ~root=Exp),
+            );
+          },
+        );
+      },
+    ),
     law(
       ~name="any tokens, cut everywhere",
       ~count=500,

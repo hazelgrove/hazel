@@ -134,40 +134,35 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
-      when
-        Tile.is_paren_shaped(parens)
-        && is_invoke_tile(is_refractor_trigger, nt) =>
-    /* Left siblings are stored as [oldest, ..., newest]. After List.rev we have
-     * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
-     * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
-    let (kind, model) =
-      Option.value_or_thunk(
-        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
-        (of_refractor_trigger(Tile.token(nt, 0)), None)
-      );
-    replace_left(~l=List.rev(rest), syntax, z)
-    |> Zipper.add_manual(
-         ~model?,
-         Segment.root_id(Segment.skel(syntax), syntax),
-         kind,
-       )
-    |> Option.some;
-
-  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
-      when
-        Tile.is_paren_shaped(parens)
-        && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-    replace_left(~l=List.rev(rest), [piece], z);
-  /* Special case for reparsing of projectors placed on holes */
-  | [Tile(ht), Tile(nt), ...rest]
-      when
-        Tile.is_empty_tuple_shaped(ht)
-        && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece =
-      invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
-    replace_left(~l=List.rev(rest), [piece], z);
+  | [Tile(parens), Tile(nt), ...rest] =>
+    let l = List.rev(rest);
+    let* syntax =
+      switch (parens.children) {
+      | [syntax] when Tile.is_paren_shaped(parens) => Some(syntax)
+      /* As one on a hole is printed, for reparsing */
+      | [] when Tile.is_empty_tuple_shaped(parens) =>
+        Some([Piece.mk_grout(Convex)])
+      | _ => None
+      };
+    if (is_invoke_tile(is_refractor_trigger, nt)) {
+      let (kind, model) =
+        Option.value_or_thunk(
+          refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
+          (of_refractor_trigger(Tile.token(nt, 0)), None)
+        );
+      replace_left(~l, syntax, z)
+      |> Zipper.add_manual(
+           ~model?,
+           Segment.root_id(Segment.skel(syntax), syntax),
+           kind,
+         )
+      |> Option.some;
+    } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
+      let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
+      replace_left(~l, [piece], z);
+    } else {
+      None;
+    };
   | _ => None
   };
 };

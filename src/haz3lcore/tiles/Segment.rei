@@ -15,6 +15,9 @@ let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let tiles_remolded: ref(int);
+/* How many pieces `rescan` has looked at, other than each once, to find what a
+   form waits for: also for the tests. */
+let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_after: (t, t, Sort.t) => t;
 let with_form: (Tile.t, Form.t, Sort.t) => Tile.t;
@@ -95,12 +98,6 @@ let to_string:
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect_before: (t, int) => list(Secondary.t);
-  let collect_after: (t, int) => list(Secondary.t);
-  let piece_id: (t, int) => option(Util.Id.t);
-  let collect_from_seg_direct: (t, secondary_map) => secondary_map;
-  let collect_from_seg: (t, secondary_map) => secondary_map;
-  let collect_from_skel: (t, Skel.t, secondary_map) => secondary_map;
   let collect: t => secondary_map;
 };
 let ptr_eq: (t, t) => bool;

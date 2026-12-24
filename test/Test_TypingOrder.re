@@ -354,7 +354,8 @@ let show_case = (case: case): string => {
 
 type difference =
   | In_text
-  | In_segment
+  /* The first token that is read otherwise, or "" if only holes differ */
+  | In_segment(string)
   | In_term
   | Raised(string);
 
@@ -438,13 +439,42 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
      });
 };
 
+/* Each token, and as what it is read. */
+let rec readings =
+        (seg: Segment.t): list((string, (Form.t, Sort.t, list(int)))) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Util.Aba.mk(t.shards, t.children)
+      |> Util.Aba.join(
+           shard =>
+             [
+               (
+                 List.nth_exn(Tile.label(t), shard),
+                 (t.form, t.sort, t.shards),
+               ),
+             ],
+           readings,
+         )
+      |> List.concat
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    }
+  );
+
+let read_otherwise = (read, seg): string =>
+  fst(List.zip_with_remainder(readings(read), readings(seg)))
+  |> List.find(~f=((a, b)) => !Poly.equal(a, b))
+  |> Option.value_map(~default="", ~f=(((token, _), _)) => token);
+
 let difference = (text, read: Segment.t, z: Zipper.t): option(difference) => {
   let read = holes_first(read);
   let seg = holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z));
   if (!String.equal(print(seg), text)) {
     Some(In_text);
   } else if (!EditingPrelude.equal_segment(read, seg)) {
-    Some(In_segment);
+    Some(In_segment(read_otherwise(read, seg)));
   } else {
     let term = seg =>
       MakeTerm.from_zip_for_sem(Zipper.unzip(canonical_ids(seg)), ~root=Exp).
@@ -456,6 +486,22 @@ let difference = (text, read: Segment.t, z: Zipper.t): option(difference) => {
 type stage =
   | Entering
   | Retyping;
+
+let show_failure = ((stage, difference)): string =>
+  (
+    switch (stage) {
+    | Entering => "entered, "
+    | Retyping => "retyped, "
+    }
+  )
+  ++ (
+    switch (difference) {
+    | In_text => "it has another text"
+    | In_segment(token) => "the first read otherwise is `" ++ token ++ "`"
+    | In_term => "it has another term"
+    | Raised(e) => "it raised " ++ e
+    }
+  );
 
 let check = (case: case): option((stage, difference)) => {
   let text = text_of(case.tree);
@@ -818,8 +864,10 @@ let keyword_for_a_moment = (case: case): bool => {
 type exception_ = {
   name: string,
   covers: case => bool,
-  /* The smallest that differ. */
-  examples: list(case),
+  /* When it shows. All that it can do is that some token is read otherwise. */
+  shows: list(stage),
+  /* The smallest that differ, and how. */
+  examples: list((case, (stage, difference))),
 };
 
 let node = (kind, form, parts): tree => {
@@ -868,120 +916,160 @@ let known_exceptions: list(exception_) = [
   {
     name: "a `test` before its `hint` (2888/F18)",
     covers: test_before_hint,
+    shows: [Entering],
     examples: [
-      example(
-        node(E, "hint 1 test %e end", [leaf(E, "2")]),
-        ["hint ", "1 test 2 end"],
-        [2, 1],
+      (
+        example(
+          node(E, "hint 1 test %e end", [leaf(E, "2")]),
+          ["hint ", "1 test 2 end"],
+          [2, 1],
+        ),
+        (Entering, In_segment("hint")),
       ),
     ],
   },
   {
     name: "a delimiter taken by another form",
     covers: delimiter_taken,
+    shows: [Entering],
     examples: [
-      example(
-        node(
-          E,
-          "f @< %t >",
-          [node(T, "%t -> %t", [leaf(T, "a"), leaf(T, "a")])],
+      (
+        example(
+          node(
+            E,
+            "f @< %t >",
+            [node(T, "%t -> %t", [leaf(T, "a"), leaf(T, "a")])],
+          ),
+          ["f @< a -", "> a >"],
+          [2, 1],
         ),
-        ["f @< a -", "> a >"],
-        [2, 1],
+        (Entering, In_segment("@<")),
       ),
-      example(
-        node(E, "test %e end", [node(E, "test %e end", [leaf(E, "a")])]),
-        ["test test", " a end", " end"],
-        [1, 3, 2],
+      (
+        example(
+          node(
+            E,
+            "test %e end",
+            [node(E, "test %e end", [leaf(E, "a")])],
+          ),
+          ["test test", " a end", " end"],
+          [1, 3, 2],
+        ),
+        (Entering, In_segment("test")),
       ),
     ],
   },
   {
     name: "a delimiter taken when one is deleted",
     covers: delimiter_taken_when_deleted,
+    shows: [Retyping],
     examples: [
-      example(
-        ~retyped=9,
-        node(
-          E,
-          "%e > %e",
-          [node(E, "f @< %t >", [leaf(T, "Int")]), leaf(E, "a")],
+      (
+        example(
+          ~retyped=9,
+          node(
+            E,
+            "%e > %e",
+            [node(E, "f @< %t >", [leaf(T, "Int")]), leaf(E, "a")],
+          ),
+          ["", "f @< Int > > a"],
+          [1, 2],
         ),
-        ["", "f @< Int > > a"],
-        [1, 2],
+        (Retyping, In_segment(">")),
       ),
     ],
   },
   {
     name: "the start of a keyword before a whole form",
     covers: keyword_before_form,
+    shows: [Entering],
     examples: [
-      example(
-        node(E, "typfun %q -> %e", [leaf(TP, "t"), leaf(E, "1")]),
-        ["typ", "fun t -> 1"],
-        [2, 1],
+      (
+        example(
+          node(E, "typfun %q -> %e", [leaf(TP, "t"), leaf(E, "1")]),
+          ["typ", "fun t -> 1"],
+          [2, 1],
+        ),
+        (Entering, In_segment("typfun")),
       ),
     ],
   },
   {
     name: "a word whose first letter makes a keyword for a moment",
     covers: keyword_for_a_moment,
+    shows: [Entering],
     examples: [
-      example(
-        node(
-          E,
-          "test %e end",
-          [
-            node(
-              E,
-              "{%m}",
-              [node(M, "type %q = %t", [leaf(TP, "t"), leaf(T, "?")])],
-            ),
-          ],
+      (
+        example(
+          node(
+            E,
+            "test %e end",
+            [
+              node(
+                E,
+                "{%m}",
+                [node(M, "type %q = %t", [leaf(TP, "t"), leaf(T, "?")])],
+              ),
+            ],
+          ),
+          ["test {t", "ype t = ?} end"],
+          [2, 1],
         ),
-        ["test {t", "ype t = ?} end"],
-        [2, 1],
+        (Entering, In_segment("test")),
       ),
     ],
   },
   {
     name: "a definition with an `in` as a module's item",
     covers: definition_with_in_as_item,
+    shows: [Entering, Retyping],
     examples: [
-      example(
-        node(
-          E,
-          "module M = %b in %e",
-          [
-            node(
-              ME,
-              "{%m}",
-              [
-                node(
-                  M,
-                  "%e",
-                  [
-                    node(
-                      E,
-                      "let %p = %e in %e",
-                      [leaf(P, "x"), leaf(E, "1"), leaf(E, "a")],
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            leaf(E, "a"),
-          ],
+      (
+        example(
+          node(
+            E,
+            "module M = %b in %e",
+            [
+              node(
+                ME,
+                "{%m}",
+                [
+                  node(
+                    M,
+                    "%e",
+                    [
+                      node(
+                        E,
+                        "let %p = %e in %e",
+                        [leaf(P, "x"), leaf(E, "1"), leaf(E, "a")],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              leaf(E, "a"),
+            ],
+          ),
+          ["module M =", " {let x = 1 in a} in a"],
+          [2, 1],
         ),
-        ["module M =", " {let x = 1 in a} in a"],
-        [2, 1],
+        (Entering, In_segment("{")),
       ),
     ],
   },
 ];
 
-let excused = (case: case): bool =>
-  List.exists(known_exceptions, ~f=({ covers, _ }) => covers(case));
+/* Whether an exception covers the case, and it fails as that one does. */
+let excused = (case: case, (stage, difference)): bool =>
+  switch (difference) {
+  | In_segment(_) =>
+    List.exists(known_exceptions, ~f=({ covers, shows, _ }) =>
+      List.mem(shows, stage, ~equal=Poly.equal) && covers(case)
+    )
+  | In_text
+  | In_term
+  | Raised(_) => false
+  };
 
 /* --- The check --- */
 
@@ -1053,23 +1141,29 @@ let any_order = (~items, ~count, ~size, ~name) =>
   QCheck.Test.make(~count, ~name, arb_case(~items, ~size), case =>
     switch (check(case)) {
     | None => true
-    /* Nothing excuses that. */
-    | Some((_, Raised(_))) => false
-    | Some((_, In_text | In_segment | In_term)) => excused(case)
+    | Some(failure) =>
+      excused(case, failure)
+      || QCheck.Test.fail_reportf("%s", show_failure(failure))
     }
   );
 
-let example_case = ({ name, covers, examples }: exception_) =>
+let example_case = ({ name, covers, examples, _ }: exception_) =>
   Alcotest.test_case(name, `Quick, () =>
     List.iter(
       examples,
-      ~f=example => {
+      ~f=((example, failure)) => {
         let shown = show_case(example);
         Alcotest.(check(bool))("covered: " ++ shown, true, covers(example));
+        Alcotest.(check(option(string)))(
+          "fails so, or strike it from the exceptions if it does not: "
+          ++ shown,
+          Some(show_failure(failure)),
+          Option.map(check(example), ~f=show_failure),
+        );
         Alcotest.(check(bool))(
-          "still differs, or strike it from the exceptions: " ++ shown,
+          "is excused: " ++ shown,
           true,
-          Option.is_some(check(example)),
+          excused(example, failure),
         );
       },
     )
@@ -1858,6 +1952,65 @@ let kept = {
           "probes",
           1,
           List.length(z.refractors.manuals),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a probe that is pasted, or its argument",
+      `Quick,
+      () => {
+        let probes = (z: Zipper.t) =>
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            (ProjectorCore.Kind.name(entry.kind), entry.model)
+          );
+        let same = (typed, pasted) => {
+          Alcotest.(check(string))(
+            "text",
+            String.strip(text(typed)),
+            String.strip(text(pasted)),
+          );
+          Alcotest.(check(int))("one", 1, List.length(probes(pasted)));
+          Alcotest.(check(list(pair(string, string))))(
+            "probes",
+            probes(typed),
+            probes(pasted),
+          );
+        };
+        List.iter(
+          ["^^probe", "^^probe_table", "^^statics"],
+          ~f=trigger => {
+            /* Menhir does not read the first */
+            List.iter(["(a +)", "(a)"], ~f=argument =>
+              same(
+                enter(Typed, Zipper.init(), trigger ++ argument),
+                enter(Pasted, Zipper.init(), trigger ++ argument),
+              )
+            );
+            let before = enter(Typed, Zipper.init(), trigger);
+            same(enter(Typed, before, "(a)"), enter(Pasted, before, "(a)"));
+          },
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a probe on a hole",
+      `Quick,
+      () => {
+        let probed = (name, z: Zipper.t) => {
+          Alcotest.(check(int))(
+            name ++ ": probes",
+            1,
+            List.length(z.refractors.manuals),
+          );
+          Alcotest.(check(int))(name ++ ": projectors", 0, projectors(z));
+        };
+        List.iter(
+          ["1 + ^^probe()", "1 + ^^probe_table()", "1 + ^^statics()"],
+          ~f=src => {
+            let z = enter(Typed, Zipper.init(), src);
+            probed(src, z);
+            probed(src ++ ", reparsed", perform(z, Reparse));
+          },
         );
       },
     ),

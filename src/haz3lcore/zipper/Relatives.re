@@ -224,28 +224,28 @@ let reassemble_parent = (rs: t): t =>
  * after a move none has to, and what an edit changes is settled as the action
  * ends (Settle). */
 let reassemble = (rs: t): t => {
+  /* Each side is put together by now: what is left is a form with parts on
+   * both sides, which is around the caret. */
+  let around_caret = ((l, r): Siblings.t): option(Tile.t) => {
+    let on_left =
+      Segment.incomplete_tiles(l)
+      |> List.map(~f=(t: Tile.t) => t.id)
+      |> Id.Set.of_list;
+    List.find(Segment.incomplete_tiles(r), ~f=t =>
+      Id.Set.mem(on_left, t.id)
+    );
+  };
   let rec go = (rs: t): t =>
-    switch (Segment.incomplete_tiles(snd(rs.siblings))) {
-    | [] => rs
-    | [t, ..._] =>
+    switch (around_caret(rs.siblings)) {
+    | None => rs
+    | Some(t) =>
       switch (
         rs.siblings
         |> Siblings.split_by_matching(t.id)
         |> Tuple2.map(~f=Aba.trim)
       ) {
+      | (None, _)
       | (_, None) => failwith("impossible")
-      | (None, Some((inner_r, match_r, outer_r))) =>
-        let { siblings: (pre, suf), ancestors } =
-          go({
-            ...rs,
-            siblings: (fst(rs.siblings), outer_r),
-          });
-        let t = Tile.reassemble(match_r);
-        let suf = Segment.concat([inner_r, [Tile.to_piece(t), ...suf]]);
-        {
-          siblings: (pre, suf),
-          ancestors,
-        };
       | (
           Some((outer_l, match_l, inner_l)),
           Some((inner_r, match_r, outer_r)),
