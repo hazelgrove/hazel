@@ -305,17 +305,18 @@ let split =
   let (l, r) = Token.split_nth(t, idx);
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
+  let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
   let z =
-    /* If both are leading expanders, we want to prevent
-     * possible theft of trailing delimiters; see Issue #1907.
-     * Otherwise however we want to process these ltr as the
-     * rightwards may be a trailing delim of the leftwards. */
-    Form.Expansion.is_leading(l) && Form.Expansion.is_leading(r)
+    /* If both are leading expanders and r is not a delimiter of l (as `test`
+     * is of `hint`), put r down first to prevent possible theft of trailing
+     * delimiters; see Issue #1907. Otherwise process ltr so l can claim r. */
+    Form.Expansion.is_leading(l)
+    && Form.Expansion.is_leading(r)
+    && !List.mem(label, r, ~equal=String.equal)
       ? z
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
       : {
-        let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
         let put_down = (d, ~id, t, z) =>
           insert_shard_core(
             ~put_down=Zipper.put_down_seg(d),
@@ -679,8 +680,12 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         } else {
           char;
         };
-      let new_token = Token.insert_nth(idx, char, t);
-      let z = Caret.set(Inner(idx + Token.length(char) - 1), z);
+      /* A leading combining mark merges into the cluster before idx, so the
+         inner caret position must be measured on the combined prefix. */
+      let (before, after) = Token.split_nth(t, idx);
+      let prefix = before ++ char;
+      let new_token = prefix ++ after;
+      let z = Caret.set(Inner(max(0, Token.length(prefix) - 1)), z);
       Token.is_potential_token(new_token)
         ? z |> replace_shard_inplace(Right, new_token, ~root)
         : split(~auto_indent, z, char, idx, t, ~root);
