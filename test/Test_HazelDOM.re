@@ -263,24 +263,74 @@ let render_tests =
     )
   );
 
-/* Handlers, payloads, and the msgs they make. */
-let dispatch_table: list((string, DHExp.t, string)) =
+/* The namespace of the last of a path of tags from the page down, decided
+   at each step as the renderer decides it. */
+let namespace_at = (path: list(string)): string =>
+  switch (
+    List.fold(
+      path,
+      ~init=(HazelDOM.Html, HazelDOM.Html),
+      ~f=((_, parent), tag) => {
+        let ns = HazelDOM.namespace_of(~parent, tag);
+        (ns, HazelDOM.kids_namespace(ns, tag));
+      },
+    )
+  ) {
+  | (HazelDOM.Html, _) => "HTML"
+  | (HazelDOM.Svg, _) => "SVG"
+  };
+
+/* Paths of tags, and the namespace the last is made in. Made in the wrong
+   one, an element draws nothing. */
+let namespace_table: list((list(string), string)) = [
+  (["svg"], "SVG"),
+  (["svg", "filter", "feGaussianBlur"], "SVG"),
+  (["svg", "rect", "animate"], "SVG"),
+  (["svg", "a"], "SVG"),
+  (["a"], "HTML"),
+  (["div", "a"], "HTML"),
+  (["title"], "HTML"),
+  (["svg", "title"], "SVG"),
+  (["svg", "foreignObject"], "SVG"),
+  (["svg", "foreignObject", "div"], "HTML"),
+  (["svg", "foreignObject", "svg", "circle"], "SVG"),
+];
+
+let namespace_tests =
+  List.map(namespace_table, ~f=((path, expected)) =>
+    test_case(String.concat(~sep=" > ", path), `Quick, () =>
+      check(string, "namespace", expected, namespace_at(path))
+    )
+  );
+
+/* Handlers, payloads, and the msgs they make. None: the handler makes no
+   msg, so its event dispatches nothing. */
+let dispatch_table: list((string, DHExp.t, option(string))) =
   IdTagged.FreshGrammar.Exp.[
-    ({|fun s -> int_of_string(s) + 1|}, string("41"), "42"),
-    ({|fun s -> s ++ "!"|}, string("hi"), {|"hi!"|}),
-    ({|fun (x, y) -> x * y|}, tuple([int(6), int(7)]), "42"),
+    ({|fun s -> int_of_string(s) + 1|}, string("41"), Some("42")),
+    ({|fun s -> s ++ "!"|}, string("hi"), Some({|"hi!"|})),
+    ({|fun (x, y) -> x * y|}, tuple([int(6), int(7)]), Some("42")),
+    /* It never returns, and is stopped at the step limit. */
+    ({|fun s -> let loop = fun x -> loop(x) in loop(s)|}, string("x"), None),
+    /* It fails, which ends not in a raise but in a term that is no value:
+       a call that cannot be made, an error hole, a hole. */
+    ({|fun s -> int_of_string(s) * 2|}, string("x"), None),
+    ({|fun n -> 1 / n|}, int(0), None),
+    ({|fun s -> ?|}, string("x"), None),
   ];
 
 let dispatch_tests =
   List.map(dispatch_table, ~f=((handler, payload, expected)) =>
     test_case(handler, `Quick, () =>
       check(
-        result(Test_Evaluator_Prelude.dhexp_typ, string),
+        option(Test_Evaluator_Prelude.dhexp_typ),
         "msg",
-        Ok(Test_Evaluator_Prelude.parse_and_evaluate(expected)),
-        HazelDOM.msg_of(
-          Test_Evaluator_Prelude.parse_and_evaluate(handler),
-          payload,
+        Option.map(expected, ~f=Test_Evaluator_Prelude.parse_and_evaluate),
+        Result.ok(
+          HazelDOM.msg_of(
+            Test_Evaluator_Prelude.parse_and_evaluate(handler),
+            payload,
+          ),
         ),
       )
     )
@@ -454,6 +504,25 @@ let event_tests =
           [Test_Evaluator_Prelude.parse_and_evaluate({|"y?"|})],
           changed,
         );
+      },
+    ),
+    test_case(
+      "a handler that fails sends nothing",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Input([OnInput(fun s -> int_of_string(s) + 1)])|},
+          );
+        let (typed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.input_text(
+              node,
+              ~text="x",
+              ~extra_event_fields=extra,
+            )
+          );
+        check(list(Test_Evaluator_Prelude.dhexp_typ), "msgs", [], typed);
       },
     ),
   ];
@@ -704,6 +773,7 @@ let tests = (
   @ typing_tests
   @ eval_tests
   @ render_tests
+  @ namespace_tests
   @ dispatch_tests
   @ event_tests
   @ livelit_tests

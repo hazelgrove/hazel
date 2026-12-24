@@ -214,7 +214,11 @@ module Event = {
 /* What a livelit draws, as a value. HazelDOM (haz3lcore) renders these
    constructors, and only these, to the page: the sum is the list of
    allowed elements and attributes. Event handlers are values too, and
-   what they produce is the msg the renderer dispatches. */
+   what they produce is the msg the renderer dispatches.
+
+   The constructors of HTML and Attr are global, like JSON's, until
+   Modules II, when they move into Html and Attr modules, as on
+   livelits-mvp-core2. */
 module HTML = {
   /* Elements with attributes and children: (List(Attr), List(HTML)) */
   let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
@@ -274,8 +278,9 @@ module HTML = {
         /* Breaks */
         ("Br", None),
         ("Hr", Some(attrs_only())),
-        /* Any other tag: Node(tag, attrs, children). SVG tags are made in
-           the SVG namespace. */
+        /* Any other tag: Node(tag, attrs, children). Made in the SVG
+           namespace from an svg down, but not inside a foreignObject, as
+           the browser's parser makes it (HazelDOM.namespace_of). */
         ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
       ]),
     );
@@ -936,13 +941,13 @@ let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
     kind: Ctx.Singleton(typ),
   });
 
-// Convert type aliases to context entries
 /* Product types: names to annotate with, but no constructors. */
 let product_aliases: list((string, Typ.t)) = [
   ("KeyEvent", Event.key),
   ("MouseEvent", Event.mouse),
 ];
 
+// Convert type aliases to context entries
 let types: list(Ctx.entry) =
   List.map(
     ~f=((name, typ)) => create_type_alias(name, typ),

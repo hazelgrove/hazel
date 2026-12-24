@@ -44,20 +44,18 @@ module JsonADT = {
     | `Variant(_) => Error("Variant not supported in JsonADT")
     };
 
-  /* Convert a Hazel expression of the JSON ADT type back to Yojson */
-  let strip_wrappers = DHExp.strip_value_wrappers;
-
   let cls_name = (exp: Language.Exp.t): string =>
     Exp.show_cls(Exp.cls_of_term(Exp.term_of(exp)));
 
+  /* Convert a Hazel expression of the JSON ADT type back to Yojson */
   let rec exp_to_yojson =
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
-    let exp = strip_wrappers(exp);
+    let exp = DHExp.strip_value_wrappers(exp);
     switch (Exp.term_of(exp)) {
     | Constructor("Null", _) => Ok(`Null)
     | Ap(_, fn_exp, arg) =>
-      let fn_exp = strip_wrappers(fn_exp);
-      let arg = strip_wrappers(arg);
+      let fn_exp = DHExp.strip_value_wrappers(fn_exp);
+      let arg = DHExp.strip_value_wrappers(arg);
       switch (Exp.term_of(fn_exp)) {
       | Constructor("Bool", _) =>
         switch (Exp.term_of(arg)) {
@@ -75,7 +73,7 @@ module JsonADT = {
             Int(Minus) | Float(Minus) | SInt(Minus) | Nat(Minus),
             neg_arg,
           ) =>
-          let neg_arg = strip_wrappers(neg_arg);
+          let neg_arg = DHExp.strip_value_wrappers(neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Int(i)) =>
             switch (Bigint.to_int(i)) {
@@ -125,10 +123,10 @@ module JsonADT = {
   }
   and convert_assoc_pair =
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
-    let pair_exp = strip_wrappers(pair_exp);
+    let pair_exp = DHExp.strip_value_wrappers(pair_exp);
     switch (Exp.term_of(pair_exp)) {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
-      let key_exp = strip_wrappers(key_exp);
+      let key_exp = DHExp.strip_value_wrappers(key_exp);
       switch (Exp.term_of(key_exp)) {
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {

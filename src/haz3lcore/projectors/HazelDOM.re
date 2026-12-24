@@ -58,17 +58,34 @@ let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
   | _ => None
   };
 
-/* The msg a payload event makes: the handler applied to the payload. */
+/* A handler runs inside the browser's event, so past this it is dropped. */
+let handler_step_limit = 100000;
+
+/* The msg a payload event makes: the handler applied to the payload. A
+   handler that loops would freeze the editor, so one that runs past
+   handler_step_limit makes none. Nor does one that fails: a failure does
+   not raise, but ends in a term that is not a value (an error hole, a call
+   that could not be made, a failed cast, a hole), which no update can
+   read. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   try(
-    Ok(
-      fst(
-        Evaluator.evaluate(
-          ~env=Builtins.env_init,
-          Exp.ap(Forward, handler, payload),
-        ),
-      ),
-    )
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=handler_step_limit,
+        ~env=Builtins.env_init,
+        Exp.ap(Forward, handler, payload),
+      )
+    ) {
+    | LimitedCompleted((msg, _)) when ValueChecker.is_value(msg) => Ok(msg)
+    | LimitedCompleted(_) =>
+      Error("its result is not a value: a hole or an error is in it")
+    | StepLimitExceeded =>
+      Error(
+        "ran more than "
+        ++ string_of_int(handler_step_limit)
+        ++ " steps, too long to run in the editor",
+      )
+    }
   ) {
   | exn => Error(Exn.to_string(exn))
   };
@@ -77,7 +94,7 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
    editor listens above, and stopping it here broke undo after a drag. */
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* A handler that raises dispatches nothing. */
+/* A handler that makes no msg dispatches nothing. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   switch (msg_of(handler, payload)) {
   | Ok(msg) => dispatch(dom, msg)
@@ -390,38 +407,32 @@ let elements: list((string, elem)) = [
 
 let element_names: list(string) = List.map(~f=fst, elements);
 
-/* Tags Node(tag, attrs, children) makes in the SVG namespace, where
-   createElement would make an inert element that draws nothing. Names
-   HTML shares (a, script, style) stay HTML. */
-let svg_tags = [
-  "svg",
-  "g",
-  "defs",
-  "symbol",
-  "use",
-  "circle",
-  "ellipse",
-  "rect",
-  "line",
-  "polyline",
-  "polygon",
-  "path",
-  "text",
-  "tspan",
-  "textPath",
-  "image",
-  "marker",
-  "pattern",
-  "mask",
-  "clipPath",
-  "linearGradient",
-  "radialGradient",
-  "stop",
-  "filter",
-  "foreignObject",
-  "desc",
-  "title",
-];
+/* The namespace an element is made in. */
+type namespace =
+  | Html
+  | Svg;
+
+/* The namespace of Node(tag, attrs, children), from the namespace its
+   parent makes children in, as the browser's parser decides it: svg starts
+   SVG, and an SVG element's children are SVG. So a, title or script is SVG
+   inside an svg and HTML outside it, and every SVG tag (feBlend, animate,
+   ...) is SVG without a list of them. An element made in the wrong
+   namespace is inert and draws nothing. */
+let namespace_of = (~parent: namespace, tag: string): namespace =>
+  switch (parent) {
+  | Svg => Svg
+  | Html => String.equal(tag, "svg") ? Svg : Html
+  };
+
+/* The namespace an element makes its children in: its own, except that
+   foreignObject holds HTML. (The parser makes HTML in SVG's desc and title
+   too, which draw nothing.) */
+let kids_namespace = (ns: namespace, tag: string): namespace =>
+  switch (ns) {
+  | Svg when String.equal(tag, "foreignObject") => Html
+  | Svg
+  | Html => ns
+  };
 
 /* Where a node is not a value of type HTML: a marked hole, rather than
    the term, which would swamp the widget. */
@@ -434,11 +445,12 @@ let error_node = (): Node.t =>
     [Node.text("?")],
   );
 
-let rec read_elem = (dom: t, d: DHExp.t): option(Node.t) => {
+/* ~parent is the namespace d's parent makes its children in. */
+let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
     Option.map(unbox(ListLit, d), ~f=List.map(~f=render_attr(dom)));
-  let kids_of = d =>
-    Option.map(unbox(ListLit, d), ~f=List.map(~f=render(dom)));
+  let kids_of = (~parent, d) =>
+    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_in(dom, ~parent)));
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
@@ -449,8 +461,9 @@ let rec read_elem = (dom: t, d: DHExp.t): option(Node.t) => {
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
+      /* A named element is an HTML one, so its children are HTML. */
       let+ a = attrs_of(a)
-      and+ k = kids_of(k);
+      and+ k = kids_of(~parent=Html, k);
       mk(a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
@@ -469,11 +482,14 @@ let rec read_elem = (dom: t, d: DHExp.t): option(Node.t) => {
     let* parts = unbox(Tuple(3), arg);
     switch (parts) {
     | [tag, a, k] =>
-      let+ tag = str(tag)
-      and+ a = attrs_of(a)
-      and+ k = kids_of(k);
-      List.mem(svg_tags, tag, ~equal=String.equal)
-        ? Node.create_svg(tag, ~attrs=a, k) : Node.create(tag, ~attrs=a, k);
+      let* tag = str(tag);
+      let ns = namespace_of(~parent, tag);
+      let+ a = attrs_of(a)
+      and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
+      switch (ns) {
+      | Html => Node.create(tag, ~attrs=a, k)
+      | Svg => Node.create_svg(tag, ~attrs=a, k)
+      };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
@@ -481,14 +497,19 @@ let rec read_elem = (dom: t, d: DHExp.t): option(Node.t) => {
   | (Break, Some(_)) => None
   };
 }
-and render = (dom: t, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, d)) {
+and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~parent, d)) {
   | Some(node) => node
   | None => error_node()
   };
 
-/* Whether a key event is aimed at a field that edits text, which has
-   shortcuts of its own. A range, a checkbox or a button does not. */
+/* What a livelit draws goes in an HTML element, its box. */
+let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+
+/* Whether a key event is aimed at a field whose text the user edits,
+   which has shortcuts of its own, as its undo. :read-write is exactly
+   those: no range, checkbox, button, submit, file or hidden input, and no
+   contenteditable=false. */
 let in_text_field = (evt): bool =>
   Js_of_ocaml.Js.(
     to_bool(
@@ -498,7 +519,7 @@ let in_text_field = (evt): bool =>
         [|
           Unsafe.inject(
             string(
-              "textarea, [contenteditable], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color])",
+              "textarea:read-write, input:read-write, [contenteditable]:read-write",
             ),
           ),
         |],
