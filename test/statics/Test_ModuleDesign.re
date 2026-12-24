@@ -205,19 +205,11 @@ let programs = [
 let unread_signature = (~selects: bool, ~written: string) =>
   Unread(
     [
-      "Broken expression",
-      "Can't shadow type Int",
       "Expecting type "
       ++ written
       ++ " but got inconsistent type (start=Int, next=? -> Int, read=? -> ?)",
     ]
-    @ (selects ? ["Label not found"] : [])
-    @ [
-      "Parse failure",
-      "Variable next is not bound",
-      "Variable read is not bound",
-      "Variable start is not bound",
-    ],
+    @ (selects ? ["Label not found"] : []),
   );
 
 let design =
@@ -285,11 +277,7 @@ let hidden_member =
     ~until=Hidden_types,
     "a member of the wrong type, at a type that the signature hides",
     "module B : { type M; let y : M } = { type M = (Int, Int); let y = (true, 2) } in 1",
-    Unread([
-      "Broken expression",
-      "Expecting type () but got inconsistent type (y=(Bool, Int))",
-      "Variable y is not bound",
-    ]),
+    Unread(["Expecting type () but got inconsistent type (y=(Bool, Int))"]),
   );
 
 /* A signature S, what is taken of a module of it, and modules given S. */

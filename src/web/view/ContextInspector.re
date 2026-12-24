@@ -109,7 +109,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     div(
       ~attrs,
       [
-        div_name([text(name)]),
+        div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
         view_type(typ),
       ],

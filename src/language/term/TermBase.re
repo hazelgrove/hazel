@@ -58,6 +58,8 @@ type typ_t = Grammar.typ_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = Grammar.typ_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type signature = Grammar.signature(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = Grammar.tpat_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = Grammar.tpat_term(IdTagged.IdTag.t);
@@ -92,8 +94,42 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+/* The type a signature's item is written with: a type member's definition, or
+   what a `let` or `module` item is ascribed, under parentheses and projectors.
+   None if it is written without one. */
+let typ_of_sig_item = (item: sig_t): option(typ_t) => {
+  let rec of_pat = (p: pat_t) =>
+    switch (p.term) {
+    | Asc(_, ty) => Some(ty)
+    | Parens(p)
+    | Projector(_, p) => of_pat(p)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_) => None
+    };
+  switch (item.term) {
+  | SigLet(p) => of_pat(p)
+  | SigType(_, ty)
+  | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
+  | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+};
+
+/* The types [ty] is made of, those of a signature's items among them. A label
+   is no such part, and neither are the types in a proof's expression, which
+   substitution leaves alone. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
@@ -104,8 +140,11 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Label(_)
   | Deferral
   | ProofOf(_)
-  | Sig(_)
+  | TypeMember(_)
   | Var(_) => []
+  | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)
+  | Sig(Closed(items)) =>
+    List.filter_map(ClosedSig.items(items), ~f=typ_of_sig_item)
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
@@ -169,6 +208,7 @@ let holds_other_terms: typ_t => bool = {
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
+    | TypeMember(_)
     | Var(_) => false
     | List(ty)
     | Parens(ty)
@@ -948,6 +988,7 @@ and Typ: {
         | DrvQuoteTy(_)
         | Label(_)
         | Deferral
+        | TypeMember(_)
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
         | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
@@ -1005,26 +1046,25 @@ and Typ: {
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
         | ProofOf(e) => ProofOf(exp_map_term(e))
-        | Sig(items) =>
+        | Sig(s) =>
+          let item_map_term =
+            Sig.map_term(
+              ~f_exp,
+              ~f_pat,
+              ~f_typ,
+              ~f_tpat,
+              ~f_rul,
+              ~f_mod,
+              ~f_sig,
+              ~f_mpat,
+              ~f_any,
+            );
           Sig(
-            List.map(
-              ~f=
-                Sig.map_term(
-                  ~f_exp,
-                  ~f_pat,
-                  ~f_typ,
-                  ~f_tpat,
-                  ~f_rul,
-                  ~f_mod,
-                  ~f_sig,
-                  ~f_mpat,
-                  ~f_label,
-                  ~f_eq,
-                  ~f_any,
-                ),
-              items,
-            ),
-          )
+            switch (s) {
+            | Open(items) => Open(List.map(~f=item_map_term, items))
+            | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
+            },
+          );
         },
     };
     let rec_call = node => {
@@ -1069,6 +1109,18 @@ and TPat: {
   let binders_of: t => list(t);
 
   let tyvars_of: t => list(TyVar.t);
+
+  /* [tp] with any enclosing parentheses removed. */
+  let unwrap_parens: t => t;
+
+  /* The name a (possibly parameterized, possibly parenthesized) alias head
+     binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
+  let head_name_of: t => option(TyVar.t);
+
+  /* What the pattern of a type declaration binds: the name, the pattern that
+     binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
+     None when it names no alias. */
+  let alias_head: t => option((TyVar.t, t, list(t)));
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
@@ -1157,6 +1209,43 @@ and TPat: {
 
   let tyvars_of = (tpat: t): list(TyVar.t) =>
     binders_of(tpat) |> List.filter_map(~f=tyvar_of_utpat);
+
+  let rec unwrap_parens = (tp: t): t =>
+    switch (tp.term) {
+    | Parens(inner) => unwrap_parens(inner)
+    | Var(_)
+    | Param(_, _)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => tp
+    };
+
+  let rec head_name_of = (tpat: t): option(TyVar.t) =>
+    switch (tpat.term) {
+    | Var(name) => Some(name)
+    | Param(head, _) => head_name_of(head)
+    | Parens(inner) => head_name_of(inner)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Tuple(_) => None
+    };
+
+  let alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
+    let tpat = unwrap_parens(tpat);
+    switch (tpat.term) {
+    | Var(name) => Some((name, tpat, []))
+    | Param(head, params) =>
+      let head = unwrap_parens(head);
+      head_name_of(head) |> Option.map(~f=name => (name, head, params));
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    };
+  };
 }
 and Rul: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -1404,6 +1493,9 @@ and Mod: {
         | ModType(tp, t) => ModType(tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
         | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
+        | ModRenamed(labels, p, e) =>
+          ModRenamed(labels, pat_map_term(p), exp_map_term(e))
+        | ModVal(x, e) => ModVal(x, exp_map_term(e))
         },
     };
     let rec_call = node => {
@@ -1498,8 +1590,8 @@ and Sig: {
         ~f_eq,
         ~f_any,
       );
-    let mpat_map_term =
-      MPat.map_term(
+    let any_map_term =
+      Any.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1508,10 +1600,12 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_label,
+        ~f_eq,
         ~f_any,
       );
-    let any_map_term =
-      Any.map_term(
+    let mpat_map_term =
+      MPat.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,

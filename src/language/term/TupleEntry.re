@@ -84,6 +84,7 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 

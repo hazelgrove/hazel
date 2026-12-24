@@ -51,6 +51,7 @@ let ctr_ana_typ =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | TypeMember(_)
     | Sig(_) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
       let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
@@ -131,6 +132,7 @@ let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
     | Label(_)
     | Rec(_)
     | Poly(_)
+    | TypeMember(_)
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -201,6 +203,8 @@ let rec unfold_to_owner =
       | Some(reduced) => step(reduced)
       | None => TypParamAp(fn', arg) |> Typ.temp
       };
+    | ProdProjection(_) when Option.is_some(Typ.member_definition(ctx, ty)) =>
+      step(Typ.path_definition(ctx, ty))
     | ProdProjection(base, label) =>
       let base' = step(base);
       let projected =
@@ -229,6 +233,7 @@ let rec unfold_to_owner =
         | Projector(_)
         | Rec(_)
         | Poly(_)
+        | TypeMember(_)
         | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -269,6 +274,7 @@ let rec unfold_to_owner =
     | Deferral
     | Label(_)
     | Poly(_)
+    | TypeMember(_)
     | ProofOf(_)
     | Sig(_) => ty
     | ProdExtension(_, _) => Typ.weak_head_normalize(ctx, ty)
@@ -296,6 +302,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
+  | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -333,6 +340,7 @@ let rec result_of_arrow_to_owner =
   | Projector(_)
   | Rec(_)
   | Poly(_)
+  | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -358,6 +366,7 @@ let is_poly = (ty: Typ.t): bool =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
+  | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)

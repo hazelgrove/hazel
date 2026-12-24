@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -93,9 +93,9 @@ let bound_constructors =
     ~f=
       fun
       | Ctx.ConstructorEntry({ typ, name, _ })
-          when ctr_fits(position, name, ty) =>
+          when ctr_fits(position, TyVar.written(name), ty) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: position.wrap(FromCtx(typ)),
         })
       | ConstructorEntry(_)
@@ -119,7 +119,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -136,15 +136,16 @@ let bound_constructor_aps =
       fun
       | Ctx.ConstructorEntry({ name, _ }) => {
           let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
-          let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
+          let (typ, marks) =
+            position.ctr_typ(~is_ap_head=true, TyVar.written(name), ana);
           switch (typ.term) {
           | Arrow(_, ty_out)
               when
                 List.is_empty(marks)
                 && Typ.is_consistent(position.scope, ty, ty_out)
-                && !ctr_fits(position, name, ty) =>
+                && !ctr_fits(position, TyVar.written(name), ty) =>
             Some({
-              content: name ++ "(",
+              content: TyVar.written(name) ++ "(",
               strategy: position.wrap(FromCtxAp(ty_out)),
             })
           /* A constructor's type is an arrow exactly when it takes an
@@ -187,7 +188,8 @@ let bound_qualified =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
         switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
@@ -198,7 +200,9 @@ let bound_qualified =
                     when Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
                     content:
-                      name ++ "." ++ Token.quote_label_when_necessary(label),
+                      TyVar.written(name)
+                      ++ "."
+                      ++ Token.quote_label_when_necessary(label),
                     strategy: Exp(Common(FromCtx(field_ty))),
                   })
                 | _ => None
@@ -220,7 +224,8 @@ let bound_qualified_aps =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
         switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
@@ -233,7 +238,7 @@ let bound_qualified_aps =
                       && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
                     content:
-                      name
+                      TyVar.written(name)
                       ++ "."
                       ++ Token.quote_label_when_necessary(label)
                       ++ "(",

@@ -34,8 +34,6 @@
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - Typ.desugar_sig goes only into parts that have what it changes. Such parts
-     are as written, and small.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
@@ -54,8 +52,9 @@
 
 type t = TermBase.Typ.t;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+/* The types [ty] is made of, those of a signature's items among them. A label
+   is no such part, and neither are the types in a proof's expression, which
+   substitution leaves alone. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
@@ -65,7 +64,10 @@ let map_parts: (t => t, t) => t;
    [holds] once, and not at each use. */
 let somewhere: (t => bool, t) => bool;
 
-/* The free variables of [ty], each once. */
+/* The free variables of [ty], each once: type variables, and the values that root
+   its paths (`m` in `m.T`). A binding is named by its site, so one name never
+   means both. The items of a signature as written scope sequentially; the
+   members of a closed one bind nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 /* What was found of each object, on one way through a type. Nothing is kept

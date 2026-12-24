@@ -133,9 +133,12 @@ let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
   | ModLet(pat, _) => modlet_bound_vars(pat)
-  | ModuleMod(mp, _) => MPat.names(mp)
+  | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
   | ModType(_, _)
   | ModExp(_)
+  /* Dynamics only */
+  | ModRenamed(_)
+  | ModVal(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => []
@@ -169,7 +172,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              );
         | ModuleMod(mp, _) =>
           let pat = mpat_to_pat(mp);
-          MPat.names(mp)
+          Option.to_list(MPat.name(mp))
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
                {
@@ -179,6 +182,9 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              );
         | ModType(_, _)
         | ModExp(_)
+        /* Dynamics only */
+        | ModRenamed(_)
+        | ModVal(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => []
@@ -262,7 +268,7 @@ let rec collect_type_exports =
          ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
-             switch (TypeDecl.resolve(ctx, tpat, typ)) {
+             switch (SigTuple.declaration(ctx, tpat, typ)) {
              | Some(decl) =>
                let typ = expand_locals(ctx, locals, decl.typ);
                (
@@ -286,19 +292,25 @@ let rec collect_type_exports =
                  collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
                | Var(rhs)
-               | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-                 | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
-                 }
+               | Constructor(rhs, _) => SigTuple.lookup_types(ctx, rhs)
                | _ => None
                };
-             switch (MPat.names(mp), rhs_exports_ty) {
+             switch (Option.to_list(MPat.name(mp)), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
                let exports_ty = expand_locals(ctx, locals, exports_ty);
-               let local = TyVar.of_written(name);
                let binding_id = MPat.rep_id(mp);
-               let ctx = Typ.extend_alias(ctx, local, binding_id, exports_ty);
+               let value: Ctx.var_entry = {
+                 name: TyVar.of_written(name),
+                 id: binding_id,
+                 typ: Unknown(Internal) |> Typ.temp,
+                 custom_statics: None,
+               };
+               let (ctx, local) =
+                 SigTuple.bind_types(
+                   Ctx.extend(ctx, VarEntry(value)),
+                   value,
+                   exports_ty,
+                 );
                (
                  ctx,
                  [local, ...locals],
@@ -404,6 +416,9 @@ let wrap_item =
     let e: Exp.t =
       IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(MultiHole(es)));
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
+  /* Dynamics only */
+  | ModRenamed(_)
+  | ModVal(_) => body
   };
 
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {

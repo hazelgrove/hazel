@@ -735,6 +735,53 @@ let module_abbreviation_tests = [
       );
     },
   ),
+  test_case(
+    "module value abbreviation counts member names against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let member = x => Language.Mod.fresh(ModVal(x, Exp.int(1)));
+      let original: Exp.t =
+        Exp.module_([
+          member("a_rather_long_member_name"),
+          member("another_long_member_name"),
+        ]);
+      let budget = 30;
+      check(
+        Alcotest.bool,
+        "within budget",
+        true,
+        Util.Unicode.length(
+          render_exp(run_abbreviation(~available=budget, original)),
+        )
+        <= budget,
+      );
+    },
+  ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
+      );
+    },
+  ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
   test_case(
     "ModuleExp abbreviates def and body",
@@ -1241,7 +1288,7 @@ let typ_width_tests = {
               t(TypAbs(tvar("a"), var("a"))),
             ]),
           ),
-          ("{}", t(Sig([]))),
+          ("{}", t(Sig(Open([])))),
           (
             "proof_of x end",
             t(ProofOf(IdTagged.fresh(Var("x"): Exp.term))),
@@ -1534,11 +1581,13 @@ let typ_width_tests = {
       () => {
         let sig_let = (c: string): Typ.t =>
           t(
-            Sig([
-              IdTagged.fresh(
-                SigLet(IdTagged.fresh(Constructor(c, None): Pat.term)): Sig.term,
-              ),
-            ]),
+            Sig(
+              Open([
+                IdTagged.fresh(
+                  SigLet(IdTagged.fresh(Constructor(c, None): Pat.term)): Sig.term,
+                ),
+              ]),
+            ),
           );
         check_full("None", ~expected="{ let None }", sig_let("None"));
         check_at(
@@ -1662,7 +1711,7 @@ let typ_width_tests = {
       `Quick,
       () => {
         let multi = (things: list(Any.t)): Typ.t =>
-          t(Sig([IdTagged.fresh(MultiHole(things): Sig.term)]));
+          t(Sig(Open([IdTagged.fresh(MultiHole(things): Sig.term)])));
         let abc = () => multi([Exp(IdTagged.fresh(Var("abc"): Exp.term))]);
         check_full("multi-hole", ~expected="{ abc }", abc());
         check_at("multi-hole at 6", ~available=6, ~expected="{ a…}", abc());
@@ -1680,9 +1729,11 @@ let typ_width_tests = {
         check(Alcotest.int, "a wide glyph", 2, width("界"));
         let tvar_sig = (name: string): Typ.t =>
           t(
-            Sig([
-              IdTagged.fresh(SigType(tvar(name), atom(Int)): Sig.term),
-            ]),
+            Sig(
+              Open([
+                IdTagged.fresh(SigType(tvar(name), atom(Int)): Sig.term),
+              ]),
+            ),
           );
         List.iter(
           ~f=check_sweep,

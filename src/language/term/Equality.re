@@ -543,6 +543,18 @@ let equality =
       | Some(_)
       | None => None
       };
+    let renamed = ((labels1, p1), (labels2, p2)) => {
+      let label = (labels, x) =>
+        Util.ListUtil.assoc_opt_by(String.equal, x, labels)
+        |> Option.value(~default=x);
+      pat(alphas_exp, alphas_typ, p1, p2)
+      |> Option.filter(
+           ~f=
+             List.for_all(~f=((x1, x2)) =>
+               String.equal(label(labels1, x1), label(labels2, x2))
+             ),
+         );
+    };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
@@ -557,6 +569,24 @@ let equality =
         e1,
         e2,
       )
+    /* An evaluated binding equals the literal binding `let x = e`, and, as it
+       prints so if its name is capitalized, `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
+    | (ModLet({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModuleMod({ term: Var(x2), _ }, e2))
+    | (ModuleMod({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModVal(x2, e2)) =>
+      String.equal(x1, x2)
+        ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None
+    /* A renamed binder compares as the member it is: under the same label. */
+    | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed((ls1, p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(ls1, p1, e1), ModLet(p2, e2)) =>
+      binds(renamed((ls1, p1), ([], p2)), e1, e2)
+    | (ModLet(p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed(([], p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(_, _, _), _) => None
+    | (ModVal(_, _), _) => None
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       type_def(
@@ -801,6 +831,9 @@ let equality =
       | NotEquiv => false
       }
     | (Var(_), _) => false
+    | (TypeMember(m1), TypeMember(m2)) =>
+      Int.equal(m1.up, m2.up) && List.equal(String.equal, m1.path, m2.path)
+    | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -862,8 +895,15 @@ let equality =
     | (ProdExtension(_), _) => false
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
-    | (Sig(items1), Sig(items2)) =>
+    | (Sig(Open(items1)), Sig(Open(items2))) =>
       sig_items(alphas_exp, alphas_typ, items1, items2)
+    | (Sig(Closed(items1)), Sig(Closed(items2))) =>
+      sig_items(
+        alphas_exp,
+        alphas_typ,
+        ClosedSig.items(items1),
+        ClosedSig.items(items2),
+      )
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false

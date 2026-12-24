@@ -16,7 +16,11 @@ type kind =
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
-  name: Var.t,
+  /* A value is named by its binding site (see Typ.bind_var), as a type
+     variable is: a type's path root names its binder exactly (`m` in
+     `m.T`), so a later `m` cannot capture it. An expression looks a value
+     up by its written name. */
+  name: TyVar.t,
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
@@ -37,10 +41,6 @@ type tvar_entry = {
   typ_kind: TypKind.t,
 };
 
-type node_or_list =
-  | Node(Virtual_dom.Vdom.Node.t)
-  | List(list(Virtual_dom.Vdom.Node.t));
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
@@ -54,10 +54,12 @@ type t = {
   entries: list(entry),
 };
 
-let empty: t = {
-  use_mode: None,
-  entries: [],
+let of_entries = (~use_mode=None, entries: list(entry)): t => {
+  use_mode,
+  entries,
 };
+
+let empty: t = of_entries([]);
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
@@ -68,9 +70,8 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
-   types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which names it by its site, and a module's name through
-   Typ.extend_alias. */
+   types' references to that name. Bind only a name its binding site
+   distinguishes, as Typ.bind_tvar does. */
 let extend_alias =
     (
       ctx: t,
@@ -107,9 +108,10 @@ let extend_alias =
  * call index_tail again with the new list. */
 type tail_index = {
   tail: list(entry),
-  tvars: Hashtbl.t(TyVar.t, tvar_entry),
-  /* By what a term calls the variable (in_term). */
-  tvars_in_term: Hashtbl.t(TyVar.t, tvar_entry),
+  /* type variables by written name, each with the name it is bound as */
+  tvars: Hashtbl.t(string, tvar_entry),
+  /* values and constructors by written name, as an expression looks them
+     up */
   vars: Hashtbl.t(string, var_entry),
   /* All of a name, the first in front. */
   ctrs: Hashtbl.t(string, list(var_entry)),
@@ -118,8 +120,7 @@ type tail_index = {
 let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
-  let tvars = Hashtbl.create(~size=64, (module TyVar));
-  let tvars_in_term = Hashtbl.create(~size=64, (module TyVar));
+  let tvars = Hashtbl.create(~size=64, (module String));
   let vars = Hashtbl.create(~size=256, (module String));
   let ctrs = Hashtbl.create(~size=256, (module String));
   /* Core's add keeps an existing binding, so the first (newest) wins. */
@@ -127,15 +128,14 @@ let index_tail = (tail: list(entry)): unit => {
   List.iter(
     ~f=
       fun
-      | TVarEntry(v) => {
-          first(tvars, v.name, v);
-          first(tvars_in_term, v.in_term, v);
+      | TVarEntry(v) => first(tvars, TyVar.written(v.name), v)
+      | VarEntry(v) => first(vars, TyVar.written(v.name), v)
+      | ConstructorEntry(v) => {
+          let name = TyVar.written(v.name);
+          Hashtbl.update(ctrs, name, ~f=vs =>
+            Option.value(vs, ~default=[]) @ [v]
+          );
         }
-      | VarEntry(v) => first(vars, v.name, v)
-      | ConstructorEntry(v) =>
-        Hashtbl.update(ctrs, v.name, ~f=vs =>
-          Option.value(vs, ~default=[]) @ [v]
-        )
       | LivelitEntry(_) => (),
     tail,
   );
@@ -143,7 +143,6 @@ let index_tail = (tail: list(entry)): unit => {
     Some({
       tail,
       tvars,
-      tvars_in_term,
       vars,
       ctrs,
     });
@@ -185,7 +184,7 @@ let lookup_first =
   go(ctx.entries);
 };
 
-let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
+let lookup_tvar_named = (ctx: t, name: TyVar.t): option(tvar_entry) =>
   lookup_first(
     ctx,
     ~entry=
@@ -196,18 +195,24 @@ let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
-    Hashtbl.find(ix.tvars, name)
+    Hashtbl.find(ix.tvars, TyVar.written(name))
+    |> Option.filter(~f=(v: tvar_entry) => TyVar.equal(v.name, name))
   );
 
 let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
-  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.kind);
+  lookup_tvar_named(ctx, name) |> Option.map(~f=(v: tvar_entry) => v.kind);
 
 let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
-  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.typ_kind);
+  lookup_tvar_named(ctx, name)
+  |> Option.map(~f=(v: tvar_entry) => v.typ_kind);
 
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
-  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.id);
+  lookup_tvar_named(ctx, name) |> Option.map(~f=(v: tvar_entry) => v.id);
 
+/* The variable that [x] refers to, a name in the term being read. A type of
+   statics' can hold a name as written beside one bound at a place
+   (`poly a, a@id -> ...`), so names that are only written alike do not refer to
+   each other. */
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   lookup_first(
     ctx,
@@ -219,8 +224,39 @@ let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
-    Hashtbl.find(ix.tvars_in_term, x) |> Option.map(~f=v => v.name)
+    Hashtbl.find(ix.tvars, TyVar.written(x))
+    |> Option.filter(~f=(v: tvar_entry) => TyVar.equal(v.in_term, x))
+    |> Option.map(~f=(v: tvar_entry) => v.name)
   );
+
+/* The newest type or value [x] may be as the root of a path. */
+let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) => {
+  let entry =
+    fun
+    | TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v.name)
+    | VarEntry({ name, _ })
+        when
+          switch (TyVar.as_written(x)) {
+          | Some(written) => String.equal(TyVar.written(name), written)
+          | None => TyVar.equal(name, x)
+          } =>
+      Some(name)
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  lookup_first(
+    ctx,
+    ~entry,
+    ~index=ix => {
+      let written = TyVar.written(x);
+      /* The index does not say which of a type and a value came first, but
+         most names are neither. */
+      Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
+        ? List.find_map(ix.tail, ~f=entry) : None;
+    },
+  );
+};
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   List.find_map(
@@ -241,18 +277,36 @@ let get_id: entry => Id.t =
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
+/* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
     Hashtbl.find(ix.vars, name)
+  );
+
+/* The value bound exactly as [name], as a resolved type names it. */
+let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) =>
+  lookup_first(
+    ctx,
+    ~entry=
+      fun
+      | VarEntry(v) when TyVar.equal(v.name, name) => Some(v)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ~index=ix =>
+    Hashtbl.find(ix.vars, TyVar.written(name))
+    |> Option.filter(~f=(v: var_entry) => TyVar.equal(v.name, name))
   );
 
 /* the NEWEST binding of a capitalized name, whichever kind: a module (or
@@ -269,8 +323,34 @@ let newest_var_or_ctr =
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(`Var(v))
+      | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
+        Some(`Ctr(c))
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
+  );
+
+/* The binding of [name] as a type or a value, as a resolved path root
+   (`M` in `M.T`) names it. A binder is named by its binding site, so one
+   site's entries are all that have [name]; the newest of them, of either
+   kind, is the one in scope. */
+let newest_tvar_or_var =
+    (ctx: t, name: TyVar.t)
+    : option(
+        [
+          | `TVar(tvar_entry)
+          | `Var(var_entry)
+        ],
+      ) =>
+  List.find_map(
+    ~f=
+      fun
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
+      | VarEntry(v) when TyVar.equal(v.name, name) => Some(`Var(v))
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -283,7 +363,8 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
     ctx,
     ~entry=
       fun
-      | ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | ConstructorEntry(t) when String.equal(TyVar.written(t.name), name) =>
+        Some(t)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -304,7 +385,8 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) => {
     | (Some(ix), _) when phys_equal(entries, ix.tail) =>
       Hashtbl.find(ix.ctrs, name) |> Option.value(~default=[])
     | (_, []) => []
-    | (_, [ConstructorEntry(v), ...rest]) when String.equal(v.name, name) => [
+    | (_, [ConstructorEntry(v), ...rest])
+        when String.equal(TyVar.written(v.name), name) => [
         v,
         ...go(rest),
       ]
@@ -351,7 +433,8 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)
-  | Sig(_) => None
+  | Sig(_)
+  | TypeMember(_) => None
   };
 
 /* Physical identity of entry lists, for memo tables keyed by list cells.
@@ -499,7 +582,7 @@ let add_ctrs_with_params =
                 };
               Some(
                 ConstructorEntry({
-                  name: ctr,
+                  name: TyVar.of_written(ctr),
                   id: ctr_id,
                   typ: quantify_params(List.concat(param_groups), typ),
                   custom_statics: None,
@@ -555,7 +638,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
 };
 
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name. */
+   by a later one with the same written name, whatever site binds it. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:
@@ -566,9 +649,10 @@ let filter_shadowed = (ctx: t): t => {
              switch (entry) {
              | VarEntry({ name, _ })
              | ConstructorEntry({ name, _ }) =>
+               let name = TyVar.written(name);
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+                 : ([entry, ...ctx], Set.add(term_set, name), typ_set);
              | TVarEntry({ name, _ }) =>
                let written = TyVar.written(name);
                Set.mem(typ_set, written)
@@ -594,9 +678,9 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              let name =
                switch (entry) {
+               | LivelitEntry({ name, _ }) => name
                | VarEntry({ name, _ })
                | ConstructorEntry({ name, _ })
-               | LivelitEntry({ name, _ }) => name
                | TVarEntry({ name, _ }) => TyVar.written(name)
                };
              String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];

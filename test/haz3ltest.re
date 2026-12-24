@@ -97,6 +97,7 @@ let suites =
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
+      Test_Form.tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
@@ -134,6 +135,8 @@ let suites =
     @ [Test_TyVar.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
+    @ Test_Mod.tests
+    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests

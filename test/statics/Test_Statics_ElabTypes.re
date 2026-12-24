@@ -256,9 +256,63 @@ let rec type_of =
       let* ty = go(e);
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
+      | (Sig(s), Label(l)) => Sig.find_value(Typ.sig_members(s), l)
       | (Unknown(_), _) => Some(unknown)
       | _ => None
       };
+    /* An item is read with the names of those before it; a member is the last
+       item of its name. */
+    | Module(items) =>
+      let (_, members) =
+        List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
+          switch (item.term) {
+          | ModType(tp, ty) => (
+              env,
+              switch (TPat.tyvar_of_utpat(tp)) {
+              | Some(name) => [
+                  Some(Sig.TypeManifest(TyVar.written(name), ty)),
+                  ...members,
+                ]
+              | None => [None, ...members]
+              },
+            )
+          | ModLet(_, def)
+          | ModuleMod(_, def) =>
+            let def = type_of(~at, env, def);
+            let vars =
+              Option.value_map(
+                Mod.binder(item),
+                ~default=[],
+                ~f=bound(_, def),
+              );
+            (
+              vars @ env,
+              List.map(vars, ~f=((x, ty)) =>
+                Option.map(ty, ~f=ty => Sig.Val(x, ty))
+              )
+              @ members,
+            );
+          | ModExp(e) =>
+            ignore(type_of(~at, env, e));
+            (env, members);
+          /* A hole may be any member. */
+          | EmptyHole
+          | Invalid(_)
+          | MultiHole(_)
+          /* Only evaluation makes these. */
+          | ModRenamed(_)
+          | ModVal(_) => (env, [None, ...members])
+          }
+        );
+      let+ members = Option.all(members);
+      let last =
+        List.fold(members, ~init=[], ~f=(later, m) =>
+          List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
+        );
+      Sig(
+        Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
+      )
+      |> temp;
     | Seq(e1, e2) =>
       ignore(go(e1));
       go(e2);
@@ -325,9 +379,12 @@ let differing =
         fun
         /* What some give depends on more of the arguments than their type. */
         | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
+          Some((TyVar.written(name), None))
         | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+          Some((
+            TyVar.written(name),
+            Some(Typ.normalize(Builtins.ctx_init(None), typ)),
+          ))
         | ConstructorEntry(_)
         | TVarEntry(_)
         | LivelitEntry(_) => None,

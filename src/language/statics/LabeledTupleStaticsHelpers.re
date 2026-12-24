@@ -107,6 +107,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 
@@ -176,6 +177,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => false
     };
   };
@@ -209,6 +211,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | Rec(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => false
   };
 };
@@ -240,6 +243,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
@@ -524,7 +528,8 @@ let shape_mismatch_message =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | Sig(_) => None
+    | Sig(_)
+    | TypeMember(_) => None
     };
   switch (labels(ana), labels(syn)) {
   | (Some((expected, ana_has_hole)), Some((actual, syn_has_hole))) =>
@@ -607,6 +612,7 @@ let repeats_explain_misfit =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => false
     }
   );

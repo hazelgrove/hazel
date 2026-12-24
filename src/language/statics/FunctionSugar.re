@@ -27,7 +27,7 @@ open Grammar;
    pipeline:
      - `ModuleExp(mp, def, body)` (in Statics.re) which expands to
        `Let(mpat_to_pat(mp), def, body)`,
-     - `Typ.desugar_sig` which expands signature types.
+     - `SigTuple.read` which expands signature types.
 
    All of these reuse the id (and formatting secondary) of the surface
    term for the desugared outer term by going through `Exp.unwrap`, so

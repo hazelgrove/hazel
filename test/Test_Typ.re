@@ -1,7 +1,11 @@
 open Alcotest;
 open Language;
 
+/* Types up to the names of their own binders. */
 let typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+
+/* [Typ.free_vars] by written name, for types with no renamed variable. */
+let free_vars = ty => List.map(~f=TyVar.written, Typ.free_vars(ty));
 
 let meet_tests = (
   "Typ.meet",
@@ -96,22 +100,18 @@ let meet_tests = (
       "Typ meet on polymorphic types",
       `Quick,
       () => {
-        let t =
-          Typ.meet(
-            Builtins.ctx_init(Some(Int)),
+        let id = x =>
+          Typ.resolve_vars(
+            Ctx.empty,
             Poly(
-              Var(TyVar.of_written("a")) |> TPat.temp,
-              Var(TyVar.of_written("a")) |> Typ.temp,
-            )
-            |> Typ.temp,
-            Poly(
-              Var(TyVar.of_written("b")) |> TPat.temp,
-              Var(TyVar.of_written("b")) |> Typ.temp,
+              Var(TyVar.of_written(x)) |> TPat.temp,
+              Var(TyVar.of_written(x)) |> Typ.temp,
             )
             |> Typ.temp,
           );
+        let t = Typ.meet(Builtins.ctx_init(Some(Int)), id("a"), id("b"));
         check(
-          option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
+          option(typ),
           "Type all alpha equivalent",
           Some(
             Poly(
@@ -366,9 +366,9 @@ let fast_equal_tests = (
     ),
   ],
 );
-/* `type A = B in type B = A`: bound raw, B captures A's forward reference
-   and the aliases cycle; bound with Typ.extend_alias, A's B stays the
-   unbound name it was where A was defined. */
+/* `type A = B in type B = A` bound raw: B captures A's forward reference
+   and the aliases cycle. Statics never binds so (each binding is
+   named by its site), but a cycle must still not hang normalization. */
 let alias_cycle_tests = {
   /* Which name the cap stops on depends on its parity, so either is
      stuck. */
@@ -379,15 +379,6 @@ let alias_cycle_tests = {
       ()
     | _ => failf("%s: expected A or B unexpanded, got %s", msg, Typ.show(ty))
     };
-  /* fast_equal ignores unknowns' provenance, which is what is under test */
-  let invalid =
-    testable(Fmt.using(Typ.show, Fmt.string), (expected, actual) =>
-      switch (Typ.term_of(expected), Typ.term_of(actual)) {
-      | (Unknown(Hole(Invalid(n))), Unknown(Hole(Invalid(m)))) =>
-        String.equal(n, m)
-      | _ => false
-      }
-    );
   (
     "Typ alias cycles",
     [
@@ -416,31 +407,6 @@ let alias_cycle_tests = {
           );
         },
       ),
-      test_case(
-        "Typ.extend_alias keeps an earlier alias's forward reference unbound",
-        `Quick,
-        () => {
-          let ctx =
-            Typ.extend_alias(
-              Ctx.empty,
-              TyVar.of_written("A"),
-              Id.mk(),
-              Var(TyVar.of_written("B")) |> Typ.temp,
-            )
-            |> Typ.extend_alias(
-                 _,
-                 TyVar.of_written("B"),
-                 Id.mk(),
-                 Var(TyVar.of_written("A")) |> Typ.temp,
-               );
-          check(
-            invalid,
-            "A means an invalid type",
-            Unknown(Hole(Invalid("B"))) |> Typ.temp,
-            Typ.normalize(ctx, Var(TyVar.of_written("A")) |> Typ.temp),
-          );
-        },
-      ),
     ],
   );
 };
@@ -448,8 +414,16 @@ let alias_cycle_tests = {
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
+  /* As statics binds an alias: named by its site, its definition read
+     where the earlier aliases are in scope. */
   let alias = (ctx, name, id, ty) =>
-    Ctx.extend_alias(ctx, TyVar.of_written(name), id, ty);
+    Typ.bind_named(
+      ctx,
+      ~name=TyVar.at(name, Binder(id)),
+      IdTagged.fast_copy(id, F.TPat.var(name)),
+      Singleton(Typ.resolve_vars(ctx, ty)),
+    );
+  let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
     [
@@ -467,7 +441,7 @@ let normalize_binder_tests = {
               typ,
               "is_b is Int",
               over(wrap, F.Typ.int()),
-              Typ.normalize(ctx, over(wrap, F.Typ.var("is_b"))),
+              Typ.normalize(ctx, read(ctx, over(wrap, F.Typ.var("is_b")))),
             )
           );
         },
@@ -486,10 +460,83 @@ let normalize_binder_tests = {
             ),
             "L",
             list,
-            Typ.normalize(
-              alias(Ctx.empty, "L", TPat.rep_id(tpat), list),
-              F.Typ.var("L"),
+            {
+              let ctx = alias(Ctx.empty, "L", TPat.rep_id(tpat), list);
+              Typ.normalize(ctx, read(ctx, F.Typ.var("L")));
+            },
+          );
+        },
+      ),
+      test_case(
+        "the binder of a recursive alias whose body names another alias keeps its name",
+        `Quick,
+        () => {
+          let tpat = F.TPat.var("L");
+          let list = elem =>
+            F.Typ.rec_(tpat, F.Typ.prod([elem, F.Typ.var("L")]));
+          let ctx =
+            alias(Ctx.empty, "Elem", Id.mk(), F.Typ.int())
+            |> alias(_, "L", TPat.rep_id(tpat), list(F.Typ.var("Elem")));
+          check(
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
             ),
+            "L",
+            list(F.Typ.int()),
+            Typ.normalize(ctx, read(ctx, F.Typ.var("L"))),
+          );
+        },
+      ),
+      test_case(
+        "another body under a recursive alias's binder does not capture the alias",
+        `Quick,
+        () => {
+          let tpat = F.TPat.var("L");
+          let list =
+            F.Typ.rec_(tpat, F.Typ.prod([F.Typ.int(), F.Typ.var("L")]));
+          let ctx =
+            alias(Ctx.empty, "L", TPat.rep_id(tpat), list)
+            |> alias(_, "is_L", Id.mk(), F.Typ.var("L"));
+          /* The alias's own binder over a body that reaches the alias: the
+             alias there is the list, so the type is not recursive. */
+          let other =
+            read(
+              ctx,
+              F.Typ.rec_(
+                tpat,
+                F.Typ.prod([F.Typ.var("is_L"), F.Typ.bool()]),
+              ),
+            );
+          check(
+            bool,
+            "normalize reads is_L as the list",
+            true,
+            Option.is_some(
+              Typ.meet(
+                Ctx.empty,
+                Typ.normalize(ctx, other),
+                F.Typ.prod([list, F.Typ.bool()]),
+              ),
+            ),
+          );
+          /* A type recursive through that position is another type. */
+          let knot =
+            F.Typ.rec_(
+              F.TPat.var("L"),
+              F.Typ.prod([F.Typ.var("L"), F.Typ.bool()]),
+            );
+          check(
+            bool,
+            "meet reads is_L as the list",
+            true,
+            Option.is_none(Typ.meet(ctx, other, knot)),
+          );
+          check(
+            bool,
+            "meet reads is_L as the list, the other way",
+            true,
+            Option.is_none(Typ.meet(ctx, knot, other)),
           );
         },
       ),
@@ -497,7 +544,7 @@ let normalize_binder_tests = {
   );
 };
 
-/* Typ.has_fun_up_to_aliases and Typ.equal_up_to_aliases, which expand
+/* Typ.fun_in and Typ.equal_up_to_aliases, which expand
    alias heads where they reach them, under binders that may be named as
    an alias in ctx. */
 /* The invariant of TupleEntry.type_claim, on all pairs of types of two
@@ -629,7 +676,7 @@ let up_to_aliases_tests = {
     |> alias(_, "I", F.Typ.int());
   let has_fun = (name, ty, expected) =>
     test_case(name, `Quick, () =>
-      check(bool, name, expected, Typ.has_fun_up_to_aliases(ctx, ty))
+      check(bool, name, expected, Option.is_some(Typ.fun_in(ctx, ty)))
     );
   let equal = (name, a, b, expected) =>
     test_case(
@@ -960,19 +1007,36 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "Typ.subst renames a clashing binder apart from the substituted name",
+        "one binder bound again is the same variable",
         `Quick,
-        () =>
-        check(
-          typ,
-          "poly U -> U",
-          poly(written("U"), u => u),
-          Typ.subst(
-            var(t),
-            Var(renamed("T", 1)) |> TPat.temp,
-            poly(t, t => t),
-          ),
-        )
+        () => {
+          let tp = Var(t) |> TPat.fresh;
+          let (_, first, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          let (_, again, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(tyvar, "same", first, again);
+        },
+      ),
+      test_case(
+        "a binder captures nothing Typ.subst puts under it",
+        `Quick,
+        () => {
+          let x = written("X");
+          check(
+            typ,
+            "poly T/1 -> T -> T/1",
+            poly(renamed("T", 1), bound => arrow(var(t), bound)),
+            Typ.subst(
+              var(t),
+              Var(x) |> TPat.temp,
+              Typ.resolve_vars(
+                in_scope([x]),
+                poly(t, bound => arrow(var(x), bound)),
+              ),
+            ),
+          );
+        },
       ),
       /* 2254/F205 */
       test_case(
@@ -1071,7 +1135,7 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "Typ.resolve_vars names the latest binding and renames a shadowing binder",
+        "Typ.resolve_vars names the latest binding, and a type's own binder apart from it",
         `Quick,
         () =>
         check(
@@ -1334,6 +1398,36 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "a path's root is linked to the module value it names",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          let ctx =
+            Ctx.extend(
+              Ctx.empty,
+              VarEntry({
+                name: TyVar.of_written("m"),
+                id: m,
+                typ: Unknown(Internal) |> Typ.temp,
+                custom_statics: None,
+              }),
+            );
+          let root = Id.mk();
+          let ty =
+            ProdProjection(
+              var_at(root, written("m")),
+              Label.temp(Label("T")),
+            )
+            |> Typ.temp;
+          check(
+            list(option(testable_id)),
+            "m",
+            [Some(m)],
+            sites_at(~ctx, [root], ty),
+          );
+        },
+      ),
+      test_case(
         "tags of one name show as much of their sites' ids as tells them apart",
         `Quick,
         () => {
@@ -1379,15 +1473,20 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "Typ.subst keeps the id of a binder it renames apart",
+        "subst keeps the id of a binder it renames",
         `Quick,
         () => {
           let binder = Id.mk();
+          let (a, b) = (written("A"), written("B"));
+          /* poly B -> B -> A, with the B in scope outside it put for A */
           let renamed =
             Typ.subst(
-              var(written("B")),
-              Var(written("A")) |> TPat.temp,
-              poly_at(binder, written("B"), var(written("A"))),
+              var(b),
+              Var(a) |> TPat.temp,
+              Typ.resolve_vars(
+                in_scope([a]),
+                poly_at(binder, b, arrow(var(b), var(a))),
+              ),
             );
           switch (Typ.term_of(renamed)) {
           | Poly(tp, _) =>
@@ -1421,7 +1520,8 @@ let bind_tvar_tests = {
           | TypAbs(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | Sig(_) => fail("expected a poly type")
+          | Sig(_)
+          | TypeMember(_) => fail("expected a poly type")
           };
         },
       ),
@@ -1614,7 +1714,8 @@ let references = (ty: Typ.t): list(reference) => {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | Sig(_) => fail("not generated: " ++ Typ.show(ty))
+    | Sig(_)
+    | TypeMember(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };
   go([], ty);
@@ -2310,6 +2411,571 @@ let diff_tests = (
   ],
 );
 
+module F = IdTagged.FreshGrammar;
+let sv = (x, ty) => F.Sig.sig_let(F.Pat.asc(F.Pat.var(x), ty));
+let st = (t, ty) => F.Sig.sig_type(F.TPat.var(t), ty);
+let sg = items => F.Typ.sig_(items);
+/* A signature already closed, as TypeDecl.close leaves one. */
+let cs = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+
+/* A written type closed as statics closes it: resolved first, so each
+   mention of a signature member names the member it means. */
+let close = (ctx, ty) => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
+
+/* Signature types: consistency is exact (same member names), normalization
+   keeps the Sig constructor, and member projection substitutes the
+   signature's own type members. */
+let sig_tests = {
+  let ti = F.Typ.int();
+  let tb = F.Typ.bool();
+  let tu = F.Typ.unknown(Internal);
+  let ctx = Builtins.ctx_init(None);
+  let opt_typ = option(typ);
+  (
+    "Typ.Sig",
+    [
+      test_case("meet of identical signatures", `Quick, () =>
+        check(
+          opt_typ,
+          "same",
+          Some(cs([sv("x", ti)])),
+          Typ.meet(ctx, cs([sv("x", ti)]), cs([sv("x", ti)])),
+        )
+      ),
+      test_case(
+        "meet keeps a shadowed type member an earlier item mentions",
+        `Quick,
+        () => {
+          let s =
+            close(
+              ctx,
+              sg([st("T", ti), sv("x", F.Typ.var("T")), st("T", tb)]),
+            );
+          check(
+            option(typ),
+            "x projects to Int",
+            Some(ti),
+            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
+            | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
+            | _ => None
+            },
+          );
+        },
+      ),
+      test_case("meet refines an unknown member", `Quick, () =>
+        check(
+          opt_typ,
+          "refined",
+          Some(cs([sv("x", ti)])),
+          Typ.meet(ctx, cs([sv("x", ti)]), cs([sv("x", tu)])),
+        )
+      ),
+      test_case("meet is exact: no width", `Quick, () =>
+        check(
+          opt_typ,
+          "width rejected",
+          None,
+          Typ.meet(
+            ctx,
+            cs([sv("x", ti)]),
+            cs([sv("x", ti), sv("y", tb)]),
+          ),
+        )
+      ),
+      test_case("meet rejects different member names", `Quick, () =>
+        check(
+          opt_typ,
+          "names differ",
+          None,
+          Typ.meet(ctx, cs([sv("x", ti)]), cs([sv("y", ti)])),
+        )
+      ),
+      test_case("meet matches members by name, left order", `Quick, () =>
+        check(
+          opt_typ,
+          "reordered",
+          Some(cs([sv("x", ti), sv("y", tb)])),
+          Typ.meet(
+            ctx,
+            cs([sv("x", ti), sv("y", tb)]),
+            cs([sv("y", tb), sv("x", ti)]),
+          ),
+        )
+      ),
+      test_case("meet of signatures with a type member", `Quick, () =>
+        check(
+          opt_typ,
+          "type member",
+          Some(cs([st("T", ti), sv("x", F.Typ.var("T"))])),
+          Typ.meet(
+            ctx,
+            cs([st("T", ti), sv("x", F.Typ.var("T"))]),
+            cs([st("T", ti), sv("x", F.Typ.var("T"))]),
+          ),
+        )
+      ),
+      test_case("meet rejects different manifest type members", `Quick, () =>
+        check(
+          opt_typ,
+          "manifest differ",
+          None,
+          Typ.meet(ctx, cs([st("T", ti)]), cs([st("T", tb)])),
+        )
+      ),
+      test_case(
+        "signatures and labeled tuples are inconsistent",
+        `Quick,
+        () => {
+          let prod = F.Typ.prod_entries([F.Typ.labeled("x", ti)]);
+          check(
+            bool,
+            "sig vs prod",
+            false,
+            Typ.is_consistent(ctx, cs([sv("x", ti)]), prod),
+          );
+          check(
+            bool,
+            "prod vs sig",
+            false,
+            Typ.is_consistent(ctx, prod, cs([sv("x", ti)])),
+          );
+          check(
+            bool,
+            "empty sig vs unit",
+            false,
+            Typ.is_consistent(ctx, cs([]), F.Typ.prod([])),
+          );
+        },
+      ),
+      test_case(
+        "meet with unknown",
+        `Quick,
+        () => {
+          check(
+            opt_typ,
+            "sig meet ?",
+            Some(cs([sv("x", ti)])),
+            Typ.meet(ctx, cs([sv("x", ti)]), tu),
+          );
+          check(
+            opt_typ,
+            "? meet sig",
+            Some(cs([sv("x", ti)])),
+            Typ.meet(ctx, tu, cs([sv("x", ti)])),
+          );
+        },
+      ),
+      test_case(
+        "normalize keeps the Sig and expands aliases",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_alias(ctx, TyVar.of_written("A"), Id.invalid, ti);
+          check(
+            typ,
+            "alias expanded",
+            cs([sv("x", ti)]),
+            Typ.normalize(ctx, cs([sv("x", F.Typ.var("A"))])),
+          );
+        },
+      ),
+      test_case(
+        "sig_members does not capture a member's free variable",
+        `Quick,
+        () => {
+          /* `T = a` names an outer `a`, named by its binding site as
+             statics names it. `f`'s own binder is also written `a`, and the
+             outer `a` put under it by resolving `T` stays free. */
+          let a = Typ.temp(Var(TyVar.at("a", Binder(Id.mk()))));
+          let f_ty =
+            Sig.find_value(
+              Typ.sig_members(
+                Grammar.Closed(
+                  ClosedSig.of_items([
+                    st("T", a),
+                    sv(
+                      "f",
+                      F.Typ.poly(F.TPat.var("a"), F.Typ.type_member(["T"])),
+                    ),
+                  ]),
+                ),
+              ),
+              "f",
+            );
+          check(
+            list(string),
+            "f's free type variables",
+            ["a"],
+            Option.value_map(f_ty, ~default=[], ~f=ty =>
+              List.map(Typ.free_vars(ty), ~f=TyVar.written)
+            ),
+          );
+        },
+      ),
+      test_case(
+        "close names an earlier type member in later items by its leaf",
+        `Quick,
+        () => {
+          let closed =
+            close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))]));
+          check(
+            typ,
+            "closed",
+            cs([st("T", ti), sv("x", F.Typ.type_member(["T"]))]),
+            closed,
+          );
+          check(
+            option(typ),
+            "read independently, x is Int",
+            Some(ti),
+            switch (Typ.term_of(closed)) {
+            | Sig(s) => Sig.find_value(Typ.sig_members(s), "x")
+            | _ => None
+            },
+          );
+        },
+      ),
+      test_case(
+        "close: a member before the type member means the outer alias, expanded",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_alias(ctx, TyVar.of_written("T"), Id.invalid, tb);
+          check(
+            typ,
+            "closed",
+            cs([sv("x", tb), st("T", ti)]),
+            close(ctx, sg([sv("x", F.Typ.var("T")), st("T", ti)])),
+          );
+        },
+      ),
+      /* The same signature with a member naming its sibling and with the
+         member spelled out: statics compares them through the members'
+         independent types, so they are one type. */
+      test_case(
+        "a member naming its sibling is the same type as one spelled out",
+        `Quick,
+        () => {
+          let named =
+            close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))]));
+          let spelled = cs([st("T", ti), sv("x", ti)]);
+          check(
+            bool,
+            "equal up to aliases",
+            true,
+            Typ.equal_up_to_aliases(ctx, named, spelled)
+            && Typ.equal_up_to_aliases(ctx, spelled, named),
+          );
+          check(
+            bool,
+            "they meet, both ways",
+            true,
+            Option.is_some(Typ.meet(ctx, named, spelled))
+            && Option.is_some(Typ.meet(ctx, spelled, named)),
+          );
+        },
+      ),
+      test_case(
+        "close makes a self-mentioning type member recursive",
+        `Quick,
+        () => {
+          let pair_t = F.Typ.prod([ti, F.Typ.var("T")]);
+          let rec_t = F.Typ.rec_(F.TPat.var("T"), pair_t);
+          check(
+            typ,
+            "closed",
+            cs([st("T", rec_t), sv("x", F.Typ.type_member(["T"]))]),
+            close(ctx, sg([st("T", pair_t), sv("x", F.Typ.var("T"))])),
+          );
+        },
+      ),
+      test_case(
+        "close roots a path at an earlier module member",
+        `Quick,
+        () => {
+          let sm = (x, ty) =>
+            F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
+          let p_u =
+            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("U"));
+          check(
+            typ,
+            "closed",
+            cs([
+              sm("P", cs([st("U", ti)])),
+              sv("y", F.Typ.type_member(["P", "U"])),
+            ]),
+            close(ctx, sg([sm("P", sg([st("U", ti)])), sv("y", p_u)])),
+          );
+        },
+      ),
+      test_case(
+        "free_vars: a closed signature's members bind nothing",
+        `Quick,
+        () => {
+          check(
+            list(string),
+            "outer alias free",
+            ["A"],
+            free_vars(cs([sv("x", F.Typ.var("A"))])),
+          );
+          check(
+            list(string),
+            "a closed member mentioning a sibling's name means the outer one",
+            ["T"],
+            free_vars(cs([st("T", ti), sv("x", F.Typ.var("T"))])),
+          );
+          check(
+            list(string),
+            "closed: nothing free",
+            [],
+            free_vars(
+              close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))])),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "close: a nested signature's same-named type member does not make the outer one recursive",
+        `Quick,
+        () => {
+          let inner = sg([st("T", ti), sv("x", F.Typ.var("T"))]);
+          check(
+            typ,
+            "closed",
+            cs([
+              st(
+                "T",
+                cs([st("T", ti), sv("x", F.Typ.type_member(["T"]))]),
+              ),
+            ]),
+            close(ctx, sg([st("T", inner)])),
+          );
+        },
+      ),
+      test_case(
+        "close reads a closed signature's members alone, not in order",
+        `Quick,
+        () => {
+          let s = cs([st("T", ti), sv("x", F.Typ.var("T"))]);
+          check(typ, "x keeps the outer T", s, close(ctx, s));
+        },
+      ),
+      test_case(
+        "an operation reading an open signature's members raises",
+        `Quick,
+        () => {
+          let s = sg([sv("x", ti)]);
+          check_raises("subst", Sig.OpenSignature, () =>
+            ignore(Typ.subst(ti, F.TPat.var("a"), s))
+          );
+          check_raises("normalize", Sig.OpenSignature, () =>
+            ignore(Typ.normalize(ctx, s))
+          );
+          check_raises("meet", Sig.OpenSignature, () =>
+            ignore(Typ.meet(ctx, s, cs([sv("x", ti)])))
+          );
+          check_raises("meet against a non-signature", Sig.OpenSignature, () =>
+            ignore(Typ.meet(ctx, s, ti))
+          );
+          check_raises("has_fun", Sig.OpenSignature, () =>
+            ignore(Typ.has_fun(s))
+          );
+        },
+      ),
+      test_case(
+        "a hole item is an unknown",
+        `Quick,
+        () => {
+          check(
+            bool,
+            "with a hole item",
+            true,
+            Typ.has_unknown(cs([sv("x", ti), F.Sig.empty_hole()])),
+          );
+          check(
+            bool,
+            "without",
+            false,
+            Typ.has_unknown(cs([sv("x", ti)])),
+          );
+        },
+      ),
+      test_case(
+        "free_vars scopes an open signature's items sequentially",
+        `Quick,
+        () => {
+          let p_t =
+            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("T"));
+          check(
+            list(string),
+            "an outer path root and an outer alias; sibling-bound names are not free",
+            ["P", "Q"],
+            free_vars(
+              sg([
+                sv("x", p_t),
+                F.Sig.sig_module(
+                  F.MPat.asc(F.MPat.var("P"), sg([st("T", tb)])),
+                ),
+                sv("y", p_t),
+                st("T", F.Typ.var("Q")),
+                sv("z", F.Typ.var("T")),
+              ]),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "pretty printing",
+        `Quick,
+        () => {
+          check(
+            string,
+            "as written",
+            "{ let x : Int; type T = Int }",
+            Typ.pretty_print(sg([sv("x", ti), st("T", ti)])),
+          );
+          check(
+            string,
+            "closed members as they are",
+            "{ type T = Int; let x : Int }",
+            Typ.pretty_print(cs([st("T", ti), sv("x", ti)])),
+          );
+        },
+      ),
+    ],
+  );
+};
+
+/* [fun_in] names the signature members the function is found under. */
+let fun_in_tests = {
+  let ctx = Builtins.ctx_init(None);
+  let ti = F.Typ.int();
+  let to_int = F.Typ.arrow(ti, ti);
+  let sm = (x, ty) => F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
+  let members = (found: option(Typ.fun_in)) =>
+    Option.map(~f=(f: Typ.fun_in) => f.members, found);
+  (
+    "Typ.fun_in",
+    [
+      test_case("a type without a function has none", `Quick, () =>
+        check(
+          option(list(string)),
+          "none",
+          None,
+          members(Typ.fun_in(ctx, F.Typ.prod([ti, F.Typ.list(ti)]))),
+        )
+      ),
+      test_case("a function in a tuple is under no member", `Quick, () =>
+        check(
+          option(list(string)),
+          "no members",
+          Some([]),
+          members(Typ.fun_in(ctx, F.Typ.prod([ti, to_int]))),
+        )
+      ),
+      test_case(
+        "a function in a sub-module's member is under both members", `Quick, () =>
+        check(
+          option(list(string)),
+          "Inner.g",
+          Some(["Inner", "g"]),
+          members(
+            Typ.fun_in(
+              ctx,
+              cs([sm("Inner", cs([sv("g", to_int)])), sv("x", ti)]),
+            ),
+          ),
+        )
+      ),
+      test_case(
+        "an alias to a function is a function",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_alias(ctx, TyVar.of_written("F"), Id.invalid, to_int);
+          check(
+            option(list(string)),
+            "through the alias",
+            Some([]),
+            members(Typ.fun_in(ctx, F.Typ.var("F"))),
+          );
+        },
+      ),
+    ],
+  );
+};
+
+let subst_tests = {
+  let ti = F.Typ.int();
+  let a = F.TPat.var("a");
+  let t_var = F.Typ.var("T");
+  let a_to_int = F.Typ.arrow(F.Typ.var("a"), ti);
+  let t_to_int = F.Typ.arrow(t_var, ti);
+  /* A closed signature's members bind nothing: [subst] substitutes into
+     each item, and a free name of `s` named like a member is the outer one. */
+  let case = (name, ty, expected) =>
+    test_case(name, `Quick, () =>
+      check(typ, "substituted", expected, Typ.subst(t_var, a, ty))
+    );
+  (
+    "Typ.Subst",
+    [
+      case(
+        "a member named like a free variable of s does not capture it",
+        cs([st("T", ti), sv("v", a_to_int)]),
+        cs([st("T", ti), sv("v", t_to_int)]),
+      ),
+      case(
+        "a member's own definition is substituted into",
+        cs([sv("v", F.Typ.var("a")), st("T", F.Typ.var("a"))]),
+        cs([sv("v", t_var), st("T", t_var)]),
+      ),
+      case(
+        "a member named like x does not shadow it",
+        cs([st("a", ti), sv("v", a_to_int)]),
+        cs([st("a", ti), sv("v", t_to_int)]),
+      ),
+      case(
+        "a type binder named like x shadows it",
+        F.Typ.poly(a, cs([st("T", ti), sv("v", a_to_int)])),
+        F.Typ.poly(a, cs([st("T", ti), sv("v", a_to_int)])),
+      ),
+      case(
+        "a member's signature type is substituted into",
+        cs([sv("m", cs([st("T", ti), sv("v", a_to_int)]))]),
+        cs([sv("m", cs([st("T", ti), sv("v", t_to_int)]))]),
+      ),
+      case(
+        "a variant's payload is substituted into",
+        F.Typ.sum([
+          ConstructorMap.Variant(
+            "A",
+            ConstructorMap.empty_variant_ann,
+            Some(F.Typ.var("a")),
+          ),
+          ConstructorMap.Variant("B", ConstructorMap.empty_variant_ann, None),
+        ]),
+        F.Typ.sum([
+          ConstructorMap.Variant(
+            "A",
+            ConstructorMap.empty_variant_ann,
+            Some(t_var),
+          ),
+          ConstructorMap.Variant("B", ConstructorMap.empty_variant_ann, None),
+        ]),
+      ),
+      test_case(
+        "subst leaves a signature it touches nothing in equal to itself",
+        `Quick,
+        () => {
+          let s = cs([st("T", F.Typ.prod([ti, t_var]))]);
+          check(typ, "unchanged", s, Typ.subst(ti, a, s));
+        },
+      ),
+    ],
+  );
+};
+
 let meet_rec_binder_tests = {
   module F = IdTagged.FreshGrammar;
   let ctx = Builtins.ctx_init(None);
@@ -2324,31 +2990,38 @@ let meet_rec_binder_tests = {
      is an alias of, when `is_b` is read under a binder named `b`. Each pair
      is met both ways. */
   let binder_capture_cases = {
+    /* As statics binds an alias: named by its site, its definition read
+       where the earlier aliases are in scope. */
+    let alias = (ctx, name, ty) => {
+      let binder = F.TPat.var(name);
+      Typ.bind_named(
+        ctx,
+        ~name=TyVar.at(name, Binder(TPat.rep_id(binder))),
+        binder,
+        Singleton(Typ.resolve_vars(ctx, ty)),
+      );
+    };
     let ctx =
       List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
-        Ctx.extend_alias(
-          ctx,
-          TyVar.of_written(name),
-          Id.invalid,
-          F.Typ.int(),
-        )
+        alias(ctx, name, F.Typ.int())
       )
-      |> Ctx.extend_alias(
-           _,
-           TyVar.of_written("is_b"),
-           Id.invalid,
-           F.Typ.var("b"),
-         );
+      |> alias(_, "is_b", F.Typ.var("b"));
     let consistent = (name, ty1, ty2, expected) =>
-      test_case(name, `Quick, () =>
-        List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
-          check(
-            bool,
-            name,
-            expected,
-            Option.is_some(Typ.meet(ctx, ty1, ty2)),
-          )
-        )
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let ty1 = Typ.resolve_vars(ctx, ty1);
+          let ty2 = Typ.resolve_vars(ctx, ty2);
+          List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
+            check(
+              bool,
+              name,
+              expected,
+              Option.is_some(Typ.meet(ctx, ty1, ty2)),
+            )
+          );
+        },
       );
     let hole_rec = body => F.Typ.rec_(F.TPat.empty_hole(), body);
     [
@@ -2583,22 +3256,26 @@ let unroll_tests = {
         ),
       ),
       {
-        let inner =
-          F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, inner);
+        /* each binder stands for the type it binds: the outer for the
+           whole, the inner for the outer's body at the whole */
+        let whole =
+          F.Typ.rec_(
+            x,
+            F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")])),
+          );
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
             F.Typ.prod([
-              outer,
-              F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
+              whole,
+              F.Typ.rec_(y, F.Typ.prod([whole, F.Typ.var("y")])),
             ]),
           ),
-          outer,
+          whole,
         );
       },
       {
-        let ty =
+        let whole =
           F.Typ.rec_(
             x,
             F.Typ.rec_(
@@ -2608,8 +3285,8 @@ let unroll_tests = {
           );
         case(
           "a binder with a hole unrolls to its body",
-          Some(F.Typ.prod([F.Typ.int(), ty])),
-          ty,
+          Some(F.Typ.prod([F.Typ.int(), whole])),
+          whole,
         );
       },
       case(
@@ -3045,7 +3722,10 @@ let type_function_tests = {
           bool,
           "a sum",
           true,
-          switch (Typ.normalize(ctx, parse("Option(Int)")).term) {
+          switch (
+            Typ.normalize(ctx, Typ.resolve_vars(ctx, parse("Option(Int)"))).
+              term
+          ) {
           | Sum(_) => true
           /* The alias must expand to a sum, so any other form is a failure. */
           | _ => false
@@ -3332,6 +4012,606 @@ let explicit_unlabel_tests = {
   );
 };
 
+/* What the mentions in a type refer to: a binder of the type itself, which is
+   found by name, or a name of the context. */
+let own_binder_tests = {
+  module W = IdTagged.FreshGrammar;
+  let resolve = Typ.resolve_vars(Ctx.empty);
+  /* For each type variable in [ty], in the order it is written, how many
+     binders of [ty] are between it and its own, or None for a name that none
+     of them binds. */
+  let indices = (ty: Typ.t): list(option(int)) => {
+    let found = ref([]);
+    let rec go = (bound, ty: Typ.t): Typ.t =>
+      Typ.map_term(
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Var(x) =>
+              let index =
+                List.findi(bound, ~f=(_, y) =>
+                  Option.equal(TyVar.equal, Some(x), y)
+                )
+                |> Option.map(~f=fst);
+              found := [index, ...found^];
+              ty;
+            | Poly(tp, body)
+            | Rec(tp, body) =>
+              ignore(go([TPat.tyvar_of_utpat(tp), ...bound], body));
+              ty;
+            /* No other form in these tests binds. */
+            | _ => continue(ty)
+            },
+        ty,
+      );
+    ignore(go([], ty));
+    List.rev(found^);
+  };
+  let a = W.TPat.var("a");
+  let b = W.TPat.var("b");
+  let t = W.TPat.var("T");
+  let int_list =
+    W.Typ.rec_(W.TPat.var("L"), W.Typ.prod([W.Typ.int(), W.Typ.var("L")]));
+  (
+    "Typ own binders",
+    [
+      test_case(
+        "a reference counts the binders between it and its own", `Quick, () =>
+        check(
+          list(option(int)),
+          "poly a -> poly b -> (a, b, c)",
+          [Some(1), Some(0), None],
+          indices(
+            resolve(
+              W.Typ.poly(
+                a,
+                W.Typ.poly(
+                  b,
+                  W.Typ.prod([
+                    W.Typ.var("a"),
+                    W.Typ.var("b"),
+                    W.Typ.var("c"),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case("the nearest binder of a name is the one it means", `Quick, () =>
+        check(
+          list(option(int)),
+          "rec T -> (T, rec T -> T)",
+          [Some(0), Some(0)],
+          indices(
+            resolve(
+              W.Typ.rec_(
+                t,
+                W.Typ.prod([
+                  W.Typ.var("T"),
+                  W.Typ.rec_(t, W.Typ.var("T")),
+                ]),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case(
+        "a signature member written nearer than a binder is what its name means",
+        `Quick,
+        () =>
+        check(
+          list(option(int)),
+          "rec T -> {type T = Int; let x : (T, rec T -> T)}",
+          [None, Some(0)],
+          indices(
+            resolve(
+              W.Typ.rec_(
+                t,
+                W.Typ.sig_([
+                  W.Sig.sig_type(t, W.Typ.int()),
+                  W.Sig.sig_let(
+                    W.Pat.asc(
+                      W.Pat.var("x"),
+                      W.Typ.prod([
+                        W.Typ.var("T"),
+                        W.Typ.rec_(t, W.Typ.var("T")),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case(
+        "a binder in scope where a type is resolved does not capture a name in it",
+        `Quick,
+        () => {
+          let id = Id.mk();
+          let outer = TyVar.at("T", Binder(id));
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: outer,
+                in_term: TyVar.of_written("T"),
+                id,
+                kind: Abstract,
+                typ_kind: TypKind.Type,
+              },
+            );
+          check(
+            list(option(int)),
+            "(T, rec T -> T)",
+            [None, Some(0)],
+            indices(
+              Typ.resolve_vars(
+                ctx,
+                W.Typ.prod([
+                  W.Typ.var("T"),
+                  W.Typ.rec_(t, W.Typ.var("T")),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "types that differ only in what their binders are called meet as one",
+        `Quick,
+        () =>
+        check(
+          option(typ),
+          "rec L -> (Int, L) and rec M -> (Int, M)",
+          Some(resolve(int_list)),
+          Typ.meet(
+            Ctx.empty,
+            resolve(int_list),
+            resolve(
+              W.Typ.rec_(
+                W.TPat.var("M"),
+                W.Typ.prod([W.Typ.int(), W.Typ.var("M")]),
+              ),
+            ),
+          ),
+        )
+      ),
+    ],
+  );
+};
+
+/* A mention of a signature member is named by the site that declares the
+   member where the signature enters statics. */
+let member_site_tests = {
+  module W = IdTagged.FreshGrammar;
+  /* The site each type variable in [ty] is named by, in the order they are
+     written; None for one named no site. */
+  let sites = (ty: Typ.t): list(option(Id.t)) => {
+    let found = ref([]);
+    let _ =
+      Typ.map_term(
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Var(x) =>
+              let site =
+                switch (TyVar.site(x)) {
+                | Some(Binder(id)) => Some(id)
+                | Some(Builtin)
+                | None => None
+                };
+              found := [site, ...found^];
+              ty;
+            | _ => continue(ty)
+            },
+        ty,
+      );
+    List.rev(found^);
+  };
+  let member = (id, name, def) =>
+    W.Sig.sig_type(
+      IdTagged.mk_internal([id], Var(TyVar.of_written(name)): TPat.term),
+      def,
+    );
+  let value = (x, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(x), ty));
+  let t = () => W.Typ.var("T");
+  let resolve = Typ.resolve_vars(Ctx.empty);
+  let site = option(testable_id);
+  (
+    "Typ.resolve_vars on signature members",
+    [
+      test_case(
+        "a mention after a type member is named by the member's site",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          check(
+            list(site),
+            "{let a : T; type T = Int; let b : T}",
+            [None, Some(m)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  value("a", t()),
+                  member(m, "T", W.Typ.int()),
+                  value("b", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a type member is in scope in its own definition",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          check(
+            list(site),
+            "{type T = (Int, T)}",
+            [Some(m)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(m, "T", W.Typ.prod([W.Typ.int(), t()])),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a repeated member declares nothing, so its name goes on meaning the first",
+        `Quick,
+        () => {
+          let (first, second) = (Id.mk(), Id.mk());
+          check(
+            list(site),
+            "{type T = Int; type T = T; let x : T}",
+            [Some(first), Some(first)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(first, "T", W.Typ.int()),
+                  member(second, "T", t()),
+                  value("x", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a nested signature's member shadows an outer one from where it is declared",
+        `Quick,
+        () => {
+          let (outer, inner) = (Id.mk(), Id.mk());
+          check(
+            list(site),
+            "{type T = Int; let n : {let a : T; type T = Bool; let b : T}; let c : T}",
+            [Some(outer), Some(inner), Some(outer)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(outer, "T", W.Typ.int()),
+                  value(
+                    "n",
+                    W.Typ.sig_([
+                      value("a", t()),
+                      member(inner, "T", W.Typ.bool()),
+                      value("b", t()),
+                    ]),
+                  ),
+                  value("c", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+};
+
+/* Written types with a small name pool, so nested binders and signature
+   members frequently shadow. Shrinking happens before resolution. */
+let binder_property_tests = {
+  module W = IdTagged.FreshGrammar;
+  module Binding = {
+    type t =
+      | Own(int)
+      | Free(TyVar.t)
+      | Dangling(int);
+    let equal = (a, b) =>
+      switch (a, b) {
+      | (Own(n), Own(m))
+      | (Dangling(n), Dangling(m)) => Int.equal(n, m)
+      | (Free(x), Free(y)) => TyVar.equal(x, y)
+      | (Own(_) | Free(_) | Dangling(_), _) => false
+      };
+  };
+  let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
+  let children = (ty: Typ.t): list(Typ.t) =>
+    switch (ty.term) {
+    | Poly(_, body)
+    | Rec(_, body)
+    | List(body)
+    | ProdProjection(body, _) => [body]
+    | Arrow(a, b) => [a, b]
+    | Prod(entries) => List.map(~f=TupleEntry.value, entries)
+    | Sig(s) =>
+      List.filter_map(Sig.items(s), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(Val(_, ty) | TypeManifest(_, ty)) => Some(ty)
+        | None => None
+        }
+      )
+    | TypeMember(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Deferral
+    | Label(_)
+    | ProofOf(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | Sum(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdExtension(_) => []
+    };
+  let gen =
+    QCheck.Gen.(
+      sized_size(
+        int_range(1, 9),
+        fix((self, n) => {
+          let name = oneof_list(["T", "U", "M"]);
+          let leaf =
+            oneof_weighted([
+              (4, map(W.Typ.var, name)),
+              (
+                1,
+                map(
+                  name =>
+                    W.Typ.prod_projection(
+                      W.Typ.var(name),
+                      W.Label.label("T"),
+                    ),
+                  name,
+                ),
+              ),
+              (1, return(W.Typ.int())),
+              (1, return(W.Typ.unknown(Hole(EmptyHole)))),
+            ]);
+          let pattern =
+            oneof_weighted([
+              (5, map(W.TPat.var, name)),
+              (1, return(TPat.fresh(EmptyHole))),
+            ]);
+          n <= 0
+            ? leaf
+            : oneof_weighted([
+                (2, leaf),
+                (3, map2(W.Typ.poly, pattern, self(n - 1))),
+                (2, map2(W.Typ.rec_, pattern, self(n - 1))),
+                (2, map2(W.Typ.arrow, self(n / 2), self(n / 2))),
+                (1, map(W.Typ.list, self(n - 1))),
+                (
+                  2,
+                  map3(
+                    (name, def, ty) =>
+                      Typ.fresh(
+                        Sig(
+                          Open([
+                            value("before", ty),
+                            W.Sig.sig_type(W.TPat.var(name), def),
+                            Sig.fresh(EmptyHole),
+                            value("after", ty),
+                            W.Sig.sig_module(
+                              W.MPat.asc(
+                                W.MPat.var("M"),
+                                Typ.fresh(Sig(Open([value("x", ty)]))),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    name,
+                    self(n / 2),
+                    self(n / 2),
+                  ),
+                ),
+              ]);
+        }),
+      )
+    );
+  let rec shrink = (ty: Typ.t): list(Typ.t) => {
+    let (_, rewrap) = Typ.unwrap(ty);
+    let under =
+      switch (ty.term) {
+      | Poly(tp, body) =>
+        List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
+      | Rec(tp, body) =>
+        List.map(shrink(body), ~f=body => rewrap(Rec(tp, body)))
+      | TypeMember(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_)
+      | ProofOf(_)
+      | Var(_)
+      | Parens(_)
+      | Projector(_)
+      | Sum(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Sig(_) => []
+      };
+    children(ty) @ under;
+  };
+  let arbitrary =
+    QCheck.make(
+      ~print=QCheck_Util.show_core_typ,
+      ~shrink=ty => QCheck.Iter.of_list(shrink(ty)),
+      gen,
+    );
+  let ctx =
+    List.fold(
+      ["T", "U", "M"],
+      ~init=Ctx.empty,
+      ~f=(ctx, name) => {
+        let tp = W.TPat.var(name);
+        let (ctx, _, _) =
+          Typ.bind_tvar(ctx, ~name=TyVar.of_written(name), tp, Abstract);
+        ctx;
+      },
+    );
+  let resolved = Typ.resolve_vars(ctx);
+  let closed = ty => TypeDecl.close(ctx, resolved(ty));
+  /* Number binders, and the type members of signatures, in traversal order,
+     independently of their names and node ids. A displayed occurrence must
+     still refer to the same one, or to the same variable of the context, as
+     the original, where a member is referred to by where it is. */
+  let bindings = (ty: Typ.t): list(Binding.t) => {
+    let next = ref(0);
+    let number = () => {
+      let n = next^;
+      next := n + 1;
+      n;
+    };
+    /* [bound]: the names in scope, the innermost first. [members]: the type
+       members of each signature around, the innermost first. */
+    let rec go = (bound, members, ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(tp, body)
+      | Rec(tp, body) =>
+        go([(TPat.tyvar_of_utpat(tp), number()), ...bound], members, body)
+      | Var(x) => [
+          switch (
+            List.find(bound, ~f=((name, _)) =>
+              Option.equal(TyVar.equal, name, Some(x))
+            )
+          ) {
+          | Some((_, binder)) => Binding.Own(binder)
+          | None => Free(x)
+          },
+        ]
+      | Sig(s) =>
+        let (_, _, found) =
+          List.fold_left(
+            Sig.items(s),
+            ~init=(bound, [], []),
+            ~f=((bound, own, found), item: Sig.t) => {
+              let within =
+                switch (Sig.typ_of_item(item)) {
+                | Some(ty) => go(bound, [own, ...members], ty)
+                | None => []
+                };
+              let (bound, own) =
+                switch (item.term, Sig.member_of_item(item)) {
+                | (SigType(tp, _), Some(TypeManifest(label, _))) =>
+                  let n = number();
+                  (
+                    [(TPat.tyvar_of_utpat(tp), n), ...bound],
+                    [(label, n), ...own],
+                  );
+                | (_, _) => (bound, own)
+                };
+              (bound, own, [within, ...found]);
+            },
+          );
+        List.concat(List.rev(found));
+      | TypeMember({ up, path: [label] }) => [
+          switch (
+            List.nth(members, up)
+            |> Option.bind(~f=List.Assoc.find(~equal=String.equal, _, label))
+          ) {
+          | Some(n) => Own(n)
+          | None => Dangling(up)
+          },
+        ]
+      /* A path is its root: a type member, or else a module, which shows as it
+         was written. */
+      | TypeMember({ up, path: [root, _, ..._] }) => [
+          switch (
+            List.nth(members, up)
+            |> Option.bind(~f=List.Assoc.find(~equal=String.equal, _, root))
+          ) {
+          | Some(n) => Own(n)
+          | None => Free(TyVar.of_written(root))
+          },
+        ]
+      | TypeMember({ path: [], _ })
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_)
+      | ProofOf(_)
+      | Parens(_)
+      | Projector(_)
+      | Sum(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_) => List.concat_map(children(ty), ~f=go(bound, members))
+      };
+    go([], [], ty);
+  };
+  let property = (name, holds) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(~name, ~count=2000, arbitrary, holds),
+    );
+  (
+    "Typ binding properties",
+    [
+      property(
+        "resolve_vars is idempotent, including signature member sites", ty => {
+        let ty = resolved(ty);
+        Equality.syntactic.typ(ty, resolved(ty));
+      }),
+      property(
+        "show_vars_in preserves every binding, including repeated type instances",
+        ty => {
+        let ty = closed(ty);
+        let ty = Typ.temp(Prod([Unlabeled(ty), Unlabeled(ty)]));
+        let (shown, _) = Typ.show_vars_in(~ctx, [ty], ty);
+        let describe = ty =>
+          List.map(
+            bindings(ty),
+            ~f=
+              fun
+              | Binding.Own(n) => "own " ++ Int.to_string(n)
+              | Free(x) => "free " ++ TyVar.show(x)
+              | Dangling(n) => "dangling " ++ Int.to_string(n),
+          )
+          |> String.concat(~sep=", ");
+        if (!List.equal(Binding.equal, bindings(ty), bindings(shown))) {
+          QCheck.Test.fail_report(
+            "before: " ++ describe(ty) ++ "\nafter: " ++ describe(shown),
+          );
+        };
+        true;
+      }),
+    ],
+  );
+};
+
 /* Typ.is_syn_switch is true only for a bare Unknown(SynSwitch); unlike
    Typ.is_syn it does not look through Parens or Projector. */
 let is_syn_switch_tests = {
@@ -3366,9 +4646,13 @@ let is_syn_switch_tests = {
 let tests = [
   explicit_unlabel_tests,
   id_refresh_tests,
+  binder_property_tests,
+  own_binder_tests,
+  member_site_tests,
   meet_tests,
   type_function_tests,
   normalize_tests,
+  fun_in_tests,
   normalize_binder_tests,
   closed_entry_tests,
   up_to_aliases_tests,
@@ -3376,11 +4660,13 @@ let tests = [
   meet_rec_tests,
   meet_out_of_phase_tests,
   fast_equal_tests,
+  diff_tests,
+  sig_tests,
+  subst_tests,
   alias_cycle_tests,
   bind_tvar_tests,
   written_apart_tests,
   show_vars_in_tests,
-  diff_tests,
   recursive_def_tests,
   unroll_tests,
   is_syn_switch_tests,

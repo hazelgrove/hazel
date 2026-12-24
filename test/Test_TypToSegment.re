@@ -407,6 +407,12 @@ let dynamic_ids_and_printed =
   };
 };
 
+/* A type as statics gives one to be shown: with its signatures closed, which
+   applying a written type function to its arguments relies on. */
+let printable_typ = (~minimal_idents, size) =>
+  QCheck_Util.arb_typ(~minimal_idents, size)
+  |> QCheck.map_same_type(TypeDecl.close(Ctx.empty));
+
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
@@ -415,8 +421,8 @@ let qcheck_dynamic_ids_are_emitted =
     ~name="every dynamic id appears in the printed segment",
     ~count=300,
     QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
+      printable_typ(~minimal_idents=false, 12),
+      printable_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
@@ -431,7 +437,7 @@ let qcheck_fully_dynamic_colours_everything =
   QCheck.Test.make(
     ~name="a wholly runtime-derived type has every tile green",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    printable_typ(~minimal_idents=false, 12),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green. */
@@ -455,7 +461,7 @@ let qcheck_identical_colours_nothing =
   QCheck.Test.make(
     ~name="a type identical to the static one dynamic_ids nothing",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    printable_typ(~minimal_idents=false, 12),
     typ => {
       let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -471,7 +477,7 @@ let qcheck_prepared_ids_are_sufficient =
   QCheck.Test.make(
     ~name="a prepared type carries every id printing it consumes",
     ~count=500,
-    QCheck_Util.arb_typ(~minimal_idents=false, 20),
+    printable_typ(~minimal_idents=false, 20),
     typ =>
     TypToSegment.ids_sufficient(~settings, typ)
   );
@@ -502,22 +508,65 @@ let count_tests =
         check_count(
           "an empty sig prints from rep_id",
           1,
-          Sig([]) |> Typ.temp,
+          Sig(Open([])) |> Typ.temp,
         );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",
           1,
-          Sig([sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item()])) |> Typ.temp,
         );
         check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
-          Sig([sig_item(), sig_item(), sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
         );
       },
     ),
   ];
+/* Normalization strips Parens, so printing restores the ones a type needs,
+   including inside a signature's items. */
+let closed = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+let parens_tests = [
+  test_case(
+    "a signature item's arrow keeps its parentheses",
+    `Quick,
+    () => {
+      let int = Typ.temp(Atom(Int));
+      let arrow = (a, b) => Typ.temp(Arrow(a, b));
+      let f_ty = arrow(arrow(int, int), int);
+      check(
+        string,
+        "printed",
+        "{ let f:(Int -> Int) -> Int }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("f", f_ty))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+  test_case(
+    "a signature item's signature is not parenthesized",
+    `Quick,
+    () => {
+      let inner =
+        closed([Sig.item_of_member(Val("x", Typ.temp(Atom(Int))))]);
+      check(
+        string,
+        "printed",
+        "{ let m:{ let x:Int } }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("m", inner))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+];
+
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
@@ -717,6 +766,7 @@ let shown_var_tests = [
 
 let tests = [
   ("TypToSegment.Regions", region_tests),
+  ("TypToSegment.Parens", parens_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

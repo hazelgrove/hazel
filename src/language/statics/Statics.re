@@ -1407,6 +1407,7 @@ and uexp_to_info_map =
           | ProofOf(_)
           | ProdProjection(_)
           | ProdExtension(_)
+          | TypeMember(_)
           | Sig(_) => (unknown, [Mark.DotOperatorRequiresTuple], [])
           }
         /* a hole may be filled with a tuple */
@@ -1428,6 +1429,7 @@ and uexp_to_info_map =
         | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | TypeMember(_)
         | Sig(_) => (unknown, [Mark.DotOperatorRequiresTuple], [])
         };
       let label_marks =
@@ -1572,8 +1574,9 @@ and uexp_to_info_map =
         | _ => None
         };
       switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({ name, _ })) =>
+      | ([FreeConstructor(_)], _)
+      | (_, Some(_)) =>
+        let name = ctr;
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
@@ -1610,7 +1613,7 @@ and uexp_to_info_map =
             ~co_ctx=CoCtx.empty,
             m,
           );
-        }
+        };
       | _ =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
@@ -2134,7 +2137,7 @@ and uexp_to_info_map =
       /* The type elaboration recorded, whose names are read where the function
          now stands: a step can put it under a binder of the same name. */
       let mode_pat =
-        Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
+        Option.value_map(typ, ~default=mode_pat, ~f=SigTuple.resolve(ctx));
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
@@ -2249,7 +2252,7 @@ and uexp_to_info_map =
          delegate to the regular Let machinery by recursing; patch up
          the info map for pattern ids that vanish in the rewrite
          (the Ap wrapper and optional outer Asc). Same structural
-         pattern as `ModuleExp` expansion above and `Typ.desugar_sig`. */
+         pattern as `ModuleExp` expansion above and `SigTuple.read`. */
       let (f_name, args, ret_ty) =
         Option.value_exn(FunctionSugar.detect(p));
       let rewritten =
@@ -2478,44 +2481,26 @@ and uexp_to_info_map =
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
-      /* Inject module type exports into body context */
-      let p_ana_ctx =
-        switch (module_items) {
-        | Some(items) =>
-          switch (ModuleHelpers.single_bound_var(p)) {
-          | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | None => p_ana_ctx
-            };
-          | None => p_ana_ctx
-          }
-        | None =>
-          /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-            | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
-          }
+      /* Inject module type exports into body context: those of the module
+         defined here, or of the one that the definition names. */
+      let p_ana_ctx = {
+        let value =
+          ModuleHelpers.single_bound_var(p)
+          |> Option.bind(~f=Ctx.lookup_var(p_ana_ctx));
+        let types =
+          switch (module_items, def_rhs_var) {
+          | (Some(items), _) =>
+            ModuleHelpers.collect_type_exports(ctx, items)
+            |> ModuleHelpers.type_exports_alias_type
+          | (None, Some(rhs)) => SigTuple.lookup_types(ctx, rhs)
+          | (None, None) => None
+          };
+        switch (value, types) {
+        | (Some(value), Some(types)) =>
+          SigTuple.bind_types(p_ana_ctx, value, types) |> fst
+        | (Some(_) | None, Some(_) | None) => p_ana_ctx
         };
+      };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
       /* add co_ctx to pattern */
       let (p_ana, p_elab, m) =
@@ -2640,7 +2625,7 @@ and uexp_to_info_map =
         go_pat(
           ~is_synswitch=false,
           ~co_ctx=CoCtx.empty,
-          ~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))),
+          ~ana=SigTuple.resolve(ctx, Typ.fresh(ProofOf(e1))),
           p,
           m,
         );
@@ -2711,7 +2696,7 @@ and uexp_to_info_map =
       let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
+        ~elab_syn_ty=SigTuple.resolve(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         ~co_ctx=CoCtx.empty,
         m,
@@ -2903,7 +2888,7 @@ and uexp_to_info_map =
         m,
       );
     | TyAlias(typat, utyp, body) =>
-      switch (TypeDecl.resolve(ctx, typat, utyp)) {
+      switch (SigTuple.declaration(ctx, typat, utyp)) {
       /* A base type's name is not an alias's: it is marked, and binds
          nothing. */
       | Some(decl) when !Ctx.is_base_typ(decl.written) =>
@@ -3021,7 +3006,12 @@ and uexp_to_info_map =
       let (typ, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, typ, m);
       let use_mode: option(Operators.mode) =
-        switch (typ.user_term |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
+        switch (
+          typ.user_term
+          |> SigTuple.read(ctx)
+          |> Typ.weak_head_normalize(ctx)
+          |> Typ.term_of
+        ) {
         | Atom(Nat) => Some(Nat)
         | Atom(Int) => Some(Int)
         | Atom(Float) => Some(Float)
@@ -3770,20 +3760,15 @@ and upat_to_info_map =
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
-      let entry =
-        Ctx.VarEntry({
-          name,
-          id: Pat.rep_id(upat),
-          typ: ctx_typ,
-          custom_statics: None,
-        });
+      let (ctx_bound, _) =
+        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
       List.exists(~f=l => String.equal(name, l), duplicate_bindings)
         ? {
           add(
             ~rule_ty=unknown,
             ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Ctx.extend(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
@@ -3794,7 +3779,7 @@ and upat_to_info_map =
                 ? ascribe_pat(ctx, upat, ctx_typ) : upat,
             ~rule_ty=unknown,
             ~marks=[],
-            ~ctx=Ctx.extend(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
@@ -4210,7 +4195,7 @@ and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
   let ty =
-    Kinding.erase_kind_errors(ctx, info.user_term)
+    Kinding.erase_kind_errors(ctx, SigTuple.read(ctx, info.user_term))
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
 }
@@ -4248,7 +4233,10 @@ and resolved_utyp_to_info_map =
     };
   };
   /* What a part of the type as written is, for a message about it. */
-  let shape = ty => MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, ty));
+  let shape = ty =>
+    SigTuple.read(ctx, ty)
+    |> Kinding.erase_kind_errors(ctx)
+    |> MatchedTyp.head(ctx);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
   let status_for_node =
@@ -4723,7 +4711,7 @@ and resolved_utyp_to_info_map =
       )
       |> (((_, _, m)) => m);
     let m = go(~expects=ProductExpected, t, m) |> snd;
-    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
+    let typ_kind = Kinding.kind_of_typ(ctx, SigTuple.read(ctx, utyp));
     add(~typ_kind, m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
@@ -4833,7 +4821,7 @@ and resolved_utyp_to_info_map =
   | Rec(utpat, tbody) =>
     /* The kind of the body, whatever is expected here: the `rec` is marked
        if it is not the kind it should have, and its body is not again. */
-    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
+    let typ_kind = Kinding.kind_of_typ(ctx, SigTuple.read(ctx, utyp));
     switch (TPat.tyvar_of_utpat(utpat)) {
     | Some(name) =>
       let m =
@@ -4851,7 +4839,7 @@ and resolved_utyp_to_info_map =
           ~name,
           ~typ_kind,
           TPat.unwrap_parens(utpat),
-          Singleton(utyp),
+          Singleton(SigTuple.read(ctx, utyp)),
         );
       let m =
         resolved_utyp_to_info_map(
@@ -4862,7 +4850,11 @@ and resolved_utyp_to_info_map =
           m,
         )
         |> snd;
-      add(~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, utyp), m);
+      add(
+        ~typ_kind,
+        ~warnings=Warning.rec_type(ctx, utpat, SigTuple.read(ctx, utyp)),
+        m,
+      );
     | None =>
       let m =
         resolved_utyp_to_info_map(
@@ -4878,7 +4870,7 @@ and resolved_utyp_to_info_map =
         |> snd;
       add(~typ_kind, m);
     };
-  | Sig(items) =>
+  | Sig(Open(items)) =>
     let (_, m) =
       List.fold_left(
         ~f=
@@ -4892,7 +4884,7 @@ and resolved_utyp_to_info_map =
               );
             let ctx =
               switch (item.term) {
-              | SigType(tp, t) => TypeDecl.bind_item(ctx, tp, t)
+              | SigType(tp, t) => SigTuple.bind_item(ctx, tp, t)
               | SigLet(_)
               | SigModule(_)
               | Invalid(_)
@@ -4905,6 +4897,9 @@ and resolved_utyp_to_info_map =
         items,
       );
     add(~typ_kind=TypKind.Type, m);
+  /* Not written: a type of Statics' own. */
+  | Sig(Closed(_))
+  | TypeMember(_) => add(~typ_kind=TypKind.Type, m)
   };
 }
 and utpat_to_info_map =
@@ -5271,6 +5266,9 @@ and mod_to_info_map =
   switch (m_term.term) {
   | Invalid(_)
   | EmptyHole => (CoCtx.empty, Mod(m_term), add_mod_info(m))
+  /* Dynamics only */
+  | ModRenamed(_)
+  | ModVal(_) => (CoCtx.empty, Mod(m_term), add_mod_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) = multi(~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
@@ -5320,7 +5318,7 @@ and type_item_to_info_map =
     | MultiHole(_) => []
     };
   utyp_to_info_map(
-    ~ctx=TypeDecl.bind_params(TypeDecl.bind_item(ctx, tp, t), params),
+    ~ctx=TypeDecl.bind_params(SigTuple.bind_item(ctx, tp, t), params),
     ~ancestors,
     ~expects=TypExpectation.AnyKindExpected,
     t,
@@ -5496,7 +5494,7 @@ and label_to_info_map =
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */
-  let ana = Typ.resolve_vars(ctx, ana);
+  let ana = SigTuple.resolve(ctx, ana);
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).

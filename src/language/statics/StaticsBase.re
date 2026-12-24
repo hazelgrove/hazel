@@ -635,6 +635,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               ProofOf(_) |
               ProdProjection(_) |
               ProdExtension(_) |
+              TypeMember(_) |
               Sig(_),
               _,
             ) => syn
@@ -855,6 +856,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       ProofOf(_) |
       ProdProjection(_) |
       ProdExtension(_) |
+      TypeMember(_) |
       Sig(_),
     ) => ana
   /* No other pattern has a part of its own to be compared with ana's,

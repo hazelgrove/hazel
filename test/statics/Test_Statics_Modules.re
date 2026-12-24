@@ -938,8 +938,16 @@ y|}
     )
   );
 
-/* A member may name one above it, take parameters, or be recursive; the last of
-   two of one name is the one that the items below it name. */
+/* A signature closed as statics closes one. */
+let closed_typ = (written: string): Language.Typ.t => {
+  let ctx = Language.Ctx.empty;
+  Language.TypeDecl.close(
+    ctx,
+    Language.Typ.resolve_vars(ctx, parse_typ(written)),
+  );
+};
+
+/* A member may name one above it, take parameters, or be recursive. */
 let test_sig_type_members_by_definition =
   Alcotest.test_case(
     "A signature's type members are read as in a program", `Quick, () =>
@@ -948,7 +956,6 @@ let test_sig_type_members_by_definition =
         ("{type T = Bool; type U = [T]; let x : U}", "[Bool]"),
         ("{type P(a, b) = (b, a); let x : P(Bool, Int)}", "(Int, Bool)"),
         ("{type L = + Nil + Cons(L); let x : L}", "rec L -> + Nil + Cons(L)"),
-        ("{type T = Int; let y : T; type T = Bool; let x : T}", "Bool"),
         ("{let n : {type T = Bool; let x : T}; let x : Int}", "Int"),
       ],
       ~f=((signature, field)) => {
@@ -957,13 +964,13 @@ let test_sig_type_members_by_definition =
         signature,
         parse_typ(field),
         {
-          let normalize = Language.Typ.normalize(Language.Ctx.empty);
-          normalize(
-            prod_projection(
-              normalize(parse_typ(signature)),
-              Language.IdTagged.FreshGrammar.Label.label("x"),
-            ),
-          );
+          switch (closed_typ(signature).term) {
+          | Sig(s) =>
+            Language.Sig.find_value(Language.Typ.sig_members(s), "x")
+            |> Option.value_exn
+            |> Language.Typ.normalize(Language.Ctx.empty)
+          | _ => Alcotest.fail("not a signature")
+          };
         },
       )
     })
@@ -1014,12 +1021,17 @@ let test_sig_module_as_let =
         ("module n", "let n"),
       ],
       ~f=((module_, let_)) => {
-        let read = item =>
-          Language.Typ.normalize(
+        let read = item => closed_typ("{ " ++ item ++ "; let y : Int }");
+        /* The keyword is kept, and says nothing of the type. */
+        Alcotest.(check(bool))(
+          module_,
+          true,
+          Language.Typ.equal_up_to_aliases(
             Language.Ctx.empty,
-            parse_typ("{ " ++ item ++ "; let y : Int }"),
-          );
-        Alcotest.check(testable_typ, module_, read(let_), read(module_));
+            read(let_),
+            read(module_),
+          ),
+        );
       },
     )
   );

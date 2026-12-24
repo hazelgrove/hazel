@@ -9,6 +9,18 @@ type deferral_position_t =
   /* Only in elaborations: it takes this one of the arguments left */
   | InApNth(int)
   | OutsideAp;
+/* A reference from an item of a closed signature to a member of a signature
+   around it, by where the member is: at [path] in the signature [up]
+   signatures out, 0 being the item's own. For the item of `y` in
+   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
+   `this.T` and `this.I.U`. A member is known by its label, so it means the
+   same in every copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  path: list(string),
+};
+
 type any_t('a) =
   | Exp(exp_t('a))
   | Pat(pat_t('a))
@@ -130,8 +142,16 @@ and typ_term('a) =
   | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
-  | Sig(list(sig_t('a)))
+  | Sig(signature('a))
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
+/* A signature type as written, its items scoping sequentially (a later item
+   may mention an earlier type member), or closed (TypeDecl.close). */
+and signature('a) =
+  | Open(list(sig_t('a)))
+  | Closed(ClosedSig.t(sig_t('a)))
 and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -155,6 +175,13 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a `let` item some of whose binders substitution renamed,
+     so that none captures a name of a value put under it. The list pairs each
+     new name with the label the member keeps. */
+  | ModRenamed(list((Var.t, Var.t)), pat_t('a), exp_t('a))
+  /* Dynamics only: a binding whose definition has been evaluated. A module
+     whose items are all ModVal is a module value. */
+  | ModVal(Var.t, exp_t('a))
 and mod_t('a) = Annotated.t(mod_term('a), 'a)
 and sig_term('a) =
   | Invalid(string)
@@ -162,7 +189,8 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
-  /* `module M : S` */
+  /* `module M : S` declares a sub-module member (the MPat carries the
+     optional signature). */
   | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
@@ -726,6 +754,12 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
+      let type_member:
+        (~ann: DefaultAnnotation.t=?, ~up: int=?, list(string)) =>
+        typ_t(DefaultAnnotation.t);
+      let sig_:
+        (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
+        typ_t(DefaultAnnotation.t);
       let prod_projection:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -1091,6 +1125,8 @@ module UnitGrammar: {
     let labeled':
       (~ann: unit=?, label_t(unit), typ_t(unit)) =>
       tuple_entry(unit, typ_t(unit));
+    let type_member: (~ann: unit=?, ~up: int=?, list(string)) => typ_t(unit);
+    let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
       (~ann: unit=?, typ_t(unit), label_t(unit)) => typ_t(unit);
     let prod_extension:

@@ -363,6 +363,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
+  | TypeMember(_)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -376,7 +377,8 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
-  | List(_) => Precedence.max
+  | List(_)
+  | Sig(_) => Precedence.max
 
   // Other forms
   | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
@@ -395,7 +397,6 @@ let external_precedence_typ = (tp: Typ.t) =>
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
   | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
   };
 
 /* Conditional parenthesization helpers.
@@ -903,33 +904,23 @@ let rec parenthesize =
   | Module(items) =>
     Module(
       List.map(
+        ~f=
+          parenthesize_mod(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
         items,
-        ~f=(item: Mod.t) => {
-          let rewrap = (term: Mod.term): Mod.t => {
-            ...item,
-            term,
-          };
-          switch (item.term) {
-          | ModLet(p, e) =>
-            rewrap(
-              ModLet(
-                parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-                parenthesize(e),
-              ),
-            )
-          | ModType(tp, t) => rewrap(ModType(tp, parenthesize_typ(t)))
-          | ModExp(e) => rewrap(ModExp(parenthesize(e)))
-          | ModuleMod(mp, e) => rewrap(ModuleMod(mp, parenthesize(e)))
-          | EmptyHole
-          | Invalid(_)
-          | MultiHole(_) => item
-          };
-        },
       ),
     )
     |> rewrap
   | ModuleExp(mp, def, body) =>
-    ModuleExp(mp, parenthesize(def), parenthesize(body)) |> rewrap
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   };
 }
 and parenthesize_pat =
@@ -1090,6 +1081,7 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
+  | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
   | Unknown(Internal)
@@ -1101,11 +1093,9 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+    /* Already parenthesized: paren_typ_at(min) here would add a layer around
+       every min-precedence t. */
+    Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
@@ -1161,8 +1151,10 @@ and parenthesize_typ =
       ? inner : Parens(inner) |> Typ.fresh;
   | Label(_) => typ
   | ProdProjection(t, l) =>
+    /* Left-associative: `a.b.T` is `(a.b).T`, so the path on the left
+       needs no parentheses. */
     ProdProjection(
-      parenthesize_typ(t) |> paren_typ_at(Precedence.type_dot),
+      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_dot),
       parenthesize_label(l),
     )
     |> rewrap
@@ -1265,7 +1257,16 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
-  | Sig(_) => term |> rewrap
+  | Sig(s) =>
+    let item =
+      Sig.map_typ(t => parenthesize_typ(t) |> paren_typ_at(Precedence.min));
+    Sig(
+      switch (s) {
+      | Open(items) => Open(List.map(~f=item, items))
+      | Closed(items) => Closed(ClosedSig.map(item, items))
+      },
+    )
+    |> rewrap;
   };
 }
 
@@ -1354,6 +1355,70 @@ and parenthesize_rul =
   };
 }
 
+and parenthesize_mod =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Mod.t,
+    )
+    : Mod.t => {
+  let parenthesize =
+    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
+  let definition = e =>
+    parenthesize(e) |> paren_at(~parenthesization, Precedence.min);
+  let (term, rewrap: Mod.term => Mod.t) = IdTagged.unwrap(item);
+  switch (term) {
+  | Invalid(_)
+  | EmptyHole => item
+  | MultiHole(xs) =>
+    MultiHole(
+      List.map(
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+        xs,
+      ),
+    )
+    |> rewrap
+  | ModLet(p, e) =>
+    ModLet(
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.min),
+      definition(e),
+    )
+    |> rewrap
+  | ModRenamed(labels, p, e) =>
+    ModRenamed(
+      labels,
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.min),
+      definition(e),
+    )
+    |> rewrap
+  | ModType(tp, t) =>
+    ModType(
+      parenthesize_tpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        tp,
+      ),
+      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+      |> paren_typ_at(~parenthesization, Precedence.min),
+    )
+    |> rewrap
+  /* Not `definition`: a fresh Parens would split the item from the
+     expression it shares ids with. */
+  | ModExp(e) => ModExp(parenthesize(e)) |> rewrap
+  | ModuleMod(mp, e) => ModuleMod(mp, definition(e)) |> rewrap
+  | ModVal(x, e) => ModVal(x, definition(e)) |> rewrap
+  };
+}
+
 /* A MultiHole's items are the operands of the operator it prints
    between them (concave grout, the `⧖` marker, or the operator lexeme it
    carries; see hole_operand_precedence), so each is parenthesized like
@@ -1431,11 +1496,19 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  /* Parenthesization for Drv, Sig, MPat, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Mod(_) => any
+  | Mod(m) =>
+    Mod(
+      parenthesize_mod(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        m,
+      ),
+    )
   | Sig(_) => any
   | MPat(_) => any
   | Label(l) =>
@@ -2803,9 +2876,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
+      Exp.module_items_as_written(items)
       |> List.map(~f=(item: Mod.t) =>
            switch (item.term) {
+           /* module_items_as_written leaves none. */
+           | ModRenamed(_) => mod_to_pretty(~settings, item)
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
              and+ e = go(e);
@@ -2849,6 +2924,32 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                    [mp_seg],
                  ),
                ]
+               @ e,
+             );
+           /* An evaluated binding (dynamics only) displays as the item it
+              came from: `module X = e` for a module name, as `let X = e`
+              would bind a constructor pattern, else `let x = e`. */
+           | ModVal(x, e) when Token.is_ctr(x) =>
+             let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+             let+ e = go(e);
+             wrap_item(
+               item,
+               [
+                 mk_form(
+                   ~sort=Sort.Mod,
+                   ModuleMod,
+                   item |> Mod.rep_id,
+                   [mp_seg],
+                 ),
+               ]
+               @ e,
+             );
+           | ModVal(x, e) =>
+             let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
+             and+ e = go(e);
+             wrap_item(
+               item,
+               [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
                @ e,
              );
            | MultiHole(es) =>
@@ -3262,6 +3363,14 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, seg);
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
+  /* A sibling member reads as its path in the signature. */
+  | TypeMember(r) =>
+    go(
+      IdTagged.fast_copy(
+        Typ.rep_id(typ),
+        Typ.member_as_written(r) |> Typ.replace_temp,
+      ),
+    )
   | Atom(a) =>
     wrap(
       typ,
@@ -3417,13 +3526,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ),
       );
     };
-  | Sig([]) =>
+  | Sig(s) when List.is_empty(Sig.items(s)) =>
     /* Empty sig: {} */
     wrap(
       typ,
       text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_module),
     )
-  | Sig(items) =>
+  | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
     let ids =
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
@@ -3431,7 +3540,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let ids = List.tl_exn(ids);
     let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
+      Sig.items(s)
       |> List.map(~f=(item: Sig.t) =>
            switch (item.term) {
            | SigLet(p) =>
@@ -3608,6 +3717,14 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (item.term) {
+  | ModRenamed(labels, p, e) =>
+    mod_to_pretty(
+      ~settings,
+      {
+        ...item,
+        term: Mod.renamed_as_written(labels, p, e),
+      },
+    )
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);
@@ -3627,6 +3744,18 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
     );
+  /* As in the Module case of exp_to_pretty. */
+  | ModVal(x, e) when Token.is_ctr(x) =>
+    let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+    let+ e = exp_to_pretty(~settings, e);
+    wrap_item(
+      item,
+      [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
+    );
+  | ModVal(x, e) =>
+    let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
+    and+ e = exp_to_pretty(~settings, e);
+    wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
     p_just(

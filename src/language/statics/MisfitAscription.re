@@ -35,7 +35,7 @@ let rec misfits =
         (~any_kind=false, ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t)
         : option(misfits) => {
   let ann_ty =
-    Kinding.erase_kind_errors(~any_kind, ctx, ann)
+    Kinding.erase_kind_errors(~any_kind, ctx, SigTuple.read(ctx, ann))
     |> Typ.unbound_to_unknown(ctx);
   switch (Typ.meet(ctx, ann_ty, ana)) {
   | Some(_) => None
@@ -290,6 +290,7 @@ let rec misfits =
           ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
+          TypeMember(_) |
           Sig(_),
           _,
         ) =>
@@ -327,6 +328,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
               ana,
               syn:
                 Typ.strip_wrappers(part)
+                |> SigTuple.read(ctx)
                 |> Kinding.erase_kind_errors(~any_kind=true, ctx),
               written_size:
                 switch (Typ.strip_wrappers(part).term) {

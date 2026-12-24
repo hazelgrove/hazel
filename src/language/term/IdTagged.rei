@@ -421,6 +421,11 @@ module FreshGrammar: {
     let labeled':
       (~ann: IdTag.t=?, Grammar.label_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.tuple_entry(IdTag.t, Grammar.typ_t(IdTag.t));
+    let type_member:
+      (~ann: IdTag.t=?, ~up: int=?, list(string)) => Grammar.typ_t(IdTag.t);
+    let sig_:
+      (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let prod_projection:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.label_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
