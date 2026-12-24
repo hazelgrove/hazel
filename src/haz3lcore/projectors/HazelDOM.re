@@ -486,3 +486,32 @@ and render = (dom: t, d: DHExp.t): Node.t =>
   | Some(node) => node
   | None => error_node()
   };
+
+/* Whether a key event is aimed at a field that edits text, which has
+   shortcuts of its own. A range, a checkbox or a button does not. */
+let in_text_field = (evt): bool =>
+  Js_of_ocaml.Js.(
+    to_bool(
+      Unsafe.meth_call(
+        Unsafe.get(evt, "target"),
+        "matches",
+        [|
+          Unsafe.inject(
+            string(
+              "textarea, [contenteditable], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color])",
+            ),
+          ),
+        |],
+      ),
+    )
+  );
+
+/* Keys typed into a drawn control stay out of the editor, but a shortcut
+   (Ctrl or Cmd held) reaches it: after a drag a slider keeps focus, and
+   Ctrl+Z must still undo the drag. A text field keeps its own shortcuts,
+   as its undo. */
+let keep_keys: Attr.t =
+  Attr.on_keydown(evt =>
+    (Key.ctrl_held(evt) || Key.meta_held(evt)) && !in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation
+  );

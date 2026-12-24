@@ -36,6 +36,10 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
     Some(
       "- **table** — Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
     )
+  | HTML =>
+    Some(
+      "- **html** — Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program.",
+    )
   | Keybinding =>
     Some(
       "- **keybinding** — Key-capture editor for a string literal holding a keyboard shortcut; records the next chord pressed and commits it as the literal.",

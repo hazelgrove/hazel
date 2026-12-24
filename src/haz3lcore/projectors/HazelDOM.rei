@@ -10,6 +10,10 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
    evaluated; an error if evaluation raises. */
 let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
 
+/* Which constructor a value is, and its argument, if it is a constructor
+   alone or applied. */
+let constructor_of: DHExp.t => option((string, option(DHExp.t)));
+
 /* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
    BuiltinsADT.HTML.attr. */
 let element_names: list(string);
@@ -17,3 +21,8 @@ let attr_names: list(string);
 
 /* Anything that is not a value of type HTML draws as a marked hole. */
 let render: (t, DHExp.t) => Node.t;
+
+/* For the box around what a livelit or projector draws: keys typed into
+   its controls stay out of the editor, except a shortcut (Ctrl or Cmd
+   held) aimed anywhere but a text field. */
+let keep_keys: Attr.t;

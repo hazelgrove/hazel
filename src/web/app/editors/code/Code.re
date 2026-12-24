@@ -207,7 +207,20 @@ let view =
         ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
         [text({|⋱|})],
       )
-    | _ =>
+    | Fold
+    | Probe
+    | Statics
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | HTML
+    | Keybinding
+    | Color =>
       let indent = measure_of(Projector(pr)).last.col;
       let size = DeferredLinebreaks.of_projector(pr, shape_map);
       let token =

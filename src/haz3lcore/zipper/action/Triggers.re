@@ -47,6 +47,7 @@ let refractor_model_of_opt =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => None
   };
@@ -65,6 +66,7 @@ let refractor_opt_of_model =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => None
   };
@@ -208,6 +210,7 @@ let refractor_to_invoke_text =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => refractor_to_invoke(kind, seg)
   };
@@ -293,6 +296,7 @@ let destruct = (z: t): option(t) =>
       | (TextArea, _)
       | (Table, _)
       | (Csv, _)
+      | (HTML, _)
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };
