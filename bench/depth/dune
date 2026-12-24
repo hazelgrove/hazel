@@ -1,0 +1,32 @@
+; How deep a program each part of Hazel can take in the browser
+; (docs/performance.md, "Depth"). Not a test, and not part of any alias: run.js
+; needs a Chromium. As in bench/dune, a plain `dune build` links nothing here.
+
+(rule
+ (alias default)
+ (action (progn)))
+
+(library
+ (name depthStages)
+ (modules depthStages)
+ (libraries editorWork haz3lcore workerServer js_of_ocaml))
+
+(executable
+ (name depth_page)
+ (modules depth_page)
+ (libraries depthStages web js_of_ocaml)
+ (modes js)
+ (preprocess
+  (pps js_of_ocaml-ppx))
+ (js_of_ocaml
+  (link_flags
+   (:standard --no-source-map))))
+
+(executable
+ (name depth_worker)
+ (modules depth_worker)
+ (libraries depthStages js_of_ocaml)
+ (modes js)
+ (js_of_ocaml
+  (link_flags
+   (:standard --no-source-map))))
