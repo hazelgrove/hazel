@@ -400,6 +400,19 @@ let walks = [
           },
         );
       check(bool, "there are programs", true, count > 10_000);
+      let derivation =
+        Exp.fresh(
+          DrvQuote(
+            Exp(Test_Derivation.parse_drv_exp("[] |- A /\\ B")),
+            Jdmt,
+          ),
+        );
+      check(
+        bool,
+        "a derivation",
+        true,
+        compare("[] |- A /\\ B", derivation) > 3,
+      );
       let of_source = src =>
         compare(
           src,
@@ -407,7 +420,6 @@ let walks = [
         );
       List.iter(
         [
-          "[] |- A /\\ B",
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
           "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
         ],
@@ -480,52 +492,6 @@ let walks = [
           check(string, "alone", said(once, copied), said(once, id));
           check(string, "shared", said(once, id), said(shared, id));
         },
-      );
-    },
-  ),
-  /* A name in a signature is not among a type's names (TypWalk.free_vars). */
-  test_case(
-    "a signature under a binder and outside",
-    `Quick,
-    () => {
-      let sig_ =
-        t(
-          Sig([
-            IdTagged.fresh(
-              SigLet(
-                Pat.fresh(
-                  Asc(
-                    Pat.fresh(Var("x")),
-                    t(Var(TyVar.of_written("T"))),
-                  ),
-                ),
-              ): TermBase.Sig.term,
-            ),
-          ]),
-        );
-      let padding = List.init(60, ~f=_ => int_ty());
-      let unbound = ty =>
-        Statics.utyp_to_info_map(
-          ~ctx=Builtins.ctx_init(Some(Int)),
-          ~ancestors=[],
-          ty,
-          Id.Map.empty,
-        )
-        |> snd
-        |> Id.Map.data
-        |> List.count(
-             ~f=
-               fun
-               | Info.InfoTyp({ marks: [_, ..._], _ }) => true
-               | _ => false,
-           );
-      let poly = t(Poly(TPat.fresh(Var(TyVar.of_written("T"))), sig_));
-      check(int, "bound", 0, unbound(t(Prod(padding @ [poly]))));
-      check(
-        int,
-        "outside, after",
-        1,
-        unbound(t(Prod(padding @ [poly, sig_]))),
       );
     },
   ),

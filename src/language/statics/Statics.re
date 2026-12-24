@@ -4360,7 +4360,7 @@ and resolved_utyp_to_info_map =
       /* [utyp] is a type application's argument, or a slot of its
          multi-argument group, where `_` defers the slot. */
       ~deferrable=false,
-      ~seen: typ_infos=TypWalk.visits(~into_terms=true, ()),
+      ~seen: typ_infos=TypWalk.visits(),
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,

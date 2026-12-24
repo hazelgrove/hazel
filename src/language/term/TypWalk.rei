@@ -74,14 +74,9 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    VALID on that way, in the scope of the names in the object. A name can mean
    one thing outside a binder and another under it: an alias, and the variable
    its own definition binds. So what is found under a binder is kept apart for
-   the types its names are in ([under]). For a pair, both types count.
-
-   A name in a signature, a proof or something that did not parse is not among
-   the names of a type ([free_vars]). A walk that goes into those too says so by
-   [into_terms], and what it finds of a type that holds such is kept apart under
-   each binder. */
+   the types its names are in ([under]). For a pair, both types count. */
 type visits('a);
-let visits: (~into_terms: bool=?, unit) => visits('a);
+let visits: unit => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
