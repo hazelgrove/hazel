@@ -431,7 +431,14 @@ let share_link_keeps_the_scratchpad =
     let follow = text => {
       let loaded =
         Editors.Store.load_scratch(~settings)
-        |> ScratchMode.add_shared(~settings, ~name=mine, ~text);
+        |> ScratchMode.open_shared(
+             ~settings,
+             "scratch",
+             {
+               name: mine,
+               text,
+             },
+           );
       ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
       (
         List.nth_exn(loaded.scratchpads, loaded.current).name,
@@ -442,30 +449,44 @@ let share_link_keeps_the_scratchpad =
       HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", name))
       |> Option.value(~default="");
     let (first, names) = follow("1 + 2");
-    check(string, "a name of its own", mine ++ " (shared)", first);
+    check(string, "a name of its own", mine ++ " (2)", first);
     check(bool, "mine is kept", true, marked(stored(mine)));
     let (again, names_again) = follow("1 + 2");
     check(string, "the reload opens it", first, again);
     check(list(string), "the reload adds nothing", names, names_again);
     let (other, _) = follow("3 + 4");
-    check(string, "another text", mine ++ " (shared 2)", other);
+    check(string, "another text", mine ++ " (3)", other);
     let conversation = mine ++ ":agent";
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name=conversation, ~text="5");
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           {
+             name: conversation,
+             text: "5",
+           },
+         );
     check(
       string,
       "not the key of a conversation",
-      conversation ++ " (shared)",
+      conversation ++ " (2)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name="_meta", ~text="5");
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           {
+             name: "_meta",
+             text: "5",
+           },
+         );
     check(
       string,
       "not the key of the slide list",
-      "_meta (shared)",
+      "_meta (2)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
   });
@@ -479,7 +500,15 @@ let share_link_keeps_the_text_at_its_conversation_key =
     let other = name ++ ":agent";
     let scratch = Editors.Store.load_scratch(~settings);
     let _: ScratchMode.Model.t =
-      ScratchMode.add_shared(~settings, ~name="B", ~text="1 + 2", scratch)
+      ScratchMode.open_shared(
+        ~settings,
+        "scratch",
+        {
+          name: "B",
+          text: "1 + 2",
+        },
+        scratch,
+      )
       |> (
         m => {
           /* as renamed by hand */
@@ -509,13 +538,20 @@ let share_link_keeps_the_text_at_its_conversation_key =
     check(bool, "stored", true, Option.is_some(before));
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name, ~text="3 + 4");
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           {
+             name,
+             text: "3 + 4",
+           },
+         );
     ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
     check(option(string), "the text is kept", before, stored());
     check(
       string,
       "another name",
-      name ++ " (shared)",
+      name ++ " (2)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
   });

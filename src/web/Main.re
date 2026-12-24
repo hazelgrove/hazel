@@ -94,6 +94,36 @@ let shift_editor = (page: Page.Model.t) => {
   (key, editor, cells);
 };
 
+/* Whether an action leaves the open scratchpad slide or mode. Autosave writes
+   only the open slide, so what a share link opened has to be saved first. */
+let leaves_slide = (action: Page.Update.t): bool =>
+  switch (action) {
+  | Editors(SwitchMode(_) | ShowConfig(_))
+  | Editors(Scratch(SwitchSlide(_) | AddSlide | AddDrvSlide)) => true
+  | Editors(
+      Scratch(
+        CellAction(_) | RefreshStatics | AgentAction(_) | DrvAction(_) |
+        ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        RenameSlide |
+        DeleteSlide,
+      ) |
+      Configuration(_) |
+      Tutorial(_) |
+      Exercises(_),
+    )
+  | Globals(_)
+  | ExplainThis(_)
+  | MakeActive(_)
+  | Benchmark(_)
+  | Refresh
+  | Start
+  | Save => false
+  };
+
 let apply =
     (
       model: CrashHandling.Model.t,
@@ -103,6 +133,17 @@ let apply =
     )
     : CrashHandling.Model.t => {
   restart_caret_animation();
+  let was_crashed = Option.is_some(CrashHandling.current_exception^);
+
+  if (leaves_slide(action)) {
+    ShareLink.before_leaving_slide(
+      ~crashed=Option.is_some(CrashHandling.current_exception^), ~save=() =>
+      Page.Store.save(model.model.current.current)
+    );
+  };
+
+  let open_content = (m: CrashHandling.Model.t) =>
+    Editors.Model.open_content(m.model.current.current.editors);
 
   /* This function is split into two phases, update and calculate.
      The intention is that eventually, the calculate phase will be
@@ -125,6 +166,24 @@ let apply =
       model,
       updated.model,
     );
+  switch (action) {
+  | Page.Update.Save =>
+    ShareLink.after_save(
+      ~crashed=Option.is_some(CrashHandling.current_exception^),
+    )
+  | Globals(_)
+  | Editors(_)
+  | ExplainThis(_)
+  | MakeActive(_)
+  | Benchmark(_)
+  | Refresh
+  | Start => ()
+  };
+  ShareLink.after_change(
+    ~crashed=was_crashed || Option.is_some(CrashHandling.current_exception^),
+    ~changed=() => !Poly.equal(open_content(model), open_content(model')),
+    ~save=() => Page.Store.save(model'.model.current.current),
+  );
 
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
@@ -270,7 +329,9 @@ let start = default_model => {
        crashed, and every reload would crash again. Autosave already skips
        saving then (CrashHandling drops actions during an exception). */
     JsUtil.on_page_leave(() =>
-      if (Option.is_none(CrashHandling.current_exception^)) {
+      if (ShareLink.may_save_on_leave(
+            ~crashed=Option.is_some(CrashHandling.current_exception^),
+          )) {
         Option.iter(latest_page^, ~f=page =>
           HazelDB.kv_journal(() => Page.Store.save(page))
         );

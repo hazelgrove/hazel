@@ -206,45 +206,110 @@ let focus_active_cell = (): bool =>
   | None => false
   };
 
-/* Without the async Clipboard API (insecure contexts), copy through a
-   throwaway textarea and hand focus back. */
-let copy_text = (str: string): unit =>
+/* Copies `str` via the async Clipboard API when available, falling back to
+   a throwaway textarea (returning focus afterwards), and reports whether the
+   copy succeeded to `on_result`. */
+let copy_text = (~on_result: bool => unit=_ => (), str: string): unit => {
+  let cb = Js.wrap_callback(ok => on_result(Js.to_bool(ok)));
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(s){
-        if (typeof navigator.clipboard !== 'undefined') {
-          navigator.clipboard.writeText(s);
-          return;
+      {|(function(s, cb){
+        function fallback() {
+          var prev = document.activeElement;
+          var ta = document.createElement('textarea');
+          ta.value = s;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+          document.body.appendChild(ta);
+          ta.focus({preventScroll: true});
+          ta.select();
+          var ok = false;
+          try { ok = !!document.execCommand('copy'); } catch (e) { ok = false; }
+          document.body.removeChild(ta);
+          if (prev && prev.focus) prev.focus({preventScroll: true});
+          return ok;
         }
-        var prev = document.activeElement;
-        var ta = document.createElement('textarea');
-        ta.value = s;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
-        document.body.appendChild(ta);
-        ta.focus({preventScroll: true});
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
-        if (prev && prev.focus) prev.focus({preventScroll: true});
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            var p = navigator.clipboard.writeText(s);
+            if (p && typeof p.then === 'function') {
+              p.then(
+                function() { cb(true); },
+                function() { cb(fallback()); }
+              );
+              return;
+            }
+            cb(true);
+            return;
+          } catch (e) {
+            cb(fallback());
+            return;
+          }
+        }
+        cb(fallback());
       })|},
     ),
-    [|Js.Unsafe.inject(Js.string(str))|],
+    [|Js.Unsafe.inject(Js.string(str)), Js.Unsafe.inject(cb)|],
   );
+};
 
-let show_copy_toast = (): unit => {
+let copy_toast_timers: Hashtbl.t(string, list(Dom_html.timeout_id)) =
+  Hashtbl.create((module String));
+
+let show_copy_toast =
+    (~id="copy-toast", ~message: option(string)=?, ()): unit => {
   Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("copy-toast")),
+    Dom_html.document##getElementById(Js.string(id)),
     toast => {
-      toast##.classList##add(Js.string("show"));
-      ignore(
-        Dom_html.window##setTimeout(
-          Js.wrap_callback(() => {
-            toast##.classList##remove(Js.string("show"))
-          }),
-          Js.float(2000.0),
-        ),
+      List.iter(
+        Hashtbl.find(copy_toast_timers, id) |> Option.value(~default=[]),
+        ~f=t =>
+        Dom_html.window##clearTimeout(t)
       );
+      let set_text = (s: string) =>
+        toast##.textContent := Js.some(Js.string(s));
+      let timers = ref([]);
+      let schedule = (ms, f) =>
+        timers :=
+          [
+            Dom_html.window##setTimeout(Js.wrap_callback(f), Js.float(ms)),
+            ...timers^,
+          ];
+      switch (message) {
+      | Some(msg) =>
+        let current =
+          Js.Opt.case(toast##.textContent, () => "", Js.to_string);
+        if (String.equal(current, msg)) {
+          /* Repeated copy while the same status text is still showing:
+             clear first and re-insert on the next tick so live regions
+             produce a fresh announcement. */
+          set_text("");
+          schedule(0.0, () => set_text(msg));
+        } else {
+          set_text(msg);
+        };
+      | None => ()
+      };
+      toast##.classList##add(Js.string("show"));
+      schedule(
+        2000.0,
+        () => {
+          toast##.classList##remove(Js.string("show"));
+          switch (message) {
+          | Some(_) =>
+            /* Clear after the 0.3s opacity fade so the next copy transitions
+               from empty text again without shrinking the toast mid-fade. */
+            let clear_id =
+              Dom_html.window##setTimeout(
+                Js.wrap_callback(() => set_text("")),
+                Js.float(300.0),
+              );
+            Hashtbl.set(copy_toast_timers, ~key=id, ~data=[clear_id]);
+          | None => Hashtbl.remove(copy_toast_timers, id)
+          };
+        },
+      );
+      Hashtbl.set(copy_toast_timers, ~key=id, ~data=timers^);
     },
   );
 };
@@ -908,28 +973,46 @@ module QueryParams = {
     };
   };
 
-  let set_param = (name: string, value: option(string)) => {
+  let clear_fragment = (url: Url.url): Url.url =>
+    switch (url) {
+    | Http(u) =>
+      Http({
+        ...u,
+        hu_fragment: "",
+      })
+    | Https(u) =>
+      Https({
+        ...u,
+        hu_fragment: "",
+      })
+    | File(u) =>
+      File({
+        ...u,
+        fu_fragment: "",
+      })
+    };
+
+  let url_with = (args: list((string, string))): string =>
+    switch (Url.Current.get()) {
+    | None => ""
+    | Some(url) =>
+      url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
+    };
+
+  let remove_params = (names: list(string)): unit =>
     Url.Current.get()
     |> Option.iter(~f=url => {
-         let others =
-           get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name));
          let args =
-           switch (value) {
-           | Some(value) => [(name, value), ...others]
-           | None => others
-           };
-
-         let new_url = set_arguments(url, args);
-         let href = Url.string_of_url(new_url);
-
-         Dom_html.window##.history##pushState(
+           get_arguments(url)
+           |> List.filter(~f=((k, _)) =>
+                !List.mem(names, k, ~equal=String.equal)
+              );
+         Dom_html.window##.history##replaceState(
            Js.null,
            Js.string(""),
-           Js.some(Js.string(href)),
+           Js.some(Js.string(Url.string_of_url(set_arguments(url, args)))),
          );
        });
-  };
 };
 
 /* Navigate between the probe elements of a cell in document order.

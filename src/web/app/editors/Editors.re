@@ -1,5 +1,3 @@
-open Util;
-
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
@@ -158,6 +156,26 @@ module Model = {
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
+  /* The open scratchpad's name and program, to tell whether an action edited
+     it. Caret moves and completion suggestions change neither. */
+  let open_content: t => option((string, string)) =
+    fun
+    | Scratch(m) =>
+      List.nth(m.scratchpads, m.current)
+      |> Option.map(~f=(sp: ScratchMode.Scratchpad.t) =>
+           (
+             sp.name,
+             switch (sp.kind) {
+             | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+             | Drv(_) => ""
+             },
+           )
+         )
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => None;
+
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
@@ -244,8 +262,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    );
   };
 
   let load_documentation = (~settings) => {
@@ -263,13 +280,16 @@ module Store = {
     |> ConfigurationMode.Model.unpersist(~settings);
 
   let load = (~settings, ~instructor_mode) => {
-    let has_share_params =
-      Option.is_some(JsUtil.QueryParams.get_param("name"))
-      && Option.is_some(JsUtil.QueryParams.get_param("share"));
-
-    if (has_share_params) {
-      Model.Scratch(load_scratch(~settings));
-    } else {
+    /* A link that can be read stays in the address: Main takes it out once
+       the scratchpad it opened is saved. */
+    switch (ShareLink.current()) {
+    | Some(link) =>
+      Model.Scratch(
+        load_scratch(~settings)
+        |> ScratchMode.open_shared(~settings, "scratch", link),
+      )
+    | None =>
+      ShareLink.clear_unreadable();
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))

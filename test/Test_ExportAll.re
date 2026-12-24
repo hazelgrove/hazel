@@ -207,10 +207,9 @@ let pre_configuration_import_keeps_configuration = () => {
   );
 };
 
-/* Share sets `name` only together with `share`. A derivation slide has no
-   text to share, so it removes both: a previously shared slide's link must
-   not survive Share on this one. */
-let share_params_need_text = () => {
+/* Share produces a link only for slides with shareable text. A derivation
+   slide has none, so share_link returns None. */
+let share_link_needs_text = () => {
   HazelDB.kv_clear();
   let slides =
     List.map(
@@ -224,22 +223,23 @@ let share_params_need_text = () => {
     | Drv(_) => true
     | Code(_) => false
     };
-  let drv =
-    List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_params;
+  let drv = List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_link;
   check(
-    list(pair(string, option(string))),
-    "derivation slide removes both",
-    [("name", None), ("share", None)],
-    drv,
+    bool,
+    "derivation slide has no share link",
+    true,
+    Option.is_none(drv),
   );
   let code =
     List.find_exn(slides, ~f=sp => !is_drv(sp))
-    |> ScratchMode.Update.share_params;
+    |> ScratchMode.Update.share_link;
   check(
-    list(pair(string, bool)),
-    "code slide sets both",
-    [("name", true), ("share", true)],
-    List.map(~f=((k, v)) => (k, Option.is_some(v)), code),
+    list(string),
+    "code slide sets both name and share",
+    ["name", "share"],
+    Option.value_map(code, ~default=[], ~f=link =>
+      ShareLink.to_params(link) |> List.map(~f=fst)
+    ),
   );
 };
 
@@ -632,9 +632,9 @@ let tests = (
       pre_configuration_import_keeps_configuration,
     ),
     test_case(
-      "Share on a derivation slide removes the share params",
+      "Share on a derivation slide produces no share link",
       `Quick,
-      share_params_need_text,
+      share_link_needs_text,
     ),
     test_case(
       "FinishImportAll keeps live page environment",

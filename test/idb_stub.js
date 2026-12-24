@@ -18,6 +18,9 @@ if (typeof document === "undefined") {
     documentElement: {style: {setProperty: () => {}}},
   };
 }
+// js_of_ocaml keeps `location` as it is when the bundle loads, too; a test that
+// needs an address sets its href.
+globalThis.location ??= new URL("http://localhost/");
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),
