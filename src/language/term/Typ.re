@@ -580,6 +580,9 @@ let bind_tvar =
   (bind_named(ctx, ~name, tp, kind), name, tp);
 };
 
+let bind_alias_self = (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t) =>
+  bind_tvar(ctx, ~name, tp, Abstract);
+
 /* Whether ctx binds the name of [tp], a binder inside a type read where
    ctx is in scope, as something else. A binder is named apart only from
    the context it was written in, so ctx may since have bound its name,

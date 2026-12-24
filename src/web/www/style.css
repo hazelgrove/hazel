@@ -95,8 +95,10 @@ select {
   height: 100vh;
   width: 100vw;
   display: grid;
-  /* Row 1: top-bar, Row 2: focus-bar, Row 3: main, Row 4: bottom-bar */
-  grid-template: 2em auto minmax(0, 1fr) 2em / 1fr fit-content(18em);
+  /* Row 1: top-bar, Row 2: focus-bar, Row 3: main, Row 4: the cursor
+     inspector's full view (as tall as it is; nothing while closed),
+     Row 5: bottom-bar */
+  grid-template: 2em auto minmax(0, 1fr) auto var(--bottom-bar-height) / 1fr fit-content(18em);
   background-color: var(--light-page-color);
   color: var(--text-default);
 }
@@ -543,7 +545,7 @@ textarea {
 
 #bottom-bar {
   z-index: var(--bottom-bar-z);
-  grid-row: 4 / span 1;
+  grid-row: 5 / span 1;
   grid-column: 1 / span 2;
   display: flex;
   align-items: center;

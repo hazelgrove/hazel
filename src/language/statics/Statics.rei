@@ -51,6 +51,7 @@ let utpat_to_info_map:
     ~ctx: Ctx.t,
     ~ancestors: Info.ancestors,
     ~warnings: list(Warning.list_item)=?,
+    ~alias_def: Typ.t=?,
     TPat.t,
     Map.t
   ) =>

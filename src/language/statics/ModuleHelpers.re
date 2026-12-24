@@ -221,7 +221,7 @@ let rec collect_type_exports =
              switch (tpat.term) {
              | Var(written) =>
                let (ctx_self, name, bound) =
-                 Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
+                 Typ.bind_alias_self(ctx, ~name=written, tpat);
                let def = Typ.resolve_vars(ctx_self, typ);
                let (resolved, alias_ty) =
                  switch (Typ.recursive_def(bound, def)) {

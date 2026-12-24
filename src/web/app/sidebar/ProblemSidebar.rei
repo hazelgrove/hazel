@@ -4,6 +4,9 @@ module ScrollIntoViewHook: {
     let type_id: Core.Type_equal.Id.t(unit);
   };
 };
+/* One problem's status, on one line, as the bar prints it */
+let problem_status_view:
+  (~globals: Globals.t, Language.Info.t) => Util.WebUtil.Node.t;
 let view:
   (
     ~globals: Globals.t,

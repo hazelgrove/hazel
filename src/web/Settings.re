@@ -38,6 +38,11 @@ module Model = {
        (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    /* The panel above the cursor inspector that shows what it inspects
+       with its types printed whole, on several lines (#2674): a row of the
+       page between the editor and the bar. */
+    [@sexp.default false]
+    inspector_expanded: bool,
   };
 
   let init = {
@@ -111,6 +116,7 @@ module Model = {
     show_incremental_deco: false,
     shortcut_overrides: [],
     simple_indication: false,
+    inspector_expanded: false,
   };
 
   /* Keep the persisted fields compatible with existing preferences, while
@@ -213,7 +219,8 @@ module Update = {
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | InspectorExpanded;
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -616,10 +623,50 @@ module Update = {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
+      | InspectorExpanded => {
+          ...settings,
+          inspector_expanded: !settings.inspector_expanded,
+        }
       }
     )
     |> Updated.return(
-         ~scroll=Never,
+         ~scroll=
+           switch (action) {
+           /* the full view is a row of the page: opening or closing it
+              resizes the editor, so a caret in view stays in view */
+           | InspectorExpanded => IfCaretVisible
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Evaluation(_)
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | SampleStickyInPlace
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => Never
+           },
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false
