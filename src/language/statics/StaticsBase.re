@@ -474,24 +474,28 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         };
       let refine_entry = (ana, syn) => {
         let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
-        switch (
-          TupleEntry.line_up(Typ.label_claim(ana), Typ.label_claim(syn))
-        ) {
-        | Agree(slot)
-        | NotKnownYet(slot) =>
-          TupleEntry.with_slot(slot, TupleEntry.value(refined))
-        | Differ =>
+        /* As in a meet, `?` takes no label where either says so. */
+        Typ.closed_if(
+          Typ.is_closed(ana) || Typ.is_closed(syn),
           switch (
-            TupleEntry.known_label_name(ana),
-            TupleEntry.known_label_name(syn),
+            TupleEntry.line_up(Typ.label_claim(ana), Typ.label_claim(syn))
           ) {
-          | (Some(_), Some(_)) => syn
-          /* A label on one side only is all that conflicts there: it is set
-             aside, as match_entries does, and the types are refined. */
-          | (Some(_), None)
-          | (None, Some(_) | None) => refined
-          }
-        };
+          | Agree(slot)
+          | NotKnownYet(slot) =>
+            TupleEntry.with_slot(slot, TupleEntry.value(refined))
+          | Differ =>
+            switch (
+              TupleEntry.known_label_name(ana),
+              TupleEntry.known_label_name(syn),
+            ) {
+            | (Some(_), Some(_)) => syn
+            /* A label on one side only is all that conflicts there: it is set
+               aside, as match_entries does, and the types are refined. */
+            | (Some(_), None)
+            | (None, Some(_) | None) => refined
+            }
+          },
+        );
       };
       let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
       let is_application = (ty: Typ.t) =>
@@ -730,11 +734,14 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
         | Some(_)
         | None => Open
         };
-      switch (TupleEntry.line_up(Typ.label_claim(ty), claim)) {
-      | Agree(slot)
-      | NotKnownYet(slot) => TupleEntry.with_slot(slot, refined)
-      | Differ => TupleEntry.map(_ => refined, ty)
-      };
+      Typ.closed_if(
+        Typ.is_closed(ty),
+        switch (TupleEntry.line_up(Typ.label_claim(ty), claim)) {
+        | Agree(slot)
+        | NotKnownYet(slot) => TupleEntry.with_slot(slot, refined)
+        | Differ => TupleEntry.map(_ => refined, ty)
+        },
+      );
     };
   /* The elements of a list binder, and the binder of the rest of the list,
      if it has one. */

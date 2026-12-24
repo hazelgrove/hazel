@@ -42,11 +42,12 @@ let head = (ty: Typ.t): Typ.term =>
 /* Whether [a] says all that [b] does, and whether they say the same. Where
    statics says so it is so; where it does not see it, the check of
    Test_Statics_TypeEquality can, which looks at the types as far as they go.
-   `(?)` and `_ = ?` are `?` here. An entry of a tuple's type that is one of
-   them takes no label, which statics knows of `(e : A, 1)` where `A` is an alias
-   of `?`, and of `(e, 1)` at `(_ = ?, Int)`. The elaboration does not: a cast to
-   `(?)` gives a value nothing (TupleEntry.close_type_if), and a tuple gets no
-   `_` that the program does not write. */
+   `(?)`, `_ = ?` and `? = ?` are `?` here. An entry of a tuple's type that is
+   one of the first two takes no label, which statics knows of `(e : A, 1)` where
+   `A` is an alias of `?`, and of `(e, 1)` at `(_ = ?, Int)`. The elaboration does
+   not: a cast to `(?)` gives a value nothing (TupleEntry.close_type_if), and a
+   tuple gets no `_` that the program does not write. What label `? = ?` has is
+   not known either, so it says no more than `?`. */
 let at_least = (a: Typ.t, b: Typ.t): bool =>
   Typ.is_more_precise(Ctx.empty, a, b)
   || is_meet(~held=false, Ctx.empty, a, b, a);
@@ -1185,14 +1186,15 @@ let label_from_the_type =
     )
   );
 
-let explicit_nonlabel =
+let labels_of_the_type_only =
   Alcotest.(
-    test_case("an entry that only its type gives a `_`", `Quick, () =>
+    test_case("an entry whose type alone has a `_` or a hole", `Quick, () =>
       List.iter(
         [
           "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
           "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
           "let t : (Int, _=?) = (1, (true : ?)) in t",
+          "type T(a, b) = + N + C((b, ?=b, a)) in let x : ? = 1 in C((_=1, x, x))",
         ],
         ~f=src => {
           let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
@@ -1229,7 +1231,7 @@ let tests = (
   [
     label_from_the_type,
     label_not_known_yet,
-    explicit_nonlabel,
+    labels_of_the_type_only,
     slides,
     elaborations(
       ~speed_level=`Quick,
