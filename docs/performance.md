@@ -345,31 +345,35 @@ benchmark as JSON the same way.
 
 What the quick tests themselves cost, so that a pull request that makes them
 much slower is seen before it lands. `Fast checks` measures it in its ordinary
-run (nothing runs twice), with `bench/test_times.py`: the processor time of
-building the test program and of running it, taken from dune's own trace of the
-build, and of each test, which `haz3ltest` writes beside its report. Processor
-time, because the time on the clock depends on what else the machine does. The
-numbers are kept with the run as `test-times-<machine>-<commit>`.
+run (nothing runs twice) with `bench/test_times.py`: the processor time of
+building the test program and of running it, from dune's own trace of the build
+(`_build/trace.csexp`), and that of each test, which `haz3ltest` writes beside its
+report. The numbers are kept with the run as `test-times-<machine>-<commit>`.
 
-**Two limits block a merge** (the step **Test time limits**): one quick test over
-`TEST_LIMIT_S` seconds, or one module over `MODULE_LIMIT_S` seconds to compile.
-Both are far above what is usual, so chance does not trip them. The message
-names the test or module. For a test, mark it `` `Slow `` (the nightly run has
-it) or lower its count; for a module, split a large list of tests into several
-values. If it has to stay as it is, add it to `KNOWN_TESTS` or `KNOWN_MODULES` in
-`bench/test_times.py` with its seconds and the reason. An entry that nothing
-needs any more gives a warning: remove it.
+GitHub's machines differ in speed by up to 80%, so seconds alone say little. The
+**instructions** the test processes execute, which `perf` counts, varied by at
+most `SPREAD_PCT` percent over ten runs of one commit. So the time of a run is
+given as what it would have been on the machine it is compared with. For the
+build, the modules whose compiled output is the same on both sides tell how fast
+each machine was; they count as unchanged. A module that came from dune's cache
+counts with the time of the run that compiled it.
 
-**The total never blocks.** The check **Test times** compares the numbers with
-those stored for the merge base on `dev`, or for the nearest `dev` commit before
-it that has some from the same kind of machine. It is green, or grey when a total
-differs by more than `TOLD_PCT` percent and by more than twice what one commit
-varies by (`SPREAD_PCT`, measured). It says how much of that is tests the branch
-adds or drops, and names the old ones that got slower. A module whose compiled
-output is the same on both sides counts as taking the same time, and one that
-came from dune's cache counts with the time of the run that compiled it. The
-summary of the job **Compare test times** has the tables, for forks too, which get
-no check of their own.
+**Two limits block a merge** (the step **Test time limits** of `Fast checks`): one
+quick test over `TEST_LIMIT_S` seconds, at the speed of the faster of GitHub's
+machines, or one module over `MODULE_LIMIT_S` seconds to compile. The message
+names it. For a test, mark it `` `Slow `` (the nightly run has it) or lower its
+count; for a module, split a large list of tests into several values. If it has
+to stay as it is, add it to `KNOWN_TESTS` or `KNOWN_MODULES` in
+`bench/test_times.py` with its seconds and the reason. An entry that nothing needs
+any more gives a warning: remove it.
+
+**The total never blocks.** The check **Test times** compares with the numbers
+stored for the merge base on `dev`, or for the nearest `dev` commit before it that
+has some from the same kind of machine. It is green, or grey when a total differs
+by more than `TOLD_PCT` percent and more than twice the spread. It says how much
+of that is tests the branch adds or drops, and names old ones that got slower
+(one or so may be there by chance). The summary of the job **Compare test times**
+has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks
 

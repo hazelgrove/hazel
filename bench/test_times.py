@@ -34,6 +34,8 @@ KNOWN_TESTS = {
         (12, "over the limit when it was introduced"),
     "Evaluator.Properties › A branch cast to a type alias gives the branch's value":
         (10.5, "over the limit when it was introduced"),
+    "SidebarDefaults › importing a log from Exercises keeps the destination sidebar":
+        (8.5, "near the limit, and takes twice as long after some tests as after others"),
 }
 KNOWN_MODULES = {}
 KNOWN_SLACK = 1.5
@@ -43,7 +45,9 @@ KNOWN_SLACK = 1.5
 REFERENCE_RATE = 8e9
 UNCOUNTED_SLACK = 2
 # An entry is stale once what it names is gone or below this share of the limit.
-STALE_SHARE = 0.7
+# Low, as a new test moves others between the processes, and what ran before a
+# test in its process can double or halve its time.
+STALE_SHARE = 0.3
 
 # A difference is told when it is over this and over twice the spread.
 TOLD_PCT = 5.0
@@ -236,8 +240,9 @@ def limits(args):
         for name, seconds in slow.items():
             failed = True
             doing = "running" if what == "test" else "compiling"
+            speed = " at the speed of GitHub's faster machines" if what == "test" else ""
             print(f"::error title=One {what} is too slow::{name}: {doing} it takes "
-                  f"{seconds:.1f} s of processor time, over the limit of {limit} s. {todo} If it has to stay, "
+                  f"{seconds:.1f} s of processor time{speed}, over the limit of {limit} s. {todo} If it has to stay, "
                   f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason.")
         for name in stale if times else []:
             print(f"::warning title=Stale exception::{name} no longer needs its entry in "
