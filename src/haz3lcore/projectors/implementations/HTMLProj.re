@@ -98,7 +98,7 @@ module M: Projector = {
         | Ok(new_html) =>
           parent(
             SetSyntax(
-              info.utility.term_to_seg(~inline=true, Exp(new_html)),
+              info.utility.exp_to_seg(~inline=true, new_html),
             ),
           )
         | Error(err) =>
