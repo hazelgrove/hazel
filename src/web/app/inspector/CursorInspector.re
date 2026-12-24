@@ -790,20 +790,19 @@ let exp_mark_err_view =
   let view_any = view_any(~globals);
   let ctx = info.ctx;
   let ana = info.ana;
-  let common_from_core = () =>
-    div_err(
-      core_mark_err_view(
-        ~globals,
-        ~show_type_colon,
-        ~introduced_labels,
-        ~lifted_ty,
-        ~inferred_label,
-        ~ctx,
-        ~ana,
-        cls,
-        m,
-      ),
+  let from_core = () =>
+    core_mark_err_view(
+      ~globals,
+      ~show_type_colon,
+      ~introduced_labels,
+      ~lifted_ty,
+      ~inferred_label,
+      ~ctx,
+      ~ana,
+      cls,
+      m,
     );
+  let common_from_core = () => div_err(from_core());
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
     div_err([
@@ -1018,9 +1017,25 @@ let exp_mark_err_view =
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let hint =
+      switch (
+        ImplicitQuantification.example_instantiation(
+          ctx,
+          info.user_term,
+          ~ana,
+          ~syn,
+        )
+      ) {
+      | Some(example) => [
+          text("; apply it to type arguments, e.g. "),
+          code(example),
+        ]
+      | None => []
+      };
+    div_err(from_core() @ hint);
   };
 };
 

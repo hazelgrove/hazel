@@ -201,7 +201,8 @@ let drv_error: DrvInfo.error => string =
     );
 
 let exp_mark_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
@@ -284,9 +285,21 @@ let exp_mark_to_string =
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let example =
+      Option.bind(term, ~f=term =>
+        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
+      );
+    common_from_core()
+    ++ (
+      switch (example) {
+      | Some(example) =>
+        "; apply it to type arguments, e.g. " ++ example
+      | None => ""
+      }
+    );
   };
 };
 
@@ -445,9 +458,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, _ }) =>
+  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>

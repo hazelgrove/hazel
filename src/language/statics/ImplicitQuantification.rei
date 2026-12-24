@@ -161,5 +161,12 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
+/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
+   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
+   write only the user knows, so Int stands for each. None if no type arguments
+   can make it fit, or if another `poly` is expected. */
+let example_instantiation:
+  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

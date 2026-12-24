@@ -910,6 +910,35 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
+let example_instantiation =
+    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+  let rec arguments = (syn: Typ.t): option(string) =>
+    switch (Typ.weak_head_normalize(ctx, syn).term) {
+    | Poly(tp, _) when TPat.binds_any_number(tp) => None
+    | Poly(tp, body) =>
+      let binders = TPat.binders_of(tp);
+      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
+      let ints = String.concat(~sep=", ", List.map(binders, ~f=_ => "Int"));
+      let body = Typ.subst_many(unknown, binders, body);
+      let here = "@<" ++ ints ++ ">";
+      Typ.is_consistent(ctx, body, ana)
+        ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
+    /* Only a `poly` takes type arguments. */
+    | _ => None
+    };
+  let name =
+    switch (e.term) {
+    | Var(name) => name
+    /* Too long to repeat. */
+    | _ => "e"
+    };
+  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  | Poly(_) => None
+  /* Any other type is one that an instance can have. */
+  | _ => Option.map(arguments(syn), ~f=arguments => name ++ arguments)
+  };
+};
+
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
    part of the definition, by its id, until one is entered. */
