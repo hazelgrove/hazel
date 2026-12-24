@@ -195,6 +195,35 @@ let nested_labeled_arguments = (n: int): string =>
   ++ "0"
   ++ repeat(n, _ => ")");
 
+/* Each calls itself, and holds the next in the definition of a variable that is
+   ascribed a type with one label. */
+let nested_labeled_definition =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else let v : (a=Int) = 1 + (%s) in v.a + f%d(x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* let m0 : { let f : Int -> Int } = { let f(y : Int) : Int = ... + f(y - 1) }
+   in m0.f(1), where the ... holds the same for m1. The signature is a type with
+   one label too. */
+let nested_signatures = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "0"
+      : Printf.sprintf(
+          "let m%d : { let f : Int -> Int } = { let f(y : Int) : Int = if y < 1 then %s else (%s) + f(y - 1) } in m%d.f(1)",
+          i,
+          lit(i),
+          go(i + 1),
+          i,
+        );
+  go(0);
+};
+
 /* Each first defines a helper whose parameter has the function's name, which
    hides the function in the helper only. */
 let nested_shadowed =
@@ -386,5 +415,17 @@ let all: list(t) = [
     text: nested_labeled_arguments,
     edit_after: middle_lit,
     largest: 32,
+  },
+  {
+    name: "nested labeled definition",
+    text: nested_labeled_definition,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested signatures",
+    text: nested_signatures,
+    edit_after: middle_lit,
+    largest: 16,
   },
 ];
