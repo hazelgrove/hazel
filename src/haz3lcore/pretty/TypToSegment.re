@@ -13,7 +13,7 @@ let prepare =
     ) => {
   let (typ, _) =
     typ
-    |> Naming.called_here(ctx)
+    |> Naming.called_applied(ctx)
     |> Typ.apply_written_abs
     |> Typ.forget_tokens
     /* A fold is how the editor shows a written type: a type shown in the
