@@ -1998,6 +1998,12 @@ let y : O.I.T = ? in y|},
             {|let f : a -> a = let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([]) in fun (x : a) -> x in f@<Int>(1)|},
             /* parentheses around a written `typfun` do not hide an outer variable */
             {|let f : a -> a = let g : poly a -> a -> a = (typfun b -> fun (x : b) -> let _ = ([] : [a]) in x) in fun (z : a) -> z in f@<Int>(1)|},
+            /* uses inside unused signature `type` members and `proof_of` propositions */
+            {|let f : a -> a = type S = { type T = a } in fun (x : a) -> x in f@<Int>(1)|},
+            {|let f : a -> a = let m : { type T = a; let x : Int } = { let x = 1 } in fun (z : a) -> z in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
+            {|let f : a -> a = type T = proof_of ([] : [a]) == [] end in fun (x : a) -> x in f@<Int>(1)|},
           ],
         );
         List.iter(

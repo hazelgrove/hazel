@@ -600,12 +600,6 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
   let found = ref(false);
   let but = (names, bound) =>
     List.filter(names, ~f=x => !List.mem(bound, x, ~equal=TyVar.equal));
-  let look = (names, t) => {
-    let free = Typ.free_vars(Typ.desugar_sig(Ctx.empty, t));
-    if (List.exists(free, ~f=List.mem(names, ~equal=TyVar.equal))) {
-      found := true;
-    };
-  };
   /* The names left in the definition of the type [tp], and after it. */
   let under_type = (names, tp) =>
     switch (TPat.head_of(tp)) {
@@ -618,17 +612,59 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
   let rec go = (~ana=?, names, part: Any.t): unit =>
     if (! found^ && !List.is_empty(names)) {
       ignore(
-        Any.map_term(
-          ~f_exp=in_exp(names, ana),
-          ~f_typ=
-            (_, t) => {
-              look(names, t);
-              t;
-            },
-          part,
-        ),
+        Any.map_term(~f_exp=in_exp(names, ana), ~f_typ=in_typ(names), part),
       );
     }
+  and look = (names, t) => go(names, Typ(t))
+  and in_typ = (names, continue, t: Typ.t): Typ.t => {
+    if (! found^ && !List.is_empty(names)) {
+      switch (t.term) {
+      | Var(a) =>
+        if (List.mem(names, a, ~equal=TyVar.equal)) {
+          found := true;
+        }
+      | Poly(tp, body)
+      | TypAbs(tp, body)
+      | Rec(tp, body) => look(but(names, TPat.tyvars_of(tp)), body)
+      | ProofOf(e) => exp(names, e)
+      | Sig(items) =>
+        ignore(
+          List.fold(items, ~init=names, ~f=(names, item: Sig.t) =>
+            switch (item.term) {
+            | SigType(tp, def) =>
+              let (inside, after) = under_type(names, tp);
+              look(inside, def);
+              after;
+            | SigLet(p) =>
+              go(names, Pat(p));
+              names;
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) =>
+              go(names, Sig(item));
+              names;
+            }
+          ): list(TyVar.t),
+        )
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_)
+      | List(_)
+      | Arrow(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Sum(_)
+      | Prod(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Parens(_)
+      | Projector(_) => ignore(continue(t): Typ.t)
+      };
+    };
+    t;
+  }
   and exp = (~ana=?, names, e) => go(~ana?, names, Exp(e))
   and definition = (names, p, def) => {
     go(names, Pat(p));
