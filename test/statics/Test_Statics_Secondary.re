@@ -95,9 +95,7 @@ let counter = (): counter => {
     | List(_)
     | Arrow(_)
     | Prod(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -197,6 +195,7 @@ let map_with_secondary = (m: Statics.Map.t): counts => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) => ()
     }
   );
@@ -475,6 +474,35 @@ in
       "nor the type an elaborated constructor carries",
       `Quick,
       constructor_type_test,
+    ),
+    no_secondary_case(
+      "nor the label and = of a tuple's entry",
+      ~at=total,
+      {|(x   # label #
+  =   # value #
+  1, y = 2)|},
+    ),
+    no_secondary_case(
+      "nor the label and = of a tuple pattern's entry",
+      ~at=total,
+      {|fun (x   # label #
+  =   # value #
+  a, y = b) -> a|},
+    ),
+    no_secondary_case(
+      "nor the label a dot names",
+      ~at=total,
+      {|let p = (x = 1) in
+p.   # field #
+  x|},
+    ),
+    no_secondary_case(
+      "nor inside a partial application that is cast",
+      ~at=total,
+      {|let f = fun (a : Int, b : Int) -> a + b in
+f(b   # label #
+  =   # value #
+  2, a = _)|},
     ),
     no_secondary_case(
       "nor the argument of a labeled-tuple builtin, in the statics map",

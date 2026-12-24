@@ -1,10 +1,11 @@
 (include_subdirs unqualified)
 
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
-; (docs/performance.md). One stanza, as they share helpers.
+; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
+; they share modules.
 
 (executables
- (names haz3ltest perf_budgets)
+ (names haz3ltest perf_budgets runner_standin)
  (flags
   (:standard -open Core))
  (libraries
@@ -19,6 +20,12 @@
   str
   virtual_dom.vdom_test_helpers)
  (modes js)
+ ; No source map: it is nearly half the bundle, every test process reads it,
+ ; and node does not use it unless asked. To have it (test/README.md):
+ ; HAZEL_TEST_SOURCE_MAP=--source-map
+ (js_of_ocaml
+  (link_flags
+   (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
@@ -103,7 +110,11 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest perf_budgets))))
+   (run
+    %{exe:../scripts/check_test_linkage.exe}
+    haz3ltest
+    perf_budgets
+    runner_standin))))
 
 (alias
  (name test-linkage)
@@ -140,14 +151,18 @@
   ../src/web/www/index.html
   ../src/web/www/prebundle.js)
  (action
-  ; The real runner too, for what it exits with.
+  ; SuiteRunner too, for what it exits with: in runner_standin, and once in
+  ; haz3ltest, which takes seconds to start.
   (setenv
    REAL_IDB_STUB
    %{dep:idb_stub.js}
    (setenv
     REAL_TEST_JS
     %{dep:haz3ltest.bc.js}
-    (run node --test --test-reporter=dot %{dep:test_run_node.js})))))
+    (setenv
+     RUNNER_STANDIN_JS
+     %{dep:runner_standin.bc.js}
+     (run node --test --test-reporter=dot %{dep:test_run_node.js}))))))
 
 (alias
  (name runtest)
