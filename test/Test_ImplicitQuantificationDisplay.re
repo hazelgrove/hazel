@@ -813,9 +813,7 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
-      "a recursive function applied to a type has no + in its name",
-      `Quick,
-      () =>
+      "a recursive function applied to a type has no + in its name", `Quick, () =>
       List.iter(
         [
           ("f", "f"),

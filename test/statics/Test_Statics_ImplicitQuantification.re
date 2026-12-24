@@ -2143,10 +2143,7 @@ let y : O.I.T = ? in y|},
         List.iter(
           [
             ("let id : a -> a = fun x -> x in id(1)", ["e.g. id@<Int>"]),
-            (
-              "let f(x : a, y : b) = x in f(1, true)",
-              ["e.g. f@<Int, Int>"],
-            ),
+            ("let f(x : a, y : b) = x in f(1, true)", ["e.g. f@<Int, Int>"]),
             (
               "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
               ["e.g. k@<Int>@<Int>"],

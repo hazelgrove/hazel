@@ -295,8 +295,7 @@ let exp_mark_to_string =
     common_from_core()
     ++ (
       switch (example) {
-      | Some(example) =>
-        "; apply it to type arguments, e.g. " ++ example
+      | Some(example) => "; apply it to type arguments, e.g. " ++ example
       | None => ""
       }
     );
