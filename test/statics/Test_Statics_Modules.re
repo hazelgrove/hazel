@@ -1011,6 +1011,34 @@ let test_sig_items_do_not_name_types_below =
     {|type S = {let x : T; type T = Bool} in 1|},
   );
 
+let test_sig_shadowing_does_not_capture_outer_poly =
+  reports_errors(
+    1,
+    "A shadowing type member in a signature does not capture an outer poly variable",
+    {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { let x = (true, "hi") } in (f@<Int>).x|},
+  );
+
+let test_sig_shadowing_does_not_capture_outer_sig_member =
+  fully_consistent_typecheck(
+    "A shadowing type member in a nested signature does not capture an enclosing signature's type",
+    {|let m : { type T = Int; module N : { type A = T; type T = Bool; type C = A; let x : C } } = { module N = { let x = 1 } } in m.N.x + 1|},
+    Some(int()),
+  );
+
+let test_sig_unbound_not_captured_by_later_member =
+  reports_errors(
+    1,
+    "An unbound name in a signature type member is not captured by a later member",
+    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+  );
+
+let test_sig_recursive_sig_member =
+  reports_errors(
+    1,
+    "A recursive type member whose definition is a signature is checked recursively",
+    {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
+  );
+
 /* `module M : S` in a signature: a field, as `let` declares one, whose name may
    be capitalized. */
 let test_sig_module =
@@ -1330,6 +1358,10 @@ let tests = (
     test_sig_type_members_by_definition,
     test_sig_items_name_types_above,
     test_sig_items_do_not_name_types_below,
+    test_sig_shadowing_does_not_capture_outer_poly,
+    test_sig_shadowing_does_not_capture_outer_sig_member,
+    test_sig_unbound_not_captured_by_later_member,
+    test_sig_recursive_sig_member,
     test_sig_module,
     test_sig_module_as_let,
     test_sig_module_names_types_above,
