@@ -58,6 +58,8 @@ let keep_shard = suites =>
 
 let name = "HazelTests";
 
+type t = list((string, list(Alcotest.test_case(unit))));
+
 let prepare = suites =>
   keep_shard(suites)
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
