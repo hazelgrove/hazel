@@ -208,8 +208,13 @@ let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
   };
 
 /* An export with these settings, one blank scratchpad, and no saved work for
-   exercises or tutorials. */
-let import_json = (settings: Settings.t): string => {
+   exercises or tutorials, open at `cur_tutorial`. */
+let import_json =
+    (
+      ~cur_tutorial=TutorialsMode.StoreTutorialKey.default(),
+      settings: Settings.t,
+    )
+    : string => {
   let data: Export.all = {
     settings: Settings.Store.serialize(settings),
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
@@ -228,7 +233,7 @@ let import_json = (settings: Settings.t): string => {
       |> Sexplib.Sexp.to_string,
     tutorial:
       TutorialsMode.Store.sexp_of_exercise_export({
-        cur_exercise: TutorialsMode.StoreTutorialKey.default(),
+        cur_exercise: cur_tutorial,
         exercise_data: [],
       })
       |> Sexplib.Sexp.to_string,
@@ -1491,6 +1496,75 @@ let tests = (
                   Haz3lcore.AutoProbe.equal(
                     settings_of(left).autoprobe_mode,
                     user,
+                  ),
+                );
+              }),
+        );
+      },
+    ),
+    test_case(
+      "undoing an import that opened a Probes lesson keeps the user's auto-probe",
+      `Quick,
+      () => {
+        module Probes = Test_TutorialProbeSettings;
+        let saved = HazelDB.cache^;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () =>
+              Probes.with_settings((_, _) => {
+                Editors.StoreMode.save(Tutorial);
+                let m = apply(mk_model(), set(SetAutoprobe(All)));
+                let other_lesson =
+                  TutorialMode.Model.of_spec(
+                    ~settings=settings_of(m).core,
+                    ~instructor_mode=false,
+                    List.find_exn(TutorialSettings.lessons, ~f=s =>
+                      !Tutorial.is_probes_lesson(s)
+                    ),
+                  );
+                let m =
+                  apply_with_scheduled(
+                    with_editors(
+                      m,
+                      Tutorial({
+                        current: 0,
+                        exercises: [other_lesson],
+                      }),
+                    ),
+                    Start,
+                  );
+                let json =
+                  import_json(
+                    ~cur_tutorial=
+                      Tutorial.id_of(
+                        Probes.lesson("Probes / Arithmetic and Holes"),
+                      ),
+                    {
+                      ...settings_of(m),
+                      autoprobe_mode: Off,
+                    },
+                  );
+                let imported =
+                  apply_with_scheduled(
+                    m,
+                    Globals(FinishImportAll(Some(json))),
+                  );
+                Probes.check_settings(
+                  "import opens the lesson",
+                  ref(settings_of(imported).autoprobe_mode),
+                  Off,
+                  Single,
+                  Simple,
+                );
+                let undone = apply_with_scheduled(imported, undo);
+                check(
+                  bool,
+                  "undo restores the user's auto-probe",
+                  true,
+                  Haz3lcore.AutoProbe.equal(
+                    settings_of(undone).autoprobe_mode,
+                    All,
                   ),
                 );
               }),
