@@ -362,6 +362,7 @@ module MutationTestingReport = {
         ~score,
         ~total,
         ~found,
+        ~results: list((TestStatus.t, hint)),
         ~max_points,
       )
       : Node.t => {
@@ -389,14 +390,9 @@ module MutationTestingReport = {
                     switch (read_int_input(points_input_id)) {
                     | Some(dist) =>
                       let new_hints =
-                        List.init(total, ~f=i =>
-                          Obj.magic(
-                            Js_of_ocaml.Js.some(
-                              JsUtil.get_elem_by_id(
-                                "hint-input-" ++ string_of_int(i),
-                              ),
-                            ),
-                          )##.value
+                        List.mapi(results, ~f=(i, (_, stored)) =>
+                          read_text_input("hint-input-" ++ string_of_int(i))
+                          |> Option.value(~default=stored)
                         );
                       Virtual_dom.Vdom.Effect.Many([
                         inject_editing_mut_test_rep,
@@ -487,6 +483,7 @@ module MutationTestingReport = {
           ~score=score_of_percent(percentage(report), max_points),
           ~total,
           ~found,
+          ~results=report.results,
           ~max_points,
         ),
       ]
@@ -779,19 +776,14 @@ module SyntaxReport = {
                                 Icons.confirm,
                                 _ => {
                                   let new_hints =
-                                    List.init(
-                                      List.length(
-                                        syntax_report.hinted_results,
-                                      ),
-                                      ~f=i =>
-                                      Obj.magic(
-                                        Js_of_ocaml.Js.some(
-                                          JsUtil.get_elem_by_id(
-                                            "syntax-hint-input-"
-                                            ++ string_of_int(i),
-                                          ),
-                                        ),
-                                      )##.value
+                                    List.mapi(
+                                      syntax_report.hinted_results,
+                                      ~f=(i, (_, stored)) =>
+                                      read_text_input(
+                                        "syntax-hint-input-"
+                                        ++ string_of_int(i),
+                                      )
+                                      |> Option.value(~default=stored)
                                     );
 
                                   let update_events = [
