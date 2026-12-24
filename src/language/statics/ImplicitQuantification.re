@@ -495,8 +495,7 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
 };
 
 /* Where the names of a definition's annotation are used: whether one of [names]
-   is free in [part]. A type that is declared in a module counts as a use of
-   its name, wherever it is. */
+   is free in [part], or is what a type pattern given as [part] declares. */
 let mentions = (names: list(TyVar.t), part: Any.t): bool => {
   let found = ref(false);
   let bound_by = tp => TPat.tyvars_of(tp);
@@ -532,16 +531,30 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
       go(~except=bound_by(tp), names, Exp(body));
       e;
     | TyAlias(tp, def, body) =>
-      let (head, params) =
-        switch (TPat.head_of(tp)) {
-        | Some((head, _, params)) => (
-            [head],
-            List.concat_map(params, ~f=bound_by),
-          )
-        | None => ([], [])
-        };
-      go(~except=head @ params, names, Typ(def));
+      let head = in_declaration(names, tp, def);
       go(~except=head, names, Exp(body));
+      e;
+    /* A type that an item declares is in scope in the items after it. */
+    | Module(items) =>
+      let _: list(TyVar.t) =
+        List.fold(items, ~init=[], ~f=(declared, item) =>
+          switch (item.term) {
+          | ModType(tp, def) =>
+            let names =
+              List.filter(names, ~f=x =>
+                !List.mem(declared, x, ~equal=TyVar.equal)
+              );
+            in_declaration(names, tp, def) @ declared;
+          | ModLet(_)
+          | ModuleMod(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            go(~except=declared, names, Mod(item));
+            declared;
+          }
+        );
       e;
     /* None of these binds a type variable. */
     | Invalid(_)
@@ -585,9 +598,22 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
     | Asc(_)
     | Parens(_)
     | Projector(_)
-    | Module(_)
     | ModuleExp(_) => continue(e)
-    };
+    }
+  /* `type tp = def`: the name it declares, which [def] may mention, as it may
+     the parameters. */
+  and in_declaration = (names, tp, def) => {
+    let (head, params) =
+      switch (TPat.head_of(tp)) {
+      | Some((head, _, params)) => (
+          [head],
+          List.concat_map(params, ~f=bound_by),
+        )
+      | None => ([], [])
+      };
+    go(~except=head @ params, names, Typ(def));
+    head;
+  };
   go(names, part);
   found^;
 };

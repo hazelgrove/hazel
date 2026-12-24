@@ -1581,6 +1581,9 @@ y@<Int>|},
             "let g : a -> a = fun y -> y in g",
             "module M : { let g : a -> a } = { let g = fun y -> y } in M.g",
             "module M = { let g = fun (y : a) -> y } in M.g",
+            "module M = { type T = a; let x = 1 } in g",
+            /* The item before the declaration means the variable. */
+            "module M = { let l : [a] = []; type a = Int } in g",
             "type T = a in fun (x : T) -> x",
             "type T(b) = (a, b) in fun x -> x",
             /* names the variable itself */
@@ -1610,6 +1613,8 @@ y@<Int>|},
             "let h : poly a -> a -> a = g in g",
             "let h = (type a = Int in (1 : a)) in g",
             "type T(a) = [a] in g",
+            "module M = { type a = Int; let x : a = 1 } in g",
+            "module M = { type T(a) = [a]; let x = 1 } in g",
           ],
         );
         /* Of all `poly`s around the definition, and not only the outermost. */
@@ -1637,6 +1642,8 @@ y@<Int>|},
             {|let f : a -> a = (fun x -> x) : (a -> a) in f@<Int>(1)|},
             {|let f : poly a -> poly b -> a -> b -> b = let g(y : b) = y in fun x -> fun y -> g(y) in f@<Int>@<Bool>(1)(true)|},
             id ++ {|let f : a -> a = id@<a> in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Int>(1)|},
             id
             ++ {|let f : a -> a = if true then id else fun (x : a) -> x in f@<Int>(1)|},
             id
