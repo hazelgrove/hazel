@@ -235,6 +235,8 @@ module Update = {
           editing_prompt: !model.editing_flags.editing_prompt,
         },
       })
+    | UpdateTitle(title) when String.equal(title, model.editors.title) =>
+      Updated.return_quiet(model)
     | UpdateTitle(title) =>
       Updated.return(
         ~scroll=Never,
@@ -243,6 +245,9 @@ module Update = {
           editors: DerivationExercise.update_title(model.editors, title),
         },
       )
+    | UpdateModuleName(module_name)
+        when String.equal(module_name, model.editors.module_name) =>
+      Updated.return_quiet(model)
     | UpdateModuleName(module_name) =>
       Updated.return(
         {
@@ -252,6 +257,8 @@ module Update = {
         },
         ~is_edit=true,
       )
+    | UpdatePrompt(prompt) when String.equal(prompt, model.editors.prompt) =>
+      Updated.return_quiet(model)
     | UpdatePrompt(prompt) =>
       Updated.return(
         {

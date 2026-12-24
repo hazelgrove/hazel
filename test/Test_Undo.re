@@ -286,7 +286,7 @@ let title_case = (label, spec, rename) =>
           switch (ExercisesMode.Model.get_current(exercises)) {
           | Code(ex) => ex.editors.title
           | Derivation(ex) => ex.editors.title
-          | Theorem(_) => fail("expected a code or derivation exercise")
+          | Theorem(ex) => ex.title
           }
         | Scratch(_)
         | Documentation(_)
@@ -319,6 +319,14 @@ let title_case = (label, spec, rename) =>
         "New title",
         title(apply(restored, redo)),
       );
+      let unchanged = apply(restored, rename(title(restored)));
+      check(
+        int,
+        "same title: no entry",
+        undo_len(restored),
+        undo_len(unchanged),
+      );
+      check(int, "same title: redo kept", 1, redo_len(unchanged));
       let replacement = apply(restored, rename("Other title"));
       check(int, "new rename clears redo", 0, redo_len(replacement));
     },
@@ -606,6 +614,81 @@ let tests = (
         check(string, "undo keeps the title", "Late", title(undone, id));
       },
     ),
+    test_case(
+      "confirming an unchanged module name or prompt takes no undo step",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), set(InstructorMode));
+        let settings = m.current.globals.settings;
+        List.iter(
+          ExerciseSettings.exercises,
+          ~f=spec => {
+            let exercise =
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings,
+                ~instructor_mode=true,
+                spec,
+              );
+            let m =
+              with_editors(
+                m,
+                Exercises({
+                  current: 0,
+                  exercises: [exercise],
+                }),
+              );
+            let (module_name, prompt) =
+              switch (exercise) {
+              | Code(e) => (e.editors.module_name, e.editors.prompt)
+              | Derivation(e) => (e.editors.module_name, e.editors.prompt)
+              | Theorem(e) => (e.module_name, e.prompt)
+              };
+            let confirm: list(Page.Update.t) =
+              switch (exercise) {
+              | Code(_) => [
+                  Editors(
+                    Exercises(
+                      Exercise(Instructor(UpdateModuleName(module_name))),
+                    ),
+                  ),
+                  Editors(
+                    Exercises(Exercise(Instructor(UpdatePrompt(prompt)))),
+                  ),
+                ]
+              | Derivation(_) => [
+                  Editors(
+                    Exercises(
+                      Derivation(Instructor(UpdateModuleName(module_name))),
+                    ),
+                  ),
+                  Editors(
+                    Exercises(
+                      Derivation(Instructor(UpdatePrompt(prompt))),
+                    ),
+                  ),
+                ]
+              | Theorem(_) => [
+                  Editors(
+                    Exercises(
+                      TheoremExercise(
+                        Instructor(UpdateModuleName(module_name)),
+                      ),
+                    ),
+                  ),
+                  Editors(
+                    Exercises(
+                      TheoremExercise(Instructor(UpdatePrompt(prompt))),
+                    ),
+                  ),
+                ]
+              };
+            List.iter(confirm, ~f=a =>
+              check(int, "no entry", undo_len(m), undo_len(apply(m, a)))
+            );
+          },
+        );
+      },
+    ),
     title_case(
       "instructor code exercise renames are undoable",
       Ex_OddlyRecursive.exercise,
@@ -617,6 +700,21 @@ let tests = (
       Ex_EvaluationDerivation.exercise,
       title =>
         Editors(Exercises(Derivation(Instructor(UpdateTitle(title))))),
+    ),
+    title_case(
+      "instructor theorem exercise renames are undoable",
+      List.find_map_exn(
+        ExerciseSettings.exercises,
+        ~f=
+          fun
+          | Theorem(_) as spec => Some(spec)
+          | Code(_)
+          | Derivation(_) => None,
+      ),
+      title =>
+        Editors(
+          Exercises(TheoremExercise(Instructor(UpdateTitle(title)))),
+        ),
     ),
     test_case(
       "ExplainThis hover leaves undo and redo untouched",
