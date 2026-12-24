@@ -661,10 +661,10 @@ module Update = {
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
-            ~existing_scratchpads: Sequence.t(string),
+            ~is_free: string => bool,
             default: string,
           )
-          : Option.t(string) => {
+          : option(string) => {
     let new_name =
       JsUtil.prompt(
         (
@@ -676,18 +676,16 @@ module Update = {
         ++ "Enter new slide name:",
         default,
       );
-
-    if (existing_scratchpads
-        |> Sequence.exists(~f=name =>
-             Option.equal(String.equal, Some(name), new_name)
-           )) {
+    switch (new_name) {
+    | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already exists. Please choose a different name.",
-        ~existing_scratchpads,
-        Option.value(~default, new_name),
-      );
-    } else {
-      new_name;
+        ~error=
+          "Slide name is taken or reserved. Please choose a different name.",
+        ~is_free,
+        name,
+      )
+    | Some(_)
+    | None => new_name
     };
   };
 
@@ -742,10 +740,11 @@ module Update = {
     | true =>
       let new_name =
         prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
+          ~is_free=
+            Persist.keys_are_free(
+              "doc",
+              ~names=Model.scratchpad_names(model),
+            ),
           "New Slide Name",
         );
       switch (new_name) {
@@ -880,13 +879,17 @@ module Update = {
       );
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
+      let others =
+        List.filteri(Model.scratchpad_names(model), ~f=(i, _) =>
+          i != model.current
+        );
       let new_name =
         prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.filteri(~f=(idx, _) => idx != model.current)
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
+          ~is_free=
+            Persist.keys_are_free(
+              is_documentation ? "doc" : "scratch",
+              ~names=others,
+            ),
           current.name,
         );
 
