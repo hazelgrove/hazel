@@ -2359,6 +2359,47 @@ let tests = (
         check(int, "recomputes on model change", 0, reserved(syntax3));
       },
     ),
+    test_case(
+      "CardRenderer.parse memoizes by value and handles non-card lists",
+      `Quick,
+      () => {
+        let hand = G.list_lit([card, card]);
+        switch (
+          CardRenderer.parse(Sort.Exp, hand),
+          CardRenderer.parse(Sort.Exp, hand),
+        ) {
+        | (Some(v1), Some(v2)) =>
+          check(
+            bool,
+            "memoized parse returns the same Hand",
+            true,
+            phys_equal(v1, v2),
+          )
+        | _ => fail("expected a valid card hand")
+        };
+        let non_cards = G.list_lit(List.init(200, ~f=G.int));
+        check(
+          bool,
+          "non-card list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, non_cards)),
+        );
+        let mixed = G.list_lit([card, G.int(1)]);
+        check(
+          bool,
+          "mixed list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, mixed)),
+        );
+        let empty = G.list_lit([]);
+        check(
+          bool,
+          "empty list parses as empty hand",
+          true,
+          Option.is_some(CardRenderer.parse(Sort.Exp, empty)),
+        );
+      },
+    ),
     a_drag_keeps_what_it_drags,
   ],
 );
