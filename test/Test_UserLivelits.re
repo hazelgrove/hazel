@@ -126,7 +126,7 @@ let not_written_out = [
     "a definition that is a module under an ascription",
     "let ^x = ({ let expand = fun m -> m * 2 } : { let expand : Int -> Int }) in ^x(3)",
     [
-      "({ let expand = (fun m -> m * 2) } : { let expand : Int -> Int }): Expected a module written out: a livelit is defined by { ... }",
+      "({ let expand = (fun m -> m * 2) }:{ let expand:Int -> Int }): Expected a module written out: a livelit is defined by { ... }",
     ],
   ),
   ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
