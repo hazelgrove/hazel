@@ -24,7 +24,8 @@ module AbbrevBudget = {
   /* Display columns, matching the rest of the budget accounting. */
   let label_estimated_length = (~label: TermBase.Label.t): int =>
     switch (label.term) {
-    | Label(str)
+    | Label(str) =>
+      Unicode.Width.columns_of_string(Token.quote_label_when_necessary(str))
     | Invalid(str) => Unicode.Width.columns_of_string(str)
     | ExplicitNonlabel => 1
     | EmptyHole
@@ -493,21 +494,26 @@ let abbreviate_tyvar = (min_len: int, x: TyVar.t): TyVar.t => {
    or `Cut(s) if truncated. ExpToSegment quotes a label with a character
    like "…" in it, which would take two more columns. So a cut label
    literal is a Var, and a cut label in an entry or after a dot is as
-   abbreviate_label_term makes it. */
+   abbreviate_label_term makes it.
+
+   `quote` is how the full label is printed, with its backticks if it has any. */
 let abbreviate_label =
-    (s: string)
+    (~quote: string => string, s: string)
     : [
         | `Label(string)
         | `Cut(string)
       ] => {
-  let len = Unicode.Width.columns_of_string(s);
+  let len = Unicode.Width.columns_of_string(quote(s));
   let budget = available^;
   if (budget >= len) {
     available := available^ - len;
     `Label(s);
   } else {
-    /* Truncated form: prefix + ellipsis, rendered without quotes */
-    let prefix_budget = max(0, budget - ellipsis_cost);
+    /* Truncated form: prefix + ellipsis, rendered without quotes. Where only
+       the quotes do not fit, the name is still cut. */
+    let prefix_budget =
+      min(budget - ellipsis_cost, Unicode.Width.columns_of_string(s) - 1)
+      |> max(0);
     let prefix =
       String.concat(
         ~sep="",
@@ -629,7 +635,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       | DrvQuote(_, _) => Var("<drv term>")
       | Var(v) => Var(abbreviate_str(available^, v))
       | LabelLit(v) =>
-        switch (abbreviate_label(v)) {
+        switch (abbreviate_label(~quote=Token.label_quote, v)) {
         | `Label(s) => LabelLit(s)
         | `Cut(s) => Var(s)
         }
@@ -1425,7 +1431,7 @@ and abbreviate_label_term = (l: TermBase.Label.t): TermBase.Label.t => {
   };
   switch (l.term) {
   | Label(name) =>
-    switch (abbreviate_label(name)) {
+    switch (abbreviate_label(~quote=Token.quote_label_when_necessary, name)) {
     /* Printed as its name needs, not as it was typed: backticks that it does
        not need have not been counted. */
     | `Label(_) => {
@@ -1479,7 +1485,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
       | Wild => Wild
       | Var(v) => Var(abbreviate_str(available^, v))
       | LabelLit(v) =>
-        switch (abbreviate_label(v)) {
+        switch (abbreviate_label(~quote=Token.label_quote, v)) {
         | `Label(s) => LabelLit(s)
         | `Cut(s) => Var(s)
         }
@@ -1738,7 +1744,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
       | Label(v) =>
         /* Keep as Label even when truncated.
            Backtick quoting in type abbreviations is a minor cosmetic issue. */
-        switch (abbreviate_label(v)) {
+        switch (abbreviate_label(~quote=Token.label_quote, v)) {
         | `Label(s)
         | `Cut(s) => Label(s)
         }
