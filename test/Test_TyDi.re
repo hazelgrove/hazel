@@ -1072,6 +1072,55 @@ let fast_typing_tests = {
         },
       ),
       test_case(
+        "late statics replace or withdraw a suggestion made from old ones",
+        `Quick,
+        () => {
+          /* Statics know geo; then the binding is renamed and "e" typed
+             after the "g", all before statics catch up. */
+          let rename_geo = (last_char: string) => {
+            let move = (dir, m) =>
+              Fn.apply_n_times(
+                ~n=String.length(" = 1 in g"),
+                step(
+                  ~statics_mode=Normal,
+                  Perform(Move(Local(dir, ByChar))),
+                ),
+                m,
+              );
+            mk_cws()
+            |> type_fast("let geo = 1 in g")
+            |> refresh_statics
+            |> move(Left)
+            |> step(
+                 ~statics_mode=Defer,
+                 Perform(Destruct(Local(Left, ByChar))),
+               )
+            |> type_fast(last_char)
+            |> move(Right)
+            |> type_fast("e");
+          };
+          let check_refresh = (~program, ~expected, m) => {
+            check(string, "program", program, program_of(m));
+            check(
+              option(string),
+              "old statics still suggest geo",
+              Some("o"),
+              buffer_of(m),
+            );
+            check(
+              option(string),
+              "suggestion follows the new statics",
+              expected,
+              buffer_of(refresh_statics(m)),
+            );
+          };
+          rename_geo("m")
+          |> check_refresh(~program="let gem = 1 in ge", ~expected=Some("m"));
+          rename_geo("")
+          |> check_refresh(~program="let ge = 1 in ge", ~expected=None);
+        },
+      ),
+      test_case(
         "RefreshStatics takes no undo step and does not request scroll",
         `Quick,
         () => {
