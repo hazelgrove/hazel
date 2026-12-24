@@ -907,5 +907,42 @@ x",
           );
         },
       ),
+      test_case(
+        "Folded multi-binder TPat parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "let f : poly ^^fold(a, b) -> (a, b) -> (b, a) = typfun ^^fold(a, b) -> fun (x : a, y : b) -> (y, x) in f",
+          );
+          check_no_errors(
+            "type Fn = abs ^^fold(a, b) -> (a, b) in let x : Fn(Int, Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(^^fold(a, b)) = (a, b) in let x : Pair(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
     ],
   );
