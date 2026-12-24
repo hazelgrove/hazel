@@ -1399,13 +1399,15 @@ and uexp_to_info_map =
         | _ => []
         };
       let ty = whnf_dot(info_e1.elab_syn_ty);
+      let holder: Mark.label_holder =
+        ModuleHelpers.names_module(e1) ? Module : Tuple;
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
         switch (l.term) {
         | Label(name) =>
           switch (Typ.project_type(ts, name)) {
           | Some(typ) => (Some(typ), [])
-          | None => (None, [LabelNotFound(name, labels_of(ts))])
+          | None => (None, [LabelNotFound(holder, name, labels_of(ts))])
           }
         | Invalid(_)
         | EmptyHole
