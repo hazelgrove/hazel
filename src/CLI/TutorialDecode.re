@@ -1,6 +1,6 @@
 /*
  * TutorialDecode: the inverse of Web.TutorialText. Reads the in-memory
- * Tutorial.spec list (Web.TutorialSettings.lessons) and emits the
+ * Tutorial.spec list (Web.TutorialText.all) and emits the
  * @prompt/@code/@test/@solution/... .hzt text format it was loaded from, using
  * MarkerParse to render the editor zippers as text.
  *
