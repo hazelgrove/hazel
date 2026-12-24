@@ -486,7 +486,7 @@ module Law = {
           let t =
             switch (t.term) {
             | Unknown(Hole(MultiHole(_))) => t
-            /* Any other type is gone into. */
+            /* Any other form, a new one too, can hold types to disguise. */
             | _ => continue(t)
             };
           switch (t.term) {
