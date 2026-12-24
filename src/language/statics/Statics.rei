@@ -5,6 +5,7 @@ let uexp_to_info_map:
     ~ana: Typ.t=?,
     ~is_in_filter: bool=?,
     ~only_type: bool=?,
+    ~reads_binders: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     Exp.t,
