@@ -33,11 +33,64 @@ let kbd_modifier_chunk: Action.chunkiness = BySmart;
 let typed = (key: string): option(Action.t) =>
   Unicode.length(key) == 1 ? Some(Insert(key)) : None;
 
+/* Physical key name from KeyboardEvent.code when Option transforms
+   KeyboardEvent.key into a composed character (e.g. Option+F reports
+   key="ƒ" and code="KeyF"). */
+let key_name_of_code = (code: string): option(string) =>
+  if (String.length(code) == 4 && String.is_prefix(code, ~prefix="Key")) {
+    Some(String.lowercase(String.suffix(code, 1)));
+  } else if (String.length(code) == 6
+             && String.is_prefix(code, ~prefix="Digit")) {
+    Some(String.suffix(code, 1));
+  } else {
+    switch (code) {
+    | "Minus" => Some("-")
+    | "Equal" => Some("=")
+    | "BracketLeft" => Some("[")
+    | "BracketRight" => Some("]")
+    | "Backslash" => Some("\\")
+    | "Semicolon" => Some(";")
+    | "Quote" => Some("'")
+    | "Backquote" => Some("`")
+    | "Comma" => Some(",")
+    | "Period" => Some(".")
+    | "Slash" => Some("/")
+    | "Space" => Some("space")
+    | _ => None
+    };
+  };
+
+let is_configured_option_shortcut =
+    (
+      ~overrides: list((string, option(string))),
+      ~shift: Key.held,
+      ~code: string,
+      key: string,
+    )
+    : bool => {
+  let mods =
+    switch (shift) {
+    | Down => [ShortcutAction.Alt, ShortcutAction.Shift]
+    | Up => [ShortcutAction.Alt]
+    };
+  let names =
+    [String.lowercase(key)] @ Option.to_list(key_name_of_code(code));
+  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
+  List.exists(ShortcutAction.all, ~f=action =>
+    ShortcutAction.hotkey(~overrides, action)
+    |> Option.exists(~f=hotkey =>
+         List.exists(chords, ~f=String.Caseless.equal(hotkey))
+       )
+  );
+};
+
 /* Keys fixed in the code editor. One handled here never reaches the command
    palette's hotkeys, so an action whose key the user can rebind must not have
    that key here: ShortcutAction and the Shortcuts slide would no longer
    decide it. */
-let handle_key_event = (k: Key.t): option(Action.t) => {
+let handle_key_event =
+    (~overrides: list((string, option(string)))=[], k: Key.t)
+    : option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
@@ -79,7 +132,14 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | _ => typed(key)
+    | _ =>
+      is_configured_option_shortcut(
+        ~overrides,
+        ~shift=Down,
+        ~code=k.code,
+        key,
+      )
+        ? None : typed(key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
@@ -137,9 +197,17 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowLeft" => now(Move(Local(Left, ByToken)))
     | "ArrowRight" => now(Move(Local(Right, ByToken)))
     | _ =>
-      /* Option on a Mac is for typing characters; Alt elsewhere is not */
+      /* Option on a Mac is for typing characters, unless the user bound the
+         chord to a shortcut; Alt elsewhere is not */
       switch (sys) {
-      | Mac => typed(key)
+      | Mac =>
+        is_configured_option_shortcut(
+          ~overrides,
+          ~shift=Up,
+          ~code=k.code,
+          key,
+        )
+          ? None : typed(key)
       | PC => None
       }
     }

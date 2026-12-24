@@ -169,6 +169,125 @@ let editor_leaves_action_keys_alone = () => {
   );
 };
 
+/* On macOS, an Option or Shift+Option chord that the user explicitly bound
+   in Shortcuts must pass through the code editor to the palette rather than
+   inserting the Option-layer character; unbound Option chords still type. */
+let option_shortcuts_beat_typing = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let fire = (~overrides, ~shift=false, ~code, key) => {
+    let performed = ref([]);
+    let inject = (a: Web.CodeEditable.Update.t) =>
+      Ui_effect.of_sync_fun(
+        () => performed := performed^ @ [Web.CodeEditable.Update.show(a)],
+        (),
+      );
+    let globals =
+      Web.Globals.Model.init(
+        ~settings={
+          ...Web.Settings.Model.init,
+          shortcut_overrides: overrides,
+        },
+        (),
+      );
+    let editor =
+      Web.CodeEditable.View.view(
+        ~globals,
+        ~signal=_ => Ui_effect.Ignore,
+        ~edit_mode=
+          Editable({
+            inject,
+            escape: _ => Ui_effect.Ignore,
+            take_focus: _ => Ui_effect.Ignore,
+            focus: Some(),
+          }),
+        ~dynamics=Language.Dynamics.Map.empty,
+        Test_FormatShortcuts.editor("1"),
+      )
+      |> H.unsafe_convert_exn;
+    let stopped = ref(false);
+    let prevented = ref(false);
+    let bool = b => Js.Unsafe.inject(Js.bool(b));
+    let string = s => Js.Unsafe.inject(Js.string(s));
+    let sets = r => Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+    H.trigger(
+      editor,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", string(key)),
+        ("code", string(code)),
+        ("ctrlKey", bool(false)),
+        ("shiftKey", bool(shift)),
+        ("altKey", bool(true)),
+        ("metaKey", bool(false)),
+        ("target", Test_PaletteHotkeys.target(~in_probe=false)),
+        ("stopPropagation", sets(stopped)),
+        ("preventDefault", sets(prevented)),
+      ],
+    );
+    (performed^, stopped^, prevented^);
+  };
+  let result = triple(list(string), bool, bool);
+  let passes = ([], false, false);
+  let inserts = ch => (
+    [Web.CodeEditable.Update.show(Perform(Insert(ch)))],
+    true,
+    true,
+  );
+  let overrides = [
+    (A.label(Fold), Some("alt+f")),
+    (A.label(Statics), Some("alt+shift+t")),
+    (A.label(Livelit), Some("alt+5")),
+  ];
+  on(
+    Mac,
+    () => {
+      check(
+        result,
+        "bound Option+F reaches palette",
+        passes,
+        fire(~overrides, ~code="KeyF", {js|ƒ|js}),
+      );
+      check(
+        result,
+        "bound Shift+Option+T reaches palette",
+        passes,
+        fire(~overrides, ~shift=true, ~code="KeyT", {js|ˇ|js}),
+      );
+      check(
+        result,
+        "bound Option+5 reaches palette",
+        passes,
+        fire(~overrides, ~code="Digit5", {js|∞|js}),
+      );
+      check(
+        result,
+        "Shift+Option+F still types when only Option+F is bound",
+        inserts({js|Ï|js}),
+        fire(~overrides, ~shift=true, ~code="KeyF", {js|Ï|js}),
+      );
+      check(
+        result,
+        "Option+T still types when only Shift+Option+T is bound",
+        inserts({js|†|js}),
+        fire(~overrides, ~code="KeyT", {js|†|js}),
+      );
+      check(
+        result,
+        "unbound Option+P still types",
+        inserts({js|π|js}),
+        fire(~overrides, ~code="KeyP", {js|π|js}),
+      );
+      check(
+        result,
+        "Option+F types when no override binds it",
+        inserts({js|ƒ|js}),
+        fire(~overrides=[], ~code="KeyF", {js|ƒ|js}),
+      );
+    },
+  );
+};
+
 let old_keys = () => {
   let free = (name, key) => {
     check(
@@ -612,6 +731,11 @@ let tests = [
         "the editor leaves the actions' keys alone",
         `Quick,
         editor_leaves_action_keys_alone,
+      ),
+      test_case(
+        "configured Option shortcuts beat character insertion",
+        `Quick,
+        option_shortcuts_beat_typing,
       ),
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),

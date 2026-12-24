@@ -352,7 +352,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~overrides=[], ~selection as (), model: Model.t)
+      : (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -437,9 +438,11 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      Keyboard.handle_key_event(~overrides, k)
+      |> Option.map(~f=x => Update.Perform(x));
 
-  let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
+  let handle_key_event =
+      (~overrides=[], ~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
      * at the document level by ContextMenuListener while the menu is open,
      * so it doesn't reach this handler. */
@@ -451,7 +454,7 @@ module Selection = {
       )
     ) {
     | Some(action) => Some(Update.Perform(Project(action)))
-    | None => handle_key_event(~selection, model, key)
+    | None => handle_key_event(~overrides, ~selection, model, key)
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
@@ -1202,7 +1205,14 @@ module View = {
           | _ =>
             /* 3. Normal editor key handling:
              *    context menu → projector handoff → Keyboard */
-            switch (Selection.handle_key_event(~selection=(), model, key)) {
+            switch (
+              Selection.handle_key_event(
+                ~overrides=globals.settings.shortcut_overrides,
+                ~selection=(),
+                model,
+                key,
+              )
+            ) {
             | Some(action) =>
               Effect.Many([
                 Effect.Prevent_default,
