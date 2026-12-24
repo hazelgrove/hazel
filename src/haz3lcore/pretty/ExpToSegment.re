@@ -821,15 +821,19 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    /* TODO(#2755): a hint with a `test` in it has no spelling that reads
-       back. The editor gives the first `test` after `hint` to the unfinished
-       hint, also from inside parentheses, and Menhir reads only a string as
-       a hint. So a hint prints as it is, whatever is in it. */
+    /* Hints are strings. In any other a `test` can stand, which would be read
+       as the hint's own unless there are parens around it. */
+    let hint = parenthesize(hint);
     HintedTest(
       parenthesize(e) |> paren_at(Precedence.min),
-      parenthesize(hint),
+      switch (hint.term) {
+      | Atom(_)
+      | EmptyHole
+      | Parens(_) => hint
+      | _ => parenthesization == Defensive ? Exp.fresh(Parens(hint)) : hint
+      },
     )
-    |> rewrap
+    |> rewrap;
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap

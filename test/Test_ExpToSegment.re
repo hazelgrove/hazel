@@ -1299,23 +1299,23 @@ let roundtrip_defensive_paren_tests = (
       },
     ),
     test_case(
-      "A test in a hint has no spelling that reads back (#2755)",
+      "A test in a hint takes parentheses",
       `Quick,
       () => {
         module Fresh = IdTagged.FreshGrammar;
         let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
         let inner = Fresh.Exp.(test(bool(false)));
         List.iter(
-          [
-            (test_in_hint(inner), "hint test false end test true end"),
-            (
-              test_in_hint(Fresh.Exp.parens(inner)),
-              "hint (test false end) test true end",
-            ),
-          ],
-          ~f=((exp, expected)) => {
+          [inner, Fresh.Exp.parens(inner)],
+          ~f=hint => {
+            let exp = test_in_hint(hint);
             let printed = print_seg(exp_to_segment(exp));
-            check(string, "printed", expected, printed);
+            check(
+              string,
+              "printed",
+              "hint (test false end) test true end",
+              printed,
+            );
             let read_back =
               Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
             let eq =
@@ -1325,9 +1325,7 @@ let roundtrip_defensive_paren_tests = (
                   ignore_parens: true,
                 })
               );
-            /* Once this fails, the syntax for hints has changed: check the
-               read-back instead, and add hints to its generators. */
-            check(bool, "reads back", false, eq.exp(exp, read_back));
+            check(bool, "reads back", true, eq.exp(exp, read_back));
           },
         );
       },
