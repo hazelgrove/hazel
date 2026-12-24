@@ -1110,6 +1110,97 @@ let tests = (
       },
     ),
     test_case(
+      "a definition is a function's shorthand only as Statics reads it",
+      `Quick,
+      () => {
+        /* Around <f>(a) or around f, parentheses and projectors make the
+           pattern one that binds a, see [FunctionSugar.detect]. */
+        let fold = p =>
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "m",
+            },
+            p,
+          );
+        let f_a = f => Pat.ap(Pat.var(f), Pat.var("a"));
+        let int_to_int = Typ.arrow(Typ.int(), Typ.int());
+        let not_shorthand = [
+          ("(f(a))", Pat.parens(f_a("f"))),
+          ("(f)(a)", Pat.ap(Pat.parens(Pat.var("f")), Pat.var("a"))),
+          (
+            "((f) : Int -> Int)(a)",
+            Pat.ap(
+              Pat.asc(Pat.parens(Pat.var("f")), int_to_int),
+              Pat.var("a"),
+            ),
+          ),
+          ("folded f(a)", fold(f_a("f"))),
+          ("folded f, (a)", Pat.ap(fold(Pat.var("f")), Pat.var("a"))),
+        ];
+        /* fun <outer> -> {let <p> = 1; let y = <use>} */
+        let program = (outer, p, use) =>
+          Exp.fn(
+            Pat.var(outer),
+            Exp.module_([
+              Mod.mod_let(p, Exp.int(1)),
+              Mod.mod_let(Pat.var("y"), Exp.var(use)),
+            ]),
+            None,
+            None,
+          );
+        let eq = Equality.semantic.exp;
+        List.iter(
+          not_shorthand,
+          ~f=((name, p)) => {
+            check(
+              bool,
+              "fun a -> {let " ++ name ++ " = 1; let y = a}: a is the module's",
+              true,
+              eq(program("a", p, "a"), program("b", p, "a")),
+            );
+            check(
+              bool,
+              "it is not the argument",
+              false,
+              eq(program("a", p, "a"), program("b", p, "b")),
+            );
+            check(
+              bool,
+              name ++ " is not the shorthand f(a)",
+              false,
+              eq(mod_with(p), mod_with(f_a("f"))),
+            );
+          },
+        );
+        /* The finding's own pair. */
+        check(
+          bool,
+          "fun f -> {let (f(a)) = 1; let y = f} === fun g -> {let (f(a)) = 1; let y = g}",
+          true,
+          eq(
+            parse("fun f -> {let (f(a)) = 1; let y = f}"),
+            parse("fun g -> {let (f(a)) = 1; let y = g}"),
+          ),
+        );
+        check(
+          bool,
+          "f in the module is the argument, not a name the pattern binds",
+          false,
+          eq(
+            parse("fun f -> {let (f(a)) = 1; let y = f}"),
+            parse("fun g -> {let (f(a)) = 1; let y = f}"),
+          ),
+        );
+        check(
+          bool,
+          "let (f(a)) = 1 in f !== let (g(a)) = 1 in g",
+          false,
+          eq(parse("let (f(a)) = 1 in f"), parse("let (g(a)) = 1 in g")),
+        );
+      },
+    ),
+    test_case(
       "a module bound by let names its types too",
       `Quick,
       () => {

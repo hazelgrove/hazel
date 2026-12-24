@@ -240,15 +240,6 @@ let module_types =
   | [_, ..._] => Alphas.empty
   };
 
-/* The parts of a function's shorthand definition `fn(arg)... : ret_ty`, where
-   [fn] is [name], perhaps with a type. */
-type funlet = {
-  name: string,
-  fn: Pat.t,
-  args: list(Pat.t),
-  ret_ty: option(Typ.t),
-};
-
 let equality =
     (
       {
@@ -277,83 +268,6 @@ let equality =
     failwith("full closure equality has not been implemented yet");
   } else {
     ();
-  };
-
-  /* If [p] is a funlet pattern (`f(args)...` or `f(args)... : Ret`), return
-     its parts, as [FunctionSugar.detect] does. */
-  let detect_funlet = (p: Pat.t): option(funlet) => {
-    let rec strip = (p: Pat.t): Pat.t =>
-      switch (p |> Annotated.term_of) {
-      | Parens(inner) when ignore_parens => strip(inner)
-      | Projector(_, inner) when ignore_projectors => strip(inner)
-      | Asc(inner, _) when ignore_ascriptions => strip(inner)
-      | Parens(_)
-      | Projector(_, _)
-      | Asc(_, _)
-      | EmptyHole
-      | Invalid(_)
-      | MultiHole(_)
-      | Wild
-      | ExplicitNonlabel
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Var(_)
-      | Tuple(_)
-      | Label(_)
-      | TupLabel(_, _)
-      | Ap(_, _) => p
-      };
-    let stripped = strip(p);
-    let (inner, ret_ty) =
-      switch (stripped |> Annotated.term_of) {
-      | Asc(inner, ret_ty) => (strip(inner), Some(ret_ty))
-      | Parens(_)
-      | Projector(_, _)
-      | EmptyHole
-      | Invalid(_)
-      | MultiHole(_)
-      | Wild
-      | ExplicitNonlabel
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Var(_)
-      | Tuple(_)
-      | Label(_)
-      | TupLabel(_, _)
-      | Ap(_, _) => (stripped, None)
-      };
-    let rec spine = (p: Pat.t, args: list(Pat.t)): option(funlet) =>
-      switch (strip(p) |> Annotated.term_of, args) {
-      | (Ap(fn, arg), _) => spine(fn, [arg, ...args])
-      | (Var(name) | Asc({ term: Var(name), _ }, _), [_, ..._]) =>
-        Some({
-          name,
-          fn: p,
-          args,
-          ret_ty,
-        })
-      | (
-          Var(_) | EmptyHole | Invalid(_) | MultiHole(_) | Wild |
-          ExplicitNonlabel |
-          Atom(_) |
-          ListLit(_) |
-          Constructor(_) |
-          Cons(_) |
-          Tuple(_) |
-          Label(_) |
-          TupLabel(_, _) |
-          Parens(_) |
-          Projector(_, _) |
-          Asc(_, _),
-          _,
-        ) =>
-        None
-      };
-    spine(inner, []);
   };
 
   let rec exp =
@@ -503,15 +417,11 @@ let equality =
       }
     | (Fun(_), _) => false
     | (Let(p1, e1, e2), Let(p2, e3, e4)) =>
-      switch (detect_funlet(p1), detect_funlet(p2)) {
+      switch (FunctionPat.detect(p1), FunctionPat.detect(p2)) {
       | (Some(f1), Some(f2)) =>
-        /* Only the function's name is bound in the body. */
-        funlet_defs(alphas_exp, alphas_typ, (f1, e1), (f2, e3))
-        && exp(
-             Alphas.combine(Alphas.singleton(f1.name, f2.name), alphas_exp),
-             alphas_typ,
-             e2,
-             e4,
+        funlet(~exp_alpha, alphas_exp, alphas_typ, (f1, e1), (f2, e3))
+        |> Option.exists(~f=name =>
+             exp(Alphas.combine(name, alphas_exp), alphas_typ, e2, e4)
            )
       | (None, None) =>
         switch (pat'(p1, p2)) {
@@ -738,29 +648,36 @@ let equality =
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* Compare the functions that two funlets define. As in the `fun`s they are
-     sugar for, each parameter, the return type and the body are under the
-     function's own name and the parameters before them. */
-  and funlet_defs =
+  /* Compare two functions defined with the shorthand (see [FunctionPat]).
+     Returns their names, which is all the definitions bind. As in the `fun`s
+     they are sugar for, each parameter, the return type and the body are
+     under the function's own name and the parameters before them. */
+  and funlet =
       (
+        ~exp_alpha: bool,
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
-        (f1: funlet, e1: Exp.t),
-        (f2: funlet, e2: Exp.t),
+        ((fn1, args1, ret_ty1), e1),
+        ((fn2, args2, ret_ty2), e2),
       )
-      : bool =>
-    List.length(f1.args) == List.length(f2.args)
-    && List.zip_exn([f1.fn, ...f1.args], [f2.fn, ...f2.args])
-    |> OptUtil.fold_left_opt(
-         (alphas, (p1, p2)) =>
-           pat(alphas, alphas_typ, p1, p2)
-           |> Option.map(~f=Alphas.combine(_, alphas)),
-         _,
-         alphas_exp,
-       )
-    |> Option.exists(~f=alphas =>
-         Option.equal(typ(alphas, alphas_typ), f1.ret_ty, f2.ret_ty)
-         && exp(alphas, alphas_typ, e1, e2)
+      : option(Alphas.t(string)) =>
+    pat_with(~exp_alpha, alphas_exp, alphas_typ, fn1, fn2)
+    |> Option.filter(~f=name =>
+         List.length(args1) == List.length(args2)
+         && OptUtil.fold_left_opt(
+              (alphas, (p1, p2)) =>
+                pat(alphas, alphas_typ, p1, p2)
+                |> Option.map(~f=Alphas.combine(_, alphas)),
+              List.zip_exn(args1, args2),
+              Alphas.combine(name, alphas_exp),
+            )
+         |> Option.exists(~f=alphas =>
+              (
+                ignore_ascriptions
+                || Option.equal(typ(alphas, alphas_typ), ret_ty1, ret_ty2)
+              )
+              && exp(alphas, alphas_typ, e1, e2)
+            )
        )
   and mod_ =
       (
@@ -797,12 +714,10 @@ let equality =
           && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
     | (MultiHole(_), _) => None
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
-      switch (detect_funlet(p1), detect_funlet(p2)) {
+      switch (FunctionPat.detect(p1), FunctionPat.detect(p2)) {
       | (Some(f1), Some(f2)) =>
-        /* Only the literal function name is exported. */
-        String.equal(f1.name, f2.name)
-        && funlet_defs(alphas_exp, alphas_typ, (f1, e1), (f2, e2))
-          ? Some((Alphas.singleton(f1.name, f2.name), Alphas.empty)) : None
+        funlet(~exp_alpha=false, alphas_exp, alphas_typ, (f1, e1), (f2, e2))
+        |> Option.map(~f=name => (name, Alphas.empty))
       | (None, None) =>
         pat_names_equal(alphas_exp, alphas_typ, p1, p2)
         |> Option.filter(~f=bound => {
@@ -966,10 +881,10 @@ let equality =
     | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
-      let* alphas1 = pat'(p1, p3);
-      let* alphas2 = pat'(p2, p4);
-      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
-      Some(Alphas.combine(alphas2, alphas1));
+      /* The head should be a constructor. A name there binds nothing (see
+         [Pat.bindings]), so it is compared literally. */
+      let* _ = pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p3);
+      pat'(p2, p4);
     | (Ap(_, _), _) => None
     };
   }
