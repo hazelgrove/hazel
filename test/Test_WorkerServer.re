@@ -786,6 +786,33 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+let test_held_doc_key_separates_modes = (): test_case(_) =>
+  test_case(
+    "Scratch and Documentation slides with one name get different cache keys",
+    `Quick,
+    () => {
+      let key = Web.ScratchMode.Update.held_doc_key;
+      check(
+        bool,
+        "same name, different mode",
+        false,
+        String.equal(
+          key(~mode="scratch", "Intro"),
+          key(~mode="documentation", "Intro"),
+        ),
+      );
+      check(
+        bool,
+        "same mode and name is stable",
+        true,
+        String.equal(
+          key(~mode="scratch", "Intro"),
+          key(~mode="scratch", "Intro"),
+        ),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -802,6 +829,7 @@ let tests = [
     [
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
+      test_held_doc_key_separates_modes(),
     ],
   ),
   (

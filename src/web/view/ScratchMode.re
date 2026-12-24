@@ -999,12 +999,19 @@ module Update = {
     };
   };
 
+  /* The held cache's document key. Scratch and Documentation keep separate
+     stores, so the mode is part of the key: same-named slides in the two
+     never share a cache. */
+  let held_doc_key = (~mode: string, name: string): string =>
+    mode ++ ":" ++ name;
+
   let calculate =
       (
         ~settings,
         ~autoprobe_mode,
         ~schedule_action,
         ~is_edited,
+        ~mode,
         model: Model.t,
       )
       : Model.t => {
@@ -1031,7 +1038,7 @@ module Update = {
                   "",
                   {
                     ...req_value,
-                    doc: "scratch:" ++ scratchpad.name,
+                    doc: held_doc_key(~mode, scratchpad.name),
                   },
                 ),
               ]

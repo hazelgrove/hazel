@@ -369,6 +369,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
+          ~mode="scratch",
           m,
         ),
       )
@@ -379,6 +380,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
+          ~mode="documentation",
           m,
         ),
       )

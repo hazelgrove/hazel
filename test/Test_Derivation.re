@@ -1037,6 +1037,7 @@ let test_scratch_drv_refresh_statics = () => {
           ~settings=core_no_dyn,
           ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
           ~is_edited=false,
+          ~mode="scratch",
           ~schedule_action=_ => (),
           scratch,
         );
@@ -1085,6 +1086,7 @@ let test_scratch_drv_refresh_statics = () => {
           ~settings=core_no_dyn,
           ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
           ~is_edited=false,
+          ~mode="scratch",
           ~schedule_action=_ => (),
           scratch,
         );
