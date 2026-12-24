@@ -113,14 +113,23 @@ let statics_cases = [
   ),
 ];
 
-/* Only a module written out defines a livelit: `let ^x = m` binds the variable
-   alone, so `^x` names no livelit. */
+/* Only a module written out defines a livelit, so any other definition is
+   marked where it is written. Its uses then have unknown types, and are not
+   marked again. */
 let not_written_out = [
   (
-    "a definition that is not a module written out defines no livelit",
+    "a definition that is a variable, not a module written out",
     "let m = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 } in let ^x = m in ^x(3)",
-    ["^x: Variable x is not bound"],
+    ["m: Expected a module written out: a livelit is defined by { ... }"],
   ),
+  (
+    "a definition that is a module under an ascription",
+    "let ^x = ({ let expand = fun m -> m * 2 } : { let expand : Int -> Int }) in ^x(3)",
+    [
+      "({ let expand = (fun m -> m * 2) } : { let expand : Int -> Int }): Expected a module written out: a livelit is defined by { ... }",
+    ],
+  ),
+  ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
 ];
 
 let evaluation_cases = [

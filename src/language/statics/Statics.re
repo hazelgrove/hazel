@@ -2973,19 +2973,24 @@ and uexp_to_info_map =
          against the Livelit signature at its own types, and the body sees
          the livelit as well as the binding (UserLivelit). */
       let livelit =
-        switch (UserLivelit.binder_name(binder)) {
-        | Some(name) =>
-          Option.map(UserLivelit.signature(ctx, def), ~f=s => (name, s))
-        | None => None
-        };
+        Option.map(UserLivelit.binder_name(binder), ~f=name =>
+          (name, UserLivelit.signature(ctx, def))
+        );
       let (b, m) =
         let_binding(
           ~ctx,
-          ~ana_pat=Option.map(livelit, ~f=snd),
+          ~ana_pat=Option.bind(livelit, ~f=snd),
           binder,
           def,
           m,
         );
+      let m =
+        switch (livelit) {
+        | Some((_, None)) =>
+          append_mark_exp(m, def, UserLivelit.not_written_out(def))
+        | Some((_, Some(_)))
+        | None => m
+        };
       let ctx_body =
         switch (livelit) {
         | Some((name, livelit_sig)) =>

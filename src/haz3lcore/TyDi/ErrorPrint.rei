@@ -19,6 +19,8 @@ let write_signature: string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
+/* `let ^x = def` where def is not a module written out. */
+let livelit_def_not_written_out_parts: list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);
 let want_module_parts: (string, Language.Typ.t) => list(part);

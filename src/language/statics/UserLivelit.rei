@@ -9,7 +9,11 @@ let binder_name: Pat.t => option(string);
    definition is not a module literal. */
 let signature: (Ctx.t, Exp.t) => option(Typ.t);
 
+/* The marks on [def] in `let ^x = def` when [signature] gives it none. */
+let not_written_out: Exp.t => list(Mark.t);
+
 /* The livelit `let ^name = def` binds, given the signature [signature] gave
-   [def]. */
+   [def], if any: with none, its types are unknown. */
 let entry:
-  (Ctx.t, ~name: string, ~id: Util.Id.t, Typ.t) => LivelitCtx.raw_livelit;
+  (Ctx.t, ~name: string, ~id: Util.Id.t, option(Typ.t)) =>
+  LivelitCtx.raw_livelit;

@@ -58,8 +58,8 @@ module F = IdTagged.FreshGrammar;
 
    Only a module written out is a definition. Its types are read from what is
    written, and a module literal may have members the signature does not list,
-   its helpers, which the check leaves out. Any other definition, `let ^x = m`,
-   binds the variable and no livelit. */
+   its helpers, which the check leaves out. So any other definition, `let ^x =
+   m` or `let ^x = ({ ... } : S)`, is marked (not_written_out). */
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
@@ -123,16 +123,24 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
     model,
   );
 
+/* `let ^x = def` where def is not a module written out: marked at def, unless
+   it is a hole, which is not yet written at all. */
+let not_written_out = (def: Exp.t): list(Mark.t) =>
+  Exp.equal_cls(Exp.cls_of_term(Exp.strip_wrappers(def).term), EmptyHole)
+    ? [] : [Mark.LivelitDefNotWrittenOut];
+
 /* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
    [signature] gave the definition. Its types are those the signature
-   declares, which the definition was checked against. */
+   declares, which the definition was checked against. A definition that is
+   not written out has none: its types are unknown, so its uses are not
+   marked again for what is marked at the definition. */
 let entry =
-    (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: Typ.t)
+    (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: option(Typ.t))
     : LivelitCtx.raw_livelit => {
   let members =
-    switch (Typ.head_sig(ctx, livelit_sig)) {
+    switch (Option.bind(livelit_sig, ~f=Typ.head_sig(ctx))) {
     | Some(s) => Typ.sig_members(s)
-    /* [signature] made it a signature. */
+    /* Not written out; [signature] makes any other a signature. */
     | None => []
     };
   let member_type = name =>

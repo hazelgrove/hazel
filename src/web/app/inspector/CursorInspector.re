@@ -329,6 +329,7 @@ let core_mark_err_view =
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
+    | LivelitDefNotWrittenOut
     | TypFreeTypeVariable(_)
     | TypKindMismatch(_)
     | TypParamApplyNonArrowKind(_)
@@ -755,6 +756,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
+  | LivelitDefNotWrittenOut
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -881,6 +883,7 @@ let exp_mark_err_view =
           Redundant |
           ExpectedConstructor |
           ExpectedStringLiteral |
+          LivelitDefNotWrittenOut |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -980,6 +983,13 @@ let exp_mark_err_view =
       ),
     )
   | ExpectedStringLiteral => div_err([text("Expected a string literal")])
+  | LivelitDefNotWrittenOut =>
+    div_err(
+      parts_view(
+        ~view_type,
+        Haz3lcore.ErrorPrint.livelit_def_not_written_out_parts,
+      ),
+    )
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>
@@ -1393,6 +1403,7 @@ let mod_view =
       TypWantConstructorFoundAp |
       TypParseFailure |
       ExpectedStringLiteral |
+      LivelitDefNotWrittenOut |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -1562,6 +1573,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedStringLiteral
+      | LivelitDefNotWrittenOut
       | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
@@ -1700,6 +1712,7 @@ let label_info_view =
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      LivelitDefNotWrittenOut |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
@@ -1779,6 +1792,7 @@ let sig_view =
       TypWantConstructorFoundAp |
       TypParseFailure |
       ExpectedStringLiteral |
+      LivelitDefNotWrittenOut |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -1844,6 +1858,7 @@ let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      LivelitDefNotWrittenOut |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>
