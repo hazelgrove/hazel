@@ -771,9 +771,21 @@ let test_member_annotation_is_checked =
     )
   );
 
+let test_hole_signature_sealed_at_branch_meet =
+  test_case(
+    "A module typed with a hole signature is sealed when merged with a closed signature",
+    `Quick,
+    () =>
+    parse_and_evaluate_test(
+      "true",
+      "let w : { let x : Int; ? } = { let x = 1; let y = fun a -> a } in (if true then w else { let x = 1 }) == { let x = 1 }",
+    )
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
     retained_type_stepper_regression,
     retained_type_visibility,

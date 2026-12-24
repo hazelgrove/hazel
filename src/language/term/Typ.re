@@ -4208,10 +4208,15 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Sig(Open(_)), _)
       | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
       | (Sig(sx), Sig(sy)) =>
-        /* Order-insensitive, as in [meet]. */
+        /* Order-insensitive, as in [meet]. A hole item could still declare
+           extra members, so a signature with one is not equal to one without. */
         let mx = sig_members(sx);
         let my = sig_members(sy);
-        same_member_names(mx, my)
+        Bool.equal(
+          Sig.has_hole_item(Sig.items(sx)),
+          Sig.has_hole_item(Sig.items(sy)),
+        )
+        && same_member_names(mx, my)
         && List.for_all(
              ~f=
                (m: Sig.member) =>

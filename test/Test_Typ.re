@@ -2798,6 +2798,21 @@ let sig_tests = {
             false,
             Typ.has_unknown(cs([sv("x", ti)])),
           );
+          let with_hole = cs([sv("x", ti), F.Sig.empty_hole()]);
+          let without_hole = cs([sv("x", ti)]);
+          check(
+            bool,
+            "a signature with a hole item is not equal_up_to_aliases to one without",
+            false,
+            Typ.equal_up_to_aliases(ctx, with_hole, without_hole)
+            || Typ.equal_up_to_aliases(ctx, without_hole, with_hole),
+          );
+          check(
+            bool,
+            "two signatures with a hole item are equal_up_to_aliases",
+            true,
+            Typ.equal_up_to_aliases(ctx, with_hole, with_hole),
+          );
         },
       ),
       test_case(
