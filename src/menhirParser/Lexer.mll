@@ -89,7 +89,8 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 let int = ['0'-'9'] ['0'-'9']*
 
 let string = '"' ([^ '"' '\\'] | '\\' _)* '"'
-let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
+(* Quoted labels stay on one line, matching Token.quoted_label_regexp. *)
+let quoted_label = '`' ([^ '`' '\\' '\n' '\r'] | '\\' [''' '\\'])* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 

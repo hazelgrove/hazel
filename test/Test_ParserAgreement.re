@@ -429,6 +429,16 @@ let found = [
       "x : A . Unknown Internal",
     ],
   ),
+  (
+    "quoted label across a line break",
+    [
+      "(`a\nb` = 1)",
+      "(`a\rb` = 1)",
+      "`a\nb`",
+      "x . `a\nb`",
+      "type t = (`a\nb` = Int) in 1",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
