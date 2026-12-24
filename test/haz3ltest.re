@@ -78,6 +78,7 @@ let suites =
       Test_SaveLeft.tests,
       Test_UndoStep.tests,
       Test_UndoPlaces.tests,
+      Test_SaveUndoLaw.tests,
       Test_UndoDuringRun.tests,
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
