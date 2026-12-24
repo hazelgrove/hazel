@@ -149,7 +149,8 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
   };
 };
 
-let hole = "span[title=Expected a value of type HTML,class=hazel-dom-error]('?')";
+let hole =
+  "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')";
 
 /* Programs, and what the projector draws for them. It draws the syntax:
    a part computed rather than written out is a marked hole. */
@@ -346,7 +347,12 @@ let syntax_tests = {
     test_case("deleting back over it leaves its syntax", `Quick, () =>
       switch (Triggers.destruct(Zipper.unzip(segment(src)))) {
       | Some(z) =>
-        check(string, "left", {|Text("hi")|}, Printer.of_segment(Zipper.zip(z)))
+        check(
+          string,
+          "left",
+          {|Text("hi")|},
+          Printer.of_segment(Zipper.zip(z)),
+        )
       | None => fail("nothing deleted")
       }
     ),
