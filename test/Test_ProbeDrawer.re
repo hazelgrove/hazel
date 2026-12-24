@@ -1070,9 +1070,15 @@ let tests = (
         );
         check(
           string,
-          "unfinished tuple with hole in drawer keeps _=",
-          "(1, _ = ?)",
+          "tuple with hole in drawer drops _=",
+          "(1, ?)",
           drawer_text(eval_value("(1, _=?)")),
+        );
+        check(
+          string,
+          "tuple with label hole in drawer keeps _=",
+          "(? = 1, _ = 2)",
+          drawer_text(eval_value("(?=1, _=2)")),
         );
       },
     ),

@@ -1157,6 +1157,11 @@ module Transition = (EV: EV_MODE) => {
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
         otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
       and. vs =
@@ -1165,23 +1170,23 @@ module Transition = (EV: EV_MODE) => {
           (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
           ds,
         );
-      /* A label not known yet is a hole in the value. Once a tuple of two or
-         more entries is finished, explicit `_=` is dropped; `(_=v)` keeps it. */
-      if (List.exists(~f=TupleEntry.label_unknown, ds)) {
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
         Indet;
-      } else if (List.exists(~f=TupleEntry.is_explicit_nonlabel, ds)) {
-        switch (
-          Ascriptions.drop_explicit_nonlabel(TupleEntry.with_values(ds, vs))
-        ) {
-        | Some(entries) =>
-          Step({
-            expr: Tuple(entries) |> rewrap,
-            side_effects: [],
-            kind: RemoveExplicitNonlabel,
-            is_value: true,
-          })
-        | None => Constructor
-        };
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
       } else {
         Constructor;
       };
@@ -1201,12 +1206,13 @@ module Transition = (EV: EV_MODE) => {
           )) {
         Indet;
       } else {
-        let entries = TupleEntry.extension(e1_entries, e2_entries);
-        let entries =
-          Ascriptions.drop_explicit_nonlabel(entries)
-          |> Option.value(~default=entries);
         Step({
-          expr: tuple_entries(entries),
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
           side_effects: [],
           kind: TupleExtension,
           is_value: true,
