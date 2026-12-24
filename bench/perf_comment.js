@@ -11,6 +11,9 @@
 //                                              collapsed
 //   not significant, comment says resolved  -> nothing (it says so already)
 //   not significant, no comment             -> nothing
+// A report where something was not measured because the run failed, or where
+// nothing was compared ("unmeasured"), is posted like a significant one, with
+// its first line, which says so, above the heading.
 // An "incomplete" report (nothing significant, but something was not compared)
 // never resolves: a comment showing a change keeps its report and gets a note
 // that names what was not compared; otherwise nothing.
@@ -49,12 +52,15 @@ function decideDraft(existingBody) {
 }
 
 function reportBody(report, sha, run) {
+  const [first, ...rest] = report.split('\n');
+  const unmeasured = first.includes('Nothing was measured');
   return [
     MARKER,
+    ...(unmeasured ? [first, ''] : []),
     HEADING,
     '',
     START,
-    report,
+    unmeasured ? rest.join('\n') : report,
     END,
     '',
     `<sub>As of ${sha}. Full tables in the [job summary](${run}). ` +
@@ -72,8 +78,8 @@ function resolvedBody(prev, sha, run) {
     RESOLVED,
     HEADING,
     '',
-    `✅ **Resolved** as of ${sha}: no significant change any more ` +
-      `([job summary](${run})).`,
+    `✅ **Resolved** as of ${sha}: everything was compared, and nothing ` +
+      `changed significantly ([job summary](${run})).`,
     '',
     '<details><summary>Previous report</summary>',
     '',
@@ -109,23 +115,26 @@ function incompleteBody(prev, sha, run, missing) {
       `[job summary](${run}) has the current results.`);
 }
 
-async function stickyComment({ github, context }) {
+async function stickyComment({ github, context }, number) {
   const { owner, repo } = context.repo;
   const comments = await github.paginate(github.rest.issues.listComments, {
-    owner, repo, issue_number: context.payload.pull_request.number, per_page: 100,
+    owner, repo, issue_number: number, per_page: 100,
   });
   return comments.filter(
     c => c.user.login === 'github-actions[bot]' && c.body.includes(MARKER)).pop();
 }
 
 // After a report: reportDir holds its `significant` (perf_report.py's
-// `verdict`) and `comment.md`.
-async function run({ github, context, core, reportDir }) {
+// `verdict`) and `comment.md`. pr is the pull request measured, as { number,
+// head: { sha } }: the event's, unless the run was started by hand.
+async function run({
+  github, context, core, reportDir, pr = context.payload.pull_request,
+}) {
   const verdict = fs.readFileSync(path.join(reportDir, 'significant'), 'utf8').trim();
-  const significant = verdict === 'true';
+  // Whether there is something to post, and not merely to resolve.
+  const post = verdict === 'true' || verdict === 'unmeasured';
   const missing = verdict.replace(/^incomplete: /, '');
   const { owner, repo } = context.repo;
-  const pr = context.payload.pull_request;
   const sha = pr.head.sha.slice(0, 7);
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
 
@@ -138,10 +147,10 @@ async function run({ github, context, core, reportDir }) {
     return 'superseded';
   }
 
-  const existing = await stickyComment({ github, context });
-  const action = decide(significant, existing ? existing.body : null,
-    !significant && verdict !== 'false');
-  core.info(`Significant: ${verdict}; comment: ` +
+  const existing = await stickyComment({ github, context }, pr.number);
+  const action = decide(post, existing ? existing.body : null,
+    !post && verdict !== 'false');
+  core.info(`Verdict: ${verdict}; comment: ` +
     `${existing ? existing.html_url : 'none'}; action: ${action}`);
 
   switch (action) {
@@ -191,7 +200,8 @@ async function run({ github, context, core, reportDir }) {
 
 // On conversion to a draft.
 async function onDraft({ github, context, core }) {
-  const existing = await stickyComment({ github, context });
+  const existing = await stickyComment(
+    { github, context }, context.payload.pull_request.number);
   const action = decideDraft(existing ? existing.body : null);
   core.info(`Comment: ${existing ? existing.html_url : 'none'}; action: ${action}`);
   switch (action) {

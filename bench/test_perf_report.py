@@ -93,6 +93,32 @@ def opening(rep):
     return pr.render(rep).splitlines()[2]
 
 
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
+
+# Stand-ins for the three bundles; CRASH is replaced before writing them.
+WORK_STAND_IN = """
+    const fs = require('fs');
+    const args = process.argv.slice(2);
+    const out = args[args.indexOf('--out') + 1];
+    if (args[0] === '--editor-calls') {
+      if (CRASH) throw new Error('boom');
+      fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
+    } else {
+      fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
+        programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
+    }"""
+WRITE_STAND_IN = """
+    const args = process.argv.slice(2);
+    if (CRASH) throw new Error('boom');
+    require('fs').writeFileSync(args[args.indexOf('--out') + 1], '%s');"""
+WITH_CRASH = {
+    "perf_work": WORK_STAND_IN,
+    "perf_incr": WRITE_STAND_IN % json.dumps(
+        {"programs": [incr_program("a.hz", [10.0], [5.0])]}),
+    "hazel_bench": WRITE_STAND_IN % json.dumps({"results": {"x": 1.0}})}
+STAND_INS = {t: js.replace("CRASH", "false") for t, js in WITH_CRASH.items()}
+
+
 class Verdict(unittest.TestCase):
     """The verdict follows from what each comparison says of itself."""
     COMPARE = {
@@ -155,9 +181,79 @@ class Verdict(unittest.TestCase):
     def test_nothing_compared(self):
         rep = report(**{key: compare(UNBUILT, UNBUILT)
                         for key, compare in self.COMPARE.items()})
-        self.assertEqual(pr.verdict(rep), "incomplete: editor work, evaluator work, "
-                                          "incremental re-evaluation, timings")
+        self.assertEqual(pr.verdict(rep), "unmeasured")
+        self.assertTrue(pr.render(rep).startswith("**⚠️ Nothing was measured.**"))
         self.assertNotIn("No significant change", pr.render(rep))
+
+
+class Failures(unittest.TestCase):
+    """The whole script, on stand-in bundles that run and compare: which
+    missing ones make it fail."""
+    ALL = list(pr.TARGETS)
+
+    def run_script(self, head, base, own, logs=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            for side, built in (("head", head), ("base", base)):
+                os.mkdir(os.path.join(tmp, side))
+                for target in built:
+                    Path(tmp, side, f"{target}.bc.js").write_text(STAND_INS[target])
+            os.mkdir(os.path.join(tmp, "out"))
+            for name in logs:
+                Path(tmp, "out", f"build-{name}.log").write_text(
+                    "".join(f"{name} line {i}\n" for i in range(100)))
+            flags = [x for t in own for x in ("--base-own-harness", t)]
+            run = subprocess.run(
+                [sys.executable, SCRIPT, "--base-bundles", "base",
+                 "--head-bundles", "head", "--programs", ".", "--rounds", "1",
+                 "--out", "out"] + flags, cwd=tmp, capture_output=True, text=True)
+            return (run, Path(tmp, "out/significant").read_text().strip(),
+                    Path(tmp, "out/comment.md").read_text())
+
+    def test_everything_built(self):
+        run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
+        self.assertEqual((run.returncode, verdict), (0, "false"), run.stderr)
+        self.assertIn("No significant change", comment)
+
+    def test_failures(self):
+        rest = ["perf_incr", "hazel_bench"]
+        for case, head, base, logs, which, why in (
+                ("head", rest, self.ALL, ["head-perf_work"],
+                 " for editor work, evaluator work",
+                 "`bench/perf_work.re` did not build on the head"),
+                ("base", self.ALL, rest, ["base-perf_work", "base-own-perf_work"],
+                 " for editor work, evaluator work",
+                 "`bench/perf_work.re` did not build on the base, neither"),
+                ("nothing", [], self.ALL, ["head-" + t for t in self.ALL], "",
+                 "`bench/hazel_bench.re` did not build on the head")):
+            with self.subTest(case):
+                run, verdict, comment = self.run_script(head, base, self.ALL, logs)
+                self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
+                first = comment.splitlines()[0]
+                self.assertIn(f"Nothing was measured{which}.**", first)
+                self.assertIn(why, first)
+                self.assertNotIn("No significant change", comment)
+                self.assertIn(f"::error::Not measured: `bench/", run.stdout)
+                for name in logs:
+                    for text in (run.stdout, comment):
+                        self.assertIn(f"{name} line 99", text)
+                        self.assertNotIn(f"{name} line 0\n", text)
+
+    def test_base_from_before_the_harness(self):
+        for base, expected in ((self.ALL, "false"), ([], "unmeasured"),
+                               (["perf_incr"], "incomplete: editor work, "
+                                               "evaluator work, timings")):
+            with self.subTest(base=base):
+                run, verdict, comment = self.run_script(self.ALL, base, [])
+                self.assertEqual((run.returncode, verdict), (0, expected), run.stderr)
+                self.assertEqual("Nothing was measured." in comment.splitlines()[0],
+                                 expected == "unmeasured")
+
+    def test_nothing_compared_without_a_build_failure(self):
+        # everything built, and every run of the base crashes
+        with mock.patch.dict(STAND_INS, {t: "process.exit(3);" for t in self.ALL}):
+            run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
+        self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
+        self.assertIn("no comparison could be made", comment.splitlines()[0])
 
 
 class EditorFailure(unittest.TestCase):
@@ -206,32 +302,11 @@ class EditorFailure(unittest.TestCase):
     def test_end_to_end(self):
         """The whole script, with stand-in harnesses, of which one crashes or
         is missing on one side."""
-        work = """
-            const fs = require('fs');
-            const args = process.argv.slice(2);
-            const out = args[args.indexOf('--out') + 1];
-            if (args[0] === '--editor-calls') {
-              if (CRASH) throw new Error('boom');
-              fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
-            } else {
-              fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
-                programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
-            }"""
-        write = """
-            const args = process.argv.slice(2);
-            if (CRASH) throw new Error('boom');
-            require('fs').writeFileSync(args[args.indexOf('--out') + 1], '%s');"""
-        harnesses = {
-            "perf_work": work,
-            "perf_incr": write % json.dumps(
-                {"programs": [incr_program("a.hz", [10.0], [5.0])]}),
-            "hazel_bench": write % json.dumps({"results": {"x": 1.0}})}
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
         for broken, how, side, expected in (
                 (None, None, None, "false"),
                 ("perf_work", "crash", "base", "incomplete: editor work"),
                 ("perf_work", "crash", "head", "true"),
-                ("perf_work", "missing", "head", "incomplete: editor work, evaluator work"),
+                ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
                 ("hazel_bench", "missing", "base", "incomplete: timings")):
@@ -239,15 +314,15 @@ class EditorFailure(unittest.TestCase):
                     tempfile.TemporaryDirectory() as tmp:
                 for s in ("base", "head"):
                     os.mkdir(os.path.join(tmp, s))
-                    for name, source in harnesses.items():
+                    for name in STAND_INS:
                         hit = (name, s) == (broken, side)
                         if not (hit and how == "missing"):
                             Path(tmp, s, f"{name}.bc.js").write_text(
-                                source.replace("CRASH", "true" if hit else "false"))
-                subprocess.run([sys.executable, script, "--base-bundles", "base",
+                                WITH_CRASH[name].replace("CRASH", "true" if hit else "false"))
+                subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
                                 "--head-bundles", "head", "--programs", ".",
                                 "--rounds", "1", "--out", "out"],
-                               cwd=tmp, check=True, capture_output=True)
+                               cwd=tmp, capture_output=True)
                 self.assertEqual(Path(tmp, "out/significant").read_text(), expected + "\n")
                 work = json.loads(Path(tmp, "out/report.json").read_text())["work"]
                 if (broken, how) != ("perf_work", "missing"):

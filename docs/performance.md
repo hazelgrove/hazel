@@ -42,8 +42,14 @@ into `dev` (drafts are skipped until marked ready), and again when a stacked
 pull request is retargeted to `dev`. It compares the PR head against its merge
 base with `dev` and shows up as the **Performance report** check. It is not a
 required check and should not be made one: wall time on a shared runner is too
-noisy to gate on. It succeeds whatever it measures, and goes red only if the
-tooling itself breaks.
+noisy to gate on. No result of a measurement turns it red. It goes red when it
+did not do its work (below), or when the tooling breaks.
+
+It can also be started by hand for one pull request (**Run workflow** on the
+Actions page, or `gh workflow run perf-report.yml -f pr=NUMBER`): it measures
+that pull request's head against its merge base and comments as the ordinary
+run does. It refuses pull requests from forks, because a run started by hand
+may write `dev`'s caches.
 
 Click into the check (its job summary) for the tables. A **PR comment** appears
 only when something changed significantly. It is one comment, edited on later
@@ -64,11 +70,19 @@ change keeps its earlier report and gets a note naming what was not compared,
 rather than being marked resolved. A head whose harness crashes or hangs where
 the base's ran counts as significant instead.
 
+The job **fails** if a harness does not build on the head; if it builds for
+the base neither as the head has it nor as the base has it; or if nothing was
+compared. The message names which and ends with the end of the build log. One
+exception: a base from before a harness existed, which has no file of its own
+to build, is not a failure. When the job fails this way, or nothing was
+compared at all, the report starts with **Nothing was measured** (for the
+comparisons concerned), and that is commented like a significant change.
+
 An incomplete report posts no comment of its own. So once the check has
 finished green, no comment means nothing significant was found in what was
-compared; the job summary says whether that was everything. A red check means
-the tooling broke, and then nothing is commented. Forks get the check but not
-the comment.
+compared; the job summary says whether that was everything. A red check with no
+comment means the tooling broke before there was a report. Forks get the check
+but not the comment.
 
 ### What it measures
 
@@ -251,7 +265,7 @@ base is built with its own harness instead, and the report says so (the two
 harnesses may then differ in what they measure). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
-Not being able to measure the base never turns the check red.
+Only the first of these two turns the check red.
 
 Both sides are built with the head's toolchain and lock file, so **a PR that
 bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
@@ -278,11 +292,9 @@ After building `bench/perf_incr.bc.js` and `bench/perf_work.bc.js`, the same
 Python command also runs the harness smoke tests in `bench/test_perf_incr.py`,
 including the editor counts (each skipped without its bundle). CI runs them after building the head's bundle, with
 `PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
-rather than a skip. If the head's harness did not build at all, CI skips
-these tests with a warning instead of failing: the report already says the
-build failed. Likewise, an editor profiler that crashes or runs longer than
-`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure, so that it
-cannot keep the report's comment from being posted.
+rather than a skip. An editor profiler that crashes or runs longer than
+`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure: the report
+says what it did not compare.
 
 ### Running it locally
 
@@ -293,7 +305,8 @@ two builds):
 bench/perf-compare.sh origin/dev
 ```
 
-It checks the base out as a worktree under `_perf/base` (git-ignored, and
+It runs `dune` directly if your opam switch is loaded, and through `opam exec`
+otherwise. It checks the base out as a worktree under `_perf/base` (git-ignored, and
 removed again afterwards), prints the report and leaves it in `_perf/report/`.
 A checkout with uncommitted changes is labelled with its commit and `-dirty`.
 `--rounds` and `--reps` trade time for precision (below `TIME_MIN_ROUNDS`

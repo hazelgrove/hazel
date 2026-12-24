@@ -181,3 +181,28 @@ test('only a report that says it found nothing resolves an alert', async () => {
     assert.strictEqual(action, 'mark-incomplete');
   }
 });
+
+test('nothing measured: posted, saying so above the heading, never resolving', async () => {
+  const headline = '**⚠️ Nothing was measured.** `bench/perf_work.re` did not build.';
+  const gh = mockGitHub();
+  const dir = reportDir('unmeasured', `${headline}\n\nHead \`a\` against its merge base.`);
+  assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'create');
+  const lines = gh.comments[0].body.split('\n');
+  assert.strictEqual(lines[0], pc.MARKER);
+  assert.strictEqual(lines[1], headline);
+  assert.strictEqual(gh.comments[0].body.split('Nothing was measured').length, 2);
+  assert.doesNotMatch(gh.comments[0].body, /No significant change/);
+  assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'update');
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(false) }), 'resolve');
+  assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'recreate');
+});
+
+test('a run started by hand reports on the pull request it was given', async () => {
+  const gh = mockGitHub();
+  const pr = { number: 9, head: { sha: 'a'.repeat(40) } };
+  let listed;
+  gh.github.paginate = async (_fn, params) => { listed = params.issue_number; return []; };
+  gh.context.payload = { inputs: { pr: '9' } };
+  assert.strictEqual(await pc.run({ ...gh, pr, reportDir: reportDir(true) }), 'create');
+  assert.strictEqual(listed, 9);
+});
