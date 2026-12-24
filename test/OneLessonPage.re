@@ -10,10 +10,12 @@ let of_lesson =
     Tutorial({
       current: 0,
       exercises: [
-        TutorialMode.Model.of_spec(
-          ~settings=settings.core,
-          ~instructor_mode=false,
-          spec,
+        TutorialsMode.Exercise.of_model(
+          TutorialMode.Model.of_spec(
+            ~settings=settings.core,
+            ~instructor_mode=false,
+            spec,
+          ),
         ),
       ],
     });
@@ -27,4 +29,4 @@ let of_lesson =
 
 /* On the lesson a fresh visit opens. */
 let first = (): Page.Model.t =>
-  of_lesson(List.hd_exn(TutorialSettings.lessons));
+  of_lesson(Lazy.force(List.hd_exn(TutorialSettings.lessons).spec));
