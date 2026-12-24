@@ -33,18 +33,7 @@ let exp_typ:
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
-/* Whether the type an expression has by itself leaves type arguments of a
-   constructor open, which only an expected type says: that of `S((1, true))`
-   does, for `type O(t) = + N + S(t)`. */
-type openness =
-  | Settled
-  /* It is such a constructor, or one applied to an argument: its own type says
-     nothing of them. */
-  | OpenConstructor
-  /* One gives a part of its value: its own type may say something of others. */
-  | OpenWithin;
-let openness: (Ctx.t, Exp.t) => openness;
-/* What such a constructor is analyzed against, where `ana` is expected of it and
-   what stands beside it is of type `beside`: both, if `beside` is of the
-   constructor's own type. Any other expression is analyzed against `ana`. */
-let ana_beside: (Ctx.t, Exp.t, Typ.t, ~beside: Typ.t) => Typ.t;
+/* What constructor [name], written without type arguments, is analyzed against
+   where [ana] is expected of it and what stands beside it is of type [beside]:
+   both, if that type has parameters and [beside] fits the constructor. */
+let ana_beside: (Ctx.t, Constructor.t, Typ.t, ~beside: Typ.t) => Typ.t;

@@ -124,6 +124,88 @@ let tests = (
         ("[x] @ [S((1, true))]", two),
         ("[S((1, true))] @ [x]", two),
         ("S((1, true)) :: ([] @ [x])", two),
+        (
+          "S((1, true)) :: S((1, true)) :: x :: []",
+          "[S(a=1, b=true), S(a=1, b=true), S(a=1, b=true)]",
+        ),
+        (
+          "[S((1, true)) :: S((1, true)) :: x :: [], [S((1, true))]]",
+          "[[S(a=1, b=true), S(a=1, b=true), S(a=1, b=true)], [S(a=1, b=true)]]",
+        ),
+      ],
+    ),
+    gives(
+      "What stands farther out, of another type, does not hide what is beside",
+      [
+        (
+          "let l : [?] = [[x, S((1, true))], [1]] in l",
+          "[" ++ two ++ ", [1]]",
+        ),
+        (
+          "let l : [?] = [[x, S((1, true))], [1], [N]] in l",
+          "[" ++ two ++ ", [1], [N]]",
+        ),
+        (
+          "let l : [?] = [1, (if false then x else S((1, true)))] in l",
+          "[1, " ++ labeled ++ "]",
+        ),
+        (
+          "let l : [?] = [(x, 1), (S((1, true)), \"a\")] in l",
+          "[(" ++ labeled ++ ", 1), (" ++ labeled ++ ", \"a\")]",
+        ),
+        (
+          "let l : [?] = [(x, 1), (S((1, true)), \"a\"), (S((1, true)), true)] in l",
+          "[("
+          ++ labeled
+          ++ ", 1), ("
+          ++ labeled
+          ++ ", \"a\"), ("
+          ++ labeled
+          ++ ", true)]",
+        ),
+        (
+          "let l : [?] = [([x, S((1, true))], 1), (N, 1, 2)] in l",
+          "[(" ++ two ++ ", 1), (N, 1, 2)]",
+        ),
+        (
+          "let u : ? = N in [u :: [x, S((1, true))], [N]]",
+          "[[N, S(a=1, b=true), S(a=1, b=true)], [N]]",
+        ),
+        (
+          "let l : [?] = x :: S((1, true)) :: [1] in case l | _ :: y :: _ => y | _ => N end",
+          labeled,
+        ),
+        (
+          "let l : [?] = [[S((1, true)) :: x :: []], [[1]]] in l",
+          "[[" ++ two ++ "], [[1]]]",
+        ),
+        (
+          "let l : [?] = [[[x, S((1, true))], [1]], [[x, S((1, true))], [1]]] in l",
+          "[[" ++ two ++ ", [1]], [" ++ two ++ ", [1]]]",
+        ),
+      ],
+    ),
+    gives(
+      ~marks=1,
+      "Nor where the branches farther out are marked",
+      [
+        (
+          "let l : [?] = [1, (if true then (if false then x else S((1, true))) else 2)] in l",
+          "[1, " ++ labeled ++ ":Int]",
+        ),
+      ],
+    ),
+    gives(
+      "In a tuple whose label is left out",
+      [
+        (
+          "let w : (c=$) = (c=x) in let l : [(c=?)] = [w, S((1, true))] in l",
+          "^^table([(c=" ++ labeled ++ "), (c=" ++ labeled ++ ")])",
+        ),
+        (
+          "let w : (c=$) = (c=x) in let y : (c=?) = if false then w else S((1, true)) in y",
+          "(c=" ++ labeled ++ ")",
+        ),
       ],
     ),
     gives(
@@ -236,6 +318,70 @@ let tests = (
           "0",
         ),
       ],
+    ),
+    /* Outside of the if, S is of a type without a parameter. */
+    test_case(
+      "A constructor of a type declared inside, with a name used outside",
+      `Quick,
+      () =>
+      check(
+        pair(int, string),
+        "S is of the inner type",
+        (0, two),
+        outcome(
+          "type Z = + S(Int) in if true then "
+          ++ "(type O(t) = + N + S(t) in let x : O((a=Int, b=Bool)) = S((1, true)) in "
+          ++ "[x, S((1, true))]) else []",
+        ),
+      )
+    ),
+    gives(
+      ~marks=2,
+      "A function beside a value is an error of the list",
+      [
+        ("let _ = [x, S] in 0", "0"),
+        ("let _ = [x, S(_, _)] in 0", "0"),
+        ("let f : Int -> $ = fun _ -> x in let _ = [f, N] in 0", "0"),
+        (
+          "let f : Int -> $ = fun _ -> x in let _ = [f, S((1, true))] in 0",
+          "0",
+        ),
+        (
+          "let f : (Int, Bool) -> Int -> $ = fun _ -> fun _ -> x in let _ = [f, S] in 0",
+          "0",
+        ),
+      ],
+    ),
+    test_case("An entry is not beside one with another label", `Quick, () =>
+      check(
+        pair(int, string),
+        "the mark of ==",
+        (1, "(a=S(1), b=S(true)) == (a=S(1), c=S(1))"),
+        outcome(
+          "type O(t) = + N + S(t) in let x : O(Int) = S(1) in "
+          ++ "let y : O(Bool) = S(true) in (a=x, b=y) == (a=S(1), c=S(1))",
+        ),
+      )
+    ),
+    test_case("A constructor of a name that another type has too", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type O(t) = + N + S(t) in type A = + S(Int) in "
+            ++ "let x : O((a=Int, b=Bool)) = S((1, true)) in "
+            ++ "let y : O(?) = if false then x else S((1, true)) in y",
+            labeled,
+          ),
+          (
+            "module M = { type O(t) = + N + S(t) } in type A = + S(Int) in "
+            ++ "let x : M.O((a=Int, b=Bool)) = S((1, true)) in "
+            ++ "x == (type T = M.O in S((1, true)))",
+            "true",
+          ),
+        ],
+        ~f=((src, result)) =>
+        check(pair(int, string), src, (0, result), outcome(src))
+      )
     ),
     /* Another type with a constructor of that name */
     test_case("A constructor of another type takes nothing", `Quick, () =>

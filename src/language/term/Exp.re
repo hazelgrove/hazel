@@ -859,7 +859,7 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
@@ -867,7 +867,7 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
     map_term(
       ~f_exp=
         (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
+          if (f(exp)) {
             raise(M.Found(exp));
           } else {
             cont(exp);
@@ -879,6 +879,11 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t) => find(~f=e => Id.equal(rep_id(e), id));
+
+let has_constructor = (e: t): bool =>
+  Option.is_some(find(~f=e => Option.is_some(ctr_name(e)), e));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
