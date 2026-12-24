@@ -88,10 +88,17 @@ let definitions_in =
           when is_readable(~as_root=false, ctx, name) => [
           (Var(name) |> Typ.temp, def),
         ]
-      | VarEntry({ name, typ, _ }) when is_readable(~as_root=true, ctx, name) =>
-        members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
+      /* Asked last whether it can be read, as that goes through ctx, and most
+         values are no modules. */
+      | VarEntry({ name, typ, _ }) =>
+        switch (
+          members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
+        ) {
+        | [] => []
+        | [_, ..._] as members =>
+          is_readable(~as_root=true, ctx, name) ? members : []
+        }
       | TVarEntry(_)
-      | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => [],
   );
