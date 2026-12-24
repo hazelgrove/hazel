@@ -17,7 +17,6 @@ on:
       - "**.partial-*"
       - "mm/suggested/**"
       - "tyvars*"
-      - "cut/**"
       - "small-merge-*"
   merge_group:
 

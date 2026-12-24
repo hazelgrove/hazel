@@ -168,7 +168,7 @@ GitHub](https://github.com/hazelgrove/hazel/actions).
 
 `.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
 in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
-`mm/suggested/**`, `tyvars*`, `cut/**`, `small-merge-*`) start neither CI nor a
+`mm/suggested/**`, `tyvars*`, `small-merge-*`) start neither CI nor a
 preview, so do not open a PR from a branch of this repository with such a name:
 it would never get its required checks. `ci.yml` calls
 `.github/workflows/checks.yml` and `coverage.yml`, which define four checks that

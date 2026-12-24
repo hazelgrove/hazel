@@ -22,7 +22,6 @@ on:
       - "**.partial-*"
       - "mm/suggested/**"
       - "tyvars*"
-      - "cut/**"
       - "small-merge-*"
 
 concurrency:
