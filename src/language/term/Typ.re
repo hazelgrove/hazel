@@ -1831,9 +1831,10 @@ let map_types_in_exp =
      it, t and def included, and f with them. */
   and binding =
       (ctx, p: TermBase.Pat.t, def): (Ctx.t, TermBase.Pat.t, TermBase.Exp.t) =>
-    switch (Pat.function_sugar(p)) {
+    switch (SugaredLet.detect(p)) {
     | Some(_) =>
-      let below = keep_values_written(ctx, Pat.bound_vars(Pat.binder(p)));
+      let below =
+        keep_values_written(ctx, Pat.bound_vars(SugaredLet.binder(p)));
       let rec spine = (p: TermBase.Pat.t): (Ctx.t, TermBase.Pat.t) =>
         switch (p.term) {
         | Ap(fn, arg) =>
@@ -1846,7 +1847,7 @@ let map_types_in_exp =
               term: Ap(fn, arg),
             },
           );
-        /* What the parameters are applied to is the name, by function_sugar. */
+        /* What the parameters are applied to is the name, by SugaredLet.detect. */
         | _ => (below, snd(pat(ctx, p)))
         };
       let (within, p) =
@@ -3651,7 +3652,37 @@ and normalize_kept =
     normal;
   };
 }
-/* What the application of [t1] to [t2], two normal forms, gives, found once. */
+/* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
+   normalized. An argument that it discards can be far larger than what is left,
+   and is not looked at. One that it uses is normalized before it is put in, or
+   it would be again in each place. */
+and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
+  let slots = TypDeferral.slots(arg);
+  switch (term_of(fn)) {
+  | TypAbs(p, body)
+      when List.length(TPat.binders_of(p)) == List.length(slots) =>
+    let free = free_vars(body);
+    let is_used = binder =>
+      Option.exists(
+        TPat.tyvar_of_utpat(binder),
+        ~f=List.mem(free, ~equal=TyVar.equal),
+      );
+    let normalized =
+      List.map2_exn(TPat.binders_of(p), slots, ~f=(binder, slot) =>
+        is_used(binder) ? normalize_arg(slot) : slot
+      );
+    switch (normalized) {
+    | [slot] => slot
+    | slots =>
+      let (_, rewrap) = unwrap(arg);
+      TypTuple(slots) |> rewrap;
+    };
+  /* Nothing else has a binder that an argument could be missing from. */
+  | _ => normalize_arg(arg)
+  };
+}
+/* What the application of [t1], a normal form, to [t2], one but for what [t1]
+   discards of it (normalize_used), gives, found once. */
 and applied_once =
     (~forms, t1: t, t2: t, give: unit => option(t)): option(t) =>
   switch (TypHash.hash(t2)) {
@@ -3733,7 +3764,9 @@ and normalize_term =
        Reduced within even when it is itself kept: what the arguments
        discard or repeat would otherwise pile up in each type built on it. */
     let t1 = normalize_with(~apply=true, ctx, t1);
-    let t2 = normalize_with(~apply=true, ctx, t2);
+    let normalize_arg = normalize_with(~apply=true, ctx);
+    let t2 =
+      apply ? normalize_used(~normalize_arg, t1, t2) : normalize_arg(t2);
     let give = () => beta(t1, t2) |> Option.map(~f=ty => normalize(ctx, ty));
     let given =
       if (!apply) {
@@ -6270,18 +6303,15 @@ and meet_terms =
       let claims = List.map(~f=label_claim);
       /* Entries meet in place: products are not reordered by label here. A
          label not known yet meets any, or with `labels_known` only itself. */
-      switch (TupleEntry.line_up_all(claims(entries1), claims(entries2))) {
+      switch (
+        TupleEntry.line_up_all(
+          ~shared_holes=known.labels_known,
+          claims(entries1),
+          claims(entries2),
+        )
+      ) {
       | Misfit => None
-      | MayFit(_)
-          when
-            known.labels_known
-            && !
-                 List.equal(
-                   same_written_claim,
-                   claims(entries1),
-                   claims(entries2),
-                 ) =>
-        None
+      | MayFit(_) when known.labels_known => None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =

@@ -317,7 +317,9 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let rec ty_comparable = (d1, d2) => {
+/* A term that stands for both, if [==] can compare the two: its type is what
+   theirs say together, and its parts are any of theirs. */
+let rec comparable = (d1: t, d2: t): option(t) => {
   switch (term_of(d1), term_of(d2)) {
   | (Invalid(_), _)
   | (EmptyHole, _)
@@ -351,42 +353,49 @@ let rec ty_comparable = (d1, d2) => {
   | (Fun(_), _)
   | (BuiltinFun(_), _)
   | (TypFun(_), _)
-  | (TupleExtension(_), _) => false
+  | (TupleExtension(_), _) => None
   /* Wrapping forms are looked through on either side. The wildcards are safe:
      whatever the other operand is, the recursive call classifies it. */
-  | (Parens(d1), _) => ty_comparable(d1, d2)
-  | (_, Parens(d2)) => ty_comparable(d1, d2)
-  | (Projector(_, d1), _) => ty_comparable(d1, d2)
-  | (_, Projector(_, d2)) => ty_comparable(d1, d2)
-  | (Asc(d1, _), _) => ty_comparable(d1, d2)
-  | (_, Asc(d2, _)) => ty_comparable(d1, d2)
-  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2)
-  | (Atom(_), _) => false
-  | (DrvQuote(_, t1), DrvQuote(_, t2)) => DrvSort.equal(t1, t2)
-  | (DrvQuote(_, _), _) => false
-  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2)
-  | (LabelLit(_), _) => false
-  /* [ListLit] checks that *all* elements (across both literals) are mutually
-     consistent, unlike [Tuple] below, which checks pairwise consistency. */
+  | (Parens(d1), _) => comparable(d1, d2)
+  | (_, Parens(d2)) => comparable(d1, d2)
+  | (Projector(_, d1), _) => comparable(d1, d2)
+  | (_, Projector(_, d2)) => comparable(d1, d2)
+  | (Asc(d1, _), _) => comparable(d1, d2)
+  | (_, Asc(d2, _)) => comparable(d1, d2)
+  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
+  | (Atom(_), _) => None
+  | (DrvQuote(_, t1), DrvQuote(_, t2)) =>
+    DrvSort.equal(t1, t2) ? Some(d1) : None
+  | (DrvQuote(_, _), _) => None
+  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(d1) : None
+  | (LabelLit(_), _) => None
+  /* The elements of both have one type, unlike those of a [Tuple] below: each is
+     compared with what those before it say together, and not with the first
+     alone, which may say less than the next. */
   | (ListLit(ds1), ListLit(ds2)) =>
     switch (ds1 @ ds2) {
-    | [] => true
-    | [hd, ...tl] => List.for_all(~f=ty_comparable(hd), tl)
+    | [] => Some(d1)
+    | [hd, ...tl] =>
+      let+ d = OptUtil.fold_left_opt(comparable, tl, hd);
+      ListLit([d]) |> temp;
     }
-  | (ListLit(_), _) => false
-  | (Tuple(ds1), Tuple(ds2)) =>
-    List.length(ds1) == List.length(ds2)
-    && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
-         switch (TupleEntry.labels_agree(e1, e2)) {
-         | Some(true) =>
-           ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
-         /* an unknown label could be filled to disagree, so no answer is
-            safe until it is known */
-         | Some(false)
-         | None => false
-         }
-       )
-  | (Tuple(_), _) => false
+  | (ListLit(_), _) => None
+  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
+    let+ ds =
+      List.map2_exn(ds1, ds2, ~f=(e1, e2) =>
+        switch (TupleEntry.labels_agree(e1, e2)) {
+        | Some(true) =>
+          let+ d = comparable(TupleEntry.value(e1), TupleEntry.value(e2));
+          TupleEntry.map(_ => d, e1);
+        /* an unknown label could be filled to disagree, so no answer is
+           safe until it is known */
+        | Some(false)
+        | None => None
+        }
+      )
+      |> Option.all;
+    Tuple(ds) |> temp;
+  | (Tuple(_), _) => None
   | (
       Constructor(_, Some(Some(t1))) |
       Ap(
@@ -411,24 +420,27 @@ let rec ty_comparable = (d1, d2) => {
        `+A+B(?)` and `+A+B(Int -> Int)` are consistent while only the second
        has a function, and the guard must not depend on operand order. As for
        tuples above, a label hole on one side could be filled to disagree. */
-    Option.is_some(
-      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, t1, t2),
-    )
-    && !Typ.has_fun(t1)
-    && !Typ.has_fun(t2)
-  | (Constructor(_), _) => false
-  | (Ap(_), _) => false
-  /* Module values: members comparable, matched by name. */
+    let* ty =
+      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, t1, t2);
+    Typ.has_fun(t1) || Typ.has_fun(t2)
+      ? None : Some(Constructor("", Some(Some(ty))) |> temp);
+  | (Constructor(_), _) => None
+  | (Ap(_), _) => None
+  /* Members are matched by name. */
   | (Module(items1), Module(items2)) =>
-    switch (Mod.paired_bindings(items1, items2)) {
-    | Some(pairs) =>
-      List.for_all(~f=((v1, v2)) => ty_comparable(v1, v2), pairs)
-    | None => false
-    }
-  | (Module(_), _) => false
-  | (ModuleExp(_), _) => false
+    let* pairs = Mod.paired_bindings(items1, items2);
+    let+ vals =
+      List.map(pairs, ~f=((x, (d1, d2))) =>
+        comparable(d1, d2) |> Option.map(~f=d => Mod.fresh(ModVal(x, d)))
+      )
+      |> Option.all;
+    Module(vals) |> temp;
+  | (Module(_), _) => None
+  | (ModuleExp(_), _) => None
   };
 };
+let ty_comparable = (d1: t, d2: t): bool =>
+  Option.is_some(comparable(d1, d2));
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
@@ -530,7 +542,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
     let* pairs = Mod.paired_bindings(items1, items2);
     List.fold_left(
       ~f=
-        (eq, (v1, v2)) => {
+        (eq, (_, (v1, v2))) => {
           let* eq = eq;
           let+ v_eq = poly_equal(v1, v2);
           eq && v_eq;

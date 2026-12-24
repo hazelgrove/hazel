@@ -57,10 +57,11 @@ let with_modval_defs: (list(t), list(TermBase.Exp.t)) => list(t);
 /* The value bindings of a module: ignore retained type declarations, hole items and
    return None while any value item is still pending. */
 let value_bindings: list(t) => option(list((string, TermBase.Exp.t)));
-/* The bindings of two module values paired by name: None unless both are
-   values binding the same names. */
+/* The bindings of two module values paired by name, with the name: None unless
+   both are values binding the same names, and neither has a hole item. */
 let paired_bindings:
-  (list(t), list(t)) => option(list((TermBase.Exp.t, TermBase.Exp.t)));
+  (list(t), list(t)) =>
+  option(list((string, (TermBase.Exp.t, TermBase.Exp.t))));
 /* Member [name] of a module, which may be stuck on an item: its value, if an
    evaluated item binds it and no item from the stuck one on binds it again. */
 let member: (list(t), string) => option(TermBase.Exp.t);

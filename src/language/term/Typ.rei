@@ -632,11 +632,11 @@ let recursive_def: (TPat.t, t) => alias_def;
    two recursive families whose comparison does not end within it do not
    meet. With `labels_known`, there is no meet while it is not known whether
    the labels of two products fit: a label hole could be filled so that they
-   do not. Two products with the same labels fit, also where one is a hole: it
-   is taken to be the same hole in both, as in a type that is used twice. Two
-   signatures meet when they have the same members, in any order, but for those
-   a hole among the other's items stands for, and the types of each meet, read
-   on their own; the meet lists the first one's members in its order. */
+   do not. A hole that is written the same at one place of both is one hole
+   (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
+   have the same members, in any order, but for those a hole among the other's
+   items stands for, and the types of each meet, read on their own; the meet
+   lists the first one's members in its order. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
 /* Each `?` that asks for synthesis made one that is not known */

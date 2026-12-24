@@ -292,12 +292,18 @@ let equality =
       }
     | (Fun(_), _) => false
     | (Let(p1, e1, e2), Let(p2, e3, e4)) =>
+      /* Which names function sugar binds where shows once it is written with
+         `fun`. Without alpha equivalence the two are told apart, and names
+         are compared as they are, so where they are bound does not matter. */
+      let desugar = (p, e) => exp_alpha ? SugaredLet.desugar(p, e) : (p, e);
+      let (p1, e1) = desugar(p1, e1);
+      let (p2, e3) = desugar(p2, e3);
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
         && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
       | None => false
-      }
+      };
     | (Let(_, _, _), _) => false
     | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
       switch (pat'(p1, p2)) {
@@ -996,8 +1002,10 @@ let equality =
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* As [mod_item]; a `let` item binds nothing that a type can refer to.
-     The names it binds to each other. */
+  /* As [mod_item]; a `let` or `module` item binds nothing that a type can refer
+     to. A row `(C(_), _)` is for two different forms, which are never equal; a
+     new form is in no row until it has its own two. The names it binds to each
+     other. */
   and sig_item =
       (
         ~equal_to: TypWalk.visits(list(Typ.t)),

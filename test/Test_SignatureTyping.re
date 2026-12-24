@@ -81,10 +81,10 @@ let parsed = (text: string): Language.Exp.t =>
 let reads_as = (text: string, z: Zipper.t): bool =>
   Language.Exp.fast_equal(term_of(z), parsed(text));
 
-let items_in_any_order = (name, items: list(string)) =>
+let items_in_any_order = (~speed, name, items: list(string)) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let before = "1 : {";
       let z =
@@ -105,11 +105,48 @@ let items_in_any_order = (name, items: list(string)) =>
     },
   );
 
+/* Some orders leave a program that does not read as its text does, as an item
+   typed ahead of the `;` before it: the same ones for `module` as for `let`. */
+let as_a_let_item = (~speed, name, parts_of: string => list(string)) =>
+  test_case(
+    name,
+    speed,
+    () => {
+      let orders_read = item => {
+        let parts = parts_of(item);
+        let text = String.concat(~sep="", parts);
+        typed_in_every_order(Zipper.init(), parts)
+        |> List.filter(~f=((_, z)) => reads_as(text, z))
+        |> List.map(~f=fst);
+      };
+      let of_let = orders_read("let n");
+      check(
+        bool,
+        "from left to right",
+        true,
+        List.mem(
+          of_let,
+          List.mapi(parts_of("let n"), ~f=(i, _) => i),
+          ~equal=List.equal(Int.equal),
+        ),
+      );
+      check(list(list(int)), "orders", of_let, orders_read("module N"));
+    },
+  );
+
+/* The time grows with the number of orders: few parts in the quick run, and
+   more in the slow one. */
 let tests = (
   "SignatureTyping",
   [
     items_in_any_order(
+      ~speed=`Quick,
       "Items of a signature, each with its `;`",
+      [" let y : Int;", " module N : { let x : Int };"],
+    ),
+    items_in_any_order(
+      ~speed=`Slow,
+      "More items of a signature, each with its `;`",
       [
         " module N : { let x : Int };",
         " let y : Int;",
@@ -117,33 +154,15 @@ let tests = (
         " type T = Int;",
       ],
     ),
-    /* Some orders leave a program that does not read as its text does, as an
-       item typed ahead of the `;` before it: the same ones for both. */
-    test_case(
-      "`module` can be typed in the orders that `let` can",
-      `Quick,
-      () => {
-        let orders_read = item => {
-          let parts = [
-            "1 : { ",
-            item ++ " ",
-            ": { let x : Int }",
-            "; let y : Int }",
-          ];
-          let text = String.concat(~sep="", parts);
-          typed_in_every_order(Zipper.init(), parts)
-          |> List.filter(~f=((_, z)) => reads_as(text, z))
-          |> List.map(~f=fst);
-        };
-        let of_let = orders_read("let n");
-        check(
-          bool,
-          "from left to right",
-          true,
-          List.mem(of_let, [0, 1, 2, 3], ~equal=List.equal(Int.equal)),
-        );
-        check(list(list(int)), "orders", of_let, orders_read("module N"));
-      },
+    as_a_let_item(
+      ~speed=`Quick, "`module` can be typed in the orders that `let` can", item =>
+      ["1 : { ", item ++ " : Int", " }"]
+    ),
+    as_a_let_item(
+      ~speed=`Slow,
+      "`module` can be typed in the orders that `let` can, more parts",
+      item =>
+      ["1 : { ", item ++ " ", ": { let x : Int }", "; let y : Int }"]
     ),
   ],
 );

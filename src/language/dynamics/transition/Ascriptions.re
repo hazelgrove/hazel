@@ -46,11 +46,11 @@ let unchanged = (ds: list('a), ds': list('a)): bool =>
 let unroll = (ty: Typ.t): option(Typ.t) =>
   Typ.unfold_recursive(Ctx.empty, ty);
 
-/* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
-   unrolling and is consistent with nothing. */
+/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
+   unrolling and meets nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   Option.exists(unroll(ty_rec), ~f=ty_rec =>
-    Typ.is_consistent(Ctx.empty, ty_rec, ty)
+    Option.is_some(meet_for_good(ty_rec, ty))
   );
 
 /* What a constructor's own type becomes where it is ascribed another: it is the

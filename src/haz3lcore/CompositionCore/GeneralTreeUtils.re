@@ -27,7 +27,7 @@ let subtree_of =
     switch (info) {
     | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
-      | Let(pat, def, body) when Option.is_some(Pat.function_sugar(pat)) =>
+      | Let(pat, def, body) when Option.is_some(SugaredLet.detect(pat)) =>
         /* The surface f(args) binder is only a function definition in
            its enclosing let. Rechecking it as a standalone pattern
            incorrectly demands that f be a constructor. Reuse the
@@ -297,10 +297,10 @@ let get_refs_to_after_pattern_edit =
      whole-let co_ctx unions in the def's co_ctx unfiltered, so for
      recursive bindings the pre-edit co_ctx filter below would wrongly
      drop the body's refs to f. */
-  let is_sugar = (p: Pat.t) => Option.is_some(Pat.function_sugar(p));
+  let is_sugar = (p: Pat.t) => Option.is_some(SugaredLet.detect(p));
   let refs_after_sugar_edit = (~p_old: Pat.t, ~def: Exp.t, ~body_coctx) => {
     let old_names = var_names_of_pat(p_old);
-    let head_names = var_names_of_pat(Pat.binder(p_old));
+    let head_names = var_names_of_pat(SugaredLet.binder(p_old));
     let def_refs =
       switch (exp_to_info(def)) {
       | InfoExp({ co_ctx, _ }) =>

@@ -67,8 +67,7 @@ let split_error = (error: string): (string, string) =>
   | (Some(i), Some(_)) => (
       String.slice(error, String.length("Error in term:"), i) |> on_one_line,
       String.drop_prefix(error, i + String.length("\nNature of error: "))
-      |> on_one_line
-      |> without_tags,
+      |> on_one_line,
     )
   | _ => Alcotest.fail("Not an error as printed: " ++ error)
   };
@@ -80,9 +79,7 @@ let read = (program: string): Exp.t =>
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
 
-let gives = (~around_a_hole: bool, program: string): outcome => {
-  let exp =
-    around_a_hole ? Test_Statics_Prelude.parse_exp(program) : read(program);
+let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
   let errors =
     Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
     |> List.map(~f=split_error);
@@ -91,11 +88,23 @@ let gives = (~around_a_hole: bool, program: string): outcome => {
   | [] => Runs(value_of(exp))
   | [_, ..._] =>
     Errors(
-      List.map(errors, ~f=((term, said)) => term ++ ": " ++ said)
+      List.map(errors, ~f=((term, said)) =>
+        term ++ ": " ++ without_tags(said)
+      )
       |> List.dedup_and_sort(~compare=String.compare),
     )
   };
 };
+
+/* What a program gives, asked in the way that the outcome expected of it is
+   known. */
+let gives = (~expected: outcome, program: string): outcome =>
+  switch (expected) {
+  | Runs_around_a_hole(_) =>
+    outcome_of(~around_a_hole=true, Test_Statics_Prelude.parse_exp(program))
+  | Runs(_)
+  | Errors(_) => outcome_of(~around_a_hole=false, read(program))
+  };
 
 let show_outcome =
   fun
@@ -104,25 +113,15 @@ let show_outcome =
   | Errors(errors) => errors;
 
 let line = (~until: option(change)=?, name, program, expected: outcome) =>
-  Alcotest.test_case(
-    name,
-    `Quick,
-    () => {
-      let around_a_hole =
-        switch (expected) {
-        | Runs_around_a_hole(_) => true
-        | Runs(_)
-        | Errors(_) => false
-        };
-      Alcotest.(check(list(string)))(
-        program
-        ++ Option.value_map(until, ~default="", ~f=change =>
-             "\n(to change with " ++ change_name(change) ++ ")"
-           ),
-        show_outcome(expected),
-        show_outcome(gives(~around_a_hole, program)),
-      );
-    },
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(check(list(string)))(
+      program
+      ++ Option.value_map(until, ~default="", ~f=change =>
+           "\n(to change with " ++ change_name(change) ++ ")"
+         ),
+      show_outcome(expected),
+      show_outcome(gives(~expected, program)),
+    )
   );
 
 /* `Counter` in a program, by its name and written out. */
@@ -202,6 +201,13 @@ let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(In
 let counter_value_around_a_hole = "{ type T = ?; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
 let list_of_two = value => "[" ++ value ++ ", " ++ value ++ "]";
 
+/* `type T` leaves a hole where T's definition goes. Only the editor's parser
+   reads it so, and takes long, so a few programs are read by that, and the
+   others have the hole written out. */
+let hidden_as_read =
+  String.substr_replace_all(hidden, ~pattern="type T;", ~with_="type T = ?;");
+let read_by_editor = ["module B = A", "list"];
+
 let design =
   List.concat_map(
     List.map(programs, ~f=((name, program, value)) =>
@@ -215,31 +221,36 @@ let design =
         list_of_two(counter_value_around_a_hole),
       ),
     ],
-    ~f=((name, program, value, value_around_a_hole)) =>
-    [
-      line(
-        name ++ ", T given",
-        by_name(~signature=given, program),
-        Runs(value),
-      ),
-      line(
-        name ++ ", T given, written out",
-        written_out(~signature=given, program),
-        Runs(value),
-      ),
-      line(
-        ~until=Hidden_types,
-        name ++ ", T hidden",
-        by_name(~signature=hidden, program),
-        Runs_around_a_hole(value_around_a_hole),
-      ),
-      line(
-        ~until=Hidden_types,
-        name ++ ", T hidden, written out",
-        written_out(~signature=hidden, program),
-        Runs_around_a_hole(value_around_a_hole),
-      ),
-    ]
+    ~f=((name, program, value, value_around_a_hole)) => {
+      let (signature, expected) =
+        List.mem(read_by_editor, name, ~equal=String.equal)
+          ? (hidden, Runs_around_a_hole(value_around_a_hole))
+          : (hidden_as_read, Runs(value_around_a_hole));
+      [
+        line(
+          name ++ ", T given",
+          by_name(~signature=given, program),
+          Runs(value),
+        ),
+        line(
+          name ++ ", T given, written out",
+          written_out(~signature=given, program),
+          Runs(value),
+        ),
+        line(
+          ~until=Hidden_types,
+          name ++ ", T hidden",
+          by_name(~signature, program),
+          expected,
+        ),
+        line(
+          ~until=Hidden_types,
+          name ++ ", T hidden, written out",
+          written_out(~signature, program),
+          expected,
+        ),
+      ];
+    },
   );
 
 /* Types used through a path. */
@@ -1366,8 +1377,6 @@ let gen_use = (members: list(member)): QCheck.Gen.t(string => string) => {
 let gen_order: QCheck.Gen.t(list(int)) =
   QCheck.Gen.(list_size(return(4), int_range(0, 9)));
 
-/* By its name, by a name for that, by its path from a module, and as the
-   signature of a member. The right module has no error. */
 /* A type that names itself is recursive, and no module here is of one. */
 let rec names_no_type_in_itself = (members: list(member)): bool =>
   List.for_all(members, ~f=member =>
@@ -1386,10 +1395,12 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
     }
   );
 
-let named_signature =
+/* By its name, by a name for that, by its path from a module, and as the
+   signature of a member. The right module has no error. */
+let named_signature = (~name, ~count) =>
   QCheck.Test.make(
-    ~name="A module checked at a signature and at a name for it is the same",
-    ~count=100,
+    ~name,
+    ~count,
     QCheck.make(
       QCheck.Gen.(
         let* members = gen_members;
@@ -1556,10 +1567,10 @@ let errors_by_term = (program: string): list(string) => {
   );
 };
 
-let faults_are_errors =
+let faults_are_errors = (~name, ~count) =>
   QCheck.Test.make(
-    ~name="Each fault of a module is one error, at the member, in any order",
-    ~count=60,
+    ~name,
+    ~count,
     QCheck.make(
       QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
       ~print=(((members, order), (_, program))) =>
@@ -1596,6 +1607,120 @@ let faults_are_errors =
     },
   );
 
+/* A function that calls itself is analyzed more than once, at first for its type
+   alone (only_type in Statics). */
+let in_a_recursive_function = (~name, ~count) =>
+  QCheck.Test.make(
+    ~name,
+    ~count,
+    QCheck.make(
+      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+      ~print=(((members, order), (_, program))) =>
+      program(signature_text(members), "", module_text(~order, [], members))
+    ),
+    (((members, order), (_, program))) => {
+      let alone =
+        program(
+          signature_text(members),
+          "",
+          module_text(~order, [], members),
+        );
+      let inside =
+        "let k = fun n : Int -> if n < 1 then ("
+        ++ alone
+        ++ ") else k(n - 1) in k(1)";
+      let type_and_errors = program => {
+        let exp = read(program);
+        let ty =
+          Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+          |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
+          |> on_one_line;
+        [
+          ty,
+          ...List.sort(errors_by_term(program), ~compare=String.compare),
+        ];
+      };
+      let expected = type_and_errors(alone);
+      let found = type_and_errors(inside);
+      List.equal(String.equal, expected, found)
+      || QCheck.Test.fail_report(
+           String.concat(
+             ~sep="\n",
+             ["alone:"] @ expected @ ["in a recursive function:"] @ found,
+           ),
+         );
+    },
+  );
+
+/* Functions that call themselves, each in a member of a module in the one
+   before. Such a function is analyzed more than once, so a module's definition
+   that is always analyzed in full would double the work at each level. */
+let nested_in_modules = {
+  let rec program = (~module_, levels) =>
+    levels == 0
+      ? "x"
+      : Printf.sprintf(
+          "let f%d = fun x : Int -> let m : %s in m.v + f%d(x - 1) in f%d(1)",
+          levels,
+          module_(program(~module_, levels - 1)),
+          levels,
+          levels,
+        );
+  let work = (~module_, levels) => {
+    let exp = read("let x = 1 in " ++ program(~module_, levels));
+    let before = IdTagged.built^;
+    let (map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+    let work = IdTagged.built^ - before;
+    Alcotest.(check(int))(
+      "errors",
+      0,
+      List.length(Test_Statics_Prelude.errors(map)),
+    );
+    work;
+  };
+  (name, module_) =>
+    Alcotest.test_case(
+      "the work for nested recursive functions in " ++ name,
+      `Quick,
+      () => {
+        let (at_5, at_10) = (work(~module_, 5), work(~module_, 10));
+        Alcotest.(check(bool))(
+          Printf.sprintf("5 levels take %d, and 10 take %d", at_5, at_10),
+          true,
+          at_10 < 6 * at_5,
+        );
+      },
+    );
+};
+
+/* Few programs in the quick run, and many in the slow one. */
+let laws =
+  List.concat_map(
+    [
+      (
+        "A module checked at a signature and at a name for it is the same",
+        named_signature,
+      ),
+      (
+        "Each fault of a module is one error, at the member, in any order",
+        faults_are_errors,
+      ),
+      (
+        "A module in a recursive function has the type and errors it has alone",
+        in_a_recursive_function,
+      ),
+    ],
+    ~f=((name, law)) =>
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Quick, law(~name, ~count=20)),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        law(~name=name ++ ", more", ~count=1000),
+      ),
+    ]
+  );
+
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -1605,8 +1730,17 @@ let tests = (
   @ checked_at
   @ one_value
   @ module_for_a_value
-  @ List.map(
-      [named_signature, faults_are_errors],
-      ~f=QCheck_alcotest.to_alcotest(~speed_level=`Quick),
+  @ [
+    nested_in_modules("a module with a type", inner =>
+      "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
+      ++ inner
+      ++ "; let w = 1 }"
     ),
+    nested_in_modules("a module of a module, checked at a signature", inner =>
+      "{ let v : Int; module N : { let v : Int } } = { module N = { let v = "
+      ++ inner
+      ++ " }; let v = N.v }"
+    ),
+  ]
+  @ laws,
 );
