@@ -290,12 +290,6 @@ and is_function = (d: DHExp.t): bool =>
   | _ => false
   };
 
-/* Whether [ty] is a recursive type, or a recursive family at its arguments. */
-let is_recursive = (ty: Typ.t): bool =>
-  Typ.weak_head_normalize(Ctx.empty, ty)
-  |> Typ.recursive_head
-  |> Option.is_some;
-
 /* Whether a cast of the constructor [d], which takes an argument or a type, to
    [ty] says nothing that it does not: it is then neither shown nor kept beside
    the one to its own type. */
@@ -452,11 +446,26 @@ let overrides = {
   (~first: Typ.t, ~last: Typ.t) => remembered(first, last);
 };
 
-/* Whether a value that a cast to `first` has left as it is, as none is lifted at
-   a recursive type, would be lifted by one to `met`, which stands for that cast
-   and the next. */
-let lifts_after_all = (~first: Typ.t, met: Typ.t): bool =>
-  is_recursive(first) && is_lifted_at(met);
+/* Whether a value that a cast to `first` leaves as it is may be lifted by one to
+   `last`, though the two types meet. None is lifted at a recursive type, and one
+   is at its unrolling, so it takes a type of each kind, in any part of the two:
+   a function's argument goes through the casts the other way round. Where the
+   answer is not plain it is yes, as in `overrides`. */
+let lifts_after_all = {
+  let is_recursive =
+    Typ.somewhere(ty =>
+      switch (Typ.term_of(ty)) {
+      | Rec(_) => true
+      /* No other form is one, or a family of them. */
+      | _ => false
+      }
+    );
+  (~first: Typ.t, ~last: Typ.t) => (
+    (may_lift(first) || may_lift(last))
+    && (is_recursive(first) || is_recursive(last))
+    && !Typ.fast_equal(first, last): bool
+  );
+};
 
 /* The one type that a cast to `first` and then one to `last` are a cast to, or
    None if they have to stay two: where they do not meet for good, where the
@@ -466,7 +475,7 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   /* A self-loop meets nothing. */
   let* _ = unroll(first);
   let* met = meet_for_good(last, first);
-  lifts_after_all(~first, met) || overrides(~first, ~last)
+  lifts_after_all(~first, ~last) || overrides(~first, ~last)
     ? None : Some(met);
 };
 
@@ -480,6 +489,7 @@ let leaves_as_is = {
       Option.is_some(meet_for_good(from, ty))
       && Typ.is_more_precise(Ctx.empty, from, ty)
       && !overrides(~first=from, ~last=ty)
+      && !lifts_after_all(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
     Typ.is_unknown(ty) || Typ.fast_equal(from, ty) || compare(from, ty): bool
@@ -697,7 +707,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
           switch (meet_for_good(t, t')) {
-          | Some(met) when lifts_after_all(~first=t', met) =>
+          | Some(_) when lifts_after_all(~first=t', ~last=t) =>
             cast_on(t, e) |> Option.map(~f=recur)
           | Some(met) => merged(met)
           | None => back_to(t, e')
