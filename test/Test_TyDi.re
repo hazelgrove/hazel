@@ -39,6 +39,28 @@ let tydi_test = (~name, ~code, ~expect) =>
     check(option(string), name, expect, tydi_suggest(code))
   );
 
+/* What x means by T is Bool, though T is redefined before the hole. */
+let shadowed_alias_test =
+  test_case(
+    "A type with a shadowed name is still that type",
+    `Quick,
+    () => {
+      let (_, ci) =
+        typed_with_ci(
+          "let v = 1 in type T = Bool in let xyz : T = true in type T = Int in let xyw : T = 1 in let z : Int = xy¦",
+        );
+      let offered =
+        TyDiCtx.suggest_variable(Option.value_exn(ci))
+        |> List.map(~f=(s: TyDiSuggestion.t) => s.content);
+      check(
+        list(string),
+        "offered of xyw and xyz",
+        ["xyw"],
+        List.filter(offered, ~f=String.is_prefix(~prefix="xy")),
+      );
+    },
+  );
+
 let dot_label_tests = (
   "TyDi.DotLabel",
   [
@@ -941,6 +963,7 @@ let renamed_type_name_tests = (
 );
 
 let tests = [
+  ("TyDi.Shadowed", [shadowed_alias_test]),
   renamed_type_name_tests,
   dot_label_tests,
   entry_label_tests,
