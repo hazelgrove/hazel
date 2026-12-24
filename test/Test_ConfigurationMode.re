@@ -236,6 +236,42 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* Every evaluation of the slide arrives here, those of a half-finished edit
+   included, and such a slide may be no theme at all. The cached theme has to
+   survive it, or a reload before the slide is repaired loses the colors. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let cached =
+    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
+  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=_ => (),
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(EmptyHole),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      CM.Model.unpersist(
+        ~settings=Language.CoreSettings.on,
+        CM.StoreConfig.default(),
+      ),
+    );
+  check(
+    option(string),
+    "the cache still holds the last theme",
+    Some(cached),
+    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.default_source",
@@ -279,6 +315,11 @@ let tests = [
         "value read back matches the event",
         `Quick,
         value_read_back_matches_the_event,
+      ),
+      test_case(
+        "a slide that is no theme keeps the cached one",
+        `Quick,
+        a_non_theme_keeps_the_cached_theme,
       ),
     ],
   ),
