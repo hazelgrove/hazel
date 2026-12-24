@@ -2400,6 +2400,35 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
   check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
 };
 
+/* Casting a stuck call's argument to labels (let.show_labels) re-evaluates
+ * the already-computed argument value, so its inner program ids must not be
+ * cached in place at the call site. */
+let test_labeled_call_argument_value_edit = () => {
+  let direct =
+    parse_exp(
+      {|let mk = fun z -> (z, 2) in
+let f = fun (a=(x : Int, y : Int)) -> x + y in
+(f : ?)(mk(10))|},
+    );
+  check_edit(
+    ~expected="22",
+    direct,
+    replace_int_lit(~from=10, ~to_=20, direct),
+  );
+  let closure_arg =
+    parse_exp(
+      {|let mk = fun z -> fun y -> z + y in
+let v = mk(10) in
+let f = fun (a=g : Int -> Int) -> g(1) in
+(f : ?)(v)|},
+    );
+  check_edit(
+    ~expected="21",
+    closure_arg,
+    replace_int_lit(~from=10, ~to_=20, closure_arg),
+  );
+};
+
 /* Replaces the annotation written `from` by `to_`, keeping its id. */
 let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
   let typ = (s: string): Typ.t =>
@@ -3419,6 +3448,11 @@ let tests = (
       "A function projected from a list keeps its own environment",
       `Quick,
       test_projected_function_value_edit,
+    ),
+    test_case(
+      "A call casting its argument to labels does not cache the argument in place",
+      `Quick,
+      test_labeled_call_argument_value_edit,
     ),
     test_case(
       "Editing an ascription re-evaluates what it is pushed into",

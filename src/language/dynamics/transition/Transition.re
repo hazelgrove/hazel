@@ -199,11 +199,11 @@ let provenance_of_kind: step_kind => provenance =
    application. The same goes for a value already computed, when a step
    builds an expression around it that evaluates it once more: its closures
    are the program's functions, but their environments come from wherever
-   it was computed. An application through an ascribed function, a
-   projection from a list of labeled tuples and the lookup of a fixpoint do
-   that. No rule makes an AscriptionTypAp now, but it would be the same step
-   for a type function. For the steps that end in a value the answer is not
-   used. */
+   it was computed. An application through an ascribed function, casting a
+   stuck call's argument to labels, a projection from a list of labeled
+   tuples and the lookup of a fixpoint do that. No rule makes an
+   AscriptionTypAp now, but it would be the same step for a type function.
+   For the steps that end in a value the answer is not used. */
 let stays_in_place: step_kind => bool =
   fun
   | FunAp
@@ -590,7 +590,7 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr: Ap(dir, d1, d2) |> rewrap,
             side_effects: [],
-            kind: Ascription,
+            kind: AscriptionAp,
             is_value: false,
           })
         | None => Indet
