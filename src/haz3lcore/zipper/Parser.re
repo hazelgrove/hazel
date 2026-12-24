@@ -317,7 +317,8 @@ let to_pieces =
       c => {
         current_z := insert_char(current_z^, c);
         incr(chars_since_split);
-        if (chars_since_split^ >= min_segment_size && is_blank(line_ending(c))) {
+        if (chars_since_split^ >= min_segment_size
+            && is_blank(line_ending(c))) {
           switch (Option.bind(current_z^, ~f=split_settled(~root))) {
           | None => ()
           | Some((settled, z)) =>
