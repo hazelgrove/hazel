@@ -4550,6 +4550,32 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_sig_base_type_item_not_exported =
+  Alcotest.test_case(
+    "A signature type item naming a base type is not exported as a required member",
+    `Quick,
+    () => {
+      let prog = "type S = { type Int = Bool; let x : Int } in let m : S = { type Int = Bool; let x = 1 } in m.x";
+      let marks = marks_of(prog);
+      Alcotest.(check(bool))(
+        "no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+      Alcotest.(check(int))(
+        "only the two TPatShadowsType marks",
+        2,
+        List.length(marks),
+      );
+    },
+  );
+
 let test_proof_of_binding_scoping =
   Alcotest.test_case(
     "proof_of types resolve pattern, function-sugar, ModuleExp, and unit-tuple bindings like statics",
@@ -5129,6 +5155,7 @@ let tests = (
     test_misfit_ascription_with_open_signature_does_not_crash,
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
+    test_sig_base_type_item_not_exported,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

@@ -46,7 +46,10 @@ type sig_item_closed =
   /* Repeats an earlier member's name and kind; the first is the member. */
   | Duplicate(Sig.member)
   /* A `let` whose pattern names no member. */
-  | NotAName;
+  | NotAName
+  /* A `type` item naming a base type (e.g. `type Int = ...`): marked on its
+     pattern, binds and exports nothing. */
+  | BaseType;
 
 /* An item of a signature as written, its closed form, and the context it is
    read in: the one outside the signature extended with the earlier members. */
