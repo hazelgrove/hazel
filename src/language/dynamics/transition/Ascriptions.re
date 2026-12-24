@@ -354,7 +354,7 @@ let memo_depth = 1;
    it is cheaper than the type's hash, and the hash is taken only once:
    step is handed it (known_as) for the list arm, which stops at the first
    tail known to have the type. */
-let rec transition =
+let rec transition_at =
         (~recursive=false, ~depth=0, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(e, t) when recursive && depth <= memo_depth =>
@@ -375,7 +375,7 @@ and step =
     : option(DHExp.t) => {
   let recur_at = (depth: int, d: DHExp.t): DHExp.t =>
     if (recursive) {
-      transition(~recursive, ~depth, d) |> Option.value(~default=d);
+      transition_at(~recursive, ~depth, d) |> Option.value(~default=d);
     } else {
       d;
     };
@@ -422,7 +422,7 @@ and step =
           LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
         );
       !phys_equal(t'_unrolled, t') && is_lifted_at(met)
-        ? transition(~recursive, ~depth, e)
+        ? transition_at(~recursive, ~depth, e)
           |> Option.map(~f=e => recur_same(Asc(e, t) |> DHExp.fresh))
         : Some(
             recur_same(
@@ -436,11 +436,11 @@ and step =
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
          that already has the type comes back as itself. */
-      transition(~recursive, ~depth, Asc(e, t) |> DHExp.fresh)
+      transition_at(~recursive, ~depth, Asc(e, t) |> DHExp.fresh)
     /* At the type as written too: unrolled, the function would be put into a
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
-      transition(~recursive, ~depth, Asc(d, t) |> DHExp.fresh)
+      transition_at(~recursive, ~depth, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
@@ -748,8 +748,13 @@ and step =
   };
 };
 
+/* One step, as the evaluator takes it. The memo's knobs (~recursive,
+   ~depth) stay in this module: a depth past memo_depth would turn the memo
+   off without a sign. */
+let transition = (d: DHExp.t): option(DHExp.t) => transition_at(d);
+
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (transition(~recursive=true, d)) {
+  switch (transition_at(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };
