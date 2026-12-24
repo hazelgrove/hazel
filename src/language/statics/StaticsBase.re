@@ -644,6 +644,43 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
   go(~seen=[], ctx, ana, syn);
 };
 
+/* The type that the binder of a recursive `let` gives the names in it, where the
+   definition is of type `ty`: a type that is written on it, or on one of the
+   functions of a tuple, as it is written, and `ty` where none is. `p` is the
+   binder's elaboration, and `m` has its infos. */
+let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
+  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
+  | (Asc(_), _) =>
+    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+    | Some({ syn_ty, _ }) => syn_ty
+    /* Not written, but inserted by elaboration. */
+    | None => ty
+    }
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Prod(
+      List.map2_exn(tys, ps, ~f=(ty, p) =>
+        TupleEntry.map(
+          ty => binder_typ(ctx, m, ty, TupleEntry.value(p)),
+          ty,
+        )
+      ),
+    )
+    |> Typ.temp
+  /* No type is written on these. One written on a part of any but a tuple is
+     a cast of that part, and a tuple gets here only where the definition's type
+     has no entry for each of its own. */
+  | (
+      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
+      ListLit(_) |
+      Constructor(_) |
+      Cons(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) => ty
+  };
+
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
    the types written on the binder, which win where they conflict with it.
    Nothing else marked on the binder -- a label that is unexpected, repeated or
