@@ -528,6 +528,11 @@ let basic_tests = [
 
 /* Disconnected shards can print just like a complete tile. After retyping
    an opener, only the gaps left deliberately elsewhere should remain. */
+let missing_delimiters = (z): list(string) =>
+  Zipper.zip(z)
+  |> Segment.global_missing_shards
+  |> List.concat_map(~f=Tile.effective_label);
+
 let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
   test_case(
     name,
@@ -535,11 +540,12 @@ let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
     () => {
       let z = perform(Zipper.init(), acts);
       check(string, "text and caret", goal, printer(z));
-      let remaining =
-        Zipper.zip(z)
-        |> Segment.global_missing_shards
-        |> List.concat_map(~f=Tile.effective_label);
-      check(list(string), "missing delimiters", missing, remaining);
+      check(
+        list(string),
+        "missing delimiters",
+        missing,
+        missing_delimiters(z),
+      );
     },
   );
 
@@ -6791,55 +6797,80 @@ let retype = (opener: string): list(Action.t) => [
   ...string_to_ltr_actions(opener),
 ];
 
+/* Where something before it is gone, an opener can be another form, or just a
+ * word, as in the text read anew. Typing back what is gone makes it what it was,
+ * with its closer. */
+let retyped_as_another =
+    (~name, ~start, ~gone, ~past, ~opener, ~goal, ~missing) => {
+  let acts =
+    mk(start)
+    @ List.init(String.length(gone), ~f=_ => backspace)
+    @ mv_r(past)
+    @ retype(opener);
+  let whole = perform(Zipper.init(), mk(start));
+  [
+    test_reconnection(~name, ~acts, ~goal, ~missing),
+    test_reconnection(
+      ~name=name ++ ", then what is gone",
+      ~acts=acts @ mv_l(past) @ string_to_ltr_actions(gone),
+      ~goal=printer(whole),
+      ~missing=missing_delimiters(whole),
+    ),
+  ];
+};
+
+let retyped_as_another_tests =
+  List.concat([
+    retyped_as_another(
+      ~name="Retype a module's type past an unclosed paren",
+      ~start="{ let x = (1);¦ type T = Int }",
+      ~gone=");",
+      ~past=6,
+      ~opener="type",
+      ~goal="{ let x = (1 ~type¦ T = Int }",
+      ~missing=[")", "in"],
+    ),
+    retyped_as_another(
+      ~name="Retype a module's module past an unclosed paren",
+      ~start="{ let x = (1);¦ module M = {} }",
+      ~gone=");",
+      ~past=8,
+      ~opener="module",
+      ~goal="{ let x = (1~ module¦ M = {} }",
+      ~missing=[")", "in"],
+    ),
+    retyped_as_another(
+      ~name="Retype poly in a type missing its =",
+      ~start="type T =¦ poly A -> A",
+      ~gone="=",
+      ~past=6,
+      ~opener="poly",
+      ~goal="type T  ~poly¦~ A -> A",
+      ~missing=["=", "in"],
+    ),
+    retyped_as_another(
+      ~name="Retype rec in a type missing its =",
+      ~start="type T =¦ rec A -> A",
+      ~gone="=",
+      ~past=5,
+      ~opener="rec",
+      ~goal="type T  ~rec¦~ A -> A",
+      ~missing=["=", "in"],
+    ),
+    retyped_as_another(
+      ~name="Retype proof_of in a type missing its =",
+      ~start="type T =¦ proof_of 1 end",
+      ~gone="=",
+      ~past=10,
+      ~opener="proof_of",
+      ~goal="type T  ~proof_of¦~ 1 end?",
+      ~missing=["=", "in"],
+    ),
+  ]);
+
 /* A retyped opener takes back the closer that waits for it, though another
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
-  /* Read anew, these would be other forms where they stand, or none: `type`
-     that of an expression, with an `in`, and `poly` just a word. */
-  test_reconnection(
-    ~name="Retype a module's type past an unclosed paren",
-    ~acts=
-      mk("{ let x = (1);¦ type T = Int }")
-      @ [backspace, backspace]
-      @ mv_r(6)
-      @ retype("type"),
-    ~goal="{ let x = (1 ~type¦ T = Int }",
-    ~missing=[")"],
-  ),
-  test_reconnection(
-    ~name="Retype a module's module past an unclosed paren",
-    ~acts=
-      mk("{ let x = (1);¦ module M = {} }")
-      @ [backspace, backspace]
-      @ mv_r(8)
-      @ retype("module"),
-    ~goal="{ let x = (1~ module¦ M = {} }",
-    ~missing=[")"],
-  ),
-  test_reconnection(
-    ~name="Retype poly in a type missing its =",
-    ~acts=
-      mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
-    ~goal="type T ~ poly¦ A -> A",
-    ~missing=["=", "in"],
-  ),
-  test_reconnection(
-    ~name="Retype rec in a type missing its =",
-    ~acts=
-      mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
-    ~goal="type T ~ rec¦ A -> A",
-    ~missing=["=", "in"],
-  ),
-  test_reconnection(
-    ~name="Retype proof_of in a type missing its =",
-    ~acts=
-      mk("type T =¦ proof_of 1 end")
-      @ [backspace]
-      @ mv_r(10)
-      @ retype("proof_of"),
-    ~goal="type T ~ proof_of¦ 1 end",
-    ~missing=["=", "in"],
-  ),
   test_reconnection(
     ~name="Retype a rule's | past an unclosed paren, its case gone",
     ~acts=
@@ -7044,5 +7075,5 @@ let tests = [
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
   ("Editing.ShardMerge", shard_merge_tests),
-  ("Editing.RetypeOpener", retype_opener_tests),
+  ("Editing.RetypeOpener", retyped_as_another_tests @ retype_opener_tests),
 ];

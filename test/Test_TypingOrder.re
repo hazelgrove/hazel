@@ -1438,6 +1438,14 @@ type fault =
   | Stale_holes
   | Read_otherwise;
 
+let show_fault =
+  fun
+  | Raises(e) => "raises " ++ e
+  | Other_text(text) => "has the text " ++ text
+  | Stale_molds => "has a mold that is not that of its place"
+  | Stale_holes => "has other holes than it should"
+  | Read_otherwise => "is not read as the text read whole";
+
 /* What is wrong with a program just edited, whatever it says: broken or not,
    it has the text it should have, a term, and every tile the mold of its
    place. */
@@ -1832,7 +1840,10 @@ let no_faults = (~items, ~count, ~size, ~name) =>
     ~name,
     QCheck.make(gen_edit(~items, ~size), ~print=show_edit),
     ((text, edit)) =>
-    Option.is_none(fault_after(text, edit))
+    switch (fault_after(text, edit)) {
+    | None => true
+    | Some(fault) => QCheck.Test.fail_reportf("%s", show_fault(fault))
+    }
   );
 
 let no_fault_case = (text, edit) =>
@@ -2084,6 +2095,11 @@ let edits_out_of_order = [
   /* Completed: a child is split between two slots, or goes in brackets. */
   ("type t  a in 1", Complete_all(6)),
   ("let x : Int} in a", Complete_all(4)),
+  ("f(module M : let x : Int} = {1 in 1)", Wrap(8, 16, "{")),
+  (
+    "let x : {type t = Int} = let x = 1} in a{let x = 1; let x = 1}",
+    Wrap(20, 52, "["),
+  ),
 ];
 
 let edits = [

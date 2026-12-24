@@ -284,25 +284,46 @@ let rezip = (rs: t, seg: Segment.t): t => {
     )
   and count_in = (shards, children) =>
     List.length(shards) + List.sum((module Int), children, ~f=count);
-  let rec split = (n, pre, seg: Segment.t): Siblings.t =>
+  /* `n` tokens further, in `seg` after `pre` (reversed) */
+  let rec go = (n, ancestors, pre, seg: Segment.t): t =>
     switch (seg) {
     | [p, ...suf] when count([p]) <= n =>
-      split(n - count([p]), [p, ...pre], suf)
+      go(n - count([p]), ancestors, [p, ...pre], suf)
     | [Tile(t), ...suf] when n > 0 =>
-      split(n, pre, Tile.disassemble(t) @ suf)
+      into(n, [], t.children, ~t, ~sibs=(List.rev(pre), suf), ~ancestors)
     | []
-    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] => (
-        List.rev(pre),
-        seg,
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] => {
+        siblings: (List.rev(pre), seg),
+        ancestors,
+      }
+    }
+  /* As many further in `t`, after the children `kids_l` (reversed) */
+  and into = (n, kids_l, kids_r, ~t: Tile.t, ~sibs, ~ancestors) =>
+    switch (kids_r) {
+    | [] => failwith("Relatives.rezip: the caret is inside a delimiter")
+    | [kid, ...kids_r] when n > count(kid) + 1 =>
+      into(
+        n - 1 - count(kid),
+        [kid, ...kids_l],
+        kids_r,
+        ~t,
+        ~sibs,
+        ~ancestors,
       )
+    | [kid, ...kids_r] =>
+      let a: Ancestor.t = {
+        id: t.id,
+        form: t.form,
+        sort: t.sort,
+        shards: ListUtil.split_n(List.length(kids_l) + 1, t.shards),
+        children: (List.rev(kids_l), kids_r),
+      };
+      go(n - 1, [(a, sibs), ...ancestors], [], kid);
     };
   let before =
     List.sum((module Int), rs.ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
       count(pre) + count_in(fst(a.shards), fst(a.children))
     )
     + count(fst(rs.siblings));
-  reassemble({
-    siblings: split(before, [], seg),
-    ancestors: [],
-  });
+  go(before, [], [], seg);
 };

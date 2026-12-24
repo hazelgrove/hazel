@@ -21,7 +21,6 @@ let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_after: (t, t, Sort.t) => t;
 let with_form: (Tile.t, Form.t, Sort.t) => Tile.t;
-let is_unmolded: Tile.t => bool;
 let sort_after: (Sort.t, t) => Sort.t;
 let place_after: (Form.Expansion.place, t) => Form.Expansion.place;
 let place_inside: (Form.Expansion.place, Tile.t, int) => Form.Expansion.place;

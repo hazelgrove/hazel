@@ -119,6 +119,32 @@ let as_form = (t: Tile.t, (form, sort)): Segment.t => {
   [Piece.Tile(Segment.with_form(t, form, sort)), ...freed];
 };
 
+/* `seg` with an id of its own for each part of a form that is elsewhere than its
+ * beginning, where that is another form now: the `in` of a `let` that has got
+ * into a bracket and is a module's there. It is nobody's, as if the form had
+ * been deleted. */
+let part_strays = (start: place, seg: Segment.t): Segment.t => {
+  let whole = tiles(start, Id.Map.empty, seg);
+  let is_stray = (t: Tile.t) =>
+    !Tile.has_end(Left, t)
+    && Option.exists(Id.Map.find(whole, t.id), ~f=({ label, _ }) =>
+         label != Tile.label(t)
+       );
+  Segment.map_deep(
+    List.map(
+      ~f=
+        fun
+        | Piece.Tile(t) when is_stray(t) =>
+          Piece.Tile({
+            ...t,
+            id: Id.mk(),
+          })
+        | p => p,
+    ),
+    seg,
+  );
+};
+
 /* `seg` with those delimiters free that joined a form of its own since the edit.
  * They did while the forms were others: the `=` of the `let` joined the `module`
  * in `{module M : {type t = Int}; let x = 1}`, where the first `}` was typed last,
@@ -218,7 +244,8 @@ let rec choose =
     chosen,
     ~f=chosen => {
       let settled =
-        free_joined(~before, chosen)
+        part_strays(start, chosen)
+        |> free_joined(~before)
         |> Segment.presplit_orphans
         |> Segment.rescan
         |> Segment.reassemble
