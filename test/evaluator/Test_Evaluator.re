@@ -28,6 +28,7 @@ let tests =
     Test_DHExp.tests,
     Test_EvalCtx.tests,
     Test_Stepper.tests,
+    Test_StepSubstitution.tests,
     Test_StepperBase.tests,
     Test_Evaluator_Properties.tests,
     Test_Evaluator_Performance.tests,
