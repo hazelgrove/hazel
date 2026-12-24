@@ -29,6 +29,7 @@ let lets_wild:
   ExplainThisForm.group;
 let lets_int:
   (
+    ~lexeme: option(string),
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
     ~i: Bigint.t,
@@ -37,6 +38,7 @@ let lets_int:
   ExplainThisForm.group;
 let lets_sint:
   (
+    ~lexeme: option(string),
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
     ~i: int,
@@ -45,6 +47,7 @@ let lets_sint:
   ExplainThisForm.group;
 let lets_float:
   (
+    ~lexeme: option(string),
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
     ~f: float,

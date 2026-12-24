@@ -210,7 +210,9 @@ let function_intlit_exp_form = [
   space(),
   e,
 ];
-let function_intlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~i: Bigint.t): form => {
+let function_intlit_exp =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~i: Bigint.t)
+    : form => {
   id: function_intlit_exp_id,
   syntactic_form: function_intlit_exp_form,
   colorings: function_intlit_exp_coloring_ids(~pat_id, ~body_id),
@@ -219,7 +221,7 @@ let function_intlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~i: Bigint.t): form =>
     sprintf(
       "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      Bigint.to_string(i),
+      number_literal(~lexeme?, Int(i)),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -235,16 +237,17 @@ let function_sintlit_exp_form = [
   space(),
   e,
 ];
-let function_sintlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~i: int): form => {
+let function_sintlit_exp =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~i: int): form => {
   id: function_sintlit_exp_id,
   syntactic_form: function_sintlit_exp_form,
   colorings: function_sintlit_exp_coloring_ids(~pat_id, ~body_id),
   expandable_id: Some((Piece.id(p), [pat("SIntLit")])),
   explanation:
     sprintf(
-      "The only value that matches the [*argument pattern*](%s) is `%d`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      i,
+      number_literal(~lexeme?, SInt(i)),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -260,7 +263,8 @@ let function_floatlit_exp_form = [
   space(),
   e,
 ];
-let function_floatlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => {
+let function_floatlit_exp =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => {
   id: function_floatlit_exp_id,
   syntactic_form: function_floatlit_exp_form,
   colorings: function_floatlit_exp_coloring_ids(~pat_id, ~body_id),
@@ -269,7 +273,7 @@ let function_floatlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => 
     sprintf(
       "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      Language.Atom.to_literal(Float(f)),
+      number_literal(~lexeme?, Float(f)),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -684,24 +688,29 @@ let functions_wild = (~pat_id: Id.t, ~body_id: Id.t): group => {
   id: FunctionExp(Wild),
   forms: [function_wild_exp(~body_id), function_exp(~pat_id, ~body_id)],
 };
-let functions_int = (~pat_id: Id.t, ~body_id: Id.t, ~i: Bigint.t): group => {
+let functions_int =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~i: Bigint.t)
+    : group => {
   id: FunctionExp(Int),
   forms: [
-    function_intlit_exp(~pat_id, ~body_id, ~i),
+    function_intlit_exp(~lexeme, ~pat_id, ~body_id, ~i),
     function_exp(~pat_id, ~body_id),
   ],
 };
-let functions_sint = (~pat_id: Id.t, ~body_id: Id.t, ~i: int): group => {
+let functions_sint =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~i: int): group => {
   id: FunctionExp(SInt),
   forms: [
-    function_sintlit_exp(~pat_id, ~body_id, ~i),
+    function_sintlit_exp(~lexeme, ~pat_id, ~body_id, ~i),
     function_exp(~pat_id, ~body_id),
   ],
 };
-let functions_float = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): group => {
+let functions_float =
+    (~lexeme: option(string), ~pat_id: Id.t, ~body_id: Id.t, ~f: float)
+    : group => {
   id: FunctionExp(Float),
   forms: [
-    function_floatlit_exp(~pat_id, ~body_id, ~f),
+    function_floatlit_exp(~lexeme, ~pat_id, ~body_id, ~f),
     function_exp(~pat_id, ~body_id),
   ],
 };

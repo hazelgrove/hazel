@@ -862,8 +862,8 @@ let decide =
     message_single(ModuleKeywordDecl.single)
   | Some(InfoExp({ cls: Mod(_), _ })) => Prose("Module item")
   | Some(InfoExp({ user_term: term, _ })) =>
-    let rec get_message_exp = (term): decision =>
-      switch ((term: Exp.term)) {
+    let rec get_message_exp = (exp: Exp.t): decision =>
+      switch (exp.term) {
       | DrvQuote(_) =>
         Markdown(
           "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
@@ -891,11 +891,17 @@ let decide =
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
-      | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
-      | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
-      | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
+      | Atom(Int(i)) =>
+        get_message(TerminalExp.int_exps(~lexeme=?exp.annotation.lexeme, i))
+      | Atom(SInt(i)) =>
+        get_message(TerminalExp.sint_exps(~lexeme=?exp.annotation.lexeme, i))
+      | Atom(Float(f)) =>
+        get_message(
+          TerminalExp.float_exps(~lexeme=?exp.annotation.lexeme, f),
+        )
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
-      | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
+      | Atom(Nat(i)) =>
+        get_message(TerminalExp.nat_exps(~lexeme=?exp.annotation.lexeme, i))
       | ListLit(terms) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
@@ -946,17 +952,32 @@ let decide =
         | Atom(SInt(i)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_sint(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_sint(
+              ~lexeme=pat.annotation.lexeme,
+              ~pat_id,
+              ~body_id,
+              ~i,
+            ),
           )
         | Atom(Int(i) | Nat(i)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_int(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_int(
+              ~lexeme=pat.annotation.lexeme,
+              ~pat_id,
+              ~body_id,
+              ~i,
+            ),
           )
         | Atom(Float(f)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_float(~pat_id, ~body_id, ~f),
+            FunctionExp.functions_float(
+              ~lexeme=pat.annotation.lexeme,
+              ~pat_id,
+              ~body_id,
+              ~f,
+            ),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1125,17 +1146,35 @@ let decide =
         | Atom(Int(i) | Nat(i)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
+            LetExp.lets_int(
+              ~lexeme=pat.annotation.lexeme,
+              ~def_id,
+              ~pat_id,
+              ~i,
+              ~body_id,
+            ),
           )
         | Atom(SInt(i)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
+            LetExp.lets_sint(
+              ~lexeme=pat.annotation.lexeme,
+              ~def_id,
+              ~pat_id,
+              ~i,
+              ~body_id,
+            ),
           )
         | Atom(Float(f)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
+            LetExp.lets_float(
+              ~lexeme=pat.annotation.lexeme,
+              ~def_id,
+              ~pat_id,
+              ~f,
+              ~body_id,
+            ),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1367,7 +1406,7 @@ let decide =
       | Test(body) =>
         let body_id = IdTagged.rep_id(body);
         get_message(TestExp.tests(~body_id));
-      | Parens(term) => get_message_exp(term.term) // No Special message?
+      | Parens(inner) => get_message_exp(inner) // No Special message?
       | HintedTest(body, hint) =>
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
@@ -1453,17 +1492,21 @@ let decide =
       | Constructor(v, _) => get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
-      | Projector(_, e) => get_message_exp(e.term)
+      | Projector(_, e) => get_message_exp(e)
       };
-    get_message_exp(term.term);
+    get_message_exp(term);
   | Some(InfoPat({ user_term: term, _ })) =>
-    switch (bypass_parens_pat(term).term) {
+    let pat = bypass_parens_pat(term);
+    switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
-    | Atom(Int(i) | Nat(i)) => get_message(TerminalPat.intlit(i))
-    | Atom(SInt(i)) => get_message(TerminalPat.sintlit(i))
-    | Atom(Float(f)) => get_message(TerminalPat.floatlit(f))
+    | Atom(Int(i) | Nat(i)) =>
+      get_message(TerminalPat.intlit(~lexeme=?pat.annotation.lexeme, i))
+    | Atom(SInt(i)) =>
+      get_message(TerminalPat.sintlit(~lexeme=?pat.annotation.lexeme, i))
+    | Atom(Float(f)) =>
+      get_message(TerminalPat.floatlit(~lexeme=?pat.annotation.lexeme, f))
     | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)
@@ -1545,7 +1588,7 @@ let decide =
     | Projector(_) =>
       // Shouldn't be hit?
       NoDoc
-    }
+    };
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {

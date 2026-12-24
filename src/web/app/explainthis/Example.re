@@ -113,3 +113,49 @@ let mk_example = str =>
 
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
+
+let max_number_len = 40;
+
+let abbreviate_middle = (~max_len: int, s: string): string =>
+  if (String.length(s) <= max_len) {
+    s;
+  } else {
+    let keep = max_len - 1;
+    let head = (keep + 1) / 2;
+    let tail = keep - head;
+    String.prefix(s, head) ++ Token.ellipsis ++ String.suffix(s, tail);
+  };
+
+/* Spell a number literal as written (from its `lexeme` annotation when valid
+   for the atom) or canonically (`Atom.to_literal`, never scientific notation),
+   shortened in the middle past 40 characters so both ends stay visible. */
+let number_literal = (~lexeme=?, atom: Language.Atom.t): string => {
+  let canonical = Language.Atom.to_literal(atom);
+  let written =
+    switch (lexeme) {
+    | Some(l) =>
+      let valid =
+        switch (atom) {
+        | Int(i)
+        | Nat(i) =>
+          Token.is_int(l)
+          && Option.exists(Bigint.of_string_opt(l), ~f=Bigint.equal(i))
+        | SInt(i) =>
+          Token.is_int(l)
+          && Option.exists(Bigint.of_string_opt(l), ~f=v =>
+               Bigint.equal(v, Bigint.of_int(i))
+             )
+        | Float(f) =>
+          Token.is_float(l)
+          && Option.exists(
+               float_of_string_opt(l),
+               ~f=Util.FloatUtil.same(f),
+             )
+        | Bool(_)
+        | String(_) => false
+        };
+      valid ? l : canonical;
+    | None => canonical
+    };
+  abbreviate_middle(~max_len=max_number_len, written);
+};

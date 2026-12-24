@@ -36,45 +36,49 @@ let bool_exp = (b: bool): form => {
 };
 let bool_exps = (b: bool): group => singleton(bool_exp(b));
 
-let int_exp = (n: Bigint.t): form => {
+let int_exp = (~lexeme=?, n: Bigint.t): form => {
   id: IntExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
+  syntactic_form: [number_literal(~lexeme?, Int(n)) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A number literal.",
   examples: [],
 };
-let int_exps = (i: Bigint.t): group => singleton(int_exp(i));
+let int_exps = (~lexeme=?, i: Bigint.t): group =>
+  singleton(int_exp(~lexeme?, i));
 
-let sint_exp = (n: int): form => {
+let sint_exp = (~lexeme=?, n: int): form => {
   id: SIntExp,
-  syntactic_form: [n |> string_of_int |> exp],
+  syntactic_form: [number_literal(~lexeme?, SInt(n)) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A system integer literal.",
   examples: [],
 };
-let sint_exps = (i: int): group => singleton(sint_exp(i));
+let sint_exps = (~lexeme=?, i: int): group =>
+  singleton(sint_exp(~lexeme?, i));
 
-let nat_exp = (n: Bigint.t): form => {
+let nat_exp = (~lexeme=?, n: Bigint.t): form => {
   id: NatExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
+  syntactic_form: [number_literal(~lexeme?, Nat(n)) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A natural number literal.",
   examples: [],
 };
-let nat_exps = (i: Bigint.t): group => singleton(nat_exp(i));
+let nat_exps = (~lexeme=?, i: Bigint.t): group =>
+  singleton(nat_exp(~lexeme?, i));
 
-let float_exp = (f: float): form => {
+let float_exp = (~lexeme=?, f: float): form => {
   id: FloatExp,
-  syntactic_form: [Language.Atom.to_literal(Float(f)) |> exp],
+  syntactic_form: [number_literal(~lexeme?, Float(f)) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A floating-point literal.",
   examples: [],
 };
-let float_exps = (f: float): group => singleton(float_exp(f));
+let float_exps = (~lexeme=?, f: float): group =>
+  singleton(float_exp(~lexeme?, f));
 
 let string_exp = (s: string): form => {
   id: StringExp,
