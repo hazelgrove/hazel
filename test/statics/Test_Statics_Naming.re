@@ -741,6 +741,18 @@ let together_tests = [
     "[Pair]",
   ),
   together(
+    "What one name hides comes back when names disagree",
+    ~said="Other and Some are two names for Option(Pair(Int))",
+    "type Pair(a) = (a, a) in type Same = Option((Int, Int)) in type Some = Same in type Other = Option((Int, Int)) in let pair : Option(Pair(Int)) = None in let same : Same = None in let some : Some = None in let other : Other = None in",
+    [
+      "([some] @ [pair, same]) @ [other]",
+      "([pair] @ [some, same]) @ [other]",
+      "[some] @ ([pair, same] @ [other])",
+      "[other, same, pair, some]",
+    ],
+    "[Option(Pair(Int))]",
+  ),
+  together(
     "The names cannot be read here",
     "let it = (type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in [a, s]) in",
     ["it"],

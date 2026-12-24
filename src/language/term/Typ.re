@@ -8107,13 +8107,31 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
     /* All of [names], if the first of [others] is one of them: then what is
        called [others] is called the rest of them too. [both] makes one of a
        name of [names] and one of [others]. */
-    let leading_to = (~both, names, others) =>
-      Option.bind(List.hd(others), ~f=other =>
+    let leading_to = (~both, names, others) => {
+      /* From where they join on, both go through the same definitions: those
+         that have arguments have them of both. */
+      let rec joined = (names: list(IdTagged.IdTag.called), others) =>
+        switch (names) {
+        | [] => []
+        | [{ args: [], _ } as name, ...names] => [
+            name,
+            ...joined(names, others),
+          ]
+        | [name, ...names] =>
+          switch (split_at(others, ~find=both(name))) {
+          | Some((_, name, others)) => [name, ...joined(names, others)]
+          | None => [name, ...joined(names, others)]
+          }
+        };
+      switch (others) {
+      | [] => None
+      | [other, ...others] =>
         split_at(names, ~find=name => both(name, other))
         |> Option.map(~f=((before, name, after)) =>
-             before @ [name, ...after]
+             before @ [name, ...joined(after, others)]
            )
-      );
+      };
+    };
     let flipped = (b, a) => same_name(a, b);
     let names: IdTagged.IdTag.names =
       switch (names(~same=same_a, a), names(~same=same_b, b)) {
