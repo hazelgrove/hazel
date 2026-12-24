@@ -221,11 +221,13 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 15,762 nodes on 2026-12-24, with has_type (#2681): the rows and their
+     tails, once known to have the type, are not pushed through again.
+     21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_338, nodes);
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
