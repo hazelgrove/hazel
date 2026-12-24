@@ -302,10 +302,8 @@ let canonicalize_inner_unselect =
   | _ => z
   };
 
-/* Moves to the left side of the token with the given id,
- * then checks if it's indicated. If not, move one token
- * to the right. I believe but have not proved this
- * always results in the token being indicated  */
+/* Moves to the side of the tile with the given id where it is indicated: the
+ * left, or else the right. None if it is indicated at neither. */
 let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
@@ -319,9 +317,9 @@ let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
 };
 
 /* Moves to the tile with the given id: where it is indicated, which may be
- * inside its token. If it is a token of one character with a term right beside
- * it on both sides, like `+` in n+m, no position indicates it; then to its
- * right side. */
+ * inside its token. No position indicates a token of one character with a term
+ * right beside it on both sides, like `+` in n+m, nor the label of a
+ * projection; then one character into it, or past it if it has only one. */
 let jump_to_tile = (z: t, id: Id.t): option(t) =>
   switch (jump_to_id_indicated(z, id)) {
   | Some(z) => Some(z)
