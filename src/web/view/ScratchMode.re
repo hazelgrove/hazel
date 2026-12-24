@@ -1101,15 +1101,14 @@ module Selection = {
     | TextBox;
 
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Drv(s) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Drv(m) =>
-        Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
-      | Code(_) => selection
-      }
-    | Cell(_)
-    | TextBox => selection
+    switch (selection, List.nth_exn(model.scratchpads, model.current).kind) {
+    | (Cell(s), Code({ editor, _ })) =>
+      Cell(CellEditor.Selection.clamp(~selection=s, editor))
+    | (Drv(s), Drv(m)) =>
+      Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
+    | (Cell(_), Drv(_))
+    | (Drv(_), Code(_))
+    | (TextBox, _) => selection
     };
 
   let get_cursor_info =

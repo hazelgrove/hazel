@@ -575,6 +575,8 @@ module Update = {
           ~is_edited,
           model.editors,
         );
+      let selection =
+        Editors.Selection.clamp(~selection=model.selection, editors);
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor
@@ -585,7 +587,7 @@ module Update = {
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
             ~inject=_ => Ui_effect.Ignore,
-            ~selection=model.selection,
+            ~selection,
             editors,
           )
         );
@@ -600,10 +602,7 @@ module Update = {
          ExplainThis.decide, so computing the generic one unconditionally and then
          discarding it cost a full pass on every frame with a derivation focused. */
       let derivation_info =
-        Editors.Selection.get_derivation_info(
-          ~selection=model.selection,
-          editors,
-        );
+        Editors.Selection.get_derivation_info(~selection, editors);
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
@@ -632,6 +631,7 @@ module Update = {
         ...model,
         globals,
         editors,
+        selection,
       };
     });
   };

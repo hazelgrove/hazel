@@ -87,6 +87,7 @@ module Update: {
 module Selection: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (
       ~inject: Update.t => Ui_effect.t(unit),

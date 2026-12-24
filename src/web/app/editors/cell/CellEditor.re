@@ -185,6 +185,14 @@ module Selection = {
     | MainEditor
     | Result(EvalResult.Selection.t);
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | MainEditor => MainEditor
+    | Result(s) =>
+      EvalResult.Selection.is_valid(~selection=s, model.result)
+        ? selection : MainEditor
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {

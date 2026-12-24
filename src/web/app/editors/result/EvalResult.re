@@ -526,10 +526,30 @@ module Selection = {
     | Stepper(StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
 
+  /* The result editor is hidden on a failed evaluation even though the
+     previous result's editor stays cached in [display]. */
+  let is_valid = (~selection: t, mr: Model.t): bool =>
+    switch (selection, mr.display, Calc.get_value(mr.result)) {
+    | (
+        Evaluation(_),
+        Evaluation(Calculated(Some(_))),
+        ResultOk(_) | ResultPending(_),
+      ) =>
+      true
+    | (Evaluation(_), _, _) => false
+    | (Stepper(_), Stepper(_), _) => true
+    | (Stepper(_), _, _) => false
+    | (Theorems(_), _, _) => true
+    };
+
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
-    switch (selection, mr.display) {
-    | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
+    switch (selection, mr.display, Calc.get_value(mr.result)) {
+    | (
+        Evaluation(selection),
+        Evaluation(Calculated(Some((_, editor)))),
+        ResultOk(_) | ResultPending(_),
+      ) =>
       let+ ci =
         CodeSelectable.Selection.get_cursor_info(
           ~inject=x => inject(Update.EvalEditorAction(x)),
@@ -537,7 +557,7 @@ module Selection = {
           editor,
         );
       Update.EvalEditorAction(ci);
-    | (Stepper(focus), Stepper(s)) =>
+    | (Stepper(focus), Stepper(s), _) =>
       let+ ci =
         StepperView.Focus.get_cursor_info(
           ~inject=x => inject(Update.StepperAction(x)),
@@ -545,9 +565,9 @@ module Selection = {
           s,
         );
       Update.StepperAction(ci);
-    | (Evaluation(_), _) => Cursor.empty
-    | (Stepper(_), _) => Cursor.empty
-    | (Theorems(focus), _) =>
+    | (Evaluation(_), _, _) => Cursor.empty
+    | (Stepper(_), _, _) => Cursor.empty
+    | (Theorems(focus), _, _) =>
       let+ ci =
         Theorems.Focus.get_cursor_info(
           ~inject=x => inject(Update.TheoremsAction(x)),

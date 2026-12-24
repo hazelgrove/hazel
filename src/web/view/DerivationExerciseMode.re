@@ -570,7 +570,13 @@ module Selection = {
     switch (selection) {
     | TextBox => TextBox
     | InCell(pos, s) =>
-      InCell(DerivationExercise.farthest_pos(pos, model.editors), s)
+      let pos = DerivationExercise.farthest_pos(pos, model.editors);
+      let s =
+        switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+        | Some(cell) => CellEditor.Selection.clamp(~selection=s, cell)
+        | None => s
+        };
+      InCell(pos, s);
     };
 
   let get_cursor_info =

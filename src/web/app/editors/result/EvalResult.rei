@@ -71,6 +71,7 @@ module Selection: {
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
+  let is_valid: (~selection: t, Model.t) => bool;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

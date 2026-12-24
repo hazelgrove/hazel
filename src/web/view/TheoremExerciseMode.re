@@ -409,6 +409,17 @@ module Selection = {
     | Lemmas(CellEditor.Selection.t)
     | Theorem(CellEditor.Selection.t);
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | Prelude(s) =>
+      Prelude(CellEditor.Selection.clamp(~selection=s, model.cells.prelude))
+    | Lemmas(s) =>
+      Lemmas(CellEditor.Selection.clamp(~selection=s, model.cells.lemmas))
+    | Theorem(s) =>
+      Theorem(CellEditor.Selection.clamp(~selection=s, model.cells.theorem))
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Update.t) => {

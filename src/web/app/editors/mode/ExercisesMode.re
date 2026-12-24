@@ -517,16 +517,16 @@ module Selection = {
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Derivation(s) =>
-      switch (List.nth_exn(model.exercises, model.current)) {
-      | Derivation(e) =>
-        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
-      | Code(_)
-      | Theorem(_) => selection
-      }
-    | Code(_)
-    | TheoremExercise(_) => selection
+    switch (selection, List.nth_exn(model.exercises, model.current)) {
+    | (Code(s), Code(e)) =>
+      Code(CodeExerciseMode.Selection.clamp(~selection=s, e))
+    | (Derivation(s), Derivation(e)) =>
+      Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+    | (TheoremExercise(s), Theorem(e)) =>
+      TheoremExercise(TheoremExerciseMode.Selection.clamp(~selection=s, e))
+    | (Code(_), Derivation(_) | Theorem(_))
+    | (Derivation(_), Code(_) | Theorem(_))
+    | (TheoremExercise(_), Code(_) | Derivation(_)) => selection
     };
 
   let get_cursor_info =

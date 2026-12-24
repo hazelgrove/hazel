@@ -85,6 +85,127 @@ let check_status_and_editor =
   );
 };
 
+/* A cell evaluated synchronously to [ResultOk] so its result editor is cached
+   in [display], and a helper to push a new [ProgramResult] into it. */
+let cached_result_cell = (): Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 1") |> Option.value_exn;
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  Web.CellEditor.Model.mk(editor)
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=true, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let with_result =
+    (
+      result: Language.ProgramResult.t(Language.ProgramResult.inner),
+      cell: Web.CellEditor.Model.t,
+    )
+    : Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  Web.CellEditor.Update.update(
+    ~settings,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let check_hidden_result_selection = () => {
+  let cell_ok = cached_result_cell();
+  let cell_pending = with_result(ResultPending(Evaluating), cell_ok);
+  let cell_fail = with_result(ResultFail(Timeout), cell_pending);
+  let cursor_of = (cell: Web.CellEditor.Model.t) =>
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "ok result exposes cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_ok).editor),
+  );
+  check(
+    bool,
+    "pending result keeps cached cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_pending).editor),
+  );
+  let fail_cursor = cursor_of(cell_fail);
+  check(
+    bool,
+    "failed result hides cursor editor",
+    false,
+    Option.is_some(fail_cursor.editor),
+  );
+  check(
+    int,
+    "failed result exposes no contextual actions",
+    0,
+    List.length(fail_cursor.contextual_actions),
+  );
+  let scratch_with = (cell): Web.ScratchMode.Model.t => {
+    current: 0,
+    scratchpads: [
+      Web.ScratchMode.Scratchpad.mk_code(~name="S", ~editor=cell, ()),
+    ],
+  };
+  let eval_sel: Web.ScratchMode.Selection.t = Cell(Result(Evaluation()));
+  check(
+    string,
+    "clamp keeps selection during pending evaluation",
+    Web.ScratchMode.Selection.show(eval_sel),
+    Web.ScratchMode.Selection.clamp(
+      ~selection=eval_sel,
+      scratch_with(cell_pending),
+    )
+    |> Web.ScratchMode.Selection.show,
+  );
+  check(
+    string,
+    "clamp redirects hidden result selection to MainEditor on failure",
+    Web.ScratchMode.Selection.show(Cell(MainEditor)),
+    Web.ScratchMode.Selection.clamp(
+      ~selection=eval_sel,
+      scratch_with(cell_fail),
+    )
+    |> Web.ScratchMode.Selection.show,
+  );
+  let page: Web.Page.Model.t = {
+    globals: Web.Globals.Model.init(),
+    editors: Scratch(scratch_with(cell_pending)),
+    explain_this: Web.ExplainThisModel.init,
+    selection: Scratch(eval_sel),
+  };
+  let page' =
+    Web.Page.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Editors(
+        Scratch(
+          CellAction(ResultAction(UpdateResult(ResultFail(Timeout)))),
+        ),
+      ),
+      page,
+    ).
+      model;
+  check(
+    string,
+    "Page.Update redirects active result selection when evaluation fails",
+    Web.Editors.Selection.show(Scratch(Cell(MainEditor))),
+    Web.Editors.Selection.show(page'.selection),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -144,6 +265,11 @@ let tests = (
         ~status_classes=["pending", "pending-evaluating"],
         ResultPending(Evaluating),
       )
+    ),
+    test_case(
+      "a failed evaluation suppresses cursor info and redirects result selection",
+      `Quick,
+      check_hidden_result_selection,
     ),
   ],
 );

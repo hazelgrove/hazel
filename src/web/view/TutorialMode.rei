@@ -52,6 +52,7 @@ module Selection: {
   type t =
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
