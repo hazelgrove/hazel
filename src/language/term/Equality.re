@@ -100,7 +100,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
+  ignore_explicit_unlabelling: bool, // an entry `_ = e` ≈ the entry `e`
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -171,12 +171,6 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
-        when ignore_explicit_unlabelling =>
-      exp'(e1, e2)
-    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
-        when ignore_explicit_unlabelling =>
-      exp'(e1, e2)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -374,12 +368,12 @@ let equality =
     | (Deferral(_), _) => false
     | (Atom(c1), Atom(c2)) => Atom.equal(c1, c2)
     | (Atom(_), _) => false
-    | (Label(l1), Label(l2)) => String.equal(l1, l2)
-    | (Label(_), _) => false
+    | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2)
+    | (LabelLit(_), _) => false
     | (LivelitName(s1), LivelitName(s2)) => String.equal(s1, s2)
     | (LivelitName(_), _) => false
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      List.equal(exp', xs1, xs2)
+      List.equal(tuple_entry(alphas_exp, alphas_typ, exp'), xs1, xs2)
     | (Tuple(_), _) => false
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
       List.equal(exp', xs1, xs2)
@@ -393,7 +387,8 @@ let equality =
     | (TypAp(_, _), _) => false
     | (DeferredAp(e1, es1), DeferredAp(e2, es2))
         when List.length(es1) == List.length(es2) =>
-      exp'(e1, e2) && List.equal(exp', es1, es2)
+      exp'(e1, e2)
+      && List.equal(tuple_entry(alphas_exp, alphas_typ, exp'), es1, es2)
     | (DeferredAp(_, _), _) => false
     | (If(e11, e12, e13), If(e21, e22, e23)) =>
       exp'(e11, e21) && exp'(e12, e22) && exp'(e13, e23)
@@ -405,12 +400,8 @@ let equality =
     | (HintedTest(e1, e2), HintedTest(e3, e4)) =>
       exp'(e1, e3) && exp'(e2, e4)
     | (HintedTest(_, _), _) => false
-    | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
-      exp'(label1, label2) && exp'(d1', d2')
-    | (TupLabel(_, _), _) => false
-    | (ExplicitNonlabel, ExplicitNonlabel) => true
-    | (ExplicitNonlabel, _) => false
-    | (Dot(e11, e12), Dot(e21, e22)) => exp'(e11, e21) && exp'(e12, e22)
+    | (Dot(e1, l1), Dot(e2, l2)) =>
+      exp'(e1, e2) && label(alphas_exp, alphas_typ, l1, l2)
     | (Dot(_, _), _) => false
     | (TupleExtension(e1, e2), TupleExtension(e1', e2')) =>
       exp'(e1, e1') && exp'(e2, e2')
@@ -547,12 +538,6 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
-    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
-        when ignore_explicit_unlabelling =>
-      pat'(x, p2)
-    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
-        when ignore_explicit_unlabelling =>
-      pat'(p1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -611,12 +596,17 @@ let equality =
     | (Wild, _) => None
     | (Atom(c1), Atom(c2)) when Atom.equal(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
-    | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
-    | (Label(_), _) => None
+    | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) =>
+      Some(Alphas.empty)
+    | (LabelLit(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
       OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
-          pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
+          /* the values bind; the labels only have to agree */
+          tuple_entry(alphas_exp, alphas_typ, (_, _) => true, x, y)
+            ? pat'(TupleEntry.value(x), TupleEntry.value(y))
+              |> Option.map(~f=Alphas.combine(_, alphas))
+            : None,
         List.zip_exn(xs1, xs2),
         Alphas.empty,
       )
@@ -635,14 +625,6 @@ let equality =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
-    | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(label1, label2);
-      let* alphas2 = pat'(d1', d2');
-      Some(Alphas.combine(alphas2, alphas1));
-    | (TupLabel(_, _), _) => None
-    | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
-    | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
@@ -671,12 +653,6 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
-        when ignore_explicit_unlabelling =>
-      typ'(t1, t2)
-    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
-        when ignore_explicit_unlabelling =>
-      typ'(t1, t2)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => typ'(x, y)
@@ -733,7 +709,13 @@ let equality =
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-      List.equal(typ', tys1, tys2)
+      List.equal(
+        (ty1, ty2) =>
+          TupleEntry.both_or_neither_open(ty1, ty2)
+          && tuple_entry(alphas_exp, alphas_typ, typ', ty1, ty2),
+        tys1,
+        tys2,
+      )
     | (Prod(_), _) => false
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
@@ -742,13 +724,8 @@ let equality =
       /* Does not normalize the types. */
       ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
-    | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
-      typ'(label1, label2) && typ'(t1', t2')
-    | (TupLabel(_, _), _) => false
-    | (ExplicitNonlabel, ExplicitNonlabel) => true
-    | (ExplicitNonlabel, _) => false
-    | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
-      typ'(t1, t1') && typ'(t2, t2')
+    | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
+      typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
     | (ProdProjection(_), _) => false
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
@@ -824,6 +801,73 @@ let equality =
       | _ => None
       }
     | (Asc(_, _), _) => None
+    };
+  }
+  /* With ignore_explicit_unlabelling, `_ = e` equals plain `e` */
+  and tuple_entry
+      :
+          'e.
+          (
+            Alphas.t(string),
+            Alphas.t(TyVar.t),
+            ('e, 'e) => bool,
+            Grammar.tuple_entry(IdTagged.IdTag.t, 'e),
+            Grammar.tuple_entry(IdTagged.IdTag.t, 'e)
+          ) =>
+          bool
+         =
+      (alphas_exp, alphas_typ, value, entry1, entry2) => {
+    let normalize =
+      fun
+      | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v)
+          when ignore_explicit_unlabelling =>
+        Grammar.Unlabeled(v)
+      | Labeled(
+          _,
+          {
+            term:
+              ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
+              MultiHole(_),
+            _,
+          },
+          _,
+        ) as entry
+      | Unlabeled(_) as entry => entry;
+    switch (normalize(entry1), normalize(entry2)) {
+    | (Labeled(_, l1, v1), Labeled(_, l2, v2)) =>
+      label(alphas_exp, alphas_typ, l1, l2) && value(v1, v2)
+    | (Labeled(_), _) => false
+    | (Unlabeled(v1), Unlabeled(v2)) => value(v1, v2)
+    | (Unlabeled(_), _) => false
+    };
+  }
+  and label =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        l1: TermBase.Label.t,
+        l2: TermBase.Label.t,
+      )
+      : bool => {
+    switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
+    | (
+        EmptyHole | Invalid(_) | MultiHole(_),
+        EmptyHole | Invalid(_) | MultiHole(_),
+      )
+        when ignore_unknown_provenance =>
+      true
+    | (Label(s1), Label(s2)) => String.equal(s1, s2)
+    | (Label(_), _) => false
+    | (ExplicitNonlabel, ExplicitNonlabel) => true
+    | (ExplicitNonlabel, _) => false
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(xs1, xs2, ~f=any(alphas_exp, alphas_typ))
+    | (MultiHole(_), _) => false
     };
   }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
@@ -935,6 +979,8 @@ let equality =
     | (MPat(mp1), MPat(mp2)) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
     | (MPat(_), _) => false
+    | (Label(l1), Label(l2)) => label(alphas_exp, alphas_typ, l1, l2)
+    | (Label(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => drv_equal(d1, d2)
@@ -1037,6 +1083,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Label(_)
     | Any () => continue(a)
     };
   let _ =
@@ -1049,6 +1096,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_label=f,
       ~f_any,
       any,
     );
