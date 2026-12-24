@@ -24,7 +24,9 @@
 
 (rule
  (alias scaling)
- (deps count_work.js)
+ (deps
+  count_work.js
+  (env_var NODE_OPTIONS))
  (action
   (run node %{dep:run.js} %{dep:scaling.bc.js})))
 

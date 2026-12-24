@@ -157,7 +157,11 @@
 
 (cram
  (applies_to test_slow_parse)
- (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js %{bin:node}))
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS)))
 
 ; The script tests that test-quick runs; runtest finds them by itself.
 
@@ -178,6 +182,7 @@
   dune
   ../run_tests
   %{bin:node}
+  (env_var NODE_OPTIONS)
   ../src/web/www/index.html
   ../src/web/www/prebundle.js)
  (action
