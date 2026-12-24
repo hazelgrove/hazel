@@ -2058,7 +2058,9 @@ and uexp_to_info_map =
               List.map(~f=Info.exp_probe_targets, args_infos),
             );
           let ty_in' =
-            List.zip_exn(ty_ins, args)
+            /* The slots left open are the deferrals of the elaboration, where
+               a stray `_` is a hole: it is given, not asked for. */
+            List.zip_exn(ty_ins, args_elabs)
             |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
             |> List.map(~f=fst)
             |> (
