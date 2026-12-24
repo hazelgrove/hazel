@@ -1011,6 +1011,34 @@ let test_sig_items_do_not_name_types_below =
     {|type S = {let x : T; type T = Bool} in 1|},
   );
 
+let test_sig_shadowing_does_not_capture_outer_poly =
+  reports_errors(
+    1,
+    "A signature's type member does not capture a type parameter around it that an earlier member names",
+    {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { let x = (true, "hi") } in (f@<Int>).x|},
+  );
+
+let test_sig_shadowing_does_not_capture_outer_sig_member =
+  fully_consistent_typecheck(
+    "A signature's type member does not capture one of the signature around it that an earlier member names",
+    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { let n = { let x = 1 } } in m.n.x + 1|},
+    Some(int()),
+  );
+
+let test_sig_unbound_not_captured_by_later_member =
+  reports_errors(
+    1,
+    "A name that a signature's type member leaves unbound is not one declared below it",
+    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+  );
+
+let test_sig_recursive_sig_member =
+  reports_errors(
+    1,
+    "A signature's type member that is a signature may name itself",
+    {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1280,6 +1308,10 @@ let tests = (
     test_sig_type_members_by_definition,
     test_sig_items_name_types_above,
     test_sig_items_do_not_name_types_below,
+    test_sig_shadowing_does_not_capture_outer_poly,
+    test_sig_shadowing_does_not_capture_outer_sig_member,
+    test_sig_unbound_not_captured_by_later_member,
+    test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
     test_nested_module_type_keeps_enclosing_item,

@@ -2058,11 +2058,15 @@ let sig_type_member = (tp: TPat.t, def: t): option((TPat.t, t)) => {
   let tp = TPat.unwrap_parens(tp);
   let named = (head, def) =>
     TPat.head_name_of(head)
-    |> Option.map(~f=_ =>
-         switch (recursive_def(head, def)) {
-         | Plain => (head, def)
-         | Recursive(def) => (head, def)
-         }
+    |> Option.bind(~f=name =>
+         Ctx.is_base_typ(name)
+           ? None
+           : Some(
+               switch (recursive_def(head, def)) {
+               | Plain => (head, def)
+               | Recursive(def) => (head, def)
+               },
+             )
        );
   switch (tp.term) {
   | Var(_) => named(tp, def)
@@ -2152,9 +2156,8 @@ and sig_fields = (ctx, items: list(TermBase.Sig.t)): list(t) => {
              ),
         )
       | SigType(tp, def) => (
-          Option.to_list(sig_type_member(tp, def))
-          |> List.map(~f=((tp, def)) => (tp, inside(members, def)))
-          |> (member => member @ members),
+          Option.to_list(sig_type_member(tp, desugar_sig(ctx, def)))
+          @ members,
           None,
         )
       | Invalid(_)
