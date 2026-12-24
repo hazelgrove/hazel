@@ -433,6 +433,15 @@ f(fun (r : R) -> 1)|},
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),
+  cast_case(
+    "a constructor used as a function keeps an unrolled one-field tuple cast",
+    ~expect="42",
+    {|type R = (a = R -> Int) in type S = + C(R) in
+let c1 : R -> S = C in
+let c2 : (a = R -> Int) -> S = (c1 : ?) in
+let v : S = (c2 : ?)(fun (r : R) -> 42) in
+case v | C(x) => x.a(x) end|},
+  ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */
   test_case(
