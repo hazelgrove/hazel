@@ -211,6 +211,63 @@ let theorem_exercise = () => {
   );
 };
 
+/* ExplainThis embeds locked cells for fenced Hazel code blocks in markdown
+   (mk_translation_doc) and for sidebar examples (example_view). Both opt out
+   with ~lines=false because they are embedded snippets, not program cells. */
+let explain_this_snippets = () => {
+  let g = globals(~line_numbers=true);
+  let (md_nodes, _) =
+    Web.ExplainThis.mk_translation(
+      ~globals=g,
+      ~inject=_ => Ui_effect.Ignore,
+      "```hazel\n1 + 2\n```",
+    );
+  let md_nodes = List.map(md_nodes, ~f=H.unsafe_convert_exn);
+  check(
+    bool,
+    "fenced hazel markdown block renders a cell editor",
+    true,
+    List.exists(md_nodes, ~f=has_class_in_tree("code-editor")),
+  );
+  check(
+    bool,
+    "fenced hazel markdown block does not show line numbers",
+    false,
+    List.exists(md_nodes, ~f=has_line_numbers),
+  );
+  let exp = Option.value_exn(Haz3lcore.Parser.to_term("f(1)", ~root=Exp));
+  let (info_map, _) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(Some(Language.Operators.default_mode)),
+      exp,
+    );
+  let cursor = Util.Id.Map.find(info_map, Language.Exp.rep_id(exp));
+  let sidebar =
+    Web.ExplainThis.view(
+      ~globals=g,
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=Web.ExplainThisModel.init,
+      {
+        cursor,
+        deduction: None,
+      },
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "ExplainThis sidebar renders example cells",
+    true,
+    has_class_in_tree("example", sidebar),
+  );
+  check(
+    bool,
+    "ExplainThis sidebar examples do not show line numbers",
+    false,
+    has_line_numbers(sidebar),
+  );
+};
+
 let tests = (
   "LineNumbers",
   [
@@ -226,5 +283,6 @@ let tests = (
       `Quick,
       theorem_exercise,
     ),
+    test_case("ExplainThis snippets opt out", `Quick, explain_this_snippets),
   ],
 );
