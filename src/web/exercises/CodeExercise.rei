@@ -117,6 +117,8 @@ let get_stitched: (pos, stitched('a)) => 'a;
 let map2_stitched:
   ((pos, 'a, 'b) => 'c, stitched('a), stitched('b)) => stitched('c);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
+/* The editors, each from the cell at its own position. */
+let unstitch: (p('a), stitched('a)) => p('a);
 let stitch_term: p(Haz3lcore.Editor.t) => stitched(TermItem.t);
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;

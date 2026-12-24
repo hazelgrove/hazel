@@ -18,6 +18,7 @@ let suites =
       Test_SaveLeft.tests,
       Test_ApiKey.tests,
       Test_ResetExercise.tests,
+      Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,

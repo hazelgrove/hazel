@@ -482,6 +482,98 @@ in apply(add(_, 10), 5)|},
     },
   ),
   test_case(
+    "A call at the top level names its function and argument, through a type",
+    `Quick,
+    () => {
+      let call =
+        get_all_samples(
+          {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let p = mk(1) in
+^^probe(p(5))|},
+        )
+        |> List.hd_exn;
+      check(
+        pair(option(string), bool),
+        "add, with its argument",
+        (Some("add"), true),
+        (Option.bind(call.frame, ~f=f => f.name), Option.is_some(call.args)),
+      );
+    },
+  ),
+  test_case(
+    "A partial application's call is one frame, with the argument given there",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let add = fun (a, b) -> ^^probe(a + b) in
+let p = add(10, _) in
+^^probe(p(5))|},
+        );
+      let in_call =
+        List.filter(samples, ~f=(s: Sample.t) =>
+          !List.is_empty(s.call_stack)
+        );
+      let call =
+        List.find_exn(samples, ~f=(s: Sample.t) =>
+          List.is_empty(s.call_stack)
+        );
+      check(
+        list(int),
+        "one frame around a + b",
+        [1],
+        List.map(in_call, ~f=(s: Sample.t) => List.length(s.call_stack)),
+      );
+      check(
+        list(bool),
+        "of the call p(5)",
+        [true],
+        List.map(in_call, ~f=(s: Sample.t) =>
+          Option.equal(
+            CallStack.equal,
+            Some(s.call_stack),
+            Sample.call_of(call),
+          )
+        ),
+      );
+      check(
+        option(string),
+        "its argument",
+        Some("5"),
+        switch (call.args) {
+        | Some(Val(arg)) =>
+          Some(Test_Evaluator_Probes.format_sample_value(arg))
+        | Some(Opaque)
+        | None => None
+        },
+      );
+    },
+  ),
+  test_case(
+    "Applying a partial application is no call if no function is entered",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "a constructor",
+          "type T = + Pair(Int, Int) in let mk = Pair(1, _) in ^^probe(mk(2))",
+        ),
+        ("no match", "let f = fun 1 -> 2 in let p = f(_) in ^^probe(p(3))"),
+      ],
+      ~f=((name, code)) => {
+        let sample = List.hd_exn(get_all_samples(code));
+        check(
+          pair(bool, bool),
+          name,
+          (false, false),
+          (Option.is_some(sample.frame), Option.is_some(sample.args)),
+        );
+      },
+    )
+  ),
+  test_case(
     "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
     `Quick,
     () => {
@@ -542,6 +634,66 @@ go(3)|},
         );
       check(int, "three recursive probe hits", 3, List.length(samples));
     },
+  ),
+  test_case(
+    "An argument evaluated once has one sample, however it is applied",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let p = f(_) in p(^^probe(5))",
+        "let p: Int -> Int = f(_) in p(^^probe(5))",
+        "let p = f(_) in p((^^probe(5), 6))",
+        "let p = add(_, _) in p(^^probe(1), 2)",
+        /* applied twice, but evaluated where it is written */
+        "let p = add(^^probe(10), _) in p(1); p(2)",
+        /* in the function that is an argument: when that is called */
+        "let p = f(_) in p(fun x -> ^^probe(x))(1)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let f = fun x -> x in let add = fun (a, b) -> a + b in " ++ code,
+          ),
+        ),
+      )
+    )
+  ),
+  test_case(
+    "Nor has it another where a stuck call casts it to show labels", `Quick, () =>
+    List.iter(
+      [
+        "g((^^probe(1), 2))",
+        "g(^^probe(1), 2)",
+        "g(^^probe((1, 2)))",
+        "g(^^probe(h(1)), 2)",
+        "^^probe(g(1, 2))",
+        "^^probe(g)(1, 2)",
+        /* the body of a call in the argument runs once */
+        "let k = fun z -> ^^probe(z) in g(k(1), 2)",
+        /* a tuple of the wrong size, or with the wrong labels */
+        "g(^^probe(1), 2, 3)",
+        "g(a=^^probe(1), c=2)",
+        /* the call goes on, with an argument that needs no cast */
+        "g(a=^^probe(1), b=2)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let h = fun z -> z in let f = fun (a=x : Int, b=y : Int) -> x in let g : ? = f in "
+            ++ code,
+          ),
+        ),
+      )
+    )
   ),
 ];
 
