@@ -681,6 +681,34 @@ let tests = [
           ],
         )
       ),
+      test_case(
+        "a path is shown only where its root is read as it was",
+        `Quick,
+        () => {
+          reports(
+            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type Int",
+          );
+          check_has(
+            "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
+            "Expecting type Bool but got inconsistent type M.T",
+          );
+        },
+      ),
+      test_case(
+        "a type of a module that one in the signature hides is written out",
+        `Quick,
+        () => {
+          reports(
+            "module M = { type T = Int } in let v : M.T = 1 in let bad : Int = { module M = { type T = Bool }; let y = v } in bad",
+            "{ module M:{ type T = Bool }; let y:Int }",
+          );
+          reports(
+            "module Outer = { module M = { type T = Int }; let v : M.T = 1; module Inner = { module M = { type T = Bool }; let y = v } } in let bad : Int = Outer in bad",
+            "module Inner:{ module M:{ type T = Bool }; let y:Int }",
+          );
+        },
+      ),
     ],
   ),
 ];

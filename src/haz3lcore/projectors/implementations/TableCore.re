@@ -216,10 +216,16 @@ let extract_entry =
 
 /* Peel Parens and push outer Asc wrappers into the tuple so labeled
  * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
+ * how it adds ascriptions to list rows. The rows are as written, and evaluation
+ * reads closed signatures only. */
 let rec normalize_row = (e: Exp.t): Exp.t =>
   switch (e.term) {
   | Parens(inner) => normalize_row(inner)
+  | Asc(inner, ty) when Typ.has_open_sig(ty) =>
+    normalize_row({
+      ...e,
+      term: Asc(inner, TypeDecl.close(Ctx.empty, ty)),
+    })
   | Asc(_, _) =>
     let stepped = Ascriptions.transition_multiple(e);
     phys_equal(stepped, e) ? e : normalize_row(stepped);

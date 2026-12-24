@@ -432,8 +432,50 @@ let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
 let is_module_literal = (e: Exp.t): bool =>
   switch (Exp.strip_wrappers(e).term) {
   | Module(_) => true
-  /* No other form has its members written out. */
-  | _ => false
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => false
   };
 
 /* A literal in a branch is as much written where the type is expected as one

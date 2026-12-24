@@ -451,10 +451,10 @@ let qcheck_elab_term_ids_in_user_term_disabled =
 
 /* Each program under two type aliases of the names it uses, an expression also
    in a `proof_of` type, checked against a type from outside. */
-let qcheck_types_resolved =
+let qcheck_types_resolved = (~name, ~count) =>
   QCheck.Test.make(
-    ~name="Statics resolves every type to the bindings it names",
-    ~count=300,
+    ~name,
+    ~count,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_exp(~minimal_idents=true, 10),
@@ -707,7 +707,20 @@ let recursive_equality_checks =
 let tests = (
   "Statics.Properties",
   [
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_types_resolved),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names",
+        ~count=60,
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names, more",
+        ~count=3000,
+      ),
+    ),
     module_interface_preservation,
     multihole_type_exclusion,
     analytic_expectation_regressions,

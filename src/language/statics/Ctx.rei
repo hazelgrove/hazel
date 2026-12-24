@@ -107,6 +107,9 @@ let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
    neither hides the other where only that one [leads] on. */
 let lookup_root_in_term:
   (~leads: entry => bool, t, TyVar.t) => option(TyVar.t);
+/* The same for a name as it is written, among the names as they are written. */
+let lookup_root_as_written:
+  (~leads: entry => bool, t, string) => option(TyVar.t);
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;

@@ -86,7 +86,7 @@ let kept_tests = [
   kept(
     "A name at arguments, themselves by name",
     "type T = Int in type Tag(a) = Bool in type R(a, b) = (a, b) in let it : (Tag(T), R(T, Bool)) = ? in it",
-    ["Tag(Int)", "R(Int, Bool)", "T"],
+    ["Tag(T)", "R(Int, Bool)", "T"],
   ),
   kept(
     "A recursive family at an argument",
@@ -919,7 +919,7 @@ let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
   List.exists(Typ.free_vars(ty), ~f=x =>
     String.equal(TyVar.written(x), name)
     && (
-      !Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x))
+      !Option.exists(Typ.read_in(~as_root=false, ctx, x), ~f=TyVar.equal(x))
       || has_type_member(ty, name)
     )
     && (

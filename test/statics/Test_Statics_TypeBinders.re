@@ -235,6 +235,27 @@ let tests = (
         check(list(string), "elaborated", [], errors_of(elab));
       },
     ),
+    /* [statics] fails on a type that is not resolved. */
+    test_case(
+      "the type of a theorem and of a proof names the types above it",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = Int in theorem p = (1 : T) == 1 in p",
+          "type T = Int in proof_object (1 : T) == 1 end",
+        ],
+        ~f=src =>
+        check(
+          list(string),
+          src,
+          [],
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show),
+        )
+      )
+    ),
     test_case(
       "a module in a proof_of shadows an outer type of its name",
       `Quick,
@@ -248,6 +269,9 @@ let tests = (
             "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
             "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let (x=m) = (x={ type T = Bool; let x = true }) in (true : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
+            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",

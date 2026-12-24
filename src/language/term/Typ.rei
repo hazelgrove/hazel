@@ -200,6 +200,16 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    remembered for a type by its hash has none, as they are not in the hash. */
 let nameless: t => t;
 
+/* Whether a signature in it has a hole item, which could declare anything. */
+let has_hole_item: t => bool;
+
+/* `{ ? }`, the type of a module of which nothing is known. */
+let any_module: t;
+let is_any_module: t => bool;
+
+/* Whether a signature other than `{ ? }` is in it. */
+let knows_a_module: t => bool;
+
 /* A binder, or a group of them, and its scope, with each variable that would
    capture one free in what is substituted for [x] in the scope renamed. The
    scope is a type in [subst], and an expression in DHExp.ty_subst: [subst]
@@ -355,12 +365,22 @@ let project: (t, list(string)) => t;
    signatures: its references to members lead as much further out. */
 let further_in: (~by: int, t) => t;
 
+/* The value that an item of a signature declares, and the id of the pattern that
+   names it: its place, which paths in the items after it start at. */
+let declared_value: Sig.t => option((string, Id.t));
+
 /* The binding that the written name of a variable means where a ctx is in
-   scope: another than the variable's own, if a later one has its name. */
-let read_in: (Ctx.t, TyVar.t) => option(TyVar.t);
+   scope: another than the variable's own, if a later one has its name. It is
+   the newest type of that name, or what a path that starts with it does
+   (resolve_vars). */
+let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
 
 /* A ctx with the variables a binder binds, for reading the type under it. */
 let bind_shown: (Ctx.t, TPat.t) => Ctx.t;
+/* The same for the declaration of the alias [tp]: the ctx of its definition,
+   and that below it. */
+let bind_shown_alias:
+  (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it: [f_binder] gives ctx in the scope
@@ -682,14 +702,15 @@ let recursive_def: (TPat.t, t) => alias_def;
    two recursive families whose comparison does not end within it do not
    meet. With `labels_known`, there is no meet while it is not known whether
    the labels of two products fit: a label hole could be filled so that they
-   do not. Two products with the same labels fit, also where one is a hole: it
-   is taken to be the same hole in both, as in a type that is used twice. Two
-   signatures meet when they have the same members, in any order, but for those
-   a hole among the other's items stands for, and the types of each meet, read
-   on their own; the meet lists the first one's members in its order. */
+   do not. A hole that is written the same at one place of both is one hole
+   (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
+   have the same members, in any order, but for those a hole among the other's
+   items stands for, and the types of each meet, read on their own; the meet
+   lists the first one's members in its order. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
 /* Each `?` that asks for synthesis made one that is not known */
+let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
 /* REQUIRES NORMALIZED TYPES

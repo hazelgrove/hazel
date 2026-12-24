@@ -1563,6 +1563,30 @@ let tests = (
       },
     ),
     test_case(
+      "a member that a signature has already is an error at the second",
+      `Quick,
+      () =>
+      switch (
+        find(
+          infos("type S = { let x : Int; module x : Int } in 1"),
+          ~f=Info.is_error,
+        )
+      ) {
+      | InfoSig(_) as info =>
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Virtual_dom.Vdom.Effect.Ignore, info),
+          );
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["Member", "x", "is declared more than once"], shown),
+        );
+      | info => failf("expected a member, found %s", Info.class_of(info))
+      }
+    ),
+    test_case(
       "an alias's name and its whole head show one kind",
       `Quick,
       () => {

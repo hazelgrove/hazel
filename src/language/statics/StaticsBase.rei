@@ -69,6 +69,10 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+/* An expression of the given type where [ana] is expected, if that leaves unknown
+   what the members of a module are: the type it has there, and the expression cast
+   to it, for evaluation to know. */
+let at_unknown: (Ctx.t, ~ana: Typ.t, Exp.t, Typ.t) => option((Typ.t, Exp.t));
 let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;

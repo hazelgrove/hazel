@@ -123,9 +123,14 @@ let kind_of_judged = (~forms, ctx, ty) =>
     ty,
   );
 
+/* The `?` for a written type of which nothing is known: a hole, as a `?` that
+   is written is one. An internal unknown says that nobody wrote a type, and at
+   a `let` statics would then read the definition as if it had no annotation. */
+let written_unknown: Typ.term = Unknown(Hole(EmptyHole));
+
 /* The type function [ty] names, at `?` for each of its arguments, whatever
    arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
-   by a `?` (Typ.ill_kinded). A plain `?` if [ty] names no type function. [ty]
+   by a `?` (Typ.ill_kinded). Just `?` if [ty] names no type function. [ty]
    is judged. */
 let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let rec callee = (ty: Typ.t): Typ.t =>
@@ -171,7 +176,7 @@ let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   switch (kind_of_judged(~forms, ctx, fn)) {
   | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
   | Type
-  | Unknown => Unknown(Internal) |> Typ.temp
+  | Unknown => written_unknown |> Typ.temp
   };
 };
 
@@ -263,7 +268,7 @@ and judge_within = (~judged, ctx, ty) => {
       | _ => false
       };
     let ty =
-      rewrap(List.exists(tys, ~f=is_unknown) ? Unknown(Internal) : term);
+      rewrap(List.exists(tys, ~f=is_unknown) ? written_unknown : term);
     (ty, kind_of_judged(ctx, ty));
   };
   switch (ty.term) {

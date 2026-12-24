@@ -246,18 +246,98 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
+/* Whether a type has a name in it, free or bound. */
+let has_names: Typ.t => bool =
+  TypWalk.somewhere((ty: Typ.t) =>
+    switch (ty.term) {
+    | Var(_)
+    | TypeMember(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Rec(_)
+    | Sig(_)
+    | ProofOf(_)
+    /* A hole can hold types. */
+    | Unknown(_) => true
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_) => false
+    }
+  );
+
 /* The types statics gives a term that name a type variable its context does
    not bind. Statics resolves every name in a type that enters it to the binding
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* The root of a type path is the variable a module is bound to. */
-  let unresolved = (ctx, ty) =>
-    List.exists(Typ.free_vars(ty), ~f=x =>
-      Option.is_none(Ctx.lookup_tvar(ctx, x))
-      && Option.is_none(Ctx.lookup_var_named(ctx, x))
-    )
-    || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
+  /* In the proposition of a proof type, a name with an error that nothing binds
+     it is left as written. That matches no binder, but resolving it again below
+     a binder of its name, as is done here, would. */
+  let unbound =
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({
+          user_term: { term: Var(x), _ },
+          marks: [TypFreeTypeVariable(_), ..._],
+          _,
+        }) => [
+          x,
+          ...acc,
+        ]
+      | InfoTyp(_)
+      | InfoPat(_)
+      | InfoExp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
+      }
+    );
+  let has_unbound = (ty: Typ.t): bool => {
+    let found = ref(false);
+    let f_typ = (continue, ty: Typ.t) => {
+      switch (ty.term) {
+      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
+      /* The names of any other form are in a type inside. */
+      | _ => ()
+      };
+      continue(ty);
+    };
+    ignore(Typ.map_term(~f_typ, ty));
+    found^;
+  };
+  /* One type is recorded at many terms, so it is asked about once in a ctx. */
+  let in_ctx = ObjectTable.create();
+  let unresolved = (ctx: Ctx.t, ty) =>
+    has_names(ty)
+    && ObjectTable.find_or_add(
+         ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
+         ty,
+         () => {
+           let free = Typ.free_vars(ty);
+           /* The root of a type path is the variable a module is bound to. */
+           List.exists(free, ~f=x =>
+             Option.is_none(Ctx.lookup_tvar(ctx, x))
+             && Option.is_none(Ctx.lookup_var_named(ctx, x))
+           )
+           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           && !has_unbound(ty);
+         },
+       );
   Id.Map.fold(
     map,
     ~init=[],
@@ -305,10 +385,20 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   );
 };
 
+/* Statics without the check for unresolved types, which is worth its time once
+   for a program: for laws that draw from the programs of another, and for tests
+   of the time that statics takes. */
+let statics_unchecked = (term): Statics.Map.t =>
+  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
+/* Statics gives the same map for a term it is asked about again, whose types
+   are then not gone through again. */
+let checked: ObjectTable.t(Statics.Map.t, list(string)) =
+  ObjectTable.create();
+
 let statics = term => {
-  let m =
-    fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
-  switch (unresolved_types(m)) {
+  let m = statics_unchecked(term);
+  switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
   | [] => m
   | unresolved =>
     Alcotest.fail(

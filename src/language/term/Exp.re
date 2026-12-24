@@ -999,6 +999,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
     | Let(p, def, body) =>
+      let (p, def) = SugaredLet.desugar(p, def);
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
