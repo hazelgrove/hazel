@@ -66,9 +66,7 @@ let prn = sprintf;
 let with_hidden_label =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
-  switch (
-    LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
-  ) {
+  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
   | Some(label) => message ++ "; " ++ label
   | None => message
   };

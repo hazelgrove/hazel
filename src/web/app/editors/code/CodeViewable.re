@@ -50,7 +50,8 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
 };
 
 let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
-  typ |> TypToSegment.typ_to_segment_for_view(~settings)
+  typ
+  |> TypToSegment.typ_to_segment_for_view(~settings)
   |> view_segment(~globals);
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>

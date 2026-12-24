@@ -100,14 +100,18 @@ let unknown_entry_tests = (
         ++ "unexpected label a; no labels were expected",
       )
     ),
-    test_case("a mismatch of the types themselves says nothing more", `Quick, () =>
+    test_case(
+      "a mismatch of the types themselves says nothing more", `Quick, () =>
       check(
         list(string),
         "messages",
-        [error_on("x", "Expecting type (a=Int, Int) but got inconsistent type (?, Bool)")],
-        marked(
-          "let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z",
-        ),
+        [
+          error_on(
+            "x",
+            "Expecting type (a=Int, Int) but got inconsistent type (?, Bool)",
+          ),
+        ],
+        marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
       )
     ),
   ],

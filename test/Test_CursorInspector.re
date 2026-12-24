@@ -95,8 +95,7 @@ let view_of = (~inject_global, info: Info.t): H.t => {
     | InfoSig(_)
     | InfoMPat(_)
     | InfoLabel(_)
-    | Secondary(_) =>
-      fail("this kind of info is not tested")
+    | Secondary(_) => fail("this kind of info is not tested")
     },
   );
 };
@@ -252,11 +251,7 @@ let unknown_entries = [
     "((,),)((Int,Int),Int)",
   ),
   /* a pattern, expected to be of a type written with `(?)` */
-  (
-    "let p : [((?), Int)] = ? in let [(a, b)] = p in 1",
-    "a, b",
-    "(,)(?,Int)",
-  ),
+  ("let p : [((?), Int)] = ? in let [(a, b)] = p in 1", "a, b", "(,)(?,Int)"),
   /* the user's own `(?)`, which the program keeps (below) */
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
