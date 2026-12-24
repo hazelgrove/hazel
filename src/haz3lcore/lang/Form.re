@@ -606,8 +606,9 @@ module Expansion = {
 
   /* Those of a token, in order. Every token typed or pasted asks. */
   let expansions_of: Token.t => sorted_expansions = {
+    /* Hashtbl.of_alist_multi prepends per key, so reverse first to keep order. */
     let tbl =
-      sorted_expansions
+      List.rev(sorted_expansions)
       |> List.map(~f=((tok, _, _, _) as expansion) => (tok, expansion))
       |> Hashtbl.of_alist_multi((module String));
     t => Hashtbl.find_multi(tbl, t);
