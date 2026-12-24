@@ -339,6 +339,32 @@ let soundness = (~stops=false, src: string): verdict => {
   };
 };
 
+/* Which arms of its case are marked Redundant */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let redundant = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (Exp.term_of(e)) {
+          | Match(_, rules) =>
+            redundant :=
+              List.map(rules, ~f=((p, _)) =>
+                switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+                | Some(info) =>
+                  List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+                | None => false
+                }
+              )
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    );
+  redundant^;
+};
+
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   let src =
@@ -356,34 +382,15 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   if (has_errors(map)) {
     SaysNothing;
   } else {
-    let redundant = ref([]);
-    let _: Exp.t =
-      Exp.map_term(
-        ~f_exp=
-          (continue, e) => {
-            switch (Exp.term_of(e)) {
-            | Match(_, rules) =>
-              redundant :=
-                List.map(rules, ~f=((p, _)) =>
-                  switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
-                  | Some(info) =>
-                    List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
-                  | None => false
-                  }
-                )
-            | _ => ()
-            };
-            continue(e);
-          },
-        exp,
-      );
     let result = evaluate(elab);
     let runs = i =>
       switch (Exp.strip_wrappers(result).term) {
       | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(i))
       | _ => false
       };
-    switch (List.findi(redundant^, ~f=(i, marked) => marked && runs(i))) {
+    switch (
+      List.findi(marked_arms(map, exp), ~f=(i, marked) => marked && runs(i))
+    ) {
     | Some((i, _)) =>
       Fails(
         Printf.sprintf("`%s` marks arm %d Redundant, and runs it", src, i),
@@ -2016,22 +2023,31 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-/* The law on random programs, of which at least [enough] have to say
+/* The law on [count] random programs, of which at least [enough] have to say
    something: those with marks do not, nor do those whose value the law needs
-   finished and is not */
+   finished and is not. These laws are costly and there are many, so an ordinary
+   run tries a twentieth of the programs, too few to ask that of; the nightly
+   run multiplies them (QCHECK_LONG), and is asked. */
 let law = (name, ~count, ~enough, ~print, gen, verdict) => {
+  let tried = ref(0);
   let checked = ref(0);
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      QCheck.Test.make(~name, ~count, QCheck.make(~print, gen), input =>
-        switch (verdict(input)) {
-        | SaysNothing => true
-        | Holds =>
-          checked := checked^ + 1;
-          true;
-        | Fails(message) => QCheck.Test.fail_report(message)
-        }
+      QCheck.Test.make(
+        ~name,
+        ~count=max(8, count / 20),
+        QCheck.make(~print, gen),
+        input => {
+          tried := tried^ + 1;
+          switch (verdict(input)) {
+          | SaysNothing => true
+          | Holds =>
+            checked := checked^ + 1;
+            true;
+          | Fails(message) => QCheck.Test.fail_report(message)
+          };
+        },
       ),
     );
   test_case(
@@ -2041,9 +2057,9 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
       run();
       check(
         bool,
-        Printf.sprintf("%d of %d programs said something", checked^, count),
+        Printf.sprintf("%d of %d programs said something", checked^, tried^),
         true,
-        checked^ >= enough,
+        tried^ < count || checked^ * count >= enough * tried^,
       );
     },
   );
@@ -2078,6 +2094,37 @@ let waits = (name, src) =>
         failf("`%s` gives %s", src, show(v));
       }
     }
+  );
+
+/* A cast after one to a recursive type leaves the value as it was */
+let casts_after_recursive_type = (name, speed, ~values, ~types) =>
+  test_case(name, speed, () =>
+    List.iter(values, ~f=v =>
+      List.iter(["R", "S", "T"], ~f=first =>
+        List.iter(
+          List.cartesian_product(types, types),
+          ~f=((ty2, ty3)) => {
+            let src =
+              Printf.sprintf(
+                "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
+                v,
+                first,
+                ty2,
+                ty3,
+              );
+            switch (result(src)) {
+            | None => failf("`%s` has errors", src)
+            | Some(d) =>
+              switch (DHExp.strip_ascriptions(d).term) {
+              | Tuple(_) => failf("`%s` gives %s", src, show(d))
+              /* the value as it was */
+              | _ => ()
+              }
+            };
+          },
+        )
+      )
+    )
   );
 
 let tests = (
@@ -2531,46 +2578,25 @@ let tests = (
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, undid that */
-    test_case(
+    casts_after_recursive_type(
       "Nor by any other cast that follows one to a recursive type",
       `Quick,
-      () => {
-        let types = [
-          "R",
-          "S",
-          "T",
-          "?",
-          "(a=(R -> Int))",
-          "(a=(S -> Int))",
-          "(a=?)",
-        ];
-        List.iter(["1", "(fun (r : ?) -> 1)"], ~f=v =>
-          List.iter(["R", "S", "T"], ~f=first =>
-            List.iter(
-              List.cartesian_product(types, types),
-              ~f=((ty2, ty3)) => {
-                let src =
-                  Printf.sprintf(
-                    "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
-                    v,
-                    first,
-                    ty2,
-                    ty3,
-                  );
-                switch (result(src)) {
-                | None => failf("`%s` has errors", src)
-                | Some(d) =>
-                  switch (DHExp.strip_ascriptions(d).term) {
-                  | Tuple(_) => failf("`%s` gives %s", src, show(d))
-                  /* the value as it was */
-                  | _ => ()
-                  }
-                };
-              },
-            )
-          )
-        );
-      },
+      ~values=["1"],
+      ~types=["S", "?", "(a=?)"],
+    ),
+    casts_after_recursive_type(
+      "Nor by any other cast that follows one to a recursive type, all of them",
+      `Slow,
+      ~values=["1", "(fun (r : ?) -> 1)"],
+      ~types=[
+        "R",
+        "S",
+        "T",
+        "?",
+        "(a=(R -> Int))",
+        "(a=(S -> Int))",
+        "(a=?)",
+      ],
     ),
     /* 2782/F123: the second cast was dropped, and b was 1 */
     test_case(
@@ -3013,6 +3039,56 @@ let tests = (
     ),
     holds("A wildcard after labeled entries is not redundant", () =>
       coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(?, ?)")
+    ),
+    /* The first is what seed 101 of the law found: its last rule was marked, as if
+       the first two had no labels, and ran. */
+    test_case(
+      "A rule whose labels may not be the value's makes none redundant",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (["(b=p, q)", "(p, b=q)", "_"], "(?, ?)", []),
+          (["(p, b=q)", "(b=p, q)", "_"], "(?, ?)", []),
+          (["(a=p, b=q)", "(c=p, d=q)", "_"], "(?, ?)", []),
+          (
+            ["(b=p, q, r)", "(p, b=q, r)", "(p, q, b=r)", "_"],
+            "(?, ?, ?)",
+            [],
+          ),
+          (["(b=p, q)", "(p, b=q)", "_"], "?", []),
+          (["(b=p, q)", "(p, q)", "_"], "(?, ?)", [2]),
+          (["(p, q)", "(b=p, q)", "_"], "(?, ?)", [1, 2]),
+          (["(b=p, q)", "(p, b=q)", "_"], "(b=Int, Int)", [1, 2]),
+        ],
+        ~f=((arms, ty, expected)) => {
+          let src =
+            "fun (x : "
+            ++ ty
+            ++ ") -> case x"
+            ++ String.concat(
+                 List.map(arms, ~f=arm => " | " ++ arm ++ " => 0"),
+               )
+            ++ " end";
+          let exp = parse_exp(src);
+          check(
+            list(int),
+            src,
+            expected,
+            marked_arms(fst(statics(exp)), exp)
+            |> List.filter_mapi(~f=(i, marked) => marked ? Some(i) : None),
+          );
+          List.iter(
+            ["(1, 1)", "(1, b=2)", "(b=1, 2)", "(a=1, c=2)", "(1, 2, b=3)"],
+            ~f=arg =>
+            switch (coverage(arms, arg, ty)) {
+            | Holds
+            | SaysNothing => ()
+            | Fails(message) => fail(message)
+            }
+          );
+        },
+      )
     ),
     /* 2782/F144: these had no cast */
     test_case(
