@@ -27,7 +27,7 @@ type open_span = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type fold = {
-  probes: Sample.Map.t,
+  probes: Sample.Log.t,
   opens: list(open_span),
 };
 let fold_step: (fold, event) => fold;

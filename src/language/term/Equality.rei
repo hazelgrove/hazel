@@ -35,6 +35,7 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   closures_by_id: bool,
@@ -54,5 +55,11 @@ let semantic: equality;
 let ignoring_ascriptions: equality;
 let annotation_trace: Any.t => list(IdTagged.annotation_entry);
 let with_annotations: equality => equality;
+/* As with_annotations(equality(settings)).exp, but keeping what it finds:
+   comparing two expressions, and then parts of them with one another, compares
+   each part once. It holds on to all it has compared, so make one for each
+   batch of comparisons that overlap. Raises on settings under which an answer
+   depends on where the expressions occur, such as alpha-equivalence. */
+let exp_with_annotations_remembering: (settings, Exp.t, Exp.t) => bool;
 let syntactic_with_annotations: equality;
 let semantic_with_annotations: equality;

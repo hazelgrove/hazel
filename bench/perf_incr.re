@@ -279,7 +279,7 @@ let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   let t2 = now();
   switch (result) {
   | EvaluationCompleted((exp, state)) => (
-      (exp, state.tests),
+      (exp, TestResults.mk_results(state.tests).test_map),
       t2 -. t0,
       t1 -. t0,
       stream,
@@ -331,7 +331,13 @@ let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
 
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
-let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
+let same_tests =
+    (
+      ids,
+      other_ids,
+      tests: list(TestMap.report),
+      other_tests: list(TestMap.report),
+    ) => {
   let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
     a.status == b.status && a.hint == b.hint && same_exp(a.exp, b.exp);
   List.equal(
@@ -349,7 +355,7 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
    says nothing against the measurement, as long as both runs agree. */
 let check_results =
     (
-      ~original_tests: TestMap.t,
+      ~original_tests: list(TestMap.report),
       scratch_ids,
       incr_ids,
       (scratch, tests),
@@ -362,7 +368,7 @@ let check_results =
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
     raise(Unmeasured(Mismatch("test results")));
   };
-  let has_status = (status, tests: TestMap.t) =>
+  let has_status = (status, tests: list(TestMap.report)) =>
     List.exists(
       ((_, reports)) =>
         List.exists(
@@ -392,7 +398,7 @@ let rep = (~step_limit, ~fresh): rep => {
   let (incr_result, incr_ms, pass_ms, stream) =
     timed_evaluation(~step_limit, ~prev, incr);
   check_results(
-    ~original_tests=seed.tests,
+    ~original_tests=TestMap.to_list(seed.tests),
     scratch_ids,
     incr_ids,
     scratch_result,

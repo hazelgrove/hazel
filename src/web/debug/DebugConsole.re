@@ -37,7 +37,8 @@ let print =
   | "F7" => print(Haz3lcore.BuiltinsPrinter.builtin_value_signatures())
   | "F8" =>
     let collect_print_samples =
-        ({ probes, _ }: Language.EvaluatorState.t): list(Language.Sample.t) =>
+        (state: Language.EvaluatorState.t): list(Language.Sample.t) => {
+      let probes = Language.EvaluatorState.get_probes(state);
       Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
         List.fold_left(
           ~f=
@@ -48,6 +49,7 @@ let print =
           samples,
         )
       );
+    };
 
     let collect_print_outputs =
         (state: Language.EvaluatorState.t): list(string) =>
@@ -86,7 +88,8 @@ let print =
     let env_init = Language.Builtins.env_init;
     let (_, state) =
       Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
-    let probe_map = state.probes |> Language.Sample.Map.finalize;
+    let probe_map =
+      Language.(state |> EvaluatorState.get_probes |> Sample.Map.finalize);
     let text =
       ProbeText.of_zipper(
         ~window=ProbeProj.Settings.s^.window,

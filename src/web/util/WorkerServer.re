@@ -311,23 +311,27 @@ let wants_incremental = (req_value: Request.value): bool =>
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
 
-/* the reuse plan computed for a batch item, handed to its evaluation so
-   the pre-pass runs once per request (keyed by the item's expr identity:
-   the plan and the evaluation see the same decoded request) */
-let planned_reuse:
-  ref(
-    list((Language.Exp.t, Language.IncrEval.t(Language.EvaluatorState.t))),
-  ) =
-  ref([]);
+/* the reuse plan computed for a batch item, and what was compared for it,
+   handed to its evaluation so the pre-pass runs once per request (keyed by
+   the item's expr identity: the plan and the evaluation see the same decoded
+   request) */
+type planned = {
+  expr: Language.Exp.t,
+  stream: Language.IncrEval.t(Language.EvaluatorState.t),
+  same_elab: Language.IncrEval.same_elab,
+};
+let planned_reuse: ref(list(planned)) = ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
   let Request.{ expr, eval_info_map, prev } = req_value;
+  let same_elab = Language.IncrEval.same_elab();
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
     } else {
       switch (
         Language.ReusePass.reuse_pass(
+          ~same_elab,
           ~prev,
           ~eval_info=eval_info_map,
           ~env=Language.Builtins.env_init,
@@ -340,17 +344,25 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
+  planned_reuse :=
+    [
+      {
+        expr,
+        stream,
+        same_elab,
+      },
+      ...List.take(planned_reuse^, 3),
+    ];
   (key, stream);
 };
 
-let take_planned_reuse =
-    (expr: Language.Exp.t)
-    : option(Language.IncrEval.t(Language.EvaluatorState.t)) => {
-  let found = List.find(planned_reuse^, ~f=((e, _)) => phys_equal(e, expr));
-  planned_reuse :=
-    List.filter(planned_reuse^, ~f=((e, _)) => !phys_equal(e, expr));
-  Option.map(found, ~f=snd);
+let take_planned_reuse = (expr: Language.Exp.t): option(planned) => {
+  let (found, others) =
+    List.partition_tf(planned_reuse^, ~f=planned =>
+      phys_equal(planned.expr, expr)
+    );
+  planned_reuse := others;
+  List.hd(found);
 };
 
 /* Evaluator time accumulated for the request in flight, reported back in the
@@ -373,7 +385,8 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
-      ~reuse_stream=?planned,
+      ~same_elab=?Option.map(planned, ~f=planned => planned.same_elab),
+      ~reuse_stream=?Option.map(planned, ~f=planned => planned.stream),
       expr,
     )
   ) {
