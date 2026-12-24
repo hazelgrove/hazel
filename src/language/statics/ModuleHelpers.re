@@ -485,10 +485,9 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
     items,
   );
 
-/* A module with these items may have more members than the signature it is
-   checked against has; these are its items without them. The types of those left
-   may mention one that is left out, so they are read on their own. A hole item in
-   the signature may declare any member, so with one nothing is left out. */
+/* The types of the items left may mention one that is left out, so they are read
+   on their own. A hole item in the signature may declare any member, so with one
+   nothing is left out. */
 let without_extra_members =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
   if (Sig.has_hole_item(ana_items)) {
@@ -499,6 +498,44 @@ let without_extra_members =
       ? have
       : declared(Typ.resolved_items(Closed(ClosedSig.of_items(have))));
   };
+
+let at_written_signature =
+    (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+  /* Inside, a recursive type is not unfolded, so this ends. */
+  let rec go = (~sig_of, ana, ty) =>
+    switch (sig_of(ana), sig_of(ty)) {
+    | (Some(ana_sig), Some(ty_sig)) =>
+      let ana_items = Typ.resolved_items(ana_sig);
+      let expected = Sig.members(ana_items);
+      let items =
+        without_extra_members(~ana_items, Typ.resolved_items(ty_sig))
+        |> List.map(~f=item =>
+             switch (Sig.member_of_item(item)) {
+             | Some(Val(x, ty)) =>
+               switch (Sig.find_value(expected, x)) {
+               | Some(ana) when !Typ.is_consistent(ctx, ana, ty) =>
+                 let ty = go(~sig_of=sig_inside, ana, ty);
+                 Sig.map_typ(_ => ty, item);
+               | Some(_)
+               | None => item
+               }
+             | Some(TypeManifest(_))
+             | None => item
+             }
+           );
+      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
+    | (None, _)
+    | (_, None) => ty
+    }
+  and sig_inside = ty =>
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    | Sig(s) => Some(s)
+    /* No other type is a signature. */
+    | _ => None
+    };
+  let kept = go(~sig_of=Typ.head_sig(ctx), ana, ty);
+  Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
+};
 
 /* The module's type under the signature it is checked against: each
    member [checked] against the signature on its item at the type

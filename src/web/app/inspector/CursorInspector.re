@@ -281,6 +281,10 @@ let core_mark_err_view =
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
+      @ (
+        Haz3lcore.ErrorPrint.fits_at_written_signature(ctx, ~ana, ~syn)
+          ? [text(Haz3lcore.ErrorPrint.write_signature)] : []
+      )
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),

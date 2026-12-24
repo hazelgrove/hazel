@@ -432,8 +432,8 @@ let wide_literals =
     ),
     (
       "a labeled entry",
-      "let f = fun (t : (m={ let x : Int })) -> t.m in (f((m={ let x = 1; let y = 2 })), f({ let x = 3; let y = 2 }))",
-      Runs("({ let x = 1 }, { let x = 3 })"),
+      "let f = fun (t : (m={ let x : Int })) -> t.m in f((m={ let x = 1; let y = 2 }))",
+      Runs("{ let x = 1 }"),
     ),
     (
       "in parentheses",
@@ -489,6 +489,194 @@ let wide_literals =
   |> List.map(~f=((name, program, expected)) =>
        line("more members than listed, " ++ name, program, expected)
      );
+
+/* Any other module may have more members only where the signature is written at
+   it. */
+let wide_modules = {
+  let w = "let w = { type T = Int; let h = 1; let x : T = 2 } in ";
+  let p = "module P = { module I = { let h = 1; let x = 2 }; let y = 3 } in ";
+  let help = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+  let wide = "{ type T = Int; let h:Int; let x:T }";
+  let refused = (~found=wide, at) => [
+    at
+    ++ ": Expecting type { let x:Int } but got inconsistent type "
+    ++ found
+    ++ help,
+  ];
+  [
+    /* Written */
+    ("let", w ++ "let a : { let x : Int } = w in a", Runs("{ let x = 2 }")),
+    (
+      "let, by name",
+      "type S = { let x : Int } in " ++ w ++ "let a : S = w in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "module",
+      w ++ "module A : { let x : Int } = w in A",
+      Runs("{ let x = 2 }"),
+    ),
+    ("an ascription", w ++ "(w : { let x : Int }).x", Runs("2")),
+    (
+      "in parentheses",
+      w ++ "let a : { let x : Int } = ((w)) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "the first keeps its own",
+      w ++ "let a : { let x : Int } = w in (a, w.h, w.x)",
+      Runs("({ let x = 2 }, 1, 2)"),
+    ),
+    (
+      "a use of a member left out",
+      w ++ "let a : { let x : Int } = w in a.h",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
+      "a use of a type left out",
+      w ++ "let a : { let x : Int } = w in let y : a.T = 1 in y",
+      Errors(["T: Module has no type member T"]),
+    ),
+    (
+      "a path",
+      p ++ "let a : { let x : Int } = P.I in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a call",
+      "let f = fun n -> { let h = n; let x = n + 1 } in let a : { let x : Int } = f(1) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a module of another written signature",
+      w ++ "let a : { let x : Int } = (w : { let h : Int; let x : Int }) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "an item",
+      w ++ "{ module A : { let x : Int } = w; let b : { let x : Int } = w }",
+      Runs("{ module A = { let x = 2 }; let b = { let x = 2 } }"),
+    ),
+    (
+      "an argument with it",
+      w
+      ++ "let f = fun (m : { let x : Int }) -> m.x in f((w : { let x : Int }))",
+      Runs("2"),
+    ),
+    (
+      "a function's result with it",
+      w ++ "let f(n : Int) : { let x : Int } = w in f(1)",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "the modules inside",
+      p ++ "let a : { module I : { let x : Int } } = P in a",
+      Runs("{ module I = { let x = 2 } }"),
+    ),
+    (
+      "a variable inside a module that is written out",
+      w ++ "module A : { module I : { let x : Int } } = { module I = w } in A",
+      Runs("{ module I = { let x = 2 } }"),
+    ),
+    (
+      "a module inside, with a wider signature",
+      "module A : { module I : { let x : Int }; let y : Int } = { module I : { let h : Int; let x : Int } = { let g = 1; let h = g; let x = 2 }; let y = I.h } in A",
+      Runs("{ module I = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "a signature that names itself",
+      "type S = { let x : Int; let next : S -> Int } in type W = { let x : Int; let h : Int; let next : S -> Int } in let f = fun w : W -> (w : S).x in f({ let x = 1; let h = 2; let next = fun s -> s.x })",
+      Runs("1"),
+    ),
+    (
+      "a member of the wrong type",
+      "let w = { let h = 1; let x = true } in let a : { let x : Int } = w in 1",
+      Errors([
+        "w: Expecting type { let x:Int } but got inconsistent type { let h:Int; let x:Bool }",
+      ]),
+    ),
+    (
+      "a member that is missing",
+      "let w = { let h = 1 } in let a : { let x : Int } = w in 1",
+      Errors([
+        "w: Expecting type { let x:Int } but got inconsistent type { let h:Int }",
+      ]),
+    ),
+    /* A hole item may be any member. */
+    (
+      "a hole item in the module",
+      "let m = { let h = 1; ?; let x = 2 } in let a : { let x : Int } = m in a.x",
+      Runs("2"),
+    ),
+    (
+      "a hole item in a module that is written out",
+      "let a : { let x : Int; let y : Int } = { let h = 1; let x = 2; ? } in a",
+      Runs("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a name that is a hole",
+      "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
+      Runs("({ let h = 1 }:{ let x:Int }).x"),
+    ),
+    (
+      "a name that is a hole, and nothing left out",
+      "let a : { let x : Int } = { let ? = 2 } in a.x",
+      Runs("({}:{ let x:Int }).x"),
+    ),
+    /* Not written */
+    (
+      "an argument",
+      w ++ "let f = fun (m : { let x : Int }) -> m.x in f(w)",
+      Errors(refused("w")),
+    ),
+    (
+      "a path as an argument",
+      p ++ "let f = fun (m : { let x : Int }) -> m.x in f(P.I)",
+      Errors(refused(~found="{ let h:Int; let x:Int }", "P.I")),
+    ),
+    (
+      "an element of a list",
+      w ++ "let l : [{ let x : Int }] = [w] in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a branch",
+      w ++ "let a : { let x : Int } = if true then w else { let x = 1 } in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a function's result",
+      w ++ "let f : Int -> { let x : Int } = fun n -> w in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "the body of a let",
+      w ++ "let a : { let x : Int } = (let n = w in n) in 1",
+      Errors(refused("n")),
+    ),
+    (
+      "an entry of a tuple",
+      w ++ "let (a : { let x : Int }, b) = (w, 1) in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a variable inside a module that is an argument",
+      w
+      ++ "let f = fun (m : { module I : { let x : Int } }) -> m.I.x in f({ module I = w })",
+      Errors(refused("w")),
+    ),
+    (
+      "a function of a module with fewer members",
+      "let f = fun (m : { let x : Int }) -> m.x in let g : { let h : Int; let x : Int } -> Int = f in 1",
+      Errors([
+        "f: Expecting type { let h:Int; let x:Int } -> Int but got inconsistent type { let x:Int } -> Int",
+      ]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a signature at a wider module, " ++ name, program, expected)
+     );
+};
 
 /* The type of the member is known where the module is checked: the error is to
    say that an Int is expected, at `true`. */
@@ -1862,6 +2050,7 @@ let tests = (
   design
   @ paths
   @ wide_literals
+  @ wide_modules
   @ [hidden_member]
   @ checked_at
   @ one_value

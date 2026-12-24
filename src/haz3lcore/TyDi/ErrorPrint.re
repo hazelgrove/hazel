@@ -234,6 +234,11 @@ let expectation_message =
     );
   };
 
+/* What helps where a module has more members than are expected. */
+let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
+  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
+let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
@@ -264,6 +269,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
+    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
