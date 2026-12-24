@@ -441,30 +441,52 @@ let address = [
         ~save=() => incr(saves),
       );
     let leaving_saves = () => ShareLink.may_save_on_leave(~crashed=false);
-    at_address("http://localhost/", _ => {
-      at_address(
-        url,
-        _ => {
-          act(~crashed=false, ~changed=false);
-          check(int, "not before an edit", 0, saves^);
-          check(bool, "leaving does not save yet", false, leaving_saves());
-          act(~crashed=false, ~changed=true);
-          act(~crashed=false, ~changed=true);
-          check(int, "saved at the first edit", 1, saves^);
-          check(bool, "leaving saves from then on", true, leaving_saves());
+    let had_crashed = ShareLink.has_crashed^;
+    Exn.protect(
+      ~finally=() => ShareLink.has_crashed := had_crashed,
+      ~f=
+        () => {
+          at_address("http://localhost/", _ => {
+            at_address(
+              url,
+              _ => {
+                act(~crashed=false, ~changed=false);
+                check(int, "not before an edit", 0, saves^);
+                check(
+                  bool,
+                  "leaving does not save yet",
+                  false,
+                  leaving_saves(),
+                );
+                act(~crashed=false, ~changed=true);
+                act(~crashed=false, ~changed=true);
+                check(int, "saved at the first edit", 1, saves^);
+                check(
+                  bool,
+                  "leaving saves from then on",
+                  true,
+                  leaving_saves(),
+                );
+              },
+            );
+            /* Last, as a page that has crashed stays so. */
+            at_address(
+              url,
+              _ => {
+                act(~crashed=true, ~changed=true);
+                act(~crashed=false, ~changed=true);
+                check(
+                  int,
+                  "not on a crash, nor an edit after one",
+                  1,
+                  saves^,
+                );
+                check(bool, "the link stays", true, ShareLink.in_address());
+              },
+            );
+          })
         },
-      );
-      /* Last, as a page that has crashed stays so. */
-      at_address(
-        url,
-        _ => {
-          act(~crashed=true, ~changed=true);
-          act(~crashed=false, ~changed=true);
-          check(int, "not on a crash, nor an edit after one", 1, saves^);
-          check(bool, "the link stays", true, ShareLink.in_address());
-        },
-      );
-    });
+    );
   }),
   case(
     "an edit or a reply changes the open content, a caret move does not", () => {
