@@ -55,6 +55,7 @@ let reassemble: t => t;
 let settle: (~was: t, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
+let set_free: (~opened: list(Util.Id.t), t) => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);

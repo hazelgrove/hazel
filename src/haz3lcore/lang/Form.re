@@ -781,6 +781,10 @@ let compound_defs: FormLabel.t => list((family, Mold.t)) = {
   label => Option.value(Hashtbl.find(tbl, label), ~default=[]);
 };
 
+/* Whether there is a compound form with this label, at any sort */
+let is_compound = (label: FormLabel.t): bool =>
+  !List.is_empty(compound_defs(label));
+
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix
  * backups go LAST: a symbolic prefix like `-` is also a real operator

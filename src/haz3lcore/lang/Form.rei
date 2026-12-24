@@ -52,6 +52,7 @@ let base_candidates: FormLabel.t => list((t, Mold.t));
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
+let is_compound: FormLabel.t => bool;
 let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));
