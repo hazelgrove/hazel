@@ -2177,7 +2177,7 @@ let rec cut_below = (levels: int, ty: t): t => {
 let fewest_levels = (tys: list(t)): option(int) =>
   List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
 
-let cut_to_show = (~among: list(t)=[], ty: t): t =>
+let cut_outer = (~among: list(t)=[], ty: t): t =>
   switch (shown_levels(ty)) {
   | None => ty
   | Some(levels) =>
@@ -2190,10 +2190,30 @@ let cut_to_show = (~among: list(t)=[], ty: t): t =>
     cut_below(levels, ty);
   };
 
+/* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
+   parts/cut_below; cut them too once the outer type itself is small. */
+let cut_nested_terms = (ty: t): t =>
+  TermBase.holds_other_terms(ty)
+    ? map_term(
+        ~f_typ=
+          (continue, t) => {
+            let t = phys_equal(t, ty) ? t : cut_outer(t);
+            TermBase.holds_other_terms(t) ? continue(t) : t;
+          },
+        ty,
+      )
+    : ty;
+
+let cut_to_show = (~among: list(t)=[], ty: t): t =>
+  cut_outer(~among, ty) |> cut_nested_terms;
+
 let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
   switch (fewest_levels([ty1, ty2])) {
-  | None => (ty1, ty2)
-  | Some(levels) => (cut_below(levels, ty1), cut_below(levels, ty2))
+  | None => (cut_nested_terms(ty1), cut_nested_terms(ty2))
+  | Some(levels) => (
+      cut_nested_terms(cut_below(levels, ty1)),
+      cut_nested_terms(cut_below(levels, ty2)),
+    )
   };
 
 /* Applied first, as applying can put a variable under a binder that shadows
