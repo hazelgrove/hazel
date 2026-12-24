@@ -894,7 +894,9 @@ let equality =
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* As [mod_item]; a `let` item binds nothing that a type can refer to. */
+  /* As [mod_item]; a `let` or `module` item binds nothing that a type can refer
+     to. A row `(C(_), _)` is for two different forms, which are never equal; a
+     new form is in no row until it has its own two. */
   and sig_item =
       (
         alphas_exp: Alphas.t(string),
