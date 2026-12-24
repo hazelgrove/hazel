@@ -2170,7 +2170,9 @@ and parenthesize_any =
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of
-   the `.` or `=` beside the label, whose precedence [beside] is. */
+   the `.` or `=` beside the label, whose precedence [beside] is, and a name
+   there would read as the label: if a step removes the parens from `t.(x)`,
+   printing `t.x` would turn the variable into one. A literal is none. */
 and parenthesize_label =
     (
       ~beside: Precedence.t,
@@ -2202,9 +2204,20 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          | (Defensive, [kid]) when external_precedence(kid) >= beside => [
-              enclose(kid),
-            ]
+          | (Defensive, [kid]) =>
+            let open_at = sides(kid);
+            switch (looser(open_at(Left), open_at(Right)), kid) {
+            | (Some(loosest), _) =>
+              loosest >= beside ? [enclose(kid)] : kids
+            | (
+                None,
+                Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
+                Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
+                Typ({ term: Parens(_) | Prod([]), _ }),
+              ) => kids
+            /* a name: bare, it would be the label */
+            | (None, _) => [enclose(kid)]
+            };
           | (Defensive | Structural, _) => kids
           },
         ),
@@ -3233,6 +3246,28 @@ let hole_pieces =
   };
 };
 
+/* The module name a `let` pattern binds when it is a capitalized variable,
+   with the type it is ascribed (`module M : T = …` elaborates to
+   `let M : T = …`). */
+let rec module_binder = (p: Pat.t): option(MPat.t) =>
+  switch (p.term) {
+  | Var(name) when Token.is_ctr(name) =>
+    Some({
+      annotation: p.annotation,
+      term: Var(name),
+    })
+  | Asc(inner, t) =>
+    module_binder(inner)
+    |> Option.map(~f=(inner: MPat.t): MPat.t =>
+         {
+           annotation: p.annotation,
+           term: Asc(inner, t),
+         }
+       )
+  /* a module binder is a name, ascribed or not */
+  | _ => None
+  };
+
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -3522,16 +3557,29 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
+  /* Elaboration turns `module M = e in body` into a `let` binding the
+     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
     // This step undoes the adding of fixpoints that happens in elaboration.
     let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = go(e2);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    switch (module_binder(p)) {
+    | Some(m) =>
+      exp_to_pretty(
+        ~settings,
+        {
+          ...exp,
+          term: ModuleExp(m, e1, e2),
+        },
+      )
+    | None =>
+      // TODO: Add optional newlines
+      let id = exp |> Exp.rep_id;
+      let+ p = pat_to_pretty(~settings: Settings.t, p)
+      and+ e1 = go(e1)
+      and+ e2 = go(e2);
+      let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+      wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    };
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
