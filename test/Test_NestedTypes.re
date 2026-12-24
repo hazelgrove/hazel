@@ -330,13 +330,21 @@ let cuts = [
         |> List.map(~f=((text, _)) => String.strip(text))
         |> List.filter(~f=text => !String.is_empty(text));
       };
-      /* These are cut at two levels each on its own. */
-      let (small, large) = (
-        t(Prod([bool_ty(), doubled(12, int_ty())])),
-        t(Prod([int_ty(), t(Parens(doubled(12, int_ty())))])),
+      /* On its own, the one with the long tuple is cut at a level less. */
+      let deep = () => doubled(12, int_ty());
+      let long = t(Prod(List.init(100, ~f=_ => int_ty())));
+      let (one, other) = (
+        t(Prod([bool_ty(), deep()])),
+        t(Prod([long, t(Parens(deep()))])),
       );
-      check(list(string), "one name", ["Int"], differing(small, large));
-      check(list(string), "one name", ["Bool"], differing(large, small));
+      check(list(string), "one name", ["Bool"], differing(other, one));
+      check(
+        bool,
+        "one tuple",
+        false,
+        List.exists(differing(one, other), ~f=is_cut),
+      );
+      check(list(string), "nothing", [], differing(one, one));
     },
   ),
 ];
