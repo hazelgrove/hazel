@@ -4550,6 +4550,72 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_dependent_tuple_pattern_path_does_not_escape =
+  Alcotest.test_case(
+    "A path m.T in a tuple pattern leaves scope for def_ana, coverage, Fun elaboration, and Theorem",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "let (m : { type T = + A + B }, x : m.T) = ({ type T = + A + B }, A) in x",
+          "let (m : { type T = Float }, x : m.T) = ({ type T = Float }, 1) in x",
+        ],
+        ~f=prog =>
+        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
+      );
+      let is_inexhaustive =
+        fun
+        | Language.Mark.InexhaustiveMatch(_) => true
+        | _ => false;
+      List.iter(
+        [
+          "fun (m : { type T = Bool }, true : m.T) -> 1",
+          "let (m : { type T = Bool }, true : m.T) = ? in 1",
+        ],
+        ~f=prog =>
+        Alcotest.(check(bool))(
+          prog,
+          true,
+          List.exists(~f=is_inexhaustive, marks_of(prog)),
+        )
+      );
+      let (_, elab) =
+        Language.Statics.mk(
+          Language.CoreSettings.on,
+          Language.Builtins.ctx_init(Some(Int)),
+          parse_exp("fun (m : { type T = Int }, x : m.T) -> x"),
+        );
+      let has_embedded_int =
+        switch (elab.term) {
+        | Fun(
+            _,
+            _,
+            Some({ term: Prod([_, Unlabeled({ term: Atom(Int), _ })]), _ }),
+            _,
+          ) =>
+          true
+        | _ => false
+        };
+      Alcotest.(check(bool))(
+        "Fun embeds Int, not ?, for m.T",
+        true,
+        has_embedded_int,
+      );
+      let theorem_prog = "let t = (theorem (m : { type T = Int }) = true in (1 : m.T)) in let b : Bool = t in b";
+      Alcotest.(check(bool))(
+        "Theorem body path leaves scope so mismatch against Bool is reported",
+        true,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ExpectationMismatch(_) => true
+            | _ => false,
+          marks_of(theorem_prog),
+        ),
+      );
+    },
+  );
+
 let test_misfit_ascription_with_open_signature_does_not_crash =
   Alcotest.test_case(
     "Misfit ascription with a signature in a rec or type-application callee does not raise OpenSignature",
@@ -5036,6 +5102,7 @@ let tests = (
     test_module_items_sharing_an_id,
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
+    test_dependent_tuple_pattern_path_does_not_escape,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
