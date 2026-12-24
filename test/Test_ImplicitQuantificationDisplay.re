@@ -344,6 +344,14 @@ let tests = (
         );
         check(
           list(string),
+          "and an outer type has that name",
+          ["aiscalledbinthisdefinition"],
+          said(
+            "type b = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+          ),
+        );
+        check(
+          list(string),
           "its typfun is left out",
           ["anotfound;writethetypefunctionthatbindsit,e.g.typfuna->..."],
           said(
