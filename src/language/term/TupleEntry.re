@@ -30,6 +30,30 @@ let label_unknown = (entry: t('e)): bool =>
   | NoLabel => false
   };
 
+let is_explicit_nonlabel = (entry: t('e)): bool =>
+  switch (entry) {
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _) => true
+  | Labeled(_)
+  | Unlabeled(_) => false
+  };
+
+/* Drop explicit `_=` on tuples of two or more entries; `(_=v)` keeps it. */
+let drop_explicit_nonlabel =
+    (~on_drop: 'e => 'e=Fn.id, entries: list(t('e))): list(t('e)) =>
+  switch (entries) {
+  | []
+  | [_] => entries
+  | [_, _, ..._] =>
+    List.map(
+      entries,
+      ~f=
+        fun
+        | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v) =>
+          Grammar.Unlabeled(on_drop(v))
+        | (Labeled(_) | Unlabeled(_)) as entry => entry,
+    )
+  };
+
 /* A written label with its `=`, as Labeled holds them; None if the entry has
    none */
 type slot = option((IdTagged.IdTag.t, Label.t));

@@ -1002,7 +1002,18 @@ let eval_shown = (src: string): string => {
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  result |> DHExp.as_shown |> show_exp;
+  result |> show_exp;
+};
+
+let syn_type_of = (src: string): string => {
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+  let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  switch (Id.Map.find_exn(info_map, DHExp.rep_id(term))) {
+  | InfoExp({ syn_ty, _ }) => Language.Typ.pretty_print(syn_ty)
+  | _ => fail("expected InfoExp")
+  };
 };
 
 let eval_probe_sample = (src: string): Sample.t => {
@@ -1023,9 +1034,9 @@ let eval_probe_sample = (src: string): Sample.t => {
   List.hd_exn(samples);
 };
 
-let as_shown_tests = [
+let explicit_nonlabel_value_tests = [
   test_case(
-    "as_shown drops _= in finished multi-entry tuple values",
+    "finished multi-entry tuple values drop _=",
     `Quick,
     () => {
       check(
@@ -1033,6 +1044,34 @@ let as_shown_tests = [
         "typed tuple value",
         "(a=1, 2)",
         eval_shown("let p : (a=Int, Int) = (1, _=2) in p"),
+      );
+      check(
+        string,
+        "tuple extension value",
+        {|(name="Alice", age=30, "Engineer")|},
+        eval_shown(
+          {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+        ),
+      );
+      check(
+        string,
+        "tuple extension type",
+        "(name=String, age=Int, String)",
+        syn_type_of(
+          {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+        ),
+      );
+      check(
+        string,
+        "tuple extension with empty keeps singleton _= value",
+        {|(_="Engineer")|},
+        eval_shown({|() ... (_="Engineer")|}),
+      );
+      check(
+        string,
+        "tuple extension with empty keeps singleton _= type",
+        "(_=String)",
+        syn_type_of({|() ... (_="Engineer")|}),
       );
       check(
         string,
@@ -1061,7 +1100,7 @@ let as_shown_tests = [
     },
   ),
   test_case(
-    "as_shown keeps _= in singleton and unfinished terms",
+    "singleton, unfinished tuples, and casts behave soundly",
     `Quick,
     () => {
       check(string, "singleton tuple", "(_=1)", eval_shown("(_=1)"));
@@ -1074,58 +1113,69 @@ let as_shown_tests = [
       );
       check(
         string,
-        "hole around tuple",
-        "?(1, _=2)",
-        eval_shown("?((1, _=2))"),
+        "stuck cast inside tuple keeps _=",
+        "(1, _=2:Bool)",
+        eval_shown("(1, _=(2 : Bool))"),
       );
       check(
         string,
-        "stuck cast around tuple",
-        "(a=1, _=2):(a=Int, b=Int)",
+        "cast to labeled type stays stuck after dropping _=",
+        "(a=1, 2):(a=Int, b=Int)",
         eval_shown("let p : (a=Int, b=Int) = (1, _=2) in p"),
       );
       check(
         string,
-        "stuck cast inside tuple",
-        "(1, _=2:Bool)",
-        eval_shown("(1, _=(2 : Bool))"),
+        "cast through ? to labeled type stays stuck",
+        "(1, 2):(a=Int, b=Int)",
+        eval_shown("let x : ? = (1, _=2) in (x : (a=Int, b=Int))"),
       );
-      /* Unfinished expression, as in an intermediate stepper line */
-      let unstepped =
-        Exp.tuple_entries([
-          Unlabeled(Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1))),
-          Labeled(
-            IdTagged.IdTag.fresh(),
-            Language.Label.temp(ExplicitNonlabel),
-            Exp.int(2),
-          ),
-        ]);
-      check(exp, "unstepped tuple", unstepped, DHExp.as_shown(unstepped));
-      /* Function body is unevaluated program code */
-      let fn_with_tuple =
-        Exp.fn(
-          Pat.var("x"),
-          Exp.tuple_entries([
-            Unlabeled(Exp.var("x")),
-            Labeled(
-              IdTagged.IdTag.fresh(),
-              Language.Label.temp(ExplicitNonlabel),
-              Exp.int(2),
-            ),
-          ]),
-          None,
-          None,
-        );
+      /* In the stepper, an unstepped entry runs before _= is dropped. */
+      let z =
+        Haz3lcore.Parser.to_zipper(~root=Exp, "(1 + 1, _=2)")
+        |> Option.value_exn;
+      let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let (_, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      let rec auto_steps = (e: Exp.t): (Exp.t, list(EvaluatorStep.step)) =>
+        switch (
+          EvaluatorStep.get_status(
+            ~settings=CoreSettings.on,
+            e,
+            Builtins.env_init,
+          )
+        ) {
+        | AutoStep(step) =>
+          auto_steps(EvaluatorStep.take_step(step) |> Option.value_exn)
+        | AvailableSteps(steps) => (e, steps)
+        };
+      let (before_add, steps1) = auto_steps(elab);
       check(
-        exp,
-        "function body untouched",
-        fn_with_tuple,
-        DHExp.as_shown(fn_with_tuple),
+        string,
+        "before 1 + 1, keeps _=",
+        "(1 + 1, _=2)",
+        show_exp(before_add),
       );
+      check(int, "one available step on 1 + 1", 1, List.length(steps1));
+      let after1 =
+        EvaluatorStep.take_step(List.hd_exn(steps1)) |> Option.value_exn;
+      check(
+        string,
+        "right after 1 + 1, before auto-step",
+        "(2, _=2)",
+        show_exp(after1),
+      );
+      let (final, steps2) = auto_steps(after1);
+      check(
+        string,
+        "last stepper line is (2, 2)",
+        "(2, 2)",
+        show_exp(final),
+      );
+      check(int, "finished", 0, List.length(steps2));
     },
   ),
   test_case(
-    "as_shown applies to probe samples, chips, and drawers",
+    "probe samples show no _= on finished multi-entry tuples",
     `Quick,
     () => {
       let utility = Haz3lcore.ProjectorInfo.utility;
@@ -1145,21 +1195,22 @@ let as_shown_tests = [
         "(a=1, 2)",
         utility.seg_to_string(chip_seg),
       );
-      let stuck =
-        eval_probe_sample("let p : (a=Int, b=Int) = (1, _=2) in ^^probe(p)");
+      let ext =
+        eval_probe_sample(
+          {|let base = (name="Alice", age=30) in ^^probe(base ... (_="Engineer"))|},
+        );
       check(
         string,
-        "stuck cast in ProbeText keeps _=",
-        "(a=1, _=2)",
-        Haz3lcore.ProbeText.format_value(stuck.value),
+        "extended tuple in ProbeText",
+        {|(name="Alice", age=30, "Engineer")|},
+        Haz3lcore.ProbeText.format_value(ext.value),
       );
-      let (stuck_chip, _) =
-        Haz3lcore.ProbeUtil.abbreviated_seg_of(utility, 50, stuck.value);
+      let hole = eval_probe_sample("^^probe((1, _=?))");
       check(
         string,
-        "stuck cast in ProbeUtil keeps _=",
-        "(a=1, _=2)",
-        utility.seg_to_string(stuck_chip),
+        "unfinished tuple with hole in ProbeText keeps _=",
+        "(1, _=?)",
+        Haz3lcore.ProbeText.format_value(hole.value),
       );
     },
   ),
@@ -1172,5 +1223,5 @@ let tests = (
   @ ty_subst_tests
   @ ty_comparable_tests
   @ poly_equal_tests
-  @ as_shown_tests,
+  @ explicit_nonlabel_value_tests,
 );

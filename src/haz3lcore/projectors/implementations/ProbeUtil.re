@@ -17,7 +17,6 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
 
 let abbreviate = (available: int, exp: Exp.t): (Exp.t, int) =>
   exp
-  |> DHExp.as_shown
   |> DHExp.strip_ascriptions
   |> Exp.strip_projectors
   |> Abbreviate.abbreviate_exp(~available);
@@ -53,8 +52,7 @@ let budget_for_width = (utility: utility, ~width: int, exp: Exp.t): int => {
 
 let wider_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {
   let goal = width_at(utility, exp, budget) + 1;
-  let (_, full) =
-    seg_of_exp(utility, exp |> DHExp.as_shown |> DHExp.strip_ascriptions);
+  let (_, full) = seg_of_exp(utility, DHExp.strip_ascriptions(exp));
   /* The budget after the last that falls short of the goal. Bisected: a cut
      number can keep one width over hundreds of budgets. */
   let short = b => width_at(utility, exp, b) < goal;

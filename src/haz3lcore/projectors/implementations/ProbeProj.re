@@ -332,10 +332,7 @@ let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
   let seg =
-    utility.term_to_seg(
-      ~inline=false,
-      Exp(exp |> DHExp.as_shown |> DHExp.strip_ascriptions),
-    );
+    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
   PrettySegment.prettify(~width, seg);
 };
 
@@ -1201,7 +1198,6 @@ let sample_call_display =
         ),
       ]
     | Val(arg_exp) =>
-      let arg_exp = DHExp.as_shown(arg_exp);
       switch (arg_exp.term) {
       | Tuple(elements) when List.length(elements) > 1 =>
         let num_elems = List.length(elements);
@@ -1259,7 +1255,7 @@ let sample_call_display =
             ],
           ),
         ];
-      };
+      }
     };
   | _ => []
   };
@@ -1839,11 +1835,7 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg =
-        ctx.utility.term_to_seg(
-          ~inline=true,
-          Exp(sample.value |> DHExp.as_shown),
-        );
+      let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));

@@ -1035,7 +1035,7 @@ let tests = (
       })
     ),
     test_case(
-      "drawer drops _= in finished tuple values and keeps it when stuck",
+      "drawer shows no _= in finished tuple values and keeps it when unfinished",
       `Quick,
       () => {
         let eval_value = src => {
@@ -1060,9 +1060,19 @@ let tests = (
         );
         check(
           string,
-          "stuck cast in drawer keeps _=",
-          "(a = 1, _ = 2)",
-          drawer_text(eval_value("let p : (a=Int, b=Int) = (1, _=2) in p")),
+          "extended tuple value in drawer",
+          "(name = \"Alice\", age = 30, \"Engineer\")",
+          drawer_text(
+            eval_value(
+              {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "unfinished tuple with hole in drawer keeps _=",
+          "(1, _ = ?)",
+          drawer_text(eval_value("(1, _=?)")),
         );
       },
     ),

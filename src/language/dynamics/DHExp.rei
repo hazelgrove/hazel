@@ -10,4 +10,3 @@ let ty_subst: (Typ.t, TPat.t, t) => t;
 let ty_comparable:
   (Grammar.exp_t(IdTagged.IdTag.t), Grammar.exp_t(IdTagged.IdTag.t)) => bool;
 let poly_equal: (t, t) => option(bool);
-let as_shown: t => t;

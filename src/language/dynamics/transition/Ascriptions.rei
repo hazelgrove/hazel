@@ -1,3 +1,5 @@
+let drop_explicit_nonlabel:
+  list(TupleEntry.t(DHExp.t)) => option(list(TupleEntry.t(DHExp.t)));
 let transition:
   (~recursive: bool=?, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let transition_multiple: DHExp.t => DHExp.t;
