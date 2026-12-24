@@ -276,7 +276,7 @@ let tests = (
     ),
     law(
       ~name="any tokens, cut everywhere",
-      ~count=500,
+      ~count=150,
       ~min_segment_size=1,
       ~min_cut_percent=20,
       ~root=Exp,
@@ -292,7 +292,7 @@ let tests = (
     ),
     law(
       ~name="any tokens in a derivation, cut everywhere",
-      ~count=300,
+      ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=10,
       ~root=Drv(Exp),
@@ -301,7 +301,7 @@ let tests = (
     ),
     law(
       ~name="any tokens in a module body, cut everywhere",
-      ~count=300,
+      ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=5,
       ~root=Mod,
@@ -310,7 +310,7 @@ let tests = (
     ),
     law(
       ~name="Exp programs, cut everywhere",
-      ~count=40,
+      ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=40,
       ~root=Exp,

@@ -175,7 +175,7 @@ let marked = (name: string, written: string, expected: string) =>
           List.iter(label.marks, ~f=mark =>
             switch (mark) {
             | InvalidLabel(_, labels)
-            | LabelNotFound(_, labels) =>
+            | LabelNotFound(_, _, labels) =>
               check(
                 bool,
                 "the inspector shows the expected labels in: " ++ shown,
