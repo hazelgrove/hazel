@@ -86,6 +86,19 @@ the tests that were reported, and are followed by the number of such shards.
   fails too, unless it asked for `--help` or a list. One shard of a split run
   may start none; the run then fails only if no shard ran a test.
 
+Dune keeps the result of a `dune build @test-quick`, `@runtest` or `@test-perf`
+that passed and gives it again, without a word, unless a file or a setting that
+changes the result differs (`test/dune` lists the settings). To run any of them
+again although nothing did, set `HAZEL_TEST_RERUN` to a value not used before,
+as in `HAZEL_TEST_RERUN=$(date +%s) make test-quick`; dune's `--force` reruns
+only `@test-perf`. A kept result restores the JUnit report (`junit_tests.xml`
+from `runtest`, `junit_tests_quick.xml` from `test-quick`, both in
+`_build/default/test/`) but writes no coverage.
+
+In CI, Fast checks' quick tests take a kept result on the self-hosted runners,
+which keep dune's cache between runs; GitHub's machines keep none. Coverage,
+Full tests with coverage and the nightly run set `HAZEL_TEST_RERUN`.
+
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one
 having run nor break if one has. Coverage can differ by a few points between
@@ -263,5 +276,5 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
-- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
   Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.
