@@ -7033,6 +7033,99 @@ let probe_survives = (name, ~start, ~edit, ~expected) =>
     },
   );
 
+/* The probes of a program and what they show once it is evaluated. */
+let shown_probes = (z: Zipper.t): string => {
+  open Language;
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let syntax = CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let z =
+    ProbeFocus.editor_effects(
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
+      ~syntax,
+      ~info_map,
+      ~dynamics=Id.Map.empty,
+      z,
+    );
+  let targets = Test_Evaluator_Prelude.targets_of_zipper(z, info_map);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  ProbeText.of_zipper(
+    ~probe_map=Sample.Map.finalize(EvaluatorState.get_probes(state)),
+    z,
+  );
+};
+
+let entry_probe = (name, ~start, ~edit, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = perform(parse_zipper(start), edit);
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        expected,
+        shown_probes(z),
+      );
+    },
+  );
+
+/* A labeled entry is no term, so a probe at its `=` is on its value. */
+let entry_probe_tests = {
+  let probe = [Probe(ToggleManual)];
+  [
+    entry_probe(
+      "Probe an entry of a tuple",
+      ~start="(p¦=[8], q=2)",
+      ~edit=probe,
+      ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe the only entry of a tuple",
+      ~start="(p¦=[8])",
+      ~edit=probe,
+      ~expected="(p=⟦[8]⟧)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a labeled argument, then add another",
+      ~start="(fun x -> x)(p¦=[8])",
+      ~edit=probe @ mv_r(4) @ [Paste(", q=2")],
+      ~expected="(fun x -> x)(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a labeled argument of a partial application",
+      ~start="(fun (p=x, q=y) -> x)(p¦=[8], q=_)(2)",
+      ~edit=probe,
+      ~expected="(fun (p=x, q=y) -> x)(p=⟦[8]⟧, q=_)(2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe an entry of a tuple pattern",
+      ~start="let (p¦=x, q=y) = (p=[8], q=2) in x",
+      ~edit=probe,
+      ~expected="let (p=⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
+    ),
+    entry_probe(
+      "Toggle an entry's probe off at its =",
+      ~start="(p¦=[8], q=2)",
+      ~edit=probe @ probe,
+      ~expected="(p=[8], q=2)",
+    ),
+    entry_probe(
+      "A saved probe on an entry",
+      ~start="(^^probe(p=[8]), q=2)¦",
+      ~edit=[],
+      ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+  ];
+};
+
 let backspace = Action.Destruct(Local(Left, ByChar));
 
 let shard_merge_tests = [
@@ -7095,8 +7188,9 @@ let retype = (opener: string): list(Action.t) => [
 /* A retyped opener takes back the closer that waits for it, though another
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
-  /* Read anew, these would be other forms where they stand, or none: `type`
-     that of an expression, with an `in`, and `poly` just a word. */
+  /* An `=` or an arrow is a token by itself too, and waits for nobody. So these
+     are what they are read anew where they stand: `type` that of an expression,
+     with an `in`, and `poly` just a word. */
   test_reconnection(
     ~name="Retype a module's type past an unclosed paren",
     ~acts=
@@ -7105,7 +7199,7 @@ let retype_opener_tests = [
       @ mv_r(6)
       @ retype("type"),
     ~goal="{ let x = (1 ~type¦ T = Int }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype a module's module past an unclosed paren",
@@ -7115,20 +7209,20 @@ let retype_opener_tests = [
       @ mv_r(8)
       @ retype("module"),
     ~goal="{ let x = (1~ module¦ M = {} }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype poly in a type missing its =",
     ~acts=
       mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
-    ~goal="type T ~ poly¦ A -> A",
+    ~goal="type T ~ poly¦~ A -> A",
     ~missing=["=", "in"],
   ),
   test_reconnection(
     ~name="Retype rec in a type missing its =",
     ~acts=
       mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
-    ~goal="type T ~ rec¦ A -> A",
+    ~goal="type T ~ rec¦~ A -> A",
     ~missing=["=", "in"],
   ),
   test_reconnection(
@@ -7362,6 +7456,7 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.EntryProbes", entry_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),
   ("Editing.RetypeOpener", retype_opener_tests),
 ];

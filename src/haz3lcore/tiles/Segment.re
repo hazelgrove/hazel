@@ -1369,6 +1369,64 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
+/* A delimiter whose form has lost its first token, and which is a form by
+ * itself too (the `=` of a label, the `->` of a type, `>`), is that again, as
+ * reading the text anew makes it: the `=` that a `let` took is a label's once
+ * the word is `letter`. Should the word be a `let` again, `rescan` finds the
+ * `=` by its text. `opened` has the forms around that have their first token. */
+let set_free = (~opened: list(Id.t), seg: t): t => {
+  let is_lost = (opened, t: Tile.t) =>
+    !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
+  let rec go = (opened, acc: t, seg: t): t =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [Tile(t), ...tl] when is_lost(opened, t) =>
+      let token = Tile.token(t, Tile.l_shard(t));
+      Form.is_compound([token])
+        ? {
+          let (form, sort) = Form.classify_label(t.sort, [token]);
+          let free =
+            Piece.Tile({
+              id: Id.mk(),
+              form,
+              sort,
+              shards: [0],
+              children: [],
+            });
+          let rest =
+            switch (t.shards, t.children) {
+            | ([_, ...shards], [child, ...children]) =>
+              child
+              @ [
+                Piece.Tile({
+                  ...t,
+                  shards,
+                  children,
+                }),
+              ]
+            | (_, []) => []
+            | ([], _) => raise(Tile.Empty_tile)
+            };
+          go(opened, [free, ...acc], rest @ tl);
+        }
+        : go(opened, [Tile(t), ...acc], tl);
+    | [Tile(t) as p, ...tl] =>
+      go(Tile.is_complete(t) ? opened : [t.id, ...opened], [p, ...acc], tl)
+    | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
+      go(opened, [p, ...acc], tl)
+    };
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) => is_lost(opened, t)
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => false,
+  )
+    ? go(opened, [], seg) : seg;
+};
+
 let rescan = (seg: t): t => {
   let has_incomplete =
     List.exists(
