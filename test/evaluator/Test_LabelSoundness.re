@@ -65,6 +65,8 @@ open Language;
 open Test_Statics_Prelude;
 module Gen = QCheck.Gen;
 
+let parse_exp = AtOnce.exp;
+
 let evaluate = (elab: Exp.t): Exp.t =>
   fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
 
