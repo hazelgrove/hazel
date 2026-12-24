@@ -2383,7 +2383,7 @@ else f|});
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
-  /* --- App at designated position (between fn name and app parens) --- */
+  /* --- Between a function and the parenthesis of its call --- */
   test(
     ~name="Double-click between fn and app parens: select open paren token",
     ~acts=mk({|f¦(x)|}) @ [Action.Select(Smart(2, Right))],
@@ -2456,7 +2456,7 @@ else f|});
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§Some(1)¦|},
   ),
-  /* --- Constructor at designated position --- */
+  /* --- Between a constructor and the parenthesis of its call --- */
   test(
     ~name="Double-click between constructor and app parens: select open paren",
     ~acts=mk({|Some¦(1)|}) @ [Action.Select(Smart(2, Right))],
