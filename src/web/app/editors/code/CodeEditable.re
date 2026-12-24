@@ -27,15 +27,15 @@ module Update = {
    * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
-    let pin = (m: Model.t) => {
-      let f = m.editor.state.zipper.refractors.sample_focus;
-      (f.pinned_stack, f.pinned_span);
-    };
-    let (stack_b, span_b) = pin(before);
-    let (stack_a, span_a) = pin(u.model);
+    let pin = (m: Model.t) =>
+      m.editor.state.zipper.refractors.sample_focus.pinned;
     let changed =
-      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
-      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+      !
+        Option.equal(
+          List.equal(Language.Id.equal),
+          pin(u.model),
+          pin(before),
+        );
     {
       ...u,
       historic: u.historic || changed,
@@ -44,8 +44,7 @@ module Update = {
 
   /* A SetModel is an undo step only if undo would visibly restore
    * something. Probe actions that change only global settings (held
-   * outside the undo snapshot) or a repaint counter return a model that
-   * is the same for history. */
+   * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
       : Updated.t(Model.t) =>
@@ -60,8 +59,7 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model)
-          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
+      | Some(old_model) when String.equal(old_model, new_model) => {
           ...u,
           historic: false,
         }
@@ -330,7 +328,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )
@@ -465,6 +463,33 @@ module Selection = {
     |> Option.map(~f=_ => Update.Perform(Move(Goal(TileId(id)))));
   };
 };
+
+/* The incremental-evaluation overlay is the first of the editor's unkeyed
+   overlay siblings. It is rendered even when it has nothing to show: if it
+   came and went with evaluation progress, every sibling after it (including
+   the projectors) would shift position on each edit, the vdom differ would
+   rebuild their DOM, and a control being dragged (e.g. a slider's
+   <input type=range>) would lose its pointer capture mid-drag. */
+let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
+  Node.div(
+    ~attrs=[Attr.classes(["code-deco", "incremental-deco"])],
+    Option.to_list(content),
+  ),
+];
+
+/* Decides whether the overlay has content (a prediction exists and the
+   deco is shown or evaluation is pending); the slot is kept either way. */
+let incr_eval_overlay_for =
+    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    : list(Node.t) =>
+  incr_eval_overlay(
+    switch (predicted_reuse, show) {
+    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    | (Some(_), false)
+    | (None, true)
+    | (None, false) => None
+    },
+  );
 
 module View = {
   type event =
@@ -606,12 +631,7 @@ module View = {
             Lazy.force(engine_seg),
           ),
         ]
-        /* quiver off: clear stale claims so probes don't stack
-           against phantom boxes (QuiverDec.view resets on entry) */
-        : {
-          RowOffsets.reset();
-          [];
-        }
+        : []
     );
   };
 
@@ -711,23 +731,27 @@ module View = {
       };
     /* Sync document-level listeners (click-outside + keyboard) for the
      * context menu. Keys are dispatched at capture phase so the editor's
-     * window-level handler doesn't see them while the menu is open. */
-    ContextMenuListener.sync(
-      ~menu_open=selected && Model.context_menu_is_open(model),
-      ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
-      ~handle_key=
-        key_str =>
-          ContextMenu.WithContext.handle_listener_key(
-            ~info_map=model.statics.info_map,
-            ~elaborated=model.statics.elaborated,
-            ~zipper=model.editor.state.zipper,
-            ~dispatch_menu=a => inject(ContextMenu(a)),
-            ~dispatch_action=perform_from_menu,
-            model.context_menu,
-            key_str,
-          ),
-      (),
-    );
+     * window-level handler doesn't see them while the menu is open. Only the
+     * selected cell draws one, so the other cells have no say. */
+    if (selected) {
+      ContextMenuListener.sync(
+        ~owner=ContextMenu.element_id,
+        ~menu_open=Model.context_menu_is_open(model),
+        ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
+        ~handle_key=
+          key_str =>
+            ContextMenu.WithContext.handle_listener_key(
+              ~info_map=model.statics.info_map,
+              ~elaborated=model.statics.elaborated,
+              ~zipper=model.editor.state.zipper,
+              ~dispatch_menu=a => inject(ContextMenu(a)),
+              ~dispatch_action=perform_from_menu,
+              model.context_menu,
+              key_str,
+            ),
+        (),
+      );
+    };
     let edit_decos =
       selected
         ? deco(
@@ -841,31 +865,22 @@ module View = {
     /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
-    let incr_eval_overlay =
-      switch (
-        predicted_reuse,
-        globals.settings.show_incremental_deco || pending_eval_ids != [],
-      ) {
-      | (Some(predicted_reuse), true) => [
-          Node.div(
-            ~attrs=[Attr.classes(["code-deco", "incremental-deco"])],
-            [
-              Highlight.incr_eval(
-                ~font_metrics=globals.font_metrics,
-                ~syntax=model.editor.syntax,
-                ~pending_eval_ids,
-                ~show_active_eval,
-                ~show_frozen=globals.settings.show_incremental_deco,
-                predicted_reuse,
-              ),
-            ],
-          ),
-        ]
-      | (None, _)
-      | (Some(_), false) => []
-      };
+    let incr_eval_deco =
+      incr_eval_overlay_for(
+        ~predicted_reuse,
+        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
+        predicted_reuse =>
+        Highlight.incr_eval(
+          ~font_metrics=globals.font_metrics,
+          ~syntax=model.editor.syntax,
+          ~pending_eval_ids,
+          ~show_active_eval,
+          ~show_frozen=globals.settings.show_incremental_deco,
+          predicted_reuse,
+        )
+      );
     let overlays =
-      incr_eval_overlay
+      incr_eval_deco
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
@@ -1038,6 +1053,8 @@ module View = {
            * same chunkiness mode the user had selected. */
           let chunk_override = drag_chunkiness_override(pointer);
           EdgeScroll.update(
+            ~container,
+            ~client_x=float_of_int(pointer.loc.col),
             ~client_y=float_of_int(pointer.loc.row),
             ~on_scroll=() => {
               let goal =

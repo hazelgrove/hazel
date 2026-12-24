@@ -17,9 +17,6 @@ open RichProbeRegistry;
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
-  /* Bumped to force a repaint when only the global open_dropdown ref
-   * changed (SetModel repaints only on structural model change). */
-  dropdown_redraw: int,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
   [@default false]
@@ -32,7 +29,6 @@ type probe_model = {
 let init_probe_model: probe_model = {
   active_renderer: None,
   drawer_mode: false,
-  dropdown_redraw: 0,
   auto_rich: false,
   rich_off: false,
 };
@@ -50,43 +46,19 @@ let probe_model_of_sexp = sexp =>
   | exception _ => init_probe_model
   };
 
-/* `^^probe@<rid>` trigger-option mapping: a pin whose model selects
-   renderer <rid> (in its empty state) round-trips through text. */
+/* `^^probe_<rid>` trigger-option mapping: a pin whose model selects
+   renderer <rid> (in its empty state) round-trips through text. A
+   drawer-only renderer's trigger opens the drawer too. */
 let model_string_for_renderer = (rid: string): option(string) =>
   RichProbeRegistry.find(rid)
   |> Option.map(~f=(r: packed_renderer) =>
        sexp_of_probe_model({
          ...init_probe_model,
          active_renderer: Some(r.empty_model),
+         drawer_mode: r.drawer_only,
        })
        |> Sexplib.Sexp.to_string
      );
-
-/* Equal up to dropdown_redraw, which only forces a repaint: undo would
-   have nothing to show for a change in it alone. */
-let same_for_history = (a: string, b: string): bool => {
-  let key = s =>
-    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
-    | m =>
-      Some(
-        sexp_of_probe_model({
-          ...m,
-          dropdown_redraw: 0,
-        })
-        |> Sexplib.Sexp.to_string,
-      )
-    | exception _ => None
-    };
-  String.equal(a, b)
-  || (
-    switch (key(a), key(b)) {
-    | (Some(ka), Some(kb)) => String.equal(ka, kb)
-    | (Some(_), None)
-    | (None, Some(_))
-    | (None, None) => false
-    }
-  );
-};
 
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
@@ -98,14 +70,12 @@ let renderer_of_model_string = (model: string): option(string) =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
-  | ToggleModal(option(packed_model))
+  | ToggleRenderer(option(packed_model))
   | RendererAction(packed_action)
   | ToggleWindowMode
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
   | ResetSettings;
 
 type sample_display =
@@ -211,7 +181,7 @@ module Settings = {
   let s = ref(init);
   let version = ref(0);
 
-  /* '/' keyboard mode (orthogonal to open_dropdown): the focused sample's
+  /* '/' keyboard mode (orthogonal to the open menu, OpenMenu): the focused sample's
    * dropdown stays open and follows arrow-nav. CSS-driven, transient. */
   let sticky = ref(false);
 
@@ -225,17 +195,9 @@ module Settings = {
     version := version^ + 1;
   };
 
-  /* DOM id of the open right-click dropdown (None = closed). */
-  let open_dropdown: ref(option(string)) = ref(None);
-  let set_open_dropdown = (o: option(string)) => {
-    open_dropdown := o;
-    version := version^ + 1;
-  };
-
   let reset_mode = () => {
     Hashtbl.clear(offset);
     s := init;
-    open_dropdown := None;
     sticky := false;
     version := version^ + 1;
   };
@@ -251,7 +213,6 @@ open Node;
 
 type probe_ctx = {
   id: Id.t,
-  ap_id: option(Id.t),
   statics: Language.Statics.Info.t,
   settings,
   dynamics: Dynamics.Info.t,
@@ -270,6 +231,8 @@ type probe_ctx = {
   /* per-probe auto (canvas wells): embed regardless of size — the
      global default only auto-embeds content that fits inline_rows_cap */
   auto_unbounded: bool,
+  /* the parent editor is the selected one (ProjectorBase.View.status) */
+  editor_active: bool,
   p_info: info,
 };
 
@@ -322,48 +285,21 @@ module SampleLength = {
 };
 
 let select_samples =
-    (
-      ~settings: settings,
-      ~id: Id.t,
-      ~ap_id: option(Id.t),
-      ~filtered: option(list(Sample.t))=?,
-      dynamics: Dynamics.Info.t,
-    )
-    : list(Sample.t) => {
-  let samples =
-    switch (filtered) {
-    | Some(s) => s
-    | None =>
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      )
-    };
-  let first_idx =
-    Sample.Selection.most_aligned_index(
-      ~ap_id,
-      dynamics.sample_focus,
-      samples,
-    );
-  if (Option.is_none(first_idx) && settings.window == Single) {
+    (~settings: settings, ~id: Id.t, { line, _ }: Dynamics.Info.t)
+    : list(Sample.t) =>
+  if (Option.is_none(line.index) && settings.window == Single) {
     [];
   } else {
-    let cursor_idx = first_idx |> Option.value(~default=0);
-    let all_samples = List.length(samples);
     let (new_offset, max) =
       WindowState.reform(
         ~window=settings.window,
         id,
-        all_samples,
-        cursor_idx,
+        List.length(line.samples),
+        Option.value(line.index, ~default=0),
       );
-    ListUtil.slice(new_offset, max, samples) |> List.rev;
+    ListUtil.slice(new_offset, max, line.samples) |> List.rev;
   };
-};
 
-let seg_of_exp = ProbeUtil.seg_of_exp;
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
 let pretty_seg_of_value =
@@ -377,6 +313,11 @@ let pretty_seg_of_value =
    taller content lives in the drawer instead (an explicit activation
    auto-opens it) */
 let inline_rows_cap = 4;
+
+/* Whether rich content `rows` tall, from renderer `r`, lives in the
+   drawer rather than in a sample chip */
+let in_drawer = (r: packed_renderer, rows: int): bool =>
+  rows > inline_rows_cap || r.drawer_only;
 
 module DrawerHeight = {
   /* Cap; taller content scrolls inside `.below-wrapper`. */
@@ -397,18 +338,15 @@ module DrawerHeight = {
 
   /* Uncapped content height in rows. */
   let content_rows = (info: info): int =>
-    switch (info.dynamics, info.statics) {
-    | (Some(dynamics), Some(statics)) =>
-      let settings = Settings.s^;
-      let ap_id = Sample.Focus.cur_var_ap(statics);
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, dynamics);
-      switch (samples) {
+    switch (info.dynamics) {
+    | Some(dynamics) =>
+      switch (select_samples(~settings=Settings.s^, ~id=info.id, dynamics)) {
       | [] => 1
-      | _ =>
+      | [_, ..._] as samples =>
         let heights = List.map(~f=sample_rows(info.utility), samples);
         List.fold_left(~f=max, ~init=1, heights);
-      };
-    | _ => 1
+      }
+    | None => 1
     };
 
   let compute = (info: info): int => min(max_rows, content_rows(info));
@@ -450,17 +388,13 @@ let length_cls = (length: int): string =>
   };
 
 /* Depth classes from call stack relation (structural effects: displacement, stacking) */
-let depth_clss =
-    (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
-    : list(string) => {
-  let relation =
-    Sample.Focus.relation(
-      ~trimmed=true,
-      ~ap_id,
-      dynamics.sample_focus,
-      sample,
-    );
-  switch (relation.relative_level_to_cursor) {
+let depth_clss = (~settings, shown: Shown.t, sample: Sample.t): list(string) =>
+  switch (
+    Sample.Focus.relative_level(
+      shown.here,
+      CallStack.ids_of_stack(sample.call_stack),
+    )
+  ) {
   | Same => ["depth-same"]
   | Below(n)
       when Option.for_all(settings.before_cutoff, ~f=cutoff => n <= cutoff) => [
@@ -472,20 +406,17 @@ let depth_clss =
       "depth-above",
       "depth-" ++ string_of_int(n),
     ]
-  | _ => []
+  | Below(_)
+  | Above(_)
+  | Unrelated => []
   };
-};
 
-let color_clss =
-    (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
-    : list(string) => {
+let color_clss = (~settings, shown: Shown.t, sample: Sample.t): list(string) => {
+  let here = shown.here;
+  let call = CallStack.ids_of_stack(sample.call_stack);
+  let is_here = List.equal(Id.equal, call, here);
   let step_range_clss = () =>
-    switch (
-      Sample.Focus.step_containment(
-        ~focus_range=dynamics.sample_focus.step_range,
-        sample,
-      )
-    ) {
+    switch (Sample.Focus.step_containment(~focus_range=shown.steps, sample)) {
     | StepEqual => ["focus"]
     | StepContains => ["related-before"]
     | StepContainedWithin => ["related-after"]
@@ -495,18 +426,15 @@ let color_clss =
     };
   switch (settings.sample_base) {
   | Calls =>
-    let relation =
-      Sample.Focus.relation(
-        ~trimmed=true,
-        ~ap_id,
-        dynamics.sample_focus,
-        sample,
+    /* how far the call that this is the result of is above where you are, and
+       how far this is beneath the call that was clicked */
+    let above =
+      Option.bind(Sample.call_of(sample), ~f=call =>
+        Sample.Focus.is_below(CallStack.ids_of_stack(call), here)
       );
-    switch (
-      relation.is_call_cursor,
-      relation.is_call_above_call_cursor,
-      relation.is_below_indicated_call,
-    ) {
+    let below =
+      Option.bind(shown.clicked, ~f=Sample.Focus.is_below(_, call));
+    switch (is_here, above, below) {
     | (true, _, _) => ["focus"]
     | (_, Some(0), _) => ["related-before"]
     | (_, Some(_), _) when Option.is_none(settings.caller_cutoff) => [
@@ -517,7 +445,7 @@ let color_clss =
         "related-after",
       ]
     | (_, _, _) =>
-      switch (relation.relative_level_to_cursor) {
+      switch (Sample.Focus.relative_level(here, call)) {
       | Above(n)
           when Option.for_all(settings.after_cutoff, ~f=cutoff => n <= cutoff) => [
           "tangent-before",
@@ -530,41 +458,13 @@ let color_clss =
       }
     };
   | StepRange => step_range_clss()
-  | Hybrid =>
-    if (List.is_empty(sample.call_stack)) {
-      step_range_clss();
-    } else {
-      let relation =
-        Sample.Focus.relation(
-          ~trimmed=true,
-          ~ap_id,
-          dynamics.sample_focus,
-          sample,
-        );
-      if (relation.is_call_cursor) {
-        ["focus"];
-      } else {
-        step_range_clss();
-      };
-    }
-  | Simple =>
-    let relation =
-      Sample.Focus.relation(
-        ~trimmed=true,
-        ~ap_id,
-        dynamics.sample_focus,
-        sample,
-      );
-    relation.is_call_cursor ? ["focus"] : ["off-focus"];
+  | Hybrid => !List.is_empty(call) && is_here ? ["focus"] : step_range_clss()
+  | Simple => is_here ? ["focus"] : ["off-focus"]
   };
 };
 
-let cursor_clss =
-    (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
-    : list(string) => {
-  color_clss(~settings, ~ap_id, dynamics, sample)
-  @ depth_clss(~settings, ~ap_id, dynamics, sample);
-};
+let cursor_clss = (~settings, shown: Shown.t, sample: Sample.t): list(string) =>
+  color_clss(~settings, shown, sample) @ depth_clss(~settings, shown, sample);
 
 module Debug = {
   let stack = (stack: CallStack.t): string =>
@@ -572,15 +472,15 @@ module Debug = {
     |> List.map(~f=(f: CallStack.frame) => Id.str3(f.id))
     |> String.concat(~sep="\n");
 
-  let str = (~ap_id: option(Id.t), sample: Sample.t): string =>
+  let str = (sample: Sample.t): string =>
     "sample id: "
     ++ string_of_int(sample.id)
     ++ "\n"
     ++ "ap:"
     ++ (
-      switch (Sample.Focus.cur_call(ap_id, sample)) {
-      | Some([{ id: ap_id, _ }, ..._]) => Id.str3(ap_id)
-      | _ => "None"
+      switch (sample.frame) {
+      | Some({ id, _ }) => Id.str3(id)
+      | None => "None"
       }
     )
     ++ "\nstack:\n"
@@ -591,52 +491,104 @@ module Debug = {
     ++ Printf.sprintf("%.0f", sample.time);
 };
 
-let pin_call = (ctx: probe_ctx) =>
-  switch (ctx.ap_id, Dynamics.Info.is_in(ctx.dynamics)) {
-  | (Some(ap_id), Some(sample)) =>
-    let call_stack = CallStack.extend(ap_id, sample.call_stack);
-    ctx.parent(Probe(Pin(call_stack, ap_id)));
-  | _ => Effect.Ignore
+/* Pin the call that this sample is the result of, on a call's line, or else
+ * the enclosing call; unpin it if it is pinned. The sample is the one the user
+ * acts on: under a pin it is not in the call where you are, but around it. */
+let pin = (sample: Sample.t): option(external_action) =>
+  switch (Sample.call_of(sample), sample.call_stack) {
+  | (Some(call), _) => Some(Probe(Pin(CallStack.ids_of_stack(call))))
+  | (None, []) => None
+  | (None, call) =>
+    Some(SampleFocus(TogglePin(CallStack.ids_of_stack(call))))
   };
-
-let focus_call = (ctx: probe_ctx) =>
-  switch (Dynamics.Info.is_in(ctx.dynamics)) {
-  | Some(sample) when !List.is_empty(sample.call_stack) =>
-    ctx.parent(
-      SampleFocus(
-        TogglePin(
-          sample.call_stack,
-          Some(Sample.capture_of_sample(sample)),
-        ),
-      ),
-    )
-  | _ => Effect.Ignore
-  };
-
-let find_best_budget = (width_at: int => int, target_width: int): int => {
-  let rec find_upper = (b: int): int =>
-    if (b > 500 || width_at(b) > target_width) {
-      b;
-    } else {
-      find_upper(b * 2 + 1);
-    };
-  let upper = find_upper(max(1, target_width));
-  let rec bisect = (lo: int, hi: int): int =>
-    if (lo >= hi) {
-      lo;
-    } else {
-      let mid = (lo + hi + 1) / 2;
-      if (width_at(mid) <= target_width) {
-        bisect(mid, hi);
-      } else {
-        bisect(lo, mid - 1);
-      };
-    };
-  bisect(target_width, upper);
-};
+let pin_sample = (ctx: probe_ctx, sample: Sample.t): Effect.t(unit) =>
+  Option.value_map(pin(sample), ~default=Effect.Ignore, ~f=ctx.parent);
 
 module ValueState = {
   let mousedown = ref(None: option(Js.t(Dom_html.element)));
+};
+
+/* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
+   body gives samples a horizontal resize cursor (proj-probe.css limits it
+   to the pointer being over a sample); during the drag, `sample-resizing`
+   keeps it wherever the pointer goes. Shift is "held" only for a bare
+   Shift: any other key clears it (capitals, Shift+arrows), and it is not
+   set while a text field has focus. Installed once, at app startup. */
+module ResizeCursor = {
+  let installed = ref(false);
+  let set_class = (cls: string, on: bool) => {
+    let list = Dom_html.document##.body##.classList;
+    on ? list##add(Js.string(cls)) : list##remove(Js.string(cls));
+  };
+  let dragging = (on: bool) => set_class("sample-resizing", on);
+  /* The editor itself is a focusable div, so any of these has focus
+     instead of it */
+  let typing_elsewhere = (): bool =>
+    switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+    | Some(el) =>
+      Js.Opt.test(
+        Js.Unsafe.meth_call(
+          el,
+          "closest",
+          [|
+            Js.Unsafe.inject(
+              Js.string("input, textarea, [contenteditable]"),
+            ),
+          |],
+        ),
+      )
+    | None => false
+    };
+  let install = () =>
+    if (! installed^) {
+      installed := true;
+      let on_key = (down: bool, e: Js.t(Dom_html.keyboardEvent)) => {
+        if (Js.Optdef.to_option(e##.key) == Some(Js.string("Shift"))) {
+          set_class("shift-held", down && !typing_elsewhere());
+        } else if (down) {
+          set_class("shift-held", false);
+        };
+        Js._true;
+      };
+      let listen = (~capture=true, target, name, f) =>
+        Dom_html.addEventListener(
+          target,
+          Dom_html.Event.make(name),
+          Dom_html.handler(f),
+          Js.bool(capture),
+        )
+        |> ignore;
+      let end_drag = () => {
+        ValueState.mousedown := None;
+        dragging(false);
+      };
+      listen(Dom_html.document, "keydown", on_key(true));
+      listen(Dom_html.document, "keyup", on_key(false));
+      /* The chip's own pointerup misses a drag that ends after the chip is
+         gone (Cmd+E mid-drag) or that the browser cancels */
+      List.iter(["pointerup", "pointercancel"], ~f=name =>
+        listen(
+          Dom_html.document,
+          name,
+          _ => {
+            end_drag();
+            Js._true;
+          },
+        )
+      );
+      /* bubbling, so only the window's own blur: in the capture phase it
+         would also see every element losing focus */
+      listen(
+        ~capture=false,
+        Dom_html.window,
+        "blur",
+        _ => {
+          set_class("shift-held", false);
+          end_drag();
+          Js._true;
+        },
+      );
+    };
 };
 
 let value_view =
@@ -651,17 +603,16 @@ let value_view =
       local,
       sample: Sample.t,
     ) => {
-  let { settings, ap_id, utility, _ } = ctx;
+  let { settings, utility, _ } = ctx;
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
     if (Js.to_bool(e##.shiftKey)) {
       let target =
         e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       JsUtil.setPointerCapture(target, e##.pointerId);
       ValueState.mousedown := Some(target);
+      ResizeCursor.dragging(true);
     };
-    ctx.parent(
-      SampleFocus(Capture(Sample.capture_of_sample(sample), ap_id)),
-    );
+    ctx.parent(SampleFocus(Capture(Sample.capture_of_sample(sample))));
   };
 
   let val_pointerup = (e: Js.t(Dom_html.pointerEvent)) => {
@@ -671,6 +622,7 @@ let value_view =
       JsUtil.releasePointerCapture(target, e##.pointerId);
     };
     ValueState.mousedown := None;
+    ResizeCursor.dragging(false);
     Effect.Ignore;
   };
 
@@ -684,14 +636,15 @@ let value_view =
     ) {
     | (Some(_), Some(goal)) =>
       let target_width = max(1, goal.col);
-      /* Inline: width isn't linear in budget (Abbreviate is discrete), so
-       * bisect. Block: wrap width is target_width directly. */
+      /* Block: the wrap width is target_width itself. */
       let budget =
         switch (display) {
         | Inline =>
-          let width_at = (b: int): int =>
-            abbreviated_seg_of(utility, b, sample.value) |> snd;
-          find_best_budget(width_at, target_width);
+          ProbeUtil.budget_for_width(
+            utility,
+            ~width=target_width,
+            sample.value,
+          )
         | Block => target_width
         };
       local(ChangeLength(sample.id, budget));
@@ -721,13 +674,8 @@ let value_view =
     ~attrs=[
       Attr.classes(
         ["value", ...length_class]
-        @ cursor_clss(
-            ~settings=ctx.settings,
-            ~ap_id=ctx.ap_id,
-            ctx.dynamics,
-            sample,
-          )
-        @ (Option.is_some(ap_id) ? ["ap"] : [])
+        @ cursor_clss(~settings=ctx.settings, ctx.dynamics.shown, sample)
+        @ (Option.is_some(sample.frame) ? ["ap"] : [])
         @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
       ),
       Attr.on_double_click_js_of_ocaml(_ =>
@@ -762,8 +710,7 @@ let value_view =
                      invalidating the wrapper's render-time Focus idx. */
                   ? Effect.Many([
                       Effect.Stop_propagation,
-                      Option.is_some(ctx.ap_id)
-                        ? pin_call(ctx) : focus_call(ctx),
+                      pin_sample(ctx, sample),
                     ])
                   : val_pointerdown(evt);
       }),
@@ -774,12 +721,15 @@ let value_view =
       /* rich content renders INSIDE the sample chip, inert
          (pointer-events: none), so the chip keeps every sample
          interaction: right/alt-click dropdown (with Hide), click to
-         capture, dbl-click toggles. Explicit renderers embed when they
-         fit inline_rows_cap (taller ones live in the drawer); auto-rich
-         (wells) embeds unconditionally. */
+         capture, dbl-click toggles. Explicit renderers embed unless
+         they live in the drawer (in_drawer); auto-rich (wells) embeds
+         unconditionally. */
       let render_rich = (r: packed_renderer, pm: packed_model) =>
         r.render_model(
           pm,
+          ~scope=string_of_int(sample.id),
+          ~max_rows=None,
+          ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
           ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
@@ -796,7 +746,7 @@ let value_view =
               when
                 r.can_handle(ctx.sort, sample.value)
                 && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     n <= inline_rows_cap
+                     !in_drawer(r, n)
                    ) =>
             render_rich(r, pm)
           | _ => None
@@ -860,19 +810,16 @@ let env_val =
   );
 };
 
-let show_pin = (ctx: probe_ctx, sample: Sample.t) => {
-  switch (ctx.ap_id, ctx.dynamics.sample_focus.pinned_stack) {
-  | (Some(ap_id), Some(pinned_stack)) =>
-    CallStack.equal(pinned_stack, CallStack.extend(ap_id, sample.call_stack))
-  | _ => false
-  };
-};
-
-let show_focus = (ctx: probe_ctx, sample: Sample.t) =>
-  switch (ctx.dynamics.sample_focus.pinned_stack) {
-  | Some(pinned_stack) => CallStack.equal(pinned_stack, sample.call_stack)
-  | _ => false
-  };
+let is_pinned = (ctx: probe_ctx, call: option(CallStack.t)): bool =>
+  Option.is_some(call)
+  && Option.equal(
+       List.equal(Id.equal),
+       ctx.dynamics.shown.focus.pinned,
+       Option.map(call, ~f=CallStack.ids_of_stack),
+     );
+let show_pin = (ctx, sample) => is_pinned(ctx, Sample.call_of(sample));
+let show_focus = (ctx, sample: Sample.t) =>
+  is_pinned(ctx, Some(sample.call_stack));
 
 let pin_view = (ctx: probe_ctx, sample: Sample.t) =>
   if (show_pin(ctx, sample)) {
@@ -883,24 +830,24 @@ let pin_view = (ctx: probe_ctx, sample: Sample.t) =>
     [];
   };
 
-/* sample.id is collision-resistant + stable across re-eval, so an open dropdown keeps its identity. */
-let dropdown_id = (sample: Sample.t): string =>
-  Printf.sprintf("sample-dropdown-%d", sample.id);
-
-let step_into_sample =
-    (~parent, ~local, ~sample: Sample.t, ~ap_id: Id.t): Ui_effect.t(unit) => {
-  /* ap_id (from statics) enriched with the sample's recorded fn_name/def_id. */
-  let dyn = sample.frame;
-  let frame: CallStack.frame = {
-    id: ap_id,
-    name: Option.bind(dyn, ~f=(f: CallStack.frame) => f.name),
-    fn_def_id: Option.bind(dyn, ~f=(f: CallStack.frame) => f.fn_def_id),
-  };
-  Effect.Many([
-    local(SetDropdown(None)),
-    parent(Probe(StepInto(sample.call_stack, frame))),
-  ]);
+/* sample.id is collision-resistant + stable across re-eval, so an open menu keeps its identity. */
+let sample_menu = (probe: Id.t, sample: Sample.t): OpenMenu.owner => {
+  probe,
+  element:
+    Printf.sprintf("sample-menu-%s-%d", Id.to_string(probe), sample.id),
 };
+
+let step_into_sample = (ctx: probe_ctx, sample: Sample.t): Ui_effect.t(unit) =>
+  switch (sample.frame) {
+  | Some(frame) =>
+    Effect.Many([
+      OpenMenu.close(sample_menu(ctx.id, sample)),
+      ctx.parent(
+        Probe(StepInto(CallStack.ids_of_stack(sample.call_stack), frame)),
+      ),
+    ])
+  | None => Effect.Ignore
+  };
 
 /* Step-into possible when: (static) the call is a named non-builtin var, or
  * (dynamic) the sample recorded a navigable fn_def_id from user code — the
@@ -937,7 +884,7 @@ let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
       Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: Pin can reorder the refractor list, invalidating
            the wrapper's render-time Focus idx. */
-        => Effect.Many([Effect.Stop_propagation, pin_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_pinned ? "Unpin this call" : "Pin this call"),
@@ -955,7 +902,7 @@ let focus_action = (ctx: probe_ctx, sample: Sample.t) => {
       ),
       Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: see pin_action above */
-        => Effect.Many([Effect.Stop_propagation, focus_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_focused ? "Unpin enclosing call" : "Pin enclosing call"),
@@ -964,7 +911,7 @@ let focus_action = (ctx: probe_ctx, sample: Sample.t) => {
   );
 };
 
-let step_into_action = (ctx: probe_ctx, sample: Sample.t, ap_id: Id.t) =>
+let step_into_action = (ctx: probe_ctx, sample: Sample.t) =>
   div(
     ~attrs=[
       Attr.classes(["action-item", "step-into-action"]),
@@ -974,12 +921,7 @@ let step_into_action = (ctx: probe_ctx, sample: Sample.t, ap_id: Id.t) =>
         =>
           Effect.Many([
             Effect.Stop_propagation,
-            step_into_sample(
-              ~parent=ctx.parent,
-              ~local=ctx.local,
-              ~sample,
-              ~ap_id,
-            ),
+            step_into_sample(ctx, sample),
           ])
         ),
     ],
@@ -1001,7 +943,7 @@ let rich_probe_action =
         =>
           Effect.Many([
             Effect.Stop_propagation,
-            ctx.local(ToggleModal(r.init_model(ctx.sort, sample.value))),
+            ctx.local(ToggleRenderer(r.init_model(ctx.sort, sample.value))),
           ])
         ),
     ],
@@ -1010,7 +952,7 @@ let rich_probe_action =
 };
 
 let rich_probe_items = (ctx: probe_ctx, _sample: Sample.t): list(Node.t) =>
-  switch (Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics)) {
+  switch (ctx.dynamics.line.goes_to) {
   | None => []
   | Some(indicated) =>
     renderers
@@ -1029,10 +971,10 @@ let sample_primary_actions =
     )
     : list(Node.t) => {
   let rich_items = include_rich ? rich_probe_items(ctx, sample) : [];
-  switch (ctx.ap_id) {
-  | Some(ap_id) =>
+  switch (sample.frame) {
+  | Some(_) =>
     [pin_action(ctx, sample)]
-    @ (can_step_into ? [step_into_action(ctx, sample, ap_id)] : [])
+    @ (can_step_into ? [step_into_action(ctx, sample)] : [])
     @ rich_items
   | None when !List.is_empty(sample.call_stack) =>
     [focus_action(ctx, sample)] @ rich_items
@@ -1067,7 +1009,17 @@ let get_arg_var_info =
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
-    | Tuple(elements) => List.map(~f=extract_var, elements)
+    /* The argument value has its labeled entries in the function's order,
+       not as written, so a written name is shown only for an entry
+       matched by position */
+    | Tuple(elements) =>
+      List.map(
+        elements,
+        ~f=
+          fun
+          | Unlabeled(e) => extract_var(e)
+          | Labeled(_) => None,
+      )
     | _ => [None]
     }
   | _ => []
@@ -1106,6 +1058,29 @@ let arg_row =
     ),
   );
 
+/* The name beside a call argument's row, and the value in it. A labeled
+   argument shows its label where a positional one shows its parameter's
+   name (var_info); a label not known yet shows as written, inside its
+   one-entry tuple. */
+let call_arg_row =
+    (~var_info: option(string), elem: TupleEntry.t(Exp.t))
+    : (option(string), Exp.t) =>
+  switch (elem) {
+  | Unlabeled(v) => (var_info, v)
+  | Labeled(_, { term: Label(name), _ }, v) => (
+      Some(Token.quote_label_when_necessary(name)),
+      v,
+    )
+  | Labeled(
+      _,
+      { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+      _,
+    ) => (
+      None,
+      Exp.fresh(Tuple([elem])),
+    )
+  };
+
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
   switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
@@ -1133,18 +1108,19 @@ let sample_call_display =
         let num_elems = List.length(elements);
         let arg_rows =
           List.mapi(
-            ~f=
-              (i, elem) =>
-                arg_row(
-                  ~var_info=
-                    switch (List.nth(arg_var_info, i)) {
-                    | Some(v) => v
-                    | None => None
-                    },
-                  ~is_last=i == num_elems - 1,
-                  render_exp(elem),
-                ),
             elements,
+            ~f=(i, elem) => {
+              let (var_info, value) =
+                call_arg_row(
+                  ~var_info=Option.join(List.nth(arg_var_info, i)),
+                  elem,
+                );
+              arg_row(
+                ~var_info,
+                ~is_last=i == num_elems - 1,
+                render_exp(value),
+              );
+            },
           );
         [
           div(
@@ -1261,26 +1237,25 @@ let sample_context_sections =
 };
 
 let sample_context_menu =
-    (~show_env, ~drawer, ctx: probe_ctx, view_seg, sample: Sample.t)
-    : list(Node.t) => {
+    (~show_env, ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  /* In drawer mode `.below-wrapper`'s overflow would clip the menu, so promote it to a FloatingElement (position:fixed, tracked to its anchor). */
-  let floating = drawer && show_env;
-  let float_attrs =
-    floating
-      ? [
-        Attr.create("data-float-anchor-class", "sample"),
-        Attr.create("data-float-anchor-edge", "bottom"),
-        Attr.create("data-float-local-top", "0"),
-        Attr.create("data-float-local-left", "3"),
-        /* Start hidden; update_all() positions + reveals after measuring. */
-        Attr.create(
-          "style",
-          "position: fixed; visibility: hidden; top: 0; left: 0;",
-        ),
-      ]
-      : [];
+  /* A FloatingElement (position: fixed, tracked to its sample), as the
+   * boxes around a sample clip vertically: the box a cell's code scrolls
+   * in (cell.css) and, in drawer mode, `.below-wrapper`. */
+  let float_attrs = [
+    Attr.create("data-float-anchor-class", "sample"),
+    Attr.create("data-float-anchor-edge", "bottom"),
+    Attr.create("data-float-local-top", "0"),
+    Attr.create("data-float-local-left", "3"),
+    /* Up and/or left when out of room */
+    Attr.create("data-float-flip", "true"),
+    /* Start hidden; update_all() positions + reveals after measuring. */
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
   switch (nodes) {
   | [] => []
   | _ => [
@@ -1288,12 +1263,11 @@ let sample_context_menu =
         ~attrs=
           [
             Attr.classes(
-              ["sample-context-menu"]
-              @ (floating ? ["floating-fixed"] : [])
+              ["sample-context-menu", "floating-fixed"]
               @ (has_env || has_call ? [] : ["no-env"])
               @ (show_env ? ["dropdown-active"] : []),
             ),
-            Attr.id(dropdown_id(sample)),
+            Attr.id(sample_menu(ctx.id, sample).element),
           ]
           @ float_attrs,
         nodes,
@@ -1313,30 +1287,41 @@ let sample_view =
       sample: Sample.t,
     ) => {
   let is_indicated = indicated_sample_id == Some(sample.id);
-  let did = dropdown_id(sample);
-  let show_env = Settings.open_dropdown^ == Some(did);
+  let menu = sample_menu(ctx.id, sample);
+  let show_env = ctx.editor_active && OpenMenu.is_open(menu);
+  let close_menu = () => OpenMenu.close(menu);
+  if (ctx.editor_active) {
+    SampleMenuListener.sync(
+      ~owner=menu.element,
+      ~menu_open=show_env,
+      ~on_close=close_menu,
+      ~handle_key=
+        key => String.equal(key, "Escape") ? Some(close_menu()) : None,
+      (),
+    );
+  };
   /* Only build the dropdown when something can reveal it (open or sticky):
    * building it for every sample dominated render cost in auto-probe All
-   * mode. open_dropdown/sticky bump Settings.version to invalidate the cache. */
+   * mode. */
   let render_dropdown =
     show_env
     || Settings.sticky^
     && {
       let hide_env = hide_env(ctx.statics);
       let has_rich =
-        Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics)
+        ctx.dynamics.line.goes_to
         |> Option.exists(~f=(indicated: Sample.t) =>
              List.exists(
                ~f=r => r.can_handle(ctx.sort, indicated.value),
                renderers,
              )
            );
-      !(hide_env && Option.is_none(ctx.ap_id))
+      !(hide_env && Option.is_none(sample.frame))
       || !List.is_empty(sample.call_stack)
       || has_rich;
     };
-  /* `indicated-sample` marks the most-aligned sample, the DOM anchor
-   * SampleAnchor uses to compensate scroll on Left/Right.
+  /* `indicated-sample` marks the most-aligned sample, SampleAnchor's
+   * fallback target on Left/Right.
    * NB: samples are deliberately NOT `menu-trigger` — that would exempt them
    * from click-outside dismissal and break closing a dropdown by clicking
    * another sample; the opening click is protected by the listener instead. */
@@ -1352,7 +1337,7 @@ let sample_view =
     [
       value_view(
         ~display,
-        ~alt_toggle=() => local(ToggleDropdown(did)),
+        ~alt_toggle=() => OpenMenu.toggle(menu),
         ctx,
         ~num_total,
         view_seg,
@@ -1363,41 +1348,16 @@ let sample_view =
     @ pin_view(ctx, sample)
     @ (
       render_dropdown
-        ? sample_context_menu(
-            ~show_env,
-            ~drawer=display == Block,
-            ctx,
-            view_seg,
-            sample,
-          )
-        : []
+        ? sample_context_menu(~show_env, ctx, view_seg, sample) : []
     ),
   );
 };
 
-/* Select a default sample by preferring the closest match to the current
- * sample focus. */
-let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
-  let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
-  switch (
-    Sample.Selection.most_aligned_sample(
-      ~ap_id,
-      ~cursor=dynamics.sample_focus,
-      samples,
-    )
-  ) {
-  | Some(selected) =>
-    parent(SampleFocus(Capture(Sample.capture_of_sample(selected), ap_id)))
-  | None => Effect.Ignore
-  };
-};
+/* On ⊖. */
+let align = (ctx: probe_ctx, _evt): Effect.t(unit) =>
+  Option.value_map(ctx.dynamics.line.goes_to, ~default=Effect.Ignore, ~f=s =>
+    ctx.parent(SampleFocus(Capture(Sample.capture_of_sample(s))))
+  );
 
 let ellipsis_view = (local): Node.t =>
   div(
@@ -1433,7 +1393,7 @@ let empty_status_view =
       ~attrs=[
         Attr.classes(["empty-status", "not-aligned"]),
         Attr.title("Samples not aligned with focus — click to align"),
-        Attr.on_pointerdown_js_of_ocaml(mv_least_distant_sample(ctx)),
+        Attr.on_pointerdown_js_of_ocaml(align(ctx)),
         Attr.on_double_click_js_of_ocaml(_ =>
           ctx.auto_rich_ready
             ? local(ToggleAutoRich) : local(ToggleWindowMode)
@@ -1441,71 +1401,29 @@ let empty_status_view =
       ],
       [text("⊖")],
     )
-  | Evaluating =>
-    div(
-      ~attrs=[
-        Attr.classes(["empty-status", "evaluating"]),
-        Attr.title("Evaluating..."),
-      ],
-      [text("⟳")],
-    )
   };
 
-let move_cursor = (ctx: probe_ctx, offset: int) => {
-  let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
-  let cursor_idx =
-    Sample.Selection.most_aligned_index(
-      ~ap_id,
-      dynamics.sample_focus,
-      samples,
-    );
-  switch (cursor_idx) {
-  | Some(idx) =>
-    let next_idx_maybe = idx - offset;
-    if (next_idx_maybe >= 0 && next_idx_maybe < List.length(samples)) {
-      let sample = List.nth_exn(samples, next_idx_maybe);
-      /* Anchor scroll only when the indication actually moves (an arrow at
-       * the ends is a no-op), scoped to this probe+sample. */
-      SampleAnchor.capture(~scope=Id.cls(ctx.id), ~sample_id=sample.id, ());
-      parent(
-        SampleFocus(Capture(Sample.capture_of_sample(sample), ap_id)),
-      );
-    } else {
-      Effect.Ignore;
-    };
-  | _ => Effect.Ignore
+let arrow_target =
+    ({ samples, index, goes_to, _ }: Shown.line, offset: int)
+    : option(Sample.t) =>
+  switch (index) {
+  | Some(idx) => idx < offset ? None : List.nth(samples, idx - offset)
+  | None => goes_to
   };
-};
+
+let move_cursor = (ctx: probe_ctx, offset: int) =>
+  switch (arrow_target(ctx.dynamics.line, offset)) {
+  | Some(sample) =>
+    /* Follow only when the indication actually moves (an arrow at
+     * the ends is a no-op), scoped to this probe+sample. */
+    SampleAnchor.capture(~scope=Id.cls(ctx.id), ~sample_id=sample.id, ());
+    ctx.parent(SampleFocus(Capture(Sample.capture_of_sample(sample))));
+  | None => Effect.Ignore
+  };
 
 /* Chevron hit-rect drawn LAST so it wins z-order over the diamond's bottom
  * corners; shape centered at (0,0) so CSS `scaleY(-1)` flips it in drawer mode. */
-let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
-  let (disable_left, disable_right) = {
-    let samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id=ctx.ap_id,
-        ~pinned=ctx.dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=ctx.dynamics.pinned_interval,
-        ctx.dynamics.samples,
-      );
-    switch (
-      Sample.Selection.most_aligned_index(
-        ~ap_id=ctx.ap_id,
-        ctx.dynamics.sample_focus,
-        samples,
-      )
-    ) {
-    | Some(idx) => (idx <= 0, idx >= num_total - 1)
-    | None => (true, true)
-    };
-  };
+let nav_bar_view = (ctx: probe_ctx, ~show_arrows: bool) => {
   let svg_attr = (k, v) => Attr.create(k, v);
   let polygon = points =>
     Node.create_svg(
@@ -1528,7 +1446,8 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let title = (label: string) =>
     Node.create_svg("title", [Node.text(label)]);
   let meta = Util.Os.is_mac^ ? {js|⌘|js} : "Ctrl+";
-  let arrow_group = (~side, ~disabled: bool, ~offset: int, ~hit_x: string) => {
+  let arrow_group = (~side, ~offset: int, ~hit_x: string) => {
+    let disabled = Option.is_none(arrow_target(ctx.dynamics.line, offset));
     /* A disabled arrow stays clickable but inert: swallow pointerdown so it
      * doesn't fall through to the editor and move the caret. */
     let event_attrs =
@@ -1552,9 +1471,26 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
       "g",
       ~attrs=[
         Attr.classes(["drawer-mode-toggle"]),
-        Attr.on_pointerdown_js_of_ocaml(_ =>
-          Effect.Many([Effect.Stop_propagation, ctx.local(ToggleDrawerMode)])
-        ),
+        Attr.on_pointerdown_js_of_ocaml(evt => {
+          /* Focus stays with what has it: the editor (even with its caret on
+           * this probe), another probe, a text field, or this probe. This
+           * one's focusable .live-offside moves between DOM slots, which
+           * drops focus, so it is found again after the render. */
+          let has_focus =
+            Js.Opt.to_option(evt##.target)
+            |> Option.exists(~f=FocusEffect.is_on(ctx.id));
+          if (has_focus) {
+            FocusEffect.schedule(ctx.id);
+          } else {
+            FocusEffect.schedule_stay();
+          };
+          Effect.Many([
+            Effect.Stop_propagation,
+            ctx.local(ToggleDrawerMode),
+          ]);
+        }),
+        /* The browser would focus this probe's editor */
+        Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default),
       ],
       [
         title(
@@ -1573,18 +1509,8 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let arrow_groups =
     show_arrows
       ? [
-        arrow_group(
-          ~side="left",
-          ~disabled=disable_left,
-          ~offset=1,
-          ~hit_x="-9",
-        ),
-        arrow_group(
-          ~side="right",
-          ~disabled=disable_right,
-          ~offset=-1,
-          ~hit_x="0",
-        ),
+        arrow_group(~side="left", ~offset=1, ~hit_x="-9"),
+        arrow_group(~side="right", ~offset=-1, ~hit_x="0"),
       ]
       : [];
   Node.create_svg(
@@ -1610,66 +1536,24 @@ let num_samples_view = (~count: int) => {
 let count_badge_nodes = (~count: int) =>
   count > 1 ? [num_samples_view(~count)] : [];
 
-let round_up = (ctx: probe_ctx, sample): int => {
-  let (_, cur) =
-    abbreviated_seg_of(
-      ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
-      sample.value,
-    );
-  let goal = cur + 1;
-  let (_, max_len) =
-    seg_of_exp(ctx.utility, DHExp.strip_ascriptions(sample.value));
-  let rec find_target = (target: int): int => {
-    let attempt_len =
-      abbreviated_seg_of(ctx.utility, target, sample.value) |> snd;
-    if (attempt_len < goal && target <= max_len) {
-      find_target(target + 1);
-    } else {
-      target;
-    };
-  };
-  find_target(goal);
-};
-
-let round_down = (ctx: probe_ctx, sample: Sample.t): int => {
-  let (_, cur) =
-    abbreviated_seg_of(
-      ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
-      sample.value,
-    );
-  let goal = max(1, cur - 1);
-  let rec find_target = (target: int): int => {
-    let attempt_len =
-      abbreviated_seg_of(ctx.utility, target, sample.value) |> snd;
-    if (attempt_len > goal && target > 0) {
-      find_target(target - 1);
-    } else {
-      target;
-    };
-  };
-  find_target(goal);
-};
-
 let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
-  Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics);
+  ctx.dynamics.line.goes_to;
 
-let key_handler =
-    (ctx: probe_ctx, ~id: Id.t, ~drawer_mode_active: bool, local, evt) => {
-  let { ap_id, parent, _ } = ctx;
+let key_handler = (ctx: probe_ctx, ~drawer_mode_active: bool, local, evt) => {
+  let parent = ctx.parent;
   open Effect;
   let key = Key.mk(KeyDown, evt);
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
   let blur_to_editor = () => {
     FocusEffect.expect_blur();
-    JsUtil.get_elem_by_id(Id.cls(id))##blur;
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
   switch (key.key) {
-  | D("E" | "e") when key.meta == Down || key.ctrl == Down => parent(Remove)
-  | D("Escape") when Option.is_some(Settings.open_dropdown^) =>
-    Many([local(SetDropdown(None)), Stop_propagation, Prevent_default])
+  | D("E" | "e") when key.meta == Down || key.ctrl == Down =>
+    /* the focused sample goes with the probe */
+    blur_to_editor();
+    parent(Remove);
   | D("Escape") when key.shift == Down =>
     blur_to_editor();
     Many([local(ResetSettings), parent(SampleFocus(Reset))]);
@@ -1699,7 +1583,16 @@ let key_handler =
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
-        local(ChangeLength(sample.id, round_up(ctx, sample)))
+        local(
+          ChangeLength(
+            sample.id,
+            ProbeUtil.wider_budget(
+              ctx.utility,
+              ~budget=SampleLength.get(ctx.settings.window, sample),
+              sample.value,
+            ),
+          ),
+        )
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
@@ -1707,7 +1600,16 @@ let key_handler =
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
-        local(ChangeLength(sample.id, round_down(ctx, sample)))
+        local(
+          ChangeLength(
+            sample.id,
+            ProbeUtil.narrower_budget(
+              ctx.utility,
+              ~budget=SampleLength.get(ctx.settings.window, sample),
+              sample.value,
+            ),
+          ),
+        )
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
@@ -1725,9 +1627,7 @@ let key_handler =
   | D("ArrowDown") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
-      switch (
-        JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Down)
-      ) {
+      switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Down)) {
       | Some(target_id) => parent(FocusById(target_id))
       | None => Ignore
       };
@@ -1735,7 +1635,7 @@ let key_handler =
   | D("ArrowUp") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
-      switch (JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Up)) {
+      switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Up)) {
       | Some(target_id) => parent(FocusById(target_id))
       | None => Ignore
       };
@@ -1746,24 +1646,24 @@ let key_handler =
   | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
   | D("p") =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
-    switch (indicated_sample(ctx), ap_id) {
-    | (Some(_), Some(_)) =>
-      Many([pin_call(ctx), Stop_propagation, Prevent_default])
-    | (Some(_), None) =>
-      Many([focus_call(ctx), Stop_propagation, Prevent_default])
-    | _ => Many([Stop_propagation, Prevent_default])
-    }
+    let pin =
+      Option.value_map(
+        indicated_sample(ctx),
+        ~default=Ignore,
+        ~f=pin_sample(ctx),
+      );
+    Many([pin, Stop_propagation, Prevent_default]);
   | D("Enter") =>
     /* Step into the indicated sample */
-    switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
-      Many([
-        Stop_propagation,
-        Prevent_default,
-        step_into_sample(~parent, ~local, ~sample, ~ap_id),
-      ])
-    | _ => Many([Stop_propagation, Prevent_default])
-    }
+    Many([
+      Option.value_map(
+        indicated_sample(ctx),
+        ~default=Ignore,
+        ~f=step_into_sample(ctx),
+      ),
+      Stop_propagation,
+      Prevent_default,
+    ])
   | D("/") =>
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
@@ -1812,7 +1712,6 @@ type offside_data = {
   num_total: int,
   num_shown: int,
   groups: list(list(Sample.t)),
-  is_cursor_aligned: bool,
   empty_status: option(Sample.Selection.empty_status),
 };
 
@@ -1824,12 +1723,12 @@ let prepare_offside =
       ~settings: settings,
       ~sort: Sort.t,
       ~model: probe_model,
+      ~editor_active: bool,
     )
     : option(offside_data) =>
   switch (info.dynamics, info.statics) {
   | (Some(dynamics), Some(statics)) =>
     let id = info.id;
-    let ap_id = Sample.Focus.cur_var_ap(statics);
     let active_renderer_id =
       Option.map(~f=RichProbe.renderer_id_of_model, model.active_renderer);
     let auto_rich_ready =
@@ -1848,7 +1747,6 @@ let prepare_offside =
          );
     let ctx = {
       id,
-      ap_id,
       statics,
       settings,
       dynamics,
@@ -1862,105 +1760,20 @@ let prepare_offside =
       auto_rich_on:
         (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
       auto_unbounded: model.auto_rich,
+      editor_active,
       p_info: info,
     };
-    let filtered_samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      );
-    let num_total = List.length(filtered_samples);
-    /* Arrow Up/Down probe-navigation reachability. When pinned, this
-     * restricts motion to probes that won't silently realign the dynamic
-     * cursor. Written to the DOM as `data-cursor-aligned`, read back by
-     * `JsUtil.navigate_probes` when walking visually-adjacent probes.
-     *
-     * Short-form logic (pinned case):
-     *
-     *   A probe is reachable iff it has a (pin-filter-visible) sample
-     *   whose call_stack either:
-     *     (a) equals the cursor's effective_stack — same invocation, no
-     *         state change on arrow, OR
-     *     (b) is stack-related (one is a suffix of the other) AND the
-     *         target's enclosing fn_def_id differs from the cursor's —
-     *         walking up the call chain or back down across a function
-     *         body boundary. Bidirectional so walking up has an inverse.
-     *
-     *   fn_def_id is the dynamic "which function body am I in" test, read
-     *   from the innermost frame of effective_stack for the cursor and
-     *   from any sample's innermost frame for the target (all samples of
-     *   a probe share an enclosing fn).
-     *
-     * Principles upheld:
-     *   1. Reachable ⊆ Visible (filtered_samples is already pinned).
-     *   2. No silent realignment: moves never change which sample other
-     *      probes display (rule (a) is strict equality; rule (b) crosses
-     *      a fn boundary, which is a legitimate semantic step-out/in).
-     *   3. Cycle / no traps: bidirectional rule (b) means walking up
-     *      always has a walk-back-down inverse in the reachable set.
-     *   4. Pin-gated: unpinned retains legacy `most_aligned_index`.
-     *
-     * Recursion compromise: because rule (b) requires a different fn
-     * body, same-fn-body ancestor ap probes (i.e., recursive self-call
-     * sites from inside a recursive function) are not arrow-reachable.
-     * To switch recursion levels, navigate up to the function parameter
-     * and use the focus bar's left/right (call-stack axis). Rationale:
-     * within a recursive function, lexical and dynamic geometry diverge,
-     * and blocking cross-invocation same-fn moves is the minimal fix
-     * that keeps (2) — no realignment — intact.
-     *
-     * Orientation note: step_end order over reachable samples coincides
-     * with visual (top/left) order in Hazel's top-down source, because a
-     * computation always finishes before its enclosing computation does.
-     * That's why `JsUtil.navigate_probes` can sort visually and get the
-     * same answer a pure-dynamic step_end formulation would give. */
-    let is_cursor_aligned =
-      switch (dynamics.sample_focus.pinned_stack) {
-      | None =>
-        /* Unpinned: legacy alignment (looser, has fallback tiers). */
-        Option.is_some(
-          Sample.Selection.most_aligned_index(
-            ~ap_id,
-            dynamics.sample_focus,
-            filtered_samples,
-          ),
-        )
-      | Some(_) =>
-        Sample.Selection.is_reachable_pinned(
-          ~cursor=dynamics.sample_focus,
-          filtered_samples,
-        )
-      };
-    let samples =
-      select_samples(
-        ~settings,
-        ~id,
-        ~ap_id,
-        ~filtered=filtered_samples,
-        dynamics,
-      );
+    let num_total = List.length(dynamics.line.samples);
+    let samples = select_samples(~settings, ~id, dynamics);
     let (num_shown, groups) = Sample.Selection.collate(samples);
-    let is_evaluating =
-      Option.exists(
-        dynamics.sample_focus.pending_focus, ~f=({ probe_id, _ }) =>
-        probe_id == id
-      );
     let empty_status =
-      Sample.Selection.get_empty_status(
-        ~num_total,
-        ~num_shown,
-        ~is_evaluating,
-        (),
-      );
+      Sample.Selection.get_empty_status(~num_total, ~num_shown);
     Some({
       ctx,
       id,
       num_total,
       num_shown,
       groups,
-      is_cursor_aligned,
       empty_status,
     });
   | _ => None
@@ -1979,15 +1792,29 @@ let nav_bar_wrapper_view = (data: offside_data, ~settings: settings): Node.t => 
         settings.window |> Sample.Window.show_mode,
       ]),
     ],
-    [
-      nav_bar_view(
-        data.ctx,
-        ~num_total=data.num_total,
-        ~show_arrows=has_overflow,
-      ),
-    ],
+    [nav_bar_view(data.ctx, ~show_arrows=has_overflow)],
   );
 };
+
+/* A sample as a chip: its text, or a rich view small enough for one. */
+let sample_chip =
+    (
+      ~display: sample_display,
+      ~indicated_sample_id: option(int),
+      data: offside_data,
+      local,
+      view_seg: View.seg,
+    )
+    : (Sample.t => Node.t) =>
+  sample_view(
+    ~display,
+    data.ctx,
+    ~indicated_sample_id,
+    ~num_total=data.num_total,
+    (~text_only, segment) =>
+      view_seg(~background=false, ~text_only, Sort.Exp, segment),
+    local,
+  );
 
 let live_offside_view =
     (
@@ -2006,36 +1833,22 @@ let live_offside_view =
       ~settings: settings,
     )
     : Node.t => {
-  let {
-    ctx,
-    id,
-    num_total,
-    num_shown,
-    groups,
-    is_cursor_aligned,
-    empty_status,
-  } = data;
+  let { ctx, id, num_total, num_shown, groups, empty_status } = data;
   let base_classes =
     ["live-offside", settings.window |> Sample.Window.show_mode]
     @ (Settings.sticky^ ? ["sticky"] : [])
     @ (scrollable ? ["drawer-overflow"] : []);
-  /* on_close is a thunk: a bare local(SetDropdown(None)) would fire every render. */
-  SampleMenuListener.sync(
-    ~menu_open=Option.is_some(Settings.open_dropdown^),
-    ~on_close=() => local(SetDropdown(None)),
-    (),
-  );
   Node.div(
     ~attrs=[
       Attr.id(Id.cls(id)),
       Attr.create("data-probe-id", Id.to_string(id)),
       Attr.create(
         "data-cursor-aligned",
-        is_cursor_aligned ? "true" : "false",
+        ctx.dynamics.line.is_reachable ? "true" : "false",
       ),
       Attr.tabindex(0),
       Attr.on_keydown_js_of_ocaml(
-        key_handler(ctx, ~id, ~drawer_mode_active, local),
+        key_handler(ctx, ~drawer_mode_active, local),
       ),
       Attr.classes(
         base_classes @ (drawer_mode_active ? ["drawer-mode"] : []),
@@ -2045,19 +1858,10 @@ let live_offside_view =
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
     | (None, Some(content)) => [content]
     | (None, None) =>
-      let view_seg_line = (~text_only, segment) =>
-        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
-        sample_view(
-          ~display,
-          ctx,
-          ~indicated_sample_id,
-          ~num_total,
-          view_seg_line,
-          local,
-        );
+        sample_chip(~display, ~indicated_sample_id, data, local, view_seg);
       let group_views =
         List.map(
           ~f=
@@ -2082,32 +1886,128 @@ let live_offside_view =
       let has_overflow = num_shown > 0 && num_shown < num_total;
       let nav_bar_part =
         include_nav_bar
-          ? [nav_bar_view(ctx, ~num_total, ~show_arrows=has_overflow)] : [];
+          ? [nav_bar_view(ctx, ~show_arrows=has_overflow)] : [];
       let overflow_indicator = has_overflow ? [ellipsis_view(local)] : [];
       nav_bar_part @ samples_part @ overflow_indicator;
     },
   );
 };
 
-let get_current = (~settings, info: info) => {
-  switch (info.dynamics, info.statics) {
-  | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
+let get_current = (info: info): option(Exp.t) =>
+  Option.bind(info.dynamics, ~f=({ line, _ }: Dynamics.Info.t) =>
+    line.goes_to
+  )
+  |> Option.map(~f=(s: Sample.t) => s.value);
+
+/* A new evaluation makes every value anew, though most come out as they were.
+   This gives a probe's samples the values they had if those are equal, so that
+   what is kept for a value (TableRenderer) lasts beyond a letter typed. */
+module SteadyValues = {
+  /* By probe, the values it had, the latest first: two sets, as two cells of
+     an exercise may draw one probe, with values of their own. */
+  let last: Hashtbl.t(Id.t, list(list((int, Exp.t)))) =
+    Hashtbl.create((module Id.Key));
+  let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
+
+  /* As Equality.syntactic_with_annotations, whose traces of all annotations
+     took ten times as long as the rest on a large table. The forms of a table
+     are gone through here; anything else is left to the traces. */
+  let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
+    let all = (same, xs, ys) =>
+      switch (List.for_all2(xs, ys, ~f=same)) {
+      | Ok(same) => same
+      | Unequal_lengths => false
+      };
+    let below =
+      switch (a.term, b.term) {
+      | (Atom(_), Atom(_)) => true
+      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
+      | (Parens(x), Parens(y)) => same_annotations(x, y)
+      | (LabelLit(_), LabelLit(_)) => true
+      | _ =>
+        List.equal(
+          IdTagged.IdTag.equal_annotation_entry,
+          Exp.annotation_trace(a),
+          Exp.annotation_trace(b),
+        )
+      };
+    below
+    && IdTagged.IdTag.equal_annotation_entry(
+         IdTagged.annotation_entry_of(a),
+         IdTagged.annotation_entry_of(b),
+       );
+  }
+  and same_entry_annotations =
+      (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>
+    switch (a, b) {
+    | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
+    | (Labeled(_, l, x), Labeled(_, m, y)) =>
+      List.equal(
+        IdTagged.IdTag.equal_annotation_entry,
+        Equality.annotation_trace(Label(l)),
+        Equality.annotation_trace(Label(m)),
+      )
+      && same_annotations(x, y)
+    | (Unlabeled(_), Labeled(_))
+    | (Labeled(_), Unlabeled(_)) => false
     };
-  | _ => None
+  let equal = (a: Exp.t, b: Exp.t): bool =>
+    Equality.syntactic.exp(a, b) && same_annotations(a, b);
+
+  let of_samples = (probe: Id.t, samples: list(Sample.t)): list(Sample.t) => {
+    let before = Hashtbl.find(last, probe) |> Option.value(~default=[]);
+    let samples =
+      List.map(samples, ~f=(sample: Sample.t) =>
+        {
+          ...sample,
+          value:
+            PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
+              before
+              |> List.filter_map(~f=values =>
+                   List.Assoc.find(values, ~equal=Int.equal, sample.id)
+                 )
+              |> List.find(~f=equal(_, sample.value))
+              |> Option.value(~default=sample.value)
+            ),
+        }
+      );
+    let values = List.map(samples, ~f=s => (s.id, s.value));
+    let same =
+      List.equal(((id, value), (other_id, other)) =>
+        Int.equal(id, other_id) && phys_equal(value, other)
+      );
+    let others = List.filter(before, ~f=other => !same(values, other));
+    Hashtbl.set(last, ~key=probe, ~data=[values, ...List.take(others, 1)]);
+    samples;
   };
 };
 
-/* The active rich renderer's rendering of the indicated sample's value,
- * if that renderer still applies to it. */
+/* In Many mode with more than one sample, the drawer shows these samples
+   side by side. */
+let many_samples = (~settings, info: info): option(list(Sample.t)) =>
+  switch (settings.window, info.dynamics) {
+  | (Many, Some(dynamics)) =>
+    switch (select_samples(~settings, ~id=info.id, dynamics)) {
+    | [_, _, ..._] as samples =>
+      Some(SteadyValues.of_samples(info.id, samples))
+    | []
+    | [_] => None
+    }
+  | (Single, _)
+  | (Many, None) => None
+  };
+
+/* The active rich renderer's rendering of `exp` (by default the indicated
+ * sample's value), if that renderer still applies to it. A preview gets the
+ * renderer's empty model, and draws no menu, as in a cell that isn't active. */
 let rich_content =
     (
-      ~settings,
+      ~editor_active,
+      ~exp=?,
+      ~scope="",
+      ~max_rows: option(int)=?,
+      ~preview=false,
       model: probe_model,
       info: info,
       ~local: action => Ui_effect.t(unit),
@@ -2116,12 +2016,15 @@ let rich_content =
       ~sort,
     )
     : option(Node.t) =>
-  switch (model.active_renderer, get_current(~settings, info)) {
+  switch (model.active_renderer, exp == None ? get_current(info) : exp) {
   | (Some(pm), Some(exp)) =>
     switch (find(RichProbe.renderer_id_of_model(pm))) {
     | Some(renderer) when renderer.can_handle(sort, exp) =>
       renderer.render_model(
-        pm,
+        preview ? renderer.empty_model : pm,
+        ~scope,
+        ~max_rows,
+        ~editor_active=editor_active && !preview,
         ~info,
         ~exp,
         ~view_seg,
@@ -2158,7 +2061,7 @@ let rich_drawer_view =
             ~attrs=[
               Attr.classes(["rich-drawer-close"]),
               Attr.title("Close"),
-              Attr.on_click_js_of_ocaml(_ => local(ToggleModal(None))),
+              Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
             ],
             [text("×")],
           ),
@@ -2168,47 +2071,91 @@ let rich_drawer_view =
     @ [content],
   );
 
-/* Rows the active rich renderer wants in the drawer, when it applies to
- * the indicated value. */
-let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
-  let sort =
-    switch (info.statics) {
-    | Some(statics) => Language.Statics.Info.sort_of(statics)
-    | None => Sort.Exp
-    };
+let probed_sort = (info: info): Sort.t =>
+  switch (info.statics) {
+  | Some(statics) => Language.Statics.Info.sort_of(statics)
+  | None => Sort.Exp
+  };
+
+/* The rich renderer in use (picked, or the automatic pick) and the rows
+ * it wants in the drawer, when it applies to the indicated value (in Many
+ * mode, the tallest of the samples' views). */
+let rich_renderer_rows =
+    (model: probe_model, info: info): option((packed_renderer, int)) => {
+  let sort = probed_sort(info);
+  let rows_of = (r: packed_renderer, rows: option(int)) =>
+    rows |> Option.map(~f=n => (r, n));
   switch (model.active_renderer) {
   | Some(pm) =>
     switch (
       find(RichProbe.renderer_id_of_model(pm)),
-      get_current(~settings=Settings.s^, info),
+      many_samples(~settings=Settings.s^, info),
+      get_current(info),
     ) {
-    | (Some(r), Some(exp)) => r.drawer_rows(sort, exp)
-    | _ => None
+    | (Some(r), Some(samples), _) =>
+      let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
+      switch (List.filter_map(~f=rows, samples)) {
+      | [] => None
+      | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
+      };
+    | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
+    | (None, _, _)
+    | (Some(_), None, None) => None
     }
   | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
+    switch (get_current(info)) {
     | Some(exp) =>
       List.find(renderers, ~f=(r: packed_renderer) =>
         r.auto_applies(sort, exp)
       )
-      |> Option.map(~f=(r: packed_renderer) => r.drawer_rows(sort, exp))
-      |> Option.join
+      |> Option.bind(~f=(r: packed_renderer) =>
+           rows_of(r, r.drawer_rows(sort, exp))
+         )
     | None => None
     }
   | None => None
   };
 };
 
+/* The rows of a drawer with rich views in it. Many mode also shows the
+   samples that the renderer can't draw, as text, which may be the tallest.
+   (Apart from rich_renderer_rows, since tall text doesn't make a small view
+   one that lives in the drawer.) */
+let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
+  rich_renderer_rows(model, info)
+  |> Option.map(~f=((r: packed_renderer, rows)) => {
+       let rows_of = (s: Sample.t): int =>
+         switch (r.drawer_rows(probed_sort(info), s.value)) {
+         | Some(n) => n
+         | None => DrawerHeight.sample_rows(info.utility, s)
+         };
+       many_samples(~settings=Settings.s^, info)
+       |> Option.value(~default=[])
+       |> List.fold(~init=rows, ~f=(rows, s) => max(rows, rows_of(s)));
+     });
+
+/* Whether the probe's rich view lives in the drawer (see in_drawer) */
+let rich_in_drawer = (model: probe_model, info: info): bool =>
+  switch (rich_renderer_rows(model, info)) {
+  | Some((r, n)) => in_drawer(r, n)
+  | None => false
+  };
+
 /* Leaving the drawer hides a rich view that only fits there, so drop the
    renderer with it: the menu then offers `View as` again and choosing it
-   reopens the drawer (#2519). Views that fit inline stay active and keep
+   reopens the drawer (#2519). A drawer-only renderer goes even when it
+   doesn't apply to the current value, or it would stay picked with nowhere
+   to draw once it does. Views that fit inline stay active and keep
    embedding in the chip. */
 let set_drawer_mode =
     (model: probe_model, info: info, drawer_mode: bool): probe_model => {
   let needs_drawer =
-    switch (model.active_renderer, rich_drawer_rows(model, info)) {
-    | (Some(_), Some(n)) => n > inline_rows_cap
-    | _ => false
+    switch (model.active_renderer) {
+    | None => false
+    | Some(pm) =>
+      find(RichProbe.renderer_id_of_model(pm))
+      |> Option.exists(~f=(r: packed_renderer) => r.drawer_only)
+      || rich_in_drawer(model, info)
     };
   {
     ...model,
@@ -2246,16 +2193,7 @@ module M: Projector = {
 
   let focusable =
     Focusable.{
-      pointer:
-        Some(
-          id =>
-            /* A stale Focus idx may resolve to a probe with no DOM; a missed
-               focus beats a crash. */
-            switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
-            | Some(elem) => elem##focus
-            | None => ()
-            },
-        ),
+      pointer: Some(FocusEffect.schedule),
       keyboard: None,
     };
 
@@ -2289,45 +2227,28 @@ module M: Projector = {
       }
     | ToggleDrawerMode =>
       Settings.version := Settings.version^ + 1;
-      /* Toggling moves the focusable .live-offside between DOM slots, which
-       * drops focus; schedule a restore via after_display. */
-      FocusEffect.schedule(info.id);
+      /* the chevron's handler schedules the focus restore (nav_bar_view) */
       set_drawer_mode(model, info, !model.drawer_mode);
     | SetDrawerMode(b) =>
       Settings.version := Settings.version^ + 1;
       FocusEffect.schedule(info.id);
       set_drawer_mode(model, info, b);
-    | ToggleDropdown(did) =>
-      Settings.set_open_dropdown(
-        Settings.open_dropdown^ == Some(did) ? None : Some(did),
-      );
-      {
-        ...model,
-        dropdown_redraw: model.dropdown_redraw + 1,
-      };
-    | SetDropdown(o) =>
-      Settings.set_open_dropdown(o);
-      {
-        ...model,
-        dropdown_redraw: model.dropdown_redraw + 1,
-      };
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
       model;
-    | ToggleModal(pm) =>
-      /* activation: content taller than the inline cap opens the
-         drawer (chevron / Cmd+ArrowUp toggles back) */
+    | ToggleRenderer(pm) =>
+      /* activation: a view that lives in the drawer opens it (chevron /
+         Cmd+ArrowUp toggles back) */
       let activate = () => {
         let wants_drawer =
-          rich_drawer_rows(
+          rich_in_drawer(
             {
               ...model,
               active_renderer: pm,
             },
             info,
-          )
-          |> Option.exists(~f=n => n > inline_rows_cap);
+          );
         {
           ...model,
           active_renderer: pm,
@@ -2361,54 +2282,6 @@ module M: Projector = {
     };
   };
 
-  let modal_overlay =
-      (
-        ~settings,
-        model,
-        info,
-        ~local: action => Ui_effect.t(unit),
-        ~parent,
-        ~view_seg,
-        ~sort,
-      )
-      : list(Node.t) => {
-    switch (
-      rich_content(~settings, model, info, ~local, ~parent, ~view_seg, ~sort)
-    ) {
-    | None => []
-    | Some(content) => [
-        div(
-          ~attrs=[Attr.classes(["modal-backdrop", "live-offside"])],
-          [
-            div(
-              ~attrs=[
-                Attr.classes(["modal"]),
-                Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),
-              ],
-              (
-                Option.is_some(model.active_renderer)
-                  ? [
-                    div(
-                      ~attrs=[
-                        Attr.classes(["modal-close-btn"]),
-                        Attr.title("Close"),
-                        Attr.on_click_js_of_ocaml(_ =>
-                          local(ToggleModal(None))
-                        ),
-                      ],
-                      [text("×")],
-                    ),
-                  ]
-                  : []
-              )
-              @ [content],
-            ),
-          ],
-        ),
-      ]
-    };
-  };
-
   let error = (_, _): option(ProjectorBase.error) => None;
 
   let view =
@@ -2422,7 +2295,15 @@ module M: Projector = {
      * Drawer mode: offside = nav-bar wrapper, below = .live-offside (samples).
      * The focusable .live-offside always goes wherever the samples live. */
     let data_opt =
-      prepare_offside(info, local, parent, ~settings, ~sort, ~model);
+      prepare_offside(
+        info,
+        local,
+        parent,
+        ~settings,
+        ~sort,
+        ~model,
+        ~editor_active=status.editor_active,
+      );
     let drawer = model.drawer_mode;
     let offside_main =
       switch (data_opt, drawer) {
@@ -2452,21 +2333,110 @@ module M: Projector = {
         }
       );
     /* In drawer mode an active rich renderer replaces the sample view in
-     * the drawer itself; the anchored modal overlay is inline-mode only
-     * (anchored to the nav-bar stub, it renders detached/clipped). */
+     * the drawer itself; inline mode embeds small rich views in the chip. */
+    let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
+      rich_content(
+        ~editor_active=status.editor_active,
+        ~exp?,
+        ~scope?,
+        ~max_rows?,
+        ~preview?,
+        model,
+        info,
+        ~local,
+        ~parent,
+        ~view_seg=(sort, seg) => view_seg(~bare=true, sort, seg),
+        ~sort,
+      );
+    /* Many mode: every sample side by side, those the renderer can't draw as
+       they are without it. The indicated sample is live; the others are
+       previews, and a click focuses their sample. None when it can draw none
+       of them: the drawer is then the one without a renderer.
+       A preview is no taller than the drawer, so that a drawer costs as much
+       to draw as its samples are many, however long they are; the live view
+       is whole, for scrolling, Cmd+F and copying. */
+    let rich_samples = (data: offside_data): option(Node.t) => {
+      let samples =
+        SteadyValues.of_samples(info.id, List.concat(data.groups));
+      let live_id =
+        switch (indicated_sample(data.ctx)) {
+        | Some(s) when List.exists(~f=(x: Sample.t) => x.id == s.id, samples) =>
+          Some(s.id)
+        | Some(_)
+        | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
+        };
+      let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
+      let rich_view = (sample: Sample.t) =>
+        rich_of(
+          ~exp=sample.value,
+          ~scope=string_of_int(sample.id),
+          ~max_rows=?is_live(sample) ? None : Some(DrawerHeight.max_rows),
+          ~preview=!is_live(sample),
+          (),
+        );
+      let chip =
+        sample_chip(
+          ~display=Block,
+          ~indicated_sample_id=live_id,
+          data,
+          local,
+          view_seg,
+        );
+      let place = (sample: Sample.t, content: Node.t) => {
+        /* for SampleAnchor, as on a sample chip */
+        let sample_id =
+          Attr.create("data-sample-id", string_of_int(sample.id));
+        let attrs =
+          is_live(sample)
+            ? [
+              Attr.classes(["rich-sample", "live", "indicated-sample"]),
+              sample_id,
+            ]
+            : [
+              Attr.classes(["rich-sample"]),
+              sample_id,
+              Attr.title("Focus this sample"),
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                data.ctx.parent(
+                  SampleFocus(Capture(Sample.capture_of_sample(sample))),
+                )
+              ),
+            ];
+        div(~attrs, [content]);
+      };
+      let views = List.map(~f=s => (s, rich_view(s)), samples);
+      List.exists(~f=((_, view)) => Option.is_some(view), views)
+        ? Some(
+            div(
+              ~attrs=[Attr.classes(["rich-samples"])],
+              List.map(
+                ~f=
+                  ((sample, view)) =>
+                    place(
+                      sample,
+                      switch (view) {
+                      | Some(node) => node
+                      | None => chip(sample)
+                      },
+                    ),
+                views,
+              ),
+            ),
+          )
+        : None;
+    };
     let rich_drawer =
-      drawer
-      && Option.exists(rich_drawer_rows(model, info), ~f=n =>
-           n > inline_rows_cap
-         )
-        ? rich_content(
-            ~settings,
-            model,
-            info,
-            ~local,
-            ~parent,
-            ~view_seg,
-            ~sort,
+      drawer && rich_in_drawer(model, info)
+        ? (
+            switch (data_opt) {
+            | Some(data)
+                when
+                  settings.window == Many
+                  && List.length(List.concat(data.groups)) > 1 =>
+              rich_samples(data)
+            | Some(_)
+            | None => rich_of()
+            }
           )
           |> Option.map(~f=content =>
                rich_drawer_view(
@@ -2479,21 +2449,10 @@ module M: Projector = {
                )
              )
         : None;
-    /* the anchored modal is retired: small rich views replace the
-       offside row, big ones live in the drawer */
-    let modal_nodes = [];
-    let _unused_modal = modal_overlay;
-    /* Wrap in a div only when the modal is open, to avoid an extra DOM level
-     * around the positioned .live-offside otherwise. */
-    let offside_node =
-      switch (modal_nodes) {
-      | [] => offside_main
-      | _ => div([offside_main] @ modal_nodes)
-      };
     View.{
       inline: Node.div([]),
       overlay: None,
-      offside: Some(offside_node),
+      offside: Some(offside_main),
       below:
         switch (data_opt, drawer) {
         | (Some(data), true) =>

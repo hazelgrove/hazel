@@ -200,7 +200,12 @@ let mk = (init: string): list(Action.t) => {
  * 2. Build zippers for both: type their shared text once, then move
  *    the caret left to each version's caret
  * 3. Get Point.t coordinates from each via Measured
- * 4. Apply Select(PointToPoint) to create the selection */
+ * 4. Apply Select(PointToPoint) to create the selection
+ *
+ * Carets are placed by counting the literal's characters, here and in
+ * parse_zipper, but a hole the editor adds is one more caret stop. Write
+ * it as ? in the literal if it follows a caret, or that caret lands one
+ * character too far right. */
 let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
   let has_anchor =
@@ -520,6 +525,23 @@ let basic_tests = [
     ~goal={|1:(?+¦+A)|},
   ),
 ];
+
+/* Disconnected shards can print just like a complete tile. After retyping
+   an opener, only the gaps left deliberately elsewhere should remain. */
+let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), acts);
+      check(string, "text and caret", goal, printer(z));
+      let remaining =
+        Zipper.zip(z)
+        |> Segment.global_missing_shards
+        |> List.concat_map(~f=Tile.effective_label);
+      check(list(string), "missing delimiters", missing, remaining);
+    },
+  );
 
 let insertion_tests = [
   /* INSERTION : BASIC*/
@@ -964,6 +986,138 @@ let insertion_tests = [
     ~acts=string_to_ltr_actions("(le=)") @ mv_l(3) @ [Insert("t")],
     ~goal={|(let¦?=?)|},
   ),
+  /* A retyped opener takes back its closer past the incomplete forms around
+     them. */
+  test_reconnection(
+    ~name="Retype a deleted ( under a let missing its in",
+    ~acts=
+      mk("let a = f(x) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="let a = f(¦x) ~ a",
+    ~missing=["in"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted ( under a case missing its end",
+    ~acts=
+      mk("case 1 | _ => f(x) end¦")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="case 1 | _ => f(¦x) ",
+    ~missing=["end"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted inner ( under an orphaned outer )",
+    ~acts=
+      mk("(¦1 + f(x))")
+      @ [Destruct(Local(Left, ByChar))]
+      @ mv_r(6)
+      @ [Destruct(Local(Left, ByChar)), Insert("(")],
+    ~goal="1 + f(¦x))",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted let under a case missing its end",
+    ~acts=
+      mk("case 1 | _ => let a = 1 in a end¦")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(12)
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("l"),
+        Insert("e"),
+        Insert("t"),
+      ],
+    ~goal="case 1 | _ => let¦ a = 1 in a ",
+    ~missing=["end"],
+  ),
+  test_reconnection(
+    ~name="Retype a deleted let whose in is gone",
+    ~acts=
+      mk("let a = f(x) in a¦")
+      @ mv_l(2)
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(10)
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("l"),
+        Insert("e"),
+        Insert("t"),
+      ],
+    ~goal="let¦ a = f(x) ~ a",
+    ~missing=["in"],
+  ),
+  /* `=>` is also an operator by itself (`e => t` in derivations), so a rule
+     takes it only at the top of the missing-shard stack. Typed left to right,
+     it joins its `|` past a closed paren in the pattern, and stays apart past
+     an unclosed one. */
+  test_case(
+    "Type a case rule's => past a paren in its pattern",
+    `Quick,
+    () => {
+      let rule_shards = (typed: string): list(int) => {
+        let z = string_to_ltr_actions(typed) |> perform(Zipper.init());
+        Zipper.zip(z)
+        |> List.filter_map(~f=Piece.is_tile)
+        |> List.find(~f=Tile.is_case_rule)
+        |> Option.value_map(~default=[], ~f=(t: Tile.t) => t.shards);
+      };
+      check(
+        list(int),
+        "closed paren",
+        [0, 1],
+        rule_shards("case 1 | (a) =>"),
+      );
+      check(
+        list(int),
+        "unclosed paren",
+        [0],
+        rule_shards("case 1 | (a =>"),
+      );
+    },
+  ),
+  test_reconnection(
+    ~name="Retype a deleted test inside parens",
+    ~acts=
+      mk("let a = (1 + test¦ 2 end) in a")
+      @ [
+        Destruct(Local(Left, ByToken)),
+        Insert("t"),
+        Insert("e"),
+        Insert("s"),
+        Insert("t"),
+      ],
+    ~goal="let a = (1 + test¦ 2 end) in a",
+    ~missing=[],
+  ),
+  /* Both closers wait here, the `)` before the `in`. If `let` did not take
+     back its `in` past the `)`, then `(` would take the `)` without a rescan,
+     and leave the `in` cut off. */
+  test_reconnection(
+    ~name="Retype a deleted let a = ( in one go",
+    ~acts=
+      mk("let a = (¦1, 2) in a")
+      @ List.init(9, ~f=_ => Destruct(Local(Left, ByChar)))
+      @ string_to_ltr_actions("let a = ("),
+    ~goal="let a = (¦1, 2) in a",
+    ~missing=[],
+  ),
+  /* The inner `test` must not fill the hint's own `test`, which would then
+     be filled twice. */
+  test_reconnection(
+    ~name="Type a hint whose hint expression holds a test",
+    ~acts=string_to_ltr_actions("hint (test 1 end) test 2 end"),
+    ~goal="hint (test 1 end) test 2 end¦",
+    ~missing=[],
+  ),
+  /* TODO(#2755): tell a hint's `test` from a test's own. */
+  test(
+    ~name="Test typed past an unclosed paren in a hint starts its own test",
+    ~acts=string_to_ltr_actions("hint (1 test"),
+    ~goal="hint (1 ~test¦?",
+  ),
 ];
 
 let destruct_tests = [
@@ -1020,6 +1174,42 @@ let destruct_tests = [
       mk({|if¦ 1 then 2 else 3|})
       @ [Destruct(Local(Left, ByChar)), Destruct(Local(Left, ByChar))],
     ~goal={|¦ 1 then 2 else 3|},
+  ),
+  /* DESTRUCTION: RE-LEXING OPERATOR TOKENS (#2988) */
+  test(
+    ~name="Backspace inside operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Delete inside operator re-lexes the remainder",
+    ~acts=mk({|1 ¦=>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Backspace inside longer operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?>?> 2|},
+  ),
+  test(
+    ~name="Delete mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 =>¦> 2|},
+  ),
+  test(
+    ~name="Backspace mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 =¦>> 2|},
+  ),
+  test(
+    ~name="Backspace a float's leading digit, then retype it",
+    ~acts=mk({|1¦.5|}) @ [Destruct(Local(Left, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
+  ),
+  test(
+    ~name="Delete a float's leading digit, then retype it",
+    ~acts=mk({|¦1.5|}) @ [Destruct(Local(Right, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
   ),
   /* DESTRUCTION: AMPHIBIOUS PREFIX/INFIX OP */
   test(
@@ -3384,7 +3574,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
+      let result = Parser.try_segment_paste(paste_text, z);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3439,7 +3629,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
+        Option.is_some(Parser.try_segment_paste("foo", z)),
       );
     },
   ),
@@ -3477,21 +3667,8 @@ let segment_cache_tests = [
    parentheses in type position) can cause the parentheses to be remolded
    as Exp instead of Typ. */
 
-/* Recursively find all tiles with a given label in a segment. */
-let rec find_tiles_by_label =
-        (label: list(string), seg: Segment.t): list(Tile.t) =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(t) => {
-          let matches = Tile.has_label(t, label) ? [t] : [];
-          let child_matches =
-            List.concat_map(~f=find_tiles_by_label(label), t.children);
-          matches @ child_matches;
-        }
-      | _ => [],
-    seg,
-  );
+let find_tiles_by_label = (label: list(string)) =>
+  EditingPrelude.find_tiles(t => Tile.has_label(t, label));
 
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
@@ -3552,6 +3729,320 @@ let remold_sort_tests = [
     },
   ),
 ];
+
+/* A label is the operand before a labeled-tuple `=` or after a `.`, and
+   remolding has to settle on Label for exactly those tokens however the
+   program was typed. */
+let label_sort_tests = {
+  let sort = testable(Fmt.of_to_string(Sort.show), Sort.equal);
+  let check_label_tiles_parse_as_labels = (~root=?, z: Zipper.t) =>
+    check(
+      list(string),
+      "Label tiles that are no labels",
+      [],
+      EditingPrelude.misread_label_tiles(~root?, z),
+    );
+  let check_sorts = (~token, ~expected, acts) => {
+    let z = acts |> perform(Zipper.init());
+    check(
+      list(sort),
+      token ++ " tile sorts",
+      expected,
+      find_tiles_by_label([token], Zipper.zip(z))
+      |> List.map(~f=t => Tile.mold(t).out),
+    );
+    check_label_tiles_parse_as_labels(z);
+  };
+  let typed = (~token, ~expected, text) =>
+    test_case(text, `Quick, () =>
+      check_sorts(~token, ~expected, mk(text ++ "¦"))
+    );
+  [
+    typed(~token="x", ~expected=[Label], "x=1"),
+    typed(~token="a", ~expected=[Label, Label], "(a=1, a=2)"),
+    typed(~token="a", ~expected=[Label], "e.a"),
+    typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
+    typed(~token="_", ~expected=[Label], "(_=1)"),
+    /* a type's `_` is Wild's type mold */
+    typed(~token="_", ~expected=[Typ], "let x : _ = 1 in x"),
+    typed(~token="a", ~expected=[Label], "fun (a=x) -> x"),
+    typed(
+      ~token="a",
+      ~expected=[Label, Label],
+      "let t : (a=Int) = ? in t.a",
+    ),
+    typed(~token="?", ~expected=[Label], "(?=1)"),
+    typed(~token="??", ~expected=[Label], "(??=1)"),
+    typed(~token="?", ~expected=[Label], "e.?"),
+    typed(~token="¿", ~expected=[Label], "(¿=1)"),
+    typed(~token="x", ~expected=[Exp], "x==1"),
+    /* operators tighter than `=` take the operand before it */
+    typed(~token="x", ~expected=[Exp], "(y + x = 1)"),
+    typed(~token="x", ~expected=[Exp], "(-x = 1)"),
+    typed(~token="a", ~expected=[Exp], "fun x -> a = x"),
+    typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
+    /* the `=` typed on the way to `=>` briefly makes A a label */
+    typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
+    /* the `=` of `let` is a shard as soon as it is typed */
+    typed(~token="y", ~expected=[Pat, Exp], "let y = 1 in y"),
+    test_case("Deleting what took the operand remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="x",
+        ~expected=[Label],
+        mk("(x + y¦=1)")
+        @ List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+      )
+    ),
+    test_case("Deleting what followed the dot remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("e.b + ¦a")
+        @ List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+      )
+    ),
+    test_case(
+      "Deleting an operator after an empty label remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("e. +¦ a") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
+    test_case(
+      "Deleting an operator after an empty type label remolds the label",
+      `Quick,
+      () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("let x : T. +¦ a = ? in x") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
+    test_case("A dot starting a module item takes a label", `Quick, () =>
+      check_sorts(~token="a", ~expected=[Label], mk("{ .a¦ }"))
+    ),
+    test_case("A dot starting a later module item takes a label", `Quick, () =>
+      check_sorts(~token="a", ~expected=[Label], mk("{ let x = 1; .a¦ }"))
+    ),
+    /* 2782/F106: parentheses around what was a label */
+    test_case("A paren closed after a label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("¦a=1")
+        @ [Insert("("), Move(Local(Right, ByToken)), Insert(")")],
+      )
+    ),
+    test_case("Wrapping a dot's label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("e.¦a") @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
+    test_case("Wrapping a type projection's label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Typ],
+        mk("let t : T.¦a = ? in t")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
+    /* 2782/F112: braces, whose sort in a type has no form for a name: it is an
+       expression there, as anything without a form in its place (2888) */
+    test_case("Wrapping a type's label in braces remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("let t : (¦a=Int) = ? in t")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
+      )
+    ),
+    test_case(
+      "Wrapping a type projection's label in braces remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("let t : T.¦a = ? in t")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
+      )
+    ),
+    test_case("Wrapping a type's `_` label in braces remolds it", `Quick, () =>
+      check_sorts(
+        ~token="_",
+        ~expected=[Exp],
+        mk("let t : (¦_=Int) = ? in t")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
+      )
+    ),
+    test_case("A brace closed after a type's label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("let t : (¦a=Int) = ? in t")
+        @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
+      )
+    ),
+    /* No edit is known to bring a label into a type or module pattern that has
+       no form for it, so their segments are molded here by themselves. */
+    test_case("A label in a segment of another sort is none", `Quick, () =>
+      List.iter(
+        ["a", "A", "_", "`a b`", "?"],
+        ~f=token => {
+          let labels =
+            find_tiles_by_label(
+              [token],
+              Zipper.zip(
+                mk("(" ++ token ++ "=1)¦") |> perform(Zipper.init()),
+              ),
+            )
+            |> List.map(~f=t => Piece.Tile(t));
+          check(int, token ++ " tiles", 1, List.length(labels));
+          List.iter(
+            [Sort.Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            ~f=sort => {
+              let molded = Segment.remold(labels, sort);
+              check(
+                int,
+                Printf.sprintf(
+                  "labels left of %s at %s",
+                  token,
+                  Sort.show(sort),
+                ),
+                0,
+                EditingPrelude.find_tiles(
+                  t => Sort.equal(Tile.mold(t).out, Label),
+                  molded,
+                )
+                |> List.length,
+              );
+            },
+          );
+        },
+      )
+    ),
+    test_case("Deleting the = remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="x",
+        ~expected=[Exp],
+        mk("x =¦ 1") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
+    /* 2782/F120: a derivation has no form for these texts */
+    test_case("A label taken into a derivation is one no more", `Quick, () =>
+      List.iter(["¦e.`a` end", "¦e.? end", "¦e.a end"], ~f=text =>
+        string_to_ltr_actions("of_alfa_exp ")
+        |> perform(parse_with_caret(text))
+        |> check_label_tiles_parse_as_labels
+      )
+    ),
+    test_case(
+      "A label opening a module item",
+      `Quick,
+      () => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Mod, "a = 1"));
+        check(
+          list(sort),
+          "a tile sorts",
+          [Label],
+          find_tiles_by_label(["a"], Zipper.zip(z))
+          |> List.map(~f=t => Tile.mold(t).out),
+        );
+        check_label_tiles_parse_as_labels(~root=Mod, z);
+      },
+    ),
+    test_case(
+      "An opening paren after a dot label closes in a module body", `Quick, () =>
+      check(
+        string,
+        "the ) waits in the backpack, as after N.f in an expression",
+        "module M = { N.f(¦? } in 1",
+        [Action.Insert("(")]
+        |> perform(parse_with_caret("module M = { N.f¦ } in 1"))
+        |> printer,
+      )
+    ),
+    /* as an expression, or the editor shows its root tile as
+       sort-inconsistent */
+    test_case("A form left of a lone = parses at its own sort", `Quick, () =>
+      [
+        ("(x + y =", ["+"]),
+        ("fun x -> a = x", ["fun", "->"]),
+        ("typfun a -> x = 1", ["typfun", "->"]),
+      ]
+      |> List.iter(~f=((text, label)) => {
+           let z = mk(text ++ "¦") |> perform(Zipper.init());
+           let syntax = CachedSyntax.init(z);
+           switch (find_tiles_by_label(label, Zipper.zip(z))) {
+           | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
+           | tiles =>
+             List.iter(
+               tiles,
+               ~f=(t: Tile.t) => {
+                 check(
+                   sort,
+                   text ++ ": term_data sort",
+                   Tile.mold(t).out,
+                   TermData.sort(t.id, syntax.term_data),
+                 );
+                 switch (Id.Map.find(syntax.terms, t.id)) {
+                 | Some(Exp(_)) => ()
+                 | Some(any) =>
+                   fail(text ++ ": term is " ++ Language.Any.show(any))
+                 | None => fail(text ++ ": no term")
+                 };
+               },
+             )
+           };
+         })
+    ),
+    /* so the label's errors land on tiles, and on the same ids each parse */
+    test_case(
+      "A malformed label has the ids of the term it holds",
+      `Quick,
+      () => {
+        let z = mk("(x + y = 1)¦") |> perform(Zipper.init());
+        let plus_ids =
+          find_tiles_by_label(["+"], Zipper.zip(z))
+          |> List.map(~f=(t: Tile.t) => t.id);
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({ term: Tuple([Labeled(_, label, _)]), _ }) =>
+          check(
+            list(testable(Fmt.of_to_string(Id.to_string), Id.equal)),
+            "label ids",
+            plus_ids,
+            Language.IdTagged.ids(label),
+          )
+        | _ => fail("not a parenthesized labeled tuple")
+        };
+      },
+    ),
+    /* rather than its operands, which drops the grout between them */
+    test_case(
+      "A missing operator in a label is held as one term",
+      `Quick,
+      () => {
+        let z = mk("(x y = 1)¦") |> perform(Zipper.init());
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({
+            term:
+              Tuple([
+                Labeled(
+                  _,
+                  { term: MultiHole([Exp({ term: MultiHole(_), _ })]), _ },
+                  _,
+                ),
+              ]),
+            _,
+          }) =>
+          ()
+        | term => fail("label is " ++ Language.Exp.show_term(term))
+        };
+      },
+    ),
+  ];
+};
 
 /* === Selection Wrapping Tests ===
  * Test wrapping selected content in delimiters by typing the
@@ -3900,7 +4391,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n# y#¦",
+    ~goal="§#x#\n# y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -4064,7 +4555,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n##\n# y#¦",
+    ~goal="§#x#\n##\n# y#?¦",
   ),
 ];
 
@@ -5251,19 +5742,27 @@ let test_cut_paste =
     },
   );
 
-/* Helper: destruct test for char-level selections. Selects the range,
- * destructs, and checks the resulting text. */
-let test_destruct_char = (~name, ~init: string, ~goal: string): test_case(_) =>
+/* Helper: test for char-level selections. Selects the range, performs the
+ * action over it, and checks the resulting text. */
+let test_char_selection =
+    (~action: Action.t, ~name, ~init: string, ~goal: string): test_case(_) =>
   test_case(
     name,
     `Quick,
     () => {
       let z = mk_zipper(init);
-      let z = perform(z, [Destruct(Local(Left, ByChar))]);
+      let z = perform(z, [action]);
       let actual = printer(z);
       check(testable(Fmt.string, String.equal), name, goal, actual);
     },
   );
+
+let test_destruct_char =
+  test_char_selection(~action=Destruct(Local(Left, ByChar)));
+
+/* Types a character over the selection. */
+let test_insert_char = (~insert: string) =>
+  test_char_selection(~action=Insert(insert));
 
 /* Q. Cross-boundary cut-paste tests */
 let cross_boundary_tests = [
@@ -5414,6 +5913,72 @@ let cross_boundary_tests = [
     ~name="Delete selection including closing comment hash",
     ~init={|#hel§lo#¦?|},
     ~goal={|#hel¦#?|},
+  ),
+  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  test_destruct_char(
+    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~goal={|1 #a#¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a comment keeps its opening hash",
+    ~init={|§1 + #ab¦c# 2|},
+    ~goal={|¦#c# 2|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~goal={|"a"¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a string keeps its opening quote",
+    ~init={|§"a" ++ "bc¦d"|},
+    ~goal={|¦"d"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection spanning two strings keeps both outer quotes",
+    ~init={|"a§b" ++ "c¦d"|},
+    ~goal={|"a"¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from just inside a string into another keeps both outer quotes",
+    ~init={|"§ab" ++ "¦cd"|},
+    ~goal={|""¦~"cd"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from comment into string keeps both outer delimiters",
+    ~init={|1 #a§b# ++ "c¦d"|},
+    ~goal={|1 #a#¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from string into comment keeps both outer delimiters",
+    ~init={|"a§b" ++ #c¦d#|},
+    ~goal={|"a"¦#d#|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only an opening quote leaves the string intact",
+    ~init={|§"¦ab"|},
+    ~goal={|"¦ab"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only a closing quote leaves the string intact",
+    ~init={|"ab§"¦|},
+    ~goal={|"ab¦"|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~insert="X",
+    ~goal={|"a"~X¦|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~insert="X",
+    ~goal={|1 #a#~X¦|},
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
@@ -6484,6 +7049,99 @@ let probe_survives = (name, ~start, ~edit, ~expected) =>
     },
   );
 
+/* The probes of a program and what they show once it is evaluated. */
+let shown_probes = (z: Zipper.t): string => {
+  open Language;
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let syntax = CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let z =
+    ProbeFocus.editor_effects(
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
+      ~syntax,
+      ~info_map,
+      ~dynamics=Id.Map.empty,
+      z,
+    );
+  let targets = Test_Evaluator_Prelude.targets_of_zipper(z, info_map);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  ProbeText.of_zipper(
+    ~probe_map=Sample.Map.finalize(EvaluatorState.get_probes(state)),
+    z,
+  );
+};
+
+let entry_probe = (name, ~start, ~edit, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = perform(parse_zipper(start), edit);
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        expected,
+        shown_probes(z),
+      );
+    },
+  );
+
+/* A labeled entry is no term, so a probe at its `=` is on its value. */
+let entry_probe_tests = {
+  let probe = [Probe(ToggleManual)];
+  [
+    entry_probe(
+      "Probe an entry of a tuple",
+      ~start="(p¦=[8], q=2)",
+      ~edit=probe,
+      ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe the only entry of a tuple",
+      ~start="(p¦=[8])",
+      ~edit=probe,
+      ~expected="(p=⟦[8]⟧)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a labeled argument, then add another",
+      ~start="(fun x -> x)(p¦=[8])",
+      ~edit=probe @ mv_r(4) @ [Paste(", q=2")],
+      ~expected="(fun x -> x)(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a labeled argument of a partial application",
+      ~start="(fun (p=x, q=y) -> x)(p¦=[8], q=_)(2)",
+      ~edit=probe,
+      ~expected="(fun (p=x, q=y) -> x)(p=⟦[8]⟧, q=_)(2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe an entry of a tuple pattern",
+      ~start="let (p¦=x, q=y) = (p=[8], q=2) in x",
+      ~edit=probe,
+      ~expected="let (p=⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
+    ),
+    entry_probe(
+      "Toggle an entry's probe off at its =",
+      ~start="(p¦=[8], q=2)",
+      ~edit=probe @ probe,
+      ~expected="(p=[8], q=2)",
+    ),
+    entry_probe(
+      "A saved probe on an entry",
+      ~start="(^^probe(p=[8]), q=2)¦",
+      ~edit=[],
+      ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+  ];
+};
+
 let backspace = Action.Destruct(Local(Left, ByChar));
 
 let shard_merge_tests = [
@@ -6537,6 +7195,173 @@ let shard_merge_tests = [
   ),
 ];
 
+/* Delete the opener before the caret and type it again. */
+let retype = (opener: string): list(Action.t) => [
+  Action.Destruct(Local(Left, ByToken)),
+  ...string_to_ltr_actions(opener),
+];
+
+/* A retyped opener takes back the closer that waits for it, though another
+ * delimiter is missing between the two or around them. */
+let retype_opener_tests = [
+  /* Read anew, these would be other forms where they stand, or none: `type`
+     that of an expression, with an `in`, and `poly` just a word. The `type` is,
+     as its `=` is a token by itself there, and waits for nobody. */
+  test_reconnection(
+    ~name="Retype a module's type past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ type T = Int }")
+      @ [backspace, backspace]
+      @ mv_r(6)
+      @ retype("type"),
+    ~goal="{ let x = (1 ~type¦ T = Int }",
+    ~missing=[")", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype a module's module past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ module M = {} }")
+      @ [backspace, backspace]
+      @ mv_r(8)
+      @ retype("module"),
+    ~goal="{ let x = (1~ module¦ M = {} }",
+    ~missing=[")", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype poly in a type missing its =",
+    ~acts=
+      mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
+    ~goal="type T ~ poly¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype rec in a type missing its =",
+    ~acts=
+      mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
+    ~goal="type T ~ rec¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype proof_of in a type missing its =",
+    ~acts=
+      mk("type T =¦ proof_of 1 end")
+      @ [backspace]
+      @ mv_r(10)
+      @ retype("proof_of"),
+    ~goal="type T ~ proof_of¦ 1 end",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype a rule's | past an unclosed paren, its case gone",
+    ~acts=
+      mk("case¦ 1 | a => (1 | b => 2 end")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_r(14)
+      @ retype("|"),
+    ~goal=" 1 | a => (1 |¦ b => 2 end",
+    ~missing=[")", "case"],
+  ),
+  /* A closer without its opener stands between the two. */
+  test_reconnection(
+    ~name="Retype a ( past an unopened ]",
+    ~acts=mk("(¦1 + 2] + 3)") @ retype("("),
+    ~goal="(¦1 + 2] + 3)",
+    ~missing=["["],
+  ),
+  test_reconnection(
+    ~name="Retype a [ past an unopened )",
+    ~acts=mk("[¦1 + 2) + 3]") @ retype("["),
+    ~goal="[¦1 + 2) + 3]",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype test past an unopened )",
+    ~acts=mk("test¦ 1) end") @ retype("test"),
+    ~goal="test¦ 1) end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened )",
+    ~acts=mk("if¦ a) then 1 else 2") @ retype("if"),
+    ~goal="if¦ a) then 1 else 2",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype fun past an unopened )",
+    ~acts=mk("fun¦ x) -> 1") @ retype("fun"),
+    ~goal="fun¦ x) -> 1",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype case past an unopened )",
+    ~acts=mk("case¦ x) | 1 => 1 end") @ retype("case"),
+    ~goal="case¦ x) | 1 => 1 end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype let past an unopened )",
+    ~acts=mk("let¦ a) = 1 in a") @ retype("let"),
+    ~goal="let¦ a) = 1 in a",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened ) between its then and else",
+    ~acts=mk("let a = if¦ true then 1) else 2") @ retype("if"),
+    ~goal="let a = if¦ true then 1) else 2",
+    ~missing=["in", "("],
+  ),
+  /* And here an opener without its closer, in a `let` without its `in`. */
+  test_reconnection(
+    ~name="Retype a ( past an unclosed [",
+    ~acts=
+      mk("let a = (1 + [2) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(8)
+      @ retype("("),
+    ~goal="let a = (¦1 + [2) ~ a",
+    ~missing=["in", "]"],
+  ),
+  test_reconnection(
+    ~name="Retype a ( past a let missing its in",
+    ~acts=
+      mk("let a = (let b = 1) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(11)
+      @ retype("("),
+    ~goal="let a = (¦let b = 1) ~ a",
+    ~missing=["in", "in"],
+  ),
+  /* The form is the same one as before, with its id and so its probe. */
+  probe_survives(
+    "Probe survives retyping a call's ( in a let being typed",
+    ~start="let a = f(x)¦",
+    ~edit=mv_l(2) @ retype("("),
+    ~expected="let a = ⟦f(x)⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping a call's ( in a let whose in is gone",
+    ~start="let a = f(x)¦ in a",
+    ~edit=
+      mv_r(3)
+      @ [Action.Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ retype("("),
+    ~expected="let a = ⟦f(x)⟧ ⧖ a",
+  ),
+  probe_survives(
+    "Probe survives retyping a list's [ in a let being typed",
+    ~start="let a = [1, 2]¦",
+    ~edit=mv_l(5) @ retype("["),
+    ~expected="let a = ⟦[1, 2]⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping an if in a let being typed",
+    ~start="let a = if¦ true then 1 else 2",
+    ~edit=retype("if"),
+    ~expected="let a = ⟦if true then 1 else 2⟧",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6560,6 +7385,23 @@ let fold_tests = [
     `Quick,
     () => {
       let z = parse_zipper("let x = 1 in\n§let y = 2 in¦\nx + y");
+      check(
+        bool,
+        "fold refused",
+        true,
+        switch (perform_one(fold, z)) {
+        | Error(Cant_project) => true
+        | Ok(_)
+        | Error(_) => false
+        },
+      );
+    },
+  ),
+  test_case(
+    "A selected tuple label doesn't fold",
+    `Quick,
+    () => {
+      let z = parse_zipper("(§a¦=1, b=2)");
       check(
         bool,
         "fold refused",
@@ -6613,6 +7455,7 @@ let tests = [
   ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
+  ("Editing.LabelSort", label_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),
   ("Editing.WrapCalculate", wrap_calculate_test),
   ("Editing.UnwrapQuote", unwrap_quote_tests),
@@ -6629,5 +7472,7 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.EntryProbes", entry_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),
+  ("Editing.RetypeOpener", retype_opener_tests),
 ];

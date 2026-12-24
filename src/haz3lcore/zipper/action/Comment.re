@@ -33,7 +33,7 @@ let classify = (seg: Segment.t): line_class => {
 };
 
 /* Extract text from a comment-classified selection, stripping comment
- * delimiters. insert_text auto-indents each linebreak it inserts, so row
+ * delimiters. Settle.type_text auto-indents each linebreak it inserts, so row
  * indentation after a linebreak is dropped: both the space pieces and the
  * leading spaces of a multiline comment's continuation rows. Spaces just
  * inside a delimiter are content and stay. */
@@ -68,19 +68,6 @@ let uncommented_text = (seg: Segment.t): string => {
   String.concat(parts, ~sep="");
 };
 
-/* Re-insert text character-by-character into a zipper */
-let insert_text = (z: t, text: string, ~root): t =>
-  if (String.length(text) == 0) {
-    z;
-  } else {
-    OptUtil.fold_left_opt(
-      (z, c) => Insert.go(c, z, ~root),
-      Token.to_list(text),
-      z,
-    )
-    |> Option.value(~default=z);
-  };
-
 /* Select the current line's content, excluding line breaks.
  * Unselects first, moves to line start, then selects to line end.
  * Uses to_linebreak_raw to land at the literal line edge so the
@@ -93,17 +80,20 @@ let select_line = (z: t): t => {
   |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
-/* Remove the selected pieces whole. A line selection can end inside a
+/* Type `text` in place of the selected pieces, whole. A line selection can end inside a
  * multiline comment; the caret must not keep that inner offset. */
-let destroy_pieces = (z: t): t =>
-  Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer);
+let retype = (z: t, text: string, ~root): option(t) =>
+  Settle.type_text(
+    ~was=z,
+    Token.to_list(text),
+    Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer),
+    ~root,
+  );
 
 /* Uncomment: extract content from comment pieces, destroy
  * selection, and re-insert the content as code. */
-let uncomment = (z: t, ~root): option(t) => {
-  let text = uncommented_text(z.selection.content);
-  Some(insert_text(destroy_pieces(z), text, ~root));
-};
+let uncomment = (z: t, ~root): option(t) =>
+  retype(z, uncommented_text(z.selection.content), ~root);
 
 /* A blank row inside a multiline comment selects nothing; take the
  * whole comment instead. */
@@ -165,7 +155,7 @@ let classify_lines = (seg: Segment.t): line_class => {
   };
 };
 
-/* After insert_text, cursor is at end of last line with no selection.
+/* After retype, cursor is at end of last line with no selection.
  * Move back to start of first line, then select forward to end of
  * last line, so the toggled region remains selected. */
 let reselect_lines = (z: t, num_newlines: int): t => {
@@ -203,7 +193,7 @@ let reselect_lines = (z: t, num_newlines: int): t => {
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
 let toggle_multi = (z: t, ~root): option(t) => {
-  let maybe_reassoc = Reassociate.go;
+  open OptUtil.Syntax;
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
@@ -224,25 +214,21 @@ let toggle_multi = (z: t, ~root): option(t) => {
         ~projector_to_segment=Triggers.projector_to_invoke,
         content,
       );
-    let z = destroy_pieces(z);
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;
     let commented =
       lines
       |> List.map(~f=line => "#" ++ line ++ "#")
       |> String.concat(~sep="\n");
-    let z = insert_text(z, commented, ~root);
-    let z = maybe_reassoc(z);
-    Some(reselect_lines(z, num_newlines));
+    let+ z = retype(z, commented, ~root);
+    reselect_lines(z, num_newlines);
   | Comment =>
     /* Uncomment each line: destroy selection, extract content
      * from each comment, re-insert with newlines between */
     let text = uncommented_text(content);
     let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
-    let z = destroy_pieces(z);
-    let z = insert_text(z, text, ~root);
-    let z = maybe_reassoc(z);
-    Some(reselect_lines(z, num_newlines));
+    let+ z = retype(z, text, ~root);
+    reselect_lines(z, num_newlines);
   };
 };
 

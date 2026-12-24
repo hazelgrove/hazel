@@ -72,24 +72,18 @@ let mk_info =
   syntax: Piece.unparenthesize(p.syntax),
   statics: Statics.Map.lookup(p.id, statics),
   dynamics:
-    switch (Dynamics.Map.lookup(p.id, dynamics)) {
-    | Some(samples) =>
-      let pinned_interval =
-        switch (sample_focus.pinned_span) {
-        | None => None
-        | Some(r) =>
-          Dynamics.Map.lookup(r.probe_id, dynamics)
-          |> Option.value(~default=[])
-          |> List.find(~f=s => Sample.ref_matches(r, s))
-          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-        };
-      Some({
-        samples,
-        sample_focus,
-        pinned_interval,
-      });
-    | None => None
-    },
+    Dynamics.Map.lookup(p.id, dynamics)
+    |> Option.bind(~f=samples => {
+         let shown = Shown.of_run(sample_focus, dynamics);
+         Shown.line(p.id, shown)
+         |> Option.map(~f=(line): Dynamics.Info.t =>
+              {
+                samples,
+                line,
+                shown,
+              }
+            );
+       }),
   elaborated: {
     let (module P) = ProjectorInit.to_module(p.kind);
     if (P.elaborate_syntax) {

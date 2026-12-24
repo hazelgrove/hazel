@@ -22,6 +22,9 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  /* The run that the result's dynamics come from; Unsettled also while an
+     edit's deferred statics are waiting. */
+  let run: Model.t => Language.Dynamics.run;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
@@ -69,6 +72,7 @@ module View: {
       ~locked: bool=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~scroll_code: bool=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

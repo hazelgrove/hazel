@@ -9,9 +9,9 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
-let label = (t: t): Label.t => Form.label_of(t.form);
+let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
-let has_label = (t: t, lbl: Label.t): bool => label(t) == lbl;
+let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
@@ -132,15 +132,13 @@ let has_concave_left_nib = (t: t): bool =>
 
 let to_piece = t => Tile(t);
 
+/* Where a delimiter is missing, a child has the sort of the slot that it
+   starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {
   let mold = mold(t);
   Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(~f=((l, child, r)) => {
-       let (_, l) = Mold.nibs(~index=l, mold);
-       let (r, _) = Mold.nibs(~index=r, mold);
-       (l.sort == r.sort ? l.sort : Any, child);
-     });
+  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
 };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>

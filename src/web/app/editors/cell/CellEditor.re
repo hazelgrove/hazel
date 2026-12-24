@@ -56,6 +56,11 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
+  let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
+    Option.is_some(
+      editor.editor.state.zipper.refractors.pending_probe_cursor,
+    );
+
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
@@ -80,10 +85,7 @@ module Update = {
         );
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
-      let needs_recalc =
-        Option.is_some(
-          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
-        );
+      let needs_recalc = has_pending_cursor(model.editor);
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -94,6 +96,11 @@ module Update = {
       };
     };
   };
+
+  /* The run that the result's dynamics come from, for the program as it now
+     is. While an edit's statics are deferred, so is the re-run with them. */
+  let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -107,7 +114,10 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
+    /* First pass: calculate editor with current dynamics. These may be from
+       before an edit, or lack a probe that this very pass adds, and only the
+       result's calculation below can tell: this pass settles nothing. */
+    let was_outdated = editor.statics.outdated;
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -117,11 +127,14 @@ module Update = {
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
+        ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
+    /* A failed result brings no new dynamics to ask for a second pass. */
+    let result_arrived = Util.Calc.is_new(result.result);
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -143,28 +156,38 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    /* Second pass: if there's a pending focus, pending_probe_cursor waiting
-       for dynamics, or dynamics changed since the first pass */
-    let has_pending_focus =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
-      );
-    let has_pending_cursor =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.pending_probe_cursor,
-      );
+    let run =
+      run({
+        editor,
+        result,
+      });
+    /* While statics are left behind by an edit no run counts, and catching up
+       may start none: the last one is then of this program after all. */
+    let statics_caught_up = was_outdated && !editor.statics.outdated;
+    /* Second pass: if there is something that this run settles, dynamics changed
+       since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor || dynamics_changed;
+      ProbeFocus.is_due(
+        ~run,
+        ~autoprobe_mode,
+        ~info_map=editor.statics.info_map,
+        ~dynamics=EvalResult.Model.dynamics(result),
+        editor.editor.state.zipper,
+      )
+      || dynamics_changed
+      || result_arrived
+      || statics_caught_up;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
+          ~run,
           ~is_dynamic_term=false,
           editor,
         );
@@ -230,6 +253,9 @@ module View = {
         ~lines=false,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
+        /* opt out for cells that are as wide as their code, which then has
+           nowhere to scroll */
+        ~scroll_code=true,
         model: Model.t,
       ) => {
     let (footer, overlays) =
@@ -263,35 +289,44 @@ module View = {
         ~locked,
         model.result,
       );
+    let editor =
+      CodeEditable.View.view(
+        ~globals,
+        ~signal=
+          locked
+            ? _ => Ui_effect.Ignore
+            : fun
+              | MakeActive => signal(MakeActive(MainEditor)),
+        ~edit_mode=
+          locked
+            ? EditMode.ReadOnly
+            : Editable({
+                inject: action => inject(MainEditor(action)),
+                escape: _ => Ui_effect.Ignore,
+                take_focus: _ => Ui_effect.Ignore,
+                focus: selected == Some(MainEditor) ? Some() : None,
+              }),
+        ~overlays=overlays(model.editor.editor),
+        ~lines,
+        ~cull,
+        ~dynamics=EvalResult.Model.dynamics(model.result),
+        ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
+        ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
+        ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
+        model.editor,
+      );
     div(
       ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],
       Option.to_list(caption)
       @ [
-        CodeEditable.View.view(
-          ~globals,
-          ~signal=
-            locked
-              ? _ => Ui_effect.Ignore
-              : fun
-                | MakeActive => signal(MakeActive(MainEditor)),
-          ~edit_mode=
-            locked
-              ? EditMode.ReadOnly
-              : Editable({
-                  inject: action => inject(MainEditor(action)),
-                  escape: _ => Ui_effect.Ignore,
-                  take_focus: _ => Ui_effect.Ignore,
-                  focus: selected == Some(MainEditor) ? Some() : None,
-                }),
-          ~overlays=overlays(model.editor.editor),
-          ~lines,
-          ~cull,
-          ~dynamics=EvalResult.Model.dynamics(model.result),
-          ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
-          ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
-          ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
-          model.editor,
-        ),
+        /* The code scrolls sideways in this box (cell.css), so a long line
+         * widens neither the cell nor the result views in the footer. */
+        scroll_code
+          ? div(
+              ~attrs=[Attr.class_(Util.JsUtil.CodeScroll.class_name)],
+              [editor],
+            )
+          : editor,
       ]
       @ footer,
     );

@@ -124,11 +124,7 @@ let function_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   examples: [basic_fun_ex] // TODO What other examples should be here
 };
 
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let e = exp("e");
 let function_empty_hole_exp_coloring_ids =
   pat_body_function_exp_coloring_ids(Piece.id(p), Piece.id(e));
@@ -138,11 +134,7 @@ let function_empty_hole_exp_form = [
   space(),
   e,
 ];
-let function_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let function_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   id: function_empty_hole_exp_id,
   syntactic_form: function_empty_hole_exp_form,
@@ -255,7 +247,6 @@ let e = exp("e");
 let function_floatlit_exp_coloring_ids =
   pat_body_function_exp_coloring_ids(Piece.id(p), Piece.id(e));
 let function_floatlit_exp_id: form_id = FunctionExp(Float);
-// TODO print out the float literal nicer
 let function_floatlit_exp_form = [
   mk_fun([[space(), p, space()]]),
   space(),
@@ -268,9 +259,9 @@ let function_floatlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => 
   expandable_id: Some((Piece.id(p), [pat("FloatLit")])),
   explanation:
     sprintf(
-      "The only value that matches the [*argument pattern*](%s) is `%f`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      f,
+      Language.Atom.to_literal(Float(f)),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
