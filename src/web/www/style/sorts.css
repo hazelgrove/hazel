@@ -1,0 +1,72 @@
+/* SORT ROLES
+
+   An element that takes a sort's colors carries that sort's class
+   (Sort.class_of: Exp, Pat, Typ, ...). Each class binds the same set of
+   --sort-* roles here, once, so a component rule names the role it wants --
+   `color: var(--sort-token)` -- instead of repeating itself per sort. The
+   properties inherit, so a rule on a descendant of a sort-classed element
+   (the inspector's badge, its divider) sees the nearest sort's colors.
+
+   Adding a sort means adding one block here. Only the cursor inspector's
+   header still names a sort itself: Exp wears the inspector's own accent
+   (cursor-inspector.css).
+
+   --sort-token  code text of this sort
+   --sort-shard  fill of an indicated shard, caret shards included
+   --sort-line   the indication's outline: shard shadow, child lines */
+
+.Any {
+  --sort-token: var(--token-any);
+  --sort-shard: var(--shard-any);
+  --sort-line: var(--shadow-any);
+}
+.Exp {
+  --sort-token: var(--token-exp);
+  --sort-shard: var(--shard-exp);
+  --sort-line: var(--shard-lines-exp);
+}
+.Pat {
+  --sort-token: var(--token-pat);
+  --sort-shard: var(--shard-pat);
+  --sort-line: var(--token-pat);
+}
+.Typ {
+  --sort-token: var(--token-typ);
+  --sort-shard: var(--shard-typ);
+  --sort-line: var(--token-typ);
+}
+.TPat {
+  --sort-token: var(--token-tpat);
+  --sort-shard: var(--shard-tpat);
+  --sort-line: var(--token-tpat);
+}
+.Rul {
+  --sort-token: var(--token-rul);
+  --sort-shard: var(--shard-rul);
+  --sort-line: var(--shard-lines-rul);
+}
+.Drv {
+  --sort-token: var(--token-drv);
+  --sort-shard: var(--shard-drv);
+  --sort-line: var(--token-drv);
+}
+.Mod {
+  --sort-token: var(--token-mod);
+  --sort-shard: var(--shard-mod);
+  --sort-line: var(--token-mod);
+}
+.Sig {
+  --sort-token: var(--token-sig);
+  --sort-shard: var(--shard-sig);
+  --sort-line: var(--token-sig);
+}
+.MPat {
+  --sort-token: var(--token-mpat);
+  --sort-shard: var(--shard-mpat);
+  --sort-line: var(--token-mpat);
+}
+.Label {
+  --sort-token: var(--token-label);
+  --sort-shard: var(--shard-label);
+  --sort-line: var(--token-label);
+}

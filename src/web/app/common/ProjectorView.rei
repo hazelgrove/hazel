@@ -92,6 +92,8 @@ module Model: {
     ) =>
     list(projector_data);
 };
+let projector_clss:
+  (~view_error: bool=?, ~id: Util.Id.t, Model.status) => list(string);
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
