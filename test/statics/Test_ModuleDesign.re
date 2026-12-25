@@ -307,6 +307,12 @@ let at_signatures = [
       ),
       (
         None,
+        "a member bound again, at last with the wrong type",
+        "{ let x = 1; let x = true }",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
         "a missing member",
         "{ let z = 1 }",
         Errors([
@@ -865,15 +871,22 @@ let module_for_a_value =
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
 type member =
-  | Value(string, ty, fault)
+  | Value(line, ty, fault)
   | Type(string, ty, fault)
-  /* After `let` or `module`. */
-  | Module(string, string, list(member), fault)
+  | Module(line, list(member), fault)
+/* `let x` or `module X`, in the signature with its type or without. */
+and line = {
+  keyword: string,
+  name: string,
+  typed: bool,
+}
 and ty =
   | Int
   | Bool
   | List(ty)
   | Named(string)
+  /* `a -> a`, for every `a`. */
+  | Implicit
 and fault =
   | Right
   | Missing
@@ -887,9 +900,12 @@ let rec ty_text =
   | Int => "Int"
   | Bool => "Bool"
   | List(ty) => "[" ++ ty_text(ty) ++ "]"
-  | Named(name) => name;
+  | Named(name) => name
+  | Implicit => "a -> a";
 
-let rec signature_text = (members: list(member)): string =>
+let rec signature_text = (members: list(member)): string => {
+  let line = ({ keyword, name, typed }, ty) =>
+    Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
   "{ "
   ++ String.concat(
        ~sep="; ",
@@ -898,15 +914,15 @@ let rec signature_text = (members: list(member)): string =>
          ~f=
            fun
            | Value(_, _, Too_many)
-           | Module(_, _, _, Too_many) => None
-           | Value(x, ty, _) => Some("let " ++ x ++ " : " ++ ty_text(ty))
+           | Module(_, _, Too_many) => None
+           | Value(l, ty, _) => line(l, ty_text(ty))
            | Type(name, ty, _) =>
              Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(keyword, x, members, _) =>
-             Some(keyword ++ " " ++ x ++ " : " ++ signature_text(members)),
+           | Module(l, members, _) => line(l, signature_text(members)),
        ),
      )
   ++ " }";
+};
 
 /* The items in another order, drawn by the numbers: but the types stay in
    theirs, as one may name another. A module's values name none. */
@@ -939,36 +955,27 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
     | List(ty) => "[" ++ value(types, ty) ++ "]"
     | Named(name) =>
       value(types, List.Assoc.find_exn(types, name, ~equal=String.equal))
+    | Implicit => "fun y -> y"
     };
+  let item = ({ keyword, name, _ }, def) =>
+    Some(keyword ++ " " ++ name ++ " = " ++ def);
   let (_, items) =
     List.fold_map(members, ~init=types, ~f=(types, member) =>
       switch (member) {
       | Value(_, _, Missing)
-      | Module(_, _, _, Missing) => (types, None)
-      | Value(x, _, Wrong_kind)
-      | Module(_, x, _, Wrong_kind) => (
+      | Module(_, _, Missing) => (types, None)
+      | Value({ name, _ }, _, Wrong_kind)
+      | Module({ name, _ }, _, Wrong_kind) => (
           types,
-          Some("type " ++ x ++ " = Int"),
+          Some("type " ++ name ++ " = Int"),
         )
-      | Value(x, _, Too_many) => (types, Some("let " ++ x ++ " = 1"))
-      | Value(x, ty, Right) => (
+      | Value(l, _, Too_many) => (types, item(l, "1"))
+      | Value(l, ty, Right) => (types, item(l, value(types, ty)))
+      | Value(l, _, Wrong_type)
+      | Module(l, _, Wrong_type) => (types, item(l, "\"\""))
+      | Module(l, members, Right | Too_many) => (
           types,
-          Some("let " ++ x ++ " = " ++ value(types, ty)),
-        )
-      | Value(x, _, Wrong_type)
-      | Module(_, x, _, Wrong_type) => (
-          types,
-          Some("let " ++ x ++ " = \"\""),
-        )
-      | Module(keyword, x, members, Right | Too_many) => (
-          types,
-          Some(
-            keyword
-            ++ " "
-            ++ x
-            ++ " = "
-            ++ module_text(~order, types, members),
-          ),
+          item(l, module_text(~order, types, members)),
         )
       | Type(name, ty, fault) =>
         /* What the signature's type is, read where it is declared. */
@@ -976,6 +983,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
           fun
           | Int => Int
           | Bool => Bool
+          | Implicit => Implicit
           | List(ty) => List(meant(ty))
           | Named(name) =>
             List.Assoc.find_exn(types, name, ~equal=String.equal)
@@ -1018,16 +1026,33 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             bool,
           ),
     ]);
+  /* A module's name may be capitalized or not. */
+  let line = i => {
+    let+ (keyword, letter) =
+      oneof_list([("let", "x"), ("module", "x"), ("module", "X")])
+    and+ typed = oneof_weighted([(4, return(true)), (1, return(false))]);
+    {
+      keyword,
+      name: letter ++ Int.to_string(i),
+      typed,
+    };
+  };
   /* A type may be declared again: the names below then mean the last. */
   let rec members = (~depth, ~types, ~i, n) =>
     n == 0
       ? return([])
       : {
-        let x = "x" ++ Int.to_string(i);
+        let* line = line(i);
         let* fault = fault;
         let* (member, types) =
           oneof_weighted([
-            (3, map(ty => (Value(x, ty, fault), types), ty(types))),
+            (
+              3,
+              map(
+                ty => (Value(line, ty, fault), types),
+                oneof_weighted([(4, ty(types)), (1, return(Implicit))]),
+              ),
+            ),
             (
               2,
               map2(
@@ -1053,11 +1078,9 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             ),
             (
               depth == 0 ? 0 : 1,
-              map2(
-                (keyword, members) =>
-                  (Module(keyword, x, members, fault), types),
-                oneof_list(["let", "module"]),
-                int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=0),
+              map(
+                members => (Module(line, members, fault), types),
+                int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=10),
               ),
             ),
           ]);
@@ -1139,6 +1162,91 @@ let named_signature =
     },
   );
 
+/* A name that a `let` can bind is said of a module as of a value. */
+let module_lines =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "A `module` line is read as the `let` line of its name and type",
+    QCheck.make(
+      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+      ~print=(((members, order), (_, program))) =>
+      program(signature_text(members), "", module_text(~order, [], members))
+    ),
+    (((members, order), (_, program))) => {
+      let rec as_let = (members: list(member)): list(member) =>
+        List.map(
+          members,
+          ~f=
+            fun
+            | Value(l, ty, fault) => Value(let_line(l), ty, fault)
+            | Module(l, members, fault) =>
+              Module(let_line(l), as_let(members), fault)
+            | Type(_) as member => member,
+        )
+      and let_line = l => {
+        ...l,
+        keyword: "let",
+        name: String.lowercase(l.name),
+      };
+      let read = members =>
+        value_and_errors(
+          program(
+            signature_text(members),
+            "",
+            module_text(~order, [], members),
+          ),
+        );
+      /* Values and terms show the names. */
+      let as_let_shows = text =>
+        text
+        |> String.substr_replace_all(~pattern="module ", ~with_="let ")
+        |> String.substr_replace_all(~pattern="X", ~with_="x");
+      let expected = read(as_let(members));
+      let found =
+        read(members)
+        |> List.map(~f=as_let_shows)
+        |> (
+          fun
+          | [] => []
+          | [value, ...errors] => [
+              value,
+              ...List.sort(errors, ~compare=String.compare),
+            ]
+        );
+      List.equal(String.equal, expected, found)
+      || QCheck.Test.fail_report(
+           String.concat(
+             ~sep="\n",
+             ["with let:"] @ expected @ ["with module:"] @ found,
+           ),
+         );
+    },
+  );
+
+/* Whether a signature takes a value of any type: a tuple of one label takes its
+   value by itself. */
+let rec takes_any_value = (members: list(member)): bool =>
+  switch (
+    List.filter(
+      members,
+      ~f=
+        fun
+        | Type(_)
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => false
+        | Value(_)
+        | Module(_) => true,
+    )
+  ) {
+  | [Value({ typed, _ }, _, _)] => !typed
+  | [Module({ typed, _ }, members, _)] =>
+    !typed || takes_any_value(members)
+  | [Type(_)]
+  | []
+  | [_, _, ..._] => false
+  };
+
 /* What a module's faults are to give, each once: a member too many at its name,
    one of the wrong type at its definition, and those that are missing at the
    module. */
@@ -1146,7 +1254,7 @@ let rec errors_of_faults = (members: list(member)): list(string) => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
-    | Module(_, _, _, Missing | Wrong_kind) => true
+    | Module(_, _, Missing | Wrong_kind) => true
     | Value(_)
     | Module(_)
     | Type(_) => false;
@@ -1155,11 +1263,15 @@ let rec errors_of_faults = (members: list(member)): list(string) => {
   )
   @ List.concat_map(members, ~f=member =>
       switch (member) {
-      | Value(x, _, Too_many)
-      | Module(_, x, _, Too_many) => [x ++ ": InvalidLabel"]
+      | Value({ name, _ }, _, Too_many)
+      | Module({ name, _ }, _, Too_many) => [name ++ ": InvalidLabel"]
+      /* Nothing is asked of its type. */
+      | Value({ typed: false, _ }, _, _)
+      | Module({ typed: false, _ }, _, _) => []
+      | Module(_, members, Wrong_type) when takes_any_value(members) => []
       | Value(_, _, Wrong_type)
-      | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
-      | Module(_, _, members, Right) => errors_of_faults(members)
+      | Module(_, _, Wrong_type) => ["\"\": ExpectationMismatch"]
+      | Module(_, members, Right) => errors_of_faults(members)
       | Value(_)
       | Module(_)
       | Type(_) => []
@@ -1207,12 +1319,13 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
       let rec free = (
         fun
         | Int
-        | Bool => true
+        | Bool
+        | Implicit => true
         | List(ty) => free(ty)
         | Named(other) => !String.equal(name, other)
       );
       free(ty);
-    | Module(_, _, members, _) => names_no_type_in_itself(members)
+    | Module(_, members, _) => names_no_type_in_itself(members)
     | Value(_) => true
     }
   );
@@ -1365,6 +1478,7 @@ let tests = (
     ),
   ]
   @ named_signature
+  @ module_lines
   @ faults_are_errors
   @ in_a_recursive_function,
 );
