@@ -64,6 +64,9 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+/* Whether [holds] is true of a type, or of what a name in it stands for. */
+let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
+
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
@@ -133,6 +136,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: bool=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

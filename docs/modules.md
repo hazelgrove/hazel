@@ -76,6 +76,12 @@ no member is dropped unseen: the error says to write the signature at the module
   show. The type of a member that is kept may mention a type that is left out.
 - Signatures inside `S` do the same for the modules inside `m`, but not through a
   tuple, a list or a recursive type.
+- A module inside one that is written out may have a wider signature of its own, as
+  `I` in `f({ module I : { let h : Int; let x : Int } = m; let y = I.h })`. The items
+  after it can use all its members, and the signature that is expected of the module
+  around it leaves out the others. It does not matter where that signature is written.
+- Nothing is said of the members that are kept: a hole in a module that is one of
+  them may still become any member of it, as before.
 - The signature is written at the expression itself, through parentheses only. In
   `let a : S = if c then m else n`, `let a : S = (let k = 1 in m)` and
   `let (a : S, b) = (m, 1)` it is not written at `m`: write `(m : S)` there.
