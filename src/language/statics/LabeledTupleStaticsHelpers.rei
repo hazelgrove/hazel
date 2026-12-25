@@ -84,6 +84,13 @@ let hidden_label_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* Whether an expression is a constructor or its (full or partial) application,
+   which is never a tuple, whatever type it synthesizes. A capitalized name
+   whose newest binding is a variable, such as a module's, is not a
+   constructor. */
+let is_constructed_exp: (Ctx.t, Exp.t) => bool;
+/* The same for a pattern */
+let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
    be expected of it, unless it is a hole, which may be filled with one. */
