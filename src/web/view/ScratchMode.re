@@ -964,6 +964,7 @@ module Update = {
             ),
         };
       | Drv(_) =>
+        WorkerClient.cancel();
         let new_sp =
           switch (
             is_documentation

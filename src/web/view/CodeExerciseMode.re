@@ -246,6 +246,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       Updated.return({
         ...model,
         editors:
