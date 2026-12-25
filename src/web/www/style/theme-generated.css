@@ -19,7 +19,7 @@
    The first property is no color but a digest of the ones below. A cached
    theme from beside another digest is out of date. */
 :root {
-  --hazel-theme-table: a1c3c27a1d943bc1103fabfb9c559430;
+  --hazel-theme-table: f9c10f435c100b9013fdc39a121c23c8;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);
@@ -157,13 +157,6 @@
   --shadow-typ: oklch(60% 0.2 300);
   --shard-any: oklch(94% 0.025 90);
   --shard-caret-exp: oklch(94% 0.025 90);
-  --shard-caret-label: oklch(95% 0.05 180);
-  --shard-caret-mod: oklch(95.2% 0.05 180);
-  --shard-caret-mpat: oklch(95.2% 0.05 225);
-  --shard-caret-pat: oklch(95% 0.05 225);
-  --shard-caret-sig: oklch(95.2% 0.05 300);
-  --shard-caret-tpat: oklch(95% 0.05 225);
-  --shard-caret-typ: oklch(95% 0.05 300);
   --shard-drv: oklch(95.2% 0.0375 150);
   --shard-exp: oklch(94% 0.025 90);
   --shard-label: oklch(95% 0.05 180);
