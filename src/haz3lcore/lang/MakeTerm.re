@@ -2047,36 +2047,29 @@ let consolidate_adopted = (): unit => {
      });
 };
 
+/* Every parse leaves these empty, even if it raises: the next must not see
+ * them, and they would keep the parsed syntax alive. */
+let reset = (~masks=Id.Map.empty, ()) => {
+  map := TermMap.empty;
+  term_data := Id.Map.empty;
+  projectors := Id.Map.empty;
+  projector_list := [];
+  adopted_ids := [];
+  levels := Stdlib.Hashtbl.create(1);
+  secondary_map := Id.Map.empty;
+  shard_masks := masks;
+  pending_lexeme := None;
+};
+
 /* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
 let go_impl =
     (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
-  map := TermMap.empty;
-  term_data := Id.Map.empty;
-  projectors := Id.Map.empty;
-  projector_list := [];
-  adopted_ids := [];
-  levels := Stdlib.Hashtbl.create(16);
-  secondary_map := Id.Map.empty;
-  shard_masks := masks;
-  pending_lexeme := None;
-  /* for_projection does not come through here, and must not see these;
-   * clearing the accumulators also drops references to the parsed program. */
-  let finally = () => {
-    map := TermMap.empty;
-    term_data := Id.Map.empty;
-    projectors := Id.Map.empty;
-    projector_list := [];
-    adopted_ids := [];
-    levels := Stdlib.Hashtbl.create(1);
-    secondary_map := Id.Map.empty;
-    shard_masks := Id.Map.empty;
-    pending_lexeme := None;
-  };
+  reset(~masks, ());
   Fun.protect(
-    ~finally,
+    ~finally=() => reset(),
     () => {
       secondary_map :=
         Segment.SecondaryCollection.collect(~levels=levels^, seg);
@@ -2131,46 +2124,51 @@ let for_projection =
       | exception _ => None /* Returns None if any subsegment is non-convex */
       | skel =>
         let sort = Segment.sort_of(skel, seg);
-        let unsorted = unsorted(sort, skel, seg);
-        switch (sort) {
-        | Drv(_) =>
-          switch (drv_exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | e => Some(Grammar.Drv(Exp(e)))
-          }
-        | Exp =>
-          switch (exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | e => Some(Grammar.Exp(e))
-          }
-        | Pat =>
-          switch (pat(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | p => Some(Pat(p))
-          }
-        | Typ =>
-          switch (typ(unsorted)) {
-          | { term: Prod(_), _ } => None
-          | t => Some(Typ(t))
-          }
-        | TPat => Some(TPat(tpat(unsorted)))
-        /* Rul case below prevents returning pseudo-terms
-         * consisting of case scrutinee + rule(s) */
-        | Rul => None
-        | Mod => Some(Mod(mod_(unsorted)))
-        | Sig => Some(Sig(sig_(unsorted)))
-        | MPat => Some(MPat(mpat(unsorted)))
-        | Label => Some(Label(label(sort, unsorted)))
-        /* Default unresolved sort to Exp, matching go_s above.
-         * Reject bare Tuple(_) for the same reason as the Exp
-         * branch: at top level it isn't well-structured in
-         * isolation. */
-        | Any =>
-          switch (exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | e => Some(Grammar.Exp(e))
-          }
-        };
+        Fun.protect(
+          ~finally=() => reset(),
+          () => {
+            let unsorted = unsorted(sort, skel, seg);
+            switch (sort) {
+            | Drv(_) =>
+              switch (drv_exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Drv(Exp(e)))
+              }
+            | Exp =>
+              switch (exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Exp(e))
+              }
+            | Pat =>
+              switch (pat(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | p => Some(Pat(p))
+              }
+            | Typ =>
+              switch (typ(unsorted)) {
+              | { term: Prod(_), _ } => None
+              | t => Some(Typ(t))
+              }
+            | TPat => Some(TPat(tpat(unsorted)))
+            /* Rul case below prevents returning pseudo-terms
+             * consisting of case scrutinee + rule(s) */
+            | Rul => None
+            | Mod => Some(Mod(mod_(unsorted)))
+            | Sig => Some(Sig(sig_(unsorted)))
+            | MPat => Some(MPat(mpat(unsorted)))
+            | Label => Some(Label(label(sort, unsorted)))
+            /* Default unresolved sort to Exp, matching go_s above.
+             * Reject bare Tuple(_) for the same reason as the Exp
+             * branch: at top level it isn't well-structured in
+             * isolation. */
+            | Any =>
+              switch (exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Exp(e))
+              }
+            };
+          },
+        );
       };
     }
   );
