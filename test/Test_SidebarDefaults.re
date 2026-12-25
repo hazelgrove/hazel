@@ -1161,7 +1161,11 @@ let tests = (
       `Quick,
       disabled_panel_stays_hidden_across_modes,
     ),
-    /* Slow: each import resets the page, which builds every lesson twice. */
+    /* Slow: each import resets the page, which builds every lesson twice. So no
+       quick test imports a log. These two are the only check that it resets to
+       Tutorial with the right sidebar, and the only examples of what it keeps
+       of the open page (its live state: #3400, whose law in Test_LivePage
+       draws log imports in the full run alone). */
     test_case(
       "importing a log keeps Log Control open",
       `Slow,

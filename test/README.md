@@ -182,7 +182,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - A `` `Quick `` test takes at most `SLOW_TEST_S` seconds of processor time on CI
   (`bench/test_times.py`, whose check **Test times** names the new and the slower
-  ones over it). If yours takes more, look for the cause first: it may wait for
+  ones clearly over it, by half as much again). If yours takes more, look for the cause first: it may wait for
   something to load or be built again, type a text key by key, or take a longer
   program than its point needs. What is slow for a reason is `` `Slow ``, which only
   Full tests run, and a property runs on as many cases as fit in the quick tests and
@@ -190,6 +190,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
   quadratic, and often most of a test's time.
+- `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
+  all in the slow one, which can also draw cases of its own (`~slow_cases`).
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets

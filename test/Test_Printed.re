@@ -82,15 +82,17 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* The first is the one test that takes every form of term through `form`. */
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the 300 shallow ones of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=300,
     ~count=300,
-    ~quick_cases=
-      QCheck.pair(QCheck_Util.arb_exp_full(~shallow=true, ()), QCheck.int),
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
-    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
   )

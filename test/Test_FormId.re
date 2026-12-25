@@ -171,12 +171,6 @@ let check_family_uniqueness = (): unit =>
     Form.all_of_family,
   );
 
-/* classify_label is total and label-preserving; it picks the first
-   remold candidate when one fits the sort (storing that sort), and
-   otherwise falls back to stored-sort Any with the fallback mold
-   (Parens: op wrapping one child; a multi-token family with rows: one
-   of its own rows; bin for operator-shaped tokens, op otherwise). It
-   emits TokInfix only where nothing else fits. */
 /* Says nothing of what is right: Alcotest logs each check, which took most of
    the time of the tests of every label at every sort. */
 let check = (testable, name, expected, actual) =>
@@ -184,6 +178,12 @@ let check = (testable, name, expected, actual) =>
     check(testable, name, expected, actual);
   };
 
+/* classify_label is total and label-preserving; it picks the first
+   remold candidate when one fits the sort (storing that sort), and
+   otherwise falls back to stored-sort Any with the fallback mold
+   (Parens: op wrapping one child; a multi-token family with rows: one
+   of its own rows; bin for operator-shaped tokens, op otherwise). It
+   emits TokInfix only where nothing else fits. */
 let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   let name = case_name(sort, label);
   let (id, stored) = Form.classify_label(sort, label);
