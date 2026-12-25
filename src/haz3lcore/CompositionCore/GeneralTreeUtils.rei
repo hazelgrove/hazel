@@ -16,8 +16,9 @@ type renaming = (option(Language.Binding.t), Language.Binding.t);
 let rename_uses:
   (~before: Language.Statics.Map.t, list(renaming), Zipper.t) => Zipper.t;
 /* The message for a renaming of a module's member that would add or take away
-   another one, or that a label may refer to, as in `M.x`. EXPORTED are the binders of its
-   pattern that are members, and OTHERS the names of the other members. */
+   another one, or that a label may refer to, as in `M.x`. EXPORTED are the
+   binders of its pattern that are members, and OTHERS the names of the other
+   members. */
 let member_refusal:
   (
     ~before: Language.Statics.Map.t,

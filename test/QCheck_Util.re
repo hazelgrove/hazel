@@ -170,8 +170,8 @@ let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
    ways: plain, annotated, tuple, function (with `fun` or without) and recursive
    `let`s, modules (annotated, nested, and read by their labels), type aliases,
    recursive types with constructors named like modules, and quoted derivation
-   terms. All end, as a
-   recursive call is on a smaller number, and most are well typed. */
+   terms. All end, as a recursive call is on a smaller number, and most are well
+   typed. */
 let gen_shadowing: Gen.t(string) = {
   open Gen;
   let sp = Printf.sprintf;
