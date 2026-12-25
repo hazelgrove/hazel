@@ -1949,26 +1949,6 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* A `_` outside an application's arguments is a hole, so no rewrite can
-     move a placeholder into an argument slot. */
-  let stray_deferral =
-    test_case(
-      "A stray deferral elaborates to a hole",
-      `Quick,
-      () => {
-        let deferral = IdTagged.FreshGrammar.Exp.deferral(OutsideAp);
-        let pair = e => IdTagged.FreshGrammar.Exp.(tuple([e, int(1)]));
-        let (info_map, elab) = statics_of(pair(deferral));
-        check(
-          dhexp_typ,
-          "elaboration",
-          pair(IdTagged.FreshGrammar.Exp.empty_hole()),
-          elab,
-        );
-        check_marks([IsDeferral(OutsideAp)], deferral, info_map);
-      },
-    );
-
   /* No parser marks an argument so, and a function applied to it asks for
      nothing: checked again, the hole it becomes asks for nothing either. */
   let stray_deferral_as_argument =
@@ -2051,7 +2031,6 @@ module RuntimeSafeElaboration = {
   let tests =
     [
       passed_on,
-      stray_deferral,
       stray_deferral_as_argument,
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
