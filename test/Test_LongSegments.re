@@ -58,6 +58,21 @@ let remold_tests =
 
 let concave = Nib.Shape.(concave(), concave());
 
+/* The same, as a list is pasted */
+let numbers = count => List.init(count, ~f=string_of_int);
+let row_of = (~sep, count) =>
+  "[" ++ String.concat(~sep, numbers(count)) ++ "]";
+let fast_parse = text =>
+  switch (FastParse.parsed_of_text(~root=Exp, text)) {
+  | Ok({ segment, _ }) => segment
+  | Error(why) => Alcotest.fail("FastParse bailed: " ++ why)
+  };
+/* No message shows what differs: it would be as long as the list. */
+let same_text = (msg, expected, actual) =>
+  Alcotest.(check(bool))(msg, true, String.equal(expected, actual));
+let same_segment = (msg, expected, actual) =>
+  Alcotest.(check(bool))(msg, true, Segment.equal(expected, actual));
+
 let tests = (
   "Long segments",
   remold_tests
@@ -143,6 +158,63 @@ let tests = (
         CanonicalCompletion.partition_segment(_),
       ),
     ),
+    safe("parse, keeping every token and gap", () => {
+      let text = row_of(~sep=", ", n / 2);
+      same_text("text", text, Printer.of_segment(fast_parse(text)));
+    }),
+    safe("format, and drop spaces at line ends", () => {
+      let rows = String.concat(~sep=",\n  ", numbers(n / 2));
+      let formatted = "[\n  " ++ rows ++ "\n]";
+      let check_text = (msg, seg) =>
+        same_text(msg, formatted, Printer.of_segment(seg));
+      check_text(
+        "formatted",
+        PrettySegment.prettify(
+          ~width=80,
+          fast_parse(row_of(~sep=", ", n / 2)),
+        ),
+      );
+      let trailing =
+        "[  \n" ++ String.concat(~sep=",  \n", numbers(n / 2)) ++ " \n]";
+      check_text(
+        "re-indented",
+        Indentation.reindent_segment(fast_parse(trailing)),
+      );
+    }),
+    safe("reassemble sibling lists", () =>
+      switch (fast_parse("[" ++ row_of(~sep="], [", n / 2) ++ "]")) {
+      | [Tile({ children: [items], _ })] =>
+        let shards =
+          List.concat_map(items, ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) => Tile.disassemble(t)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => [p]
+            }
+          );
+        same_segment("as before", items, Segment.reassemble(shards));
+      | _ => Alcotest.fail("expected nested lists")
+      }
+    ),
+    safe("print the caret in the last of many rows", () => {
+      let caret: (string, Util.Point.t) = (
+        "|",
+        {
+          row: n / 2,
+          col: 1,
+        },
+      );
+      same_text(
+        "text",
+        Printer.of_segment(Lazy.force(lines)) ++ "|",
+        Printer.of_segment(~caret=Some(caret), Lazy.force(lines)),
+      );
+    }),
+    safe("normalize spaces", () => {
+      let seg = fast_parse(row_of(~sep=", ", n / 2));
+      same_segment("already spaced", seg, SpaceNormalize.go(seg));
+    }),
     safe("triples of a long chain", () =>
       ignore(
         Util.Aba.aba_triples(

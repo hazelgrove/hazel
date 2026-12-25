@@ -3455,12 +3455,14 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       switch (hole_lexeme(tpat.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.TPat, tok)
       | None =>
-        p_just([
-          Grout({
-            id,
-            shape: Convex,
-          }),
-        ])
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.TPat, "?")
+          : p_just([
+              Grout({
+                id,
+                shape: Convex,
+              }),
+            ])
       };
     wrap(tpat, seg);
   | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>

@@ -37,7 +37,9 @@ type tok = {
 };
 
 /* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
+   can not disagree with the parse. A character that starts none of its tokens
+   is a token here, and fails the parse; but there are no tokens if a string, a
+   comment or a quoted label is left open. */
 let lex_with_gaps = (src: string): option((list(tok), string)) => {
   MenhirParser.Lexer.reset_delims();
   let lexbuf = Lexing.from_string(src);
@@ -50,24 +52,30 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
         List.rev(toks^),
         String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
       ))
-    | _ =>
-      let start = Lexing.lexeme_start(lexbuf);
-      let stop = Lexing.lexeme_end(lexbuf);
-      let gap = String.sub(src, ~pos=prev_end^, ~len=start - prev_end^);
-      toks :=
-        [
-          {
-            gap,
-            text: Lexing.lexeme(lexbuf),
-          },
-          ...toks^,
-        ];
-      prev_end := stop;
-      go();
+    | _ => add()
     | exception e =>
-      note("lex: " ++ Exn.to_string(e));
-      None;
+      Token.is_string_or_comment_delim(Lexing.lexeme(lexbuf))
+        ? {
+          note("lex: " ++ Exn.to_string(e));
+          None;
+        }
+        : add()
     };
+  }
+  and add = () => {
+    let start = Lexing.lexeme_start(lexbuf);
+    let stop = Lexing.lexeme_end(lexbuf);
+    let gap = String.sub(src, ~pos=prev_end^, ~len=start - prev_end^);
+    toks :=
+      [
+        {
+          gap,
+          text: Lexing.lexeme(lexbuf),
+        },
+        ...toks^,
+      ];
+    prev_end := stop;
+    go();
   };
   go();
 };
@@ -283,15 +291,14 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
+  /* Consume tokens left to right, accumulating each chunk in reverse.
+     Only descending into a child or trigger needs a new stack frame. */
+  let rec weave_seg = (acc: Segment.t, seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
+    | Some((head, rest)) => weave_seg(List.rev_append(head, acc), rest)
     | None =>
       switch (seg) {
-      | [] => []
+      | [] => List.rev(acc)
       | [Tile(pt), ...rest]
           when
             Tile.has_label(pt, ["+"])
@@ -299,7 +306,7 @@ let weave =
             && peek(0) != Some("+") =>
         /* the printer emits a leading + on sums; the source may not have
            one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
+        weave_seg(acc, rest)
       | [Tile(t), ..._] as seg
           when
             Tile.mold(t).out == Sort.Typ
@@ -310,12 +317,9 @@ let weave =
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
         let (gap, _) = expect("+");
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
+        let acc = List.rev_append(gap_pieces(gap), acc);
+        let plus = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+        weave_seg([plus, ...acc], seg);
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -326,12 +330,11 @@ let weave =
            empty-ap tile (operand-molded unit would read as juxtaposition) */
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
+        let acc = List.rev_append(gap_pieces(gap), acc);
+        let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+        weave_seg([ap, ...acc], rest);
       | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
+        weave_seg(List.rev_append(weave_piece(p), acc), rest)
       }
     };
   }
@@ -398,7 +401,7 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let child = weave_seg(child_seg);
+              let child = weave_seg([], child_seg);
               let (gap, tok) = expect(label_tok);
               (
                 children_acc @ [child @ gap_pieces(gap)],
@@ -449,11 +452,11 @@ let weave =
         (List.rev(acc), ps);
       } else {
         switch (weave_trigger(ps)) {
-        | Some((head, rest)) => grab(rest, List.rev(head) @ acc)
+        | Some((head, rest)) => grab(rest, List.rev_append(head, acc))
         | None =>
           switch (ps) {
           | [] => raise(Mismatch)
-          | [q, ...qs] => grab(qs, List.rev(weave_piece(q)) @ acc)
+          | [q, ...qs] => grab(qs, List.rev_append(weave_piece(q), acc))
           }
         };
       };
@@ -461,7 +464,7 @@ let weave =
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
-  let woven = weave_seg(seg);
+  let woven = weave_seg([], seg);
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "
