@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -461,6 +462,42 @@ class BaseReadsAnotherProgram(unittest.TestCase):
         i = pr.compare_incr(incr_side([old]), incr_side([indet]))
         self.assertFalse(i["significant"])
         self.assertIn("base static-errors, head indet", i["skipped"])
+
+    def test_head_broken_matches_harness_and_round_statuses(self):
+        bench = Path(__file__).resolve().parent
+        for filename, header, broken, ordinary in (
+            ("perf_work.re", r"let \(status, steps\) =",
+             {"Failed"}, {"Steps", "OverLimit", "Unparsed"}),
+            ("perf_incr.re", r"let status = outcome =>",
+             {"Mismatch", "Failed"},
+             {"Measured", "NoLiteral", "ZeroSteps", "OverLimit", "Unparsed",
+              "Indeterminate", "FailedTest"}),
+        ):
+            text = (bench / filename).read_text()
+            match = re.search(header + r"\s*switch\s*\(outcome\)\s*\{([^}]+)\}", text)
+            self.assertIsNotNone(match, filename)
+            body = match.group(1)
+            arms = dict(re.findall(
+                r"\|\s*(\w+)(?:\([^)]*\))?\s*=>\s*\(?\s*\"([^\"]+)\"", body))
+            self.assertEqual(len(arms), len(re.findall(r"^\s*\|", body, re.M)),
+                             filename)
+            self.assertEqual(set(arms), broken | ordinary, filename)
+            for ctor, prefix in arms.items():
+                with self.subTest(file=filename, ctor=ctor):
+                    sample = prefix + "x" if ctor in broken else prefix
+                    self.assertEqual(pr.head_broken({"status": sample}),
+                                     ctor in broken)
+
+        good = incr_program("a.hz", [10.0], [5.0])
+        for p, kept in (
+            (dict(good, scratch_ms=[]), {}),
+            (dict(good, incr_steps="bad"), {}),
+            (dict(good, literal="2 -> 3"), good),
+            (dict(good, incr_steps=good["incr_steps"] + 1), good),
+        ):
+            status = pr.incr_round_status(p, kept)
+            with self.subTest(round_status=status):
+                self.assertTrue(pr.head_broken({"status": status}))
 
 
 class WorkSides(unittest.TestCase):

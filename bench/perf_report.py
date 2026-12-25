@@ -137,16 +137,25 @@ def editor_sides(base, head, measure):
     return b, measure("head")
 
 
+# Round-validation failure statuses returned by incr_round_status.
+INCR_ROUND_FAILURES = {
+    "timing": "invalid timing samples",
+    "counts": "invalid counts",
+    "edit": "edit mismatch",
+    "count_mismatch": "count mismatch",
+}
+# Status prefixes that always mean a bug on the head (crashes/mismatches from
+# perf_work.re and perf_incr.re, plus round-validation failures above) rather
+# than an ordinary skipped program.
+HEAD_BROKEN_PREFIXES = ("error:", "mismatch:", *INCR_ROUND_FAILURES.values())
+
+
 def head_broken(h):
     """A head status that is always a bug on the head (a crash, an
     incremental/from-scratch mismatch, or inconsistent rounds), not a
     program the harness simply skips."""
     statuses = h.get("round_statuses") or [h["status"]]
-    return any(
-        s.startswith(("error:", "mismatch:", "invalid ", "edit mismatch",
-                      "count mismatch"))
-        for s in statuses
-    )
+    return any(s.startswith(HEAD_BROKEN_PREFIXES) for s in statuses)
 
 
 def as_read(b, h):
@@ -289,15 +298,16 @@ def incr_round_status(p, kept):
     if p["status"] != "ok":
         return p["status"]
     if not p.get("scratch_ms") or len({len(p.get(k, [])) for k in INCR_TIMES}) != 1:
-        return "invalid timing samples"
+        return INCR_ROUND_FAILURES["timing"]
     if not all(isinstance(p.get(k), int) for k in INCR_COUNTS):
-        return "invalid counts"
+        return INCR_ROUND_FAILURES["counts"]
     if "literal" not in kept:
         return "ok"
     if kept["literal"] != p["literal"]:
-        return "edit mismatch"
+        return INCR_ROUND_FAILURES["edit"]
     changed = [f"{k} {kept[k]} → {p[k]}" for k in INCR_COUNTS if kept[k] != p[k]]
-    return "count mismatch (" + ", ".join(changed) + ")" if changed else "ok"
+    return (f"{INCR_ROUND_FAILURES['count_mismatch']} (" + ", ".join(changed) + ")"
+            if changed else "ok")
 
 
 def add_incr_round(side, programs):
