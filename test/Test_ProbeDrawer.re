@@ -2400,6 +2400,63 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "auto-rich checks skip drawer-only renderers",
+      `Quick,
+      () => {
+        module T = IdTagged.FreshGrammar.Typ;
+        let ascribed_table = rows =>
+          G.list_lit(
+            List.init(rows, ~f=n =>
+              G.asc(
+                G.tuple_entries([G.labeled("x", G.int(n))]),
+                T.prod_entries([T.labeled("x", T.int())]),
+              )
+            ),
+          );
+        let built_during = f => {
+          let before = IdTagged.built^;
+          f();
+          IdTagged.built^ - before;
+        };
+        let drawer_work = n => {
+          let info = probe(List.init(n, ~f=_ => ascribed_table(5)));
+          in_window(Single, () =>
+            built_during(() =>
+              ignore(drawer_rows(info, model_of("drawer")): int)
+            )
+          );
+        };
+        let view_work = n => {
+          let info = probe(List.init(n, ~f=_ => ascribed_table(5)));
+          in_window(Single, () =>
+            built_during(() =>
+              ignore(view(info, plain): ProjectorBase.View.t)
+            )
+          );
+        };
+        /* Warm up ValueOutline's structural cache so only per-sample
+           renderer checks differ between 1 and 40 samples. */
+        ignore(drawer_work(1): int);
+        let d1 = drawer_work(1);
+        let d40 = drawer_work(40);
+        check(
+          int,
+          "drawer_rows does not parse unfocused sibling tables",
+          d1,
+          d40,
+        );
+        ignore(view_work(1): int);
+        let v1 = view_work(1);
+        let v40 = view_work(40);
+        check(
+          int,
+          "view auto_rich_ready does not parse unfocused sibling tables",
+          v1,
+          v40,
+        );
+      },
+    ),
     a_drag_keeps_what_it_drags,
   ],
 );

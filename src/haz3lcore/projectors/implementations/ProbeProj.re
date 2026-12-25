@@ -536,9 +536,10 @@ let chip_view =
     let* rows = r.drawer_rows(sort, value);
     in_drawer(r, rows) ? None : Some((r, pm, rows));
   | None when auto_rich =>
-    List.find_map(
-      renderers,
-      ~f=(r: packed_renderer) => {
+    List.find_map(renderers, ~f=(r: packed_renderer) =>
+      if (r.drawer_only) {
+        None;
+      } else {
         let* rows = r.drawer_rows(sort, value);
         /* a vacuous match (empty hand) still renders when a SIBLING sample
            at this site is real evidence */
@@ -550,7 +551,7 @@ let chip_view =
         let* pm = r.init_model(sort, value);
         applies && (model.auto_rich || rows <= inline_rows_cap)
           ? Some((r, pm, rows)) : None;
-      },
+      }
     )
   | None => None
   };
@@ -2037,7 +2038,7 @@ let prepare_offside =
                List.exists(
                  ~f=
                    (r: packed_renderer) =>
-                     r.auto_applies(sort, sample.value),
+                     !r.drawer_only && r.auto_applies(sort, sample.value),
                  renderers,
                ),
            dynamics.samples,
