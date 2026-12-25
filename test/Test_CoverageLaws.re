@@ -99,7 +99,9 @@ let rec values = (ty: ty): list(C.t) =>
       |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
     );
   | Tuple(entries) =>
-    List.Cartesian_product.all(List.map(entries, ~f=((_, ty)) => values(ty)))
+    List.Cartesian_product.all(
+      List.map(entries, ~f=((_, ty)) => values(ty)),
+    )
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
@@ -332,8 +334,8 @@ let covered = (arms: list(C.t), v: C.t): bool =>
 let surely_covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
 
-let law = (name, holds) =>
-  QuickAndSlow.law(~quick=1000, ~count=3000, name, arb_match, holds);
+let law = (~quick=1000, name, holds) =>
+  QuickAndSlow.law(~quick, ~count=3000, name, arb_match, holds);
 
 let tests = (
   "Pattern Coverage Laws",
@@ -387,6 +389,7 @@ let tests = (
     /* None of the arms is left out, as a later one with a constructor of
        another type can keep an arm from being marked. */
     law(
+      ~quick=400,
       "An arm is marked as if its holes were wildcards, and arms with one came after it",
       ((ty, arms)) => {
         let redundant_rows = check((ty, arms)).redundant_rows;

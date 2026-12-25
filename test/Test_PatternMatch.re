@@ -97,7 +97,9 @@ module Laws = {
   /* Every way to put one of [fills] for each hole among a tuple's labels. No
      tuple has a name twice. */
   let fill_labels = (~fills: list(label), labels: list(label)) =>
-    List.Cartesian_product.all(List.map(labels, ~f=l => String.equal(l, "?") ? fills : [l]))
+    List.Cartesian_product.all(
+      List.map(labels, ~f=l => String.equal(l, "?") ? fills : [l]),
+    )
     |> List.filter(~f=labels =>
          !
            List.contains_dup(
@@ -333,54 +335,52 @@ module Laws = {
     };
 
   let law = (~types=types, name, holds) =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(~name, ~count=5000, arb(types), holds),
-    );
+    QuickAndSlow.law(~quick=1500, ~count=5000, name, arb(types), holds);
 
-  let tests = [
-    law("Filling holes never contradicts a decided match", ((p, v)) =>
-      switch (matches(with_holes(p), v)) {
-      | IndetMatch => true
-      | (Matches(_) | DoesNotMatch) as decided =>
-        List.for_all(List.range(0, num_fillings), ~f=i =>
-          equal_match_result(
-            decided,
-            outside_holes(matches(filled(i, p), v)),
+  let tests =
+    List.concat([
+      law("Filling holes never contradicts a decided match", ((p, v)) =>
+        switch (matches(with_holes(p), v)) {
+        | IndetMatch => true
+        | (Matches(_) | DoesNotMatch) as decided =>
+          List.for_all(List.range(0, num_fillings), ~f=i =>
+            equal_match_result(
+              decided,
+              outside_holes(matches(filled(i, p), v)),
+            )
           )
-        )
-      }
-    ),
-    /* Fig. 9 on values: undecided if the rest of the pattern matches with some
-       filling of the label holes, or waits for a type, and only then. Of
-       tuples with three entries or more, only what each entry alone rules out
-       is found, so they are not here. */
-    law(
-      ~types=small_types,
-      "A match is undecided only if it depends on a hole",
-      ((p, v)) => {
-        let results =
-          List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
-        let refuted =
-          List.for_all(
-            results,
-            ~f=
-              fun
-              | DoesNotMatch => true
-              | Matches(_)
-              | IndetMatch => false,
-          );
-        let result = matches(with_holes(p), v);
-        if (refuted) {
-          equal_match_result(result, DoesNotMatch);
-        } else if (has_hole(p)) {
-          equal_match_result(result, IndetMatch);
-        } else {
-          List.for_all(results, ~f=equal_match_result(result));
-        };
-      },
-    ),
-  ];
+        }
+      ),
+      /* Fig. 9 on values: undecided if the rest of the pattern matches with some
+         filling of the label holes, or waits for a type, and only then. Of
+         tuples with three entries or more, only what each entry alone rules out
+         is found, so they are not here. */
+      law(
+        ~types=small_types,
+        "A match is undecided only if it depends on a hole",
+        ((p, v)) => {
+          let results =
+            List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
+          let refuted =
+            List.for_all(
+              results,
+              ~f=
+                fun
+                | DoesNotMatch => true
+                | Matches(_)
+                | IndetMatch => false,
+            );
+          let result = matches(with_holes(p), v);
+          if (refuted) {
+            equal_match_result(result, DoesNotMatch);
+          } else if (has_hole(p)) {
+            equal_match_result(result, IndetMatch);
+          } else {
+            List.for_all(results, ~f=equal_match_result(result));
+          };
+        },
+      ),
+    ]);
 };
 
 let tests = (
