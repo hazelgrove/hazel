@@ -34,11 +34,13 @@ let has_hole = (e: Exp.t): bool => {
   found^;
 };
 
-/* The type of an expression by itself, before it meets the type its context
-   expects. */
+/* The type of an expression by itself, when it agrees with what its context
+   expects; None when it clashes, since Statics settles `elab_syn_ty` on
+   `ana` there. */
 let typ_of = (info_map: Statics.Map.t, e: Exp.t): option(Typ.t) => {
-  let+ info = Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
-  Typ.normalize(info.ctx, info.elab_syn_ty);
+  let* info = Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
+  Typ.is_consistent(info.ctx, info.syn_ty, info.ana)
+    ? Some(Typ.normalize(info.ctx, info.elab_syn_ty)) : None;
 };
 
 /* Drops the ascriptions that do nothing, as the two sides of a rewrite were

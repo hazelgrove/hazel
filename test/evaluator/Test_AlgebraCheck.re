@@ -468,6 +468,27 @@ let tests = (
       ~binders="forall x -> ",
       [("x + 0", "x"), ("x - x", "0")],
     ),
+    test_case(
+      "an operand whose type clashes with its operator is refused",
+      `Quick,
+      () =>
+        List.iter(
+          ["Float", "String", "Bool", "Int -> Int", "Nat"],
+          ~f=typ => {
+            let binders = Printf.sprintf("forall x : %s -> ", typ);
+            List.iter(
+              [("x - x", "0"), ("x + 0", "x"), ("(x : Int) - (x : Int)", "0")],
+              ~f=((lhs, rhs)) =>
+                check(
+                  bool,
+                  typ ++ ": " ++ lhs ++ " to " ++ rhs,
+                  false,
+                  accepts(~binders, lhs, rhs),
+                ),
+            );
+          },
+        ),
+    ),
     case(
       "two holes may be filled differently",
       false,
