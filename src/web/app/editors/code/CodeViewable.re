@@ -91,32 +91,30 @@ let view_typ_shown =
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
    - with the "Implicit quantifiers" setting off, an outermost one is
-     hidden, so that a definition's type reads as written, unless the type
-     would read as another one in [ctx] or [~beside] the types it is compared
-     with (ImplicitQuantification.display);
-   - otherwise, and with [~show_implicit] (for a type in an error message:
-     "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
-     `id : a -> a`, would make no sense), an outermost one is shown dimmed,
-     before the type as written;
+     hidden, so that a definition's type reads as written;
+   - but with [~show_implicit] it is shown as any `poly` is: for a type in an
+     error message, as "a -> a inconsistent with expected type ? -> ?" for
+     `id(1)`, with `id : a -> a`, would make no sense;
+   - with the setting on, an outermost one is shown dimmed, before the type as
+     written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type. */
 let view_typ_with =
     (
       ~globals: Globals.t,
-      ~ctx: Language.Ctx.t,
-      ~beside: list(Language.Typ.t)=[],
       ~show_implicit: bool,
       ~plain:
          (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
-  let hide =
-    !show_implicit && !globals.settings.core.show_implicit_quantifiers;
-  switch (Language.ImplicitQuantification.display(~hide, ~beside, ctx, typ)) {
-  | Hidden(tp, body) => plain(~implicit_tp=Some(tp), body)
-  | Shown(typ, None) => plain(~implicit_tp=None, typ)
-  | Shown(_, Some((tp, body))) =>
+  let dim = globals.settings.core.show_implicit_quantifiers;
+  let typ = Language.Typ.as_displayed(typ);
+  switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+  | None => plain(~implicit_tp=None, typ)
+  | Some(_) when !dim && show_implicit => plain(~implicit_tp=None, typ)
+  | Some((tp, body)) when !dim => plain(~implicit_tp=Some(tp), body)
+  | Some((tp, body)) =>
     let names =
       Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
     let binders = String.concat(~sep=", ", names);
@@ -153,7 +151,6 @@ let view_typ =
   };
   view_typ_with(
     ~globals,
-    ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
       (~implicit_tp, plain_typ) =>
