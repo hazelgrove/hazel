@@ -2094,45 +2094,35 @@ let go_impl =
 /* An entry holds a program and its parse, and every edit makes a new program,
    so only a few large ones are kept. Many small ones are asked for at once:
    the code blocks of a lesson at every draw, an exercise's cells at every key.
-   Shared by go and the semantic-parse tables so all whole-program caches obey
-   the same bound. Both caches are checked before calling is_large, so a hit
-   never walks the key to measure its size. */
-let large_piece_limit = 1000;
-
-let hash_queue_insert = (q, ~bound, k, v) => {
-  while (Core.Hash_queue.length(q) >= bound) {
-    ignore(Core.Hash_queue.dequeue_front(q));
-  };
-  ignore(Core.Hash_queue.enqueue_back(q, k, v));
-};
-
-let make_lru = () => Core.Hash_queue.create(Core.Hashtbl.Hashable.poly);
-
-let memo_by_size = (~is_large: 'a => bool, f: 'a => 'b): ('a => (bool, 'b)) => {
-  let small = make_lru();
-  let large = make_lru();
-  x =>
-    switch (Core.Hash_queue.lookup_and_move_to_back(small, x)) {
-    | Some(v) => (false, v)
+   Every table of whole programs is made here, so all obey the same bounds.
+   [source] is the segment whose size counts, given an entry's key and value;
+   a hit never walks it. */
+let memo_by_size = (~source: ('a, 'b) => Segment.t, f: 'a => 'b): ('a => 'b) => {
+  open Core.Hash_queue;
+  let table = () => create(Core.Hashtbl.Hashable.poly);
+  let (small, large) = (table(), table());
+  key =>
+    switch (lookup_and_move_to_back(small, key)) {
+    | Some(value) => value
     | None =>
-      switch (Core.Hash_queue.lookup_and_move_to_back(large, x)) {
-      | Some(v) => (true, v)
+      switch (lookup_and_move_to_back(large, key)) {
+      | Some(value) => value
       | None =>
-        let v = f(x);
-        let big = is_large(x);
-        hash_queue_insert(big ? large : small, ~bound=big ? 8 : 64, x, v);
-        (big, v);
+        let value = f(key);
+        let (table, bound) =
+          Segment.has_more_pieces(~than=1000, source(key, value))
+            ? (large, 8) : (small, 64);
+        if (length(table) >= bound) {
+          ignore(dequeue_front(table));
+        };
+        ignore(enqueue_back(table, key, value));
+        value;
       }
     };
 };
 
-let is_large_seg = Segment.has_more_pieces(~than=large_piece_limit);
-
-let go = {
-  let memo =
-    memo_by_size(~is_large=is_large_seg, go_impl(~masks=Id.Map.empty));
-  seg => snd(memo(seg));
-};
+let go =
+  memo_by_size(~source=(seg, _) => seg, go_impl(~masks=Id.Map.empty));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -2229,7 +2219,7 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    across caret moves rather than fresh on each call. */
 let of_semantic_source =
   memo_by_size(
-    ~is_large=is_large_seg,
+    ~source=(seg, _) => seg,
     (seg: Segment.t) => {
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
@@ -2261,31 +2251,17 @@ let of_semantic_source =
    cached only its partial application, so every call reran completion and
    MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
    only saves a repeat semantic_source on an equal zipper; the caret-move
-   win comes from of_semantic_source. Uses the same small/large bound as
-   go and of_semantic_source so large zippers do not keep evicted parses
-   alive, taking the size classification from of_semantic_source instead of
-   walking the zipper again. */
+   win comes from of_semantic_source.
+   Semantic terms come from the canonical completion of the visible segment
+   (caret-independent, provenance-recorded), always at Exp, so ~root goes
+   unused. */
 let from_zip_for_sem_with_completion = {
-  let small = make_lru();
-  let large = make_lru();
-  (z: Zipper.t, ~root: Sort.t) => {
-    /* Semantic terms come from the canonical completion of the visible
-     * segment (caret-independent, provenance-recorded), replacing the
-     * old caret-sensitive missing-shard dump. The ~root parameter matches the
-     * dev signature; completion is invoked at Exp. */
-    let _ = root;
-    switch (Core.Hash_queue.lookup_and_move_to_back(small, z)) {
-    | Some(v) => v
-    | None =>
-      switch (Core.Hash_queue.lookup_and_move_to_back(large, z)) {
-      | Some(v) => v
-      | None =>
-        let (big, v) = of_semantic_source(semantic_source(z));
-        hash_queue_insert(big ? large : small, ~bound=big ? 8 : 64, z, v);
-        v;
-      }
-    };
-  };
+  let of_zipper =
+    memo_by_size(
+      ~source=(_, (_, completion)) => completion.source,
+      z => of_semantic_source(semantic_source(z)),
+    );
+  (z: Zipper.t, ~root as _: Sort.t) => of_zipper(z);
 };
 
 let from_zip_for_sem = (z, ~root) =>
