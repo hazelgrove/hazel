@@ -392,7 +392,7 @@ has some from the same kind of machine. It is green, or grey when a total differ
 by more than `TOLD_PCT` percent and more than twice the spread. It says how much
 of that is tests the branch adds or drops, and names old ones that got slower
 (one or so may be there by chance), and the quick tests that are new or slower and
-take more than one should (`SLOW_TEST_S`). The summary of the job **Compare test times**
+take clearly more than one should (over 1.5 times `SLOW_TEST_S`). The summary of the job **Compare test times**
 has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks
