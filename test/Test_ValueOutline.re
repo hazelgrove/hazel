@@ -1997,6 +1997,7 @@ let test_heads_by_keyboard = () => {
   let call = s => Ui_effect.of_sync_fun(() => calls := [s, ...calls^], ());
   let drawer = (~tabbable, code, ~rows) =>
     ValueOutlineView.mk(
+      ~read_only=false,
       ~tabbable,
       ~on_key=() => call("select"),
       ~on_fold=(key, b) => call(sprintf("fold %s %b", show_path(key), b)),
@@ -2123,6 +2124,7 @@ let test_caret_names = () => {
   let v = value(sprintf("^^probe([1, %s])", long_string));
   let node =
     ValueOutlineView.mk(
+      ~read_only=false,
       ~tabbable=true,
       ~on_key=() => Ui_effect.Ignore,
       ~on_fold=(_, _) => Ui_effect.Ignore,
@@ -2163,6 +2165,7 @@ let tab_stops =
       let o = at(no_folds);
       let stops =
         ValueOutlineView.mk(
+          ~read_only=false,
           ~tabbable=true,
           ~on_key=() => Ui_effect.Ignore,
           ~on_fold=(_, _) => Ui_effect.Ignore,
