@@ -261,6 +261,38 @@ let tests = (
         ],
       )
     ),
+      "A stray `_` in an argument makes no partial application",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let stray = deferral(OutsideAp);
+        List.iter(
+          ~f=
+            ((expected, arg)) => {
+              let e = ap(Forward, var("f"), arg);
+              let segment =
+                ExpToSegment.exp_to_segment(
+                  ~settings=ExpToSegment.Settings.editable(~inline=true),
+                  e,
+                );
+              check(
+                Alcotest.string,
+                expected,
+                expected,
+                Printer.of_segment(~holes="?", ~refractors=[], segment),
+              );
+              check(
+                Alcotest.bool,
+                expected ++ " reads back as itself",
+                true,
+                Test_Printed.Law.same_reading(e, MakeTerm.go(segment).term),
+              );
+            },
+          [("f((_))", stray), ("f((_, 1))", tuple([stray, int(1)]))],
+        );
+      },
+    ),
+    test_case(
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
