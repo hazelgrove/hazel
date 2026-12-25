@@ -5657,6 +5657,17 @@ let rename_in_value = (~old: string, ~by: string): (Exp.t => Exp.t) =>
         /* Every other label is kept. */
         | _ => continue(l)
         },
+    /* The binder of a recursive type */
+    ~f_tpat=
+      (continue, t: TPat.t) =>
+        switch (t.term) {
+        | Var(x) when String.equal(TyVar.written(x), old) => {
+            ...t,
+            term: Var(TyVar.of_written(by)),
+          }
+        /* Every other binder is kept. */
+        | _ => continue(t)
+        },
     ~f_typ=
       (continue, t: Typ.t) =>
         switch (t.term) {
@@ -5718,8 +5729,8 @@ let arb_rename =
           "%s\nbinder %d, to %s",
           code,
           binder,
-          Option.value_map(name, ~default="a fresh name", ~f=((x, m)) =>
-            x ++ " or " ++ m
+          Option.value_map(name, ~default="a fresh name", ~f=((x, t, m)) =>
+            String.concat(~sep=" or ", [x, t, m])
           ),
         ),
     QCheck.Gen.(
@@ -5727,7 +5738,13 @@ let arb_rename =
         QCheck_Util.gen_shadowing,
         pair(
           int_range(0, 1000),
-          option(oneof_list([("x", "M"), ("y", "N"), ("f", "T")])),
+          option(
+            oneof_list([
+              ("x", "T", "M"),
+              ("y", "U", "N"),
+              ("f", "T", "M"),
+            ]),
+          ),
         ),
       )
     ),
@@ -5759,8 +5776,12 @@ let rename_keeps_meaning =
             : String.is_prefix(old, ~prefix="$") ? "$fresh" : "fresh";
         let by =
           switch (name) {
-          | Some((_, capital)) when is_capital(old) => capital
-          | Some((name, _)) when String.equal(fresh, "fresh") => name
+          /* A type is not named like a module: the statics of modules takes
+             `M.T` for the type M's if there is one outside. */
+          | Some((_, typ, _))
+              when List.mem(["T", "U"], old, ~equal=String.equal) => typ
+          | Some((_, _, m)) when is_capital(old) => m
+          | Some((name, _, _)) when String.equal(fresh, "fresh") => name
           | Some(_)
           | None => fresh
           };
