@@ -784,10 +784,8 @@ let view =
               }),
               Attr.on_input_js_of_ocaml(handle_textarea_input),
               Attr.on_keydown_js_of_ocaml(event => {
-                let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
-                let shift_pressed = Key.shift_held(event);
-                switch (key) {
-                | Some("ArrowDown") =>
+                switch (Key.chord(Key.mk(KeyDown, event))) {
+                | Some(([], "ArrowDown")) =>
                   switch (slash_menu) {
                   | Some(_) =>
                     Effect.Many([
@@ -803,7 +801,7 @@ let view =
                     ])
                   | None => Effect.Stop_propagation
                   }
-                | Some("ArrowUp") =>
+                | Some(([], "ArrowUp")) =>
                   switch (slash_menu) {
                   | Some(_) =>
                     Effect.Many([
@@ -819,7 +817,7 @@ let view =
                     ])
                   | None => Effect.Stop_propagation
                   }
-                | Some("Escape") =>
+                | Some(([], "Escape")) =>
                   switch (slash_menu) {
                   | Some(_) =>
                     Effect.Many([
@@ -833,7 +831,7 @@ let view =
                     ])
                   | None => Effect.Stop_propagation
                   }
-                | Some("Enter") when !shift_pressed =>
+                | Some(([] | [Meta], "Enter")) =>
                   switch (slash_menu) {
                   | Some(sm) =>
                     let cmds = ChatSlashCommands.filtered(sm.filter);
@@ -885,9 +883,8 @@ let view =
                       Effect.Stop_propagation,
                     ]);
                   }
-                | Some("Enter") => Effect.Stop_propagation
                 | _ => Effect.Stop_propagation
-                };
+                }
               }),
               Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
               Attr.on_paste_js_of_ocaml(_ => {

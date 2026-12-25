@@ -1,8 +1,6 @@
 open Haz3lcore;
 open Util;
 
-let is_f_key = s => StringUtil.(match(regexp("^F[0-9][0-9]*$"), s));
-
 let meta = (): string => {
   let sys = Util.Os.is_mac^ ? Util.Key.Mac : PC;
   switch (sys) {
@@ -102,7 +100,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | _ => None
     }
   | { key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ } =>
-    switch (key) {
+    switch (Key.uncased(key)) {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
     | "e" => now(Probe(ToggleManual))
@@ -119,7 +117,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     }
 
   | { key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
-    switch (key) {
+    switch (Key.uncased(key)) {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
     | "e" => now(Probe(ToggleManual))
@@ -136,7 +134,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | _ => None
     }
   | { key: D(key), sys: Mac, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
-    switch (key) {
+    switch (Key.uncased(key)) {
     | "a" => now(Move(Line(Left)))
     | "e" => now(Move(Line(Right)))
     | _ => None
