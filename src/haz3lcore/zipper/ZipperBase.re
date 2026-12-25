@@ -111,71 +111,26 @@ let sibs_with_sel =
   | Right => (l_sibs @ content, r_sibs)
   };
 
-module MapPiece = {
-  type updater = Piece.t => Segment.t;
+let keep_pair =
+    (f: 'a => 'a, g: 'b => 'b, (a, b) as pair: ('a, 'b)): ('a, 'b) => {
+  let a' = f(a);
+  let b' = g(b);
+  phys_equal(a', a) && phys_equal(b', b) ? pair : (a', b');
+};
 
-  /* Identity-preserving: anything with nothing changed beneath it (a piece,
-     segment or tile, and each part of the zipper up to the zipper itself)
-     comes back as the same object, so layers that key on piece identity
-     (Segment.ptr_eq) see only what the updater actually changed.
+/* [f] of every segment of the zipper: the selection, the ancestors' children
+   and siblings, and the siblings. What is beneath a segment is up to [f].
 
-     Contract for updaters: return [p] itself (the same object) for a piece
-     you leave alone; an equal-but-fresh copy counts as a change, which is
-     safe but loses the sharing. Order: the pass is depth first and
-     interleaved, f(p0), then the children of the pieces f(p0) returned,
-     then f(p1), and so on, so an updater must not depend on seeing every
-     piece of a segment before any recursion into children. */
-  let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    let out =
-      List.concat_map(seg, ~f=p =>
-        switch (f(p)) {
-        /* one piece, unchanged beneath: reuse the updater's list */
-        | [q] as qs =>
-          let q' = of_piece(f, q);
-          phys_equal(q', q) ? qs : [q'];
-        | qs => List.map(qs, ~f=of_piece(f))
-        }
-      );
-    Segment.ptr_eq(out, seg) ? seg : out;
-  }
-  and of_piece = (f: updater, piece: Piece.t): Piece.t => {
-    switch (piece) {
-    | Tile(t) =>
-      let t' = of_tile(f, t);
-      phys_equal(t', t) ? piece : Tile(t');
-    | Grout(_)
-    | Projector(_)
-    | Secondary(_) => piece
-    };
-  }
-  and of_tile = (f: updater, t: Tile.t): Tile.t =>
-    switch (t.children) {
-    | [] => t
-    | [_, ..._] => Tile.map_children(of_segment(f), t)
-    };
-
-  /* The zipper's records, tuples and lists below follow the same rule: keep
-     the object when each of its parts comes back as the same object. */
-  let keep_list = (f: 'a => 'a, xs: list('a)): list('a) => {
-    let ys = List.map(xs, ~f);
-    List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
-  };
-
-  let keep_pair =
-      (f: 'a => 'a, g: 'b => 'b, (a, b) as pair: ('a, 'b)): ('a, 'b) => {
-    let a' = f(a);
-    let b' = g(b);
-    phys_equal(a', a) && phys_equal(b', b) ? pair : (a', b');
-  };
-
-  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t =>
-    keep_pair(of_segment(f), of_segment(f), sibs);
-
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
+   Identity-preserving: each part of the zipper, up to the zipper itself, comes
+   back as the same object when [f] gives all its segments back as the same
+   objects. */
+let map_segments = (f: Segment.t => Segment.t, z: t): t => {
+  let of_siblings = keep_pair(f, f);
+  let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
     let children =
       keep_pair(
-        keep_list(of_segment(f)),
-        keep_list(of_segment(f)),
+        ListUtil.map_keep(f),
+        ListUtil.map_keep(f),
         ancestor.children,
       );
     phys_equal(children, ancestor.children)
@@ -185,46 +140,54 @@ module MapPiece = {
         children,
       };
   };
-
-  let of_generation =
-      (f: updater, generation: Ancestors.generation): Ancestors.generation =>
-    keep_pair(of_ancestor(f), of_siblings(f), generation);
-
-  let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    keep_list(of_generation(f), ancestors);
-
-  let of_selection = (f: updater, selection: Selection.t): Selection.t => {
-    let content = of_segment(f, selection.content);
-    phys_equal(content, selection.content)
-      ? selection
+  let content = f(z.selection.content);
+  let ancestors =
+    ListUtil.map_keep(
+      keep_pair(of_ancestor, of_siblings),
+      z.relatives.ancestors,
+    );
+  let siblings = of_siblings(z.relatives.siblings);
+  let selection: Selection.t =
+    phys_equal(content, z.selection.content)
+      ? z.selection
       : {
-        ...selection,
+        ...z.selection,
         content,
       };
-  };
+  let relatives: Relatives.t =
+    phys_equal(ancestors, z.relatives.ancestors)
+    && phys_equal(siblings, z.relatives.siblings)
+      ? z.relatives
+      : {
+        ancestors,
+        siblings,
+      };
+  phys_equal(selection, z.selection) && phys_equal(relatives, z.relatives)
+    ? z
+    : {
+      ...z,
+      selection,
+      relatives,
+    };
+};
+
+module MapPiece = {
+  type updater = Piece.t => Segment.t;
+
+  /* Identity-preserving: anything with nothing changed beneath it comes back
+     as the same object (Segment.map_deep, map_segments), so layers that key on
+     piece identity (Segment.ptr_eq) see only what the updater actually
+     changed.
+
+     Contract for updaters: return [p] itself (the same object) for a piece
+     you leave alone; an equal-but-fresh copy counts as a change, which is
+     safe but loses the sharing. */
+  let of_segment = (f: updater): (Segment.t => Segment.t) =>
+    Segment.map_deep(List.concat_map(~f));
 
   /* Maps the updater over all pieces in the zipper
    * (that are not currently unzipped) */
-  let go = (f: updater, z: t): t => {
-    let selection = of_selection(f, z.selection);
-    let ancestors = of_ancestors(f, z.relatives.ancestors);
-    let siblings = of_siblings(f, z.relatives.siblings);
-    let relatives: Relatives.t =
-      phys_equal(ancestors, z.relatives.ancestors)
-      && phys_equal(siblings, z.relatives.siblings)
-        ? z.relatives
-        : {
-          ancestors,
-          siblings,
-        };
-    phys_equal(selection, z.selection) && phys_equal(relatives, z.relatives)
-      ? z
-      : {
-        ...z,
-        selection,
-        relatives,
-      };
-  };
+  let go = (f: updater): (t => t) => map_segments(of_segment(f));
 
   let sib_has_id = (get, z: t, id: Id.t): bool => {
     switch (z.relatives.siblings |> get) {
@@ -285,47 +248,6 @@ module MapPiece = {
 module MapSegment = {
   type updater = Segment.t => Segment.t;
 
-  let of_segment = (f: updater, seg: Segment.t): Segment.t =>
-    Segment.map_deep(f, seg);
-
-  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
-    of_segment(f, fst(sibs)),
-    of_segment(f, snd(sibs)),
-  );
-
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
-    };
-  };
-
-  let of_generation =
-      (f: updater, generation: Ancestors.generation): Ancestors.generation => (
-    of_ancestor(f, fst(generation)),
-    of_siblings(f, snd(generation)),
-  );
-
-  let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(~f=of_generation(f), ancestors);
-
-  let of_selection = (f: updater, selection: Selection.t): Selection.t => {
-    {
-      ...selection,
-      content: of_segment(f, selection.content),
-    };
-  };
-
   /* Maps the updater over all segments in the zipper */
-  let go = (f: updater, z: t): t => {
-    ...z,
-    selection: of_selection(f, z.selection),
-    relatives: {
-      ancestors: of_ancestors(f, z.relatives.ancestors),
-      siblings: of_siblings(f, z.relatives.siblings),
-    },
-  };
+  let go = (f: updater): (t => t) => map_segments(Segment.map_deep(f));
 };

@@ -90,10 +90,7 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
 
 let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   let originals = index(before);
-  let rec seg = ps => {
-    let next = List.map(ps, ~f=piece);
-    Segment.ptr_eq(ps, next) ? ps : next;
-  }
+  let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
     | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old

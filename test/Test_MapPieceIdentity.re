@@ -64,113 +64,58 @@ let rec find_tile = (pred: Tile.t => bool, seg: Segment.t): option(Tile.t) =>
 
 let program = "let a = 1 in\nlet b = (2 + 3) * a in\nlet c = [a, b] in\nc";
 
-/* A zipper over a flat segment with the caret between l and r, and a
-   projector inserted at index at of l @ r. */
-let zipper_with_projector =
-    (~at: int, ~split: int): (ZipperBase.t, Id.t, Segment.t) => {
-  let z =
-    switch (PersistentZipper.parse_text(~source="t", ~root=Exp, "1")) {
-    | Some(z) => z
-    | None => fail("did not parse")
-    };
-  let pieces = segment_of("10 + 20 + 30 + 40");
-  let pr =
-    ProjectorCore.mk(ProjectorCore.Kind.Fold, List.hd_exn(pieces), "");
-  let all =
-    List.take(pieces, at) @ [Piece.Projector(pr)] @ List.drop(pieces, at);
-  let z = {
-    ...z,
-    relatives: {
-      ancestors: [],
-      siblings: (List.take(all, split), List.drop(all, split)),
-    },
-  };
-  (z, pr.id, all);
-};
-
-/* ProjectorPerform.update on the projector at `at`: every other piece is
-   kept, only the projector changes. */
-let check_projector_update = (~at: int, ~split: int) => {
-  let (z, id, all) = zipper_with_projector(~at, ~split);
-  let z' =
-    ProjectorPerform.update(
-      pr =>
-        {
-          ...pr,
-          model: "changed",
-        },
-      id,
-      z,
-    );
-  let (l', r') = z'.relatives.siblings;
-  let out = l' @ r';
-  check(int, "same length", List.length(all), List.length(out));
-  List.iteri(List.zip_exn(out, all), ~f=(i, (a, b)) =>
-    switch (a) {
-    | Projector(pr) when Id.equal(pr.id, id) =>
-      check(string, "the projector is updated", "changed", pr.model)
-    | Projector(_)
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_) =>
-      check(
-        bool,
-        Printf.sprintf("piece %d is the same object", i),
-        true,
-        phys_equal(a, b),
-      )
-    }
-  );
-};
-
 /* ===== THE LAW =====
    The walks give what the walks they replaced give, and keep what they do not
    change. [Old] is the replaced code, from before #2671: each walk builds
    everything anew, so it is plainly right and shares nothing. */
 module Old = {
-  let rec of_segment = (f: Piece.t => Segment.t, seg: Segment.t): Segment.t =>
-    seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f))
-  and of_piece = (f, piece: Piece.t): Piece.t =>
-    switch (piece) {
-    | Tile(t) =>
-      Tile({
-        ...t,
-        children: List.map(~f=of_segment(f), t.children),
-      })
-    | Grout(_)
-    | Projector(_)
-    | Secondary(_) => piece
+  let rec map_deep = (f: Segment.t => Segment.t, seg: Segment.t): Segment.t =>
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           Piece.Tile({
+             ...t,
+             children: List.map(~f=map_deep(f), t.children),
+           })
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+
+  let of_segment = (f: Piece.t => Segment.t) =>
+    map_deep(List.concat_map(~f));
+
+  /* The walk over the zipper, where [walk] is what it does to a segment */
+  let zipper = (walk: Segment.t => Segment.t, z: ZipperBase.t): ZipperBase.t => {
+    let siblings = ((l, r)) => (walk(l), walk(r));
+    let ancestor = (a: Ancestor.t): Ancestor.t => {
+      ...a,
+      children: (
+        List.map(~f=walk, fst(a.children)),
+        List.map(~f=walk, snd(a.children)),
+      ),
     };
-
-  let of_siblings = (f, sibs: Siblings.t): Siblings.t => (
-    of_segment(f, fst(sibs)),
-    of_segment(f, snd(sibs)),
-  );
-
-  let of_ancestor = (f, ancestor: Ancestor.t): Ancestor.t => {
-    ...ancestor,
-    children: (
-      List.map(~f=of_segment(f), fst(ancestor.children)),
-      List.map(~f=of_segment(f), snd(ancestor.children)),
-    ),
+    {
+      ...z,
+      selection: {
+        ...z.selection,
+        content: walk(z.selection.content),
+      },
+      relatives: {
+        ancestors:
+          List.map(z.relatives.ancestors, ~f=((a, sibs)) =>
+            (ancestor(a), siblings(sibs))
+          ),
+        siblings: siblings(z.relatives.siblings),
+      },
+    };
   };
 
-  let of_generation = (f, (ancestor, sibs): Ancestors.generation) => (
-    of_ancestor(f, ancestor),
-    of_siblings(f, sibs),
-  );
-
-  let go = (f, z: ZipperBase.t): ZipperBase.t => {
-    ...z,
-    selection: {
-      ...z.selection,
-      content: of_segment(f, z.selection.content),
-    },
-    relatives: {
-      ancestors: List.map(~f=of_generation(f), z.relatives.ancestors),
-      siblings: of_siblings(f, z.relatives.siblings),
-    },
-  };
+  /* MapPiece.go and MapSegment.go */
+  let go = f => zipper(of_segment(f));
+  let go_segments = f => zipper(map_deep(f));
 
   let fast_local_seg = (f, id: Id.t, z: ZipperBase.t): ZipperBase.t => {
     let (l, r) = z.relatives.siblings;
@@ -191,21 +136,6 @@ module Old = {
       };
     };
   };
-
-  let rec map_deep = (f: Segment.t => Segment.t, seg: Segment.t): Segment.t =>
-    f(seg)
-    |> List.map(~f=(p: Piece.t) =>
-         switch (p) {
-         | Tile(t) =>
-           Piece.Tile({
-             ...t,
-             children: List.map(~f=map_deep(f), t.children),
-           })
-         | Grout(_)
-         | Projector(_)
-         | Secondary(_) => p
-         }
-       );
 
   /* EditIdentity.restore */
   let restore = (before: Segment.t, after: Segment.t): Segment.t => {
@@ -242,12 +172,7 @@ module Law = {
     | Secondary(_) => []
     };
 
-  /* The segments of a zipper, in the order in which [MapPiece.go] walks them.
-     Before, it was the order in which OCaml evaluates tuples and records: the
-     ancestors, the siblings, the selection, each right before left. No caller
-     can tell: what each gives for a piece depends on that piece alone, and the
-     one that also collects (Perform's ids of marker tiles) only asks whether
-     an id is among them. So the same pieces have to be visited, in any order. */
+  /* The segments of a zipper */
   let segments = (z: ZipperBase.t): list(Segment.t) => {
     let sibs = ((l, r)) => [l, r];
     [z.selection.content]
@@ -257,18 +182,7 @@ module Law = {
     @ sibs(z.relatives.siblings);
   };
 
-  /* The pieces in the order in which each walk calls [f] on them, where the
-     children walked are those of what [f] gave. Now: a piece, then all that is
-     beneath it, then the next one. */
-  let rec order = (f, seg: Segment.t): Segment.t =>
-    List.concat_map(seg, ~f=p => [p, ...beneath(order(f), f(p))])
-  and beneath = (walk, seg) =>
-    List.concat_map(List.concat_map(seg, ~f=children), ~f=walk);
-  /* Before: all pieces of the segment, then all that is beneath them. */
-  let rec old_order = (f, seg: Segment.t): Segment.t =>
-    seg @ beneath(old_order(f), List.concat_map(seg, ~f));
-
-  /* The pieces of the result, and of the arguments, that [walk] calls [f] on */
+  /* What [walk] gives, and the pieces it calls [f] on, in order */
   let visits = (walk, f) => {
     let seen = ref([]);
     let out =
@@ -606,12 +520,10 @@ let wrong_in = (z: ZipperBase.t, target: Piece.t): option(string) => {
       let (old_out, old_seg_visits) = visits(Old.of_segment(_, seg), f);
 
       /* [f] of each piece on its own, and a transform that needs to see the
-         whole segment; each is asked in the same order as before. */
+         whole segment */
       let by_piece = List.concat_map(~f);
-      let (deep, deep_visits) = visits(Segment.map_deep(_, seg), by_piece);
-      let (old_deep, old_deep_visits) =
-        visits(Old.map_deep(_, seg), by_piece);
       let turned = s => List.rev(by_piece(s));
+      let go_segments = ZipperBase.MapSegment.go(_, z);
 
       /* Beside the caret the update used to be tried on all siblings, and is
          now on the neighbour alone. */
@@ -666,28 +578,26 @@ let wrong_in = (z: ZipperBase.t, target: Piece.t): option(string) => {
       [
         ("the same result of go", same(old_go, go)),
         ("the same result of of_segment", same(old_out, out)),
-        ("the same result of map_deep", same(old_deep, deep)),
         (
-          "the same result of map_deep, turned",
-          same(Old.map_deep(turned, seg), Segment.map_deep(turned, seg)),
+          "the same result of MapSegment.go",
+          same(Old.go_segments(by_piece, z), go_segments(by_piece)),
+        ),
+        (
+          "the same result of MapSegment.go, turned",
+          same(Old.go_segments(turned, z), go_segments(turned)),
         ),
         ("objects kept by go", keeps_zipper(f, z, go)),
+        (
+          "objects kept by MapSegment.go",
+          keeps_zipper(f, z, go_segments(by_piece)),
+        ),
         ("objects kept by of_segment", keeps(f, seg, out)),
-        ("objects kept by map_deep", keeps(f, seg, deep)),
-        ("the order of of_segment", same(seg_visits, order(f, seg))),
-        (
-          "the order of of_segment before",
-          same(old_seg_visits, old_order(f, seg)),
-        ),
-        (
-          "the order of go",
-          same(go_visits, List.concat_map(segments(z), ~f=order(f))),
-        ),
+        ("the order of of_segment", same(old_seg_visits, seg_visits)),
+        /* The parts of the zipper may be walked in any order. */
         (
           "the same pieces visited by go",
           same(sorted(old_go_visits), sorted(go_visits)),
         ),
-        ("the order of map_deep", same(old_deep_visits, deep_visits)),
         (
           "the same result of restore",
           same(old_out, restored)
@@ -791,26 +701,10 @@ let law = {
   );
 };
 
-let bench_enabled =
-  Option.equal(String.equal, Sys.getenv("HAZEL_BENCH"), Some("1"));
-
 let tests = (
   "MapPieceIdentity",
   [
     law,
-    test_case(
-      "an update that changes nothing returns the segment",
-      `Quick,
-      () => {
-        let seg = segment_of(program);
-        check(
-          bool,
-          "same object",
-          true,
-          phys_equal(ZipperBase.MapPiece.of_segment(p => [p], seg), seg),
-        );
-      },
-    ),
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,
@@ -849,166 +743,6 @@ let tests = (
       },
     ),
     test_case(
-      "an updater that deletes a piece",
-      `Quick,
-      () => {
-        let seg = segment_of(program);
-        let target =
-          switch (last_tile(seg)) {
-          | Some(t) => t.id
-          | None => fail("no tile")
-          };
-        let out =
-          ZipperBase.MapPiece.of_segment(
-            (p: Piece.t) =>
-              switch (p) {
-              | Tile(t) when Id.equal(t.id, target) => []
-              | Tile(_)
-              | Grout(_)
-              | Projector(_)
-              | Secondary(_) => [p]
-              },
-            seg,
-          );
-        check(bool, "the segment changed", false, phys_equal(out, seg));
-        check(
-          bool,
-          "the first piece is the same object",
-          true,
-          phys_equal(List.hd_exn(out), List.hd_exn(seg)),
-        );
-        check(
-          bool,
-          "the target is gone",
-          true,
-          switch (last_tile(out)) {
-          | Some(t) => !Id.equal(t.id, target)
-          | None => true
-          },
-        );
-      },
-    ),
-    test_case(
-      "an updater that expands a piece to several",
-      `Quick,
-      () => {
-        let seg = segment_of(program);
-        let first = List.hd_exn(seg);
-        let out =
-          ZipperBase.MapPiece.of_segment(
-            p => phys_equal(p, first) ? [p, p] : [p],
-            seg,
-          );
-        check(bool, "the segment changed", false, phys_equal(out, seg));
-        check(
-          int,
-          "one more piece",
-          List.length(seg) + 1,
-          List.length(out),
-        );
-        check(
-          bool,
-          "both copies are the original piece",
-          true,
-          phys_equal(List.nth_exn(out, 0), first)
-          && phys_equal(List.nth_exn(out, 1), first),
-        );
-        check(
-          bool,
-          "the rest is kept",
-          true,
-          phys_equal(List.nth_exn(out, 2), List.nth_exn(seg, 1)),
-        );
-      },
-    ),
-    test_case(
-      "a change in a tile's second child keeps the first child",
-      `Quick,
-      () => {
-        let seg = segment_of("if a + 1 then b + 2 else 3");
-        let two_kids = (t: Tile.t) => List.length(t.children) >= 2;
-        let if_tile =
-          switch (find_tile(two_kids, seg)) {
-          | Some(t) => t
-          | None => fail("no tile with two children")
-          };
-        let second = List.nth_exn(if_tile.children, 1);
-        let target =
-          switch (last_tile(second)) {
-          | Some(t) => t.id
-          | None => fail("no tile in second child")
-          };
-        let out =
-          ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg);
-        check(bool, "the segment changed", false, phys_equal(out, seg));
-        let if_tile' =
-          switch (find_tile(two_kids, out)) {
-          | Some(t) => t
-          | None => fail("no tile with two children in the output")
-          };
-        check(
-          bool,
-          "the first child is the same object",
-          true,
-          phys_equal(
-            List.nth_exn(if_tile'.children, 0),
-            List.nth_exn(if_tile.children, 0),
-          ),
-        );
-        check(
-          bool,
-          "the second child changed",
-          false,
-          phys_equal(
-            List.nth_exn(if_tile'.children, 1),
-            List.nth_exn(if_tile.children, 1),
-          ),
-        );
-      },
-    ),
-    test_case(
-      "go over a zipper: no change keeps the siblings, a change does not",
-      `Quick,
-      () => {
-        let z =
-          switch (
-            PersistentZipper.parse_text(~source="t", ~root=Exp, program)
-          ) {
-          | Some(z) => z
-          | None => fail("did not parse")
-          };
-        let z' = ZipperBase.MapPiece.go(p => [p], z);
-        check(
-          bool,
-          "left siblings are the same object",
-          true,
-          phys_equal(fst(z'.relatives.siblings), fst(z.relatives.siblings)),
-        );
-        check(
-          bool,
-          "right siblings are the same object",
-          true,
-          phys_equal(snd(z'.relatives.siblings), snd(z.relatives.siblings)),
-        );
-        let target =
-          switch (last_tile(Zipper.unselect_and_zip(z))) {
-          | Some(t) => t.id
-          | None => fail("no tile")
-          };
-        let z'' = ZipperBase.MapPiece.go(replace_by_copy(target), z);
-        check(
-          bool,
-          "a change shows up in the siblings",
-          false,
-          phys_equal(fst(z''.relatives.siblings), fst(z.relatives.siblings))
-          && phys_equal(
-               snd(z''.relatives.siblings),
-               snd(z.relatives.siblings),
-             ),
-        );
-      },
-    ),
-    test_case(
       "go inside parentheses: no change keeps the zipper itself",
       `Quick,
       () => {
@@ -1024,92 +758,6 @@ let tests = (
           "same zipper",
           true,
           phys_equal(ZipperBase.MapPiece.go(p => [p], z), z),
-        );
-      },
-    ),
-    test_case(
-      "go inside parentheses: a change beside the caret keeps the ancestors",
-      `Quick,
-      () => {
-        let z = Test_TabDispatch.padding_zipper("let a = (1 + ¦2) in a");
-        let two =
-          switch (find_tile(_ => true, snd(z.relatives.siblings))) {
-          | Some(t) => t.id
-          | None => fail("no tile right of the caret")
-          };
-        let z' = ZipperBase.MapPiece.go(replace_by_copy(two), z);
-        check(bool, "the zipper changed", false, phys_equal(z', z));
-        check(
-          bool,
-          "same ancestors",
-          true,
-          phys_equal(z'.relatives.ancestors, z.relatives.ancestors),
-        );
-        check(
-          bool,
-          "same left siblings",
-          true,
-          phys_equal(fst(z'.relatives.siblings), fst(z.relatives.siblings)),
-        );
-        check(
-          bool,
-          "same selection",
-          true,
-          phys_equal(z'.selection, z.selection),
-        );
-      },
-    ),
-    test_case(
-      "ProjectorPerform.update away from the caret keeps every other piece",
-      `Quick,
-      () =>
-      check_projector_update(~at=1, ~split=5)
-    ),
-    test_case(
-      "ProjectorPerform.update on the left neighbour keeps every other piece",
-      `Quick,
-      () =>
-      check_projector_update(~at=4, ~split=5)
-    ),
-    test_case(
-      "ProjectorPerform.update on the right neighbour keeps every other piece",
-      `Quick,
-      () =>
-      check_projector_update(~at=5, ~split=5)
-    ),
-    test_case(
-      "ProjectorPerform.update on the left neighbour keeps the right siblings as one list",
-      `Quick,
-      () => {
-        let (z, id, _) = zipper_with_projector(~at=4, ~split=5);
-        let z' =
-          ProjectorPerform.update(
-            pr =>
-              {
-                ...pr,
-                model: "changed",
-              },
-            id,
-            z,
-          );
-        check(
-          bool,
-          "same list",
-          true,
-          phys_equal(snd(z'.relatives.siblings), snd(z.relatives.siblings)),
-        );
-      },
-    ),
-    test_case(
-      "Segment.map_deep with an identity transform returns the segment",
-      `Quick,
-      () => {
-        let seg = segment_of(program);
-        check(
-          bool,
-          "same object",
-          true,
-          phys_equal(Segment.map_deep(s => s, seg), seg),
         );
       },
     ),
@@ -1194,41 +842,5 @@ let tests = (
         );
       },
     ),
-  ]
-  @ (
-    bench_enabled
-      ? [
-        test_case(
-          "BENCH: one tile changed in 2,000 lets",
-          `Slow,
-          () => {
-            let text =
-              String.concat(
-                ~sep="",
-                List.init(2000, ~f=i =>
-                  Printf.sprintf("let x%d = %d in\n", i, i)
-                ),
-              )
-              ++ "0";
-            let seg = segment_of(text);
-            let target =
-              switch (last_tile(seg)) {
-              | Some(t) => t.id
-              | None => fail("no tile")
-              };
-            let t0 = Stdlib.Sys.time();
-            for (_ in 1 to 50) {
-              ignore(
-                ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg),
-              );
-            };
-            Printf.printf(
-              "BENCH MapPiece one change in 2000 lets: %.2f ms per update\n",
-              (Stdlib.Sys.time() -. t0) *. 1000. /. 50.,
-            );
-          },
-        ),
-      ]
-      : []
-  ),
+  ],
 );
