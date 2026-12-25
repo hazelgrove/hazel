@@ -1904,12 +1904,55 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* A step can leave a constructor pattern under a scrutinee of another type
+     than it was elaborated with. The type it was given then still stands. */
+  let constructor_pattern_keeps_its_type =
+      (~name: string, pat_ty: option(string)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        module P = IdTagged.FreshGrammar.Pat;
+        let typ = (src: string): Typ.t =>
+          switch (elaborate(parse_exp("? : (" ++ src ++ ")")).term) {
+          | Asc(_, t) => t
+          /* the source is an ascription */
+          | _ => fail("expected an ascription")
+          };
+        let elaborated =
+          E.(
+            match(
+              asc(empty_hole(), typ("+ B + C")),
+              [
+                (
+                  P.constructor("B", Some(Option.map(~f=typ, pat_ty))),
+                  int(1),
+                ),
+                (P.wild(), int(2)),
+              ],
+            )
+          );
+        let (_, again) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elaborated);
+        check(elaboration, "elaborated again", elaborated, again);
+      },
+    );
+
   let tests =
     [
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
       unimplemented_builtin(~kind="a constant", "pi"),
+      constructor_pattern_keeps_its_type(
+        ~name="A constructor pattern keeps its type when checked again",
+        Some("+ B"),
+      ),
+      constructor_pattern_keeps_its_type(
+        ~name="A free constructor pattern stays free when checked again",
+        None,
+      ),
     ]
     @ no_alias_in_any_elaboration
     @ alias_tests;
