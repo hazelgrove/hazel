@@ -132,7 +132,7 @@ let strays =
   );
 
 /* A full term, changed at up to two tokens. */
-let gen_changed_term: QCheck.Gen.t(list(string)) = {
+let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   open QCheck.Gen;
   let change = tokens => {
     let* at = int_bound(List.length(tokens));
@@ -148,7 +148,7 @@ let gen_changed_term: QCheck.Gen.t(list(string)) = {
   };
   let rec changes = (n, tokens) =>
     n == 0 ? pure(tokens) : change(tokens) >>= changes(n - 1);
-  let* term = AST.gen_exp_full(~size=4, ());
+  let* term = AST.gen_exp_full(~size=4, ~fuel?, ());
   let* n = oneof_weighted([(2, pure(0)), (3, pure(1)), (1, pure(2))]);
   changes(n, tokens_of(print_loose(term)));
 };
@@ -247,11 +247,11 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   |> List.filter(~f=token => !String.is_empty(token));
 };
 
-let arb_text = {
+let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
   let gen = {
-    let* tokens = oneof([gen_changed_term, gen_chain]);
+    let* tokens = oneof([gen_changed_term(~fuel?, ()), gen_chain]);
     let gap =
       oneof_weighted([
         (12, pure(" ")),
@@ -266,7 +266,7 @@ let arb_text = {
 
 /* The law over random texts. It also fails if Menhir reads fewer than
    [min_read_percent] of them, as giving up on everything would satisfy it. */
-let law = (~speed_level, ~count, ~min_read_percent) => {
+let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
   let (total, was_read) = (ref(0), ref(0));
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
@@ -274,7 +274,7 @@ let law = (~speed_level, ~count, ~min_read_percent) => {
       QCheck.Test.make(
         ~name=Printf.sprintf("random texts (%d)", count),
         ~count,
-        arb_text,
+        arb_text(~fuel?, ()),
         tokens => {
           let text = text_of(tokens);
           Int.incr(total);
@@ -649,7 +649,7 @@ let tests = (
       )
     )
   @ [
-    law(~speed_level=`Quick, ~count=50, ~min_read_percent=20),
-    law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20),
+    law(~fuel=2, ~speed_level=`Quick, ~count=100, ~min_read_percent=20, ()),
+    law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),
   ],
 );
