@@ -1549,7 +1549,7 @@ module Projectors = {
         oneof_list([
           Action.Select(All),
           Select(Term(Current)),
-          Unselect(None),
+          Unselect,
           Copy,
         ]),
       ),

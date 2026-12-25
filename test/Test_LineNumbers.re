@@ -45,6 +45,7 @@ let cell_view = (~line_numbers, ~lines=?, code) =>
     ~signal=_ => Ui_effect.Ignore,
     ~inject=_ => Ui_effect.Ignore,
     ~selected=None,
+    ~mode=Editable,
     ~lines?,
     cell(code),
   );
@@ -104,6 +105,7 @@ let derivation_conclusion = () => {
     );
   let view =
     Web.DerivationExerciseMode.View.view(
+      ~scratch_mode=false,
       ~globals=globals(~line_numbers=true),
       ~signal=_ => Ui_effect.Ignore,
       ~inject=_ => Ui_effect.Ignore,

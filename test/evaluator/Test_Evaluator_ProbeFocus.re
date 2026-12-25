@@ -1978,7 +1978,7 @@ let tests = (
               Option.is_none(Live.request(t)),
             );
             Live.same_focus(name ++ ": the focus is restored", state, t);
-            let t = Live.act(Unselect(None), t);
+            let t = Live.act(Unselect, t);
             Live.same_focus(name ++ ": and stays", state, t);
             Live.shows(t, [(0, "150"), (4, "⊖")]);
           },
