@@ -2215,68 +2215,116 @@ let qcheck_remembering_equality_agrees = {
     let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
     (List.rev(exps^), List.rev(typs^));
   };
-  let nth = (n, f) => {
-    let seen = ref(-1);
-    (continue, t) => {
-      incr(seen);
-      seen^ == n ? f(t) : continue(t);
-    };
-  };
-  let respell = (t: IdTagged.t(_)) => {
+  let respelled = (t: IdTagged.t(_)) => {
     ...t,
     annotation: {
       ...t.annotation,
       lexeme: Some("respelled"),
     },
   };
-  let paren = (e: Exp.t) => Exp.fresh(Parens(e));
+  let with_plus = (t: Typ.t): Typ.t => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      ids: t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
+    },
+  };
+  /* The n-th term of the kind changed, modulo how many there are, or None if
+     there is none. */
+  let change_nth = (n, kind, e: Exp.t): option(Exp.t) => {
+    let count = ref(0);
+    let visit = (at: option(int)) => {
+      count := 0;
+      let change = (here, changed, continue, t) =>
+        if (here) {
+          let chosen = Option.equal(Int.equal, at, Some(count^));
+          count := count^ + 1;
+          chosen ? changed(t) : continue(t);
+        } else {
+          continue(t);
+        };
+      let of_kind = (kind', continue, t: IdTagged.t(_)) =>
+        change(Poly.equal(kind, kind'), respelled, continue, t);
+      let f_exp = (continue, e: Exp.t) =>
+        switch (kind) {
+        | `Hole => change(true, _ => Exp.fresh(EmptyHole), continue, e)
+        | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
+        | _ => of_kind(`Exp, continue, e)
+        };
+      let f_typ = (continue, t: Typ.t) =>
+        switch (kind, t.term) {
+        /* One entry alone always has the plus. */
+        | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
+        | _ => of_kind(`Typ, continue, t)
+        };
+      Exp.map_term(
+        ~f_exp,
+        ~f_typ,
+        ~f_pat=of_kind(`Pat),
+        ~f_tpat=of_kind(`TPat),
+        ~f_rul=of_kind(`Rul),
+        ~f_mod=of_kind(`Mod),
+        ~f_sig=of_kind(`Sig),
+        ~f_mpat=of_kind(`MPat),
+        ~f_label=of_kind(`Label),
+        e,
+      );
+    };
+    ignore(visit(None));
+    count^ > 0 ? Some(visit(Some(n mod count^))) : None;
+  };
   QuickAndSlow.law(
-    ~quick=10,
-    ~count=1000,
+    ~quick=150,
+    ~count=2000,
     "Remembering comparisons does not change an answer",
+    /* Small, so that there can be many: the rarer sorts of term need that, and
+       the time grows with the square of the size. */
     QCheck.(
-      triple(
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
-        nat_small,
+      pair(
+        QCheck_Util.arb_exp_full(~size=8, ~loose_rules=true, ()),
         nat_small,
       )
     ),
-    ((e, i, j)) => {
-      let (exps, typs) = terms(e);
-      let size = List.length(exps);
-      let (i, j, k) = (
-        i % size,
-        j % size,
-        i % Int.max(1, List.length(typs)),
-      );
+    ((e, n)) => {
       let versions =
-        List.map(
-          ~f=terms,
-          [
-            e,
-            Exp.map_term(e),
-            Exp.map_term(~f_exp=nth(i, _ => Exp.fresh(EmptyHole)), e),
-            Exp.map_term(~f_exp=nth(i, respell), e),
-            Exp.map_term(~f_exp=nth(j, respell), e),
-            Exp.map_term(~f_typ=nth(k, respell), e),
-            Exp.map_term(~f_exp=nth(i, paren), e),
-            Exp.map_term(~f_exp=nth(j, paren), e),
-          ],
-        );
+        [Exp.map_term(e)]
+        @ List.filter_map(
+            [
+              `Hole,
+              `Paren,
+              `Plus,
+              `Exp,
+              `Pat,
+              `Typ,
+              `TPat,
+              `Rul,
+              `Mod,
+              `Sig,
+              `MPat,
+              `Label,
+            ],
+            ~f=kind =>
+            change_nth(n, kind, e)
+          );
       let same = Equality.syntactic_with_annotations_remembering();
-      let plain = Equality.syntactic_with_annotations;
-      let agree = (same, plain, xs, ys) =>
+      let listing = Equality.(with_annotations(syntactic));
+      let agree = (same, listing, xs, ys) =>
         List.for_all(xs, ~f=x =>
           List.for_all(ys, ~f=y =>
             !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), plain(x, y))
+            || Bool.equal(same(x, y), listing(x, y))
           )
         );
+      let (exps, typs) = terms(e);
       List.for_all(
-        List.cartesian_product(versions, versions),
-        ~f=(((exps, typs), (exps', typs'))) =>
-        agree(same.exp, plain.exp, exps, exps')
-        && agree(same.typ, plain.typ, typs, typs')
+        versions,
+        ~f=version => {
+          let (exps', typs') = terms(version);
+          agree(same.exp, listing.exp, exps, exps')
+          && agree(same.exp, listing.exp, exps', exps)
+          && agree(same.typ, listing.typ, typs, typs')
+          && agree(same.typ, listing.typ, typs', typs);
+        },
       );
     },
   );

@@ -66,9 +66,47 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
 let arb_exp = (~minimal_idents: bool, size: int) =>
   core_exps(AST.arb_exp(~minimal_idents, size));
 
+/* `exp` with every second `case` as a piece of a malformed expression. The rules
+   of a well-formed one are not a term of their own, and no text stands for
+   these: the only ones the Menhir AST cannot say. */
+let with_loose_rules = (exp: Exp.t): Exp.t => {
+  let cases = ref(0);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | Match(scrutinee, rules) =>
+          incr(cases);
+          cases^ mod 2 == 0
+            ? e
+            : {
+              ...e,
+              term:
+                MultiHole([
+                  Rul(
+                    IdTagged.fresh(
+                      Rules(scrutinee, rules): TermBase.Rul.term,
+                    ),
+                  ),
+                ]),
+            };
+        /* Only a `case` has rules. */
+        | _ => e
+        };
+      },
+    exp,
+  );
+};
+
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
- * size. */
-let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
+ * size. With `loose_rules`, over every sort of term: for properties that neither
+ * print nor parse. */
+let arb_exp_full = (~size=?, ~loose_rules=false, ()) => {
+  let exps = core_exps(AST.arb_exp_full(~size?, ()));
+  loose_rules
+    ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
+};
 
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
