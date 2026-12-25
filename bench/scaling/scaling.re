@@ -116,6 +116,7 @@ let known: list(exception_) = {
         "nested lets",
         "nested parens",
         "module chain",
+        "names that meet",
       ],
     ),
     /* A member is looked for among all of its module's: for each item that
