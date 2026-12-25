@@ -421,6 +421,44 @@ let test_reuse_same_program = () => {
   );
 };
 
+/* The evaluation finds out by itself what was reused, from the definition it
+ * has just been through. So it goes on reusing where the plan, which has no
+ * values, has to stop: behind a pattern that takes a computed value apart, or a
+ * branch taken on one. */
+let test_evaluation_reuses_past_the_plan = () => {
+  let exp =
+    parse_exp(
+      {|let p = 1 + 2 in
+let (x, y) = (fun n -> (n, n + 1))(p) in
+let q = x + y in
+let r = if q > 0 then (let s = q * 2 in s + 1) else 0 in
+let k = 77 in
+(q, r, k)|},
+    );
+  let (_, _, prev) = eval_incr(exp);
+  let edited = replace_int_lit(~from=77, ~to_=78, exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (result, _, incr, plan) = eval_incr_with_plan(~prev, edited);
+  check(dhexp_typ, "the value is that from scratch", fresh, result);
+  let (_, elab) = statics_and_elab(edited);
+  let definitions =
+    List.init(5, ~f=n => Exp.rep_id(nth_top_level_rhs(n, elab)));
+  let among = (cache: EvaluatorState.incr_eval) =>
+    List.map(definitions, ~f=directly_reused(_, cache));
+  check(
+    list(bool),
+    "the plan has p and the pair, and stops there",
+    [true, true, false, false, false],
+    among(plan),
+  );
+  check(
+    list(bool),
+    "the evaluation reuses all but the edited k",
+    [true, true, true, true, false],
+    among(IncrEval.reused_entries(incr)),
+  );
+};
+
 let test_streaming_plan_reuses_root_without_descending = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in y";
   let exp = parse_exp(src);
@@ -3938,6 +3976,11 @@ let tests = (
       "Streaming plan reuses root without descending",
       `Quick,
       test_streaming_plan_reuses_root_without_descending,
+    ),
+    test_case(
+      "The evaluation reuses past where the plan stops",
+      `Quick,
+      test_evaluation_reuses_past_the_plan,
     ),
     test_case(
       "Streaming plan omits misses and keeps children",

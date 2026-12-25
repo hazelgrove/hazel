@@ -56,6 +56,9 @@ type t('state) = {
   entries: Id.Map.t(entry('state)),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
+  /* The expressions whose results that evaluation took from the cache before
+     it, without those inside them. */
+  reused: list(Id.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -73,6 +76,7 @@ type outbox('state) = {
 let empty: t('state) = {
   entries: Id.Map.empty,
   steps: 0,
+  reused: [],
 };
 
 let empty_outbox: outbox('state) = {
@@ -174,6 +178,15 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
   acc^;
 };
 
+/* The entries that the evaluation which left this cache had reused. */
+let reused_entries = (incr: t('state)): t('state) =>
+  List.fold_left(incr.reused, ~init=empty, ~f=(reused, id) =>
+    switch (Id.Map.find(incr.entries, id)) {
+    | Some(entry) => add_entry(id, entry, reused)
+    | None => reused
+    }
+  );
+
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
@@ -249,24 +262,38 @@ let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
     vars,
   );
 
-// For builtins
-let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
-  env
-  |> Environment.to_list
-  |> List.fold_left(
-       ~f=
-         (acc, (name, _)) =>
-           Maps.StringMap.set(
-             acc,
-             ~key=name,
-             ~data={
-               source: Id.invalid,
-               path: [],
-               flag: Clean,
-             },
-           ),
-       ~init=empty_reuse_map,
-     );
+/* The map a program starts with, whose names are the builtins.
+ *
+ * [PERF] Every evaluation starts with the same environment, and for a small
+ * program making its map took longer than the rest. So the last one is kept. */
+let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map = {
+  let last = ref(None);
+  env =>
+    switch (last^) {
+    | Some((last_env, reuse_map)) when phys_equal(last_env, env) => reuse_map
+    | Some(_)
+    | None =>
+      let reuse_map =
+        env
+        |> Environment.to_list
+        |> List.fold_left(
+             ~f=
+               (acc, (name, _)) =>
+                 Maps.StringMap.set(
+                   acc,
+                   ~key=name,
+                   ~data={
+                     source: Id.invalid,
+                     path: [],
+                     flag: Clean,
+                   },
+                 ),
+             ~init=empty_reuse_map,
+           );
+      last := Some((env, reuse_map));
+      reuse_map;
+    };
+};
 
 let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
   List.fold_left(

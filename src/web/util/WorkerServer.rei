@@ -86,11 +86,15 @@ let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
 let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
-  | Yielding(Language.Evaluator.yielding_evaluation)
+  | Yielding(
+      Language.Evaluator.yielding_evaluation,
+      Language.IncrEval.same_elab,
+    )
   | CompletedImmediately(Response.value);
 type unposted = {
   finished: list((key, ServerMessage.stream_update)),
   due: float,
+  plan: bool,
 };
 type running = {
   request_id: int,
@@ -98,11 +102,11 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  same_elab: Language.IncrEval.same_elab,
   unposted,
 };
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 type model = {
@@ -113,6 +117,6 @@ type model = {
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
 let predict_reuse_for_request:
-  ((key, Request.value)) =>
+  (~same_elab: Language.IncrEval.same_elab=?, (key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));
 let install_message_handler: unit => unit;

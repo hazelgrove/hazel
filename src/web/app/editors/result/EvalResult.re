@@ -25,8 +25,8 @@ module Model = {
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
-    /* ReusePass prediction for the current/last eval. Feeds the frozen debug
-     * tint; kept after completion so fast evals remain inspectable. */
+    /* What the current/last eval reuses: while a long one runs, the ReusePass
+     * prediction; then what it did reuse. Feeds the frozen debug tint. */
     predicted_reuse: EvaluatorState.incr_eval,
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
@@ -440,20 +440,18 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
-    /* Clear on a fresh eval request; ReusePlan / sync path re-fills it.
-     * Otherwise keep the last prediction so the frozen tint stays useful
-     * after a fast eval completes. */
+    /* Clear on a fresh eval request. A long run fills it by its ReusePlan,
+     * and each run by its result, which tells what it reused. */
     let predicted_reuse =
-      switch (result, queue_worker) {
-      | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
-      | (NewValue(ProgramResult.ResultOk(_)), None) =>
-        ReusePass.reuse_pass(
-          ~prev=prev_incr,
-          ~eval_info=Lazy.force(eval_info_map),
-          ~env=Builtins.env_init,
-          Calc.get_value(elab),
+      switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) => IncrEval.empty
+      | NewValue(ProgramResult.ResultOk({ state, _ })) =>
+        IncrEval.reused_entries(state.incr_eval)
+      | NewValue(
+          ProgramResult.ResultPending(Evaluating) |
+          ProgramResult.ResultFail(_),
         )
-      | _ => predicted_reuse
+      | OldValue(_) => predicted_reuse
       };
 
     let streaming_state =

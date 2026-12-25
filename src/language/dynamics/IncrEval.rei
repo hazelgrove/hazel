@@ -38,6 +38,7 @@ type entry('state) = {
 type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
   steps: int,
+  reused: list(Util.Id.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type current('state) = {
@@ -65,6 +66,7 @@ let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
 let visible_ids: t('state) => list(Util.Id.t);
+let reused_entries: t('state) => t('state);
 let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
@@ -84,8 +86,8 @@ let update_maps_after_binding:
    those inside it. */
 type same_elab = (Exp.t, Exp.t) => bool;
 
-/* A new one, that remembers nothing yet: for one evaluation and the reuse pass
-   before it. */
+/* A new one, that remembers nothing yet: for one evaluation, and the reuse
+   pass that shows its progress if it is long (WorkerServer). */
 let same_elab: unit => same_elab;
 
 /* The previous run's entry for an expression, if it still holds. `ascribed` is

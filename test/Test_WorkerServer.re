@@ -776,7 +776,7 @@ let test_request_among_slices = (): test_case(_) =>
           ["ack 1", "plan 1", "result 1: 90"],
           shown(),
         );
-        check(bool, "it takes several slices", true, slices > 5);
+        check(bool, "it takes several slices", true, slices > 4);
         for (before in 0 to slices) {
           send(slow);
           for (_ in 1 to before) {
@@ -788,9 +788,91 @@ let test_request_among_slices = (): test_case(_) =>
           check(
             list(string),
             Printf.sprintf("sent after %d of %d slices", before, slices),
-            ["ack 2", "plan 2", "result 2: 3"],
+            /* it ends in its first slice, before a plan is due */
+            ["ack 2", "result 2: 3"],
             shown(),
           );
+        };
+      });
+    },
+  );
+
+/* A run that ends in its first slice posts its result alone. One that does not
+ * posts what it will reuse first, for every cell of the batch: also for the one
+ * that has finished, whose result waits, and for what is behind slow code. */
+let test_plan_only_of_a_long_run = (): test_case(_) =>
+  test_case(
+    "what a run reuses is told ahead only if it is long",
+    `Quick,
+    () => {
+      let edited = (~key, src) => {
+        let exp = Test_Evaluator_Prelude.parse_exp(src);
+        let (_, first) = request(exp);
+        switch (WorkerServer.evaluate_sync(first)) {
+        | Ok((_, { incr_eval, _ })) =>
+          request(
+            ~key,
+            /* as if the run before had been expensive: the cost gate */
+            ~prev={
+              ...incr_eval,
+              steps: WorkerServer.incremental_min_prev_steps,
+            },
+            Test_Evaluator_Incremental.replace_int_lit(
+              ~from=77,
+              ~to_=78,
+              exp,
+            ),
+          )
+        | Error(_) => fail("evaluation failed")
+        };
+      };
+      let quick =
+        edited(~key="quick", "let a = 1 + 2 in let k = 77 in (a, k)");
+      let slow =
+        edited(
+          ~key="slow",
+          fib
+          ++ "let s = fib(77 - 68) in let b = 3 + 4 in let c = b + 5 in (s, c)",
+        );
+      let definition = (n, (_, value): (_, WorkerServer.Request.value)) =>
+        Exp.rep_id(
+          Test_Evaluator_Incremental.nth_top_level_rhs(n, value.expr),
+        );
+      Loop.with_worker((~send, ~take_posted) => {
+        let plans = batch => {
+          send({
+            request_id: 1,
+            batch,
+          });
+          ignore(Loop.drain());
+          List.filter_map(take_posted(), ~f=msg =>
+            switch (msg) {
+            | WorkerServer.ServerMessage.ReusePlan({ initial, _ }) =>
+              Some(initial)
+            | Ack(_)
+            | Stream(_)
+            | Result(_)
+            | Coverage(_) => None
+            }
+          );
+        };
+        check(int, "none for a short run", 0, List.length(plans([quick])));
+        switch (plans([quick, slow])) {
+        | [[("quick", of_quick), ("slow", of_slow)]] =>
+          let has = (plan: EvaluatorState.incr_eval, id) =>
+            Id.Map.mem(plan.entries, id);
+          check(
+            list(bool),
+            "the finished cell's a, and behind the slow s the b and c",
+            [true, false, true, true],
+            [
+              has(of_quick, definition(0, quick)),
+              has(of_slow, definition(1, slow)),
+              has(of_slow, definition(2, slow)),
+              has(of_slow, definition(3, slow)),
+            ],
+          );
+        | _ => fail("expected one plan, for both cells in their order")
         };
       });
     },
@@ -805,8 +887,7 @@ let streamed = (batch): list((int, string)) =>
       request_id: 1,
       batch,
     });
-    /* the plan, and the start of the batch */
-    Loop.run_slice();
+    /* the start of the batch */
     Loop.run_slice();
     let rec go = acc => {
       let acc =
@@ -956,8 +1037,10 @@ let test_slice_exception_recovers = (): test_case(_) =>
         Js.Unsafe.inject(Js.wrap_callback(_ => failwith("boom"))),
       );
       let threw =
+        /* the start of the batch, and its evaluation, which posts */
         try(
           {
+            Loop.run_slice();
             Loop.run_slice();
             false;
           }
@@ -965,14 +1048,14 @@ let test_slice_exception_recovers = (): test_case(_) =>
         | _ => true
         };
       Js.Unsafe.set(Js.Unsafe.global, "postMessage", orig_post);
-      check(bool, "first slice threw", true, threw);
+      check(bool, "a slice threw", true, threw);
       send(req2);
       ignore(Loop.drain());
       let shown = List.filter_map(take_posted(), ~f=show_message);
       check(
         list(string),
         "second request completes",
-        ["ack 2", "plan 2", "result 2: 7"],
+        ["ack 2", "result 2: 7"],
         shown,
       );
     })
@@ -1045,6 +1128,7 @@ let tests = [
     "WorkerServer message loop",
     [
       test_request_among_slices(),
+      test_plan_only_of_a_long_run(),
       test_streams_when_due(),
       test_finished_item_streams_with_the_next(),
       test_failed_item_streams(),

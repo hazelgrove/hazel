@@ -247,7 +247,10 @@ let evaluate_sync = (req_value: Request.value): Response.value => {
 };
 
 type evaluation_start =
-  | Yielding(Language.Evaluator.yielding_evaluation)
+  | Yielding(
+      Language.Evaluator.yielding_evaluation,
+      Language.IncrEval.same_elab,
+    )
   | CompletedImmediately(Response.value);
 
 /* Each Stream costs the page a recalculation and a render, which took far
@@ -263,6 +266,8 @@ type unposted = {
   finished: list((key, ServerMessage.stream_update)),
   /* when it is to be posted, with the running item's */
   due: float,
+  /* whether the ReusePlan is to be posted too, before any of it */
+  plan: bool,
 };
 
 type running = {
@@ -271,12 +276,12 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  same_elab: Language.IncrEval.same_elab,
   unposted,
 };
 
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 
@@ -306,16 +311,18 @@ let initial_model = {
   slice_already_scheduled: false,
 };
 
-/* Worker execution model (three phases per request):
+/* Worker execution model (per request):
  * 1. Instant `Ack` — liveness only; no ReusePass.
- * 2. `ReusePlan` — predicted reusable entries for frozen/re-eval tinting.
- * 3. Eval slices — `Stream` updates, then `Result`.
+ * 2. The first eval slice. Mostly it is the last too, and `Result` follows.
+ * 3. Else `ReusePlan` — predicted reusable entries, so that the page shows at
+ *    once what will not change, also behind code that takes long.
+ * 4. More eval slices — `Stream` updates, then `Result`.
  * A newer request replaces `latest_request`; the next slice abandons stale work. */
 
 /* Incremental reuse pays for itself only past a certain program size:
-   the reuse pre-pass is a full evaluation-shaped walk and every
-   evaluated node runs a reuse check, which for a demo-sized program
-   (a few hundred statics entries) cost 2-3x the evaluation itself.
+   every evaluated node runs a reuse check, which for a demo-sized program
+   (a few hundred statics entries) cost 2-3x the evaluation itself, then
+   with a pre-pass of the same size before it.
    Below the threshold, evaluate from scratch. (Measured 2026-09-08 on
    the graph livelit slide: 2.0s -> see the commit message.) */
 let incremental_min_statics = 2500;
@@ -327,20 +334,14 @@ let wants_incremental = (req_value: Request.value): bool =>
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
 
-/* the reuse plan computed for a batch item, and what was compared for it,
-   handed to its evaluation so the pre-pass runs once per request (keyed by
-   the item's expr identity: the plan and the evaluation see the same decoded
-   request) */
-type planned = {
-  expr: Language.Exp.t,
-  stream: Language.IncrEval.t(Language.EvaluatorState.t),
-  same_elab: Language.IncrEval.same_elab,
-};
-let planned_reuse: ref(list(planned)) = ref([]);
-
-let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
+/* What the evaluation of a request is going to reuse, as far as can be told
+   without it. Only for the page: the evaluation finds out by itself. */
+let predict_reuse_for_request =
+    (
+      ~same_elab=Language.IncrEval.same_elab(),
+      (key, req_value): (key, Request.value),
+    ) => {
   let Request.{ expr, eval_info_map, prev } = req_value;
-  let same_elab = Language.IncrEval.same_elab();
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
@@ -358,27 +359,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
       | stream => stream
       };
     };
-  /* a superseded request's plan is never taken: keep only the newest
-     few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [
-      {
-        expr,
-        stream,
-        same_elab,
-      },
-      ...List.take(planned_reuse^, 3),
-    ];
   (key, stream);
-};
-
-let take_planned_reuse = (expr: Language.Exp.t): option(planned) => {
-  let (found, others) =
-    List.partition_tf(planned_reuse^, ~f=planned =>
-      phys_equal(planned.expr, expr)
-    );
-  planned_reuse := others;
-  List.hd(found);
 };
 
 /* Evaluator time accumulated for the request in flight, reported back in the
@@ -395,19 +376,18 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{ expr, eval_info_map, prev } = req_value;
-  let planned = take_planned_reuse(expr);
+  let same_elab = Language.IncrEval.same_elab();
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
-      ~same_elab=?Option.map(planned, ~f=planned => planned.same_elab),
-      ~reuse_stream=?Option.map(planned, ~f=planned => planned.stream),
+      ~same_elab,
       expr,
     )
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
-  | evaluation => Yielding(evaluation)
+  | evaluation => Yielding(evaluation, same_elab)
   };
 };
 
@@ -478,6 +458,7 @@ let stream_if_due = (model, running): running => {
     {
       ...running,
       unposted: {
+        ...running.unposted,
         finished: [],
         due: now +. stream_gap_ms,
       },
@@ -490,14 +471,34 @@ let stream_if_due = (model, running): running => {
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
-let post_reuse_plan = (model, request: Request.t) =>
-  if (is_latest(model, request.request_id)) {
-    post_message(
-      ServerMessage.ReusePlan({
-        request_id: request.request_id,
-        initial: List.map(~f=predict_reuse_for_request, request.batch),
-      }),
-    );
+/* For all items, also those that have finished: what they reused is in no
+ * stream, and their Result waits for the others. */
+let post_reuse_plan_once = (model, running): running =>
+  if (running.unposted.plan) {
+    switch (model.latest_request) {
+    | Some({ request_id, batch }) when request_id == running.request_id =>
+      let predict = ((key, _) as item) =>
+        String.equal(key, running.key)
+          ? predict_reuse_for_request(~same_elab=running.same_elab, item)
+          : predict_reuse_for_request(item);
+      post_message(
+        ServerMessage.ReusePlan({
+          request_id,
+          initial: List.map(~f=predict, batch),
+        }),
+      );
+    | Some(_)
+    | None => ()
+    };
+    {
+      ...running,
+      unposted: {
+        ...running.unposted,
+        plan: false,
+      },
+    };
+  } else {
+    running;
   };
 
 let rec evaluate_next_batch_item =
@@ -520,7 +521,7 @@ let rec evaluate_next_batch_item =
         [(key, response), ...completed],
         remaining,
       )
-    | Yielding(evaluation) =>
+    | Yielding(evaluation, same_elab) =>
       let model = {
         ...model,
         runtime:
@@ -530,6 +531,7 @@ let rec evaluate_next_batch_item =
             remaining,
             completed,
             evaluation,
+            same_elab,
             unposted,
           }),
       };
@@ -549,6 +551,7 @@ and begin_latest_batch = model =>
       {
         finished: [],
         due: JsUtil.precise_timestamp() +. first_stream_ms,
+        plan: true,
       },
       [],
       batch,
@@ -569,6 +572,7 @@ and finish_current_item = (model, running, response) => {
       }
     | Error(_) =>
       /* the Result will have nothing of it but the error */
+      let running = post_reuse_plan_once(model, running);
       flush_stream_update(model, running);
       running.unposted;
     };
@@ -580,19 +584,6 @@ and finish_current_item = (model, running, response) => {
     running.remaining,
   );
 }
-and plan_latest_batch = model =>
-  switch (model.latest_request) {
-  | None => {
-      ...model,
-      runtime: Idle,
-    }
-  | Some(request) =>
-    post_reuse_plan(model, request);
-    {
-      ...model,
-      runtime: Starting,
-    };
-  }
 and run_scheduled_slice = model => {
   let model = {
     ...model,
@@ -600,10 +591,9 @@ and run_scheduled_slice = model => {
   };
   switch (model.runtime) {
   | Idle => model
-  | Planning => plan_latest_batch(model)
   | Starting => begin_latest_batch(model)
   | Running(running) when !is_latest(model, running.request_id) =>
-    plan_latest_batch(model)
+    begin_latest_batch(model)
   | Running(running) =>
     switch (
       timed_eval(() =>
@@ -625,13 +615,12 @@ and run_scheduled_slice = model => {
       )
     | EvaluationYielded(evaluation) =>
       let running =
-        stream_if_due(
-          model,
-          {
-            ...running,
-            evaluation,
-          },
-        );
+        {
+          ...running,
+          evaluation,
+        }
+        |> post_reuse_plan_once(model)
+        |> stream_if_due(model);
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -667,7 +656,6 @@ let install_message_handler = () => {
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle => false
-      | Planning
       | Starting
       | Running(_) => !next_model.slice_already_scheduled
       };
@@ -706,7 +694,7 @@ let install_message_handler = () => {
     commit({
       ...model^,
       latest_request: Some(request),
-      runtime: Planning,
+      runtime: Starting,
     });
   };
 

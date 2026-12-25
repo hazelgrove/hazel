@@ -977,7 +977,8 @@ let colors =
     ),
   );
 
-/* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
+/* `predicted_reuse` is what the evaluation reuses (EvalResult.Model), not the
+   accumulating cache. */
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
