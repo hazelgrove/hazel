@@ -15,6 +15,7 @@ if (typeof document === "undefined") {
     querySelector: () => null,
     querySelectorAll: () => [],
     activeElement: null,
+    documentElement: {style: {setProperty: () => {}}},
   };
 }
 // The page's evaluation worker, which js_of_ocaml also looks up when the bundle

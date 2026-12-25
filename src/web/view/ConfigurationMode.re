@@ -424,7 +424,9 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      WorkerClient.cancel();
+      if (i != model.current) {
+        WorkerClient.cancel();
+      };
       Updated.return({
         ...model,
         current: i,

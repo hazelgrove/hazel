@@ -171,16 +171,19 @@ module Update = {
         ...model,
         title,
       })
+      |> Updated.step_if_changed(String.equal, model.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return({
         ...model,
         module_name,
       })
+      |> Updated.step_if_changed(String.equal, model.module_name, module_name)
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
         prompt,
       })
+      |> Updated.step_if_changed(String.equal, model.prompt, prompt)
     };
   };
 
