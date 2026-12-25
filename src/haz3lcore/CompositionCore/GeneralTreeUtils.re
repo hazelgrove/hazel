@@ -1,4 +1,3 @@
-open Util;
 open Language;
 open Language.Statics;
 open HighLevelNodeMap.Utils;
@@ -187,269 +186,222 @@ let subtree_of =
   map;
 };
 
-let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
-  /*
-   Returns the CoCtx containing exclusively references to the given let/tyalis expression
-   */
-
-  let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
-
-  switch (curr) {
-  | InfoExp(info) =>
-    let entire_coctx = info.co_ctx;
-    let body_coctx =
-      switch (Exp.term_of(info.user_term)) {
-      | Let(_, _, body)
-      | TyAlias(_, _, body)
-      | ModuleExp(_, _, body) =>
-        switch (exp_to_info(body)) {
-        | InfoExp({ co_ctx, _ }) => co_ctx
-        | _ =>
-          raise(
-            Failure("Body of let/type alias/module is not an expression"),
-          )
-        }
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let, type alias, or module expression",
-          ),
-        )
-      };
-    // Find variables that appear in body_coctx but not in entire_coctx
-    // Effectively takes the set difference of body_coctx and entire_coctx
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-      body_coctx,
-    );
-  | _ =>
-    raise(
-      Failure("Current node is not a let, type alias, or module expression"),
-    )
+/* The names that a binding's pattern binds, with their binding sites. Those of
+   `let f(x) = ...` are f and, if PARAMS, its parameters. */
+let binders_of = (~params: bool, pat: Info.t): Binding.s =>
+  switch (pat) {
+  | InfoPat({ user_term, _ }) =>
+    switch (FunctionSugar.detect(user_term)) {
+    | Some((f, args, _)) =>
+      List.concat_map(~f=Pat.bindings, params ? [f, ...args] : [f])
+    | None => Pat.bindings(user_term)
+    }
+  | InfoTPat({ user_term: { term: Var(name), _ } as tpat, _ }) => [
+      {
+        name: TyVar.written(name),
+        id: TPat.rep_id(tpat),
+      },
+    ]
+  | InfoTPat({
+      user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
+      _,
+    }) =>
+    []
+  | InfoMPat({ user_term, _ }) =>
+    Pat.bindings(ModuleHelpers.mpat_to_pat(user_term))
+  | InfoExp(_)
+  | InfoTyp(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoLabel(_)
+  | InfoDrv(_)
+  | Secondary(_) => raise(Failure("Pat is not a pattern"))
   };
+
+/* A binder before an edit of its pattern, if there was one, and after. */
+type renaming = {
+  old: option(Binding.t),
+  by: Binding.t,
 };
 
-let rec var_names_of_pat = (pat: Pat.t): list(string) => {
-  switch (pat.term) {
-  | Var(name) => [name]
-  | Ap(pat1, pat2)
-  | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
-  | Parens(pat)
-  | Asc(pat, _) => var_names_of_pat(pat)
-  | ListLit(pats) => List.concat_map(~f=var_names_of_pat, pats)
-  | Tuple(entries) =>
-    List.concat_map(
-      ~f=entry => var_names_of_pat(TupleEntry.value(entry)),
-      entries,
-    )
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | Constructor(_, _)
-  | LabelLit(_)
-  | Projector(_, _) => []
-  };
-};
-
-/** After a pattern edit, the post-edit [[Let]]'s [[co_ctx]] can already treat
-    stale body spellings (old pattern name) as outer/free, so they wrongly
-    survive the [[entire_coctx]] filter in [[get_refs_to]]. Use the pre-edit
-    [[Let]]'s [[co_ctx]] for that filter, while still taking the body from the
-    post-edit term and resolving it in the current [[info_map]]. */
-let get_refs_to_after_pattern_edit =
-    (
-      ~pre_edit_let_info: Info.t,
-      ~post_edit_let_info: Info.t,
-      info_map: Id.Map.t(Info.t),
-    )
-    : CoCtx.t => {
-  let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
-  switch (pre_edit_let_info, post_edit_let_info) {
-  | (InfoExp(pre_let), InfoExp(term_after)) =>
-    let entire_coctx = pre_let.co_ctx;
-    let body_coctx =
-      switch (Exp.term_of(term_after.user_term)) {
-      | Let(_, _, body)
-      | TyAlias(_, _, body)
-      | ModuleExp(_, _, body) =>
-        switch (exp_to_info(body)) {
-        | InfoExp({ co_ctx, _ }) => co_ctx
-        | _ =>
-          raise(
-            Failure("Body of let/type alias/module is not an expression"),
-          )
-        }
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let, type alias, or module expression",
-          ),
-        )
-      };
-    /* Fn-sugar (`let f(x) = def`) scopes f AND the params over the def (it
-       desugars to a recursive `let f = fun x -> def`), so recursive calls
-       and param uses live in the def's co_ctx; over the body only f is
-       bound. Applied only when old and new patterns are both sugar — for
-       plain lets the pattern does not scope over the def. Note the
-       whole-let co_ctx unions in the def's co_ctx unfiltered, so for
-       recursive bindings the entire_coctx filter below would wrongly drop
-       the body's refs to f. */
-    let sugar_head_name = (p: Pat.t): option(string) =>
-      switch (FunctionSugar.detect(p)) {
-      | Some((f_name, _, _)) =>
-        switch (Pat.term_of(f_name)) {
-        | Var(n) => Some(n)
-        | _ => None
-        }
-      | None => None
-      };
-    switch (
-      Exp.term_of(pre_let.user_term),
-      Exp.term_of(term_after.user_term),
-    ) {
-    | (Let(p_old, _, _), Let(p_new, def, _))
-        when
-          Option.is_some(sugar_head_name(p_old))
-          && Option.is_some(FunctionSugar.detect(p_new)) =>
-      let old_names = var_names_of_pat(p_old);
-      let head_name = Option.value_exn(sugar_head_name(p_old));
-      let def_refs =
-        switch (exp_to_info(def)) {
-        | InfoExp({ co_ctx, _ }) =>
-          VarMap.filter(
-            ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
-            co_ctx,
-          )
-        | _ => []
-        };
-      let body_refs =
-        VarMap.filter(((n, _)) => String.equal(n, head_name), body_coctx);
-      def_refs @ body_refs;
-    | _ =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-        body_coctx,
-      )
-    };
-  | _ =>
-    raise(
-      Failure(
-        "get_refs_to_after_pattern_edit: expected expression infos for both arguments",
-      ),
-    )
-  };
-};
-
-let get_var_names_from_pat = (curr: Info.t): list(string) => {
-  switch (curr) {
-  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
-  | _ => raise(Failure("Pat is not a pattern"))
-  };
-};
-
-/** True iff [name] occurs as an expression variable or a pattern binder
-    within the subtree rooted at the term with [root_id] (per statics ancestor
-    lists). Conservative capture check for renames: any occurrence in scope —
-    even one already shadowed locally — counts. */
-let name_occurs_within =
-    (~root_id: Id.t, ~info_map: Id.Map.t(Info.t), name: string): bool => {
-  Id.Map.exists(info_map, ~f=(info: Info.t) =>
-    List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
-    && (
-      switch (info) {
-      | InfoExp({ user_term, _ }) =>
-        switch (Exp.term_of(user_term)) {
-        | Var(n) => String.equal(n, name)
-        | _ => false
-        }
-      | InfoPat({ user_term, _ }) =>
-        switch (Pat.term_of(user_term)) {
-        | Var(n) => String.equal(n, name)
-        | _ => false
-        }
-      | InfoDrv(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => false
-      }
-    )
-  );
-};
-
-let update_use_sites_of_var =
-    (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
+/* Writes the new names at the uses that BEFORE, the statics of the program
+   before the edit, records for the old binders. The uses keep their ids. */
+let rename_uses =
+    (~before: Statics.Map.t, renamings: list(renaming), z: Zipper.t)
     : Zipper.t => {
-  /*
-   Updates the use sites of the given variables in the co-context.
-   */
-  // Iterate through all variables in the co-context
-  List.fold_left(
-    ~f=
-      (acc_z, (var_name, entries)) =>
-        // Only update variables that match the old_name
-        if (String.equal(var_name, old_name)) {
-          // Iterate through all entries (IDs) for this variable
-          List.fold_left(
-            ~f=
-              (acc_z', entry) => {
-                let id = entry.CoCtx.id;
-                switch (Select.tile(id, acc_z')) {
-                | Some(z') =>
-                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
-                  |> Option.value(~default=z')
-                | None => acc_z'
-                };
-              },
-            ~init=acc_z,
-            entries,
-          );
-        } else {
-          acc_z;
-        },
-    ~init=z,
-    co_ctx,
-  );
+  let names =
+    List.fold(renamings, ~init=Id.Map.empty, ~f=(names, { old, by }) =>
+      switch (old) {
+      | Some(old) when !String.equal(old.name, by.name) =>
+        Statics.Map.ids_referencing_binding(before, old.id)
+        |> Id.Set.to_list
+        |> List.fold(~init=names, ~f=(names, id) =>
+             Id.Map.set(names, ~key=id, ~data=by.name)
+           )
+      | Some(_)
+      | None => names
+      }
+    );
+  let rec rename = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Tile(t) =>
+      Id.Map.find(names, t.id)
+      |> Option.value_map(~default=p, ~f=name =>
+           Piece.Tile({
+             ...t,
+             form: Tok(name),
+           })
+         )
+    | Projector(pr) =>
+      Projector({
+        ...pr,
+        syntax: Zipper.MapPiece.of_piece(updater, rename(pr.syntax)),
+      })
+    | Grout(_)
+    | Secondary(_) => p
+    }
+  and updater = p => [rename(p)];
+  Id.Map.is_empty(names) ? z : Zipper.MapPiece.go(updater, z);
 };
 
-let update_use_sites_of_pat =
-    (
-      ~z: Zipper.t,
-      ~co_ctx: CoCtx.t,
-      ~old_names: list(string),
-      ~new_names: list(string),
-    )
-    : Zipper.t =>
-  /*
-   Updates the use sites of the given variables in the co-context.
+let refusal = ({ old, by }: renaming, reason: string): string => {
+  let old =
+    Option.value_map(old, ~default="a hole", ~f=(old: Binding.t) =>
+      "\"" ++ old.name ++ "\""
+    );
+  "Not renaming " ++ old ++ " to \"" ++ by.name ++ "\": " ++ reason;
+};
 
-   When old/new bind different numbers of names (e.g. (x, y, z) -> (a, b)) we
-   cannot determine which new var maps to which old var; callers must reject
-   that case up front (see the Update(Pattern) arm in [[CompositionGo]]), so
-   hitting it here is a hard error rather than a silent no-op.
-   */
-  switch (ListUtil.combine_opt(old_names, new_names)) {
-  | None =>
-    raise(
-      Failure(
-        "Cannot rewrite use sites: the old pattern binds "
-        ++ string_of_int(List.length(old_names))
-        ++ " name(s), the new pattern binds "
-        ++ string_of_int(List.length(new_names))
-        ++ ".",
+/* Whether INFO is of an `e.NAME` or a type `T.NAME` that is there. */
+let finds_member = (m: Statics.Map.t, name: string, info: Info.t): bool => {
+  let of_type = (ctx, ty) =>
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    | Prod(entries) => Option.is_some(Typ.project_type(entries, name))
+    /* Only a product has members. */
+    | _ => false
+    };
+  switch (info) {
+  | InfoExp({
+      user_term: { term: Dot(e, { term: Label(l), _ }), _ },
+      ctx,
+      _,
+    })
+      when String.equal(l, name) =>
+    Statics.Map.lookup_exp(Exp.rep_id(e), m)
+    |> Option.exists(~f=(e: Info.exp) => of_type(ctx, e.elab_syn_ty))
+  | InfoTyp({
+      user_term: { term: ProdProjection(ty, { term: Label(l), _ }), _ },
+      ctx,
+      _,
+    })
+      when String.equal(l, name) =>
+    of_type(ctx, ty)
+  /* These are the two forms with a member's name after a dot. */
+  | _ => false
+  };
+};
+
+/* Why a member of a module may not be renamed. EXPORTED are its binders after
+   the edit, without parameters, and OTHERS the names of the other members. */
+let member_refusal =
+    (
+      ~before: Statics.Map.t,
+      ~after: Statics.Map.t,
+      ~others: list(string),
+      ~exported: Binding.s,
+      { old, by } as renaming: renaming,
+    )
+    : option(string) => {
+  let old_name = Option.map(old, ~f=(old: Binding.t) => old.name);
+  let is_exported =
+    List.exists(exported, ~f=({ id, _ }) => Id.equal(id, by.id))
+    && !Option.equal(String.equal, old_name, Some(by.name));
+  let twice =
+    List.find(
+      Option.to_list(old_name) @ [by.name],
+      ~f=List.mem(others, ~equal=String.equal),
+    );
+  /* The uses `M.x` have no binding site in statics, so they are not renamed. */
+  let is_lost = (name, (id, info)) =>
+    finds_member(before, name, info)
+    && Id.Map.find(after, id)
+    |> Option.exists(~f=info => !finds_member(after, name, info));
+  switch (old_name, twice) {
+  | _ when !is_exported => None
+  | (_, Some(name)) =>
+    /* The last member of a name is the one that is seen outside, so renaming
+       one of two adds a member or takes one away. */
+    Some(
+      refusal(
+        renaming,
+        "the module has another member \""
+        ++ name
+        ++ "\", and only the last one of a name can be used outside.",
       ),
     )
-  | Some(pairs) =>
-    List.fold_left(
-      ~f=
-        (acc_z, (old_name, new_name)) =>
-          update_use_sites_of_var(acc_z, co_ctx, old_name, new_name),
-      ~init=z,
-      pairs,
+  | (Some(name), None)
+      when List.exists(Id.Map.to_alist(before), ~f=is_lost(name)) =>
+    Some(
+      refusal(
+        renaming,
+        "it is used outside its module, as `."
+        ++ name
+        ++ "`, which is not renamed.",
+      ),
     )
+  | (_, None) => None
   };
+};
+
+/* Why a renaming may not stay: a use refers to another binding AFTER it than
+   it did BEFORE. */
+let capture =
+    (
+      ~before: Statics.Map.t,
+      ~after: Statics.Map.t,
+      { old, by } as renaming: renaming,
+    )
+    : option(string) => {
+  let uses_before =
+    Option.value_map(old, ~default=Id.Set.empty, ~f=(old: Binding.t) =>
+      Statics.Map.ids_referencing_binding(before, old.id)
+    );
+  let uses_after = Statics.Map.ids_referencing_binding(after, by.id);
+  /* Of the uses that both programs have: not the binder itself, nor what
+     statics makes up, as the uses that export a module's members. */
+  let not_among = (uses', uses) =>
+    Id.Set.to_list(uses)
+    |> List.filter(~f=id =>
+         !Id.Set.mem(uses', id)
+         && Id.Map.mem(before, id)
+         && Id.Map.mem(after, id)
+       );
+  let refers = id =>
+    Id.Map.find(after, id)
+    |> Option.bind(~f=Info.get_binding_site)
+    |> Option.is_some;
+  let lost = not_among(uses_after, uses_before);
+  if (!List.is_empty(lost)) {
+    Some(
+      refusal(
+        renaming,
+        List.exists(lost, ~f=refers)
+          ? "a use of it is in the scope of another binding of \""
+            ++ by.name
+            ++ "\", and would refer to that one."
+          : "a use of it would no longer be in its scope.",
+      ),
+    );
+  } else if (!List.is_empty(not_among(uses_before, uses_after))) {
+    Some(
+      refusal(
+        renaming,
+        "a use of \""
+        ++ by.name
+        ++ "\" in its scope does not refer to this binding, and then would.",
+      ),
+    );
+  } else {
+    None;
+  };
+};

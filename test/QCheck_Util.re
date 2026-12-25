@@ -163,3 +163,165 @@ let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
 let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+
+/* Programs, as text, in which many bindings share few names: a definition may
+   read an outer variable of its own name, and a parameter, a `case` rule or a
+   module's member may hide one. They have the forms that bind in different
+   ways: plain, annotated, tuple, function (with `fun` or without) and recursive
+   `let`s, modules, type aliases, and quoted derivation terms. All end, as a
+   recursive call is on a smaller number, and most are well typed. */
+let gen_shadowing: Gen.t(string) = {
+  open Gen;
+  let sp = Printf.sprintf;
+  /* The scope is a list of names, each with what it can be used as. */
+  let bind = (added, scope) =>
+    added
+    @ List.filter(scope, ~f=((_, x)) =>
+        !
+          List.exists(added, ~f=((_, y)) =>
+            String.equal(x, y) || String.is_prefix(x, ~prefix=y ++ ".")
+          )
+      );
+  let named = (use, scope) =>
+    List.filter_map(scope, ~f=((use', x)) =>
+      Poly.equal(use, use') ? Some(x) : None
+    );
+  let typ = scope => oneof_list(["Int", ...named(`Type, scope)]);
+  let leaf = scope =>
+    oneof_weighted([
+      (6, oneof_list(["1", "2", "3", ...named(`Int, scope)])),
+      (1, oneof_list(["?", "free", "true"])),
+    ]);
+  let rec int = (scope, depth) => {
+    let smaller = (~added=[], ()) => int(bind(added, scope), depth - 1);
+    let x = oneof_list(["x", "y", "f"]);
+    let compound = () => [
+      (3, map2(sp("(%s + %s)"), smaller(), smaller())),
+      (1, map(sp("^^fold(%s)"), smaller())),
+      (1, map2(sp("(%s : %s)"), smaller(), typ(scope))),
+      (
+        1,
+        {
+          let* x = x;
+          let* body = smaller(~added=[(`Int, x)], ());
+          let+ arg = smaller();
+          sp("(fun %s -> %s)(%s)", x, body, arg);
+        },
+      ),
+      (
+        1,
+        {
+          let* x = x;
+          let* body = smaller(~added=[(`Int, x)], ());
+          let+ scrut = leaf(scope);
+          sp("case %s | 0 => 1 | %s => %s end", scrut, x, body);
+        },
+      ),
+      (
+        3,
+        {
+          let* (binding, added) = value(scope, depth - 1);
+          let+ body = smaller(~added, ());
+          sp("(%s in %s)", binding, body);
+        },
+      ),
+    ];
+    let calls =
+      switch (named(`Fun, scope)) {
+      | [] => []
+      | fns => [(3, map2(sp("%s(%s)"), oneof_list(fns), leaf(scope)))]
+      };
+    depth <= 0
+      ? leaf(scope)
+      : oneof_weighted([(2, leaf(scope)), ...calls] @ compound());
+  }
+  /* These give a binding without its `in`, and what it adds to the scope. */
+  and value = (scope, depth) => {
+    let* (x, y) = oneof_list([("x", "y"), ("y", "x"), ("f", "x")]);
+    let* t = typ(scope);
+    let* def = int(scope, depth);
+    /* In a function, the only calls of it are the one written here. */
+    let* in_fun =
+      int(bind([(`Int, y)], bind([(`Itself, x)], scope)), depth);
+    let* (pat, def) =
+      oneof_weighted([
+        (2, return((x, def))),
+        (1, return((sp("%s : %s", x, t), def))),
+        (1, return((sp("(%s, %s)", x, y), sp("(%s, %s)", def, def)))),
+        (
+          4,
+          {
+            let* body =
+              oneof_list([
+                in_fun,
+                sp("if %s < 1 then 0 else %s(%s - 1) + %s", y, x, y, in_fun),
+              ]);
+            oneof_list([
+              (x, sp("fun %s -> %s", y, body)),
+              (sp("%s : Int -> Int", x), sp("fun %s -> %s", y, body)),
+              (sp("%s(%s)", x, y), body),
+              (sp("%s(%s : %s): Int", x, y, t), body),
+            ]);
+          },
+        ),
+      ]);
+    let added =
+      String.is_prefix(pat, ~prefix="(")
+        ? [(`Int, x), (`Int, y)]
+        : String.is_prefix(def, ~prefix="fun")
+          || String.is_prefix(pat, ~prefix=x ++ "(")
+            ? [(`Fun, x)] : [(`Int, x)];
+    return((sp("let %s = %s", pat, def), added));
+  };
+  let alias = scope => {
+    let* t = oneof_list(["T", "U"]);
+    let+ def = typ(bind([(`Itself, t)], scope));
+    (sp("type %s = %s", t, def), [(`Type, t)]);
+  };
+  let quoted = scope => {
+    let* x = oneof_list(["$x", "$y"]);
+    let+ operand = oneof_list(["1", ...named(`Quoted, scope)]);
+    (sp("let %s = of_alfa_exp %s + 2 end", x, operand), [(`Quoted, x)]);
+  };
+  /* Bindings one after the other, and all that they add */
+  let rec sequence = (n, one, scope) =>
+    n <= 0
+      ? return(([], []))
+      : {
+        let* (first, added) = one(scope);
+        let+ (rest, added') = sequence(n - 1, one, bind(added, scope));
+        ([first, ...rest], bind(added', added));
+      };
+  let member = scope =>
+    oneof_weighted([(3, value(scope, 1)), (1, alias(scope))]);
+  let modul = scope => {
+    let* m = oneof_list(["M", "N"]);
+    let* n = int_range(1, 3);
+    let+ (members, added) = sequence(n, member, scope);
+    (
+      sp("module %s = { %s }", m, String.concat(~sep="; ", members)),
+      [
+        (`Itself, m),
+        ...List.map(added, ~f=((use, x)) => (use, m ++ "." ++ x)),
+      ],
+    );
+  };
+  let top = scope =>
+    oneof_weighted([
+      (4, value(scope, 2)),
+      (2, modul(scope)),
+      (1, alias(scope)),
+      (1, quoted(scope)),
+    ]);
+  let* n = int_range(1, 4);
+  let* (bindings, scope) = sequence(n, top, []);
+  let* result = int(scope, 2);
+  let+ quotes =
+    list_size(
+      int_range(0, 1),
+      oneof_list(["1", ...named(`Quoted, scope)])
+      |> map(sp("of_alfa_exp %s end")),
+    );
+  String.concat(List.map(bindings, ~f=b => b ++ " in "))
+  ++ sp("(%s)", String.concat(~sep=", ", [result, ...quotes]));
+};

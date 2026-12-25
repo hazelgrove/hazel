@@ -7,29 +7,35 @@ let subtree_of:
     ~of_body: bool
   ) =>
   Language.Statics.Map.t;
-let get_refs_to:
-  (Language.Statics.Info.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-  Language.CoCtx.t;
-let get_refs_to_after_pattern_edit:
+/* The names a pattern binds, and where. PARAMS: a function's parameters too. */
+let binders_of: (~params: bool, Language.Statics.Info.t) => Language.Binding.s;
+/* A binder before an edit of its pattern, if there was one, and after. */
+type renaming = {
+  old: option(Language.Binding.t),
+  by: Language.Binding.t,
+};
+/* Writes the new names at the uses of the old binders, which are those in the
+   statics from before the edit. */
+let rename_uses:
+  (~before: Language.Statics.Map.t, list(renaming), Zipper.t) => Zipper.t;
+/* The message for a renaming of a module's member that would add or take away
+   another one, or break its uses outside the module. EXPORTED are the binders
+   of its pattern that are members, and OTHERS the names of the other members. */
+let member_refusal:
   (
-    ~pre_edit_let_info: Language.Statics.Info.t,
-    ~post_edit_let_info: Language.Statics.Info.t,
-    Language.Id.Map.t(Language.Statics.Info.t)
+    ~before: Language.Statics.Map.t,
+    ~after: Language.Statics.Map.t,
+    ~others: list(string),
+    ~exported: Language.Binding.s,
+    renaming
   ) =>
-  Language.CoCtx.t;
-let get_var_names_from_pat: Language.Statics.Info.t => list(string);
-let name_occurs_within:
+  option(string);
+/* The message for a renaming after which a use refers to another binding than
+   before it, given the statics of both programs. */
+let capture:
   (
-    ~root_id: Language.Id.t,
-    ~info_map: Language.Id.Map.t(Language.Statics.Info.t),
-    string
+    ~before: Language.Statics.Map.t,
+    ~after: Language.Statics.Map.t,
+    renaming
   ) =>
-  bool;
-let update_use_sites_of_pat:
-  (
-    ~z: Zipper.t,
-    ~co_ctx: Language.CoCtx.t,
-    ~old_names: list(string),
-    ~new_names: list(string)
-  ) =>
-  Zipper.t;
+  option(string);
