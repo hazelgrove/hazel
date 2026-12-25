@@ -426,7 +426,9 @@ and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
 };
 
 /* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
+   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID.
+   The tuple of labeled_tuple_exp has the module's ID already, but as its second
+   one, and the elaboration of the whole module needs it first. */
 let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
