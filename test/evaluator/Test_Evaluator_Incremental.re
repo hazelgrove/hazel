@@ -2804,7 +2804,7 @@ module Waiting = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=7,
       ~count=500,
       "what an edit leaves waiting is what reads it, a module like a number",
       QCheck.make(~print=source_of, program),

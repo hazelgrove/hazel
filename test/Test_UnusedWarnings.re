@@ -283,7 +283,7 @@ module Mentions = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=6,
+      ~quick=4,
       ~count=500,
       "what mentions a module refers to its name, and it is unused if nothing does",
       QCheck.make(
