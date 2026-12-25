@@ -30,3 +30,8 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
+
+/* Whether a value that a cast to `first` leaves as it is may be lifted by one to
+   `last`, though the two types meet. A constructor with an argument then has the
+   type `last`, and not what the two say together. */
+let lifts_after_all: (~first: Typ.t, ~last: Typ.t) => bool;

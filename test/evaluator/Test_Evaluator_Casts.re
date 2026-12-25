@@ -512,8 +512,10 @@ let rec same_value = (v1: value, v2: value): bool =>
   };
 
 /* The type each constructor in a value keeps says at least what the value's
-   type [ty] says of it. */
-let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
+   type [ty] says of it. With [argument_recast], one with an argument need not: it
+   has the type its argument was last cast to (Ascriptions.refinement). */
+let rec keeps_type = (~argument_recast: bool, e: Exp.t, ty: Typ.t): bool => {
+  let keeps_type = keeps_type(~argument_recast);
   let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
   switch (
     e.term,
@@ -532,7 +534,7 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       ),
       Some(Sum(entries)),
     ) =>
-    precise(kept)
+    (argument_recast || precise(kept))
     && (
       switch (ConstructorMap.get_entry(c, entries)) {
       | Some(Some(ty)) => keeps_type(e, ty)
@@ -574,7 +576,7 @@ let holds = (p: program): bool => {
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
   QCheck.assume(!has_implicit_typfun(elab));
   let result = Test_Evaluator_Prelude.evaluate(elab);
-  let keeps = given => {
+  let normalized = given => {
     let (ctx, ty) =
       Test_Statics_TypeLoops.annotation(
         Printf.sprintf(
@@ -583,7 +585,19 @@ let holds = (p: program): bool => {
           print(given),
         ),
       );
-    keeps_type(result, Typ.normalize(ctx, ty));
+    Typ.normalize(ctx, ty);
+  };
+  let keeps_all = () => {
+    let given = List.map(given_types(p), ~f=normalized);
+    /* A cast between two of the types may lift what the first leaves as it is:
+       a constructor's argument is then cast to the second, and only the last of
+       all the types is sure to be kept. */
+    let argument_recast =
+      List.exists(List.cartesian_product(given, given), ~f=((first, last)) =>
+        Ascriptions.lifts_after_all(~first, ~last)
+      );
+    List.for_all(given, ~f=keeps_type(~argument_recast, result))
+    && keeps_type(~argument_recast=false, result, normalized(last_type(p)));
   };
   let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
@@ -635,7 +649,7 @@ let holds = (p: program): bool => {
     QCheck.Test.fail_reportf("another value: %s", shown())
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
     QCheck.Test.fail_reportf("not of the last type: %s", shown())
-  | Some(Value(_)) when !List.for_all(given_types(p), ~f=keeps) =>
+  | Some(Value(_)) when !keeps_all() =>
     QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
   | Some(Value(_)) => true
   };
