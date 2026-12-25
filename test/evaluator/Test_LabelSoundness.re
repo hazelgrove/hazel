@@ -2476,7 +2476,7 @@ let tests = (
     ),
     law(
       "Nor does any program of the generator the properties share",
-      ~count=120,
+      ~count=150,
       ~enough=6,
       ~print=Fn.id,
       Gen.map(

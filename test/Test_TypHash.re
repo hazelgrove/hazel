@@ -166,7 +166,7 @@ let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
-      ~count=500,
+      ~count=625,
       QCheck.pair(
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
         QCheck_Util.arb_typ(~minimal_idents=true, 5),

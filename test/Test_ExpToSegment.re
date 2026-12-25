@@ -2182,7 +2182,7 @@ let roundtrip_projector_tests = (
 let arb_segment_fixpoint =
   QCheck.Test.make(
     ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
-    ~count=50,
+    ~count=63,
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     exp => {
       let text =
@@ -2248,7 +2248,7 @@ let arb_perturbed_fixpoint =
   QCheck.Test.make(
     ~name=
       "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",
-    ~count=50,
+    ~count=63,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
       QCheck.nat_small,

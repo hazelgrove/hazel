@@ -1553,7 +1553,7 @@ let diff_tests = (
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
         ~name="diff identity",
-        ~count=1000,
+        ~count=1250,
         QCheck_Util.arb_typ(~minimal_idents=true, 7),
         typ =>
         List.is_empty(Typ.diff(typ, typ))

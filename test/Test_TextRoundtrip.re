@@ -214,7 +214,7 @@ let render_exp_as_text = (exp: Language.Exp.t): string =>
 let arb_exp_roundtrip =
   QCheck.Test.make(
     ~name="TextRoundtrip: parser-canonical exp text round-trips",
-    ~count=50,
+    ~count=63,
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     exp => {
       let text = render_exp_as_text(exp);

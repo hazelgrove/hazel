@@ -12,7 +12,7 @@ let is_known_statics_failure = msg =>
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
     ~name="Statics does not crash",
-    ~count=10000,
+    ~count=12500,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (statics(exp)) {
@@ -104,7 +104,7 @@ let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
 let qcheck_elaboration_preserves_type =
   QCheck.Test.make(
     ~name="Elaboration preserves type",
-    ~count=1000,
+    ~count=1250,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
       check_elaboration_preserves_type(exp);
@@ -208,7 +208,7 @@ let differing_subs =
 let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
+    ~count=12500,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
       check_no_violations(
@@ -287,7 +287,7 @@ let elab_ids_outside_user_term =
 let qcheck_elab_term_ids_in_user_term =
   QCheck.Test.make(
     ~name="Every elab_term is rooted at a user-term id",
-    ~count=1000,
+    ~count=1250,
     QCheck_Util.arb_exp(~minimal_idents=true, 40),
     exp => {
       check_no_violations(

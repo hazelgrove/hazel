@@ -144,7 +144,7 @@ let menhir_maketerm_equivalent_test =
 let qcheck_menhir_maketerm_equivalent_test =
   QCheck.Test.make(
     ~name="Menhir and maketerm are equivalent",
-    ~count=1000,
+    ~count=1250,
     QCheck_Util.arb_exp(~minimal_idents=false, 7),
     core_exp =>
     QCheck_Util.outside_menhir_grammar(core_exp)

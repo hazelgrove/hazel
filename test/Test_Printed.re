@@ -89,7 +89,7 @@ let normal_form_tests = [
     ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="the form of a term is a normal form",
-      ~count=300,
+      ~count=375,
       QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
       ((e, seed)) =>
       is_normal_form(Exp(e))

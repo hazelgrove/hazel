@@ -6,7 +6,7 @@ open Poly;
 let qcheck_evaluator_does_not_crash_test =
   QCheck.Test.make(
     ~name="Evaluator does not crash",
-    ~count=10000,
+    ~count=12500,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (
@@ -128,7 +128,7 @@ let qcheck_stepper_confluence_disabled =
         QCheck_alcotest.to_alcotest(
           QCheck.Test.make(
             ~name="Evaluator and stepper are consistent",
-            ~count=1000,
+            ~count=1250,
             QCheck_Util.arb_exp(~minimal_idents=true, 10),
             uexp => {
               check_evaluator_stepper_consistent(
@@ -277,7 +277,7 @@ let check_pattern_equivalence =
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
-    ~count=1000,
+    ~count=1250,
     QCheck_Util.arb_exp_and_typ(~minimal_idents=true, ~exp=40, ~typ=10),
     ((e, typ)) => {
       check_pattern_equivalence(~require_comparison=false, e, typ);
@@ -514,7 +514,7 @@ let qcheck_cast_to_alias_test =
 let qcheck_preservation_test =
   QCheck.Test.make(
     ~name="Preservation of types",
-    ~count=10000,
+    ~count=12500,
     QCheck_Util.arb_exp(~minimal_idents=true, 10),
     uexp => {
     switch (
@@ -757,7 +757,7 @@ let check_incremental_against_fresh_after_edit =
 let qcheck_incremental_matches_fresh_after_edit =
   QCheck.Test.make(
     ~name="Incremental eval agrees with fresh eval after a literal edit",
-    ~count=2000,
+    ~count=2500,
     QCheck.pair(
       QCheck.nat_small,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),

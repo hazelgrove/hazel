@@ -113,7 +113,7 @@ let arb_fuzzed = {
 let qcheck_fuzz_test =
   QCheck.Test.make(
     ~name="Menhir and MakeTerm agree on whitespace-fuzzed text",
-    ~count=300,
+    ~count=375,
     arb_fuzzed,
     ((txt, choices)) => {
       let fuzzed = fuzz_whitespace(choices, txt);

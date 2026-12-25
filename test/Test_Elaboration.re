@@ -1078,12 +1078,12 @@ in 1|},
        larger terms, with labels that meet the variables and one another. */
     does_not_crash(
       ~name="Elaboration does not crash",
-      ~count=10000,
+      ~count=12500,
       QCheck_Util.arb_exp(~minimal_idents=true, 50),
     ),
     does_not_crash(
       ~name="Elaboration does not crash on any form",
-      ~count=1000,
+      ~count=1250,
       QCheck_Util.arb_exp_full(),
     ),
     /* `true` makes the pattern refutable: coverage, which must accept the

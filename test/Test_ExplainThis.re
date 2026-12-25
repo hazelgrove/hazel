@@ -24,7 +24,7 @@ let statics = term =>
 let qcheck_explainthis_does_not_crash =
   QCheck.Test.make(
     ~name="ExplainThis.decide does not crash",
-    ~count=1000,
+    ~count=1250,
     QCheck_Util.arb_exp(~minimal_idents=true, 12),
     exp => {
     /* Statics failures are out of scope; we only assert that ExplainThis
