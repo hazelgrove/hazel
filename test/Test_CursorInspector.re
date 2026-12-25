@@ -1668,6 +1668,31 @@ let tests = (
       },
     ),
     test_case(
+      "an invalid type name is said to be one, as a small letter is fine",
+      `Quick,
+      () => {
+        let src = "type 1a = Int in 1";
+        let info =
+          find(infos(src), ~f=info =>
+            Sort.equal(Info.sort_of(info), TPat) && Info.is_error(info)
+          );
+        let text =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, info));
+        check(
+          bool,
+          src ++ ": " ++ text,
+          true,
+          in_order(["Not a valid type name"], text),
+        );
+        check(
+          bool,
+          "type a = Int in 1",
+          false,
+          List.exists(infos("type a = Int in 1"), ~f=Info.is_error),
+        );
+      },
+    ),
+    test_case(
       "an alias's name and its whole head show one kind",
       `Quick,
       () => {

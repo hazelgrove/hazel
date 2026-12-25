@@ -4415,7 +4415,7 @@ and utyp_to_ty_and_info_map =
     : (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~only_type, ~ctx, ~ancestors, utyp, m);
   let ty =
-    Kinding.erase_kind_errors(ctx, info.user_term)
+    Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, info.user_term)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
 }
@@ -4454,7 +4454,13 @@ and resolved_utyp_to_info_map =
     };
   };
   /* What a part of the type as written is, for a message about it. */
-  let shape = ty => MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, ty));
+  let shape = (m, ty) =>
+    MatchedTyp.head(
+      ctx,
+      Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, ty),
+    );
+  /* The kind of this type, from those recorded in [m] of its parts. */
+  let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
   let status_for_node =
@@ -4463,6 +4469,7 @@ and resolved_utyp_to_info_map =
         ~typ_kind: TypKind.t,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         utyp: Typ.t,
+        m: Map.t,
       )
       : (list(Mark.t), option(Message.ok_typ)) => {
     let ok = (o: Message.ok_typ): (list(Mark.t), option(Message.ok_typ)) => {
@@ -4477,7 +4484,7 @@ and resolved_utyp_to_info_map =
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdProjection(pty, l),
       ) =>
-      switch (shape(pty), l.term) {
+      switch (shape(m, pty), l.term) {
       | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
@@ -4513,7 +4520,7 @@ and resolved_utyp_to_info_map =
                 | Prod(_) => None
                 /* Only a tuple type has entries, so a type of any other form
                    is what the message has to name. */
-                | _ => Some(shape(utyp))
+                | _ => Some(shape(m, utyp))
                 },
               label:
                 switch (l.term) {
@@ -4531,7 +4538,7 @@ and resolved_utyp_to_info_map =
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdExtension(t1, t2),
       ) =>
-      switch (Typ.tuple_type(shape(t1)), Typ.tuple_type(shape(t2))) {
+      switch (Typ.tuple_type(shape(m, t1)), Typ.tuple_type(shape(m, t2))) {
       | (Entries(t1s), Entries(t2s)) =>
         switch (Typ.product_extension(t1s, t2s)) {
         | Some(whnormalized) =>
@@ -4568,7 +4575,7 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (shape(utyp)) {
+      switch (shape(m, utyp)) {
       | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
       | ty_n => err(TypWantProduct(ty_n))
       }
@@ -4636,7 +4643,7 @@ and resolved_utyp_to_info_map =
       | TypKind.Arrow(expected, _) =>
         /* The callee's result, abstracted over any deferred slots,
            whatever kinds the supplied arguments have (marked there). */
-        let applied = TypKind.apply_slots_kind(fn_kind, slot_kinds);
+        let applied = typ_kind;
         let n_expected = List.length(expected);
         let n_actual = List.length(slot_kinds);
         if (n_expected != n_actual) {
@@ -4710,7 +4717,7 @@ and resolved_utyp_to_info_map =
       (
         ~expects=expects,
         ~utyp=utyp,
-        ~typ_kind: TypKind.t,
+        ~typ_kind=kind(m),
         ~marks: list(Mark.t),
         ~message: option(Message.t),
         ~warnings=[],
@@ -4742,13 +4749,13 @@ and resolved_utyp_to_info_map =
   let add =
       (
         ~expects=expects,
-        ~typ_kind: TypKind.t,
+        ~typ_kind=kind(m),
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
       ) => {
     let (marks, ok_msg) =
-      status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp);
+      status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp, m);
     add_with_status(
       ~expects,
       ~typ_kind,
@@ -4774,24 +4781,17 @@ and resolved_utyp_to_info_map =
   switch (term) {
   /* Whatever the form: only this node's info can be read (see
      any_to_info_map). */
-  | _ when only_type => add(~typ_kind=TypKind.Unknown, m)
+  | _ when only_type => add(m)
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) =
       multi(~only_type, ~ctx, ~ancestors=ancestors_inclusive, m, tms);
-    add(~typ_kind=TypKind.Unknown, m);
-  | Unknown(_) => add(~typ_kind=TypKind.Unknown, m)
+    add(m);
+  | Unknown(_) => add(m)
   | DrvQuoteTy(_)
-  | Atom(_) => add(~typ_kind=TypKind.Type, m)
-  | Var(name) =>
-    /* Names are resolved in this function's status rules */
-    let typ_kind =
-      switch (Ctx.lookup_tvar_typ_kind(ctx, name)) {
-      | Some(kind) => kind
-      | None when Ctx.is_base_typ(name) => TypKind.Type
-      | None => TypKind.Unknown
-      };
-    add(~typ_kind, m);
-  | List(t) => add(~typ_kind=TypKind.Type, go(t, m) |> snd)
+  | Atom(_)
+  /* Names are resolved in this function's status rules */
+  | Var(_) => add(m)
+  | List(t) => add(go(t, m) |> snd)
   | Parens(t)
   | Projector(_, t) =>
     switch (expects) {
@@ -4800,7 +4800,6 @@ and resolved_utyp_to_info_map =
     | ProductExpected =>
       let (inner_info, m) = go(~expects, t, m);
       add_with_status(
-        ~typ_kind=inner_info.typ_kind,
         ~marks=inner_info.marks,
         ~message=inner_info.message,
         m,
@@ -4811,13 +4810,13 @@ and resolved_utyp_to_info_map =
          variants; analyze the inner type as a normal type and let
          `status_for_node` report `TypWantConstructorFoundType` on the
          wrapper. */
-      let (inner_info, m) = go(t, m);
-      add(~typ_kind=inner_info.typ_kind, m);
+      let m = go(t, m) |> snd;
+      add(m);
     }
   | Arrow(t1, t2) =>
     let m = go(t1, m) |> snd;
     let m = go(t2, m) |> snd;
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | TypParamAp(t1, t2) =>
     /* The callee `t1` isn't in `TypeExpected` position — its kind
        is constrained by the enclosing `TypParamAp`, not required
@@ -4838,34 +4837,27 @@ and resolved_utyp_to_info_map =
             m,
           )
         : m;
-    let (arg_info, m) = go(t2, m);
+    let m = go(t2, m) |> snd;
     /* A deferred slot (`_`) is None: it has no kind of its own to
        check, and makes the application a type function. */
-    let slot_kind = (slot: Typ.t, info: option(Info.typ)) =>
-      TypDeferral.is_deferral(slot)
-        ? None
-        : Some(
-            Option.value_map(info, ~default=TypKind.Unknown, ~f=info =>
-              info.typ_kind
-            ),
-          );
     let slot_kinds =
-      switch (TypDeferral.group(t2)) {
-      | Some(ts) =>
-        List.map(ts, ~f=t => slot_kind(t, Map.lookup_typ(Typ.rep_id(t), m)))
-      | None => [slot_kind(t2, Some(arg_info))]
-      };
+      List.map(TypDeferral.slots(t2), ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? None
+          : Some(
+              Option.value(Map.kind_of(m, slot), ~default=TypKind.Unknown),
+            )
+      );
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
        mark, so `Result(Option, _)(Int)` is not marked again. */
-    let typ_kind = TypKind.apply_slots_kind(fn_kind, slot_kinds);
-    add(~typ_kind, ~ap_kinds=(fn_kind, slot_kinds), m);
+    add(~ap_kinds=(fn_kind, slot_kinds), m);
   | TypTuple(ts) =>
     /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the
        node itself is checked at its parent's site. Recurse so each
        element gets its own kind info. */
     let m = map_m(t => go(t), ts, m) |> snd;
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | Prod(ts) =>
     let first_labels = LabeledTupleStaticsHelpers.first_labels(ts);
     let m =
@@ -4896,10 +4888,11 @@ and resolved_utyp_to_info_map =
           go(TupleEntry.value(entry), m) |> snd;
         },
       );
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | ProdProjection(t, label) =>
+    let m = go(~expects=ProductExpected, t, m) |> snd;
     let entries =
-      switch (Typ.tuple_type(shape(t))) {
+      switch (Typ.tuple_type(shape(m, t))) {
       | Entries(ts) => Some(ts)
       | MayBeTuple
       | NoTuple => None
@@ -4951,22 +4944,19 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> (((_, _, m)) => m);
-    let m = go(~expects=ProductExpected, t, m) |> snd;
-    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
-    add(~typ_kind, m);
+    add(m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
     let m = go(~expects=ProductExpected, t2, m) |> snd;
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | Deferral =>
     /* It stands for the type argument supplied later, of kind `Type`. */
     add_with_status(
-      ~typ_kind=TypKind.Type,
       ~marks=[],
       ~message=Some(Message.TypOk(Message.Kind(TypKind.Type))),
       m,
     )
-  | Label(_) => add(~typ_kind=TypKind.Type, m)
+  | Label(_) => add(m)
   | Sum(variants) =>
     let (m, _) =
       List.fold_left(
@@ -4980,7 +4970,7 @@ and resolved_utyp_to_info_map =
         ~init=(m, []),
         variants,
       );
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | Poly(utpat, tbody) =>
     /* `utpat` may be a single binder (`Var`) or `TPat.Tuple([…])`
        representing `poly a, b, … -> body`. The binder's own info shows
@@ -5015,7 +5005,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | TypAbs(utpat, tbody) =>
     let m =
       utpat_to_info_map(
@@ -5037,7 +5027,7 @@ and resolved_utyp_to_info_map =
         ~init=ctx,
         TPat.binders_of(utpat),
       );
-    let (body_info, m) =
+    let m =
       resolved_utyp_to_info_map(
         ~only_type,
         tbody,
@@ -5049,11 +5039,9 @@ and resolved_utyp_to_info_map =
            its own kind, so don't re-flag it here. */
         ~expects=AnyKindExpected,
         m,
-      );
-    let n = List.length(TPat.binders_of(utpat));
-    let typ_kind =
-      TypKind.arrows(List.init(n, ~f=_ => TypKind.Type), body_info.typ_kind);
-    add(~typ_kind, m);
+      )
+      |> snd;
+    add(m);
   | ProofOf(e) =>
     let (_, _, m) =
       uexp_to_info_map(
@@ -5064,11 +5052,12 @@ and resolved_utyp_to_info_map =
         e,
         m,
       );
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   | Rec(utpat, tbody) =>
     /* The kind of the body, whatever is expected here: the `rec` is marked
-       if it is not the kind it should have, and its body is not again. */
-    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
+       if it is not the kind it should have, and its body is not again. Its
+       variable has it too, so it is found before the body is gone through. */
+    let typ_kind = kind(m);
     switch (TPat.tyvar_of_utpat(utpat)) {
     | Some(name) =>
       let m =
@@ -5140,7 +5129,7 @@ and resolved_utyp_to_info_map =
         ~init=m,
         items,
       );
-    add(~typ_kind=TypKind.Type, m);
+    add(m);
   };
 }
 and utpat_to_info_map =
