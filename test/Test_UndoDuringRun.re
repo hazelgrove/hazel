@@ -396,5 +396,139 @@ let tests = (
         );
       })
     ),
+    /* Restoring a last_known_good snapshot captured while a run was pending
+       must cancel the worker so the restored cell re-asks instead of staying
+       pending forever. */
+    test_case(
+      "RestoreLastKnownGood re-asks an abandoned pending run", `Quick, () =>
+      Test_WorkerServer.Loop.with_client((~receive) => {
+        open Js_of_ocaml;
+        let model =
+          ref(
+            CrashHandling.Model.{
+              model: {
+                current: mk_model(),
+                future_log: [],
+                past_log: [],
+                replay_messages: [],
+                replay_toggle: false,
+              },
+            },
+          );
+        let scheduled = Queue.create();
+        let apply_one = action => {
+          let schedule_action = Queue.enqueue(scheduled);
+          let updated =
+            CrashHandling.Update.update(
+              ~import_log=_ => (),
+              ~get_log_and=_ => (),
+              ~schedule_action,
+              action,
+              model^,
+            );
+          model :=
+            CrashHandling.Update.calculate(
+              ~schedule_action,
+              ~is_edited=updated.is_edit,
+              ~dynamics=true,
+              model^,
+              updated.model,
+            );
+        };
+        let rec settle = () =>
+          switch (Queue.dequeue(scheduled)) {
+          | Some(action) =>
+            apply_one(action);
+            settle();
+          | None => ()
+          };
+        let act = action => {
+          apply_one(action);
+          settle();
+        };
+        let run = n => {
+          for (_ in 1 to n) {
+            if (Test_WorkerServer.Loop.queued^ > 0) {
+              Test_WorkerServer.Loop.run_slice();
+            };
+          };
+          receive();
+          settle();
+        };
+        let finish = () => {
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle();
+        };
+        let cell_status = () =>
+          switch (model^.model.current.current.editors) {
+          | Scratch(m) =>
+            switch (List.nth_exn(m.scratchpads, m.current).kind) {
+            | Code({ editor, _ }) =>
+              switch (Util.Calc.get_value(editor.result.result)) {
+              | ResultOk({ result: { term: Atom(Int(n)), _ }, _ }) =>
+                Bigint.to_string(n)
+              | ResultOk(_) => "another value"
+              | ResultFail(_) => "failed"
+              | ResultPending(_) => "pending"
+              }
+            | Drv(_) => fail("a derivation slide")
+            }
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("not in Scratch mode")
+          };
+        let doc = Js.Unsafe.get(Js.Unsafe.global, "document");
+        let orig_get_by_id = Js.Unsafe.get(doc, "getElementById");
+        Exn.protect(
+          ~f=
+            () => {
+              act(insert("1"));
+              act(Editors(Scratch(RefreshStatics)));
+              run(1);
+              check(
+                string,
+                "pending before snapshot",
+                "pending",
+                cell_status(),
+              );
+              Js.Unsafe.set(
+                doc,
+                "getElementById",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(_ =>
+                    Js.Unsafe.obj([|
+                      ("style", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+                    |])
+                  ),
+                ),
+              );
+              ignore(
+                CrashHandling.View.view(
+                  ~get_log_and=_ => (),
+                  ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+                  model^,
+                ),
+              );
+              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
+              act(insert("2"));
+              act(Editors(Scratch(RefreshStatics)));
+              finish();
+              check(string, "new edit finished", "12", cell_status());
+              act(Globals(RestoreLastKnownGood));
+              finish();
+              check(string, "restored cell evaluated", "1", cell_status());
+            },
+          ~finally=
+            () => {
+              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
+              CrashHandling.current_exception := None;
+              CodeWithStatics.StaticsDebounce.timer_id := None;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
+            },
+        );
+      })
+    ),
   ],
 );
