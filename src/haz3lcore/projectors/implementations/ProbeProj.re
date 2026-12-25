@@ -2655,25 +2655,13 @@ module M: Projector = {
       set_drawer_mode(model, info, b);
     | SetFold(key, b) => {
         ...model,
-        folds: [
-          (key, b),
-          ...List.Assoc.remove(
-               model.folds,
-               ~equal=ValueOutline.equal_path,
-               key,
-             ),
-        ],
+        folds:
+          List.Assoc.add(model.folds, key, b, ~equal=ValueOutline.equal_path),
       }
     | ShowItems(key, n) => {
         ...model,
-        shown: [
-          (key, n),
-          ...List.Assoc.remove(
-               model.shown,
-               ~equal=ValueOutline.equal_path,
-               key,
-             ),
-        ],
+        shown:
+          List.Assoc.add(model.shown, key, n, ~equal=ValueOutline.equal_path),
       }
     /* the usual size is None, so that one set back leaves no trace */
     | SetDrawerRows(rows) => {
