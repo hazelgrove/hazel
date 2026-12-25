@@ -722,6 +722,14 @@ let binding_tests = [
           exp_where(infos("string_length"), is_var("string_length")),
         ),
       );
+      check(
+        option(id),
+        "a filter's metavariable",
+        None,
+        Info.get_binding_site(
+          exp_where(infos("let $v = 0 in pause $v in 1"), is_var("$v")),
+        ),
+      );
     },
   ),
   test_case(

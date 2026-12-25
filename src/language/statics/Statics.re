@@ -178,25 +178,26 @@ and drv_to_info_map =
   let rec go = (drv: Drv.Any.t, m, ~sort: DrvSort.t) => {
     let add = info => add_info(Drv.Any.ids(drv), InfoDrv(info));
     let info = DrvInfo.derived(drv, ~ancestors, ~sort);
-    let add_quote = (x, m) =>
-      switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
-          when DrvSort.equal(sort, s) =>
-        m |> add(info)
-      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
-      | Some({ typ, _ }) =>
-        m
-        |> add({
-             ...info,
-             status: InHole(VarNoJoin(sort, typ)),
-           })
-      | None =>
-        m
-        |> add({
-             ...info,
-             status: InHole(FreeVar),
-           })
-      };
+    let add_quote = (x, m) => {
+      let quoted = Ctx.lookup_var(ctx, x);
+      let status: DrvInfo.status =
+        switch (quoted) {
+        | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
+            when DrvSort.equal(sort, s) =>
+          info.status
+        | Some({ typ: { term: Unknown(_), _ }, _ }) => info.status
+        | Some({ typ, _ }) => InHole(VarNoJoin(sort, typ))
+        | None => InHole(FreeVar)
+        };
+      add(
+        {
+          ...info,
+          status,
+          quotes: Option.map(quoted, ~f=({ id, _ }) => id),
+        },
+        m,
+      );
+    };
     let add = add(info);
     switch (drv) {
     | Exp(exp) =>

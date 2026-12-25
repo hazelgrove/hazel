@@ -532,19 +532,25 @@ let typ_is_constructor_expected = t =>
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
+  /* A filter's $e and $v stand for any expression or value: statics does not
+     look them up, so its co_ctx, the variables used, does not have them. */
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, co_ctx, _ }) =>
     let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) || !CoCtx.has_any(co_ctx, [name])
+      ? None : Some(entry.id);
+  /* A capitalized name may be a module's. As in Statics, the most recent
+     binding of the name wins, whether of a constructor or a variable. */
+  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
+    let* entry =
+      switch (Ctx.shadowing_var(ctx, name)) {
+      | Some(_) as module_ => module_
+      | None => Ctx.lookup_ctr(ctx, name)
+      };
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ })
+  /* In a pattern the name is always a constructor's. */
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
-    switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
-      /* Fallback: capitalized names (modules) parse as Constructor
-         but bind as VarEntry via the Constructor-to-Var fallback */
-      let* entry = Ctx.lookup_var(ctx, name);
-      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-    }
+    let* entry = Ctx.lookup_ctr(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   /* A Var where a constructor is expected is that constructor's own
      binding site in a sum, not a reference to a type variable */
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
@@ -553,7 +559,99 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | _ => None
+  | InfoDrv({ quotes, _ }) => quotes
+  /* The binders are not uses, and the other forms are not names. A livelit's
+     name is one, but livelits are built in and have no binding site. */
+  | InfoExp({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+            Deferral(_) |
+            Undefined |
+            Atom(_) |
+            DrvQuote(_) |
+            ListLit(_) |
+            Fun(_) |
+            TypFun(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Dot(_) |
+            LivelitName(_) |
+            Let(_) |
+            Theorem(_) |
+            ProofObject(_) |
+            Forall(_) |
+            FixF(_) |
+            TyAlias(_) |
+            Use(_) |
+            Ap(_) |
+            TypAp(_) |
+            DeferredAp(_) |
+            If(_) |
+            Seq(_) |
+            Test(_) |
+            HintedTest(_) |
+            Filter(_) |
+            Closure(_) |
+            Parens(_) |
+            Projector(_) |
+            Cons(_) |
+            ListConcat(_) |
+            UnOp(_) |
+            BinOp(_) |
+            BuiltinFun(_) |
+            Match(_) |
+            TupleExtension(_) |
+            Asc(_) |
+            Module(_) |
+            ModuleExp(_),
+          _,
+        },
+      _,
+    })
+  | InfoPat({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | ListLit(_) |
+            Cons(_) |
+            Var(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Parens(_) |
+            Projector(_) |
+            Ap(_) |
+            Asc(_),
+          _,
+        },
+      _,
+    })
+  | InfoTyp({
+      user_term:
+        {
+          term:
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+            Prod(_) |
+            Label(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            ProofOf(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+          _,
+        },
+      _,
+    })
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 };
 
