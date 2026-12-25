@@ -558,14 +558,12 @@ let key_stopped = (~ctrl, ~meta, ~text_field): bool =>
     ~text_field,
   );
 
-/* Keys held, a text field aimed at or not, and whether the key stays in
-   the box. Undo must reach the editor while a button or slider has focus;
-   a text field keeps its own. */
+/* Only that the box carries HazelDOM.keep_keys; which keys it keeps is
+   tested in Test_HazelDOM. A plain key stays; undo on a control reaches
+   the editor. */
 let key_table: list((string, bool, bool, bool, bool)) = [
   ("a plain key", false, false, false, true),
   ("Ctrl+Z on a control", true, false, false, false),
-  ("Cmd+Z on a control", false, true, false, false),
-  ("Ctrl+Z in a text field", true, false, true, true),
 ];
 
 let key_tests =
