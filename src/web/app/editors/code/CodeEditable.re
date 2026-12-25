@@ -508,14 +508,14 @@ let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
   ),
 ];
 
-/* Decides whether the overlay has content (a prediction exists and the
+/* Decides whether the overlay has content (there is a cache and the
    deco is shown or evaluation is pending); the slot is kept either way. */
 let incr_eval_overlay_for =
-    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    (~incr_eval: option('a), ~show: bool, content: 'a => Node.t)
     : list(Node.t) =>
   incr_eval_overlay(
-    switch (predicted_reuse, show) {
-    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    switch (incr_eval, show) {
+    | (Some(incr_eval), true) => Some(content(incr_eval))
     | (Some(_), false)
     | (None, true)
     | (None, false) => None
@@ -674,8 +674,11 @@ module View = {
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
+        /* for a caller whose `inject` drops edits. Not the class read-only, which
+           turns on the browser's text selection beside Hazel's own */
+        ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
-        ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
+        ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
         ~expand_selection=?,
@@ -893,21 +896,21 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+    /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
     let incr_eval_deco =
       incr_eval_overlay_for(
-        ~predicted_reuse,
+        ~incr_eval,
         ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
-        predicted_reuse =>
+        incr_eval =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
-          predicted_reuse,
+          incr_eval,
         )
       );
     let overlays =
@@ -919,12 +922,13 @@ module View = {
     let code_view =
       CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
 
-    let loc = (e: Pointer.Event.t) =>
-      FontMetrics.get_goal(
+    let loc_and_side = (e: Pointer.Event.t) =>
+      FontMetrics.get_goal_and_side(
         ~font_metrics=globals.font_metrics,
         container_target(e.current_target),
         e.loc,
       );
+    let loc = e => fst(loc_and_side(e));
 
     /* Pointer modifier → optional chunkiness override for
      * Select(Resize(Point(...))). Alt on Mac / Ctrl on PC swaps to the
@@ -1024,6 +1028,7 @@ module View = {
         MouseState.pointerdown(loc(mouse));
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
+        let side = snd(loc_and_side(mouse));
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
@@ -1034,8 +1039,8 @@ module View = {
             signal(MakeActive),
             inject(Perform(Move(Point(loc(mouse), None)))),
           ]);
-        | 2 => inject(Perform(Select(Smart(2))))
-        | 3 => inject(Perform(Select(Smart(3))))
+        | 2 => inject(Perform(Select(Smart(2, side))))
+        | 3 => inject(Perform(Select(Smart(3, side))))
         | _ => failwith("THEN PERISH")
         };
       | _ => Effect.Ignore
@@ -1249,7 +1254,7 @@ module View = {
           @ (
             switch (edit_mode) {
             | ReadOnly => ["read-only"]
-            | Editable(_) => []
+            | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
           @ (display_line_numbers ? ["has-line-numbers"] : []),

@@ -44,11 +44,7 @@ module Selection: {
 let incr_eval_overlay:
   option(Virtual_dom.Vdom.Node.t) => list(Virtual_dom.Vdom.Node.t);
 let incr_eval_overlay_for:
-  (
-    ~predicted_reuse: option('a),
-    ~show: bool,
-    'a => Virtual_dom.Vdom.Node.t
-  ) =>
+  (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
   list(Virtual_dom.Vdom.Node.t);
 module View: {
   type event =
@@ -150,8 +146,9 @@ module View: {
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,

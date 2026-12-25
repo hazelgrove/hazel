@@ -42,11 +42,6 @@ module Namer: {
   let mk_name_from_mpat: Language.MPat.t => Language.Var.t;
   let mk_name: Language.Statics.Info.t => string;
 };
-module MoveOffWhitespaceHelper: {
-  let is_on_whitespace: Zipper.t => bool;
-  let move_to_non_whitespace:
-    (Zipper.t, Util.Direction.t) => option(Zipper.t);
-};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type node = HighLevelNodeMapModel.node;
 [@deriving (show({ with_path: false }), sexp, yojson)]
