@@ -4,22 +4,20 @@
 OCaml's warning 32 ("unused value declaration") is per-compilation-unit. A
 top-level `let` in a .re file with no accompanying .rei is part of that module's
 public interface, so the compiler cannot conclude it is unused -- another module
-might call it. Hazel has ~9 .rei files against ~485 .re, so essentially every
-top-level binding is exported and invisible to warning 32. No dune warning
-setting changes this, including the strict release profile CI gates on.
+might call it. Most of src/ now has interfaces, but the same gap applies to
+values exported there and to helpers in test/.
 
-This script closes that gap using ocaml-index, which dune already builds (the
-`@ocaml-index` alias is wired into the dev-helper, watch, test, test-quick and
-watch-test Makefile targets). Each library's index records occurrences located
-in its own files but keyed by the *defining* uid, which may belong to another
-library, so the union of all indexes is complete cross-library reference data.
+This script uses ocaml-index, which dune already builds. Each library's index
+records occurrences in its own files keyed by the defining uid. Reading them
+together lets a call in one library keep a definition in another alive.
 
     make dead-code
 
 THE PREDICATE
 
-    A uid is dead iff every recorded occurrence lies within the source span of
-    its own definition.
+    A uid is dead iff every real occurrence lies entirely within its definition.
+    For a wrapped qualified name the dump omits whitespace around dots.
+    Check the source across both endpoints, ignoring just that whitespace.
 
 The definition site and all self-recursive calls fall inside the span by
 construction, so a function whose only callers are itself is correctly reported.
@@ -40,11 +38,9 @@ WHAT THIS WILL NOT CATCH
   - Anything suppressed below, notably values reached through a
     signature-ascribed module (`module M: Sig = {...}` -- every *Proj.re looks
     like this) or passed to a functor.
-  - Modules that have a .rei. Those are deferred to the compiler, which reports
-    them correctly via warning 32 (a hard error in the release profile). Note
-    the converse when deleting by hand: a .rei declaration does NOT keep an
-    implementation alive as far as this tool is concerned, so removing a
-    reported definition from such a module means removing its declaration too.
+  - Modules with a .rei or .mli. Warning 32 can catch unused private
+    definitions. Exported values may have no clients, but removing one
+    would also change its interface.
   - Dead modules. This works at definition granularity; a module every one of
     whose members is used only by its siblings is invisible here.
 
@@ -111,6 +107,12 @@ PPX_NAME = re.compile(
     r"|^(t_of_sexp|t_of_yojson|of_yojson|to_yojson|all)$"
 )
 GENSYM = re.compile(r"__\d+_$")  # ppxlib temporaries: arg0__014_, sexp__010_
+
+# INSTRUCTORS.md tells instructors to copy these before registering the copy.
+EXERCISE_TEMPLATES = {
+    f"src/web/exercises/examples/Blank{kind}Exercise.ml"
+    for kind in ("Code", "Derivation", "Theorem")
+}
 
 ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
 # Copied into place by Makefile:29-35; they look orphaned but are not.
@@ -359,13 +361,9 @@ class Analyzer:
     def has_interface(self, path):
         """Does this module have a sibling .rei/.mli?
 
-        If so, defer to the compiler: warning 32 already reports unused values
-        in an interfaced module, and it is right where this tool is not. A
-        declaration in the interface is a use the index does not connect to the
-        implementation, and the interface may require values indirectly via
-        `include SOME_MODULE_TYPE` -- TableRenderer.rei does exactly that, which
-        made its 164-line `render` look like the single biggest finding in the
-        repo when it is required by RichProbe.RichProbe.
+        The declaration can have its own uid. Interfaces can also require
+        values indirectly via `include SOME_MODULE_TYPE`, as TableRenderer.rei
+        does for RichProbe.RichProbe.render.
         """
         stem = path.rsplit(".", 1)[0]
         return any(
@@ -533,7 +531,7 @@ class Analyzer:
                 and self.is_real(o)
             ]
             in_test = [o for o in uses if o.path.startswith("test/")]
-            if [o for o in uses if not o.path.startswith("test/")]:
+            if len(in_test) != len(uses):
                 continue
             area = "test" if path.startswith("test/") else "src"
             if area == "test" and uses:
@@ -545,6 +543,8 @@ class Analyzer:
             sup = []
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
+            if path in EXERCISE_TEMPLATES and name == "exercise":
+                sup.append("exercise-template")
             if self.has_interface(path):
                 sup.append("has-interface")
             filemod = os.path.basename(path).rsplit(".", 1)[0]
@@ -659,7 +659,10 @@ def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="See the module docstring for the predicate and its limitations.",
+        epilog="""An unreferenced name can still be required by a functor, an include,
+a ppx such as [@deriving], or code emitted as text (e.g. Tutorial.transition).
+Use --show-suppressed to inspect exclusions, including modules with interfaces
+and the blank exercise templates. See the module docstring for details.""",
     )
     ap.add_argument(
         "--no-build",

@@ -64,5 +64,23 @@ class Locations(unittest.TestCase):
                 self.assertIn("ocaml-index dump format changed", err.getvalue())
 
 
+class Suppressions(unittest.TestCase):
+    def test_only_the_blank_exercise_templates_are_suppressed(self):
+        for module, expected in [
+            ("BlankCodeExercise", ["exercise-template"]),
+            ("BlankDerivationExercise", ["exercise-template"]),
+            ("BlankTheoremExercise", ["exercise-template"]),
+            ("Ex_Example", []),
+        ]:
+            with self.subTest(module=module):
+                path = f"src/web/exercises/examples/{module}.ml"
+                occ = {module + ".0": {dead.Occurrence(path, 1, 4, 1, 12, "exercise")}}
+                analyzer = dead.Analyzer(occ, {module: [path]})
+                analyzer._src = {path: ["let exercise = 1"]}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([r["sup"] for r in rows], [expected])
+
+
 if __name__ == "__main__":
     unittest.main()
