@@ -998,6 +998,45 @@ let test_function_body_is_deferred = () => {
   );
 };
 
+/* The implicit typfun's body keeps the source Fun's id across the edit.
+ * Its specialized closure depends on the type argument at the call site. */
+let test_edit_type_application = () => {
+  let let_id = Id.mk();
+  let pat = Pat.fresh(Var("id"));
+  let def = parse_exp("fun (x : a) -> x");
+  let program = body =>
+    IdTagged.mk_internal(
+      [let_id],
+      Let(pat, def, parse_exp(body)): Exp.term,
+    );
+  let before = program("id@<Int>(1)");
+  let after = program("if id@<Bool>(true) then 1 else 0");
+  let (first, _, prev) = eval_incr(before);
+  let (edited, _, incr) = eval_incr(~prev, after);
+  let (fresh, _, _) = eval_incr(after);
+  check(dhexp_typ, "Int call", parse_exp("1"), first);
+  check(dhexp_typ, "Bool call", parse_exp("1"), fresh);
+  let typfun = nth_top_level_rhs(0, snd(statics_and_elab(before)));
+  check(
+    bool,
+    "the polymorphic definition was reused",
+    true,
+    directly_reused(Exp.rep_id(typfun), incr),
+  );
+  check(
+    dhexp_typ,
+    "editing the type argument agrees with fresh evaluation",
+    fresh,
+    edited,
+  );
+  check(
+    bool,
+    "the specialized function was not cached under its source id",
+    false,
+    Id.Map.mem(prev.entries, Exp.rep_id(def)),
+  );
+};
+
 /* Probe replay: samples from a cached run show up on a reused run. */
 let test_probe_replay_on_reuse = () => {
   let src = "let x = 1 + 2 in x + 10";
@@ -3759,6 +3798,11 @@ let check_added_probe = (src, ()) => {
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "Editing a type application preserves specialization",
+      `Quick,
+      test_edit_type_application,
+    ),
     test_case(
       "An unbound variable is reused until something binds it",
       `Quick,

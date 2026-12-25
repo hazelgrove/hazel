@@ -265,7 +265,8 @@ let bound_types =
   List.filter_map(
     ~f=
       fun
-      | Ctx.TVarEntry({ typ_kind, name, _ }) => {
+      | Ctx.TVarEntry({ kind: Called(_), _ }) => None
+      | TVarEntry({ typ_kind, name, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
@@ -300,13 +301,18 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
+    /* A constructor, applied or not, is checked under the implicit typfuns
+       that an expected `poly` gives it; a variable or a function's
+       application is not. */
+    let (scope_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(scope, ana);
     bound_variables(ana, ctx)
     @ bound_livelits(ana, ctx)
     @ bound_aps(ana, ctx)
     @ bound_qualified(~prefix?, ana, ctx)
     @ bound_qualified_aps(~prefix?, ana, ctx)
-    @ bound_constructors(exp_position(scope), ana, ctx)
-    @ bound_constructor_aps(exp_position(scope), ana, ctx)
+    @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
+    @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(ana, ctx, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
@@ -349,25 +355,31 @@ let suggest_lookahead_variable =
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
-    let exp_refs = ty =>
+    /* A list or a tuple literal is checked under implicit typfuns, as in
+       suggest_variable; a comparison is not. */
+    let (scope_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(scope, ana);
+    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(ty, ctx)
       @ bound_qualified(~prefix?, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
-    let exp_aps = ty =>
+    let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_aps(ty, ctx)
       @ bound_qualified_aps(~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
-    switch (ana |> Typ.term_of) {
+    /* Under a `poly`, a tuple type keeps its written parentheses. */
+    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), exp_aps(ty))
-      @ List.map(~f=restrategize("::"), exp_refs(ty))
+      List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
+      @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
     | Prod([entry, ...tys]) =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), exp_aps(ty))
-      @ List.map(~f=restrategize(commas), exp_refs(ty));
-    | Atom(Bool) =>
+      List.map(~f=restrategize(" )" ++ commas), exp_aps(~within=intro, ty))
+      @ List.map(~f=restrategize(commas), exp_refs(~within=intro, ty));
+    | Atom(Bool) when phys_equal(ana, ana_intro) =>
       /* TODO: Find a UI to make these less confusing */
       exp_refs(Atom(Int) |> Typ.fresh)
       @ exp_refs(Atom(SInt) |> Typ.fresh)

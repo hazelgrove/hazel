@@ -22,6 +22,12 @@ let mk_str: string => t;
 /* Deterministic derivation from a base id. Distinct salts give independent
    streams that collide neither with each other nor with `next` chains. */
 let derive: (~salt: string, t) => t;
+/* Ids of nodes the statics adds that the program does not show: derived as
+   above, but recognizable by is_implicit. */
+let derive_implicit: (~salt: string, t) => t;
+let is_implicit: t => bool;
+/* A fresh implicit id, for re-iding an implicit node. */
+let mk_implicit: unit => t;
 
 let compare: (t, t) => int;
 let equal: (t, t) => bool;
@@ -57,6 +63,7 @@ module Set: {
   let mem: (t, Key.t) => bool;
   let add: (t, Key.t) => t;
   let is_subset: (t, ~of_: t) => bool;
+  let union: (t, t) => t;
   let is_empty: t => bool;
   let to_list: t => list(Key.t);
 };

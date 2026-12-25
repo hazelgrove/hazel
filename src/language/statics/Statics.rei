@@ -8,6 +8,13 @@ let uexp_to_info_map:
     ~only_type: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
+    /* For ImplicitQuantification.wrap_exp: what the `let` that the term
+       defines quantifies it over, what names mean by the annotations it is
+       in, and the implicit `typfun`s already around
+       it. */
+    ~own_tvars: list(TyVar.t)=?,
+    ~scope: ImplicitQuantification.scope=?,
+    ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t
   ) =>

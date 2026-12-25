@@ -99,6 +99,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
       TypKindMismatch({ expected: e1, actual: a1 }),
       TypKindMismatch({ expected: e2, actual: a2 }),
     ) =>
@@ -161,6 +166,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TPatNotAVar(_) |
       TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
       TypKindMismatch(_) |
       TypParamApplyNonArrowKind(_) |
       TypParamApplyArityMismatch(_) |
@@ -199,9 +205,13 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
+/* The map alone, for a test that takes the checker's time. */
+let statics_only = term =>
+  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
 let statics = term => {
   ProgramEntries.check_in_full_run(term);
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+  statics_only(term);
 };
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
