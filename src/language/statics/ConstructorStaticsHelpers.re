@@ -106,39 +106,6 @@ let syn_marks_ctr =
     }
   };
 
-/* Head and left-to-right type-application spine of a `TypParamAp` chain.
-   The multi-arg form `TypParamAp(T, TypTuple([a, b]))` flattens to
-   `[a, b]`; a curried chain `TypParamAp(TypParamAp(T, a), b)` flattens
-   to the same. Looks through `Parens`/`Projector` wrappers on callees. */
-let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
-  let rec go = (ty: Typ.t, acc) =>
-    switch (ty.term) {
-    | Parens(inner)
-    | Projector(_, inner) => go(inner, acc)
-    | TypParamAp(fn, { term: TypTuple(args), _ }) => go(fn, args @ acc)
-    | TypParamAp(fn, arg) => go(fn, [arg, ...acc])
-    | Atom(_)
-    | Unknown(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => (ty, acc)
-    };
-  go(ty, []);
-};
-
 /* Type-parameter arity of a constructor's schema. A multi-parameter
    alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
    length of that tuple. */
@@ -395,7 +362,9 @@ let instantiation_args_for =
             ~arrows=schema_arrows(typ),
             ana_head,
           );
-        let (head, args) = typ_param_ap_head_and_spine(target);
+        let (head, args) = Typ.head_and_args(target);
+        /* `T(a, b)` and `T(a)(b)` give the same. */
+        let args = List.concat_map(args, ~f=TypDeferral.slots);
         switch (Typ.var_of(head)) {
         | Some(head_name)
             when TyVar.equal(head_name, owner) && List.length(args) == arity => args

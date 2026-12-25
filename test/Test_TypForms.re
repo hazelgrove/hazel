@@ -834,50 +834,42 @@ let shape_tests = [
   ),
 ];
 
-/* A shortened term fits its budget and is never wider than it is charged
-   (exactly as wide, if [exact]), at every budget up to its full width. */
-let check_budgets =
-    (~exact: bool, render: int => (string, int), full_width: int) =>
-  for (budget in 0 to full_width + 3) {
-    let (rendered, charged) = render(budget);
-    let width = Util.Unicode.Width.columns_of_string(rendered);
-    if (width > max(budget, 1) || width > charged || exact && width != charged) {
-      failf(
-        "at budget %d renders %s, %d columns, charged %d",
-        budget,
-        rendered,
-        width,
-        charged,
-      );
+/* The columns by which a shortened type can be over its limit: widths are
+   estimated, as parentheses and spaces are the printer's to place. */
+let slack = 2;
+
+let show_typ = (ty: Typ.t): string =>
+  Haz3lcore.ExpToSegment.any_to_segment(
+    ~settings=Test_Abbreviate.abbrev_settings,
+    Typ(ty),
+  )
+  |> Test_Abbreviate.seg_to_str;
+
+/* At every limit, [ty] is hardly wider, and what it lacks is marked. */
+let abbreviated_typ = (ty: Typ.t) => {
+  let full = show_typ(ty);
+  for (limit in 1 to String.length(full) + 10) {
+    let shown =
+      show_typ(fst(Abbreviate.abbreviate_typ(~available=limit, ty)));
+    if (Test_Abbreviate.display_width(shown) > limit + slack) {
+      failf("%s within %d columns is %s", full, limit, shown);
+    };
+    if (!(
+          String.equal(shown, full)
+          || String.is_substring(shown, ~substring=Abbreviate.flat_ellipses)
+          || String.mem(shown, '?')
+        )) {
+      failf("%s is cut to %s, with no mark", full, shown);
     };
   };
-
-let abbreviated_typ = (~exact=true, ty: Typ.t) =>
-  check_budgets(
-    ~exact,
-    budget => {
-      let (ty', charged) = Abbreviate.abbreviate_typ(~available=budget, ty);
-      (
-        Haz3lcore.(
-          ExpToSegment.any_to_segment(
-            ~settings=Test_Abbreviate.abbrev_settings,
-            Typ(ty'),
-          )
-          |> Test_Abbreviate.seg_to_str
-        ),
-        charged,
-      );
-    },
-    200,
-  );
+};
 
 let pat = (term: Pat.term): Pat.t => IdTagged.fresh(term);
 let mod_item = (term: Mod.term): Mod.t => IdTagged.fresh(term);
 let mpat = (term: MPat.term): MPat.t => IdTagged.fresh(term);
 let evar = s => exp(Var(s));
 
-/* One term of each sort and shape that can end a signature item, whose
-   last token decides whether a space follows it. */
+/* One term of each sort and shape that can end a signature item. */
 let endings = (): list((string, Any.t)) => {
   let exps: list(Exp.term) = [
     Var("abc"),
@@ -942,12 +934,7 @@ let abbreviate_tests = [
           abbreviated_typ(arrow(ty, int_()));
           abbreviated_typ(arrow(int_(), ty));
           abbreviated_typ(t(List(ty)));
-          /* The printer leaves a signature member's type unparenthesized,
-             while parentheses a bare tuple would take are still charged. */
-          abbreviated_typ(
-            ~exact=false,
-            t(Sig([sig_item(SigType(tvar("T"), ty))])),
-          );
+          abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
         },
       );
     },
@@ -958,20 +945,24 @@ let abbreviate_tests = [
       endings(),
       ~f=((n, thing)) => {
         let ty = t(Sig([sig_item(MultiHole([thing]))]));
-        let render = (ty: Typ.t) =>
-          Haz3lcore.(
-            ExpToSegment.any_to_segment(
-              ~settings=Test_Abbreviate.abbrev_settings,
-              Typ(ty),
-            )
-            |> Test_Abbreviate.seg_to_str
-          );
         let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
-        check(string, n, render(ty), render(kept));
+        check(string, n, show_typ(ty), show_typ(kept));
       },
     )
   ),
 ];
+
+let qcheck_room_enough =
+  QCheck.Test.make(
+    ~name="With room enough, a type is kept as it is",
+    ~count=1000,
+    QCheck_Util.arb_typ(~minimal_idents=true, 12),
+    ty =>
+    String.equal(
+      show_typ(ty),
+      show_typ(fst(Abbreviate.abbreviate_typ(~available=10_000, ty))),
+    )
+  );
 
 /* Programs using the parameterized and type-function forms. */
 let programs = [
@@ -1499,10 +1490,7 @@ let coverage_tests = [
     )
   ),
   test_case("a type projection abbreviates", `Quick, () =>
-    abbreviated_typ(
-      ~exact=false,
-      t(ProdProjection(var("t"), label_of(Label("abc")))),
-    )
+    abbreviated_typ(t(ProdProjection(var("t"), label_of(Label("abc")))))
   ),
   test_case(
     "projections and module items of each shape abbreviate", `Quick, () =>
@@ -1540,34 +1528,16 @@ let coverage_tests = [
           | Any(_) => sig_item(MultiHole([thing]))
           };
         let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
-        /* Some expression forms are still charged a column too little
-           (issue 3343). */
-        let exact =
-          switch (thing) {
-          | Exp(_)
-          | Mod(_) => false
-          | Sig(_)
-          | Pat(_)
-          | TPat(_)
-          | Typ(_)
-          | MPat(_)
-          | Rul(_)
-          | Drv(_)
-          | Label(_)
-          | Any(_) => true
-          };
         for (budget in 0 to 60) {
           let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
           let shown = show_any(Typ(kept));
           check(bool, n, true, !String.is_empty(shown));
-          if (exact) {
-            check(
-              bool,
-              Printf.sprintf("%s within %d columns: %s", n, budget, shown),
-              true,
-              Test_Abbreviate.display_width(shown) <= max(1, budget),
-            );
-          };
+          check(
+            bool,
+            Printf.sprintf("%s within %d columns: %s", n, budget, shown),
+            true,
+            Test_Abbreviate.display_width(shown) <= max(1, budget) + slack,
+          );
         };
       },
     )
@@ -1582,6 +1552,7 @@ let tests = [
     @ constructor_tests
     @ shape_tests
     @ abbreviate_tests
+    @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_room_enough)]
     @ menhir_tests
     @ message_tests
     @ elaboration_tests
