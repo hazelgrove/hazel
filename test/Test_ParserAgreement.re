@@ -492,6 +492,21 @@ let found = [
       "f(007 = 1)",
     ],
   ),
+  (
+    "type keywords or forms after `⧖` and an ascription",
+    [
+      "1 : Int ⧖ abs",
+      "1 : Int ⧖ poly",
+      "1 : Int ⧖ rec",
+      "1 : Int ⧖ [abs]",
+      "1 : Int ⧖ x(abs)",
+      "1 : Int ⧖ x ... abs",
+      "1 : Int ⧖ { let x = 1 }",
+      "1 : Int ⧖ x({ let x = 1 })",
+      "1 : Int ⧖ x . { let x = 1 }",
+      "1 : Int ⧖ y ⧖ abs",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
