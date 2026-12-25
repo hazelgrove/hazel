@@ -1,6 +1,6 @@
 /* The type probe's mode glyph (⇐ ⇒ ⇓ ↔) as rendered: a click on it cycles the
-   reading and stops click and dblclick propagation at the glyph; pointerdown
-   still reaches the projector wrapper, moving the caret onto the probe. */
+   reading, and its dblclick stops at the glyph, short of the offside's own
+   toggle. */
 
 open Alcotest;
 open Language;
@@ -84,12 +84,6 @@ let render_glyph = (): (H.t, ref(list(string))) => {
 let cycle_glyphs =
     (~via_offside_dblclick=false, ~steps=3, code: string): list(string) => {
   let (one, info) = probe_on_one(code);
-  let noop_stop = [
-    (
-      "stopPropagation",
-      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ())),
-    ),
-  ];
   let rec go = (remaining, model, acc) => {
     let (offside, sent) = render_offside(~model, info);
     let glyph = H.select_first_exn(offside, ~selector=".mode");
@@ -100,7 +94,7 @@ let cycle_glyphs =
       if (via_offside_dblclick) {
         H.trigger(offside, ~event_name="ondblclick");
       } else {
-        H.User_actions.click_on(glyph, ~extra_event_fields=noop_stop);
+        H.User_actions.click_on(glyph);
       };
       let next_model =
         switch (sent^) {
@@ -112,25 +106,6 @@ let cycle_glyphs =
     };
   };
   go(steps, Option.value_exn(Probe.init(Exp(one.user_term))), []);
-};
-
-let click_glyph = (~double=false, ()): (list(string), bool) => {
-  let (glyph, sent) = render_glyph();
-  let stopped = ref(false);
-  let fields = [
-    (
-      "stopPropagation",
-      Js_of_ocaml.Js.Unsafe.inject(
-        Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-      ),
-    ),
-  ];
-  if (double) {
-    H.trigger(glyph, ~event_name="ondblclick", ~extra_fields=fields);
-  } else {
-    H.User_actions.click_on(glyph, ~extra_event_fields=fields);
-  };
-  (sent^, stopped^);
 };
 
 /* For each stored mode on each expression and pattern, a toggle changes the
@@ -185,21 +160,25 @@ let tests = (
   "TypeProjToggle",
   [
     test_case(
-      "a click on the mode glyph toggles the reading",
-      `Quick,
-      () => {
-        let (sent, stopped) = click_glyph();
-        check(list(string), "actions sent", ["ToggleDisplay"], sent);
-        check(bool, "click stops at the glyph", true, stopped);
-      },
-    ),
-    test_case(
       "a double-click on the mode glyph does not reach the offside toggle",
       `Quick,
       () => {
-        let (sent, stopped) = click_glyph(~double=true, ());
-        check(list(string), "actions sent", [], sent);
-        check(bool, "dblclick stops at the glyph", true, stopped);
+        let (glyph, sent) = render_glyph();
+        let stopped = ref(false);
+        H.trigger(
+          glyph,
+          ~event_name="ondblclick",
+          ~extra_fields=[
+            (
+              "stopPropagation",
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+              ),
+            ),
+          ],
+        );
+        check(list(string), "actions sent", [], sent^);
+        check(bool, "dblclick stops at the glyph", true, stopped^);
       },
     ),
     test_case(

@@ -131,22 +131,17 @@ module M: Projector = {
     };
   };
 
-  /* A click on the glyph cycles the reading. Both click and dblclick stop
-     here: the browser sends click, click, dblclick for a double-click, and the
-     offside's own double-click toggle must not fire a third time. Stopping
-     click keeps the toggle from reaching ancestors' click handlers; whether
-     the caret moves is decided by pointerdown handlers, which this does not
-     touch. A click also focuses the surrounding offside, which has a tabindex;
-     Space and Enter still edit the code, as neither it nor the glyph handles
-     keys. */
+  /* A click on the glyph cycles the reading. A double-click is two clicks, so
+     two toggles: its dblclick stops here, to keep the offside's own toggle out
+     of it however soon the page is drawn again. A click also focuses the
+     surrounding offside, which has a tabindex; Space and Enter still edit the
+     code, as neither it nor the glyph handles keys. */
   let mode_view = (~local, glyph, description) =>
     div(
       ~attrs=[
         Attr.classes(["mode"]),
         Attr.title(description),
-        Attr.on_click_js_of_ocaml(_ =>
-          Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
-        ),
+        Attr.on_click_js_of_ocaml(_ => local(ToggleDisplay)),
         Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
       ],
       [text(glyph)],
