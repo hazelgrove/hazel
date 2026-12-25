@@ -11,9 +11,17 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  program,
   ancestors,
   ctx: Ctx.t,
   ana: Typ.t,
@@ -53,6 +61,7 @@ type typ = {
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
+  typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
   message: option(Message.t),
@@ -104,6 +113,9 @@ type label = {
   marks: list(Mark.t),
   /* Available labels when in dot-access position */
   dot_labels: list(string),
+  /* Those of them that name a type function where a type is expected, and so
+     are to be applied */
+  labels_to_apply: list(string),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
@@ -129,6 +141,8 @@ let refine_sort_from_mold:
   (~info_map: Util.Id.Map.t(t), ~id: Util.Id.t, Sort.t) => Sort.t;
 let class_of: t => string;
 let cls_of: t => Cls.t;
+let is_type_variable: (typ, TyVar.t) => bool;
+let is_type_parameter: tpat => bool;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;

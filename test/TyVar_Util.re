@@ -9,8 +9,10 @@ let renamed = (x: string, n: int): TyVar.t => {
       ctx,
       {
         name,
+        in_term: name,
         id: Id.invalid,
         kind: Abstract,
+        typ_kind: TypKind.Type,
       },
     );
   let rec go = (ctx, name, k) => {
