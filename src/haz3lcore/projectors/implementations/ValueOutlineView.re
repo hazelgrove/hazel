@@ -16,15 +16,6 @@ open ValueOutline;
    `on_key` does the same for a key. A closing delimiter repeats its opening
    one, so it is no stop. */
 
-let closest = (el: Js.t(Dom_html.element), sel: string) =>
-  Js.Opt.to_option(
-    Js.Unsafe.meth_call(
-      el,
-      "closest",
-      [|Js.Unsafe.inject(Js.string(sel))|],
-    ),
-  );
-
 /* Encoded, as it is also put in quotes in a selector and a label can have any
    character. */
 let path_attr = (key: path): string =>
@@ -33,7 +24,10 @@ let path_attr = (key: path): string =>
 /* Once an open has re-rendered, scroll the drawer so the opened group
    shows, without scrolling its head out of view. */
 let reveal_later = (head: Js.t(Dom_html.element), key: path): unit =>
-  switch (closest(head, ".value"), closest(head, ".below-wrapper")) {
+  switch (
+    Util.JsUtil.closest(head, ".value"),
+    Util.JsUtil.closest(head, ".below-wrapper"),
+  ) {
   | (Some(chip), Some(wrapper)) =>
     let reveal = () =>
       switch (
@@ -73,7 +67,7 @@ let tok = (s: string): Node.t =>
    a group, the head that undoes the change; for a count, the next count, or
    the head of its group once every item shows. */
 let refocus = (head: Js.t(Dom_html.element), ~kind: string, mark: string) =>
-  Option.iter(closest(head, ".value"), ~f=chip =>
+  Option.iter(Util.JsUtil.closest(head, ".value"), ~f=chip =>
     FocusEffect.schedule_found(() => {
       let find = sel =>
         Js.Opt.to_option(
@@ -91,7 +85,7 @@ let refocus = (head: Js.t(Dom_html.element), ~kind: string, mark: string) =>
    One/Many, Enter to step in) then mean what they do after any click. */
 let focus_probe = (head: Js.t(Dom_html.element)): unit =>
   Option.iter(
-    closest(head, ".live-offside"),
+    Util.JsUtil.closest(head, ".live-offside"),
     ~f=FocusEffect.focus_no_scroll,
   );
 

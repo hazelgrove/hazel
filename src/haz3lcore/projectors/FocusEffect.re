@@ -39,7 +39,7 @@ let probe_of = (el: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
   if (has_class(el, "live-offside")) {
     Some(el);
   } else if (has_class(el, "fold-head")) {
-    Js.Opt.to_option(el##closest(Js.string(".live-offside")));
+    JsUtil.closest(el, ".live-offside");
   } else {
     None;
   };
