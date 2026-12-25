@@ -413,23 +413,33 @@ let gen_shadowing: Gen.t(string) = {
       ],
     );
   };
+  let hiding = scope => {
+    let* (first, added) = sum;
+    let+ (second, added') = modul(0, bind(added, scope));
+    (first ++ " in " ++ second, bind(added', added));
+  };
   let top = scope =>
     oneof_weighted([
       (4, value(scope, 2)),
       (3, modul(1, scope)),
       (1, alias(scope)),
       (1, sum),
+      (2, hiding(scope)),
       (1, quoted(scope)),
     ]);
   let* n = int_range(1, 4);
   let* (bindings, scope) = sequence(n, top, []);
   let* result = int(scope, 2);
-  let+ quotes =
-    list_size(
-      int_range(0, 1),
-      oneof_list(["1", ...named(`Quoted, scope)])
-      |> map(sp("of_alfa_exp %s end")),
-    );
+  let one_or_none = oneofs =>
+    list_size(int_range(0, 1), oneof_list(oneofs));
+  let* quotes =
+    one_or_none(["1", ...named(`Quoted, scope)])
+    |> map(List.map(~f=sp("of_alfa_exp %s end")));
+  let+ results =
+    switch (List.map(modules(scope), ~f=fst)) {
+    | [] => return([])
+    | names => one_or_none(names)
+    };
   String.concat(List.map(bindings, ~f=b => b ++ " in "))
-  ++ sp("(%s)", String.concat(~sep=", ", [result, ...quotes]));
+  ++ sp("(%s)", String.concat(~sep=", ", [result, ...results @ quotes]));
 };

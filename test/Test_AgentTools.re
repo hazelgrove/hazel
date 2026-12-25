@@ -5819,7 +5819,11 @@ let rename_keeps_meaning =
             | (None, Some(_)) => fail("value", "", "only one ends in time")
             }
           )
-          && same("type", ty, ty')
+          && same(
+               "type",
+               is_fresh ? ty : replace_word(~old, ~by, ty),
+               is_fresh ? ty' : replace_word(~old, ~by, ty'),
+             )
           /* An error may name the variable, which a name that others have
              too does not allow to undo. */
           && (
