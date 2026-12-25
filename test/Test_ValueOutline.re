@@ -918,8 +918,6 @@ let test_one_line_of_source = () =>
     )
   );
 
-/* A layout is kept for the same value made afresh by another run, and for as
-   many values as a page of Many-mode drawers shows. */
 /* A constructor at a type, or cast to one, folds and opens like any other. */
 let test_type_arguments = () => {
   let ten = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]";
@@ -952,6 +950,8 @@ let test_type_arguments = () => {
   );
 };
 
+/* A layout is kept for the same value made afresh by another run, and for as
+   many values as a page of Many-mode drawers shows. */
 let test_memo = () => {
   let same_layout = (a, b) =>
     phys_equal(
