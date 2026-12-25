@@ -648,12 +648,78 @@ loop(%d)((C, fun x -> x))|},
   ),
 ];
 
+/* A constructor says what all the types it was cast to say together. */
+let kept_type_tests = [
+  test_case(
+    "a constructor without an argument, cast to an unrolling that says less",
+    `Quick,
+    () => {
+      let own_type = last => {
+        let value =
+          parse_and_evaluate(
+            Printf.sprintf(
+              {|type R = (a = R -> Int) in
+type S1 = + N + C(Int, R) in
+type S2 = + N + C(?, (a = R -> Int)) in
+let x : S1 = N in let y : %s = (x : ?) in y|},
+              last,
+            ),
+          );
+        switch (value.term) {
+        | Constructor("N", Some(Some(ty))) => ty
+        /* Anything else is the wrong value and fails the test. */
+        | _ => failf("unexpected value: %s", Exp.show(value))
+        };
+      };
+      check(
+        bool,
+        "says all that its first type does",
+        true,
+        Typ.is_more_precise(Ctx.empty, own_type("S2"), own_type("S1")),
+      );
+    },
+  ),
+  test_case(
+    "a constructor that a hole in the later sum stands for",
+    `Quick,
+    () => {
+      let value =
+        parse_and_evaluate(
+          {|type R = (a = R) in
+type S1 = + C(?) + D(?) in
+type S2 = + D((Int, R)) + ? in
+let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
+        );
+      switch (value.term) {
+      | Ap(
+          _,
+          {
+            term:
+              Constructor("C", Some(Some({ term: Arrow(_, kept), _ }))),
+            _,
+          },
+          _,
+        ) =>
+        check(
+          bool,
+          "takes on what the later type says",
+          true,
+          Typ.is_more_precise(Ctx.empty, kept, typ("+ D((Int, ?)) + ?")),
+        )
+      /* Anything else is the wrong value and fails the test. */
+      | _ => failf("unexpected value: %s", Exp.show(value))
+      };
+    },
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
   @ label_tests
   @ label_value_tests
   @ row_tests
+  @ kept_type_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",
