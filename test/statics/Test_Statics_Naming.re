@@ -1301,6 +1301,14 @@ let between = (form: string, text: string): option(list(string)) => {
    if this one shows none. */
 let types_said =
     (mark: Mark.t, text: string): option((string, list((string, Typ.t)))) => {
+  /* What to do about it comes after the types. */
+  let text =
+    switch (
+      String.substr_index(text, ~pattern="; apply it to type arguments, e.g. ")
+    ) {
+    | Some(i) => String.prefix(text, i)
+    | None => text
+    };
   let said = (form, tys) =>
     between(form, text)
     |> Option.map(~f=found => (form, List.zip_exn(found, tys)));
