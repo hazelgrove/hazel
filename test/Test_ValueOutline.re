@@ -2254,80 +2254,86 @@ let opened_list_counts = {
   let gen =
     QCheck.Gen.(
       pair(
-        oneof([map(n => Leaf(E.int(n)), 0 -- 99999), gen_leaf])
-        >>= (item => list_size(15 -- 100, oneof([return(item), gen_leaf]))),
-        min_width -- 100,
+        oneof_weighted([
+          /* they share rows */
+          (3, map(n => List.init(45, ~f=_ => Leaf(E.int(n))), 0 -- 9999)),
+          (1, list_size(return(45), gen_leaf)),
+        ]),
+        min_width -- 45,
       )
     );
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name=
-        "an opened list shows or counts each item, and counts no single one",
-      ~count=300,
-      QCheck.make(
-        ~print=
-          ((items, width)) =>
-            sprintf("%d items in %d columns", List.length(items), width),
-        gen,
-      ),
-      ((items, width)) => {
-        let unnamed = v => (None, v);
-        let v =
-          to_exp(
-            Group(
-              `Tuple,
-              [
-                unnamed(Group(`List, List.map(items, ~f=unnamed))),
-                unnamed(Leaf(E.int(1))),
-              ],
-            ),
-          );
-        /* in too few rows for the drawer to open it by itself */
-        let at = shown =>
-          layout(
-            u,
-            v,
-            ~width,
-            ~rows=4,
-            ~folds={
-              opened: [(key, true)],
-              shown,
-            },
-          );
-        let rec counted = shown =>
-          switch (
-            List.find(blocks(at(shown)), ~f=b => equal_path(b.key, key))
-          ) {
-          /* it is short enough for one line */
-          | None => true
-          | Some(b) =>
-            let (counts, items_shown) =
-              List.partition_map(bodies(Block(b)), ~f=body =>
-                switch (body) {
-                | More(_, hidden, next) => First((hidden, next))
-                | Text(_)
-                | Summary(_)
-                | Pretty(_)
-                | Cut(_) => Second()
-                }
-              );
-            let n = List.length(items_shown);
-            switch (counts) {
-            | [] => n == List.length(items)
-            | [(hidden, next)] =>
-              n
-              + hidden == List.length(items)
-              && hidden > 1
-              && next > n
-              && counted([(key, next)])
-              || QCheck.Test.fail_reportf("%d shown, …+%d", n, hidden)
-            | [_, _, ..._] => false
-            };
-          };
-        counted([]);
-      },
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=100,
+    "an opened list shows or counts each item, and counts no single one",
+    QCheck.make(
+      ~print=((_, width)) => sprintf("in %d columns", width),
+      gen,
     ),
-  );
+    ((items, width))
+    /* each length, so that some are just past what is shown at first */
+    =>
+      List.for_all(
+        List.range(15, 46),
+        ~f=length => {
+          let items = List.take(items, length);
+          let unnamed = v => (None, v);
+          let v =
+            to_exp(
+              Group(
+                `Tuple,
+                [
+                  unnamed(Group(`List, List.map(items, ~f=unnamed))),
+                  unnamed(Leaf(E.int(1))),
+                ],
+              ),
+            );
+          /* in too few rows for the drawer to open it by itself */
+          let at = shown =>
+            layout(
+              u,
+              v,
+              ~width,
+              ~rows=4,
+              ~folds={
+                opened: [(key, true)],
+                shown,
+              },
+            );
+          let rec counted = shown =>
+            switch (
+              List.find(blocks(at(shown)), ~f=b => equal_path(b.key, key))
+            ) {
+            /* it is short enough for one line */
+            | None => true
+            | Some(b) =>
+              let (counts, items_shown) =
+                List.partition_map(bodies(Block(b)), ~f=body =>
+                  switch (body) {
+                  | More(_, hidden, next) => First((hidden, next))
+                  | Text(_)
+                  | Summary(_)
+                  | Pretty(_)
+                  | Cut(_) => Second()
+                  }
+                );
+              let n = List.length(items_shown);
+              switch (counts) {
+              | [] => n == List.length(items)
+              | [(hidden, next)] =>
+                n
+                + hidden == List.length(items)
+                && hidden > 1
+                && next > n
+                && counted([(key, next)])
+                || QCheck.Test.fail_reportf("%d shown, …+%d", n, hidden)
+              | [_, _, ..._] => false
+              };
+            };
+          counted([]);
+        },
+      )
+    );
 };
 
 /* ===== Laws over any value, by the full generator ===== */
@@ -2677,24 +2683,23 @@ let from_another_run = (e: Language.Exp.t): Language.Exp.t => {
 
 /* What holds of two values that print the same, though made by two runs. */
 let same_in_print = (name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count=3000,
-      QCheck.make(
-        ~print=((e, _)) => printed(e),
-        QCheck.Gen.(pair(gen_noted, triple(0 -- 9999, 0 -- 12, 0 -- 9999))),
-      ),
-      ((e, (seed, at, other))) => {
-        /* they can differ in the notes of one node */
-        let notes = n => Hashtbl.hash((seed, n)) mod 10000;
-        let a = annotate(~notes, e);
-        let b =
-          annotate(~notes=n => n == at ? other : notes(n), e)
-          |> from_another_run;
-        !prints_same(a, b) || holds(a, b);
-      },
+  QuickAndSlow.law(
+    ~quick=300,
+    ~count=3000,
+    name,
+    QCheck.make(
+      ~print=((e, _)) => printed(e),
+      QCheck.Gen.(pair(gen_noted, triple(0 -- 9999, 0 -- 12, 0 -- 9999))),
     ),
+    ((e, (seed, at, other))) => {
+      /* they can differ in the notes of one node */
+      let notes = n => Hashtbl.hash((seed, n)) mod 10000;
+      let a = annotate(~notes, e);
+      let b =
+        annotate(~notes=n => n == at ? other : notes(n), e)
+        |> from_another_run;
+      !prints_same(a, b) || holds(a, b);
+    },
   );
 
 let same_is_printed_alike =
@@ -2961,8 +2966,8 @@ let tests = (
     layout_is_total,
     preview_is_first_rows,
     one_line_is_prettify,
-    same_is_printed_alike,
-    same_has_one_fingerprint,
-    opened_list_counts,
-  ],
+  ]
+  @ same_is_printed_alike
+  @ same_has_one_fingerprint
+  @ opened_list_counts,
 );

@@ -2234,9 +2234,10 @@ let printed_term_prints_alike = {
   let text = exp =>
     ExpToSegment.exp_to_segment(~settings, exp)
     |> Printer.of_segment(~holes="?");
-  QCheck.Test.make(
-    ~name="printing printed_term gives the same text",
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=500,
+    "printing printed_term gives the same text",
     QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     ((exp, seed)) => {
       let exp = QCheck_Util.with_multiholes(exp, seed);
@@ -2350,8 +2351,8 @@ let arb_perturbed_fixpoint =
 
 let property_tests = (
   "Round-Trip: Property",
-  [
-    QCheck_alcotest.to_alcotest(printed_term_prints_alike),
+  printed_term_prints_alike
+  @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
   ],
