@@ -383,44 +383,12 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   };
 };
 
-/* Strip the ascription annotations from the patterns of a module's items. The
-   items' definitions keep theirs: those are the user's. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(strip_module_sig_pats_in_pat(p), def, strip_module_sig_pats(body))
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(strip_module_sig_pats_in_pat(p), def, strip_module_sig_pats(body))
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
+let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
   | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
   | _ => pat
-  };
-};
-
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
   };
 };
 
@@ -484,24 +452,32 @@ let module_actual_type =
   Prod(fields) |> Typ.temp;
 };
 
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
-
-/* The items of a module's elaboration, each inside the one before, and the
-   tuple that closes it. */
-let rec module_path = (module_elab: Exp.t): list(Exp.t) => [
-  module_elab,
-  ...switch (module_elab.term) {
-     | Let(_, _, body)
-     | TyAlias(_, _, body)
-     | Parens(body) => module_path(body)
-     /* module_elab goes no further either */
-     | _ => []
-     },
-];
+/* The elaboration of a module, made from that of its expansion. The patterns
+   of the items lose their ascriptions, while the definitions keep theirs:
+   those are the user's. And the tuple that closes the module gets the
+   module's id, which elaborating the tuple has lost. Also the path to that
+   tuple: the items, each inside the one before, and the tuple. */
+let rec module_elab =
+        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+  let (term, rewrap) = Exp.unwrap(expanded_elab);
+  let around = (body, item_of) => {
+    let (body, path) = module_elab(~module_exp_id, body);
+    let item = item_of(body) |> rewrap;
+    (item, [item, ...path]);
+  };
+  switch (term) {
+  | Let(p, def, body) =>
+    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+  | TyAlias(tpat, typ, body) =>
+    around(body, body => TyAlias(tpat, typ, body))
+  | Parens(body) => around(body, body => Parens(body))
+  | Tuple(_) =>
+    let tuple = IdTagged.fast_copy(module_exp_id, expanded_elab);
+    (tuple, [tuple]);
+  /* Not made by an item (lower): no more items are inside it. */
+  | _ => (expanded_elab, [expanded_elab])
+  };
+};
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
@@ -510,7 +486,8 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   | Let(p_elab, _, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
     |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+  /* The elaboration of a let is a let, or one that a cast is put around. */
+  | _ => expanded_elab
   };
 };
 
