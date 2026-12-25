@@ -39,3 +39,19 @@ let is_drv =
   | Mod
   | Sig
   | MPat => false;
+
+/* a sort whose level is a member list: a module's body, or a
+   signature's */
+let is_member_list =
+  fun
+  | Mod
+  | Sig => true
+  | Drv(Jdmt | Ctx | Prop | Exp | Pat | Typ | TPat)
+  | Any
+  | Label
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | MPat => false;

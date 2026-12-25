@@ -1,8 +1,11 @@
 let at_members: Sort.t => bool;
 /* a form only a member level holds */
+let is_member_label: FormLabel.t => bool;
 let is_member_head: Piece.t => bool;
 /* the spaces of one step of indentation */
 let indent_step: int;
+/* an unclosed tile whose open interior is a member list (a module's `{`) */
+let opens_members: Tile.t => bool;
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
 /* the level of the line holding the array's piece at the index, of a
@@ -54,3 +57,7 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member */
 let member_parts:
   (~line: option(int)=?, ~sort: Sort.t, Segment.t) => list(unit_);
+/* the member level whose member line the caret after the segment starts,
+   if it does */
+let member_line_sort:
+  (~sort: Sort.t, ~line: unit => option(int), Segment.t) => option(Sort.t);

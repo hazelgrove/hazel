@@ -64,7 +64,7 @@ let resize_run = (n: int, spaces: Segment.t): Segment.t => {
 /* Uniformly shift the indentation of every line in the segment,
  * reusing existing space pieces where possible */
 let shift = (delta: int, seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(_, spaces) =>
+  Segment.map_indents(seg, ~f=(~blank as _, _, spaces) =>
     resize_run(max(0, List.length(spaces) + delta), spaces)
   );
 
@@ -224,7 +224,7 @@ let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
 let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(w, spaces) =>
+  Segment.map_indents(seg, ~f=(~blank as _, w, spaces) =>
     switch (Id.Map.find(targets, w.id)) {
     | None => spaces
     | Some(n) => resize_run(n, spaces)
