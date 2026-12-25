@@ -15,6 +15,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_SaveLeft.tests,
+      Test_LivePage.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
@@ -146,7 +147,11 @@ let suites =
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
     @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests

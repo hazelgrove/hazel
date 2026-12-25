@@ -18,6 +18,7 @@ let empty: t;
 let find_opt: (Util.Id.t, t) => option(entry);
 let is_program_node: (Util.Id.t, t) => bool;
 let has_statics: t => bool;
+let is_cast_of: (Util.Id.t, Exp.t) => bool;
 let of_targets: Sample.targets => t;
 let of_info_map:
   (~probe_all: bool, ~targets: Sample.targets, StaticsBase.Map.t) => t;
