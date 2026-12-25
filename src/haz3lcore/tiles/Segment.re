@@ -1647,7 +1647,7 @@ let first_string =
   | [Piece.Secondary(w), ..._] => Secondary.get_string(w.content)
   | [Piece.Projector(_), ..._] => "PROJECTOR"
   | [Piece.Grout(_), ..._] => "?"
-  | [Piece.Tile(t), ..._] => Tile.token(t, 0);
+  | [Piece.Tile(t), ..._] => List.hd_exn(Tile.effective_label(t));
 
 let last_string =
   fun
@@ -1657,7 +1657,7 @@ let last_string =
     | Piece.Secondary(w) => Secondary.get_string(w.content)
     | Piece.Grout(_) => "?"
     | Piece.Projector(_) => "PROJECTOR"
-    | Piece.Tile(t) => Tile.label(t) |> List.last_exn
+    | Piece.Tile(t) => Tile.effective_label(t) |> List.last_exn
     };
 
 let sort_of = (skel: Skel.t, seg: t): Sort.t =>
