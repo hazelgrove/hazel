@@ -2093,18 +2093,41 @@ let go_impl =
 
 /* An entry holds a program and its parse, and every edit makes a new program,
    so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key. */
-let go = {
+   the code blocks of a lesson at every draw, an exercise's cells at every key.
+   Shared by go and the semantic-parse tables so all whole-program caches obey
+   the same bound. */
+let large_piece_limit = 1000;
+
+let memo_by_size = (~is_large: 'a => bool, f: 'a => 'b): ('a => 'b) => {
   let memo = (~bound) =>
     Core.Memo.general(
       ~hashable=Core.Hashtbl.Hashable.poly,
       ~cache_size_bound=bound,
-      go_impl(~masks=Id.Map.empty),
+      f,
     );
   let small = memo(~bound=64);
   let large = memo(~bound=8);
-  seg => (Segment.has_more_pieces(~than=1000, seg) ? large : small)(seg);
+  x => (is_large(x) ? large : small)(x);
 };
+
+let is_large_seg = Segment.has_more_pieces(~than=large_piece_limit);
+
+let is_large_zipper = (z: Zipper.t): bool => {
+  let left = (budget, seg) =>
+    budget < 0 ? budget : Segment.pieces_left(~budget, seg);
+  let left_sibs = (budget, (l, r)) => left(left(budget, l), r);
+  let left_gen = (budget, (anc: Ancestor.t, sibs)) => {
+    let (lc, rc) = anc.children;
+    let budget = List.fold_left(~f=left, ~init=budget - 1, lc);
+    let budget = List.fold_left(~f=left, ~init=budget, rc);
+    left_sibs(budget, sibs);
+  };
+  let budget = left(large_piece_limit, z.selection.content);
+  let budget = left_sibs(budget, z.relatives.siblings);
+  List.fold_left(~f=left_gen, ~init=budget, z.relatives.ancestors) < 0;
+};
+
+let go = memo_by_size(~is_large=is_large_seg, go_impl(~masks=Id.Map.empty));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -2200,15 +2223,19 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    earlier result as is, so ids minted during completion (grout) are stable
    across caret moves rather than fresh on each call. */
 let of_semantic_source =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=16,
+  memo_by_size(
+    ~is_large=is_large_seg,
     (seg: Segment.t) => {
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      /* When completion found no missing shards, reuse go's parse rather than
+         building and retaining a second copy of the same whole-program parse. */
+      let parsed =
+        Id.Map.is_empty(masks)
+          ? go(result.completed_seg) : go_impl(~masks, result.completed_seg);
       (
-        go_impl(~masks, result.completed_seg),
+        parsed,
         {
           source: seg,
           completed: result.completed_seg,
@@ -2217,30 +2244,26 @@ let of_semantic_source =
     },
   );
 
-let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
-  /* Semantic terms come from the canonical completion of the visible
-   * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
-};
-
-/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
-   zipper alone cached only its partial application, so every call reran
-   completion and MakeTerm (Tutorial's stitch does, on every calculate).
-   Results are whole-program terms and maps, hence the small bound. This
-   outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
+/* Keyed on the zipper. Memoizing the curried function on the zipper alone
+   cached only its partial application, so every call reran completion and
+   MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
+   only saves a repeat semantic_source on an equal zipper; the caret-move
+   win comes from of_semantic_source. Uses the same small/large bound as
+   go and of_semantic_source so large zippers do not keep evicted parses
+   alive. */
 let from_zip_for_sem_with_completion = {
   let memo =
-    Core.Memo.general(
-      ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=16, ((z, root)) =>
-      from_zip_for_sem_with_completion(z, ~root)
+    memo_by_size(~is_large=is_large_zipper, (z: Zipper.t) =>
+      of_semantic_source(semantic_source(z))
     );
-  (z, ~root) => memo((z, root));
+  (z: Zipper.t, ~root: Sort.t) => {
+    /* Semantic terms come from the canonical completion of the visible
+     * segment (caret-independent, provenance-recorded), replacing the
+     * old caret-sensitive missing-shard dump. The ~root parameter matches the
+     * dev signature; completion is invoked at Exp. */
+    let _ = root;
+    memo(z);
+  };
 };
 
 let from_zip_for_sem = (z, ~root) =>
