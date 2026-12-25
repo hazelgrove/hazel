@@ -475,12 +475,7 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | ModuleExp(_) => None
     };
   switch (name) {
-  | Some(name) =>
-    switch (Ctx.newest_var_or_ctr(ctx, name)) {
-    | Some(`Var(_)) => false
-    | Some(`Ctr(_))
-    | None => true
-    }
+  | Some(name) => Option.is_none(Ctx.shadowing_var(ctx, name))
   | None => false
   };
 };

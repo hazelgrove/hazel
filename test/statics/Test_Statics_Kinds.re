@@ -536,9 +536,10 @@ let show_kinds = kinds =>
   |> String.concat(~sep="; ");
 
 let qcheck_well_kinded =
-  QCheck.Test.make(
-    ~name="A type made for a kind has it, and no kind error",
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=500,
+    "A type made for a kind has it, and no kind error",
     arb_program(~wild=false),
     items => {
       let m = statics(parse(items));
@@ -635,9 +636,10 @@ let qcheck_one_mark = {
     "TypParamApplyArityMismatch",
     "TypParamApplyNonArrowKind",
   ];
-  QCheck.Test.make(
-    ~name="One kind error gives one mark, and leaves the others as they are",
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=500,
+    "One kind error gives one mark, and leaves the others as they are",
     QCheck.make(
       QCheck.Gen.(pair(Gen.program(~wild=false), int_bound(10_000))),
       ~print=
@@ -689,10 +691,10 @@ let has_hole =
   );
 
 let qcheck_recorded =
-  QCheck.Test.make(
-    ~name=
-      "The recorded kind of a type is that it has in its scope, and what is marked is erased",
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=500,
+    "The recorded kind of a type is that it has in its scope, and what is marked is erased",
     arb_program(~wild=true),
     items => {
       let m = statics(parse(items));
@@ -767,9 +769,5 @@ let qcheck_recorded =
 
 let tests = (
   "Statics.Kinds",
-  [
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_well_kinded),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_recorded),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_one_mark),
-  ],
+  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark,
 );

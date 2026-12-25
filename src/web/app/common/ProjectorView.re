@@ -711,14 +711,14 @@ let move_dir = (key: Key.t): option(Direction.t) =>
   | _ => None
   };
 
-/* When the caret is directly adjacent to a projector, keyboard commands
- * can be overidden here. Right now, trying to move into the projector,
- * that is, pressing left when it's to the right or vice-versa, without
- * holding down a modifier, will give the projector focus (if its can_focus)
- * flag is set. Be conservative about these kind of overloads; you need
- * to consider how they interact with all the editor keyboard commands.
- * For example, without the modifiers check, this would break selection
- * around a projector. */
+/* When a bare caret (the caller checks that nothing is selected) is
+ * directly adjacent to a projector, keyboard commands can be overridden
+ * here. Right now, trying to move into the projector, that is, pressing
+ * left when it's to the left or right when it's to the right, without
+ * holding down a modifier, will give the projector focus if its
+ * focusable.keyboard is set. Be conservative about these kind of
+ * overloads; you need to consider how they interact with all the editor
+ * keyboard commands. */
 let key_handoff =
     (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
     : option(Action.project) => {
@@ -733,9 +733,7 @@ let key_handoff =
     Option.is_some(P.focusable.keyboard)
       ? Some(Action.Focus(idx, kind, Some(dir))) : None;
   };
-  /* With a selection, plain arrows collapse it rather than moving into an
-   * adjacent projector. */
-  if (z.caret != Outer || !Selection.is_empty(z.selection)) {
+  if (z.caret != Outer) {
     None;
   } else {
     let (l, r) = Siblings.neighbors(z.relatives.siblings);

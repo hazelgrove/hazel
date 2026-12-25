@@ -4625,7 +4625,10 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let seg =
       switch (hole_lexeme(tpat.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.TPat, tok)
-      | None => p_just([Grout(Grout.mk(~id, Convex))])
+      | None =>
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.TPat, "?")
+          : p_just([Grout(Grout.mk(~id, Convex))])
       };
     wrap(tpat, seg);
   | MultiHole(pieces) =>
