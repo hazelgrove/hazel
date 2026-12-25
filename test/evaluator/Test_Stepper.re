@@ -128,14 +128,9 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~env=Environment.empty, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
