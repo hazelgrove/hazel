@@ -409,8 +409,7 @@ module Selection = {
     | Some(([Shift], name)) when DebugConsole.has(name) =>
       Some(Update.DebugConsole(name))
     | _ =>
-      Keyboard.handle_key_event(key)
-      |> Option.map(~f=x => Update.Perform(x))
+      Keyboard.handle_key_event(key) |> Option.map(~f=x => Update.Perform(x))
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
@@ -630,8 +629,7 @@ module View = {
       | Some(([], "ArrowRight" | "ArrowDown")) when at_edge(Right, z) =>
         Some(Escape(Right))
       /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-      | Some(([Meta], "ArrowRight"))
-          when key.sys == Mac && at_line_end(z) =>
+      | Some(([Meta], "ArrowRight")) when key.sys == Mac && at_line_end(z) =>
         Selection.focus_probe_on_row(model)
         |> Option.map(~f=action => Action(action))
       | Some(([], "End")) when key.sys == PC && at_line_end(z) =>

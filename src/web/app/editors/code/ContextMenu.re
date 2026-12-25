@@ -485,13 +485,7 @@ module WithContext = {
       )
       : option(Ui_effect.t(unit)) => {
     let items = get_all_items(~info_map, ~elaborated, zipper);
-    Menu.key_dispatcher(
-      ~items,
-      ~dispatch_menu,
-      ~dispatch_action,
-      state,
-      key,
-    );
+    Menu.key_dispatcher(~items, ~dispatch_menu, ~dispatch_action, state, key);
   };
 };
 

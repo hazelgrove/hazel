@@ -204,10 +204,7 @@ let fire_at = (handler): (Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => unit) =>
 
 let editor_model =
   Web.CodeWithStatics.Model.mk(
-    Editor.Model.mk(
-      ~root=Exp,
-      Test_TabDispatch.padding_zipper("1 + ¦2"),
-    ),
+    Editor.Model.mk(~root=Exp, Test_TabDispatch.padding_zipper("1 + ¦2")),
   );
 
 let editable = (): Web.EditMode.t('a, unit) =>
@@ -308,8 +305,7 @@ let menu_place = (~sub: bool): place => {
       action_item("Copy", ()),
       submenu_item("More", [action_item("Cut", ())]),
     ];
-  let menu =
-    Menu.(sub ? update(EnterSubmenu("More"), opened) : opened);
+  let menu = Menu.(sub ? update(EnterSubmenu("More"), opened) : opened);
   {
     place: "an open menu" ++ (sub ? ", in a submenu" : ""),
     takes: both(["ArrowUp", "ArrowDown", "Enter", "Escape"]),
@@ -469,27 +465,30 @@ let check_all = (what: string, ok: (named, taken) => bool): unit =>
   on_page(() =>
     places()
     |> List.concat_map(~f=place =>
-         List.concat_map([Key.Mac, PC], ~f=sys => {
-           Os.is_mac := Poly.equal(sys, Key.Mac);
-           let set = names => Set.of_list((module String), names);
-           let takes = set(place.takes(sys));
-           let may_take = set(place.may_take(sys));
-           List.filter_map(
-             presses,
-             ~f=p => {
-               let types =
-                 place.types
-                 && Unicode.length(p.key) == 1
-                 && !(p.ctrl || p.alt || p.os);
-               let named =
-                 Set.mem(may_take, name(p))
-                   ? AtTimes
-                   : types || Set.mem(takes, name(p)) ? Always : Not;
-               !Poly.equal(p.sys, sys) || ok(named, take(place, p))
-                 ? None : Some(place.place ++ ": " ++ show(p));
-             },
-           );
-         })
+         List.concat_map(
+           [Key.Mac, PC],
+           ~f=sys => {
+             Os.is_mac := Poly.equal(sys, Key.Mac);
+             let set = names => Set.of_list((module String), names);
+             let takes = set(place.takes(sys));
+             let may_take = set(place.may_take(sys));
+             List.filter_map(
+               presses,
+               ~f=p => {
+                 let types =
+                   place.types
+                   && Unicode.length(p.key) == 1
+                   && !(p.ctrl || p.alt || p.os);
+                 let named =
+                   Set.mem(may_take, name(p))
+                     ? AtTimes
+                     : types || Set.mem(takes, name(p)) ? Always : Not;
+                 !Poly.equal(p.sys, sys) || ok(named, take(place, p))
+                   ? None : Some(place.place ++ ": " ++ show(p));
+               },
+             );
+           },
+         )
        )
     |> check(list(string), what, [])
   );
@@ -552,6 +551,10 @@ let tests = (
       `Quick,
       all_that_is_named,
     ),
-    test_case("the browser's own keys are named nowhere", `Quick, browsers_own),
+    test_case(
+      "the browser's own keys are named nowhere",
+      `Quick,
+      browsers_own,
+    ),
   ],
 );

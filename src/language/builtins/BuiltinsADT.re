@@ -247,12 +247,7 @@ module Shortcut = {
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type key_mod =
-    Util.Key.modifier =
-      | Meta
-    | Ctrl
-    | Shift
-    | Alt;
+  type key_mod = Util.Key.modifier = | Meta | Ctrl | Shift | Alt;
 
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =

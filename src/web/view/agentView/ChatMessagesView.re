@@ -1083,7 +1083,7 @@ let view =
                           ]);
                         // Shift+Enter too: allow default (newline)
                         | _ => Effect.Stop_propagation
-                        };
+                        }
                       }),
                       Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
                       Attr.on_paste_js_of_ocaml(_ => {

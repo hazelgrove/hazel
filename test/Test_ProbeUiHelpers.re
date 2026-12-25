@@ -250,7 +250,8 @@ let open_column_menu = (~owner) => {
       ~owner,
       ~menu_open=true,
       ~on_close=() => "close",
-      ~handle_key=Some(
+      ~handle_key=
+        Some(
           k => {
             switch (Util.Key.chord(k)) {
             | Some(([], "Enter")) => Some("drop")
@@ -342,7 +343,11 @@ let state_tests = [
         effect,
         "Enter passes through",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=() => false, key("Enter")),
+        Util.MenuListener.State.key(
+          s,
+          ~menu_in_dom=() => false,
+          key("Enter"),
+        ),
       );
     },
   ),
@@ -355,7 +360,11 @@ let state_tests = [
         effect,
         "menu gone",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=() => false, key("Enter")),
+        Util.MenuListener.State.key(
+          s,
+          ~menu_in_dom=() => false,
+          key("Enter"),
+        ),
       );
       check(
         bool,
@@ -367,7 +376,11 @@ let state_tests = [
         effect,
         "a later menu-shaped element doesn't revive it",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=() => true, key("Enter")),
+        Util.MenuListener.State.key(
+          s,
+          ~menu_in_dom=() => true,
+          key("Enter"),
+        ),
       );
     },
   ),
@@ -390,7 +403,11 @@ let state_tests = [
         effect,
         "still handles keys",
         Some("drop"),
-        Util.MenuListener.State.key(s, ~menu_in_dom=() => true, key("Enter")),
+        Util.MenuListener.State.key(
+          s,
+          ~menu_in_dom=() => true,
+          key("Enter"),
+        ),
       );
     },
   ),
