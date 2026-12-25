@@ -323,9 +323,29 @@ let hint_tests = (
   ],
 );
 
+/* A list or a tuple has several ids, with an Info at each. Statics says after
+   that Info what the program has there (Statics.in_program), at all of them:
+   else the errors at each would count as others. */
+let repeated_error_tests = (
+  "ErrorPrint.RepeatedErrors",
+  List.map(
+    ~f=
+      code =>
+        test_case(code, `Quick, () =>
+          check(int, "errors", 1, List.length(errors_of(code)))
+        ),
+    [
+      "let l = [1, true, 2] in l",
+      "let m : (a=Int, b=Int, c=Int) = { let a = 1; let b = 2 } in m",
+      "let f = fun (x : Int, y : Int) -> x in f(1, 2, 3)",
+    ],
+  ),
+);
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
+  repeated_error_tests,
   (
     "ErrorPrint.TypeNames",
     [

@@ -19,6 +19,7 @@ let testable_exp =
         ignore_explicit_unlabelling: true,
         ignore_dynamic_errors,
         ignore_constructor_types,
+        ignore_list_types: true,
       })
     ).
       exp;
@@ -88,6 +89,253 @@ let targets_of_zipper =
   );
 };
 
+/* What is probed in a run: every expression and pattern, or none but those
+   with a probe of their own */
+type probes = {
+  all: bool,
+  own: list(Id.t),
+};
+let no_probes = {
+  all: false,
+  own: [],
+};
+
+let probe_ids = (probes: probes): Id.Map.t(unit) =>
+  Id.Map.of_list(List.map(probes.own, ~f=id => (id, ())));
+
+/* Statics and elaboration of a term with these probes */
+let statics_with_probes =
+    (~check_entries=true, probes: probes, term: Exp.t)
+    : (Statics.Map.t, Exp.t) => {
+  if (check_entries) {
+    ProgramEntries.check(term);
+  };
+  Statics.mk(
+    ~probe_ids=probe_ids(probes),
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Int)),
+    term,
+  );
+};
+
+/* The eval info of `term` with these probes, as the editor makes it, from
+   statics_with_probes */
+let eval_info_with_probes =
+    (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
+  let targets =
+    Haz3lcore.CachedStatics.compute_targets(
+      ~settings={
+        ...CoreSettings.on,
+        probe_all: probes.all,
+      },
+      ~term,
+      ~info_map,
+      ~probe_ids=probe_ids(probes),
+    );
+  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
+};
+
+/* Checks that two runs of `term` have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order.
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call that `term` does not have: a call that is put into the tuple of
+   one labeled entry gets a new id at each elaboration, and a reused sample
+   has the one of the run before. So has the binding of a pattern that is put
+   into one. */
+let check_same_samples =
+    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    : unit => {
+  let ids = ref(Id.Set.empty);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
+          continue(e);
+        },
+      ~f_pat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
+        },
+      ~f_mpat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
+        },
+      term,
+    );
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids^, c1.id)
+    && !Id.Set.mem(ids^, c2.id);
+  /* The bodies of the closures and fixpoints in `e`, without the environments */
+  let rec shown = (e: Exp.t): Exp.t =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Closure(_, body) => shown(body)
+          | FixF(p, body, Some(_)) =>
+            continue({
+              ...e,
+              term: FixF(p, body, None),
+            })
+          /* Whatever other forms there are, only these two
+             carry an environment. */
+          | _ => continue(e)
+          },
+      e,
+    );
+  /* The environments of the closures and fixpoints in `e`, each with the names
+     that the body reads from it. Those inside a body come before its own. */
+  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
+    let found = ref([]);
+    let rec without_closures = (e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) => {
+            let closure = (env, body: Exp.t): Exp.t => {
+              switch (Exp.free_vars(without_closures(body))) {
+              | [] => ()
+              | names => found := [(env, names), ...found^]
+              };
+              {
+                ...e,
+                term: EmptyHole,
+              };
+            };
+            switch (e.term) {
+            | Closure(env, body) => closure(env, body)
+            | FixF(p, body, Some(env)) =>
+              closure(
+                env,
+                {
+                  ...e,
+                  term: FixF(p, body, None),
+                },
+              )
+            /* As in `shown` */
+            | _ => continue(e)
+            };
+          },
+        e,
+      );
+    ignore(without_closures(e));
+    List.rev(found^);
+  };
+  /* Functions are the same if their bodies are and hold the same values. An
+     environment has all that is in scope, and closures in it have their own:
+     only what a body reads is compared, and a name in two environments once.
+     Without that the time would be exponential in the depth of closures in
+     closures. */
+  let compared = Stdlib.Hashtbl.create(256);
+  /* The names with different values in functions, which `shown` leaves out */
+  let held = ref(String.Set.empty);
+  let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
+    phys_equal(e1, e2)
+    || Equality.semantic.exp(shown(e1), shown(e2))
+    && {
+      let same = ((env1, names1), (env2, names2)) =>
+        List.equal(String.equal, names1, names2)
+        && List.for_all(names1, ~f=equal_in(env1, env2));
+      /* Directly under a closure the evaluator leaves out that of a function,
+         and a value that is reused there has it (`omitted_closure`). So one
+         side may have closures that the other has not. */
+      let rec within = (fewer, more) =>
+        switch (fewer, more) {
+        | ([], _) => true
+        | ([_, ..._], []) => false
+        | ([a, ...fewer'], [b, ...more']) =>
+          same(a, b) ? within(fewer', more') : within(fewer, more')
+        };
+      let (envs1, envs2) = (environments(e1), environments(e2));
+      List.length(envs1) <= List.length(envs2)
+        ? within(envs1, envs2) : within(envs2, envs1);
+    }
+  and equal_in = (env1, env2, name) => {
+    let id =
+      fun
+      | Environment.Empty => None
+      | E({ id, _ }) => Some(id);
+    let key = (id(env1), id(env2), name);
+    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+    | Some(same) => same
+    | None =>
+      let same =
+        Option.equal(
+          equal_exp,
+          Environment.lookup(env1, name),
+          Environment.lookup(env2, name),
+        );
+      Stdlib.Hashtbl.replace(compared, key, same);
+      if (!same) {
+        held := Set.add(held^, name);
+      };
+      same;
+    };
+  };
+  let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
+    switch (v1, v2) {
+    | (Opaque, Opaque) => true
+    | (Val(e1), Val(e2)) => equal_exp(e1, e2)
+    | (Opaque, Val(_))
+    | (Val(_), Opaque) => false
+    };
+  let equal_binding = (b1: Binding.t, b2: Binding.t) =>
+    Binding.equal(b1, b2)
+    || String.equal(b1.name, b2.name)
+    && !Id.Set.mem(ids^, b1.id)
+    && !Id.Set.mem(ids^, b2.id);
+  let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
+    equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
+  /* What of two samples is not the same */
+  let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
+    List.filter_map(
+      [
+        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("value", equal_exp(s1.value, s2.value)),
+        ("argument", Option.equal(equal_value, s1.args, s2.args)),
+        ("bindings", List.equal(equal_entry, s1.env, s2.env)),
+      ],
+      ~f=((part, same)) =>
+      same ? None : Some(part)
+    );
+  let show = samples =>
+    List.map(samples, ~f=(s: Sample.t) =>
+      QCheck_Util.show_core_exp(shown(s.value))
+    )
+    |> String.concat(~sep="; ");
+  let samples_at = (map: Sample.Map.t, id) =>
+    Option.value(Id.Map.find(map, id), ~default=[]);
+  List.iter(
+    Id.Map.keys(
+      Id.Map.merge_skewed(expected, received, ~combine=(~key as _, a, _) =>
+        a
+      ),
+    ),
+    ~f=id => {
+      let expected = samples_at(expected, id);
+      let received = samples_at(received, id);
+      let different =
+        switch (List.map2(expected, received, ~f=differences)) {
+        | Ok(differences) => List.concat(differences)
+        | Unequal_lengths => ["number of samples"]
+        };
+      if (!List.is_empty(different)) {
+        Alcotest.failf(
+          "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s\ndifferent in functions: %s",
+          msg,
+          String.concat(~sep=", ", different),
+          show(expected),
+          show(received),
+          String.concat(~sep=", ", Set.to_list(held^)),
+        );
+      };
+    },
+  );
+};
+
 /* Parse code with probes (^^probe syntax), elaborate it, and build targets */
 let parse_with_probes =
     (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
@@ -105,6 +353,7 @@ let parse_with_probes =
 };
 
 let elaborate = u => {
+  ProgramEntries.check(u);
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   elab;
@@ -172,6 +421,35 @@ let single_step = (exp: Exp.t) => {
   | AutoStep(step) => EvaluatorStep.take_step(step)
   | AvailableSteps([step, ..._]) => EvaluatorStep.take_step(step)
   | AvailableSteps([]) => None
+  };
+};
+
+/* Preservation as the property checks it: one step, the stepped term
+   re-checked with no ambient mode, its type at least as precise. */
+let one_step_preserves = (src: string) => {
+  let uexp = parse_exp(src);
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let orig_ty = elaborated_type(statics, uexp);
+  switch (single_step(elab)) {
+  | None => fail(src ++ ": expected a step")
+  | Some(next) =>
+    let (statics', _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+    switch (Statics.Map.ty_of(Exp.rep_id(next), statics')) {
+    | None => fail(src ++ ": no type for the stepped term")
+    | Some(ty) =>
+      check(
+        bool,
+        src
+        ++ ": "
+        ++ QCheck_Util.show_core_typ(ty)
+        ++ " (after a step) is at least as precise as "
+        ++ QCheck_Util.show_core_typ(orig_ty),
+        true,
+        Typ.is_more_precise(Ctx.empty, ty, orig_ty),
+      )
+    };
   };
 };
 
@@ -243,3 +521,109 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
+let testable_core_exp =
+  testable(
+    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+    Equality.semantic.exp,
+  );
+
+/* Check that the evaluator and the stepper are consistent on `uexp`. A
+   reduction that doesn't finish within the limit is skipped — or, with
+   `require_comparison`, failed, so a test on a fixed term that stops reaching
+   the comparison says so instead of passing. Anything either raises is a
+   failure, statics' known one aside.
+
+   `step_limit` counts the stepper's steps. The evaluator counts trampoline
+   operations, of which a step takes a hundred or so (`(fun x -> x + 1)(1)`
+   is about 95): at the stepper's own limit it gave up on a quarter of
+   generated programs, the ones that compute the most. */
+type consistency =
+  | Compared
+  | NotFinished;
+
+let evaluator_stepper_consistency =
+    (
+      ~step_limit: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      elaborated_exp: Exp.t,
+    )
+    : consistency => {
+  let evaluator_limit = 1000 * step_limit;
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_init,
+      ~step_limit=evaluator_limit,
+      elaborated_exp,
+    ),
+    full_small_step_reduction(~step_limit, elaborated_exp),
+  ) {
+  | (LimitedCompleted((bigstep_exp, _)), LimitedCompleted(smallstep_exp)) =>
+    check(testable, msg, fst(smallstep_exp), bigstep_exp);
+    Compared;
+  /* The stepper finished within its steps, and the evaluator didn't within
+     ten times the operations they come to. */
+  | (StepLimitExceeded, LimitedCompleted(_)) =>
+    failf(
+      "the stepper finished within %d steps and the evaluator did not finish within %d operations",
+      step_limit,
+      evaluator_limit,
+    )
+  | (_, StepLimitExceeded) => NotFinished
+  };
+};
+
+let check_evaluator_stepper_consistent =
+    (
+      ~step_limit: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      uexp: Exp.t,
+    )
+    : unit => {
+  let elaborated_exp = elaborate(uexp);
+  switch (
+    evaluator_stepper_consistency(
+      ~step_limit,
+      ~testable,
+      ~msg,
+      elaborated_exp,
+    )
+  ) {
+  | Compared => ()
+  | NotFinished =>
+    if (require_comparison) {
+      failf(
+        "reduction did not terminate within %d steps, so nothing was compared; re-minimize the counterexample",
+        step_limit,
+      );
+    }
+  };
+};
+
+let stepper_agrees = (~testable=testable_core_exp, src: string) =>
+  check_evaluator_stepper_consistent(
+    ~step_limit=1000,
+    ~testable,
+    ~msg=src ++ ": small step and big step agree",
+    ~require_comparison=true,
+    parse_exp(src),
+  );
+
+let evaluates_to_type = (src: string, expected: Typ.term) => {
+  let result = parse_and_evaluate(src);
+  let (statics, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    option(
+      testable(
+        Fmt.using(QCheck_Util.show_core_typ, Fmt.string),
+        Typ.fast_equal,
+      ),
+    ),
+    src ++ ": the value's type",
+    Some(Typ.fresh(expected)),
+    Statics.Map.ty_of(Exp.rep_id(result), statics),
+  );
+};

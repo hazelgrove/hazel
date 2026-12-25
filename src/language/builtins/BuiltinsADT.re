@@ -120,8 +120,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_map"),
+            fixpoint(
+              "option_map",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -137,7 +137,6 @@ module Option = {
                 None,
                 Some("option_map+"),
               ),
-              None,
             )
           )
         );
@@ -158,8 +157,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_bind"),
+            fixpoint(
+              "option_bind",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -175,7 +174,6 @@ module Option = {
                 None,
                 Some("option_bind+"),
               ),
-              None,
             )
           )
         );
@@ -192,8 +190,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_to_list"),
+            fixpoint(
+              "option_to_list",
               fn(
                 Pat.var("opt"),
                 match(
@@ -209,7 +207,6 @@ module Option = {
                 None,
                 Some("option_to_list+"),
               ),
-              None,
             )
           )
         );
@@ -397,7 +394,7 @@ module Shortcut = {
             Unboxing.unbox(ListLit, mods),
             Unboxing.unbox(Atom(String), key),
           ) {
-          | (Matches(ms), Matches(k)) =>
+          | (Matches((ms, _)), Matches(k)) =>
             Some(Bound(List.filter_map(~f=key_mod_of_exp, ms), k))
           | _ => None
           }

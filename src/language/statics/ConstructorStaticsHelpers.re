@@ -1,16 +1,5 @@
 include StaticsBase;
 
-let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
-  Sum([
-    ConstructorMap.Variant(
-      name,
-      ConstructorMap.mk_variant_ann(~ids=[Id.invalid], ()),
-      None,
-    ),
-    ConstructorMap.BadEntry(SynTy.unknown_internal()),
-  ])
-  |> Typ.temp;
-
 let syn_marks_match =
     (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
   switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
@@ -89,57 +78,17 @@ let syn_marks_ctr =
   /* The type elaboration recorded, its names read where the constructor now
      stands, as an ascription's are. */
   | Some(Some(ty)) => (Typ.resolve_vars(ctx, ty), [])
-  | Some(None) => (
-      free_constructor_syn_ty(name),
-      [Mark.FreeConstructor(name)],
-    )
+  | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
       | Some({ typ, _ }) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
+      | None => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
       }
     }
   };
-
-/* Head and left-to-right type-application spine of a `TypParamAp` chain.
-   The multi-arg form `TypParamAp(T, TypTuple([a, b]))` flattens to
-   `[a, b]`; a curried chain `TypParamAp(TypParamAp(T, a), b)` flattens
-   to the same. Looks through `Parens`/`Projector` wrappers on callees. */
-let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
-  let rec go = (ty: Typ.t, acc) =>
-    switch (ty.term) {
-    | Parens(inner)
-    | Projector(_, inner) => go(inner, acc)
-    | TypParamAp(fn, { term: TypTuple(args), _ }) => go(fn, args @ acc)
-    | TypParamAp(fn, arg) => go(fn, [arg, ...acc])
-    | Atom(_)
-    | Unknown(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | TypeMember(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => (ty, acc)
-    };
-  go(ty, []);
-};
 
 /* Type-parameter arity of a constructor's schema. A multi-parameter
    alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
@@ -407,7 +356,9 @@ let instantiation_args_for =
             ~arrows=schema_arrows(typ),
             ana_head,
           );
-        let (head, args) = typ_param_ap_head_and_spine(target);
+        let (head, args) = Typ.head_and_args(target);
+        /* `T(a, b)` and `T(a)(b)` give the same. */
+        let args = List.concat_map(args, ~f=TypDeferral.slots);
         switch (Typ.var_of(head)) {
         | Some(head_name)
             when TyVar.equal(head_name, owner) && List.length(args) == arity => args
@@ -438,15 +389,23 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let exp_typ_of_syn =
+    (
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+      ~syn: Typ.t,
+    )
+    : Typ.t =>
+  Option.is_none(ty)
+    ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
+
 let exp_typ =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  (
-    Option.is_none(ty)
-      ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
-    marks,
-  );
+  (exp_typ_of_syn(ctx, name, ana, ty, ~syn), marks);
 };
 
 let pat_typ =

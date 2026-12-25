@@ -50,18 +50,41 @@ type label_inference('a) =
       matched: list(Id.t),
     });
 
+/* What the elaborated program has at the id of an expression. Where no rule
+   above it changed that, it is the same as in the expression's own Info. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t, /* The expression with this id there */
+  /* The casts and the fixpoint that statics put around it, outermost first.
+     Each has an id of its own that is in no syntax. So it has no Info, which
+     the lists of errors and the cursor would come upon, but is kept here. */
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
+};
+
+/* user_term, elab_term, co_ctx and probe_targets are of the expression as it
+   is written, on its own: the inspector, the rules for what is around it,
+   renaming and warnings read those. `program` is for what starts from the
+   program that runs: EvalInfo gives it to the evaluator, whose cache compares
+   it. Statics.in_program keeps it true. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
+  program,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
+  /* Where [ana] and the types of the term are read: [ctx], but for a term that
+     has an implicit `typfun` around it (ImplicitQuantification), whose types
+     are the `typfun`'s, the context around that. */
+  typ_ctx: Ctx.t,
   ana: Typ.t, /* Parental type expectations  */
   elab_syn_ty: Typ.t, /* Synthesized type of the elaborated expression */
   syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
-  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
+  probe_targets: SubexpProbeTargets.t, /* The probes inside, and what they capture */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
@@ -344,6 +367,20 @@ let ctx_of: t => Ctx.t =
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+let typ_ctx_of = (info: t): Ctx.t =>
+  switch (info) {
+  | InfoExp({ typ_ctx, _ }) => typ_ctx
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => ctx_of(info)
+  };
+
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
    mapped, and so neither can the whole. InfoDrv holds no ctx. */
@@ -365,11 +402,13 @@ let map_label_inference_ctx =
 
 let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
   let* ctx = f(i.ctx);
+  let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
     map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
   {
     ...i,
     ctx,
+    typ_ctx,
     label_inference,
   };
 };
@@ -630,9 +669,7 @@ let get_binding_site = (info: t): option(Id.t) => {
       }
     };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
      class says so, whatever constructors share the name. */
   | InfoExp({
@@ -641,8 +678,12 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ id, _ })) =>
+      Id.equal(id, Id.invalid) ? None : Some(id)
+    | Some(Constructor(_))
+    | None => None
+    }
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>

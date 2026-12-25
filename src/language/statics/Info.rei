@@ -14,11 +14,20 @@ type label_inference('a) =
       matched: list(Util.Id.t),
     });
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  program,
   ancestors,
   ctx: Ctx.t,
+  typ_ctx: Ctx.t,
   ana: Typ.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
@@ -154,6 +163,10 @@ let is_type_parameter: tpat => bool;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
+/* The context that the types of the term are read in, to show them. It differs
+   from [ctx_of] in a definition with an implicit `typfun`: its type is that of
+   the `typfun`, which does not bind the names yet. */
+let typ_ctx_of: t => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 /* The terms this one is in, innermost first. With [all_ancestors_of], also

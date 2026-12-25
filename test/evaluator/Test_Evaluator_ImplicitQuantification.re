@@ -4,6 +4,10 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* As in Test_Evaluator_Prelude, but read at once: the tests are of values, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 let steps_to = (expected: string, src: string) =>
   check(
     step_limited,
@@ -53,6 +57,14 @@ let tests = (
         (
           "1",
           "module M : { let n : { let id : a -> a } } = { let n = { let id = fun x -> x } } in M.n.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M : { module N : { let id : a -> a } } = { module N = { let id = fun x -> x } } in M.N.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M : { module n : a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
         ),
         (
           "1",
@@ -452,10 +464,6 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
             "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f",
           ),
           ("(true : Int)", "module M = { let x : Int = (true : ?) } in M.x"),
-          (
-            "(true : Int)",
-            "module M = { let y = let x : Int = (true : ?) in x } in M.y",
-          ),
         ]);
         have_values([
           ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),

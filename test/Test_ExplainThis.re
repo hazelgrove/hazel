@@ -854,6 +854,36 @@ let type_name_cases =
     )
   );
 
+let invalid_type_name =
+  Alcotest.test_case(
+    "an invalid type name",
+    `Quick,
+    () => {
+      let said =
+        Id.Map.data(info_map_of("type 1a = Int in 1"))
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTPat(_) =>
+               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               | Prose(text) => Some(text)
+               | Doc(_)
+               | Markdown(_)
+               | NoDoc
+               | DrvSyntax(_) => None
+               }
+             /* Only the type name is of interest. */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=String.compare);
+      Alcotest.(check(list(string)))(
+        "what is said of it",
+        ["This is not a valid type name."],
+        said,
+      );
+    },
+  );
+
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
@@ -1084,7 +1114,7 @@ let parameterized_types_vdom_case =
         | _ => Alcotest.fail("expected ExplainThis Doc decision")
         };
       let find_info = (src: string, pred: Info.t => bool): Info.t => {
-        let info_map = info_map_of(src);
+        let info_map = statics(AtOnce.exp(src));
         let found =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             Id.equal(id, Info.id_of(info)) && pred(info)
@@ -1900,6 +1930,7 @@ let tests = (
     pairing_case,
     parameterized_types_vdom_case,
     capitalized_reference_case,
+    invalid_type_name,
     ...type_name_cases @ List.map(~f=golden_case, corpus),
   ],
 );

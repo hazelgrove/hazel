@@ -2,6 +2,17 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* As in Test_Evaluator_Prelude, but read at once: the programs here are long. */
+let parse_exp = AtOnce.exp;
+let parse_and_evaluate = src => evaluate(elaborate(parse_exp(src)));
+let parse_and_evaluate_test = (~ignore_constructor_types=?, expected, actual) =>
+  evaluation_test(
+    ~ignore_constructor_types?,
+    expected ++ " == " ++ actual,
+    parse_exp(expected),
+    elaborate(parse_exp(actual)),
+  );
+
 /* Verify that a parameterized constructor applied at the expected type
    evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
    i.e. the polymorphic constructor's implicit TypAp wrapper is fully
@@ -9,7 +20,7 @@ open Test_Evaluator_Prelude;
    ascription (no stuck `TypAp` wrapping, no free-constructor errors
    when the result is re-analyzed). */
 let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => {
-  let exp = Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+  let exp = AtOnce.exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
   let evaluated =
@@ -467,8 +478,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
   + Nil
   + Cons(a, List((Int, a))) in
 let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -515,8 +525,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
       () => {
         let src = {|type List(a) = + Nil + Cons(a, List(a)) in
 let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -891,7 +900,7 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> Option(Int):Bool -> Option(Int):Bool -> Option(Int)",
+            "Some:Int -> Option(Int):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
@@ -1052,7 +1061,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1) : ? -> (b, b1)",
+            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {

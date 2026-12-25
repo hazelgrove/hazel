@@ -1157,6 +1157,112 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
+      },
+    ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations, by the comparison that
+           remembers. A type alias is gone from its elaboration; these forms
+           keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        let same = (a, b) =>
+          Equality.syntactic_with_annotations_remembering().exp(
+            elaborated(a),
+            elaborated(b),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(bool, b ++ " twice", true, same(b, b));
+              check(bool, b ++ " vs " ++ c, false, same(b, c));
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (rec A B -> Int) -> 1",
+              "fun x : (rec A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "A malformed rule compares its pieces, not only their count",
+      `Quick,
+      () => {
+        /* The parser builds no malformed rule, so make one directly. */
+        let rule = n => Rul.rul_hole([Grammar.Exp(Exp.int(n))]);
+        check(
+          bool,
+          "the same piece",
+          true,
+          Equality.syntactic.rul(rule(1), rule(1)),
+        );
+        check(
+          bool,
+          "another piece",
+          false,
+          Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
     test_case("Two parses of one derivation quote are equal", `Quick, () =>
       List.iter(
         [
@@ -1247,6 +1353,128 @@ let tests = (
           parse("of_alfa_exp (1 + 2) end"),
         ),
       )
+    ),
+    /* Equality stops at a type that is one object on both sides, or that it
+       has found equal before (StaticsBase.embedded_typ makes such types). */
+    test_case(
+      "One type object under binders of other names is not equal",
+      `Quick,
+      () => {
+        open Language.Typ;
+        let var = x => fresh(Var(TyVar.of_written(x)));
+        let pair = () =>
+          fresh(Prod([Unlabeled(var("a")), Unlabeled(var("b"))]));
+        let poly = (x, ty) =>
+          fresh(Poly(Language.TPat.fresh(Var(TyVar.of_written(x))), ty));
+        let (one, copy) = (pair(), pair());
+        check(bool, "a copy is equal", true, fast_equal(one, copy));
+        let swapped = (msg, ty1, ty2) =>
+          check(
+            bool,
+            msg,
+            false,
+            fast_equal(
+              poly("a", poly("b", ty1)),
+              poly("b", poly("a", ty2)),
+            ),
+          );
+        swapped("one object", one, one);
+        swapped("a pair found equal before", one, copy);
+      },
+    ),
+    test_case(
+      "A type object that holds an expression is not equal under other binders",
+      `Quick,
+      () => {
+        let ty = () =>
+          Language.Typ.fresh(
+            Prod([
+              Unlabeled(
+                Language.Typ.fresh(
+                  Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+                ),
+              ),
+            ]),
+          );
+        let (one, copy) = (ty(), ty());
+        let settings = {
+          ...Equality.syntactic_settings,
+          exp_alpha: true,
+        };
+        let eq = Equality.equality(settings);
+        check(bool, "a copy is equal", true, eq.typ(one, copy));
+        let fn = (x, ty) =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), ty), None, None);
+        let bound_and_free = (msg, ty1, ty2) =>
+          check(bool, msg, false, eq.exp(fn("x", ty1), fn("y", ty2)));
+        bound_and_free("one object", one, one);
+        bound_and_free("a type found equal before", one, copy);
+        let env = n => Some(Environment.of_list([("x", Exp.int(n))]));
+        let in_envs = (n1, n2) =>
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            env1: env(n1),
+            env2: env(n2),
+          }).
+            typ(
+            one,
+            one,
+          );
+        check(bool, "one object in equal environments", true, in_envs(1, 1));
+        check(bool, "one object in two environments", false, in_envs(1, 2));
+      },
+    ),
+    test_case(
+      "Annotations of a type that a term holds many times",
+      `Quick,
+      () => {
+        let spelled = (lexeme): Language.Typ.t => {
+          let ty = Language.Typ.fresh(Atom(Int));
+          {
+            ...ty,
+            annotation: {
+              ...ty.annotation,
+              lexeme,
+            },
+          };
+        };
+        let pair = lexeme =>
+          Language.Typ.fresh(
+            Prod([Unlabeled(spelled(lexeme)), Unlabeled(spelled(None))]),
+          );
+        let (plain, marked) = (pair(None), pair(Some("int")));
+        let casts = tys =>
+          Exp.tuple(List.map(tys, ~f=ty => Exp.asc(Exp.int(1), ty)));
+        let same = (tys1, tys2) =>
+          Language.Exp.fast_equal_with_annotations(
+            casts(tys1),
+            casts(tys2),
+          );
+        check(
+          bool,
+          "the same",
+          true,
+          same([plain, marked], [plain, marked]),
+        );
+        check(
+          bool,
+          "a copy",
+          true,
+          same([plain, marked], [pair(None), pair(Some("int"))]),
+        );
+        check(
+          bool,
+          "only the second is marked",
+          false,
+          same([plain, plain], [plain, marked]),
+        );
+        check(
+          bool,
+          "the other one is marked",
+          false,
+          same([marked, plain], [plain, marked]),
+        );
+      },
     ),
   ],
 );

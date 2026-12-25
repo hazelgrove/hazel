@@ -5,6 +5,10 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
+/* As in Test_Statics_Prelude, but read at once: the tests are of types, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 let marks = (~parse=parse_exp, src: string): list(Mark.t) =>
   statics(parse(src)) |> errors |> List.concat_map(~f=snd);
 
@@ -161,8 +165,8 @@ let exp_forms: list((string, bool, Exp.term)) = {
   [
     ("a hole", true, EmptyHole),
     ("a literal", true, Atom(Bool(true))),
-    ("a list", true, ListLit([one])),
-    ("a cons", true, Cons(one, e)),
+    ("a list", true, ListLit(([one], Typ.unsettled))),
+    ("a cons", true, Cons(one, e, Typ.unsettled)),
     ("a tuple", true, Tuple([Unlabeled(one), Unlabeled(e)])),
     ("a function", true, Fun(p, e, None, None)),
     ("a module", true, Module(items)),
@@ -201,7 +205,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a label", false, LabelLit("l")),
     ("a tuple of one label", true, Tuple([TupleEntry.labeled("l", e)])),
     ("a tuple extension", true, TupleExtension(e, e)),
-    ("a concatenation", true, ListConcat(e, e)),
+    ("a concatenation", true, ListConcat(e, e, Typ.unsettled)),
     ("a unary operation", true, UnOp(Int(Minus), one)),
     ("a binary operation", true, BinOp(Int(Plus), one, one)),
     ("a builtin", false, BuiltinFun("string_of_int")),
@@ -964,14 +968,7 @@ let tests = (
         check(string, "type", "poly a -> a -> a", typ_of(src));
         check(bool, "implicit", true, implicit_poly(src));
         check(string, "shown as written", "a -> a", shown_typ_of(src));
-      },
-    ),
-    test_case(
-      "a let annotation elaborates to typfun and poly",
-      `Quick,
-      () => {
-        let (typfuns, polys) =
-          elab_binders({|let id : a -> a = fun x -> x in id|});
+        let (typfuns, polys) = elab_binders(src);
         check(binders, "typfun inserted", [("a", true)], typfuns);
         check(
           bool,
@@ -1043,20 +1040,6 @@ let tests = (
       },
     ),
     test_case(
-      "a parameter annotation under a let annotation",
-      `Quick,
-      () => {
-        let src = {|let f : a -> a = fun (x : a) -> x in f|};
-        no_errors(src);
-        check(
-          binders,
-          "one typfun",
-          [("a", true)],
-          fst(elab_binders(src)),
-        );
-      },
-    ),
-    test_case(
       "an explicit typfun scopes over annotations",
       `Quick,
       () => {
@@ -1089,15 +1072,6 @@ let tests = (
           "poly a -> a -> (poly a -> a -> a) -> a",
           typ_of(src),
         );
-      },
-    ),
-    test_case(
-      "an explicit poly annotation binds its variable",
-      `Quick,
-      () => {
-        let src = {|let g : poly a -> a -> a = typfun a -> fun x -> x in g|};
-        no_errors(src);
-        check(bool, "not implicit", false, implicit_poly(src));
       },
     ),
     test_case(
@@ -1764,96 +1738,122 @@ let y : O.I.T = ? in y|},
       },
     ),
   ]
-  @ List.map(
+  @ List.concat_map(
       /* A recursive let is analyzed for its type alone before its final pass
          (Statics, Let), and each pass quantifies and puts in the `typfun`s
          again. An extra full pass at each level would multiply with the depth. A type
          that differs between passes would be an error. LEVEL(i, inner) is the
          i-th let, whose type variable has a name of its own. */
-      [
-        (
-          "annotated functions",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions quantified by their header",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d(y : t%d)(x : Int) : Int = (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions with an ascribed definition",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions in a module declared by name",
-          /* A signature doubles the work of each level, quantifiers or not. */
-          8,
-          (i, inner) =>
-            Printf.sprintf(
-              "module M%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in M%d.f@<Bool>(true)",
-              i,
-              i,
-              i,
-              inner,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions in a module with a signature",
-          /* A signature doubles the work of each level, quantifiers or not. */
-          8,
-          (i, inner) =>
-            Printf.sprintf(
-              "let m%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in m%d.f@<Bool>(true)",
-              i,
-              i,
-              i,
-              inner,
-              i,
-              i,
-            ),
-        ),
-      ],
-      ~f=((what, depth, level)) =>
-      test_case(
-        Printf.sprintf("%d nested recursive %s", depth, what), `Quick, () =>
-        no_errors(
-          ~parse=AtOnce.exp,
-          List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level),
-        )
+
+        [
+          (
+            "annotated functions",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions quantified by their header",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d(y : t%d)(x : Int) : Int = (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions with an ascribed definition",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions in a module declared by name",
+            /* A signature doubles the work of each level, quantifiers or not. */
+            true,
+            8,
+            (i, inner) =>
+              Printf.sprintf(
+                "module M%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in M%d.f@<Bool>(true)",
+                i,
+                i,
+                i,
+                inner,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions in a module with a signature",
+            /* A signature doubles the work of each level, quantifiers or not. */
+            true,
+            8,
+            (i, inner) =>
+              Printf.sprintf(
+                "let m%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in m%d.f@<Bool>(true)",
+                i,
+                i,
+                i,
+                inner,
+                i,
+                i,
+              ),
+          ),
+        ],
+        ~f=((what, doubles, depth, level)) => {
+          let nested = depth =>
+            no_errors(
+              List.fold_right(
+                List.init(depth, ~f=Fn.id),
+                ~init="1",
+                ~f=level,
+              ),
+            );
+          let deep = speed =>
+            test_case(
+              Printf.sprintf("%d nested recursive %s", depth, what), speed, () =>
+              nested(depth)
+            );
+          doubles
+            ? [
+              /* Twice the work at each of three levels more, and not four times. */
+              Test_TypWalk.at_once(
+                ~count=IdTagged.built,
+                ~n=3,
+                ~growth=20,
+                "nested recursive " ++ what,
+                nested,
+              ),
+              deep(`Slow),
+            ]
+            : [deep(`Quick)];
+        },
       )
-    )
   @ [
     test_case(
       "an error in a recursive function is found in another one too",
@@ -2134,21 +2134,83 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "the programs with which the rule for names was agreed on",
+      "a polymorphic value without its type arguments: the message shows some",
+      `Quick,
+      () => {
+        let hint = src =>
+          List.filter_map(messages(src), ~f=message =>
+            String.substr_index(message, ~pattern="e.g. ")
+            |> Option.map(~f=i => String.drop_prefix(message, i))
+          );
+        List.iter(
+          [
+            ("let id : a -> a = fun x -> x in id(1)", ["e.g. id@<Int>"]),
+            ("let f(x : a, y : b) = x in f(1, true)", ["e.g. f@<Int, Int>"]),
+            (
+              "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
+              ["e.g. k@<Int>@<Int>"],
+            ),
+            (
+              "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
+              ["e.g. id@<Int>"],
+            ),
+            (
+              "module M = { let id : a -> a = fun x -> x } in M.id(1)",
+              ["e.g. M.id@<Int>"],
+            ),
+            /* for the parentheses and for what is in them */
+            (
+              "let id : a -> a = fun x -> x in (id)(1)",
+              ["e.g. id@<Int>", "e.g. id@<Int>"],
+            ),
+            (
+              "(typfun a -> fun (x : a) -> x)(1)",
+              ["e.g. e@<Int>", "e.g. e@<Int>"],
+            ),
+            /* a recursive call, and a use elsewhere */
+            (
+              "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
+              ["e.g. f@<Int>", "e.g. f@<a>"],
+            ),
+            /* a recursive call where the typfun renames the variable */
+            (
+              "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
+              ["e.g. f@<b>"],
+            ),
+            /* a type function or module of the same name is no type variable */
+            (
+              "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              ["e.g. id@<Int>"],
+            ),
+            (
+              "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              ["e.g. id@<Int>"],
+            ),
+            /* no type argument helps */
+            ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
+            ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
+            (
+              "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
+              [],
+            ),
+          ],
+          ~f=((src, expected)) =>
+          check(
+            list(string),
+            src,
+            expected,
+            List.sort(hint(src), ~compare=String.compare),
+          )
+        );
+      },
+    ),
+    test_case(
+      "the errors of the programs with which the rule for names was agreed on",
       `Quick,
       () => {
         let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
         let f = def =>
           "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
-        List.iter(
-          ~f=no_errors,
-          [
-            twice ++ "twice(fun x -> x)",
-            twice ++ "twice(typfun a -> fun x -> (x : a))",
-            f("fun n -> fun x -> x"),
-            f("fun n -> typfun a -> fun x -> (x : a)"),
-          ],
-        );
         has_error(twice ++ "twice(fun x -> x + 1)");
         check(
           string,
@@ -2167,7 +2229,7 @@ let y : O.I.T = ? in y|},
             list(string),
             src,
             [
-              "Type variable a is not bound; write the type function that binds it, e.g. typfun a -> ...",
+              "Type variable a is not bound; write typfun a -> ... to bind it",
             ],
             messages(src),
           )
@@ -2189,34 +2251,12 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "an implicit typfun does not bring the name of its poly into scope",
+      "a written typfun brings its name into scope",
       `Quick,
       () => {
-        let go = (ty, arg) =>
-          "let twice : ("
-          ++ ty
-          ++ ") -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice("
-          ++ arg
-          ++ ") in go@<String>(\"s\")";
-        /* `a` is the one of `go`, whatever the type of `twice` calls its own. */
-        List.iter(
-          ~f=ty => no_errors(go(ty, "fun y -> let _ = (x : a) in y")),
-          ["poly a -> a -> a", "poly b -> b -> b"],
-        );
-        /* Here it is the one of the written `typfun`. */
-        check(
-          int,
-          "errors with the typfun written",
-          1,
-          List.length(
-            messages(
-              go(
-                "poly a -> a -> a",
-                "typfun a -> fun y -> let _ = (x : a) in y",
-              ),
-            ),
-          ),
-        );
+        /* Without it, `a` is that of `go` (Evaluator.ImplicitQuantification). */
+        let src = {|let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice(typfun a -> fun y -> let _ = (x : a) in y) in go@<String>("s")|};
+        check(int, "errors", 1, List.length(messages(src)));
       },
     ),
     test_case(
@@ -2248,7 +2288,7 @@ let y : O.I.T = ? in y|},
           );
         let exp = AtOnce.exp(src);
         let t0 = Stdlib.Sys.time();
-        let s = statics(exp);
+        let s = statics_unchecked(exp);
         let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
         check(

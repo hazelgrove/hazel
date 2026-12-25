@@ -2,6 +2,10 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
+/* As in Test_Statics_Prelude, but read at once: the tests are of types, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 /* Signature-type builders. Items must be listed in synthesized (source)
    order: Typ.fast_equal compares signature items positionally. */
 let val_ = (x, ty) => Sig.sig_let(Pat.asc(Pat.var(x), ty));
@@ -4464,6 +4468,13 @@ let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
   );
 
+/* The definition of [N] is the constructor, so [N] has no type [T]. */
+let test_constructor_shadowing_module_exports_no_types =
+  inconsistent_typecheck(
+    "A constructor that shadows a module does not export its types",
+    {|module M = { type T = Int } in type S = + M + B in let n = M in (1 : n.T)|},
+  );
+
 /* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
 let test_nested_module_type_keeps_enclosing_item =
   fully_consistent_typecheck(
@@ -5622,6 +5633,7 @@ let tests = (
     test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_ascription_under_shadowing_module_keeps_expected_type,
+    test_constructor_shadowing_module_exports_no_types,
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
     test_nested_module_names_outer_item,

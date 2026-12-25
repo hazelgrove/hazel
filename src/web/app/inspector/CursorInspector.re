@@ -204,6 +204,7 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   use_literal_lexemes: false,
   hole_tiles: false,
   show_implicit_quantifiers: true,
+  cut_types: true,
   project_tables: false,
 };
 
@@ -228,48 +229,30 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let plain = (~implicit_tp: option(TPat.t), typ: Typ.t) => {
-    /* If an outermost implicit `poly` was split off, bind its variables in
-       [ctx] so occurrences in [body] don't link to an outer binder of the
-       same written name. */
-    let ctx = Option.fold(implicit_tp, ~init=ctx, ~f=Typ.bind_shown);
-    let (segment, vars) =
-      Haz3lcore.TypToSegment.typ_to_segment_shown(
-        ~settings=code_view_settings,
-        ~show=Naming.show(~ctx, tys),
-        typ,
-      );
-    /* The click is the link's alone: a type is also shown inside things that
-       are themselves clicked, such as a row of the problems sidebar. */
-    let link = site => [
-      Attr.class_("binding-link"),
-      Attr.on_click(_ =>
-        Effect.Many([
-          Effect.Stop_propagation,
-          globals.inject_global(JumpToTileInActiveEditor(site)),
-        ])
-      ),
-    ];
-    let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-    let extras = (tile: Id.t): option(Code.extras) =>
-      switch (Id.Map.find(vars, tile)) {
-      | Some({ site: None, tag: None, _ })
-      | None => None
-      | Some({ site, tag, _ }) =>
-        Some({
-          attrs: Option.value_map(site, ~default=[], ~f=link),
-          after: Option.value_map(tag, ~default=[], ~f=after_tag),
-        })
-      };
-    CodeViewable.view_segment(~extras, ~globals, segment);
-  };
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
   CodeViewable.view_typ_with(
     ~globals,
     ~ctx,
     ~beside,
     ~show_implicit,
-    ~plain,
+    ~plain=
+      CodeViewable.view_typ_shown(
+        ~globals,
+        ~settings=code_view_settings,
+        ~ctx,
+        ~together=Option.value(together, ~default=[typ]),
+        ~link,
+      ),
     typ,
   )
   |> code_box_container;
@@ -765,8 +748,9 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypFreeTypeVariable(name)
       when ImplicitQuantification.is_left_out(ctx, name) => [
       view_typ_name(~globals, name),
-      text("not found; write the type function that binds it, e.g. "),
+      text("not found; write "),
       code("typfun " ++ name ++ " -> ..."),
+      text(" to bind it"),
     ]
   | TypFreeTypeVariable(name) =>
     switch (Haz3lcore.ErrorPrint.free_type_parts(~ctx, name)) {
@@ -775,13 +759,36 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
        from the one that a `typfun` calls otherwise or leaves out. */
     | None => [view_typ_name(~globals, name), text("not found")]
     }
-  /* [called] is the variable that the name means here, and no outer one. */
+  /* [called] is the variable of the `typfun` that calls [name] so. Of those
+     bound since, that is the first: another can have its name further in. */
   | TypVariableCalled({ name, called }) => [
       view_typ_name(~globals, name),
       text("is called"),
       {
         let written = TyVar.of_written(called);
-        let meant = Ctx.lookup_in_term(ctx, written);
+        let is_called = (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ in_term, kind: Called(_), _ }) =>
+            TyVar.equal(in_term, TyVar.of_written(name))
+          | TVarEntry({ kind: Singleton(_) | Abstract, _ })
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => false
+          };
+        let meant =
+          List.take_while(ctx.entries, ~f=entry => !is_called(entry))
+          |> List.rev
+          |> List.find_map(~f=(entry: Ctx.entry) =>
+               switch (entry) {
+               | TVarEntry({ name, in_term, kind: Abstract, _ })
+                   when TyVar.equal(in_term, written) =>
+                 Some(name)
+               | TVarEntry(_)
+               | VarEntry(_)
+               | ConstructorEntry(_)
+               | LivelitEntry(_) => None
+               }
+             );
         view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
       },
       text("in this definition"),
@@ -810,7 +817,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       code(string_of_int(actual)),
     ]
   | TypFunApplyArityMismatch({ expected, actual }) => [
-      text("Type abstraction expects "),
+      text("The polymorphic value takes "),
       code(string_of_int(expected)),
       text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
       code(string_of_int(actual)),
@@ -907,6 +914,34 @@ let rec automatic_inserted_labels_exp =
   | _ => []
   };
 
+/* The type of the tuple that a value is lifted into, given the info of the value
+   as written */
+let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
+  let rec labels = (info: Info.exp) =>
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
+        label,
+        ...labels(pre_labeled_info),
+      ]
+    /* A tuple's own entries have these. */
+    | Some(MultiLabelInference(_))
+    | None => []
+    };
+  switch (labels(info)) {
+  | [] => None
+  | labels =>
+    Some(
+      List.fold_right(
+        labels,
+        /* syn_ty, the type as written, is without the labels. */
+        ~init=Statics.fixed_typ(info.ctx, info.ana, info.syn_ty),
+        ~f=(label, ty) =>
+        Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
+      ),
+    )
+  };
+};
+
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
@@ -930,29 +965,24 @@ let exp_mark_err_view =
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx=info.ctx, ~show_implicit=true);
   let ctx = info.ctx;
   let ana = info.ana;
-  let common_from_core = () =>
-    div_err(
-      core_mark_err_view(
-        ~globals,
-        ~show_type_colon,
-        ~introduced_labels,
-        ~lifted_ty,
-        ~inferred_label,
-        ~ctx,
-        ~ana,
-        cls,
-        m,
-      ),
+  let from_core = () =>
+    core_mark_err_view(
+      ~globals,
+      ~show_type_colon,
+      ~introduced_labels,
+      ~lifted_ty,
+      ~inferred_label,
+      ~ctx,
+      ~ana,
+      cls,
+      m,
     );
+  let common_from_core = () => div_err(from_core());
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
     div_err([
@@ -1192,7 +1222,7 @@ let exp_mark_err_view =
     div_err([text("(internal) typ/tpat/sig mark on expression")])
   | TypFunApplyArityMismatch({ expected, actual }) =>
     div_err([
-      text("Type abstraction expects "),
+      text("The polymorphic value takes "),
       code(string_of_int(expected)),
       text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
       code(string_of_int(actual)),
@@ -1209,9 +1239,25 @@ let exp_mark_err_view =
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let hint =
+      switch (
+        ImplicitQuantification.example_instantiation(
+          ctx,
+          info.user_term,
+          ~ana,
+          ~syn,
+        )
+      ) {
+      | Some(example) => [
+          text("; apply it to type arguments, e.g. "),
+          code(example),
+        ]
+      | None => []
+      };
+    div_err(from_core() @ hint);
   };
 };
 
@@ -1235,11 +1281,7 @@ let exp_view =
     | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let marks = info.marks;
   switch (marks != []) {
@@ -1249,7 +1291,7 @@ let exp_view =
       div_ok(
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
@@ -1262,7 +1304,7 @@ let exp_view =
     | Exp(AnaDeferralConsistent(ana)) =>
       div_ok([
         text("Expecting type"),
-        view_type(~globals, ~ctx=info.ctx, ana),
+        view_type(~globals, ~ctx=info.typ_ctx, ana),
       ])
     | Exp(ModuleMemberNotFound(not_found)) =>
       div_ok(
@@ -1283,7 +1325,7 @@ let exp_view =
         ok,
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
@@ -1640,7 +1682,7 @@ let tpat_view =
     | Some(m) =>
       switch (m) {
       | TPatNotAVar(NotCapitalized) =>
-        div_err([text("Must begin with a capital letter")])
+        div_err([text("Not a valid type name")])
       | TPatNotAVar(NotAParameter) =>
         div_err([
           text("Expected a type parameter, a name such as"),

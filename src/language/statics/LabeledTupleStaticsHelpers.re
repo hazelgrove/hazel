@@ -247,22 +247,44 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
+/* Bound on the recursive types a value is lifted into at one place, one in the
+   other */
+let max_unrollings = 16;
+
 /* The field of a tuple type with one labeled field, and its label and type.
-   None for a recursive type, and for a recursive family at its arguments, also
-   where it unrolls to such a tuple: `type R = (x=R)` would take a label more
-   without end, and a value of unknown type is not known to be in as many of
-   them as the type it is cast to. */
-let sole_labeled_field =
-    (ctx: Ctx.t, ana: Typ.t)
-    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, ana))) {
-  | Entries([entry]) =>
-    Typ.match_tup_label(entry)
-    |> Option.map(~f=((label, ty)) => (entry, label, ty))
-  | Entries([] | [_, _, ..._])
-  | MayBeTuple
-  | NoTuple => None
-  };
+   A recursive type is what it unrolls to here too. None for one that is
+   nothing but labels, as `type R = (x=R)` and its unrolling are: a value would
+   take a label more without end. */
+let sole_labeled_field = {
+  let field = (ctx, ty) =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries([entry]) =>
+      Typ.match_tup_label(entry)
+      |> Option.map(~f=((label, ty)) => (entry, label, ty))
+    | Entries([] | [_, _, ..._])
+    | MayBeTuple
+    | NoTuple => None
+    };
+  /* Whether the labels around a value of [ty] end. The arguments of a recursive
+     type may grow, so that none comes again: it is unrolled so many times. */
+  let rec ends = (~unrollings, ctx, ty) =>
+    switch (field(ctx, ty)) {
+    | None => true
+    | Some((_, _, inner)) =>
+      let unrollings =
+        Option.is_some(Typ.recursive_head(Typ.weak_head_normalize(ctx, ty)))
+          ? unrollings + 1 : unrollings;
+      unrollings < max_unrollings && ends(~unrollings, ctx, inner);
+    };
+  (ctx: Ctx.t, ana: Typ.t) => (
+    switch (field(ctx, ana)) {
+    | Some((_, _, inner)) as found when ends(~unrollings=0, ctx, inner) => found
+    | Some(_)
+    | None => None
+    }:
+      option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t))
+  );
+};
 
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
@@ -415,6 +437,88 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Ap(_)
   | LabelLit(_)
   | Asc(_) => None
+  };
+
+/* Whether e is a constructor or its (full or partial) application, which is
+   never a tuple, though it synthesizes ? where only the type inside a label
+   declares the constructor (or declares it with a different arity). A
+   capitalized name whose newest binding is a variable, such as a module's, is
+   not a constructor. */
+let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
+  let name =
+    switch (Exp.strip_wrappers(e).term) {
+    | Constructor(name, _) => Some(name)
+    | Ap(_, fn, _)
+    | DeferredAp(fn, _) => Exp.ctr_name(fn)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  switch (Option.map(name, ~f=Ctx.lookup_value(ctx))) {
+  | Some(Some(Constructor(_)) | None) => true
+  | Some(Some(Variable(_)))
+  | None => false
+  };
+};
+
+/* The same for a pattern, where a capitalized name is always a
+   constructor's */
+let is_constructed_pat = (p: Pat.t): bool =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Constructor(_) => true
+  | Ap(fn, _) => Option.is_some(Pat.ctr_name(fn))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => false
   };
 
 let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
@@ -791,8 +895,8 @@ let partial_application =
     )
     : partial_application => {
   let number = arg => Exp.deferral_number(TupleEntry.value(arg));
-  let is_only =
-    List.count(written, ~f=x => Exp.is_deferral(TupleEntry.value(x))) == 1;
+  let numbered = Exp.number_deferrals(written);
+  let is_only = List.count(numbered, ~f=x => Option.is_some(number(x))) == 1;
   /* The only argument left is a value by itself, unless it has a name, or is
      written with `_` and the function's only one: f(_=_) takes (_=1), as f
      does. */
@@ -804,8 +908,7 @@ let partial_application =
     && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
   let placed =
-    Exp.number_deferrals(written)
-    |> Typ.align_entries(fields)
+    Typ.align_entries(fields, numbered)
     |> List.map2_exn(fields, ~f=(field, arg) =>
          (
            field,
@@ -856,23 +959,27 @@ let partial_application =
 };
 
 let ascribe_partial_application =
-    (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): Exp.t => {
+    (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): list(Exp.t) => {
   let from = (ty: Typ.t) => Arrow(ty, ty_out) |> Typ.temp;
   switch (takes) {
-  | None => d
+  | None => []
   | Some(takes) =>
     let own =
       asks_for_labels(ctx, takes)
-        ? IdTagged.derived(
+        ? [
+          IdTagged.derived(
             ~salt="partial-application-type",
             Exp.rep_id(d),
             Asc(
               d,
               StaticsBase.embedded_typ(ctx, from(takes)) |> Typ.all_ids_temp,
             ): Exp.term,
-          )
-        : d;
-    StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
+          ),
+        ]
+        : [];
+    StaticsBase.(
+      add_cast(ascribe(ctx, Some(from(left)), _, from(takes)), d, own)
+    );
   };
 };
 
@@ -1045,7 +1152,7 @@ let apply_inferred_label_exp =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(Exp.info_ids(info.user_term), InfoExp(info), m);
+    let m = Map.replace_exp(Exp.info_ids(info.user_term), info, m);
     (info, m);
   | None => (info, m)
   };

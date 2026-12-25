@@ -643,19 +643,19 @@ and sig_item =
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
  * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
- * runs out of memory. So the fuel is fixed, and each tree is built once, on
- * first use. Bound here, before the curated generators below shadow the
- * derived names. */
+ * runs out of memory. So the fuel is fixed, unless a property asks for less (2
+ * is two levels, in no time), and each tree is built once, on first use. Bound
+ * here, before the curated generators below shadow the derived names. */
 let full_fuel = 5;
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
   let tree = lazy(gen_typ_sized(full_fuel));
   (~size=default_ppx_size, ()) =>
     with_ppx_size(size, st => Lazy.force(tree, st));
 };
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp) = {
-  let tree = lazy(gen_exp_sized(full_fuel));
-  (~size=default_ppx_size, ()) =>
-    with_ppx_size(size, st => Lazy.force(tree, st));
+let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp) = {
+  let tree = Core.Memo.general(~hashable=Core.Int.hashable, gen_exp_sized);
+  (~size=default_ppx_size, ~fuel=full_fuel, ()) =>
+    with_ppx_size(size, st => tree(fuel, st));
 };
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
@@ -1024,7 +1024,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           },
           {
             /* Module literal bound by a let. Members are value and type
-               items. */
+               items, and half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1048,8 +1048,35 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                   sizes,
                 ),
               );
+            let* name_earlier =
+              array_size(return(Array.length(items)), bool);
             let+ body = self((n - 1) / 2);
-            Let(VarPat(name), Module(Array.to_list(items)), body);
+            let rec name_of =
+              fun
+              | VarTPat(x)
+              | ParamTPat(x, _) => Some(x)
+              | ParenTPat(tp) => name_of(tp)
+              /* The generator makes no other alias. */
+              | _ => None;
+            let (_, items) =
+              List.fold_map(
+                List.zip_exn(
+                  Array.to_list(items),
+                  Array.to_list(name_earlier),
+                ),
+                ~init=None,
+                ~f=(earlier, (item, name_earlier)) =>
+                switch (item, earlier) {
+                | (ModItemType(tp, t), Some(x)) when name_earlier => (
+                    name_of(tp),
+                    ModItemType(tp, ArrowType(TypVar(x), t)),
+                  )
+                | (ModItemType(tp, _), _) => (name_of(tp), item)
+                /* No other item names a type. */
+                | _ => (earlier, item)
+                }
+              );
+            Let(VarPat(name), Module(items), body);
           },
           {
             /* Builtin-livelit name in expression position: ^name —
@@ -2181,5 +2208,9 @@ let arb_exp = (~minimal_idents=false, size) =>
    budget of list-like elements (see ppx_size_budget). */
 let arb_typ_full = (~size=?, ()) =>
   QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
-let arb_exp_full = (~size=?, ()) =>
-  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_full(~size?, ()));
+let arb_exp_full = (~size=?, ~fuel=?, ()) =>
+  QCheck.make(
+    ~print=show_exp,
+    ~shrink=shrink_exp,
+    gen_exp_full(~size?, ~fuel?, ()),
+  );

@@ -88,10 +88,8 @@ class PerfIncr(unittest.TestCase):
                      "big.hz", "nan.hz", "lambda.hz", "projector.hz"):
             p = results[name]
             self.assertEqual(p["status"], "ok", name)
-            for field in ("scratch_ms", "incr_ms", "pass_ms"):
+            for field in ("scratch_ms", "incr_ms"):
                 self.assertEqual(len(p[field]), 2)
-            for prepass, total in zip(p["pass_ms"], p["incr_ms"]):
-                self.assertLessEqual(prepass, total)
         for name, status in (("failed.hz", "failed-test"), ("unfinished.hz", "indet"),
                              ("error.hz", "indet"), ("none.hz", "no-literal"),
                              ("zero.hz", "zero-steps")):

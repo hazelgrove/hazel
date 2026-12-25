@@ -38,7 +38,7 @@ module rec Any: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 
-  let annotation_trace: t => list(IdTagged.annotation_entry);
+  let annotation_trace: t => IdTagged.annotation_trace;
 
   let sort: t => DrvSort.t;
 } = {
@@ -80,10 +80,10 @@ module rec Any: {
     | (TPat(_), _) => false
     };
 
-  let annotation_trace = (any: t): list(IdTagged.annotation_entry) => {
-    let acc = ref([]);
+  let annotation_trace = (any: t): IdTagged.annotation_trace => {
+    let acc = ref(IdTagged.no_annotations);
     let f = (continue, t: IdTagged.t(_)) => {
-      acc := [IdTagged.annotation_entry_of(t), ...acc^];
+      acc := IdTagged.trace_node(~leading_plus=false, acc^, t);
       continue(t);
     };
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
@@ -398,8 +398,7 @@ and Exp: {
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
     eq(~skip_hole, x, y)
-    && List.equal(
-         IdTagged.IdTag.equal_annotation_entry,
+    && IdTagged.equal_annotation_trace(
          Any.annotation_trace(Exp(x)),
          Any.annotation_trace(Exp(y)),
        );

@@ -38,8 +38,9 @@ let expected_labels_of_ana:
 let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
 /* The field of a tuple type with one labeled field, and its label and type:
-   what a lone value is lifted into. None for any other type, a recursive one
-   that unrolls to such a tuple included. */
+   what a lone value is lifted into. A recursive type is what it unrolls to. None
+   for any other type, and for one that is nothing but labels, as
+   `type R = (x=R)`. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
@@ -86,6 +87,13 @@ let hidden_label_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* Whether an expression is a constructor or its (full or partial) application,
+   which is never a tuple, whatever type it synthesizes. A capitalized name
+   whose newest binding is a variable, such as a module's, is not a
+   constructor. */
+let is_constructed_exp: (Ctx.t, Exp.t) => bool;
+/* The same for a pattern */
+let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
    be expected of it, unless it is a hole, which may be filled with one. */
@@ -119,12 +127,12 @@ let partial_application:
     list(TupleEntry.t(Exp.t))
   ) =>
   partial_application;
-/* Its elaboration, cast to its own type, if it takes the rest, so that this is
-   cast to that wherever it comes from. No other cast takes this one off. The
-   cast is for the labels of the rest: where the type asks for none, it is left
+/* The casts around its elaboration, outermost first: to its own type, if it
+   takes the rest, so that this is cast to that wherever it comes from. No other
+   cast takes this one off. The cast is for the labels of the rest: where the type asks for none, it is left
    out, as it would take steps at each call, and the function has its own casts. */
 let ascribe_partial_application:
-  (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => Exp.t;
+  (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => list(Exp.t);
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

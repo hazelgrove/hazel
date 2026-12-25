@@ -14,6 +14,10 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 open Test_Statics_Prelude;
+
+/* As in Test_Statics_Prelude, but read at once: the tests are of what is
+   shown of a program. */
+let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let mk_globals =
@@ -185,10 +189,7 @@ let stepper_of =
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
-    SemanticCtx.of_ctx_and_env(
-      Builtins.ctx_init(None),
-      Builtins.closure_env,
-    );
+    SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
   let stepper =
     Web.StepperView.Update.calculate(
       ~settings=Util.Calc.NewValue(globals.settings.core),
@@ -353,7 +354,7 @@ let tests = (
         check(
           list(string),
           "its typfun is left out",
-          ["anotfound;writethetypefunctionthatbindsit,e.g.typfuna->..."],
+          ["anotfound;writetypfuna->...tobindit"],
           said(
             "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
           ),
@@ -452,6 +453,93 @@ let g : a -> b -> ? = f in g|},
           ["poly b ->"],
           {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
         );
+        shows(
+          "a variable dropped by a module's alias",
+          ~of_="g",
+          ["poly a ->"],
+          {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
+        );
+        shows(
+          "a variable dropped by a signature's alias",
+          ~of_="g",
+          ["poly a ->"],
+          {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
+        );
+        shows(
+          "a variable dropped by a local alias",
+          ~of_="f",
+          ["poly a ->"],
+          {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in f|},
+        );
+        shows(
+          "variables reordered by a module's alias",
+          ~of_="g",
+          ["poly a, b ->"],
+          {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
+        );
+        shows(
+          "with a variable in it that has no name there",
+          ~of_="g",
+          ["poly b ->"],
+          {|let f : Int -> (poly a -> a -> a) = fun _ -> fun x -> let g(y : b) = x in let h = g in x in 1|},
+        );
+        shows(
+          "of a recursive function, in its definition",
+          ~of_="f",
+          ["poly a ->"],
+          {|let f(x : a) : Int = let g = f in g@<a>(x) in 1|},
+        );
+        /* The type of a definition is read outside of its `typfun`. */
+        let definition = (msg, expected, src) =>
+          check(
+            list(list(string)),
+            msg,
+            expected,
+            exp_infos(src)
+            |> List.filter(~f=(info: Info.exp) =>
+                 switch (info.user_term.term) {
+                 | Fun(_) => true
+                 /* only the functions, of all the forms */
+                 | _ => false
+                 }
+               )
+            |> List.sort(~compare=(a: Info.exp, b: Info.exp) =>
+                 Int.compare(
+                   List.length(a.ancestors),
+                   List.length(b.ancestors),
+                 )
+               )
+            |> List.map(~f=info =>
+                 inspect_exp(~show_implicit_quantifiers=false, info)
+                 |> implicit_quantifier_texts
+               ),
+          );
+        definition(
+          "the definition of an annotated name",
+          [[]],
+          {|let id : a -> a = fun x -> x in 1|},
+        );
+        definition(
+          "a function with an annotated parameter",
+          [[]],
+          {|let id = fun (x : a) -> x in 1|},
+        );
+        definition(
+          "a definition whose type is not the expected one",
+          [[]],
+          {|let f : a -> ? = fun x -> x in 1|},
+        );
+        definition(
+          "a definition in one with the same name",
+          [[], []],
+          {|let f : a -> a = fun x -> let g : a -> a = fun y -> y in x in 1|},
+        );
+        shows(
+          "in the definition of another function with that name",
+          ~of_="id",
+          ["poly a ->"],
+          {|let id : a -> a = fun x -> x in let g : a -> a = fun x -> let k = id in x in 1|},
+        );
         /* The context panel, of `id` as the line above has it. */
         let panel = src => {
           let ctx = find_exp_info(src, ~f=is_var("id")).ctx;
@@ -467,7 +555,7 @@ let g : a -> b -> ? = f in g|},
             );
           Web.ContextInspector.ctx_view(
             ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
-            Ctx.of_entries(ids),
+            Language.Ctx.of_entries(~use_mode=ctx.use_mode, ids),
           )
           |> H.unsafe_convert_exn
           |> implicit_quantifier_texts;
@@ -477,6 +565,19 @@ let g : a -> b -> ? = f in g|},
           "context panel, under a type of that name",
           ["poly a ->"],
           panel(under_alias),
+        );
+        List.iter(
+          [
+            {|let id = fun (x : a) -> id@<a>(x) in 1|},
+            {|let id : a -> a = fun x -> id@<a>(x) in 1|},
+          ],
+          ~f=src =>
+          check(
+            list(string),
+            "context panel, in its definition: " ++ src,
+            ["poly a ->"],
+            panel(src),
+          )
         );
         check(
           list(string),
@@ -837,6 +938,48 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "a function keeps its name in the result without its inserted typfun",
+      `Quick,
+      () => {
+        let result = (~show_implicit_quantifiers, code) =>
+          H.inner_text(render_eval_result(~show_implicit_quantifiers, code));
+        List.iter(
+          [
+            {|let f : a -> a = fun x -> x in f|},
+            {|let f(x : a) = x in f|},
+            {|let f : poly a -> a -> a = fun x -> x in f|},
+            {|let f : a -> a = fun x -> f@<a>(x) in f|},
+          ],
+          ~f=code =>
+          List.iter([false, true], ~f=show_implicit_quantifiers =>
+            check(
+              bool,
+              code,
+              true,
+              String.is_substring(
+                result(~show_implicit_quantifiers, code),
+                ~substring="<f",
+              ),
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "a recursive function applied to a type has no + in its name", `Quick, () =>
+      List.iter(
+        [
+          ("f", "f"),
+          ("f+", "f"),
+          ("f+@<Int>", "f@<Int>"),
+          ("f+@<Int>@<+ A + B>", "f@<Int>@<+ A + B>"),
+          ("f@<+ A + B>", "f@<+ A + B>"),
+        ],
+        ~f=((name, shown)) =>
+        check(string, name, shown, ExpToSegment.without_fixpoint_mark(name))
+      )
+    ),
+    test_case(
       "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
       `Quick,
       () => {
@@ -958,6 +1101,51 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "a folded function has its definition's name, with the setting off and on",
+      `Quick,
+      () => {
+        let define = def => "let id : a -> a = " ++ def ++ " in id";
+        List.iter(
+          [
+            define("fun x -> x"),
+            define("(fun x -> x)"),
+            "let id = fun (x : a) -> x in id",
+            "let id : poly a -> a -> a = typfun a -> fun x -> x in id",
+            define("fun x -> id@<a>(x)"),
+            "let id : poly a -> a -> a = typfun a -> fun x -> id@<a>(x) in id",
+          ],
+          ~f=src =>
+          List.iter([false, true], ~f=show_implicit_quantifiers =>
+            check(
+              string,
+              src,
+              "<id>",
+              H.inner_text(
+                render_eval_result(~show_implicit_quantifiers, src),
+              )
+              |> String.filter(~f=Char.is_print)
+              |> String.strip
+              |> String.prefix(_, 4),
+            )
+          )
+        );
+        check(
+          bool,
+          "in the stepper",
+          true,
+          String.is_substring(
+            H.inner_text(
+              render_stepper(
+                ~show_implicit_quantifiers=false,
+                define("fun x -> x"),
+              ),
+            ),
+            ~substring="<id>",
+          ),
+        );
+      },
+    ),
+    test_case(
       "the pull request's examples, with the setting off and on",
       `Quick,
       () => {
@@ -969,26 +1157,23 @@ let g : poly a -> a -> a = fun x -> x in
         let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
 map@<Int, String>(string_of_int, [1, 2, 3])|};
-        let stepper_shows = (show_implicit_quantifiers, src) =>
-          implicit_quantifier_texts(
-            render_stepper(~show_implicit_quantifiers, src),
-          );
+        let design_off =
+          render_stepper(~show_implicit_quantifiers=false, design);
+        let map_off = render_stepper(~show_implicit_quantifiers=false, map);
         check(
           list(string),
           "stepper, off",
           [],
-          stepper_shows(false, design) @ stepper_shows(false, map),
+          List.concat_map(
+            [design_off, map_off],
+            ~f=implicit_quantifier_texts,
+          ),
         );
         check(
           bool,
           "stepper shows no typfun, off",
           false,
-          String.is_substring(
-            H.inner_text(
-              render_stepper(~show_implicit_quantifiers=false, design),
-            ),
-            ~substring="typfun",
-          ),
+          String.is_substring(H.inner_text(design_off), ~substring="typfun"),
         );
         check(
           list(string),
@@ -999,8 +1184,16 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
             "typfun a , b ->",
             "typfun a ->",
           ],
-          stepper_shows(true, design),
+          implicit_quantifier_texts(
+            render_stepper(~show_implicit_quantifiers=true, design),
+          ),
         );
+        /* A bare `map` shows its own type. In the recursive `map@<a, b>` it is
+           compared with `poly ? -> ?`, which has no implicit quantifier, so its
+           own shows either way. */
+        let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
+        let maps = List.filter(exp_infos(map_itself), ~f=is_var("map"));
         /* H.inner_text puts spaces between tokens */
         let unspaced = String.filter(~f=c => !Char.equal(c, ' '));
         List.iter(
@@ -1022,19 +1215,13 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
               );
             shows(design, {|(1, (true, 1), 1, "s")|});
             shows(map, {|["1", "2", "3"]|});
-            /* A bare `map` shows its own type. In the recursive
-               `map@<a, b>` it is compared with `poly ? -> ?`, which has no
-               implicit quantifier, so its own shows either way. */
-            let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
-case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             check(
               list(list(string)),
               "inspector on map",
               show_implicit_quantifiers
                 ? [["poly a, b ->"], ["poly a, b ->"]]
                 : [[], ["poly a, b ->"]],
-              exp_infos(map_itself)
-              |> List.filter(~f=is_var("map"))
+              maps
               |> List.map(~f=info =>
                    implicit_quantifier_texts(
                      inspect_exp(~show_implicit_quantifiers, info),

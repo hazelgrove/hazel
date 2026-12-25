@@ -477,7 +477,7 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Parens(e) => outcome_of(e)
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
-  | ListLit(es) => all(es, vs => List(vs))
+  | ListLit((es, _)) => all(es, vs => List(vs))
   | Tuple(entries) =>
     all(List.map(entries, ~f=TupleEntry.value), vs =>
       Tuple(
@@ -540,7 +540,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
-  | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (ListLit((es, _)), Some(List(ty))) =>
+    List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Some(Prod(tys))) =>
     List.length(es) == List.length(tys)
     && List.for_all2_exn(es, tys, ~f=(e, ty) =>
@@ -705,7 +706,7 @@ let casts = (~speed_level, ~count, name) =>
 let tests = (
   "Evaluator.Casts",
   [
-    casts(~speed_level=`Quick, ~count=50, "a value cast from type to type"),
+    casts(~speed_level=`Quick, ~count=8, "a value cast from type to type"),
     casts(
       ~speed_level=`Slow,
       ~count=3000,

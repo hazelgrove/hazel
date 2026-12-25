@@ -36,7 +36,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (random): string => {
+let program = (~fuel, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -212,7 +212,7 @@ let program = (random): string => {
     | _ =>
       below(2) == 0
         ? with_poly_argument(~less, ~small, scope, ty)
-        : copy(~less, ~small, scope, ty)
+        : recursive(~less, ~small, scope, ty)
     };
   }
   /* A type function of a value, called where it is written or by name. */
@@ -324,8 +324,10 @@ let program = (random): string => {
       small(scope, PolyId),
     );
   }
-  /* A type function that calls itself. */
-  and copy = (~less, ~small, scope, ty) => {
+  /* A type function that calls itself: to copy a list, or to put each element
+     there twice, or beside a call at another type, or the other way around, on
+     what it has so far. */
+  and recursive = (~less, ~small, scope, ty) => {
     let (f, l, n, m) = (
       value_name(),
       value_name(),
@@ -333,19 +335,49 @@ let program = (random): string => {
       type_name(),
     );
     let (ty_arg, arg_written) = written_type(scope);
+    let list = () => small(scope, L(ty_arg));
+    let again = Printf.sprintf("%s@<%s>(t)", f, m);
+    let (takes, pattern, nil, cons, arg) =
+      switch (below(4)) {
+      | 0 => (
+          Printf.sprintf("(L(%s), L(%s))", n, n),
+          "(l, k)",
+          "k",
+          Printf.sprintf("%s@<%s>((t, Cons(h, k)))", f, m),
+          Printf.sprintf("(%s, %s)", list(), list()),
+        )
+      | kind => (
+          Printf.sprintf("L(%s)", n),
+          "l",
+          "Nil",
+          switch (kind) {
+          | 1 => Printf.sprintf("Cons(h, Cons(h, %s))", again)
+          | 2 =>
+            Printf.sprintf(
+              "(let _ = %s@<(%s, Int)>(Nil) in Cons(h, %s))",
+              f,
+              m,
+              again,
+            )
+          | _ => Printf.sprintf("Cons(h, %s)", again)
+          },
+          list(),
+        )
+      };
     Printf.sprintf(
-      "(let %s : poly %s -> L(%s) -> L(%s) = typfun %s -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, %s@<%s>(t)) end in let %s = %s@<%s>(%s) in %s)",
+      "(let %s : poly %s -> %s -> L(%s) = typfun %s -> fun %s -> case l | Nil => %s | Cons(h, t) => %s end in let %s = %s@<%s>(%s) in %s)",
       f,
       n,
-      n,
+      takes,
       n,
       m,
-      f,
-      m,
+      pattern,
+      nil,
+      cons,
       l,
       f,
       arg_written,
-      small(scope, L(ty_arg)),
+      arg,
       less(with_value(scope, l, L(ty_arg)), ty),
     );
   };
@@ -356,7 +388,7 @@ let program = (random): string => {
     values: [],
   };
   Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(~fuel=5, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
+  ++ value(~fuel, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -383,8 +415,9 @@ let no_step_is_marked = (src: string): bool => {
   go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
 };
 
-let generated = (~count, name) =>
-  QCheck.Test.make(~name, ~count, QCheck.make(~print=Fn.id, program), src =>
+let generated = (~fuel, ~count, name) =>
+  QCheck.Test.make(
+    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
     switch (Test_Statics_FamilyMeet.errors(src)) {
     | [] => no_step_is_marked(src)
     | [error, ..._] =>
@@ -392,17 +425,23 @@ let generated = (~count, name) =>
     }
   );
 
-/* A program takes a third of a second, so the quick tests try only a few. */
+/* A program takes up to a third of a second, so the quick tests try only a few,
+   and smaller ones. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      generated(~count=8, "No step of a well-typed program is marked"),
+      generated(
+        ~fuel=3,
+        ~count=4,
+        "No step of a well-typed program is marked",
+      ),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       generated(
+        ~fuel=5,
         ~count=200,
         "No step of a well-typed program is marked, more",
       ),

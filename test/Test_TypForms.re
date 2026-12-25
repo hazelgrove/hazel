@@ -272,9 +272,19 @@ let classification_tests = [
       );
       check_holding(
         "is_ana_atom",
-        ["int", "float", "string", "nat", "sint", "parens", "projector"],
+        [
+          "int",
+          "float",
+          "string",
+          "nat",
+          "sint",
+          "parens",
+          "projector",
+          /* of an Int entry */
+          "projection",
+        ],
         ty =>
-        Option.is_some(Typ.is_ana_atom(ty))
+        Option.is_some(Typ.is_ana_atom(Ctx.empty, ty))
       );
       check_holding(
         "has a variable free", ["var", "apply", "apply many", "deferred"], ty =>
@@ -846,50 +856,43 @@ let shape_tests = [
   ),
 ];
 
-/* A shortened term fits its budget and is never wider than it is charged
-   (exactly as wide, if [exact]), at every budget up to its full width. */
-let check_budgets =
-    (~exact: bool, render: int => (string, int), full_width: int) =>
-  for (budget in 0 to full_width + 3) {
-    let (rendered, charged) = render(budget);
-    let width = Util.Unicode.Width.columns_of_string(rendered);
-    if (width > max(budget, 1) || width > charged || exact && width != charged) {
-      failf(
-        "at budget %d renders %s, %d columns, charged %d",
-        budget,
-        rendered,
-        width,
-        charged,
-      );
+/* The columns by which a shortened type can be over its limit: widths are
+   estimated, as parentheses and spaces are the printer's to place. */
+let slack = 2;
+
+let show_typ = (ty: Typ.t): string =>
+  Haz3lcore.ExpToSegment.any_to_segment(
+    ~settings=Test_Abbreviate.abbrev_settings,
+    Typ(ty),
+  )
+  |> Test_Abbreviate.seg_to_str;
+
+/* At every limit, [ty] is hardly wider, and what it lacks is marked. */
+let abbreviated_typ = (~every=1, ty: Typ.t) => {
+  let full = show_typ(ty);
+  for (i in 0 to (String.length(full) + 9) / every) {
+    let limit = 1 + i * every;
+    let shown =
+      show_typ(fst(Abbreviate.abbreviate_typ(~available=limit, ty)));
+    if (Test_Abbreviate.display_width(shown) > limit + slack) {
+      failf("%s within %d columns is %s", full, limit, shown);
+    };
+    if (!(
+          String.equal(shown, full)
+          || String.is_substring(shown, ~substring=Abbreviate.flat_ellipses)
+          || String.mem(shown, '?')
+        )) {
+      failf("%s is cut to %s, with no mark", full, shown);
     };
   };
-
-let abbreviated_typ = (~exact=true, ty: Typ.t) =>
-  check_budgets(
-    ~exact,
-    budget => {
-      let (ty', charged) = Abbreviate.abbreviate_typ(~available=budget, ty);
-      (
-        Haz3lcore.(
-          ExpToSegment.any_to_segment(
-            ~settings=Test_Abbreviate.abbrev_settings,
-            Typ(ty'),
-          )
-          |> Test_Abbreviate.seg_to_str
-        ),
-        charged,
-      );
-    },
-    200,
-  );
+};
 
 let pat = (term: Pat.term): Pat.t => IdTagged.fresh(term);
 let mod_item = (term: Mod.term): Mod.t => IdTagged.fresh(term);
 let mpat = (term: MPat.term): MPat.t => IdTagged.fresh(term);
 let evar = s => exp(Var(s));
 
-/* One term of each sort and shape that can end a signature item, whose
-   last token decides whether a space follows it. */
+/* One term of each sort and shape that can end a signature item. */
 let endings = (): list((string, Any.t)) => {
   let exps: list(Exp.term) = [
     Var("abc"),
@@ -899,7 +902,7 @@ let endings = (): list((string, Any.t)) => {
     LabelLit("abc"),
     Constructor("Abc", None),
     Tuple([]),
-    ListLit([evar("abc")]),
+    ListLit(([evar("abc")], Typ.unsettled)),
     Parens(evar("abc")),
     Tuple([Unlabeled(evar("a")), Unlabeled(evar("b"))]),
     Ap(Forward, evar("f"), evar("a")),
@@ -944,53 +947,60 @@ let endings = (): list((string, Any.t)) => {
   ];
 };
 
-let abbreviate_tests = [
-  test_case(
-    "each type form fits its budget, alone and as an operand",
-    `Quick,
-    () => {
-      /* A projector is left out: the editor can fold a type, but
-         abbreviation keeps the projector without charging for its
-         `^^fold(…)`, so it can exceed the budget. */
-      let shown =
-        List.filter(forms(), ~f=((n, _)) => !String.equal(n, "projector"));
-      List.iter(
-        shown,
-        ~f=((_, ty)) => {
-          abbreviated_typ(ty);
-          abbreviated_typ(arrow(ty, int_()));
-          abbreviated_typ(arrow(int_(), ty));
-          abbreviated_typ(t(List(ty)));
-          /* The printer leaves a signature member's type unparenthesized,
-             while parentheses a bare tuple would take are still charged. */
-          abbreviated_typ(
-            ~exact=false,
-            t(Sig(Open([sig_item(SigType(tvar("T"), ty))]))),
-          );
-        },
-      );
-    },
-  ),
-  test_case(
-    "an ample budget keeps a signature ending in any term whole", `Quick, () =>
-    List.iter(
-      endings(),
-      ~f=((n, thing)) => {
-        let ty = t(Sig(Open([sig_item(MultiHole([thing]))])));
-        let render = (ty: Typ.t) =>
-          Haz3lcore.(
-            ExpToSegment.any_to_segment(
-              ~settings=Test_Abbreviate.abbrev_settings,
-              Typ(ty),
-            )
-            |> Test_Abbreviate.seg_to_str
-          );
-        let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
-        check(string, n, render(ty), render(kept));
-      },
-    )
-  ),
+/* Of all budgets in the full tests, and one in three in the quick ones. */
+let at_budgets = (name, holds: (~every: int) => unit) => [
+  test_case(name, `Quick, () => holds(~every=3)),
+  test_case(name ++ ", every one", `Slow, () => holds(~every=1)),
 ];
+
+let abbreviate_tests =
+  at_budgets(
+    "each type form fits its budget, alone and as an operand", (~every) => {
+    let abbreviated_typ = abbreviated_typ(~every);
+    /* A projector is left out: the editor can fold a type, but
+       abbreviation keeps the projector without charging for its
+       `^^fold(…)`, so it can exceed the budget. */
+    let shown =
+      List.filter(forms(), ~f=((n, _)) => !String.equal(n, "projector"));
+    List.iter(
+      shown,
+      ~f=((_, ty)) => {
+        abbreviated_typ(ty);
+        abbreviated_typ(arrow(ty, int_()));
+        abbreviated_typ(arrow(int_(), ty));
+        abbreviated_typ(t(List(ty)));
+        abbreviated_typ(
+          t(Sig(Open([sig_item(SigType(tvar("T"), ty))]))),
+        );
+      },
+    );
+  })
+  @ [
+    test_case(
+      "an ample budget keeps a signature ending in any term whole", `Quick, () =>
+      List.iter(
+        endings(),
+        ~f=((n, thing)) => {
+          let ty = t(Sig(Open([sig_item(MultiHole([thing]))])));
+          let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
+          check(string, n, show_typ(ty), show_typ(kept));
+        },
+      )
+    ),
+  ];
+
+let qcheck_room_enough =
+  QuickAndSlow.law(
+    ~quick=250,
+    ~count=1000,
+    "With room enough, a type is kept as it is",
+    QCheck_Util.arb_typ(~minimal_idents=true, 12),
+    ty =>
+    String.equal(
+      show_typ(ty),
+      show_typ(fst(Abbreviate.abbreviate_typ(~available=10_000, ty))),
+    )
+  );
 
 /* Programs using the parameterized and type-function forms. */
 let programs = [
@@ -1173,10 +1183,13 @@ let elaboration_tests = [
       /* A name free only in a constructor's stored type is also avoided. */
       let annotated = (a, b) =>
         exp(
-          ListLit([
-            exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
-            exp(Asc(exp(Var("x")), tuple([a, b]))),
-          ]),
+          ListLit((
+            [
+              exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
+              exp(Asc(exp(Var("x")), tuple([a, b]))),
+            ],
+            Typ.unsettled,
+          )),
         );
       let swapped =
         DHExp.ty_subst_many(
@@ -1387,218 +1400,204 @@ let sweep_exp = (e: Exp.t) => {
   check(string, "ample budget", whole, show_any(Exp(kept)));
 };
 
-let coverage_tests = [
-  test_case(
-    "signature members under each pattern are resolved and named", `Quick, () =>
-    List.iter(
-      member_patterns(),
-      ~f=p => {
-        let renamed =
-          TyVar.fresh(~taken=x => TyVar.equal(x, name("a")), name("a"));
-        let ty =
-          t(
-            Sig(
-              Open([
-                sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
-                sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
-                sig_item(EmptyHole),
-              ]),
-            ),
+let coverage_tests =
+  [
+    test_case(
+      "signature members under each pattern are resolved and named", `Quick, () =>
+      List.iter(
+        member_patterns(),
+        ~f=p => {
+          let renamed =
+            TyVar.fresh(~taken=x => TyVar.equal(x, name("a")), name("a"));
+          let ty =
+            t(
+              Sig(
+                Open([
+                  sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
+                  sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
+                  sig_item(EmptyHole),
+                ]),
+              ),
+            );
+          let outer = t(Poly(tvar("a"), ty));
+          same("resolve", outer, Typ.resolve_vars(ctx(), outer));
+          check(
+            bool,
+            "printed",
+            true,
+            !String.is_empty(Typ.pretty_print(outer)),
           );
-        let outer = t(Poly(tvar("a"), ty));
-        same("resolve", outer, Typ.resolve_vars(ctx(), outer));
-        check(
-          bool,
-          "printed",
-          true,
-          !String.is_empty(Typ.pretty_print(outer)),
-        );
-        ignore(Typ.written_apart(outer): Typ.t);
-        ignore(Typ.written_apart(t(TypAbs(p, t(Var(renamed))))): Typ.t);
-        ignore(Typ.show_vars_in(~ctx=ctx(), [outer], outer));
-        ignore(TypeDecl.close(ctx(), ty): Typ.t);
+          ignore(Typ.written_apart(outer): Typ.t);
+          ignore(
+            Typ.written_apart(t(TypAbs(p, t(Var(renamed))))): Typ.t,
+          );
+          ignore(Typ.show_vars_in(~ctx=ctx(), [outer], outer));
+          ignore(TypeDecl.close(ctx(), ty): Typ.t);
+        },
+      )
+    ),
+    test_case(
+      "every form applies, and is applied, without expanding",
+      `Quick,
+      () => {
+        let family = () =>
+          t(Rec(tvar("R"), t(TypAbs(tvar("a"), t(List(var("a")))))));
+        each((n, ty) => {
+          let (aliased, alias) = through_alias(ty);
+          /* `_` defers only where it is written as the argument, so an alias
+             of it does not. */
+          let as_argument = !TypDeferral.has_deferral(ty);
+          List.iter(
+            [
+              (ty => t(TypParamAp(family(), ty)), as_argument),
+              (ty => t(TypParamAp(ty, int_())), true),
+              (ty => t(TypParamAp(var("F"), ty)), as_argument),
+            ],
+            ~f=((applying, same_through_alias)) => {
+              let app = applying(ty);
+              check_equal_up_to_aliases(
+                n,
+                same_through_alias,
+                aliased,
+                app,
+                applying(alias),
+              );
+              check_equal_up_to_aliases(
+                n ++ " or another",
+                false,
+                aliased,
+                applying(other()),
+                applying(alias),
+              );
+              ignore(Typ.has_fun_up_to_aliases(ctx(), app): bool);
+              ignore(Typ.weak_head_normalize(ctx(), app): Typ.t);
+              ignore(Kinding.kind_of_typ(ctx(), app): TypKind.t);
+              ignore(Kinding.erase_kind_errors(ctx(), app): Typ.t);
+              ignore(Typ.meet(ctx(), app, t(TypParamAp(var("F"), ty))));
+            },
+          );
+        });
       },
-    )
-  ),
-  test_case(
-    "every form applies, and is applied, without expanding",
-    `Quick,
-    () => {
-      let family = () =>
-        t(Rec(tvar("R"), t(TypAbs(tvar("a"), t(List(var("a")))))));
-      each((n, ty) => {
-        let (aliased, alias) = through_alias(ty);
-        /* `_` defers only where it is written as the argument, so an alias
-           of it does not. */
-        let as_argument = !TypDeferral.has_deferral(ty);
+    ),
+    test_case(
+      "binders named after types in scope are kept apart",
+      `Quick,
+      () => {
+        let ctx = ctx_in(aliases);
+        let poly = (x, body) => t(Poly(tvar(x), body));
+        let identity = x => poly(x, arrow(var(x), var(x)));
         List.iter(
           [
-            (ty => t(TypParamAp(family(), ty)), as_argument),
-            (ty => t(TypParamAp(ty, int_())), true),
-            (ty => t(TypParamAp(var("F"), ty)), as_argument),
+            ("Flag", "Flag"),
+            ("Flag", "b"),
+            ("b", "Flag"),
+            ("Flag", "Again"),
           ],
-          ~f=((applying, same_through_alias)) => {
-            let app = applying(ty);
-            check_equal_up_to_aliases(
-              n,
-              same_through_alias,
-              aliased,
-              app,
-              applying(alias),
-            );
-            check_equal_up_to_aliases(
-              n ++ " or another",
-              false,
-              aliased,
-              applying(other()),
-              applying(alias),
-            );
-            ignore(Typ.has_fun_up_to_aliases(ctx(), app): bool);
-            ignore(Typ.weak_head_normalize(ctx(), app): Typ.t);
-            ignore(Kinding.kind_of_typ(ctx(), app): TypKind.t);
-            ignore(Kinding.erase_kind_errors(ctx(), app): Typ.t);
-            ignore(Typ.meet(ctx(), app, t(TypParamAp(var("F"), ty))));
-          },
+          ~f=((x, y)) =>
+          check(
+            bool,
+            x ++ " " ++ y,
+            true,
+            Option.is_some(Typ.meet(ctx, identity(x), identity(y))),
+          )
         );
-      });
-    },
-  ),
-  test_case(
-    "binders named after types in scope are kept apart",
-    `Quick,
-    () => {
-      let ctx = ctx_in(aliases);
-      let poly = (x, body) => t(Poly(tvar(x), body));
-      let identity = x => poly(x, arrow(var(x), var(x)));
-      List.iter(
-        [
-          ("Flag", "Flag"),
-          ("Flag", "b"),
-          ("b", "Flag"),
-          ("Flag", "Again"),
-        ],
-        ~f=((x, y)) =>
         check(
           bool,
-          x ++ " " ++ y,
+          "an alias and its definition in an application",
           true,
-          Option.is_some(Typ.meet(ctx, identity(x), identity(y))),
-        )
-      );
-      check(
-        bool,
-        "an alias and its definition in an application",
-        true,
-        Typ.equal_up_to_aliases(
-          ctx,
-          t(TypParamAp(var("Option"), var("Flag"))),
-          t(TypParamAp(var("Option"), ap("Option", [bool_()]))),
-        ),
-      );
-    },
-  ),
-  test_case("patterns cover a scrutinee of any annotated type", `Quick, () =>
-    List.iter(
-      [
-        "abs a -> a",
-        "Int(Int)",
-        "(Int, Bool)",
-        "? (Int)",
-        "rec r -> r",
-        "poly a -> a",
-      ],
-      ~f=ty => {
-        let errors =
-          Test_ErrorPrint.errors_of(
-            "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 2 end",
-          );
-        check(
-          bool,
-          ty,
-          false,
-          List.exists(
-            errors,
-            ~f=Test_ErrorPrint.contains("Match is not exhaustive"),
+          Typ.equal_up_to_aliases(
+            ctx,
+            t(TypParamAp(var("Option"), var("Flag"))),
+            t(TypParamAp(var("Option"), ap("Option", [bool_()]))),
           ),
         );
       },
-    )
-  ),
-  test_case("a type projection abbreviates", `Quick, () =>
-    abbreviated_typ(
-      ~exact=false,
-      t(ProdProjection(var("t"), label_of(Label("abc")))),
-    )
-  ),
-  test_case(
-    "projections and module items of each shape abbreviate", `Quick, () =>
-    List.iter(
-      shapes,
-      ~f=source => {
-        let e = Test_Abbreviate.parse(source);
-        sweep_exp(exp(Dot(e, label_of(Label("abc")))));
-        sweep_exp(
-          exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
-        );
-      },
-    )
-  ),
-  test_case("signatures of each item abbreviate at every budget", `Quick, () =>
-    List.iter(
-      endings()
-      @ [
-        ("sig hole", Sig(sig_item(EmptyHole)): Any.t),
-        ("sig invalid", Sig(sig_item(Invalid("abc")))),
-      ],
-      ~f=((n, thing)) => {
-        let item =
-          switch (thing) {
-          | Sig(item) => item
-          | Pat(p) => sig_item(SigLet(p))
-          | TPat(p) => sig_item(SigType(p, int_()))
-          | Typ(ty) => sig_item(SigType(tvar("T"), ty))
-          | Exp(_)
-          | Mod(_)
-          | MPat(_)
-          | Rul(_)
-          | Drv(_)
-          | Label(_)
-          | Any(_) => sig_item(MultiHole([thing]))
-          };
-        let ty = t(Sig(Open([item, sig_item(SigLet(pat(Var("z"))))])));
-        /* Some expression forms are still charged a column too little
-           (issue 3343). */
-        let exact =
-          switch (thing) {
-          | Exp(_)
-          | Mod(_) => false
-          | Sig(_)
-          | Pat(_)
-          | TPat(_)
-          | Typ(_)
-          | MPat(_)
-          | Rul(_)
-          | Drv(_)
-          | Label(_)
-          | Any(_) => true
-          };
-        for (budget in 0 to 60) {
-          let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
-          let shown = show_any(Typ(kept));
-          check(bool, n, true, !String.is_empty(shown));
-          if (exact) {
+    ),
+    test_case("patterns cover a scrutinee of any annotated type", `Quick, () =>
+      List.iter(
+        [
+          "abs a -> a",
+          "Int(Int)",
+          "(Int, Bool)",
+          "? (Int)",
+          "rec r -> r",
+          "poly a -> a",
+        ],
+        ~f=ty => {
+          let errors =
+            Test_ErrorPrint.errors_of(
+              "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 2 end",
+            );
+          check(
+            bool,
+            ty,
+            false,
+            List.exists(
+              errors,
+              ~f=Test_ErrorPrint.contains("Match is not exhaustive"),
+            ),
+          );
+        },
+      )
+    ),
+    test_case("a type projection abbreviates", `Quick, () =>
+      abbreviated_typ(
+        t(ProdProjection(var("t"), label_of(Label("abc")))),
+      )
+    ),
+    test_case(
+      "projections and module items of each shape abbreviate", `Quick, () =>
+      List.iter(
+        shapes,
+        ~f=source => {
+          let e = Test_Abbreviate.parse(source);
+          sweep_exp(exp(Dot(e, label_of(Label("abc")))));
+          sweep_exp(
+            exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
+          );
+        },
+      )
+    ),
+  ]
+  @ at_budgets("signatures of each item abbreviate at every budget", (~every) =>
+      List.iter(
+        endings()
+        @ [
+          ("sig hole", Sig(sig_item(EmptyHole)): Any.t),
+          ("sig invalid", Sig(sig_item(Invalid("abc")))),
+        ],
+        ~f=((n, thing)) => {
+          let item =
+            switch (thing) {
+            | Sig(item) => item
+            | Pat(p) => sig_item(SigLet(p))
+            | TPat(p) => sig_item(SigType(p, int_()))
+            | Typ(ty) => sig_item(SigType(tvar("T"), ty))
+            | Exp(_)
+            | Mod(_)
+            | MPat(_)
+            | Rul(_)
+            | Drv(_)
+            | Label(_)
+            | Any(_) => sig_item(MultiHole([thing]))
+            };
+          let ty =
+            t(Sig(Open([item, sig_item(SigLet(pat(Var("z"))))])));
+          for (i in 0 to 60 / every) {
+            let budget = i * every;
+            let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
+            let shown = show_any(Typ(kept));
+            check(bool, n, true, !String.is_empty(shown));
             check(
               bool,
               Printf.sprintf("%s within %d columns: %s", n, budget, shown),
               true,
-              Test_Abbreviate.display_width(shown) <= max(1, budget),
+              Test_Abbreviate.display_width(shown) <= max(1, budget) + slack,
             );
           };
-        };
-      },
-    )
-  ),
-];
+        },
+      )
+    );
 
 let tests = [
   (
@@ -1608,6 +1607,7 @@ let tests = [
     @ constructor_tests
     @ shape_tests
     @ abbreviate_tests
+    @ qcheck_room_enough
     @ menhir_tests
     @ message_tests
     @ elaboration_tests

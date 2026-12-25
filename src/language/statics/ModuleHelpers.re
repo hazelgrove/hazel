@@ -8,10 +8,12 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   switch (Exp.term_of(e)) {
   | Parens(e) => path_of(ctx, e)
   | Var(name) =>
-    Ctx.lookup_var(ctx, name)
-    |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
-         (Var(name): Typ.term) |> Typ.temp
-       )
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ name, _ })) =>
+      Some((Var(name): Typ.term) |> Typ.temp)
+    | Some(Constructor(_))
+    | None => None
+    }
   | Dot(e, { term: Label(_) as label, _ }) =>
     path_of(ctx, e)
     |> Option.map(~f=path =>

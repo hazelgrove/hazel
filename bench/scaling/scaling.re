@@ -41,7 +41,9 @@ type stage =
   /* one digit typed into the middle of a program the editor has open: the
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
-  | Edit;
+  | Edit
+  /* evaluating the edited program with the cache of the evaluation before */
+  | Reeval;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -51,6 +53,7 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | Reeval => "re-eval"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -66,6 +69,8 @@ let expected = (stage: stage): float =>
      statics and the syntax cache for the whole program after each one. Lower
      this when it no longer does. */
   | Edit => 1.
+  /* The evaluator goes through everything on the way to the edit again. */
+  | Reeval => 1.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -103,22 +108,6 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* Evaluator.eval_5_state_merge adds the cache entries of each expression
-       to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it. */
-    hold(
-      2.,
-      Eval,
-      [
-        "let chain",
-        "function chain",
-        "type chain",
-        "nested lets",
-        "nested parens",
-        "module chain",
-        "names that meet",
-      ],
-    ),
     /* A member is looked for among all of its module's: for each item that
        binds one, for each that is sealed to a signature, and at each use
        (Mod.add_modval, Ascriptions.seal, Mod.member). */
@@ -129,8 +118,8 @@ let known: list(exception_) = {
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
-    hold(2., Statics, ["module chain"]),
-    hold(2., Edit, ["module chain"]),
+    hold(2., Statics, ["module type chain"]),
+    hold(2., Edit, ["module type chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
     hold(
@@ -145,6 +134,11 @@ let known: list(exception_) = {
         "nested ascribed",
         "nested labeled result",
         "nested labeled parameter",
+        "nested annotated functions",
+        "nested annotated lets",
+        "nested labeled arguments",
+        "nested labeled definition",
+        "nested signatures",
         "nested derivations",
         "nested proof types",
       ],
@@ -161,6 +155,11 @@ let known: list(exception_) = {
         "nested ascribed",
         "nested labeled result",
         "nested labeled parameter",
+        "nested annotated functions",
+        "nested annotated lets",
+        "nested labeled arguments",
+        "nested labeled definition",
+        "nested signatures",
         "nested derivations",
         "nested proof types",
       ],
@@ -177,23 +176,19 @@ let known: list(exception_) = {
         "nested shadowed",
         "nested labeled result",
         "nested labeled parameter",
+        "nested annotated functions",
+        "nested signatures",
         "nested derivations",
       ],
     ),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
-       fits as 2.6 to 2.7, too much for 2. */
-    hold(3., Statics, ["type chain"]),
-    hold(2., Edit, ["type chain"]),
+    /* Each T_i is looked up through the whole chain of aliases before it. */
+    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* The ascription t : T compares the sum type with itself, pairing its
-       constructors by search (ConstructorMap.venn_regions). */
-    hold(2., Eval, ["sum type"]),
   ]);
 };
 
@@ -201,7 +196,11 @@ let known: list(exception_) = {
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes"];
+let statics_only = ["nested type holes", "nested proof types with types"];
+
+/* Families of which only the evaluation is measured: their text is as long at
+   every size, and grows nothing but a value. */
+let eval_only = ["growing list", "growing tree"];
 
 /* --- Fitting --- */
 
@@ -236,9 +235,7 @@ let rec needed = (~expected: float, ~held: float, k: float): float => {
 
 /* --- Measuring --- */
 
-let settings = EditorWork.settings;
-
-let calculate = (~is_edited, statics, model) =>
+let calculate = (~settings, ~is_edited, statics, model) =>
   Editor.Update.calculate(
     ~settings,
     ~autoprobe_mode=Off,
@@ -248,7 +245,7 @@ let calculate = (~is_edited, statics, model) =>
     model,
   );
 
-let update = (action: Action.t, statics, model) =>
+let update = (~settings, action: Action.t, statics, model) =>
   switch (
     Editor.Update.update(~settings, action, statics, Id.Map.empty, model)
   ) {
@@ -301,6 +298,31 @@ let with_caret_at =
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
+  let settings = {
+    ...EditorWork.settings,
+    probe_all: family.probed,
+  };
+  /* As for a program: what is dynamic (a result, a step) gets no probes. */
+  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+  let eval_info = (cached: CachedStatics.t) => {
+    if (family.probed && Id.Map.is_empty(cached.targets)) {
+      failwith("scaling: nothing is probed in " ++ family.name);
+    };
+    EvalInfo.of_info_map(
+      ~probe_all=family.probed,
+      ~targets=cached.targets,
+      cached.info_map,
+    );
+  };
+  let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
+    snd(
+      Evaluator.evaluate(
+        ~prev,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        cached.elaborated,
+      ),
+    );
   let text = family.text(n);
   skip_uncounted();
   let (zipper, parse) =
@@ -311,50 +333,53 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let (_, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
-  let ((cached, eval_info), statics) =
+  let ((cached, info), statics) =
     count(() => {
-      let cached = EditorWork.statics(zipper);
-      (cached, StandaloneProgram.eval_info(cached.info_map));
+      let cached = statics_of(zipper);
+      (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
     [(Statics, statics)];
   } else {
-    let (_, eval) =
-      count(() =>
-        Evaluator.evaluate(
-          ~eval_info,
-          ~env=Builtins.env_init,
-          cached.elaborated,
-        )
-      );
-    let (syntax_cache, syntax) =
-      count(() => EditorWork.syntax(zipper, cached));
+    let (state, eval) = count(() => evaluate(info, cached));
+    if (List.mem(family.name, eval_only)) {
+      [(Eval, eval)];
+    } else {
+      let (syntax_cache, syntax) =
+        count(() => EditorWork.syntax(zipper, cached));
 
-    let caret = point_after(~sub=family.edit_after(n), text);
-    let model: Editor.Model.t = {
-      root: Exp,
-      state: {
-        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-        col_target: None,
-      },
-      syntax: syntax_cache,
+      let caret = point_after(~sub=family.edit_after(n), text);
+      let model: Editor.Model.t = {
+        root: Exp,
+        state: {
+          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+          col_target: None,
+        },
+        syntax: syntax_cache,
+      };
+      let model = calculate(~settings, ~is_edited=false, cached, model);
+      skip_uncounted();
+      let (edited, edit) =
+        count(() => {
+          let model = update(~settings, Insert("1"), cached, model);
+          let statics = statics_of(model.state.zipper);
+          ignore(calculate(~settings, ~is_edited=true, statics, model));
+          statics;
+        });
+      let edited_info = eval_info(edited);
+      skip_uncounted();
+      let (_, reeval) =
+        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+      [
+        (Parse, parse),
+        (MakeTerm, make_term),
+        (Statics, statics),
+        (Syntax, syntax),
+        (Eval, eval),
+        (Edit, edit),
+        (Reeval, reeval),
+      ];
     };
-    let model = calculate(~is_edited=false, cached, model);
-    skip_uncounted();
-    let (_, edit) =
-      count(() => {
-        let model = update(Insert("1"), cached, model);
-        let statics = EditorWork.statics(model.state.zipper);
-        calculate(~is_edited=true, statics, model);
-      });
-    [
-      (Parse, parse),
-      (MakeTerm, make_term),
-      (Statics, statics),
-      (Syntax, syntax),
-      (Eval, eval),
-      (Edit, edit),
-    ];
   };
 };
 

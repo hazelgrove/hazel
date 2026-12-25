@@ -153,9 +153,11 @@ module IdTag = {
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
+    /* a sum type written with one (ConstructorMap.has_leading_plus) */
+    leading_plus: bool,
   };
 
-  let annotation_entry_of = (ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
@@ -164,6 +166,7 @@ module IdTag = {
           List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
         )
       ),
+    leading_plus,
   };
 };
 
@@ -307,10 +310,53 @@ let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
 };
 
 type annotation_entry = IdTag.annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal:
+   how many nodes there are, and those with something to compare, few in most
+   terms, each with the number of nodes before it, the latest first. */
+[@deriving eq]
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, IdTag.annotation_entry)),
+};
 
-let annotation_entry_of = (t: t(_)): annotation_entry =>
-  IdTag.annotation_entry_of(t.annotation);
+let no_annotations = {
+  nodes: 0,
+  annotated: [],
+};
 
+let trace_node =
+    (~leading_plus, { nodes, annotated }, t: t(_)): annotation_trace => {
+  nodes: nodes + 1,
+  annotated:
+    switch (t.annotation) {
+    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | annotation => [
+        (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
+        ...annotated,
+      ]
+    },
+};
+
+/* Whether the entries of two nodes are equal, but for leading_plus, for which
+   it would need their terms. Hardly any node has a lexeme or
+   a mask, so this makes no entry for the others. */
+let same_annotation_entry =
+    ({ annotation: a, _ }: t(_), { annotation: b, _ }: t(_)): bool =>
+  switch (a, b) {
+  | (
+      { lexeme: None, incomplete: [], _ },
+      { lexeme: None, incomplete: [], _ },
+    ) =>
+    true
+  | (
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+    ) =>
+    IdTag.equal_annotation_entry(
+      IdTag.annotation_entry_of(~leading_plus=false, a),
+      IdTag.annotation_entry_of(~leading_plus=false, b),
+    )
+  };
 module FreshGrammar =
   Grammar.Factory({
     type t = IdTag.t;

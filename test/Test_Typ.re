@@ -1228,6 +1228,100 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "Typ.resolve_vars goes through an expression in a type once in a scope",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          let same_exp = (t1: Typ.t, t2: Typ.t) =>
+            switch (t1.term, t2.term) {
+            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | _ => false
+            };
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
+          let written = proof(t);
+          let resolved = Typ.resolve_vars(ctx1, written);
+          check(typ, "under T/1", proof(t1), resolved);
+          let with_variable =
+            Ctx.extend(
+              ctx1,
+              VarEntry({
+                name: TyVar.of_written("x"),
+                id: Id.mk(),
+                typ: var(t1),
+                custom_statics: None,
+                stands_for: None,
+              }),
+            );
+          List.iter([written, resolved], ~f=ty =>
+            check(
+              bool,
+              "again, below a variable: the same object",
+              true,
+              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
+            )
+          );
+          check(
+            typ,
+            "under T/2",
+            proof(t2),
+            Typ.resolve_vars(ctx2, written),
+          );
+        },
+      ),
+      test_case(
+        "Typ.resolve_vars leaves an expression in a type hole its own names",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.tuple([
+                        E.asc(E.int(1), var(x)),
+                        E.ty_alias(
+                          TPat.fresh(Var(t)),
+                          Typ.fresh(Atom(Bool)),
+                          E.asc(E.int(1), var(inner)),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          /* Typ.fast_equal takes all holes for equal. */
+          let names = (ty: Typ.t) => {
+            let found = ref([]);
+            ignore(
+              Typ.map_term(
+                ~f_typ=
+                  (continue, ty) => {
+                    switch (ty.term) {
+                    | Var(x) => found := [x, ...found^]
+                    | _ => ()
+                    };
+                    continue(ty);
+                  },
+                ty,
+              ): Typ.t,
+            );
+            List.rev(found^);
+          };
+          let t1 = renamed("T", 1);
+          check(
+            list(tyvar),
+            "T outside of `type T`, and in it",
+            names(hole(t1, t)),
+            names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
+          );
+        },
+      ),
+      test_case(
         "a renamed name is shown as written",
         `Quick,
         () => {

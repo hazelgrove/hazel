@@ -704,6 +704,86 @@ let recursive_equality_checks =
     },
   );
 
+/* Property: a constructor that nothing declares is marked where it stands,
+   whatever is expected there. Declared are the constructors of the sums written
+   anywhere in the program, and what the context has at the place itself: the
+   builtins' constructors, and variables such as modules. Returns the names of
+   the constructors that are neither declared nor marked. */
+let unmarked_undeclared =
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+  let declared = ref(String.Set.empty);
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sum(variants) =>
+      List.iter(
+        variants,
+        ~f=
+          fun
+          | Variant(name, _, _) => declared := Set.add(declared^, name)
+          | BadEntry(_) => (),
+      )
+    /* only sums declare constructors */
+    | _ => ()
+    };
+    continue(t);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_typ, exp);
+  let unmarked = ref([]);
+  let look = (~may_be_variable, name, id) =>
+    switch (Statics.Map.lookup(id, info_map)) {
+    | None => ()
+    | Some(info) =>
+      let ctx = Info.ctx_of(info);
+      /* Under an inserted label, the marks are on what the label is put on. */
+      let marks = Info.marks_of(Info.pre_labeled_info(info));
+      let is_declared =
+        Set.mem(declared^, name)
+        || Option.is_some(Ctx.lookup_ctr(ctx, name))
+        || may_be_variable
+        && Option.is_some(Ctx.lookup_var(ctx, name));
+      if (!is_declared
+          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+        unmarked := [name, ...unmarked^];
+      };
+    };
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=true, name, Exp.rep_id(e))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Language.Pat.t) => {
+    switch (p.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=false, name, Pat.rep_id(p))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(p);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_exp, ~f_pat, exp);
+  unmarked^;
+};
+
+let qcheck_undeclared_constructors_are_marked =
+  QCheck.Test.make(
+    ~name="Every constructor that nothing declares is marked where it stands",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+      check_no_violations(
+        ~violations=unmarked_undeclared,
+        ~show=Fn.id,
+        ~msg="no undeclared constructor is without a mark",
+        exp,
+      );
+      true;
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -726,7 +806,85 @@ let tests = (
     analytic_expectation_regressions,
     recursive_member_recheck,
     recursive_equality_checks,
+    /* `fix` types itself from its binder, so the fixpoint a recursive
+       `let` elaborates to must carry the function's type there. */
+    Alcotest.test_case(
+      "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
+      check_elaboration_preserves_type(
+        parse_exp("let f = fun x -> f(x) in f"),
+      )
+    ),
+    /* The type recorded for the definition is its fixpoint's: the type
+       written on the binder, though the definition's says more. */
+    Alcotest.test_case(
+      "The type recorded for a recursive definition is its fixpoint's",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          /* 2892/F14, F15 */
+          "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+        ],
+        ~f=program =>
+        check_no_violations(
+          ~violations=differing_subs,
+          ~show=show_syn_disagreement,
+          ~msg=program,
+          parse_exp(program),
+        )
+      )
+    ),
+    Alcotest.test_case(
+      "Mutually recursive functions' fixpoint re-checks at their types",
+      `Quick,
+      () =>
+      check_elaboration_preserves_type(
+        parse_exp(
+          {|let (even, odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)) in
+(even, odd)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "A partly annotated recursive let's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+(f, g)|},
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A polymorphic recursive function's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let f : poly A -> A -> Int =
+  typfun A -> fun x -> f@<[A]>([x]) in
+f|},
+          ),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),

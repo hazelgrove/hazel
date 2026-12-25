@@ -43,10 +43,10 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   switch (e.term, analyzed) {
   /* A capitalized variable is parsed as a constructor. */
   | (Var(x) | Constructor(x, _), Some({ ctx, _ })) =>
-    switch (Ctx.newest_var_or_ctr(ctx, x)) {
-    | Some(`Var({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
+    switch (Ctx.lookup_value(ctx, x)) {
+    | Some(Variable({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
       Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
-    | Some(`Var(_) | `Ctr(_))
+    | Some(Variable(_) | Constructor(_))
     | None => Nothing
     }
   | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))

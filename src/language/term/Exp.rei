@@ -54,6 +54,7 @@ type cls =
 include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
+let fast_equal_ignoring_list_types: (t, t) => bool;
 let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
@@ -84,12 +85,13 @@ let is_deferral: t => bool;
    numbered */
 let deferral_number: t => option(int);
 /* The arguments of a partial application with a number for each deferral: in the
-   order they are in, unless they have theirs */
+   order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
+let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 /* A tuple of the entries. A single one without a label is written with `_`,
@@ -107,3 +109,8 @@ let free_vars: t => list(Var.t);
    running program shows the label it keeps, `let (y=y') = e`, and so does an
    evaluated binding whose name a later item uses for something else. */
 let module_items_as_written: list(Mod.t) => list(Mod.t);
+/* [note] of the tag of each node in the expression, of any sort, a label among
+   them, and of the `=` of each labeled entry: all that
+   Grammar.map_exp_annotation goes through, but those of a type object once, in
+   however many places it is. And of each constructor of a sum type. */
+let each_tag: (IdTagged.IdTag.t => unit, t) => unit;

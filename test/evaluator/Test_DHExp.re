@@ -245,7 +245,62 @@ let assign_name_tests = [
 let variant = (c, payload) =>
   ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, payload);
 
+/* `b` and `b/1` are both free in what is put for `x`, so both binders are
+   renamed. Of the two the body names only the second, so that the new name of the first
+   is known from the binder alone. */
+let neighbours_test =
+  test_case(
+    "neighbouring binders that are both renamed get two names",
+    `Quick,
+    () => {
+      let var = (x): Language.Typ.t => Var(x) |> Language.Typ.temp;
+      let binder = (x): Language.TPat.t => Var(x) |> Language.TPat.temp;
+      let b = TyVar.of_written("b");
+      let renamed = TyVar_Util.renamed("b");
+      let x = binder(TyVar.of_written("x"));
+      let free = Typ.prod([var(b), var(renamed(1))]);
+      let tyvar = testable(TyVar.pp, TyVar.equal);
+      let names = tp => Language.TPat.tyvars_of(tp);
+      let check = (what, tp, ty: Language.Typ.t) => {
+        check(list(tyvar), what, [renamed(2), renamed(3)], names(tp));
+        check(
+          list(tyvar),
+          what ++ ", in the body",
+          [b, renamed(1), renamed(3)],
+          Language.Typ.free_vars(ty),
+        );
+      };
+      List.iter(
+        [("b, b/1", b, renamed(1)), ("b/1, b", renamed(1), b)],
+        ~f=((what, first, second)) => {
+          let body = Typ.arrow(var(TyVar.of_written("x")), var(second));
+          let tp = TPat.tuple([binder(first), binder(second)]);
+          switch (Language.Typ.subst(free, x, Typ.poly(tp, body)).term) {
+          | Poly(tp, body) => check("poly " ++ what, tp, body)
+          /* Substitution keeps the form. */
+          | _ => fail("not a poly")
+          };
+          switch (
+            DHExp.ty_subst(
+              ~into_closures=true,
+              free,
+              x,
+              Exp.typ_fun(tp, Exp.asc(Exp.int(1), body), None),
+            ).
+              term
+          ) {
+          | TypFun(tp, { term: Asc(_, ty), _ }, _) =>
+            check("typfun " ++ what, tp, ty)
+          /* Substitution keeps the form. */
+          | _ => fail("not a typfun")
+          };
+        },
+      );
+    },
+  );
+
 let ty_subst_tests = [
+  neighbours_test,
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
       exp,
