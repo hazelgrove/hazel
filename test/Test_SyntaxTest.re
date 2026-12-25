@@ -52,10 +52,11 @@ let elaborates_to_fixpoint = (name, exp: Exp.t): bool => {
   found^;
 };
 
-let qcheck_grader_agrees_with_statics =
-  QCheck.Test.make(
-    ~name="recursive as in Hazel, with the function sugar and without",
+let grader_agrees_with_statics =
+  QuickAndSlow.law(
+    ~quick=15,
     ~count=300,
+    "recursive as in Hazel, with the function sugar and without",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
       QCheck.Gen.(
@@ -89,11 +90,8 @@ let qcheck_grader_agrees_with_statics =
 
 let tests = (
   "SyntaxTest",
-  [
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_grader_agrees_with_statics,
-    ),
+  grader_agrees_with_statics
+  @ [
     test_predicates(
       "A let's functions are found by label when the labels are reordered",
       "let (b=f, a=g) = (a=fun x -> x, b=fun x -> f(x)) in f",
@@ -124,7 +122,8 @@ let tests = (
       "let (a=f) = fun x -> f(x) in f",
       [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
     ),
-    /* Statics counts one variable for each entry, so this f(x) is an outer f. */
+    /* Statics counts no variables (None) in a pattern with a tuple inside an
+       entry, so the let is not recursive, and this f(x) is an outer f. */
     test_predicates(
       "Functions for a tuple pattern inside an entry are not recursive",
       "let (a=(f, g)) = (fun x -> f(x), fun x -> x) in f",
@@ -171,6 +170,11 @@ let tests = (
       "Calling an earlier function of the name does not apply the later one",
       "let f = fun y -> y in let f = f(1) in f",
       [(VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "A livelit of the function's name is not a call of it",
+      "let slider = fun x -> ^slider(50) in slider(1)",
+      [(IsRecursive("slider"), false), (IsNotRecursive("slider"), true)],
     ),
     test_predicates(
       "A function that only another one of its let calls is applied",

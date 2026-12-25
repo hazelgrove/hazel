@@ -98,17 +98,18 @@ let binder_info_shape = (name, src, expected_arrow) =>
   );
 
 /* What follows the binding structure of a term that is not elaborated sees
-   the sugar as the `fun` it stands for. One test, as parsing takes the time. */
-let qcheck_sugar_binds_as_fun =
-  QCheck.Test.make(
-    ~name="function sugar binds as the fun it stands for",
+   the sugar as the `fun` it stands for. One law, as parsing takes the time. */
+let sugar_binds_as_fun =
+  QuickAndSlow.law(
+    ~quick=15,
     ~count=100,
+    "function sugar binds as the fun it stands for",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
       QCheck.Gen.(int_range(1, 3) >>= QCheck_Util.gen_sugar_and_fun),
     ),
     ((sugar, fn)) => {
-      let (sugar, fn) = (parse_exp(sugar), parse_exp(fn));
+      let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
       let substitute =
         Substitution.in_exp(
           Environment.of_bindings([
@@ -156,21 +157,22 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     },
   );
 
-let binding_tests = [
-  QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_sugar_binds_as_fun),
-  proof_types_agree(
-    "a proof type may name the parameter of function sugar otherwise",
-    ~errors=0,
-    "let g(x) = x in g(1)",
-    "let h(y) = y in h(1)",
-  ),
-  proof_types_agree(
-    "a parameter of function sugar in a proof type is not bound in the body",
-    ~errors=1,
-    "let g(x) = 1 in x",
-    "let g(y) = 1 in y",
-  ),
-];
+let binding_tests =
+  sugar_binds_as_fun
+  @ [
+    proof_types_agree(
+      "a proof type may name the parameter of function sugar otherwise",
+      ~errors=0,
+      "let g(x) = x in g(1)",
+      "let h(y) = y in h(1)",
+    ),
+    proof_types_agree(
+      "a parameter of function sugar in a proof type is not bound in the body",
+      ~errors=1,
+      "let g(x) = 1 in x",
+      "let g(y) = 1 in y",
+    ),
+  ];
 
 let tests = (
   "Statics.FunctionSugar",
