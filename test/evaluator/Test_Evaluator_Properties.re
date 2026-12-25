@@ -669,7 +669,7 @@ let qcheck_cast_to_alias_test =
     },
   );
 
-// Taking a step should result in a consistent type that is more precise than the original type
+/* A step makes a type no less precise. A program that takes none passes. */
 [@warning "-52"]
 let qcheck_preservation_test =
   QCheck.Test.make(
@@ -677,48 +677,18 @@ let qcheck_preservation_test =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 10),
     uexp => {
-    switch (
-      switch (
-        {
-          let (statics, elab) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-          let ty = elaborated_type(statics, uexp);
-          let stepped = single_step(elab);
-          (stepped, ty);
-        }
-      ) {
-      | (Some(next), orig_ty) =>
-        switch (
-          {
-            let (statics, _) =
-              Statics.mk(
-                CoreSettings.on,
-                Builtins.ctx_init(Some(Int)),
-                next,
-              );
-            Statics.Map.ty_of(next.annotation.ids |> List.hd_exn, statics);
-          }
-        ) {
-        | Some(ty) =>
-          Typ.is_more_precise(Ctx.empty, ty, orig_ty)
-            ? true
-            : Alcotest.fail(
-                "Preservation failed: original type "
-                ++ Typ.show(orig_ty)
-                ++ " is not more precise than stepped type "
-                ++ Typ.show(ty),
-              )
-        | _ =>
-          Alcotest.fail("No type information found for stepped expression")
-        }
-      | (None, _) => true // If we can't take a step, we don't have to check preservation
-      }
-    ) {
-    | ret => ret
-    | exception (Invalid_argument("List.fold_left2")) // https://github.com/hazelgrove/hazel/issues/1673
-    | exception Stack_overflow => true // Known issue with some expressions that cause infinite recursion in the stepper
-    }
-  });
+      switch (types_over_a_step(uexp)) {
+      | Some(types) =>
+        check_preserved(~program=QCheck_Util.show_core_exp(uexp), types)
+      | None => ()
+      /* https://github.com/hazelgrove/hazel/issues/1673 */
+      | exception (Invalid_argument("List.fold_left2")) => ()
+      /* some programs make the stepper recurse without end */
+      | exception Stack_overflow => ()
+      };
+      true;
+    },
+  );
 
 /* The literals in a term, in order. */
 let literals = (exp: Exp.t): list(string) => {
@@ -1484,8 +1454,7 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
-    /* Preservation does not currently hold: stepping can produce a type that
-       is not more precise than the original. */
+    /* It does not hold yet: `[(), []] .x` and `(_=?, ())` break it. */
     test_case("Preservation of types (disabled)", `Quick, () => {
       [@warning "-21"]
       {
