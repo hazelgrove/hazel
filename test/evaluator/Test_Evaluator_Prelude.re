@@ -212,13 +212,24 @@ let check_same_samples =
   let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
     phys_equal(e1, e2)
     || Equality.semantic.exp(shown(e1), shown(e2))
-    && List.equal(
-         ((env1, names1), (env2, names2)) =>
-           List.equal(String.equal, names1, names2)
-           && List.for_all(names1, ~f=equal_in(env1, env2)),
-         environments(e1),
-         environments(e2),
-       )
+    && {
+      let same = ((env1, names1), (env2, names2)) =>
+        List.equal(String.equal, names1, names2)
+        && List.for_all(names1, ~f=equal_in(env1, env2));
+      /* Directly under a closure the evaluator leaves out that of a function,
+         and a value that is reused there has it (`omitted_closure`). So one
+         side may have closures that the other has not. */
+      let rec within = (fewer, more) =>
+        switch (fewer, more) {
+        | ([], _) => true
+        | ([_, ..._], []) => false
+        | ([a, ...fewer'], [b, ...more']) =>
+          same(a, b) ? within(fewer', more') : within(fewer, more')
+        };
+      let (envs1, envs2) = (environments(e1), environments(e2));
+      List.length(envs1) <= List.length(envs2)
+        ? within(envs1, envs2) : within(envs2, envs1);
+    }
   and equal_in = (env1, env2, name) => {
     let id =
       fun

@@ -83,7 +83,7 @@ let update_maps_after_binding:
    keep to that: elsewhere no entry is recorded or reused, and the reuse map
    is not kept up. And the term that is checked at an id is the one evaluated
    there, with the names that one depends on: EvalInfo takes both from the
-   elaborated program. */
+   Info at the id, where statics keeps to that (Statics.in_program). */
 let reuse_check:
   (
     ~prev: t('state),

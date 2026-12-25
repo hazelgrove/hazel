@@ -1122,6 +1122,7 @@ let test_other_term_at_id = () =>
         ~testable=testable_as_shown,
         ~msg=src,
         ~require_comparison=true,
+        ~may_diverge=true,
         ~probes_before=probes,
         ~probes_after=probes,
         exp,

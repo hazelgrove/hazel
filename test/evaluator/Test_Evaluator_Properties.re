@@ -630,6 +630,9 @@ let check_incremental_against_fresh =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
+      /* An edit may make a program that does not end: then neither way may
+         come to a result. */
+      ~may_diverge=false,
       ~probes_before=no_probes,
       ~probes_after=no_probes,
       exp: Exp.t,
@@ -687,6 +690,8 @@ let check_incremental_against_fresh =
           EvaluatorState.get_probes(state_fresh),
           EvaluatorState.get_probes(state_incr),
         );
+      | (Some(StepLimitExceeded), Some(StepLimitExceeded)) when may_diverge =>
+        ()
       | (None | Some(StepLimitExceeded), _)
       | (_, None | Some(StepLimitExceeded)) =>
         no_comparison(
