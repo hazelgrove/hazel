@@ -1,6 +1,7 @@
 /* What ProgramEntries.check says, on programs of all kinds. The programs of the
-   statics and evaluator tests are checked where those elaborate them
-   (Test_Statics_Prelude, Test_Evaluator_Prelude). */
+   statics and evaluator tests are checked where those elaborate them, in a full
+   run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
+   its form belongs in `forms`. */
 
 let random_programs =
   QuickAndSlow.law(
