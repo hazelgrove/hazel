@@ -8,10 +8,11 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-let arb_typed_invalid_forms =
-  QCheck.Test.make(
-    ~name="ReadBack: typed invalid input prints stably and reads back",
+let typed_invalid_forms =
+  QuickAndSlow.law(
+    ~quick=20,
     ~count=200,
+    "ReadBack: typed invalid input prints stably and reads back",
     QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ((exp, seed)) => {
       let text = Typed.text(seed, exp);
@@ -948,7 +949,7 @@ let invalid_input_tests = (
         );
       },
     ),
-    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_typed_invalid_forms),
+    ...typed_invalid_forms,
   ],
 );
 

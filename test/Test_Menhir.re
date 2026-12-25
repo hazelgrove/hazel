@@ -367,10 +367,11 @@ let unmark_fields = (e: Exp.t): Exp.t =>
   );
 
 /* Menhir and MakeTerm read the same printed term the same way. */
-let qcheck_menhir_maketerm_equivalent_test =
-  QCheck.Test.make(
-    ~name="Menhir and maketerm are equivalent",
+let qcheck_menhir_maketerm_equivalent_tests =
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=100,
+    "Menhir and maketerm are equivalent",
     QCheck_Util.arb_exp_full(),
     core_exp => {
       let segment =
@@ -401,10 +402,11 @@ let qcheck_menhir_maketerm_equivalent_test =
  * https://github.com/hazelgrove/hazel/issues/1451
  * https://github.com/hazelgrove/hazel/issues/1445
  */
-let qcheck_menhir_serialized_equivalent_test =
-  QCheck.Test.make(
-    ~name="Menhir through ExpToSegment and back",
+let qcheck_menhir_serialized_equivalent_tests =
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=1000,
+    "Menhir through ExpToSegment and back",
     AST.arb_exp_full(),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
@@ -2353,7 +2355,6 @@ let ex5 = list_of_mylist(x) in
           ),
           {|{ module ? = 1 }|},
         ),
-        QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
         /* Literal patterns bound by a module or signature let. */
         menhir_maketerm_equivalent_test(
           "A constructor's name as a label",
@@ -2408,7 +2409,6 @@ let ex5 = list_of_mylist(x) in
           "Module binders reprint",
           {|module M : T = { module ? = 1; module _ : Int = 2 } in module m = 3 in 4|},
         ),
-        QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
       ],
     )
   );
@@ -3540,12 +3540,17 @@ let tests = [
      disagreement, pinned. */
   (
     "MenhirParser: agrees with MakeTerm",
-    agreement_cases @ label_tests @ found_agreement,
+    agreement_cases
+    @ label_tests
+    @ found_agreement
+    @ qcheck_menhir_maketerm_equivalent_tests,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */
   (
     "MenhirParser: printed terms read back",
-    read_back_cases @ found_read_back,
+    read_back_cases
+    @ found_read_back
+    @ qcheck_menhir_serialized_equivalent_tests,
   ),
 ];
