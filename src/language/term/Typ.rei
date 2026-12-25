@@ -601,7 +601,7 @@ let is_unknown: t => bool;
 let somewhere: (t => bool, t) => bool;
 
 /* The class of the atomic type that `ty`, a type of `ctx`, is, whether
-   written as itself or by an alias. */
+   written as itself, by an alias, or unfolded from a recursive type. */
 let is_ana_atom: (Ctx.t, t) => option(Atom.cls);
 
 let is_syn_plus: t => bool;

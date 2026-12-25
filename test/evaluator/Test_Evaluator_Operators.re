@@ -66,6 +66,26 @@ module NumberKinds = {
       float(-1.5),
       "type F = Float in type G = F in - (1.5 : G)",
     ),
+    runs(
+      "A literal where a recursive Float is expected is a float",
+      float(5.),
+      "let x : (rec T -> Float) = 5 in x",
+    ),
+    runs(
+      "A literal pattern where a recursive Float is expected is a float",
+      Exp.int(1),
+      "let x : (rec T -> Float) = 5.0 in case x | 5 => 1 | _ => 2 end",
+    ),
+    runs(
+      "A negation where a recursive Float is expected is float negation",
+      float(-5.),
+      "let x : (rec T -> Float) = - 5 in x",
+    ),
+    runs(
+      "Negating a variable of a recursive Float is float negation",
+      float(-1.5),
+      "let x : (rec T -> Float) = 1.5 in - x",
+    ),
     test_case("Negating a float literal is float negation", `Quick, () =>
       check(dhexp_typ, "-1.5", Exp.float(-1.5), parse_and_evaluate("-1.5"))
     ),
