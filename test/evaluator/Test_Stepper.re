@@ -311,5 +311,26 @@ let tests = (
         },
       )
     }),
+    /* The steps of a `case` are not shown, so they are taken without asking. */
+    test_case(
+      "A case is matched only once its scrutinee has a value", `Quick, () =>
+      List.iter(
+        [
+          ("case 1 + 1 | x => fun y -> x end", "fun y -> 2"),
+          (
+            "case [1 + 1] | [x] => fun y -> x | _ => fun y -> 0 end",
+            "fun y -> 2",
+          ),
+          ("case (1 + 1, 2) | (x, z) => fun y -> x end", "fun y -> 2"),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(expected),
+          step_through(~on_state=(_, _) => (), elaborate(parse_exp(src))),
+        )
+      )
+    ),
   ],
 );

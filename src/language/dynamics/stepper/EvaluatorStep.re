@@ -8,13 +8,17 @@ module EvalObj = {
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
+    /* A part that the evaluator would evaluate first still has steps. The
+       user may choose such a step, but it is not taken automatically. */
+    is_early: bool,
   };
 
-  let mk = (ctx, env, d_loc, knd) => {
+  let mk = (~is_early, ctx, env, d_loc, knd) => {
     ctx,
     env,
     d_loc,
     knd,
+    is_early,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
@@ -305,16 +309,12 @@ module Decompose = {
       | Constructor => r
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-      | Step(s)
-          when
-            (
-              Poly.equal(s.kind, CompleteFilter)
-              || Poly.equal(s.kind, RemoveExplicitNonlabel)
-            )
-            && !List.is_empty(rq_steps) =>
-        Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+        let is_early = !List.is_empty(rq_steps);
+        Result.Step([
+          EvalObj.mk(~is_early, Mark, env, undo, s.kind),
+          ...rq_steps,
+        ]);
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -405,7 +405,10 @@ type status =
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
     decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.filter(~f=((action, step: EvalObj.t)) =>
+         !(step.is_early && FilterAction.equal_action(action, Eval))
+       );
   switch (
     List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)
   ) {
