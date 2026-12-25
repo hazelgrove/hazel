@@ -251,6 +251,7 @@ let info_kind: Info.t => string =
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
   | InfoMPat(_) => "mpat"
+  | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
   | InfoDrv(_) => "drv";
 
@@ -377,6 +378,7 @@ let info_classes_modules = () => {
         | InfoPat(_)
         | InfoTyp(_)
         | InfoTPat(_)
+        | InfoLabel(_)
         | Secondary(_)
         | InfoDrv(_) => false,
     );
@@ -437,7 +439,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -451,7 +453,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -470,7 +472,7 @@ let reuse_effects = () => {
       RecordTest({
         exp: rhs,
         status: TestStatus.Pass,
-        hint: "",
+        hint: None,
       }),
     ],
   );
@@ -511,7 +513,7 @@ let reuse_effects = () => {
             RecordTest({
               exp: rhs,
               status: Fail,
-              hint: "",
+              hint: None,
             }),
           ],
         ),
@@ -540,6 +542,6 @@ let tests = (
       info_classes_modules,
     ),
     test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

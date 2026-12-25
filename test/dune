@@ -1,16 +1,18 @@
 (include_subdirs unqualified)
 
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
-; (docs/performance.md). One stanza, as they share helpers.
+; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
+; they share modules.
 
 (executables
- (names haz3ltest perf_budgets)
+ (names haz3ltest perf_budgets runner_standin)
  (flags
   (:standard -open Core))
  (libraries
   core
   editorWork
   web
+  buildInfoFixed
   menhirParser
   alcotest
   cmdliner
@@ -19,6 +21,12 @@
   str
   virtual_dom.vdom_test_helpers)
  (modes js)
+ ; No source map: it is nearly half the bundle, every test process reads it,
+ ; and node does not use it unless asked. To have it (test/README.md):
+ ; HAZEL_TEST_SOURCE_MAP=--source-map
+ (js_of_ocaml
+  (link_flags
+   (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
@@ -34,45 +42,87 @@
   ../src/web/www/style/theme-generated.css
   (source_tree ../hazel-programs)))
 
+; The JUnit report is a target, so that a run answered from dune's cache
+; restores it. Dune builds a directory's targets on a plain `dune build`, which
+; would run the suite: this default alias names what to build instead.
+
+(alias
+ (name default)
+ (deps haz3ltest.bc.js perf_budgets.bc.js runner_standin.bc.js idb_stub.js))
+
 (rule
  (alias runtest)
+ (targets junit_tests.xml)
  (deps
   (alias files-tests-read)
   merge_junit.js
-  ; Or a run of one shard, or of the tests these select, would be cached as a
-  ; run of the suite.
+  ; What decides the result besides the files. Without these, a run would be
+  ; answered from the cache with the result of another: of one shard, of other
+  ; tests or seeds, or under another node. The number of shards
+  ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var UPDATE_COLOR_GOLDEN)
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
-   IDB_STUB
-   ./%{dep:idb_stub.js}
+   HAZEL_JUNIT_PATH
+   %{targets}
    (setenv
-    TEST_JS
-    %{dep:haz3ltest.bc.js}
-    (run bash %{dep:run_node.sh})))))
+    IDB_STUB
+    ./%{dep:idb_stub.js}
+    (setenv
+     TEST_JS
+     %{dep:haz3ltest.bc.js}
+     (run bash %{dep:run_node.sh}))))))
 
 (rule
  (alias test-quick)
+ (targets junit_tests_quick.xml)
  (deps
   (alias files-tests-read)
   merge_junit.js
-  ; Or a run of one shard, or of the tests these select, would be cached as a
-  ; run of the suite.
+  ; What decides the result besides the files. Without these, a run would be
+  ; answered from the cache with the result of another: of one shard, of other
+  ; tests or seeds, or under another node. The number of shards
+  ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var UPDATE_COLOR_GOLDEN)
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
-   IDB_STUB
-   ./%{dep:idb_stub.js}
+   HAZEL_JUNIT_PATH
+   %{targets}
    (setenv
-    TEST_JS
-    %{dep:haz3ltest.bc.js}
-    (run bash %{dep:run_node.sh} -q)))))
+    IDB_STUB
+    ./%{dep:idb_stub.js}
+    (setenv
+     TEST_JS
+     %{dep:haz3ltest.bc.js}
+     (run bash %{dep:run_node.sh} -q))))))
 
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
@@ -80,8 +130,12 @@
 (rule
  (alias test-perf)
  (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
    IDB_STUB
@@ -103,7 +157,11 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest perf_budgets))))
+   (run
+    %{exe:../scripts/check_test_linkage.exe}
+    haz3ltest
+    perf_budgets
+    runner_standin))))
 
 (alias
  (name test-linkage)
@@ -115,12 +173,21 @@
  (deps
   (alias test-linkage)))
 
+(cram
+ (applies_to test_slow_parse)
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS)))
+
 ; The script tests that test-quick runs; runtest finds them by itself.
 
 (alias
  (name test-quick)
  (deps
   (alias test-linkage)
+  (alias test_slow_parse)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -132,17 +199,23 @@
   merge_junit.js
   dune
   ../run_tests
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   ../src/web/www/index.html
   ../src/web/www/prebundle.js)
  (action
-  ; The real runner too, for what it exits with.
+  ; SuiteRunner too, for what it exits with: in runner_standin, and once in
+  ; haz3ltest, which takes seconds to start.
   (setenv
    REAL_IDB_STUB
    %{dep:idb_stub.js}
    (setenv
     REAL_TEST_JS
     %{dep:haz3ltest.bc.js}
-    (run node --test --test-reporter=dot %{dep:test_run_node.js})))))
+    (setenv
+     RUNNER_STANDIN_JS
+     %{dep:runner_standin.bc.js}
+     (run node --test --test-reporter=dot %{dep:test_run_node.js}))))))
 
 (alias
  (name runtest)

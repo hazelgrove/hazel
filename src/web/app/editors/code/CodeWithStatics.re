@@ -64,6 +64,11 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
@@ -169,7 +174,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(statics.targets, ~f=_ => ()),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -213,6 +218,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -244,7 +260,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,

@@ -2,7 +2,7 @@
 type instance_report = {
   exp: DHExp.t,
   status: TestStatus.t,
-  hint: string,
+  hint: option(string),
 };
 let joint_status: list(instance_report) => TestStatus.t;
 
@@ -10,7 +10,7 @@ let joint_status: list(instance_report) => TestStatus.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type report = (Util.Id.t, list(instance_report));
 
-let hints: list(report) => list(string);
+let hints: list(report) => list(option(string));
 let lookup: (Util.Id.t, list(report)) => option(list(instance_report));
 let count_status: (TestStatus.t, list(report)) => int;
 

@@ -180,8 +180,8 @@ let eval_incr_with =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -359,8 +359,8 @@ let eval_incr_probes =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -751,7 +751,7 @@ let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
    * [0,1,2,0,1,2,...] signature. The SAME term object twice = shared ids. */
   let t = parse_exp("if 1 == 2 then 3 else 4");
-  Language.Exp.fresh(Tuple([t, t]));
+  Language.Exp.fresh(Tuple([Unlabeled(t), Unlabeled(t)]));
 };
 
 let dup_display_case = (msg: string) => {

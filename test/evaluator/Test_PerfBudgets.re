@@ -170,10 +170,13 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 854 nodes on 2026-12-22: the reuse check goes through each part of an
-     elaboration once, in the reuse pass or the evaluation after it, not in
-     both.
-     1,128 before that, on the same day: the reuse check now compares the types that
+  /* 767 nodes on 2026-12-25: the evaluator notes what it reuses as it goes,
+     so the program is no longer walked once before that to find it.
+     1,322 the same day: a variable's type is compared in full at every
+     read, as comparing no longer replaces the new type by the old one.
+     1,112 on 2026-12-23: a variable's type was compared in full once in
+     each pass, but at a recursive definition its annotation is compared too.
+     1,128 on 2026-12-22: the reuse check now compares the types that
      annotated variables have too, a few nodes for each variable read (the
      steps are the same 270).
      800 on 2026-12-20, after merging dev (#3011, as above). 799
@@ -184,7 +187,37 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=940,
+    ~budget=850,
+    rerun,
+  );
+};
+
+/* The type of an annotated variable is part of what is compared to reuse an
+   expression that reads it, in full each time: 19,529 nodes on 2026-12-25.
+   #3385 brings it down (to about 1,400), as it remembers what one evaluation
+   has compared. */
+let annotated_reads_test = () => {
+  let constructors =
+    List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
+    |> String.concat(~sep=" + ");
+  let reads =
+    List.init(20, ~f=i => Printf.sprintf("let r%d = [x] in ", i))
+    |> String.concat;
+  let exp =
+    parse_exp(
+      Printf.sprintf(
+        "type T = %s in let x : T = C0(1, \"a\", [1]) in %slet k = 7 in (r19, k)",
+        constructors,
+        reads,
+      ),
+    );
+  let (_, prev, _) = work(exp);
+  let (_, _, _, rerun) =
+    work_and_nodes(~prev, replace_int_lit(~from=7, ~to_=8, exp));
+  within_budget(
+    "nodes: re-run with an annotated variable read 20 times",
+    ~what=Nodes,
+    ~budget=21_500,
     rerun,
   );
 };
@@ -307,6 +340,105 @@ let fresh_grammar_test = () => {
   );
 };
 
+/* What the editor does for one key, as a cell does it: the action, then what
+   is recalculated. The nodes built by a caret move, or by a key while statics
+   waits (StaticsDebounce), do not grow with the program: comparing the
+   elaborated program with itself built it twice (10 nodes a binding here),
+   which is work at every key for nothing. */
+let key_nodes_test = () => {
+  let base = Web.Settings.Model.init;
+  List.iter(
+    [false, true],
+    ~f=probe_all => {
+      let settings = {
+        ...base,
+        core: {
+          ...base.core,
+          probe_all,
+        },
+      };
+      let calculate = (~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+        Web.CellEditor.Update.calculate(
+          ~settings=settings.core,
+          ~is_edited,
+          ~statics_mode,
+          ~queue_worker=None,
+          ~stitch=Fun.id,
+          cell,
+        );
+      let perform = (a: Haz3lcore.Action.t, cell) =>
+        Web.CellEditor.Update.update(
+          ~settings,
+          MainEditor(Perform(a)),
+          cell,
+        ).
+          model;
+      let move = perform(Move(Local(Left, ByChar)));
+      List.iter(
+        [100, 400],
+        ~f=n => {
+          /* loaded, the caret at its end, and moved once, which dismisses the
+             completion offered there */
+          let cell =
+            EditorWork.zipper_of(EditorWork.let_chain(n))
+            |> Haz3lcore.Editor.Model.mk(~root=Exp)
+            |> Web.CellEditor.Model.mk
+            |> calculate(~is_edited=true)
+            |> move
+            |> calculate(~is_edited=false);
+          let measure = (what, f) => {
+            let before = IdTagged.built^;
+            let after: Web.CellEditor.Model.t = f(cell);
+            let name =
+              Printf.sprintf(
+                "%s, %d bindings%s",
+                what,
+                n,
+                probe_all ? ", probe_all" : "",
+              );
+            within_budget(
+              "nodes: " ++ name,
+              ~what=Nodes,
+              ~budget=0,
+              IdTagged.built^ - before,
+            );
+            /* statics builds its casts uncounted, so ask for this too */
+            check(
+              bool,
+              name ++ ": statics not run again",
+              true,
+              phys_equal(
+                cell.editor.statics.info_map,
+                after.editor.statics.info_map,
+              ),
+            );
+            /* under probe_all, as many as the program has terms */
+            check(
+              bool,
+              name ++ ": probe targets not computed again",
+              true,
+              phys_equal(
+                cell.editor.statics.targets,
+                after.editor.statics.targets,
+              ),
+            );
+          };
+          measure("caret move", cell =>
+            calculate(~is_edited=false, move(cell))
+          );
+          measure("deferred key", cell =>
+            calculate(
+              ~is_edited=true,
+              ~statics_mode=Defer,
+              perform(Insert("1"), cell),
+            )
+          );
+        },
+      );
+    },
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -314,9 +446,19 @@ let tests = (
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
+      "Reads of an annotated variable: nodes within budget",
+      `Quick,
+      annotated_reads_test,
+    ),
+    test_case(
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Caret move and deferred key: no nodes, no statics",
+      `Quick,
+      key_nodes_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

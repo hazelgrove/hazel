@@ -33,10 +33,12 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_module_refs_in_typ(ctx, Typ.rep_id(ann), ann),
       collect_pat_type_refs(ctx, p),
     ])
-  | Tuple(ps)
+  | Tuple(ps) =>
+    CoCtx.union(
+      List.map(~f=p => collect_pat_type_refs(ctx, TupleEntry.value(p)), ps),
+    )
   | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     CoCtx.union([
       collect_pat_type_refs(ctx, p1),
@@ -44,7 +46,14 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
     ])
   | Parens(p)
   | Projector(_, p) => collect_pat_type_refs(ctx, p)
-  | _ => CoCtx.empty
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Var(_) => CoCtx.empty
   };
 
 let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
@@ -68,7 +77,14 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
   | Var(n) when String.equal(n, name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(ps)
+  | Tuple(entries) =>
+    entries
+    |> List.map(~f=TupleEntry.value)
+    |> List.find(~f=p =>
+         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+       )
+    |> Option.map(~f=pat_for_bound_name(name))
+    |> Option.value(~default=pat)
   | ListLit(ps) =>
     ps
     |> List.find(~f=p =>
@@ -76,7 +92,6 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
        )
     |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
       pat_for_bound_name(name, p1);
@@ -87,17 +102,18 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
     }
   | Parens(inner)
   | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | _ => pat
+  | Var(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => pat
   };
 
-/* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
-   descends an Ap pattern's ARGUMENT (right for constructor patterns,
-   wrong here — it would export the parameters instead of the function). */
 let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  switch (FunctionSugar.detect(pat)) {
-  | Some((f_name, _, _)) => Pat.bound_vars(f_name)
-  | None => Pat.bound_vars(pat)
-  };
+  Pat.bound_vars(FunctionSugar.binder(pat));
 
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
@@ -161,9 +177,7 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
     |> List.map(~f=({ name, _ }) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
-         )
+         TupleEntry.labeled(name, Exp.fresh(Var(name)))
        );
   Exp.fresh(Tuple(fields));
 };
@@ -188,12 +202,7 @@ let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
       exports,
     )
     |> snd;
-  Prod(
-    deduped
-    |> List.map(~f=((name, ty)) =>
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
-       ),
-  )
+  Prod(deduped |> List.map(~f=((name, ty)) => Typ.labeled_entry(name, ty)))
   |> Typ.temp;
 };
 
@@ -300,14 +309,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
       | EmptyHole
       | MultiHole(_)
       | Wild
-      | ExplicitNonlabel
       | Atom(_)
       | ListLit(_)
       | Constructor(_)
       | Cons(_)
       | Tuple(_)
-      | Label(_)
-      | TupLabel(_)
+      | LabelLit(_)
       | Parens(_)
       | Projector(_)
       | Asc(_) => None
@@ -318,14 +325,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Asc(_) => pat
@@ -378,52 +383,12 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
+let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
   | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
   | _ => pat
-  };
-};
-
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
   };
 };
 
@@ -482,16 +447,37 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
+         Typ.labeled_entry(name, ty);
        });
   Prod(fields) |> Typ.temp;
 };
 
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
+/* The elaboration of a module, made from that of its expansion. The patterns
+   of the items lose their ascriptions, while the definitions keep theirs:
+   those are the user's. And the tuple that closes the module gets the
+   module's id, which elaborating the tuple has lost. Also the path to that
+   tuple: the items, each inside the one before, and the tuple. */
+let rec module_elab =
+        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+  let (term, rewrap) = Exp.unwrap(expanded_elab);
+  let around = (body, item_of) => {
+    let (body, path) = module_elab(~module_exp_id, body);
+    let item = item_of(body) |> rewrap;
+    (item, [item, ...path]);
+  };
+  switch (term) {
+  | Let(p, def, body) =>
+    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+  | TyAlias(tpat, typ, body) =>
+    around(body, body => TyAlias(tpat, typ, body))
+  | Parens(body) => around(body, body => Parens(body))
+  | Tuple(_) =>
+    let tuple = IdTagged.fast_copy(module_exp_id, expanded_elab);
+    (tuple, [tuple]);
+  /* Not made by an item (lower): no more items are inside it. */
+  | _ => (expanded_elab, [expanded_elab])
+  };
+};
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
@@ -500,6 +486,20 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   | Let(p_elab, _, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
     |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+  /* The elaboration of a let is a let, or one that a cast is put around. */
+  | _ => expanded_elab
   };
 };
+
+/* Whether e, an expression of a tuple type, is a module: one written out, or
+   its name, which is capitalized (N or M.N) and parsed as a constructor. */
+let rec names_module = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(e) => names_module(e)
+  | Module(_)
+  | Constructor(_) => true
+  | Dot(_, { term: Label(name), _ }) =>
+    String.length(name) > 0 && Char.is_uppercase(name.[0])
+  /* Of any other form, its type alone does not say that it is a module. */
+  | _ => false
+  };

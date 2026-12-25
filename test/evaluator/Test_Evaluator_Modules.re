@@ -141,6 +141,15 @@ let tests = (
     test_module_with_function,
     test_sequential_bindings,
     test_type_alias,
+    test_case(
+      "The definition of an item keeps the casts of its annotations",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(true : Int)",
+        {|module M = { let y = let x : Int = (true : ?) in x } in M.y|},
+      )
+    ),
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test("(m=(y=1))", {|{ let m = { let y = 1 } }|})
     }),

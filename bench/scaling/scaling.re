@@ -86,9 +86,11 @@ let tolerance = 0.45;
    a whole power higher than its stage needs fails the check (see `needed`).
 
    Hold a stage to the lowest whole power that passes, both in a plain build
-   and in CI's, whose coverage counters shift the fits by up to 0.3. An edit
-   redoes the term, statics and the syntax cache, so it is held wherever one of
-   those makes it grow too fast, under the same reason. */
+   and in CI's, whose coverage counters shift the fits by up to 0.3; but hold
+   exponential growth, which is no power, to about what it fits as, or a worse
+   base could pass. An edit redoes the term, statics and the syntax cache, so
+   it is held wherever one of those makes it grow too fast, under the same
+   reason. */
 type exception_ = {
   family: string,
   stage,
@@ -106,26 +108,63 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
-       off the stack, and puts it back, for each one it adds. */
-    hold(2., MakeTerm, ["list", "tuple", "sum type"]),
-    hold(2., Syntax, ["list", "tuple", "sum type"]),
-    hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. It
-       happens in "nested recursive" too, but does not show by depth 4. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
-    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
-    /* Statics' reuse_probe repairs the ctx of every info inside a
-       definition, at each level of nesting. What is left of #2603. */
-    hold(2., Statics, ["nested functions"]),
-    /* A let that calls itself still has its definition analyzed about three
-       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
-       over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
-    hold(3.6, Statics, ["nested recursive"]),
-    /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
-    hold(2., Edit, ["nested recursive"]),
+       and Segment.regrout goes through everything inside the level again. */
+    hold(
+      2.,
+      MakeTerm,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+        "nested proof types",
+        "nested type holes",
+      ],
+    ),
+    hold(
+      2.,
+      Edit,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+        "nested proof types",
+        "nested type holes",
+      ],
+    ),
+    /* Every level of nesting goes through all the definition holds again:
+       Statics' reuse_probe repairs the ctx of each info in it, and a let that
+       calls itself takes two passes over it for its type alone. */
+    hold(
+      2.,
+      Statics,
+      [
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested derivations",
+      ],
+    ),
+    /* A let looks for its names in all its definition holds, and so does
+       resolving the names in a type (Typ.resolve_vars). */
+    hold(2., Statics, ["nested type holes"]),
+    /* The fast parser (menhirParser) has no proof types or derivations, so
+       these are typed in a character at a time. */
+    hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */

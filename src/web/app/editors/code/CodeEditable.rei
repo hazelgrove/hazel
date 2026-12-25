@@ -40,6 +40,12 @@ module Selection: {
     (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
+/* Always exactly one node, so the siblings after it keep their positions. */
+let incr_eval_overlay:
+  option(Virtual_dom.Vdom.Node.t) => list(Virtual_dom.Vdom.Node.t);
+let incr_eval_overlay_for:
+  (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
+  list(Virtual_dom.Vdom.Node.t);
 module View: {
   type event =
     | MakeActive;
@@ -140,8 +146,9 @@ module View: {
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,

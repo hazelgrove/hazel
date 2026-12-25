@@ -8,8 +8,8 @@ the **performance report**, which only advises.
 | | Budgets | Scaling check | Performance report |
 |---|---|---|---|
 | Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
-| Catches | the evaluator doing more work on a small fixed program | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
-| Measures | steps taken and term nodes built | how often each block of code ran | counts and wall time |
+| Catches | the evaluator doing more work on a small fixed program, or a key building terms | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
+| Measures | steps taken, term nodes built, statics runs | how often each block of code ran | counts and wall time |
 | Blocks a merge | yes | yes | no |
 | Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
 | Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
@@ -42,15 +42,21 @@ into `dev` (drafts are skipped until marked ready), and again when a stacked
 pull request is retargeted to `dev`. It compares the PR head against its merge
 base with `dev` and shows up as the **Performance report** check. It is not a
 required check and should not be made one: wall time on a shared runner is too
-noisy to gate on. It succeeds whatever it measures, and goes red only if the
-tooling itself breaks.
+noisy to gate on. No result of a measurement turns it red. It goes red when it
+did not do its work (below), or when the tooling breaks.
+
+It can also be started by hand for one pull request (**Run workflow** on the
+Actions page, or `gh workflow run perf-report.yml -f pr=NUMBER`): it measures
+that pull request's head against its merge base and comments as the ordinary
+run does. It refuses pull requests from forks, because a run started by hand
+may write `dev`'s caches.
 
 Click into the check (its job summary) for the tables. A **PR comment** appears
-only when something changed significantly. It is one comment, edited on later
-pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push that compared everything no longer shows it. If a
-later push makes a change significant again, the resolved comment is replaced
-by a new one, so that it notifies. Converting the PR back to a draft marks a
+only when something changed significantly, or nothing was measured (below). It
+is one comment, edited on later pushes: updated while the change persists, and
+marked resolved, with the old report collapsed, once a push that compared
+everything no longer shows it. If a later push makes a change significant again,
+the resolved comment is replaced by a new one, so that it notifies. Converting the PR back to a draft marks a
 comment that shows a change as out of date until the PR is ready again. A run
 for a commit that is no longer the PR's head (a re-run of an old run) leaves
 the comment alone.
@@ -64,11 +70,23 @@ change keeps its earlier report and gets a note naming what was not compared,
 rather than being marked resolved. A head whose harness crashes or hangs where
 the base's ran counts as significant instead.
 
+The job **fails** if a harness does not build on the head; if it builds for
+the base neither as the head has it nor as the base has it; or if nothing was
+compared. The message names which and ends with the end of the build log. One
+exception: a base from before a harness existed, which has no file of its own
+to build, is not a failure. When the job fails this way, or nothing was
+compared at all, the report starts with **Nothing was measured** (for the
+comparisons concerned), and that is commented like a significant change. An
+earlier comment's findings are not replaced by it, though: they stay, under a
+note that nothing was measured, and why. (A failed run that did find a
+significant change in the rest replaces them with its report.) A failed job
+never marks a comment resolved.
+
 An incomplete report posts no comment of its own. So once the check has
 finished green, no comment means nothing significant was found in what was
-compared; the job summary says whether that was everything. A red check means
-the tooling broke, and then nothing is commented. Forks get the check but not
-the comment.
+compared; the job summary says whether that was everything. A red check with no
+comment means the tooling broke before there was a report. Forks get the check
+but not the comment.
 
 ### What it measures
 
@@ -136,12 +154,11 @@ statics and elaboration before timing starts. Both use
 `Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
 with the same streaming bookkeeping as the eval worker.
 
-- The from-scratch run starts with an empty cache and reuse plan.
-- The incremental run starts with the original program's cache. Its time
-  includes `ReusePass.reuse_pass`, which the harness also times separately.
-  The evaluator receives that plan through `~reuse_stream`, as in
-  `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+- The from-scratch run starts with an empty cache.
+- The incremental run starts with the original program's cache.
+
+The benchmark exercises both paths regardless of the worker's size threshold
+(`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
 `Equality.semantic.exp` (counting a `nan` on both sides at the same place
@@ -166,9 +183,9 @@ sides uses the same programs, requiring a successful measurement and a
 positive median from-scratch time in every round. Over the programs
 measured on both sides the report also shows how often incremental
 evaluation is slower (by more than `TIME_PCT` percent), the median step
-ratio, the median share of time in the pre-pass and the ratio of summed
-times. It lists changes in counts. The job summary adds the full table
-and the programs that crossed into or out of being slower.
+ratio and the ratio of summed times. It lists changes in counts. The job
+summary adds the full table and the programs that crossed into or out of
+being slower.
 
 *Significant:* a program's incremental step count moves by the work
 counts' rule; a program measured on the base is not on the head; the head's
@@ -251,7 +268,7 @@ base is built with its own harness instead, and the report says so (the two
 harnesses may then differ in what they measure). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
-Not being able to measure the base never turns the check red.
+Only the first of these two turns the check red.
 
 Both sides are built with the head's toolchain and lock file, so **a PR that
 bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
@@ -278,11 +295,9 @@ After building `bench/perf_incr.bc.js` and `bench/perf_work.bc.js`, the same
 Python command also runs the harness smoke tests in `bench/test_perf_incr.py`,
 including the editor counts (each skipped without its bundle). CI runs them after building the head's bundle, with
 `PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
-rather than a skip. If the head's harness did not build at all, CI skips
-these tests with a warning instead of failing: the report already says the
-build failed. Likewise, an editor profiler that crashes or runs longer than
-`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure, so that it
-cannot keep the report's comment from being posted.
+rather than a skip. An editor profiler that crashes or runs longer than
+`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure: the report
+says what it did not compare.
 
 ### Running it locally
 
@@ -293,7 +308,8 @@ two builds):
 bench/perf-compare.sh origin/dev
 ```
 
-It checks the base out as a worktree under `_perf/base` (git-ignored, and
+It runs `dune` directly if your opam switch is loaded, and through `opam exec`
+otherwise. It checks the base out as a worktree under `_perf/base` (git-ignored, and
 removed again afterwards), prints the report and leaves it in `_perf/report/`.
 A checkout with uncommitted changes is labelled with its commit and `-dirty`.
 `--rounds` and `--reps` trade time for precision (below `TIME_MIN_ROUNDS`
@@ -337,9 +353,45 @@ benchmark as JSON the same way.
   iterate on that one benchmark with `hazel_bench`'s `--filter`.
 - **Incremental steps went up:** the cache reuses less after an edit than
   it did. The table shows the reused nodes next to the steps; compare the
-  program's reuse plan before and after (`ReusePass.reuse_pass`).
+  program's `IncrEval.reused` before and after.
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
+
+## Test times
+
+What the quick tests themselves cost, so that a pull request that makes them
+much slower is seen before it lands. `Fast checks` measures it in its ordinary
+run (nothing runs twice) with `bench/test_times.py`: the processor time of
+building the test program and of running it, from dune's own trace of the build
+(`_build/trace.csexp`), and that of each test, which `haz3ltest` writes beside its
+report. The numbers are kept with the run as `test-times-<machine>-<commit>`. Where dune
+had the tests' result (test/README.md), they did not run and have no times:
+`measure` says so, and there is nothing to limit or compare but the build.
+
+GitHub's machines differ in speed by up to 80%, so seconds alone say little. The
+**instructions** the test processes execute, which `perf` counts, varied by at
+most `SPREAD_PCT` percent over ten runs of one commit. So the time of a run is
+given as what it would have been on the machine it is compared with. For the
+build, the modules whose compiled output is the same on both sides tell how fast
+each machine was; they count as unchanged. A module that came from dune's cache
+counts with the time of the run that compiled it.
+
+**Two limits block a merge** (the step **Test time limits** of `Fast checks`): one
+quick test over `TEST_LIMIT_S` seconds, or one module over `MODULE_LIMIT_S` seconds
+to compile, both at the speed of the faster of GitHub's machines. The message
+names it. For a test, mark it `` `Slow `` (the nightly run has it) or lower its
+count; for a module, split a large list of tests into several values. If it has
+to stay as it is, add it to `KNOWN_TESTS` or `KNOWN_MODULES` in
+`bench/test_times.py` with its seconds and the reason. An entry that nothing needs
+any more gives a warning: remove it.
+
+**The total never blocks.** The check **Test times** compares with the numbers
+stored for the merge base on `dev`, or for the nearest `dev` commit before it that
+has some from the same kind of machine. It is green, or grey when a total differs
+by more than `TOLD_PCT` percent and more than twice the spread. It says how much
+of that is tests the branch adds or drops, and names old ones that got slower
+(one or so may be there by chance). The summary of the job **Compare test times**
+has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks
 
@@ -391,11 +443,13 @@ itself walks the whole program: a list lookup by index, a map rebuilt at each
 level of nesting, a definition analyzed more than once.
 
 If the growth cannot be avoided for now, add the stage to `known` in
-`scaling.re` with the exponent to hold it to (the lowest whole power that
-passes) and a comment saying why. `known` also lists what was already growing
-too fast when the check was added. When one of those improves by a whole power,
-the check fails until its entry is lowered, or deleted if the stage no longer
-needs one. That records the improvement and keeps it.
+`scaling.re` with the exponent to hold it to and a comment saying why. That is
+the lowest whole power that passes, or, for exponential growth, about what it
+fits as: rounded up to a whole power, the limit could let a worse base through.
+`known` also lists what was already growing too fast when the check was added.
+When one of those improves by a whole power, the check fails until its entry is
+lowered, or deleted if the stage no longer needs one. That records the
+improvement and keeps it.
 
 ### Adding a family
 

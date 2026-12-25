@@ -95,10 +95,11 @@ let continues_delegation =
 let rec evaluate =
         // Constants
         (
-          ~same_elab: IncrEval.same_elab,
+          ~same_program_term: IncrEval.same_program_term,
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
           ~track_reuse: bool,
-          ~reused_ids: Id.Map.t(unit),
+          /* The entries this evaluation has reused so far. */
+          ~reused: ref(Id.Map.t(unit)),
           ~eval_info: EvalInfo.t,
           // Call Stack
           ~in_closure=?,
@@ -127,10 +128,10 @@ let rec evaluate =
 
   let evaluate =
     evaluate(
-      ~same_elab,
+      ~same_program_term,
       ~prev,
       ~track_reuse,
-      ~reused_ids,
+      ~reused,
       ~eval_info,
       ~outbox,
     );
@@ -249,8 +250,8 @@ let rec evaluate =
       if (!track_reuse || !in_place) {
         reuse_map;
       } else {
-        ReusePass.update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(reused_ids, source_id),
+        EvaluatorState.update_reuse_map_after_effects(
+          ~rhs_reused=source_id => Id.Map.mem(reused^, source_id),
           ~reuse_map,
           effects,
         );
@@ -438,7 +439,7 @@ let rec evaluate =
     } else {
       switch (
         IncrEval.reuse_check(
-          ~same_elab,
+          ~same_program_term,
           ~prev,
           ~reuse_map,
           ~eval_info,
@@ -448,6 +449,12 @@ let rec evaluate =
       ) {
       | Some(entry) =>
         // Evaluation cache hit: reuse previous result
+        reused := Id.Map.set(reused^, ~key=expr_id, ~data=());
+        switch (outbox) {
+        | Some(outbox) =>
+          outbox := IncrEval.add_outbox_reused(expr_id, entry, outbox^)
+        | None => ()
+        };
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
         // Add the entry to the next incremental evaluation cache
@@ -459,7 +466,7 @@ let rec evaluate =
             incr_eval:
               IncrEval.copy_descendant_entries(
                 ~root_id=expr_id,
-                ~root=entry.prev_elab,
+                ~root=entry.prev_program_term,
                 ~prev,
                 state^.incr_eval,
               ),
@@ -481,13 +488,13 @@ let rec evaluate =
         switch (EvalInfo.find_opt(expr_id, eval_info)) {
         | None => Trampoline.return(final_value)
         | Some({
-            elab_term: prev_elab,
+            program_term: prev_program_term,
             co_ctx,
             probe_targets: prev_probe_targets,
             _,
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
-            prev_elab,
+            prev_program_term,
             prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
@@ -557,10 +564,12 @@ type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
 
-let completed = (state: EvaluatorState.t): EvaluatorState.t => {
+let completed =
+    (~reused: Id.Map.t(unit), state: EvaluatorState.t): EvaluatorState.t => {
   ...state,
   incr_eval: {
     ...state.incr_eval,
+    reused,
     steps: state.step_count,
   },
 };
@@ -568,25 +577,18 @@ let completed = (state: EvaluatorState.t): EvaluatorState.t => {
 let finish = (~env, e: DHExp.t): Exp.t =>
   e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
 
-/* Shared setup for all evaluation entry points: run the reuse pass to find
- * reusable cache entries, then build the (unstarted) evaluation trampoline. */
+/* Shared setup for all evaluation entry points: the (unstarted) evaluation
+ * trampoline, and its final state, to be asked for once that has run. */
 let prepare_evaluation =
-    /* the one the reuse pre-pass used, when the caller ran it: the
-       evaluation asks again about every expression the pass asked about */
     (
-      ~same_elab: IncrEval.same_elab=IncrEval.same_elab(),
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map),
-      /* the reuse pre-pass for THIS request, when the caller already ran
-         it (the worker posts it as the reuse plan): the pass is a full
-         walk of the program and was costing as much as the evaluation */
-      ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=None,
       ~outbox,
       d: DHExp.t,
     )
-    : (ref(EvaluatorState.t), Trampoline.t(DHExp.t)) => {
+    : (unit => EvaluatorState.t, Trampoline.t(DHExp.t)) => {
   /* The reuse map is only ever consumed by reuse_check or by incr-entry
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,
@@ -602,34 +604,10 @@ let prepare_evaluation =
         ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_reuse_map
     };
   let state = ref(EvaluatorState.empty);
-  /* The pre-pass only yields entries via reuse_check, which needs both a
-   * non-empty prev and statics; otherwise it is a full walk of the program
-   * for a guaranteed-empty result. */
-  let reused_ids =
-    IncrEval.is_empty(prev) || !EvalInfo.has_statics(eval_info)
-      ? Id.Map.empty
-      : Id.Map.map(
-          (
-            switch (reuse_stream) {
-            | Some(stream) => stream
-            | None =>
-              ReusePass.reuse_pass(
-                ~same_elab,
-                ~prev,
-                ~eval_info,
-                ~env,
-                ~reuse_map,
-                d,
-              )
-            }
-          ).
-            entries,
-          ~f=_ =>
-          ()
-        );
+  let reused = ref(Id.Map.empty);
   let result =
     evaluate(
-      ~same_elab,
+      ~same_program_term=IncrEval.same_program_term(),
       ~prev,
       ~track_reuse,
       ~eval_info,
@@ -637,14 +615,14 @@ let prepare_evaluation =
       ~in_place=true,
       ~delegations=[],
       ~reuse_map,
-      ~reused_ids,
+      ~reused,
       ~parent_state=state,
       ~outbox,
       ~current_top_id=None,
       env,
       d,
     );
-  (state, result);
+  (() => completed(~reused=reused^, state^), result);
 };
 
 let evaluate_and_limit =
@@ -658,7 +636,7 @@ let evaluate_and_limit =
       d: DHExp.t,
     )
     : limited_result => {
-  let (state, result) =
+  let (final_state, result) =
     prepare_evaluation(~prev, ~eval_info, ~env, ~reuse_map, ~outbox, d);
   switch (
     Trampoline.Yielding.run_slice(
@@ -666,15 +644,14 @@ let evaluate_and_limit =
       result |> Trampoline.Yielding.start,
     )
   ) {
-  | SliceDone(x, _) =>
-    LimitedCompleted((finish(~env, x), completed(state^)))
+  | SliceDone(x, _) => LimitedCompleted((finish(~env, x), final_state()))
   | SliceYielded(_) => StepLimitExceeded
   };
 };
 
 type yielding_evaluation = {
   env: Environment.t(Exp.t),
-  state: ref(EvaluatorState.t),
+  final_state: unit => EvaluatorState.t,
   outbox: ref(IncrEval.outbox(EvaluatorState.t)),
   continuation: Trampoline.Yielding.continuation(DHExp.t),
 };
@@ -685,30 +662,26 @@ type yielding_result =
 
 let start_yielding_evaluation =
     (
-      ~same_elab: option(IncrEval.same_elab)=?,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map)=?,
-      ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=?,
       d: DHExp.t,
     )
     : yielding_evaluation => {
   let outbox = ref(IncrEval.empty_outbox);
-  let (state, result) =
+  let (final_state, result) =
     prepare_evaluation(
-      ~same_elab?,
       ~prev,
       ~eval_info,
       ~env,
       ~reuse_map,
-      ~reuse_stream,
       ~outbox=Some(outbox),
       d,
     );
   {
     env,
-    state,
+    final_state,
     outbox,
     continuation: Trampoline.Yielding.start(result),
   };
@@ -729,7 +702,7 @@ let run_yielding_slice =
   | SliceDone(x, _) =>
     EvaluationCompleted((
       finish(~env=evaluation.env, x),
-      completed(evaluation.state^),
+      evaluation.final_state(),
     ))
   | SliceYielded(continuation) =>
     EvaluationYielded({
@@ -760,7 +733,7 @@ let evaluate_counting_work_limited =
       d: DHExp.t,
     )
     : option(((Exp.t, EvaluatorState.t), int)) => {
-  let (state, result) =
+  let (final_state, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
@@ -775,8 +748,7 @@ let evaluate_counting_work_limited =
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) =>
-    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceDone(x, steps) => Some(((finish(~env, x), final_state()), steps))
   | SliceYielded(_) => None
   };
 };
@@ -811,7 +783,7 @@ let evaluate =
       d: DHExp.t,
     )
     : (Exp.t, EvaluatorState.t) => {
-  let (state, result) =
+  let (final_state, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
@@ -820,8 +792,8 @@ let evaluate =
       ~outbox=None,
       d,
     );
-  /* Must be sequenced before reading `state`: running the trampoline is what
+  /* Must be sequenced before asking for the state: running the trampoline is what
      populates it, and tuple components are evaluated right-to-left. */
   let value = finish(~env, Trampoline.run(result));
-  (value, completed(state^));
+  (value, final_state());
 };

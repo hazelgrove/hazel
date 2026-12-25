@@ -11,9 +11,17 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  program,
   ancestors,
   ctx: Ctx.t,
   ana: Typ.t,
@@ -27,8 +35,6 @@ type exp = {
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
-  dot_labels: list(string),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
@@ -39,17 +45,15 @@ type pat = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
   ana: Typ.t,
-  elab_syn_ty: Typ.t,
-  syn_ty: Typ.t,
+  syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t,
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
@@ -100,6 +104,16 @@ type mpat = {
   ancestors,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type label = {
+  user_term: Label.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+  /* Available labels when in dot-access position */
+  dot_labels: list(string),
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
   id: Util.Id.t,
   cls: Cls.t,
@@ -116,6 +130,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoLabel(label)
   | Secondary(secondary);
 let sort_of: t => Sort.t;
 let refine_sort_from_mold:

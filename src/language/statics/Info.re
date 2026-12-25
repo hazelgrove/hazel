@@ -15,9 +15,13 @@ open OptUtil.Syntax;
    with it but says more (a hole expected to be an Int), elab_syn_ty stays as
    the rule built it: the elaboration is not ascribed for that.
 
-   A pattern's elab_syn_ty is not settled this way: it is what the pattern
-   demands on its own. A pattern also records ty, its elab syn type refined
-   by ana, which is the type of the value it matches.
+   A pattern has ana and syn_ty too, syn_ty being what it demands on its own.
+   Its ty is the type of the value it matches: the type its rule builds from
+   its children's ty, refined by ana, or ana where the two are inconsistent
+   (marked here, as for an expression). Parents build from ty. Unlike an
+   expression's elab syn type, it takes in what ana says: a variable's type
+   comes from ana alone, and the elaboration records it (a function's
+   parameter type).
    Marks on Info are statics errors; use marks_of for problem display.
 
    See Message.re for inspector payload types; statics computes marks/messages.
@@ -40,10 +44,29 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 
+/* What the elaborated program has at the id of an expression. Where no rule
+   above it changed that, it is the same as in the expression's own Info. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t, /* The expression with this id there */
+  /* The casts and the fixpoint that statics put around it, outermost first.
+     Each has an id of its own that is in no syntax. So it has no Info, which
+     the lists of errors and the cursor would come upon, but is kept here. */
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
+};
+
+/* user_term, elab_term, co_ctx and probe_targets are of the expression as it
+   is written, on its own: the inspector, the rules for what is around it,
+   renaming and warnings read those. `program` is for what starts from the
+   program that runs: EvalInfo gives it to the evaluator, whose cache compares
+   it. Statics.in_program keeps it true. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
+  program,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
   ana: Typ.t, /* Parental type expectations  */
@@ -51,14 +74,12 @@ type exp = {
   syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
-  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
+  probe_targets: SubexpProbeTargets.t, /* The probes inside, and what they capture */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
-  inferred_label: option(LabeledTuple.label), /* Inferred label for an expression within the tuple */
-  label_sort: bool, /* When in the position of a label */
-  dot_labels: list(string) /* Available labels when in dot-access position */
+  inferred_label: option(LabeledTuple.label) /* Inferred label for an expression within the tuple */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -70,17 +91,15 @@ type pat = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
-  elab_syn_ty: Typ.t,
-  syn_ty: Typ.t,
+  syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool /* When in the position of a label */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -137,6 +156,16 @@ type mpat = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type label = {
+  user_term: Label.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+  dot_labels: list(string) /* Available labels when in dot-access position */
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
   id: Id.t, // Id of term static info is sourced from
   cls: Cls.t, // Cls of secondary, not source term
@@ -155,6 +184,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoLabel(label)
   | Secondary(secondary);
 
 /* ==================================== Getters ==================================== */
@@ -170,6 +200,7 @@ let sort_of: t => Sort.t =
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
   | InfoMPat(_) => MPat
+  | InfoLabel(_) => Label
   | Secondary(s) => s.sort;
 
 /* The grammar's mold system uses a single `Drv(Exp)` outer sort for all of
@@ -188,6 +219,7 @@ let refine_sort_from_mold =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoLabel(_) |
         Secondary(_),
       )
     | None => mold_out
@@ -200,7 +232,8 @@ let refine_sort_from_mold =
   | Exp
   | Mod
   | Sig
-  | MPat => mold_out
+  | MPat
+  | Label => mold_out
   };
 
 let class_of: t => string =
@@ -210,6 +243,7 @@ let class_of: t => string =
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
       InfoMPat(_) |
+      InfoLabel(_) |
       Secondary(_)
     ) as i =>
     sort_of(i) |> Sort.show;
@@ -224,6 +258,7 @@ let cls_of: t => Cls.t =
   | InfoMod({ cls, _ })
   | InfoSig({ cls, _ })
   | InfoMPat({ cls, _ })
+  | InfoLabel({ cls, _ })
   | Secondary({ cls, _ }) => cls;
 
 /* Display label for a term's cls. The parser always builds numeric
@@ -249,6 +284,7 @@ let any_of: t => option(Any.t) =
   | InfoMod({ user_term, _ }) => Some(Mod(user_term))
   | InfoSig({ user_term, _ }) => Some(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Some(MPat(user_term))
+  | InfoLabel({ user_term, _ }) => Some(Label(user_term))
   | Secondary(_) => None;
 
 let ctx_of: t => Ctx.t =
@@ -261,6 +297,7 @@ let ctx_of: t => Ctx.t =
   | InfoMod({ ctx, _ })
   | InfoSig({ ctx, _ })
   | InfoMPat({ ctx, _ })
+  | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
 /* Replace every ctx an info holds, including those of the pre-labeled
@@ -345,6 +382,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoLabel(i) =>
+    let+ ctx = f(i.ctx);
+    InfoLabel({
+      ...i,
+      ctx,
+    });
   | Secondary(i) =>
     let+ ctx = f(i.ctx);
     Secondary({
@@ -363,7 +406,8 @@ let ancestors_of: t => ancestors =
   | InfoTPat({ ancestors, _ })
   | InfoMod({ ancestors, _ })
   | InfoSig({ ancestors, _ })
-  | InfoMPat({ ancestors, _ }) => ancestors
+  | InfoMPat({ ancestors, _ })
+  | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
 let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
@@ -378,6 +422,7 @@ let id_of: t => Id.t =
   | InfoMod({ id, _ })
   | InfoSig({ id, _ })
   | InfoMPat({ id, _ }) => id
+  | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
 
 let marks_of: t => list(Mark.t) =
@@ -385,7 +430,8 @@ let marks_of: t => list(Mark.t) =
   | InfoExp({ marks, _ })
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
-  | InfoTPat({ marks, _ }) => marks
+  | InfoTPat({ marks, _ })
+  | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
   | InfoSig(_)
@@ -404,6 +450,7 @@ let is_error = (ci: t): bool =>
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoLabel(_)
   | Secondary(_) => !List.is_empty(marks_of(ci))
   };
 
@@ -417,6 +464,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoLabel(_)
   | Secondary(_) => [];
 
 let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
@@ -429,13 +477,14 @@ let is_typable_term: option(t) => bool =
   fun
   | Some(
       InfoExp({
-        user_term: { term: Deferral(_) | Label(_) | TyAlias(_), _ },
+        user_term: { term: Deferral(_) | LabelLit(_) | TyAlias(_), _ },
         _,
       }),
     ) =>
     false
   | Some(
       InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+      InfoLabel(_) |
       InfoDrv(_) |
       Secondary(_),
     ) =>
@@ -455,13 +504,19 @@ let is_syntax_error = (ci: t): bool =>
 
 let is_label = (info: t): bool =>
   switch (info) {
-  | InfoTyp({ message: Some(Message.TypOk(Message.EmptyLabel)), _ })
   | InfoTyp({ user_term: { term: Label(_), _ }, _ })
-  | InfoExp({ user_term: { term: Label(_), _ }, _ })
-  | InfoPat({ user_term: { term: Label(_), _ }, _ })
-  | InfoPat({ label_sort: true, _ })
-  | InfoExp({ label_sort: true, _ }) => true
-  | _ => false
+  | InfoExp({ user_term: { term: LabelLit(_), _ }, _ })
+  | InfoPat({ user_term: { term: LabelLit(_), _ }, _ })
+  | InfoLabel(_) => true
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => false
   };
 
 /* Extract the projector kind from an info, if it represents a projector term */
@@ -485,7 +540,11 @@ let typ_is_constructor_expected = t =>
       _,
     } =>
     true
-  | _ => false
+  | {
+      expects: TypExpectation.TypeExpected | TypExpectation.ProductExpected,
+      _,
+    } =>
+    false
   };
 
 /* If the info represents some kind of name binding which

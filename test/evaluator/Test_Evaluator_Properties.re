@@ -156,6 +156,23 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+/* The result with every cast in it run as far as it goes. A branch of an if
+   that is never decided is not evaluated, so one form may have a cast there
+   that the other has already run. */
+let with_casts_run = (result: Evaluator.limited_result) =>
+  switch (result) {
+  | LimitedCompleted((d, state)) =>
+    Evaluator.LimitedCompleted((
+      Exp.map_term(
+        ~f_exp=
+          (continue, d) => Ascriptions.transition_multiple(continue(d)),
+        d,
+      ),
+      state,
+    ))
+  | StepLimitExceeded => StepLimitExceeded
+  };
+
 type pattern_equivalence = {
   ascription: Exp.t,
   let_form: Exp.t,
@@ -210,8 +227,8 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
   {
     ascription,
     let_form,
-    ascription_result,
-    let_result,
+    ascription_result: with_casts_run(ascription_result),
+    let_result: with_casts_run(let_result),
   };
 };
 
@@ -257,36 +274,6 @@ let check_pattern_equivalence =
   };
 };
 
-/* Whether `typ`, unrolled, is a tuple with a single, labeled element (which
-   `(i=Int, i=Int)` is too, once its duplicate label is dropped). A let's
-   definition can be lifted into such a tuple where an ascription's body is
-   not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
-let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
-  switch (MatchedTyp.head(Ctx.empty, typ).term) {
-  | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
-  | Prod([])
-  | Prod([_, _, ..._])
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
-};
-
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -296,9 +283,7 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      if (!is_singleton_labeled_tuple(typ)) {
-        check_pattern_equivalence(~require_comparison=false, e, typ);
-      };
+      check_pattern_equivalence(~require_comparison=false, e, typ);
       true;
     },
   );
@@ -317,70 +302,191 @@ let pattern_equivalence_free_variable_test =
     )
   );
 
-let pattern_equivalence_filter_test =
-  test_case(
-    "Pattern equivalence skips only singleton labeled tuples after normalization",
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar.Typ;
-      let field = name => tup_label(label(name), int());
-      let skips = (msg, expected, typ) =>
-        check(Alcotest.bool, msg, expected, is_singleton_labeled_tuple(typ));
-      skips(
-        "duplicate labels collapse",
-        true,
-        prod([field("i"), field("i")]),
-      );
-      skips(
-        "distinct labels remain",
-        false,
-        prod([field("i"), field("j")]),
-      );
-      skips("unlabeled singleton", false, prod([int()]));
-      skips("ordinary type", false, int());
-    },
-  );
-
-/* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
-   the let form gives `(i=1)` and `(i=y)`. */
+/* A let's definition and an ascription's body are lifted alike into a tuple
+   type of one labeled entry, or, where it is a recursive type, are not. */
 let pattern_equivalence_singleton_label_test =
   test_case(
-    "Known Bug: Pattern equivalence at a singleton labeled tuple type",
+    "Pattern equivalence at a singleton labeled tuple type",
     `Quick,
     () => {
       open IdTagged.FreshGrammar;
-      let labeled = Typ.(prod([tup_label(label("i"), int())]));
-      let agree = ((e, typ)) => {
-        check(
-          bool,
-          "the property skips this type",
-          true,
-          is_singleton_labeled_tuple(typ),
-        );
-        let { ascription_result, let_result, _ } =
-          evaluate_pattern_equivalence(parse_exp(e), typ);
-        switch (ascription_result, let_result) {
-        | (
-            LimitedCompleted((ascription_value, _)),
-            LimitedCompleted((let_value, _)),
-          ) =>
-          Equality.ignoring_ascriptions.exp(ascription_value, let_value)
-        | (StepLimitExceeded, StepLimitExceeded)
-        | (StepLimitExceeded, LimitedCompleted(_))
-        | (LimitedCompleted(_), StepLimitExceeded) =>
-          fail("a form exceeded the step limit")
-        };
-      };
-      if (List.exists(
-            [("1", Typ.rec_(TPat.var("t"), labeled)), ("y", labeled)],
-            ~f=agree,
-          )) {
-        fail(
-          "the two forms now agree here: make this an ordinary test, and narrow or drop is_singleton_labeled_tuple",
-        );
-      } else {
-        skip();
-      };
+      let field = Typ.labeled("i", Typ.int());
+      let labeled = Typ.prod_entries([field]);
+      List.iter(
+        [
+          ("1", labeled),
+          ("1", Typ.prod_entries([field, field])),
+          ("1", Typ.rec_(TPat.var("t"), labeled)),
+          ("(1 : ?)", labeled),
+          ("((i=1) : ?)", labeled),
+          ("y", labeled),
+          ("?", labeled),
+        ],
+        ~f=((e, typ)) =>
+        check_pattern_equivalence(
+          ~require_comparison=true,
+          parse_exp(e),
+          typ,
+        )
+      );
+    },
+  );
+
+/* 2782/F114: the let put a definition without parentheses in the order of its
+   type before statics did, which then took the other of two entries with one
+   label for the one that is not a repeat. */
+let pattern_equivalence_repeated_label_test =
+  test_case("Pattern equivalence with a label twice", `Quick, () =>
+    IdTagged.FreshGrammar.(
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("(), y=[], y=[1], ()"),
+        Typ.prod_entries([
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Typ.labeled("y", Typ.prod([])),
+        ]),
+      )
+    )
+  );
+
+/* #3405: at a projection that has no field, recursive or not, both forms give
+   the fix's body in the tuple that the fix's binder says it is. The let used to
+   leave it out, with the cast around it. */
+let pattern_equivalence_projection_test =
+  test_case(
+    "Pattern equivalence at a projection without a known field", `Quick, () => {
+    IdTagged.FreshGrammar.(
+      List.iter(
+        [
+          Label.empty_hole(),
+          Label.invalid("()"),
+          Label.explicit_non_label(),
+          Label.label("x"),
+        ],
+        ~f=label => {
+          let projection = Typ.prod_projection(Typ.prod([]), label);
+          List.iter(
+            [projection, Typ.rec_(TPat.var("x"), projection)], ~f=typ =>
+            check_pattern_equivalence(
+              ~require_comparison=true,
+              parse_exp("fix (x=_) -> []"),
+              typ,
+            )
+          );
+        },
+      )
+    )
+  });
+
+/* A type to write in a program, and two values of it. `aliases` declares the
+   aliases that `typ` and the values use, innermost first. */
+type aliased = {
+  aliases: string,
+  typ: string,
+  value: string,
+  other: string,
+};
+
+/* `path` keeps the names of the aliases and constructors apart. */
+let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
+  open QCheck.Gen;
+  let part = i => gen_aliased(~path=path ++ Int.to_string(i), depth - 1);
+  let int =
+    map(
+      n =>
+        {
+          aliases: "",
+          typ: "Int",
+          value: Int.to_string(n),
+          other: Int.to_string(n + 1),
+        },
+      int_range(0, 9),
+    );
+  let string =
+    return({
+      aliases: "",
+      typ: "String",
+      value: {|"a"|},
+      other: {|"b"|},
+    });
+  if (depth == 0) {
+    oneof([int, string]);
+  } else {
+    let named = t => {
+      ...t,
+      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
+      typ: "T" ++ path,
+    };
+    let list =
+      map(
+        t =>
+          {
+            ...t,
+            typ: "[" ++ t.typ ++ "]",
+            value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
+            other: "[" ++ t.other ++ "]",
+          },
+        part(0),
+      );
+    let pair =
+      map2(
+        (t, u) =>
+          {
+            aliases: t.aliases ++ u.aliases,
+            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
+            other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
+          },
+        part(0),
+        part(1),
+      );
+    /* Always named, since that is what puts its constructors in scope. */
+    let sum =
+      map(
+        t =>
+          named({
+            ...t,
+            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            value: "B" ++ path ++ "(" ++ t.value ++ ")",
+            other: "A" ++ path,
+          }),
+        part(0),
+      );
+    oneof([sum, map(named, part(0)), map(named, list), pair]);
+  };
+};
+
+/* A branch of unknown type is cast to the type the branches meet at, which
+   the program may know by an alias. The cast must do what it does under the
+   type the alias stands for, which for a value of that type is nothing: the
+   evaluator has no context to look an alias up in, so one left in a cast
+   leaves the value stuck behind it. */
+let qcheck_cast_to_alias_test =
+  QCheck.Test.make(
+    ~name="A branch cast to a type alias gives the branch's value",
+    ~count=60,
+    QCheck.make(
+      ~print=
+        ({ aliases, typ, value, other }) =>
+          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
+      gen_aliased(~path="", 3),
+    ),
+    ({ aliases, typ, value, other }) => {
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        value,
+        aliases
+        ++ "let known : "
+        ++ typ
+        ++ " = "
+        ++ other
+        ++ " in\nlet unknown : ? = "
+        ++ value
+        ++ " in\nif true then unknown else known",
+      );
+      true;
     },
   );
 
@@ -515,17 +621,20 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Check that `edited`, evaluated with the cache of a run of `exp`, gives what
-   it gives from scratch. Skips and `require_comparison` as above. */
-let check_incremental_against_fresh =
+/* Runs the programs in turn, each with the cache of the run before it, and
+   checks that each after the first gives what it gives from scratch, its probes'
+   samples included. Skips and `require_comparison` as above. */
+let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      exp: Exp.t,
-      edited: Exp.t,
+      /* An edit may make a program that does not end: then neither way may
+         come to a result, and the programs after it are not run. */
+      ~may_diverge=false,
+      runs: list((probes, Exp.t)),
     )
     : unit => {
   let no_comparison = no_comparison(~require_comparison);
@@ -541,52 +650,80 @@ let check_incremental_against_fresh =
           ) =>
       None
     };
-  let try_statics = exp =>
-    try(Some(statics_and_elab(exp))) {
-    | _ => None
+  /* Not around ProgramEntries.check, whose failure is one. */
+  let try_statics = (probes, exp) =>
+    switch (statics_with_probes(~check_entries=false, probes, exp)) {
+    | exception _ => None
+    | (info_map, elab) =>
+      ProgramEntries.check(exp);
+      Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  switch (try_statics(exp), try_statics(edited)) {
-  | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
-    let info_slice_orig =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.on.probe_all,
-        ~targets=Id.Map.empty,
-        info_map_orig,
-      );
-    let info_slice_edit =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.on.probe_all,
-        ~targets=Id.Map.empty,
-        info_map_edit,
-      );
-    /* Baseline run (no prev) of the original — its incr_eval becomes
-     * the cache handed to the incremental run of the edited exp. */
-    switch (try_eval(info_slice_orig, elab_orig)) {
-    | None
-    | Some(StepLimitExceeded) =>
-      no_comparison("the unedited program did not evaluate to a result")
-    | Some(LimitedCompleted((_, state_before))) =>
-      /* Edited evaluated two ways: incrementally (reusing the baseline's
-       * cache) and from scratch (empty prev). These must agree. */
-      let fresh = try_eval(info_slice_edit, elab_edit);
-      let incr_eval_result =
-        try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
-      switch (fresh, incr_eval_result) {
-      | (
-          Some(LimitedCompleted((e_fresh, _))),
-          Some(LimitedCompleted((e_incr, _))),
-        ) =>
-        Option.iter(compared, ~f=incr);
-        check(testable, msg, e_fresh, e_incr);
-      | _ =>
-        no_comparison(
-          "the edited program did not evaluate to a result both ways",
-        )
-      };
+  /* `prev` is the cache of the run before, if there was one. */
+  let rec go = (~prev, runs) =>
+    switch (runs) {
+    | [] => ()
+    | [(probes, exp), ...rest] =>
+      switch (try_statics(probes, exp), prev) {
+      | (None, _) => no_comparison("the program did not pass statics")
+      | (Some((eval_info, elab)), None) =>
+        switch (try_eval(eval_info, elab)) {
+        | None
+        | Some(StepLimitExceeded) =>
+          no_comparison("the unedited program did not evaluate to a result")
+        | Some(LimitedCompleted((_, state))) =>
+          go(~prev=Some(state.incr_eval), rest)
+        }
+      | (Some((eval_info, elab)), Some(prev)) =>
+        switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
+        | (
+            Some(LimitedCompleted((e_fresh, state_fresh))),
+            Some(LimitedCompleted((e_incr, state_incr))),
+          ) =>
+          Option.iter(compared, ~f=incr);
+          check(testable, msg, e_fresh, e_incr);
+          check_same_samples(
+            msg,
+            exp,
+            EvaluatorState.get_probes(state_fresh),
+            EvaluatorState.get_probes(state_incr),
+          );
+          go(~prev=Some(state_incr.incr_eval), rest);
+        | (Some(StepLimitExceeded), Some(StepLimitExceeded))
+            when may_diverge =>
+          ()
+        | (None | Some(StepLimitExceeded), _)
+        | (_, None | Some(StepLimitExceeded)) =>
+          no_comparison(
+            "the edited program did not evaluate to a result both ways",
+          )
+        }
+      }
     };
-  | _ => no_comparison("the program did not pass statics")
-  };
+  go(~prev=None, runs);
 };
+
+/* The same for one edit of `exp` */
+let check_incremental_against_fresh =
+    (
+      ~step_limit=?,
+      ~compared=?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
+      exp: Exp.t,
+      edited: Exp.t,
+    )
+    : unit =>
+  check_incremental_runs(
+    ~step_limit?,
+    ~compared?,
+    ~testable,
+    ~msg,
+    ~require_comparison,
+    [(probes_before, exp), (probes_after, edited)],
+  );
 
 /* The same for an edit of one of the int literals of `exp`, bumped by one:
    `literal_index`, taken modulo how many there are. */
@@ -836,8 +973,8 @@ let yielding_streaming_outbox_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
@@ -899,8 +1036,8 @@ let yielding_streaming_current_state_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
@@ -1014,8 +1151,8 @@ let yielding_streaming_current_id_invalid_race_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
@@ -1047,9 +1184,14 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_cast_to_alias_test,
+    ),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_projection_test,
+    pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
