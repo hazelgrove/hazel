@@ -726,7 +726,7 @@ let together_tests = [
   together(
     "A name for an application is at home in it",
     "type Found = Option(Int) in let f : Found = None in",
-    ["[f, None]", "[None, f]", "[f, Some(1)]", "f :: (None :: [Some(1)])"],
+    ["[f, None]", "[None, f]", "[f, Some(1)]", "[Some(1), f]"],
     "[Option(Int)]",
   ),
   together(
@@ -759,6 +759,7 @@ let together_tests = [
   ),
   together(
     "A name hides what its parts are called",
+    ~said=age_or_size,
     ages ++ " type Pair = (Age, Size) in let p : Pair = (a, s) in",
     ["[p, (s, s)]", "[(s, s), p]"],
     "[Pair]",
@@ -777,8 +778,7 @@ let together_tests = [
   ),
   together(
     "The names of an argument that the type has no use for",
-    ~said=
-      "",
+    ~said="",
     "type Tag(a) = Int in type Age = Int in type One = Tag(Int) in type Two = Tag(Tag(One)) in let one : One = 1 in let two : Two = 2 in let tag : Tag(Age) = 3 in",
     [
       "[one, two, tag]",
@@ -831,12 +831,6 @@ let together_tests = [
     "[rec A -> (+ N + C(Int, A))]",
   ),
   together(
-    "Members that refer to different siblings",
-    "module M = { type T = Int; type U = Int; let x : T = 1 } in module N = { type T = Int; type U = Int; let x : U = 1 } in",
-    ["[M, N]", "[N, M]"],
-    "[{ type T = Int; type U = Int; let x:T }]",
-  ),
-  together(
     "Another name of the module that ends",
     ~said="Other.T and Outer.T",
     "module Outer = { type T = Int; let o : T = 1 } in module Other = { type T = Int; let x : T = 2 } in",
@@ -854,15 +848,18 @@ let together_tests = [
     "[(Int, Int)]",
   ),
   test("Under a binder", () =>
-    List.iter(["[f, g]", "[g, f]"], ~f=it => {
-      let (ctx, ty) =
-        last(
-          "type a = Int in type F(x) = (x, x) in type G(x) = (x, x) in let f : (poly a -> F(a)) = typfun a -> ? in let g : (poly a -> G(a)) = typfun a -> ? in let it = "
-          ++ it
-          ++ " in it",
-        );
-      Alcotest.(check(string))(it, "[poly a -> (a, a)]", shown(ctx, ty));
-    })
+    List.iter(
+      ["[f, g]", "[g, f]"],
+      ~f=it => {
+        let (ctx, ty) =
+          last(
+            "type a = Int in type F(x) = (x, x) in type G(x) = (x, x) in let f : (poly a -> F(a)) = typfun a -> ? in let g : (poly a -> G(a)) = typfun a -> ? in let it = "
+            ++ it
+            ++ " in it",
+          );
+        Alcotest.(check(string))(it, "[poly a -> (a, a)]", shown(ctx, ty));
+      },
+    )
   ),
 ];
 

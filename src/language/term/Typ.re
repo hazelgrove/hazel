@@ -4265,8 +4265,11 @@ and normalize_term =
        `type U = T`. */
     let definition = () =>
       switch (Label.name(label), projected_from(~apply, ctx, tuple)) {
-      | (Some(name), Projected({ term: Sig(s), _ })) =>
-        Sig.find_type_def(sig_members(~self=tuple, s), name)
+      | (Some(name), Projected({ term: Sig(s), _ } as ty)) =>
+        let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
+        /* Any other is taken from where it is one object each time. */
+        Option.exists(written, ~f=ty => Option.is_some(name_of(ty)))
+          ? written : Sig.find_type_def(members_of(ty), name);
       | (_, Projected(_) | Blocked | Nothing) => None
       };
     phys_equal(reduct, ty)
@@ -7076,16 +7079,14 @@ let rec shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
     /* A normal form has the names of all its parts. The two are put in an order
        of their own, for what is not their names: of `rec A` and `rec B`, one is
        shown. */
-    let key = ty => (
-      TypHash.hash(ty),
+    let variables = ty =>
       switch (term_of(ty)) {
       | Rec(tp, _) => List.map(TPat.tyvars_of(tp), ~f=TyVar.written)
       /* No other type is shown by a variable of its own first. */
       | _ => []
-      },
-    );
+      };
     let (a, b) = (normalize(ctx, a), normalize(ctx, b));
-    let (a, b) = Poly.(key(a) <= key(b)) ? (a, b) : (b, a);
+    let (a, b) = Poly.(variables(a) <= variables(b)) ? (a, b) : (b, a);
     let ty = together(~visits=TypWalk.visits(), ctx, a, b);
     /* The parts of one type can be at other places in the two, as where a
        recursive type is unfolded further in one. */
@@ -7148,8 +7149,7 @@ and together = (~visits, ctx: Ctx.t, a: t, b: t): t =>
 and with_shared = (ctx: Ctx.t, a: t, b: t, ty: t): t => {
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
-      meet(ctx, x, y)
-      |> Option.map(~f=met => shared_names(ctx, ~met, x, y));
+      meet(ctx, x, y) |> Option.map(~f=met => shared_names(ctx, ~met, x, y));
     switch (List.map2(x.args, y.args, ~f=arg)) {
     | Ok(args) when !is_unknown(x.name) && fast_equal(x.name, y.name) =>
       Option.all(args)
@@ -7196,13 +7196,6 @@ and with_shared = (ctx: Ctx.t, a: t, b: t, ty: t): t => {
   IdTagged.with_called(names, ty);
 };
 
-let called_as = (ctx: Ctx.t, a: t, b: t): t =>
-  switch (meet(ctx, a, b)) {
-  | Some(met) when phys_equal(met, a) => shared_names(ctx, ~met, a, b)
-  | Some(_)
-  | None => a
-  };
-
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(
     ~f=
@@ -7223,6 +7216,9 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
   |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
+
+let called_as = (ctx: Ctx.t, a: t, b: t): t =>
+  is_more_precise(ctx, a, b) ? shared_names(ctx, ~met=a, a, b) : a;
 
 /* Whether [ty] is its own head whatever the ctx: unfold_recursive and
    weak_head_normalize leave it as it is. */

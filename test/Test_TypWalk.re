@@ -545,26 +545,31 @@ let shared =
     )
   )
   @ [
-    at_once(~count=looks, ~n=10, "names shared, of arguments that differ", n => {
-      let tag = TyVar.of_written("Tag");
-      let param = TPat.fresh(Var(TyVar.of_written("a")));
-      let ctx =
-        Ctx.extend_alias(
-          ctx,
-          tag,
-          Id.invalid,
-          t(TypAbs(param, int_ty())),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "names shared, of arguments that differ",
+      n => {
+        let tag = TyVar.of_written("Tag");
+        let param = TPat.fresh(Var(TyVar.of_written("a")));
+        let ctx =
+          Ctx.extend_alias(
+            ctx,
+            tag,
+            Id.invalid,
+            t(TypAbs(param, int_ty())),
+          );
+        let applied = arg => t(TypParamAp(t(Var(tag)), arg));
+        ignore(
+          Typ.shared_names(
+            ctx,
+            ~met=int_ty(),
+            applied(doubled(n, int_ty())),
+            applied(t(Atom(Bool))),
+          ),
         );
-      let applied = arg => t(TypParamAp(t(Var(tag)), arg));
-      ignore(
-        Typ.shared_names(
-          ctx,
-          ~met=int_ty(),
-          applied(doubled(n, int_ty())),
-          applied(t(Atom(Bool))),
-        ),
-      );
-    }),
+      },
+    ),
   ];
 
 /* Once under each binder: a resolved name is apart from those around it. */

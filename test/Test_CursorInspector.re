@@ -1658,12 +1658,7 @@ let tests = (
           ["Int", "Age", "and", "Size", "are two names for this type"],
           ~note=true,
         );
-        shows(
-          "[s, a]",
-          is_list,
-          ["Int"],
-          ~note=false,
-        );
+        shows("[s, a]", is_list, ["Int"], ~note=false);
         shows(
           "(if true then a else s) : Bool",
           is_if,
