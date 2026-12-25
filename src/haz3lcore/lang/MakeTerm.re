@@ -1075,6 +1075,22 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
+      | (F(Compound(ModBody)), [Sig(body)]) =>
+        /* A signature's braces where an expression goes (`1 : w { x } + 2`):
+           each item is one of the module, as a hole; see the cross-sort parens
+           case, and the module's above for the ids of the `;`s. */
+        let item = (s: TermBase.Sig.t) =>
+          Mod.fresh(
+            ModExp(IdTagged.mk_internal([Id.mk()], Exp.hole([Sig(s)]))),
+          );
+        let items = List.map(~f=item, flatten_sig(body));
+        switch (body) {
+        | { annotation: { ids, _ }, term: MultiHole(_) }
+            when List.length(items) > 1 =>
+          adopted_ids := ids @ adopted_ids^;
+          (Module(items), ids);
+        | _ => ret(Module(items))
+        };
       | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* Cross-sort parens (orphan-closer completion): the kid parses

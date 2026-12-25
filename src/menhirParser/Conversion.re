@@ -628,7 +628,15 @@ module rec Exp: {
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
     /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleExp([(Var(_) | Label(_)) as e]) => label_of_menhir_ast(e)
+    | TupleExp([
+        (
+          Var(_) | Label(_) | Constructor(_, None) | InvalidExp(_) |
+          LivelitName(_) |
+          Atom(_) |
+          Undefined
+        ) as e,
+      ]) =>
+      label_of_menhir_ast(e)
     | IndicationExp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,

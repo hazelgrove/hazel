@@ -786,6 +786,27 @@ let invalid_input_tests = (
         check(option(string), text, Some(text), reprint(text))
       )
     ),
+    test_case("A signature before an operator keeps its braces", `Quick, () => {
+      List.iter(
+        [
+          ("1 : w { x } + 2", "(1:w)  { x } + 2"),
+          ("1 : w { x; y } + 2", "(1:w)  { x; y } + 2"),
+        ],
+        ~f=((text, printed)) => {
+          check(option(string), text, Some(printed), reprint(text));
+          check(option(string), printed, Some(printed), reprint(printed));
+        },
+      )
+    }),
+    /* TODO: goes red once the reader keeps the inner rule. */
+    test_case("A rule inside a rule loses its delimiters", `Quick, () =>
+      check(
+        option(string),
+        "print",
+        Some("case 1 | _  _  m => 1 end"),
+        reprint("case 1 | _ | _ => m => 1 end"),
+      )
+    ),
     test_case("A `?` split off a module item is an item", `Quick, () =>
       List.iter(
         [

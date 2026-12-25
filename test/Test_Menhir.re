@@ -3408,6 +3408,10 @@ let found_read_back = [
     AST.(Module([ModItemExp(TupleExp([EmptyHole]))])),
   ),
   menhir_ast_roundtrip_test(
+    "A literal alone in a tuple after a dot",
+    AST.(Dot(Deferral, TupleExp([Atom(Int(Bigint.zero))]))),
+  ),
+  menhir_ast_roundtrip_test(
     "Unit after a dot",
     AST.(Dot(Deferral, TupleExp([]))),
   ),
