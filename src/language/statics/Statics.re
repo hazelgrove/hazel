@@ -389,13 +389,13 @@ and uexp_to_info_map =
 and uexp_to_info_map_core =
     (
       ~ctx: Ctx.t,
-      ~ana=syn,
-      ~is_in_filter=false,
+      ~ana,
+      ~is_in_filter,
       ~is_ap_head=false,
       ~only_type: bool,
       ~ancestors,
-      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
-      ~scope=ImplicitQuantification.empty_scope,
+      ~probe_ids: Id.Map.t(unit),
+      ~scope,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,

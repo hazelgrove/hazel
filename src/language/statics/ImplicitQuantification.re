@@ -1177,29 +1177,26 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   | None => ty
   };
 
+/* Of an implicit `poly` with the binders [tp]. */
 let reads_the_same_without_poly =
-    (ctx: Ctx.t, ~beside: list(Typ.t), ty: Typ.t): bool => {
+    (ctx: Ctx.t, ~beside: list(Typ.t), tp: TPat.t, body: Typ.t): bool => {
   let names = tp => List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
-  switch (split_implicit_poly(ty)) {
-  | None => true
-  | Some((tp, body)) =>
-    !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
-    /* Read without the `poly`, the names that nothing binds are quantified. */
-    && List.equal(
-         TyVar.equal,
-         List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
-           is_free(ctx, TyVar.written(x))
-         ),
-         TPat.tyvars_of(tp),
-       )
-    && List.for_all(beside, ~f=other =>
-         switch (split_implicit_poly(other)) {
-         | Some((other_tp, _)) =>
-           List.equal(String.equal, names(tp), names(other_tp))
-         | None => false
-         }
-       )
-  };
+  !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
+  /* Read without the `poly`, the names that nothing binds are quantified. */
+  && List.equal(
+       TyVar.equal,
+       List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
+         is_free(ctx, TyVar.written(x))
+       ),
+       TPat.tyvars_of(tp),
+     )
+  && List.for_all(beside, ~f=other =>
+       switch (split_implicit_poly(other)) {
+       | Some((other_tp, _)) =>
+         List.equal(String.equal, names(tp), names(other_tp))
+       | None => false
+       }
+     );
 };
 
 type displayed =
@@ -1213,7 +1210,8 @@ let display =
   let beside = () => List.map(beside, ~f=Typ.as_displayed);
   switch (split_implicit_poly(ty)) {
   | Some((tp, body))
-      when hide && reads_the_same_without_poly(ctx, ~beside=beside(), ty) =>
+      when
+        hide && reads_the_same_without_poly(ctx, ~beside=beside(), tp, body) =>
     Hidden(tp, body)
   | (Some(_) | None) as split => Shown(ty, split)
   };
