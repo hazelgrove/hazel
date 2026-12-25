@@ -238,6 +238,7 @@ let view_type =
   ];
   CodeViewable.view_typ_with(
     ~globals,
+    ~ctx,
     ~show_implicit,
     ~plain=
       CodeViewable.view_typ_shown(

@@ -35,12 +35,13 @@ let view_typ_shown:
   ) =>
   Util.WebUtil.Node.t;
 /* View a type by [~plain], hiding an outermost implicit `poly` or showing
-   it dimmed before the type, by the "Implicit quantifiers" setting. With the
-   setting off, [~show_implicit] shows it as any other `poly`. [~plain] gets
-   the binder split off, if any. */
+   it dimmed before the type. It is hidden with the "Implicit quantifiers"
+   setting off and without [~show_implicit]. [~plain] gets the binder that is
+   shown before it, if any. */
 let view_typ_with:
   (
     ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
     ~show_implicit: bool,
     ~plain:
       (~implicit_tp: option(Language.TPat.t), Language.Typ.t) =>
