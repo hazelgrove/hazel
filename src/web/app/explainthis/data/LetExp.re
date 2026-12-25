@@ -314,7 +314,7 @@ let let_float_exp =
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      Language.Atom.to_literal(Float(f)),
+      Language.Atom.to_literal(Float({ f: f })),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),

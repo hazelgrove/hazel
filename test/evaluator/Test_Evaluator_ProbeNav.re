@@ -18,7 +18,9 @@ let mk_sample = (~frame=None, line: Id.t, call_stack: CallStack.t): Sample.t => 
   call_stack,
   args: None,
   frame,
-  time: 0.0,
+  time: {
+    f: 0.0,
+  },
   seq: 0,
   origin: Probe,
   step_start: 0,

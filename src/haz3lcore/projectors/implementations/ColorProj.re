@@ -126,7 +126,11 @@ module M: Projector = {
           Tuple([Unlabeled(l), Unlabeled(c), Unlabeled(h)]),
         ) =>
         switch (unparen(l).term, unparen(c).term, unparen(h).term) {
-        | (Atom(Float(l)), Atom(Float(c)), Atom(Float(h))) =>
+        | (
+            Atom(Float({ f: l })),
+            Atom(Float({ f: c })),
+            Atom(Float({ f: h })),
+          ) =>
           Some(LOklch(l, c, h))
         | _ => None
         }
@@ -226,7 +230,8 @@ module M: Projector = {
     let same_form = Poly.equal(form_of_info(info), form_of_literal(l));
     let (v1, v2, v3) =
       switch (l) {
-      | LOklch(l, c, h) => Language.Atom.(Float(l), Float(c), Float(h))
+      | LOklch(l, c, h) =>
+        Language.Atom.(Float({ f: l }), Float({ f: c }), Float({ f: h }))
       | LRgb(r, g, b) =>
         Language.Atom.(
           Int(Bigint.of_int(r)),

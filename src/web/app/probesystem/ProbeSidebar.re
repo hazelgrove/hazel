@@ -29,7 +29,9 @@ let legend_sample =
     call_stack: sample_stack,
     args: None,
     frame,
-    time: 0.0,
+    time: {
+      f: 0.0,
+    },
     seq: 0,
     origin: Sample.Probe,
     step_start,

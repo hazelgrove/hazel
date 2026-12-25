@@ -110,7 +110,7 @@ type t = {
   call_stack: CallStack.t, /* Call stacks as ap ids */
   args: option(Env.elided_value), /* Argument value if probe is on an Ap */
   frame: option(CallStack.frame),
-  time: float, /* Time of evaluation */
+  time: FloatUtil.t, /* Time of evaluation */
   seq: int, /* Sequence number: a count index of each sample taken */
   origin, /* Is this sample from a probe or a print statement */
   step_start: int, /* Step count when expression began evaluation */
@@ -142,7 +142,9 @@ let mk =
   call_stack: stack,
   args,
   frame,
-  time: JsUtil.precise_timestamp(),
+  time: {
+    f: JsUtil.precise_timestamp(),
+  },
   seq: {
     seq_counter := seq_counter^ + 1;
     seq_counter^;

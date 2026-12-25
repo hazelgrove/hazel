@@ -3867,7 +3867,7 @@ and upat_to_info_map =
           ~rule_ty=Atom(Float) |> Typ.temp,
           ~marks=[],
           ~ctx,
-          ~constraint_=Coverage.Constraint.Float(float),
+          ~constraint_=Coverage.Constraint.Float(float.f),
           m,
         )
       | Ok(Bool(bool)) =>

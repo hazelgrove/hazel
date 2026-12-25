@@ -4,7 +4,9 @@ open Language;
 open WorkerServer;
 
 let request = {
-  let term = Haz3lcore.Parser.to_term("6 * 7", ~root=Exp) |> Option.get;
+  /* A JS number like 2.0 must arrive as a Wasm float. */
+  let program = "if 2.0 +. 1.0 ==. 3.0 then 6 * 7 else 0";
+  let term = Haz3lcore.Parser.to_term(program, ~root=Exp) |> Option.get;
   let (expr, eval_info_map) = StandaloneProgram.prepare(term);
   Active.encode_request(
     Evaluate({

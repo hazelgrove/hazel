@@ -3241,7 +3241,7 @@ let float_text_tests = (
         let printed = (f: float, lexeme: string) =>
           print_seg(
             exp_to_segment({
-              term: Atom(Float(f)),
+              term: Atom(Float({ f: f })),
               annotation: {
                 ...IdTagged.IdTag.fresh(),
                 lexeme: Some(lexeme),

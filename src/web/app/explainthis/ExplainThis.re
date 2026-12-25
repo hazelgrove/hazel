@@ -964,7 +964,7 @@ let decide =
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
       | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
-      | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
+      | Atom(Float({ f })) => get_message(TerminalExp.float_exps(f))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
       | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
       | ListLit(terms) =>
@@ -1026,7 +1026,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_int(~pat_id, ~body_id, ~i),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float({ f })) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_float(~pat_id, ~body_id, ~f),
@@ -1215,7 +1215,7 @@ let decide =
             ~fallback=basic,
             LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float({ f })) =>
           leveled(
             ~fallback=basic,
             LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
@@ -1563,7 +1563,7 @@ let decide =
     | Wild => get_message(TerminalPat.wild)
     | Atom(Int(i) | Nat(i)) => get_message(TerminalPat.intlit(i))
     | Atom(SInt(i)) => get_message(TerminalPat.sintlit(i))
-    | Atom(Float(f)) => get_message(TerminalPat.floatlit(f))
+    | Atom(Float({ f })) => get_message(TerminalPat.floatlit(f))
     | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)

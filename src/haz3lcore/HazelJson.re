@@ -98,7 +98,7 @@ module JsonADT = {
         }
       | Constructor("Float", _) =>
         switch (Exp.term_of(arg)) {
-        | Atom(Float(f)) => Ok(`Float(f))
+        | Atom(Float({ f })) => Ok(`Float(f))
         | _ =>
           Error(
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),

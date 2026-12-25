@@ -228,7 +228,7 @@ let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
       map(x => Language.Atom.Int(Bigint.of_int(x)), nat_small),
       map(x => Language.Atom.SInt(x), nat_small),
       map(x => Language.Atom.Nat(Bigint.of_int(x)), nat_small),
-      map(x => Language.Atom.Float(x), gen_float_literal),
+      map(x => Language.Atom.Float({ f: x }), gen_float_literal),
       map(x => Language.Atom.Bool(x), bool),
       map(x => Language.Atom.String(x), gen_string_literal),
     ])
@@ -870,7 +870,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), gen_float_literal), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float({ f: x })), gen_float_literal), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -1246,7 +1246,7 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             return(WildPat),
             return(EmptyHolePat),
             map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
-            map(x => AtomPat(Float(x)), gen_float_literal),
+            map(x => AtomPat(Float({ f: x })), gen_float_literal),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),

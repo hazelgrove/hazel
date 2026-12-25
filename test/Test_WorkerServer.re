@@ -86,7 +86,10 @@ let test_isomorphic =
     `Quick,
     () => {
       let rt = rt_of_encoding(encoding);
-      let e = parse("let x = [1, 2, 3] in x");
+      let e =
+        IdTagged.FreshGrammar.Exp.(
+          tuple([parse("let x = [1, 2, 3] in x"), float(-0.0)])
+        );
       switch (rt(~clone=true, response_of_exp(e))) {
       | WorkerServer.ServerMessage.Result({
           response: [("cell", Ok((e', _))), ..._],

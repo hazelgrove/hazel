@@ -40,7 +40,7 @@ type t = {
   call_stack: CallStack.t,
   args: option(Env.elided_value),
   frame: option(CallStack.frame),
-  time: float,
+  time: Util.FloatUtil.t,
   seq: int,
   origin,
   step_start: int,

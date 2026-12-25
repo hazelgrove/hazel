@@ -124,7 +124,7 @@ let replace_literal =
   | (_, None, None) => Ok(lit)
   | (Int(n), Some(Int), _) => Ok(Int(n))
   | (Int(n), Some(Nat), _) => Ok(Nat(n))
-  | (Int(n), Some(Float), _) => Ok(Float(Bigint.to_float(n)))
+  | (Int(n), Some(Float), _) => Ok(Float({ f: Bigint.to_float(n) }))
   | (Int(n), Some(SInt), _) =>
     switch (Bigint.to_int(n)) {
     | Some(i) => Ok(SInt(i))
@@ -132,7 +132,7 @@ let replace_literal =
     }
   | (Int(n), _, Some(Int)) => Ok(Int(n))
   | (Int(n), _, Some(Nat)) => Ok(Nat(n))
-  | (Int(n), _, Some(Float)) => Ok(Float(Bigint.to_float(n)))
+  | (Int(n), _, Some(Float)) => Ok(Float({ f: Bigint.to_float(n) }))
   | (Int(n), _, Some(SInt)) =>
     switch (Bigint.to_int(n)) {
     | Some(i) => Ok(SInt(i))

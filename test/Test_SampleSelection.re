@@ -38,7 +38,9 @@ let mk_sample =
   call_stack: stack,
   args: None,
   frame: None,
-  time: 0.0,
+  time: {
+    f: 0.0,
+  },
   seq,
   origin: Probe,
   step_start,

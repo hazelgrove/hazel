@@ -251,7 +251,7 @@ let atom_lexeme =
         && Option.exists(Bigint.of_string_opt(l), ~f=v =>
              Bigint.to_string(v) == Bigint.to_string(i)
            )
-      | Float(f) =>
+      | Float({ f }) =>
         Token.is_float(l)
         && Option.exists(float_of_string_opt(l), ~f=v =>
              FloatUtil.same(v, f)
@@ -849,7 +849,7 @@ let rec parenthesize =
       /* MakeTerm reads a unary - as Int(Minus), and Statics may leave it so
          here. -0.0 -. e is -. e bit for bit; 0.0 -. 0.0 would give 0.0, not
          -0.0 */
-      let zero = Exp.fresh(Atom(Float(-0.0)));
+      let zero = Exp.fresh(Atom(Float({ f: (-0.0) })));
       BinOp(
         Float(Minus),
         parenthesize(zero) |> paren_assoc_at(Precedence.plus),

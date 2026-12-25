@@ -677,7 +677,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let float = (~ann=?, f): exp_t(DefaultAnnotation.t) => {
-      term: Atom(Float(f)),
+      term: Atom(Float({ f: f })),
       annotation: default_annotation(ann),
     };
     let string = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
@@ -900,7 +900,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let float = (~ann=?, f): pat_t(DefaultAnnotation.t) => {
-      term: Atom(Float(f)),
+      term: Atom(Float({ f: f })),
       annotation: default_annotation(ann),
     };
     let bool = (~ann=?, b): pat_t(DefaultAnnotation.t) => {

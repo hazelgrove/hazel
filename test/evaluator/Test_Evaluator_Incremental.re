@@ -2960,11 +2960,11 @@ let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
     ~f_exp=
       (continue, t: Exp.t) =>
         switch (t.term) {
-        | Atom(Float(x)) =>
+        | Atom(Float({ f: x })) =>
           Util.FloatUtil.same(x, from)
             ? {
               ...t,
-              term: Atom(Float(to_)),
+              term: Atom(Float({ f: to_ })),
             }
             : t
         /* Intentionally a wildcard: only float literals change, and every
@@ -3039,11 +3039,11 @@ let replace_float_pat = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
     ~f_pat=
       (continue, t: Pat.t) =>
         switch (t.term) {
-        | Atom(Float(x)) =>
+        | Atom(Float({ f: x })) =>
           Util.FloatUtil.same(x, from)
             ? {
               ...t,
-              term: Atom(Float(to_)),
+              term: Atom(Float({ f: to_ })),
             }
             : t
         /* Intentionally a wildcard: only float literals change, and every

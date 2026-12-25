@@ -50,7 +50,9 @@ let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
             call_stack: stack(i),
             args: None,
             frame: None,
-            time: 0.0,
+            time: {
+              f: 0.0,
+            },
             seq: i,
             origin: Probe,
             step_start: i,

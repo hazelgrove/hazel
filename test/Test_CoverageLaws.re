@@ -133,7 +133,7 @@ let rec of_example = (p: Pat.t): C.t =>
   | Wild => Truth
   | Atom(Int(n) | Nat(n)) => BigInt(n)
   | Atom(SInt(n)) => SInt(n)
-  | Atom(Float(x)) => Float(x)
+  | Atom(Float({ f: x })) => Float(x)
   | Atom(String(s)) => String(s)
   | Atom(Bool(b)) => b ? C.true_ : C.false_
   | Constructor(c, _) => Ap(c, None)

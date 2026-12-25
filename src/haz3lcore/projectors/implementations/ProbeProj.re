@@ -716,7 +716,7 @@ module Debug = {
     ++ "\nstep-range:\n"
     ++ Printf.sprintf("[%d, %d]", sample.step_start, sample.step_end)
     ++ "\ntime: "
-    ++ Printf.sprintf("%.0f", sample.time);
+    ++ Printf.sprintf("%.0f", sample.time.f);
 };
 
 /* Pin the call that this sample is the result of, on a call's line, or else

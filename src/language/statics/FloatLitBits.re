@@ -37,7 +37,7 @@ type t = {
 
 let atom = (acc: acc, a: Atom.t) =>
   switch (a) {
-  | Float(x) => {
+  | Float({ f: x }) => {
       ...acc,
       bits: [FloatUtil.bits(x), ...acc.bits],
     }

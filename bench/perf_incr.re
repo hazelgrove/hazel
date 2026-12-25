@@ -139,6 +139,9 @@ type scenario =
   | Early
   | Structural;
 
+/* This file also builds against bases where float atoms store bare floats. */
+let float_value = a => Option.get(Atom.unbox(Float, a));
+
 /* The literal the edit changes, and what it becomes: the same type, so the
    edited program typechecks as the original did. Bool is not one: there
    are two of them, and a flipped condition is a different program rather
@@ -150,7 +153,9 @@ let bumped = (a: Atom.t): option(Atom.t) =>
   | Int(n) => Some(Int(Util.Bigint.(n + of_int(1))))
   | SInt(n) => Some(SInt(n + 1))
   | Nat(n) => Some(Nat(Util.Bigint.(n + of_int(1))))
-  | Float(f) => Float.equal(f +. 1.0, f) ? None : Some(Float(f +. 1.0))
+  | Float(_) =>
+    let f = float_value(a);
+    Float.equal(f +. 1.0, f) ? None : Some(Atom.repack(Float, f +. 1.0));
   | String(s) => Some(String(s ++ "!"))
   | Bool(_) => None
   };
@@ -196,7 +201,7 @@ let describe = (a: Atom.t): string =>
   | Int(n)
   | Nat(n) => Util.Bigint.to_string(n)
   | SInt(n) => string_of_int(n)
-  | Float(f) => Printf.sprintf("%g", f)
+  | Float(_) => Printf.sprintf("%g", float_value(a))
   | String(s) =>
     let s = String.length(s) > 20 ? String.sub(s, 0, 17) ++ "..." : s;
     Printf.sprintf("%S", s);
@@ -300,7 +305,7 @@ let nan_marker = "perf_incr nan";
 let without_nans = (exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
-    | Atom(Float(f)) when Float.is_nan(f) => {
+    | Atom(Float(_) as a) when Float.is_nan(float_value(a)) => {
         ...e,
         term: Var(nan_marker),
       }
