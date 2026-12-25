@@ -47,14 +47,13 @@ let alco_check =
   |> Alcotest.check;
 
 // Existing recovering parser
-let make_term_parse = (s: string) =>
-  strip_wrap(
-    Haz3lcore.MakeTerm.from_zip_for_sem(
-      Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
-      ~root=Exp,
-    ).
-      term,
-  );
+let make_term_read = (s: string): Exp.t =>
+  Haz3lcore.MakeTerm.from_zip_for_sem(
+    Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
+    ~root=Exp,
+  ).
+    term;
+let make_term_parse = (s: string) => strip_wrap(make_term_read(s));
 
 let menhir_matches = (exp: Exp.t, actual: string) =>
   alco_check(
@@ -338,7 +337,7 @@ let editor_reads_print_test = (name: string, exp: AST.exp) =>
         true,
         Option.is_none(menhir_reads_print(e, text)),
       );
-      check(bool, text, true, Printed.equal.exp(e, make_term_parse(text)));
+      check(bool, text, true, Printed.equal.exp(e, make_term_read(text)));
     },
   );
 
@@ -409,7 +408,7 @@ let qcheck_menhir_serialized_equivalent_test =
       let read =
         switch (menhir_reads_print(core_exp, serialized)) {
         | Some(by_menhir) => by_menhir
-        | None => make_term_parse(serialized)
+        | None => make_term_read(serialized)
         };
       Printed.equal.exp(core_exp, read)
       || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
@@ -3358,6 +3357,30 @@ let found_read_back = [
     ),
   ),
   /* Forms only the generator makes. */
+  menhir_ast_roundtrip_test(
+    "An error mark around a deferred argument",
+    AST.(ApExp(Var("f"), DynamicErrorHole(Deferral, "DivideByZero"))),
+  ),
+  menhir_ast_roundtrip_test(
+    "An error mark around arguments, one of them deferred",
+    AST.(
+      ApExp(
+        Var("f"),
+        DynamicErrorHole(
+          TupleExp([TupLabel(Label("a"), Deferral), Var("x")]),
+          "DivideByZero",
+        ),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
+    "A module's member that is a hole in a tuple of one",
+    AST.(Module([ModItemExp(TupleExp([EmptyHole]))])),
+  ),
+  menhir_ast_roundtrip_test(
+    "An error mark around a token after a dot",
+    AST.(Dot(Deferral, DynamicErrorHole(TupleExp([]), "DivideByZero"))),
+  ),
   menhir_ast_roundtrip_test(
     "Unit applied to ExplicitNonlabel",
     AST.(ApExp(TupleExp([]), ExplicitNonlabel)),
