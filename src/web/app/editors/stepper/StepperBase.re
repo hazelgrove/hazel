@@ -811,12 +811,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
