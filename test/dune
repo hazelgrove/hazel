@@ -39,6 +39,7 @@
   goldens/colors.tsv
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
+  ../src/web/www/style/sorts.css
   ../src/web/www/style/theme-generated.css
   (source_tree ../hazel-programs)))
 

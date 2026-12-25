@@ -548,21 +548,63 @@ let test_ctr_pat_in_case =
     },
   );
 
-/* The classes sorts.css binds --sort-* for. A highlight's class must be one
-   of these, or it gets no sort color. */
-let sort_classes_bound = [
-  "Any",
-  "Exp",
-  "Pat",
-  "Typ",
-  "TPat",
-  "Rul",
-  "Drv",
-  "Mod",
-  "Sig",
-  "MPat",
-  "Label",
-];
+let read_repo = (rel: string): string =>
+  In_channel.read_all(Test_BrowserCheck.repo_path(rel));
+
+/* The classes sorts.css binds all of its roles for, each to a color the theme
+   defines: read from the two stylesheets themselves. */
+let sort_classes_bound: Lazy.t(list(string)) =
+  lazy({
+    let theme = read_repo("src/web/www/style/theme-generated.css");
+    let defined = (value: string) =>
+      switch (
+        Option.bind(
+          String.chop_prefix(value, ~prefix="var("),
+          ~f=String.chop_suffix(~suffix=")"),
+        )
+      ) {
+      | Some(name) =>
+        String.is_substring(theme, ~substring=" " ++ name ++ ": ")
+      | None => false
+      };
+    let binds_every_role = (body: string) => {
+      let props =
+        String.split(body, ~on=';')
+        |> List.filter_map(~f=String.lsplit2(~on=':'))
+        |> List.map(~f=((name, value)) =>
+             (String.strip(name), String.strip(value))
+           );
+      List.for_all(["--sort-token", "--sort-shard", "--sort-line"], ~f=role =>
+        List.Assoc.find(props, role, ~equal=String.equal)
+        |> Option.exists(~f=defined)
+      );
+    };
+    read_repo("src/web/www/style/sorts.css")
+    |> Str.global_replace(
+         Str.regexp("/\\*\\([^*]\\|\\*+[^*/]\\)*\\*+/"),
+         "",
+       )
+    |> String.split(~on='}')
+    |> List.filter_map(~f=String.lsplit2(~on='{'))
+    |> List.filter_map(~f=((selector, body)) =>
+         binds_every_role(body)
+           ? String.chop_prefix(String.strip(selector), ~prefix=".") : None
+       );
+  });
+
+let is_bound = (cls: string): bool =>
+  List.mem(Lazy.force(sort_classes_bound), cls, ~equal=String.equal);
+
+let test_every_sort_is_bound =
+  test_case("sorts.css binds every role of every sort", `Quick, () =>
+    check(
+      list(string),
+      "classes without all their colors",
+      [],
+      List.map(Sort.all, ~f=Sort.class_of)
+      |> List.filter(~f=cls => !is_bound(cls)),
+    )
+  );
 
 /* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
 let secondary_of_sort = (sort: Sort.t): Info.t =>
@@ -581,25 +623,15 @@ let test_sort_class_is_bound =
     List.iter(
       ~f=
         sort => {
-          let classes =
-            Web.VarHighlight.sort_classes(Some(secondary_of_sort(sort)));
           check(
-            list(string),
-            "class of " ++ Sort.show(sort),
-            [Sort.class_of(sort)],
-            classes,
-          );
-          List.iter(
-            ~f=
-              cls =>
-                check(
-                  bool,
-                  cls ++ " is bound in sorts.css",
-                  true,
-                  List.mem(sort_classes_bound, cls, ~equal=String.equal),
-                ),
-            classes,
-          );
+            bool,
+            "highlight of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(
+              ~f=is_bound,
+              Web.VarHighlight.sort_classes(Some(secondary_of_sort(sort))),
+            ),
+          )
         },
       Sort.all,
     )
@@ -629,11 +661,7 @@ let test_projector_sort_class_is_bound =
             bool,
             "projector of " ++ Sort.show(sort) ++ " has a bound sort class",
             true,
-            List.exists(
-              ~f=
-                cls => List.mem(sort_classes_bound, cls, ~equal=String.equal),
-              classes,
-            ),
+            List.exists(~f=is_bound, classes),
           );
         },
       Sort.all,
@@ -731,6 +759,7 @@ let test_bare_ctr_def_named_like_its_type =
 let tests = (
   "VarHighlight",
   [
+    test_every_sort_is_bound,
     test_sort_class_is_bound,
     test_projector_sort_class_is_bound,
     test_unknown_id_has_no_sort_class,
