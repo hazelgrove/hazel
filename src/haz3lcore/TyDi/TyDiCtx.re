@@ -42,7 +42,10 @@ let bound_variables =
           content: name,
           strategy: Exp(Common(FromCtx(typ))),
         })
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -57,7 +60,10 @@ let bound_livelits =
           content: "^" ++ name,
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
-      | _ => None,
+      | LivelitEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_) => None,
     ctx.entries,
   );
 
@@ -128,7 +134,10 @@ let bound_aps =
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -187,6 +196,32 @@ let could_qualify = (~prefix: option(string), name: string): bool =>
     || String.is_prefix(tok, ~prefix=head);
   };
 
+/* The labels of a module or labeled tuple of type [typ], with their types. */
+let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
+  switch (Typ.normalize(scope, typ) |> Typ.term_of) {
+  | Prod(entries) => List.filter_map(entries, ~f=Typ.match_tup_label)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => []
+  };
+
 let bound_qualified =
     (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
     : list(TyDiSuggestion.t) =>
@@ -194,26 +229,19 @@ let bound_qualified =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(scope, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, field_ty))
-                    when Typ.is_consistent(scope, ty_expect, field_ty) =>
-                  Some({
-                    content:
-                      name ++ "." ++ Token.quote_label_when_necessary(label),
-                    strategy: Exp(Common(FromCtx(field_ty))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
-      | _ => [],
+        List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
+          Typ.is_consistent(scope, ty_expect, field_ty)
+            ? Some({
+                content:
+                  name ++ "." ++ Token.quote_label_when_necessary(label),
+                strategy: Exp(Common(FromCtx(field_ty))),
+              })
+            : None
+        )
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => [],
     ctx.entries,
   );
 
@@ -228,31 +256,30 @@ let bound_qualified_aps =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(scope, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, { term: Arrow(_, ty_out), _ } as field_ty))
-                    when
-                      Typ.is_consistent(scope, ty_expect, ty_out)
-                      && !Typ.is_consistent(scope, ty_expect, field_ty) =>
-                  Some({
-                    content:
-                      name
-                      ++ "."
-                      ++ Token.quote_label_when_necessary(label)
-                      ++ "(",
-                    strategy: Exp(Common(FromCtxAp(ty_out))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
-      | _ => [],
+        List.filter_map(
+          members(scope, typ),
+          ~f=
+            fun
+            | (label, { term: Arrow(_, ty_out), _ } as field_ty)
+                when
+                  Typ.is_consistent(scope, ty_expect, ty_out)
+                  && !Typ.is_consistent(scope, ty_expect, field_ty) =>
+              Some({
+                content:
+                  name
+                  ++ "."
+                  ++ Token.quote_label_when_necessary(label)
+                  ++ "(",
+                strategy: Exp(Common(FromCtxAp(ty_out))),
+              })
+            /* Only a function is applied, and only an arrow is a function's
+               type. */
+            | (_, _) => None,
+        )
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => [],
     ctx.entries,
   );
 
@@ -319,7 +346,13 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
-  | _ => []
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
   };
 };
 
@@ -403,7 +436,13 @@ let suggest_lookahead_variable =
       @ List.map(~f=restrategize(commas), pat_refs(ty));
     | _ => []
     };
-  | InfoTyp(_) => []
-  | _ => []
+  | InfoTyp(_)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
   };
 };
