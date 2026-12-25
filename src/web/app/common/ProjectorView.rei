@@ -106,8 +106,6 @@ let split_views:
   ) =>
   (Util.WebUtil.Node.t, option(Util.WebUtil.Node.t));
 let by_measurement: (Model.projector_data, Model.projector_data) => int;
-/* Whether a cell that takes no edits puts this kind of projector out of reach. */
-let inert_when_read_only: Haz3lcore.ProjectorCore.Kind.t => bool;
 let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
