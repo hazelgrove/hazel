@@ -663,6 +663,11 @@ let tests = [
             "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
             "id @< T~",
           );
+          /* The two propositions differ in the type of `z` alone. */
+          check_has(
+            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
+            "z:(n~",
+          );
           /* A module's name is not the type that has the same name. */
           check_has(
             "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
