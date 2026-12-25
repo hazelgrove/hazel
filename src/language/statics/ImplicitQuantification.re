@@ -924,7 +924,29 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
 
 let example_instantiation =
     (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
-  let as_written = name => TyVar.of_written(TyVar.written(name));
+  let is_type_var = (name: string): bool =>
+    Option.exists(Ctx.lookup_in_term(ctx, TyVar.of_written(name)), ~f=meant =>
+      Ctx.is_abstract(ctx, meant)
+      && Option.equal(
+           TypKind.equal,
+           Ctx.lookup_tvar_typ_kind(ctx, meant),
+           Some(TypKind.Type),
+         )
+    );
+  let example_for = (name: TyVar.t): string => {
+    let written = TyVar.written(name);
+    switch (
+      Option.bind(
+        Ctx.lookup_in_term(ctx, TyVar.of_written(written)),
+        ~f=Ctx.lookup_tvar(ctx),
+      )
+    ) {
+    | Some(Abstract) when is_type_var(written) => written
+    | Some(Called(called)) when is_type_var(called) => called
+    | Some(Abstract | Called(_) | Singleton(_))
+    | None => "Int"
+    };
+  };
   let rec arguments = (syn: Typ.t): option(string) =>
     switch (Typ.weak_head_normalize(ctx, syn).term) {
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
@@ -934,9 +956,7 @@ let example_instantiation =
       let examples =
         List.map(binders, ~f=binder =>
           switch (TPat.tyvars_of(binder)) {
-          | [name]
-              when Option.is_some(Ctx.lookup_in_term(ctx, as_written(name))) =>
-            TyVar.written(name)
+          | [name] => example_for(name)
           /* A binder has one name, or none where it is a hole. */
           | _ => "Int"
           }
