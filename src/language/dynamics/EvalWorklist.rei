@@ -1,5 +1,5 @@
-/* The ids still waiting: a map to unit, which is a set that can be compared
-   with an earlier version of itself at the cost of what changed. */
+/* The ids still waiting, as a set: each batch of results takes out what it
+   finished. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.Id.Map.t(unit);
 let pending_ids: StaticsBase.Map.t => t;

@@ -403,8 +403,7 @@ let key_nodes_test = () => {
 /* What the highlight on waiting code costs while an evaluation runs, counted
    for each batch of results the page gets, on a chain of n definitions. Over
    the whole run each part of the program is walked once, when it is finished;
-   and a batch places again and draws only what it finished or what the screen
-   shows. Drawing all that waits, in each batch, froze the page for seconds
+   and a batch draws only what the screen shows. Drawing all that waits, in each batch, froze the page for seconds
    on 2,000 lines. */
 let waiting_highlight_test = () => {
   let rows = 40;
@@ -413,9 +412,13 @@ let waiting_highlight_test = () => {
     let statics = EditorWork.statics(z);
     let syntax = EditorWork.syntax(z, statics);
     let draw = waiting =>
-      Web.PendingCode.to_draw(
+      Web.Highlight.pending(
         ~syntax,
-        ~visible=Some((n / 2, n / 2 + rows - 1)),
+        ~visible=
+          Some({
+            first: n / 2,
+            last: n / 2 + rows - 1,
+          }),
         ~show_active=true,
         waiting,
       );
@@ -426,7 +429,6 @@ let waiting_highlight_test = () => {
       true,
       Id.Map.length(waiting) >= n,
     );
-    ignore(draw(waiting));
     let evaluation =
       Evaluator.start_yielding_evaluation(
         ~eval_info=
@@ -451,15 +453,7 @@ let waiting_highlight_test = () => {
           );
       let left =
         EvalWorklist.remove_streamed_ids(~finished=seen, batch, waiting);
-      let before = Web.PendingCode.moved^;
-      let drawn = draw(left);
-      check(
-        int,
-        "a batch places again only what it finished",
-        Id.Map.length(waiting) - Id.Map.length(left),
-        Web.PendingCode.moved^ - before,
-      );
-      let most_drawn = max(most_drawn, List.length(drawn.inactive));
+      let most_drawn = max(most_drawn, List.length(draw(left).inactive));
       let seen = IncrEval.merge_outbox(batch, seen);
       switch (slice) {
       | EvaluationYielded(evaluation) =>
@@ -529,7 +523,7 @@ let tests = (
       key_nodes_test,
     ),
     test_case(
-      "Highlight on waiting code: a batch costs what it finished",
+      "Highlight on waiting code: a batch walks only what it finished",
       `Quick,
       waiting_highlight_test,
     ),

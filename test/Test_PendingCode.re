@@ -280,7 +280,7 @@ let evaluated_law =
     },
   );
 
-/* What was drawn before there was an index: every waiting id, by position,
+/* What is drawn, directly: every waiting id, by position,
    the first one as active, and with it hidden whatever has its place. */
 let drawn_directly =
     (syntax: Editor.CachedSyntax.t, waiting)
@@ -325,7 +325,7 @@ let drawn_law =
         let (inactive, active) = drawn_directly(syntax, waiting);
         let check_rows = (what, visible, shows) => {
           let drawn =
-            Web.PendingCode.to_draw(
+            Web.Highlight.pending(
               ~syntax,
               ~visible,
               ~show_active=true,
@@ -352,7 +352,10 @@ let drawn_law =
         let last = first + Random.State.int(rand, 6);
         check_rows(
           Printf.sprintf("rows %d to %d", first, last),
-          Some((first, last)),
+          Some({
+            first,
+            last,
+          }),
           ((from, to_)) =>
           from <= last && first <= to_
         );
@@ -496,65 +499,6 @@ let reused_module = () => {
     (before, left),
   );
 };
-
-/* Two editors on a page, drawn in turn: each keeps its own index, and so
-   places again only what it lost */
-let two_editors =
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name="two editors drawn in turn",
-      ~count=30,
-      QCheck.make(
-        ~print=QCheck.Print.(triple(int, int, int)),
-        QCheck.Gen.(triple(one_program, one_program, int_bound(1_000_000))),
-      ),
-      ((p, q, seed)) => {
-        QCheck.assume(p != q);
-        let rand = Random.State.make([|seed|]);
-        let draw = (syntax, waiting) => {
-          let drawn =
-            Web.PendingCode.to_draw(
-              ~syntax,
-              ~visible=None,
-              ~show_active=true,
-              waiting,
-            );
-          let (inactive, active) = drawn_directly(syntax, waiting);
-          check(
-            pair(list(id), option(id)),
-            "what is drawn",
-            (List.map(~f=fst, inactive), Option.map(~f=fst, active)),
-            (drawn.inactive, drawn.active),
-          );
-        };
-        let start = p => {
-          let { syntax, statics, finished } =
-            List.nth_exn(Lazy.force(programs), p);
-          let all = EvalWorklist.pending_ids(statics.info_map);
-          draw(syntax, all);
-          (syntax, all, batches(rand, finished));
-        };
-        let rec go = ((syntax, waiting, batches), other) =>
-          switch (batches) {
-          | [] => ()
-          | [batch, ...batches] =>
-            let left = less(batch, waiting);
-            let before = Web.PendingCode.moved^;
-            draw(syntax, left);
-            check(
-              int,
-              "placed again",
-              Id.Map.length(waiting) - Id.Map.length(left),
-              Web.PendingCode.moved^ - before,
-            );
-            go(other, (syntax, left, batches));
-          };
-        let first = start(p);
-        go(first, start(q));
-        true;
-      },
-    ),
-  );
 
 /* Implicitly cast expressions (EvalInfo.with_elab_ids) share prev_elab between
    the term id and the synthetic Asc id; when both finish in one batch,
@@ -852,7 +796,6 @@ let tests = (
       forms_before,
     ),
     test_case("a reused module does not wait", `Quick, reused_module),
-    two_editors,
     test_case(
       "cast-wrapped short-circuit expressions clear their skipped branch",
       `Quick,

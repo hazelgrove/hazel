@@ -977,6 +977,53 @@ let colors =
     ),
   );
 
+let range_eq = ((o1, l1), (o2, l2)) =>
+  Point.equals(o1, o2) && Point.equals(l1, l2);
+
+/* The ids that have a place in the text, with it */
+let ranged_ids = (~syntax: CachedSyntax.t, ids: list(Id.t)) =>
+  List.filter_map(ids, ~f=id =>
+    TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+    |> Option.map(~f=range => (id, range))
+  );
+
+type pending = {
+  inactive: list(Id.t),
+  active: option(Id.t),
+};
+
+let pending =
+    (
+      ~syntax: CachedSyntax.t,
+      ~visible: option(Globals.VisibleRows.t),
+      ~show_active: bool,
+      waiting: Language.EvalWorklist.t,
+    )
+    : pending => {
+  let compare = ((_, (o1, l1)), (_, (o2, l2))) =>
+    switch (Point.compare(o1, o2)) {
+    | 0 => Point.compare(l1, l2)
+    | c => c
+    };
+  let places =
+    Id.Map.keys(waiting)
+    |> ranged_ids(~syntax)
+    |> List.stable_sort(~compare);
+  let first = show_active ? List.hd(places) : None;
+  let (active, inactive) =
+    Globals.VisibleRows.filter(
+      visible, places, ((_, (origin, last): (Point.t, Point.t))) =>
+      (origin.row, last.row)
+    )
+    |> List.partition_tf(~f=((_, range)) =>
+         Option.exists(first, ~f=((_, first)) => range_eq(first, range))
+       );
+  {
+    inactive: List.map(~f=fst, inactive),
+    active: List.hd(active) |> Option.map(~f=fst),
+  };
+};
+
 /* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
 let incr_eval =
     (
@@ -988,17 +1035,8 @@ let incr_eval =
       ~show_frozen: bool=true,
       predicted_reuse: Language.EvaluatorState.incr_eval,
     ) => {
-  let range_eq = ((o1, l1), (o2, l2)) =>
-    Point.equals(o1, o2) && Point.equals(l1, l2);
   let range_contains = ((o1, l1), (o2, l2)) =>
     Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
-  let ranged_ids_of = ids =>
-    ids
-    |> List.dedup_and_sort(~compare=Id.compare)
-    |> List.filter_map(~f=id =>
-         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         |> Option.map(~f=range => (id, range))
-       );
   let outermost = ranged_ids =>
     List.fold_left(
       ~f=
@@ -1017,14 +1055,15 @@ let incr_eval =
     );
   let frozen_ids =
     show_frozen ? Language.IncrEval.frozen_ids(~incr=predicted_reuse) : [];
-  let frozen_outermost = frozen_ids |> ranged_ids_of |> outermost;
+  let frozen_outermost =
+    frozen_ids
+    |> List.dedup_and_sort(~compare=Id.compare)
+    |> ranged_ids(~syntax)
+    |> outermost;
   let pending =
-    PendingCode.to_draw(
+    pending(
       ~syntax,
-      ~visible=
-        Option.map(visible, ~f=(rows: Globals.VisibleRows.t) =>
-          (rows.first, rows.last)
-        ),
+      ~visible,
       ~show_active=show_active_eval,
       pending_eval_ids,
     );
