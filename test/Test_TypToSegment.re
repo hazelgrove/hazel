@@ -407,31 +407,60 @@ let dynamic_ids_and_printed =
   };
 };
 
+/* The ids of the holes that print as their one piece, with nothing of their
+   own: the malformed label of `x. (?)` is one. */
+let unprinted_ids = (ty: Typ.t): Id.Set.t => {
+  let ids = ref([]);
+  let _: Typ.t =
+    Typ.map_term(
+      ~f_label=
+        (continue, l: Label.t) => {
+          switch (l.term) {
+          | MultiHole([_]) => ids := Label.ids(l) @ ids^
+          /* Anything else prints with its ids. */
+          | _ => ()
+          };
+          continue(l);
+        },
+      ty,
+    );
+  Id.Set.of_list(ids^);
+};
+
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
 let qcheck_dynamic_ids_are_emitted =
-  QCheck.Test.make(
-    ~name="every dynamic id appears in the printed segment",
+  QuickAndSlow.law(
+    ~quick=20,
     ~count=300,
+    ~slow_cases=
+      QCheck.pair(QCheck_Util.arb_typ_full(), QCheck_Util.arb_typ_full()),
+    "every dynamic id appears in the printed segment",
     QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
-      Id.Set.is_subset(dynamic_ids, ~of_=emitted);
+      let unprinted = unprinted_ids(dynamic_typ);
+      Id.Set.to_list(dynamic_ids)
+      |> List.for_all(~f=id =>
+           Id.Set.mem(emitted, id) || Id.Set.mem(unprinted, id)
+         );
     },
   );
 
 /* COMPLETENESS, in the case that needs no oracle: if statics knew nothing
    then the whole type came from runtime, so every tile must be green. */
 let qcheck_fully_dynamic_colours_everything =
-  QCheck.Test.make(
-    ~name="a wholly runtime-derived type has every tile green",
+  QuickAndSlow.law(
+    ~quick=20,
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "a wholly runtime-derived type has every tile green",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green.
@@ -453,10 +482,12 @@ let qcheck_fully_dynamic_colours_everything =
 
 /* A type runtime merely confirmed has nothing to colour. */
 let qcheck_identical_colours_nothing =
-  QCheck.Test.make(
-    ~name="a type identical to the static one dynamic_ids nothing",
+  QuickAndSlow.law(
+    ~quick=20,
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "a type identical to the static one dynamic_ids nothing",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     typ => {
       let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -464,15 +495,33 @@ let qcheck_identical_colours_nothing =
     },
   );
 
+/* A type in a malformed label is part of the type too. */
+let malformed_label_test =
+  test_case("a sum in a malformed label is coloured", `Quick, () =>
+    List.iter(
+      ["Int. (+ B)", "Int. (+ B(Int) + C)"],
+      ~f=text => {
+        let { dynamic_ids, tiles, _ } =
+          dynamic_ids_and_printed(
+            ~static_typ=Typ.fresh(Unknown(Internal)),
+            ~dynamic_typ=typ(text),
+          );
+        check(bool, text, true, Id.Set.is_subset(tiles, ~of_=dynamic_ids));
+      },
+    )
+  );
+
 /* The invariant the whole scheme rests on: a prepared type already carries
    every id printing it consumes, so the printer never mints one. An id
    minted while printing is in the DOM but in no type, so nothing can name
    it and the token it labels can never be coloured. */
 let qcheck_prepared_ids_are_sufficient =
-  QCheck.Test.make(
-    ~name="a prepared type carries every id printing it consumes",
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=500,
-    QCheck_Util.arb_typ(~minimal_idents=false, 20),
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "a prepared type carries every id printing it consumes",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     typ =>
     TypToSegment.ids_sufficient(~settings, typ)
   );
@@ -788,11 +837,12 @@ let tests = [
     count_tests
     @ [
       labeled_singleton_ids_emitted,
-      QCheck_alcotest.to_alcotest(qcheck_dynamic_ids_are_emitted),
-      QCheck_alcotest.to_alcotest(qcheck_fully_dynamic_colours_everything),
-      QCheck_alcotest.to_alcotest(qcheck_identical_colours_nothing),
-      QCheck_alcotest.to_alcotest(qcheck_prepared_ids_are_sufficient),
+      malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
-    ],
+    ]
+    @ qcheck_dynamic_ids_are_emitted
+    @ qcheck_fully_dynamic_colours_everything
+    @ qcheck_identical_colours_nothing
+    @ qcheck_prepared_ids_are_sufficient,
   ),
 ];
