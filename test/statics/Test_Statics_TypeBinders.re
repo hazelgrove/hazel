@@ -8,12 +8,15 @@ open Test_Statics_Prelude;
 /* The (rec binder, alias binder) id pairs the alias [name] has in the
    contexts statics recorded for [code]. */
 let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
-  let x = TyVar.of_written(name);
   Id.Map.fold(
     statics(parse_exp(code)),
     ~init=[],
     ~f=(~key as _, ~data as info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
+      /* the binding the written name means in ctx */
+      let x =
+        Ctx.lookup_in_term(ctx, TyVar.of_written(name))
+        |> Option.value(~default=TyVar.of_written(name));
       switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({ term: Rec(tp, _), _ }), Some(id)) => [
           (TPat.rep_id(tp), id),
@@ -39,6 +42,67 @@ let unbound_names = (code: string): list(string) =>
     )
     @ names
   );
+
+/* [exp] below a declaration it does not mention, `type name = Int in`, its ids
+   kept, as an edit above it leaves them. */
+let below_alias = (name: string, exp: Exp.t): Exp.t =>
+  TyAlias(
+    Var(TyVar.of_written(name)) |> TPat.fresh,
+    Atom(Int) |> Typ.fresh,
+    exp,
+  )
+  |> Exp.fresh;
+
+/* The types statics records for the nodes of [exp], and the elaborated term,
+   with the names their type variables have there: neither is compared up to
+   renaming. */
+let same_names = (~what: string, exp: Exp.t, edited: Exp.t) => {
+  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+  let (before, elab) = mk(exp);
+  let (after, elab') = mk(edited);
+  let types = (info: Info.t): list(Typ.t) =>
+    switch (info) {
+    | InfoExp({ ana, elab_syn_ty, syn_ty, _ }) => [ana, elab_syn_ty, syn_ty]
+    | InfoPat({ ana, ty, _ }) => [ana, ty]
+    | InfoTyp({ user_term, _ }) => [user_term]
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | InfoDrv(_)
+    | Secondary(_) => []
+    };
+  let exactly = testable(Fmt.using(Typ.show, Fmt.string), Typ.equal);
+  Id.Map.iteri(before, ~f=(~key as id, ~data as info) =>
+    check(
+      list(exactly),
+      what,
+      types(info),
+      types(Id.Map.find_exn(after, id)),
+    )
+  );
+  let body =
+    switch (elab'.term) {
+    | TyAlias(_, _, body) => body
+    /* Elaboration drops an alias. */
+    | _ => elab'
+    };
+  check(
+    bool,
+    what ++ ": elaborated term",
+    true,
+    Equality.syntactic.exp(elab, body),
+  );
+};
+
+let below_any_alias = [
+  "let id = typfun a -> fun (x : a) -> x in id@<Int>(3)",
+  "typfun a -> fun (x : a) -> typfun b -> fun (y : b) -> (x, y)",
+  "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, xs) -> case xs | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map",
+  "typfun a -> type T = + N + C(a, T) in fun (x : T) -> C(?, x)",
+  "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in typfun b -> fun (t : Tree(b)) -> Node(t, ?, Leaf)",
+];
 
 let tests = (
   "Statics.TypeBinders",
@@ -130,6 +194,91 @@ let tests = (
           "errors, without U",
           0,
           errors(at_int, "(N : (rec X -> + N + C(Int, X)))"),
+        );
+      },
+    ),
+    test_case(
+      "a type declared above a program renames no type variable in it",
+      `Quick,
+      () =>
+      List.iter(below_any_alias, ~f=src =>
+        List.iter(
+          ["a", "b", "T", "Tree", "Unrelated"],
+          ~f=name => {
+            let exp = parse_exp(src);
+            same_names(
+              ~what="type " ++ name ++ " above " ++ src,
+              exp,
+              below_alias(name, exp),
+            );
+          },
+        )
+      )
+    ),
+    /* Checked again, as a step does, an elaborated term has the names statics
+       gave its binders, and a proof type in it what was written. */
+    test_case(
+      "a proof type in an elaborated term still means the variable it names",
+      `Quick,
+      () => {
+        let errors_of = exp =>
+          Test_Statics_Prelude.errors(statics(exp))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show);
+        let exp =
+          parse_exp(
+            "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+          );
+        let (_, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        check(list(string), "as written", [], errors_of(exp));
+        check(list(string), "elaborated", [], errors_of(elab));
+      },
+    ),
+    /* [statics] fails on a type that is not resolved. */
+    test_case(
+      "the type of a theorem and of a proof names the types above it",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = Int in theorem p = (1 : T) == 1 in p",
+          "type T = Int in proof_object (1 : T) == 1 end",
+        ],
+        ~f=src =>
+        check(
+          list(string),
+          src,
+          [],
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show),
+        )
+      )
+    ),
+    test_case(
+      "a module in a proof_of shadows an outer type of its name",
+      `Quick,
+      () => {
+        let errors_of = src =>
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show);
+        List.iter(
+          [
+            "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
+            "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
+            "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
+            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
+            "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
+            "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
+            "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
+            "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+          ],
+          ~f=src =>
+          check(list(string), src, [], errors_of(src))
         );
       },
     ),

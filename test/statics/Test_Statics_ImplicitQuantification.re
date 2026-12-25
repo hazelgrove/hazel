@@ -2327,7 +2327,7 @@ let y : O.I.T = ? in y|},
           (
             "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
             [
-              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> a' -> String",
+              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> ? -> String",
             ],
           ),
           (
@@ -2340,7 +2340,7 @@ let y : O.I.T = ? in y|},
           (
             "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
             [
-              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> b' -> String",
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> ? -> String",
             ],
           ),
           (
