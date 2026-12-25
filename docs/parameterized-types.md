@@ -278,6 +278,11 @@ What meets in several files:
   line of a signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
   `M.id@<Int>(1)`. The module is not quantified, and neither is a `type`.
+- **Tests in a definition.** A `typfun` that goes around a whole definition goes
+  around its tests, too, and they run only where it is given a type: in
+  `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x -> 1)
+  in 5` there is no test to run and no error, though without the `a` in it the
+  test runs, and fails.
 - **Items and lines.** `ModuleHelpers` gives an item its line as an annotation
   that is not written there, so the item cannot name the type variables of its
   line. An item that quantifies names of its own is matched with its line as a
