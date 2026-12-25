@@ -1610,17 +1610,10 @@ and uexp_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
-      /* A capitalized name is parsed as a constructor, but it may be a
-         VARIABLE binding (a module: `module M = … in M.x`). Constructors
-         and variables used to be consulted in a fixed order — constructor
-         first, variable only if no constructor of that name existed — so a
-         module named like ANY constructor in scope lost to it regardless of
-         which was bound later. Resolve like every other name: the most
-         recent binding of that name wins, whichever kind it is. */
       let shadowing_var =
-        switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
-        | (None, Some(`Var(v))) => Some(v)
-        | _ => None
+        switch (ty) {
+        | None => Ctx.shadowing_var(ctx, ctr)
+        | Some(_) => None
         };
       switch (marks_res, shadowing_var) {
       | ([FreeConstructor(name)], _)
@@ -1651,13 +1644,10 @@ and uexp_to_info_map =
           (info, elab_term, m);
         | None =>
           let elab_term = Constructor(ctr, Some(None)) |> rewrap;
-          /* A free constructor's type is a placeholder: being free is what
-             keeps it from fitting ana. */
           add(
             ~elab_term,
             ~elab_syn_ty=syn_res,
             ~marks=marks_res,
-            ~mark_mismatch=false,
             ~co_ctx=CoCtx.empty,
             m,
           );
@@ -3192,6 +3182,9 @@ and uexp_to_info_map =
     | Some((_, ([], _)))
     | None => default_case()
     };
+  | Some((_, l1, ana_ty))
+      when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
+    autolabel_singleton_tuple(uexp, ana_ty, l1, m)
   | Some((ana_entry, l1, ana_ty)) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
 
@@ -4066,8 +4059,8 @@ and upat_to_info_map =
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~rule_ty=syn_ctr,
         ~marks=cms_ctr,
-        /* A free constructor's type is a placeholder: being free is what
-           keeps it from fitting ana. */
+        /* A missing argument is what keeps the arrow type from fitting
+           ana. */
         ~mark_mismatch=List.is_empty(cms_ctr),
         ~ctx,
         ~constraint_=Coverage.Constraint.Ap(ctr, None),
@@ -4192,6 +4185,9 @@ and upat_to_info_map =
         | Some(([], _))
         | None => default_case()
         }
+      | None when LabeledTupleStaticsHelpers.is_constructed_pat(upat) =>
+        let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
+        (info, elab, m);
       | None =>
         // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
         // So for performance reasons we'll just do it here.

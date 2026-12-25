@@ -541,12 +541,12 @@ let get_binding_site = (info: t): option(Id.t) => {
   /* A capitalized name may be a module's. As in Statics, the most recent
      binding of the name wins, whether of a constructor or a variable. */
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
-    switch (Ctx.newest_var_or_ctr(ctx, name)) {
-    | Some(`Var(entry) | `Ctr(entry)) when !Id.equal(entry.id, Id.invalid) =>
-      Some(entry.id)
-    | Some(`Var(_) | `Ctr(_))
-    | None => None
-    }
+    let* entry =
+      switch (Ctx.shadowing_var(ctx, name)) {
+      | Some(_) as module_ => module_
+      | None => Ctx.lookup_ctr(ctx, name)
+      };
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   /* In a pattern the name is always a constructor's. */
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
     let* entry = Ctx.lookup_ctr(ctx, name);
