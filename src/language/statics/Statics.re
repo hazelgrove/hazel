@@ -158,15 +158,9 @@ let parts_type_ignores =
   switch (e.term) {
   | Asc(e, _) => [e]
   /* The binders have their types in the body from the definition, unless
-     each is ascribed one. Function sugar is a let of its own, below. */
+     each is ascribed one. */
   | Let(p, def, _) =>
-    !reads_binders
-    && Option.is_none(FunctionSugar.detect(p))
-    && ascribes_all_variables(p)
-      ? [def] : []
-  /* The rule takes the type from the let this stands for, and goes to the
-     definition once more for its elaboration. */
-  | ModuleExp(_, def, _) => [def]
+    !reads_binders && ascribes_all_variables(p) ? [def] : []
   /* A call has the type the function returns, whatever it is given. But a
      builtin with statics of its own reads the type of its argument. */
   | Ap(_, fn, arg) =>
@@ -214,6 +208,8 @@ let parts_type_ignores =
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  /* Stands for a let, which has the definition as a part of its own. */
+  | ModuleExp(_)
   | Projector(_) => []
   };
 
