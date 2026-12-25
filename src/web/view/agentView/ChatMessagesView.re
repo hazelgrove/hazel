@@ -1063,7 +1063,7 @@ let view =
                       Attr.on_keydown_js_of_ocaml(event => {
                         switch (Key.chord(Key.mk(KeyDown, event))) {
                         | Some(([] | [Meta], "Enter")) =>
-                          // Enter without Shift: send message and blur
+                          // Enter, plain or with Cmd/Ctrl: send message and blur
                           Js.Opt.iter(
                             Dom_html.document##getElementById(
                               Js.string(unique_id),
