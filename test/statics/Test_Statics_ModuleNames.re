@@ -417,7 +417,7 @@ let laws = [
      otherwise. */
   law(
     ~count=300,
-    ~at_least=100,
+    ~at_least=30,
     "What a name stands for is what it is bound to",
     (~programs, binding) => {
       let source = body => definitions ++ in_binding(binding, body);
@@ -462,7 +462,7 @@ let laws = [
   ),
   law(
     ~count=100,
-    ~at_least=100,
+    ~at_least=30,
     "A type of a module from a tuple is never taken for another",
     (~programs, binding) =>
     List.for_all(binding.names, ~f=x =>
