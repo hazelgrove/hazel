@@ -69,7 +69,8 @@ let handler_step_limit = 100000;
 /* Whether a finished evaluation's result is a value. A function is one,
    whatever its body; but evaluation has by now taken off the closure
    around it, and ValueChecker takes a function with none for a step still
-   to make. So each function is put out of sight first. */
+   to make. So each function is put out of sight first. Every other form
+   is listed, so that a new function-like one must be decided here. */
 let is_value = (d: DHExp.t): bool =>
   ValueChecker.is_value(
     Language.Exp.map_term(
@@ -79,7 +80,48 @@ let is_value = (d: DHExp.t): bool =>
           | Fun(_)
           | TypFun(_)
           | FixF(_) => Exp.tuple([])
-          | _ => continue(e)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Parens(_)
+          | Projector(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Module(_)
+          | ModuleExp(_) => continue(e)
           },
       d,
     ),
