@@ -161,13 +161,14 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 15,937 nodes on 2026-12-25: a recursive call no longer binds its
+     fixpoint again. 17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (301 of them; 17,436 without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
      without, 2026-10-16) */
-  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=17_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
   /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
@@ -221,11 +222,12 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 16,738 nodes on 2026-12-25 (as in the cold run; 18,762 before).
+     21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=18_400, nodes);
 };
 
 /* A call casts an argument only if it does not have its parameter's type. The

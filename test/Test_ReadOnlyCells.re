@@ -274,16 +274,29 @@ let key = (~shift=false, ~ctrl=false, name): Util.Key.t => {
   alt: Up,
 };
 
+/* The editor's action for a key. Not what leaves the editor for another cell
+   or needs the clipboard. */
+let key_action = (~mode, editor, k): option(CodeEditable.Update.t) =>
+  switch (
+    CodeEditable.View.dispatch_key(
+      ~takes=CellEditor.Update.takes(mode),
+      editor,
+      k,
+    )
+  ) {
+  | Action(action) => Some(action)
+  | Escape(_)
+  | Copy
+  | Cut
+  | Paste
+  | Ignore => None
+  };
+
 let press = (model: CodeExerciseMode.Model.t, k) =>
   after(
     model,
     Option.to_list(
-      CodeEditable.Selection.handle_key_event(
-        ~selection=(),
-        ~takes=CellEditor.Update.takes(student_prelude_mode),
-        model.cells.prelude.editor,
-        k,
-      ),
+      key_action(~mode=student_prelude_mode, model.cells.prelude.editor, k),
     ),
   );
 
@@ -861,14 +874,7 @@ module Probes = {
   let passes_projector = () => {
     let cell = CellEditor.Model.mk(editor_at_end("^^text(\"a\")"));
     let left = (~mode) =>
-      switch (
-        CodeEditable.Selection.handle_key_event(
-          ~selection=(),
-          ~takes=CellEditor.Update.takes(mode),
-          cell.editor,
-          key("ArrowLeft"),
-        )
-      ) {
+      switch (key_action(~mode, cell.editor, key("ArrowLeft"))) {
       | Some(Perform(Project(Focus(_)))) => "enters"
       | Some(Perform(Move(_))) => "passes"
       | _ => "neither"

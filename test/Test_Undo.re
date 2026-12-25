@@ -520,40 +520,44 @@ let probe_model = (model: History.Model.t): string => {
   let z = Page.Update.get_editor(model.current).editor.state.zipper;
   snd(List.hd_exn(z.refractors.manuals)).model;
 };
-/* The first manual probe's model after a probe-local action, as
- * ProjectorView computes it. */
-let probe_updated =
-    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): string => {
+/* The first manual probe. */
+let probe_projector = (model: History.Model.t): Haz3lcore.Piece.projector => {
   let z = Page.Update.get_editor(model.current).editor.state.zipper;
   let (id, entry: Haz3lcore.Refractors.entry) =
     List.hd_exn(z.refractors.manuals);
-  let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
-  let syntax: Haz3lcore.Base.piece =
-    Secondary({
+  Haz3lcore.ProjectorCore.mk(
+    ~id,
+    Probe,
+    Haz3lcore.Piece.Secondary({
       id: Haz3lcore.Id.mk(),
       content: Whitespace(" "),
-    });
+    }),
+    entry.model,
+  );
+};
+/* What a probe-local action on it makes the view send, perhaps in a drag. */
+let probe_action =
+    (~drag=?, model: History.Model.t, a: Haz3lcore.ProbeProj.action)
+    : Haz3lcore.Action.t => {
+  let p = probe_projector(model);
   let info =
     Haz3lcore.ProjectorInfo.mk_info(
-      Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
-      ~sample_focus=z.refractors.sample_focus,
+      p,
+      ~sample_focus=focus_of(model),
       ~statics=Language.Statics.Map.empty,
       ~dynamics=Language.Dynamics.Map.empty,
       ~elaborated=None,
     );
   let action =
     Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
-  P.update(entry.model, info, action);
+  let local = () => ProjectorView.local_action(0, p, info, action);
+  switch (drag) {
+  | Some(id) => Haz3lcore.DragStep.within(id, local)
+  | None => local()
+  };
 };
-/* A probe-local action on the first manual probe, as ProjectorView sends it. */
-let probe_local =
-    (~drag=?, model: History.Model.t, a: Haz3lcore.ProbeProj.action)
-    : Page.Update.t =>
-  Globals(
-    ActiveEditor(
-      Project(SetModel(0, Probe, probe_updated(model, a), drag)),
-    ),
-  );
+let probe_local = (~drag=?, model, a): Page.Update.t =>
+  Globals(ActiveEditor(probe_action(~drag?, model, a)));
 /* Whether model_step keeps SetModel(0, kind, new_model) an undo step. */
 let model_step_historic =
     (
@@ -2245,7 +2249,11 @@ let tests = (
       `Quick,
       () => {
         let m1 = with_probe();
-        let changed = probe_updated(m1, ToggleAutoRich);
+        let changed =
+          switch (probe_action(m1, ToggleAutoRich)) {
+          | Project(SetModel(_, _, model, _)) => model
+          | _ => fail("expected a new model")
+          };
         let before = Page.Update.get_editor(m1.current);
         let z = before.editor.state.zipper;
         /* turn the manual probe into an ephemeral (auto-probe) one */
@@ -2505,6 +2513,40 @@ let tests = (
       },
     ),
     undo_is_a_list_of_states,
+    test_case(
+      "from the pointer to undo: a drag of the drawer's edge is one step",
+      `Quick,
+      () => {
+        let m0 = with_probe();
+        let m = ref(apply(m0, probe_local(m0, SetDrawerMode(true))));
+        let before = m^;
+        let edge = () =>
+          Test_ProbeDrawer.projector_node(
+            ~inject=
+              action => {
+                m := apply(m^, Globals(ActiveEditor(action)));
+                Ui_effect.Ignore;
+              },
+            probe_projector(m^),
+            {
+              ...Test_ProbeDrawer.(probe([tall_text(20)])),
+              id: probe_projector(m^).id,
+            },
+          )
+          |> Virtual_dom_test_helpers.Node_helpers.select_first_exn(
+               ~selector=".drawer-edge",
+             );
+        Test_ProbeDrawer.drag_edge(edge, [140., 120., 100., 80., 50.]);
+        check(option(int), "rows", Some(5), probe(m^).drawer_rows);
+        check(int, "one step", undo_len(before) + 1, undo_len(m^));
+        check(
+          option(int),
+          "undone",
+          None,
+          probe(apply(m^, undo)).drawer_rows,
+        );
+      },
+    ),
     test_case(
       "SetModel on a syntax projector is an undo step only if it changes the model",
       `Quick,
