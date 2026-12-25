@@ -983,7 +983,7 @@ let tests = (
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
         "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
