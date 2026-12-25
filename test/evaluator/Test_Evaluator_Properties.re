@@ -158,20 +158,24 @@ let testable_ignoring_ascriptions =
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. */
-let with_casts_run = (result: Evaluator.limited_result) =>
-  switch (result) {
-  | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((
+   that the other has already run. A cast that moves into a part, as into the
+   body of a let, can go on there, so this repeats until nothing changes. */
+let with_casts_run = (result: Evaluator.limited_result) => {
+  let rec run = d => {
+    let next =
       Exp.map_term(
         ~f_exp=
           (continue, d) => Ascriptions.transition_multiple(continue(d)),
         d,
-      ),
-      state,
-    ))
+      );
+    Equality.syntactic.exp(d, next) ? next : run(next);
+  };
+  switch (result) {
+  | LimitedCompleted((d, state)) =>
+    Evaluator.LimitedCompleted((run(d), state))
   | StepLimitExceeded => StepLimitExceeded
   };
+};
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -316,6 +320,8 @@ let pattern_equivalence_singleton_label_test =
           ("1", Typ.rec_(TPat.var("t"), labeled)),
           ("(1 : ?)", labeled),
           ("((i=1) : ?)", labeled),
+          /* a cast that goes into a let in a branch that never runs */
+          ("(if ? then 1 else (let _ = 2 in 3)) : ?", labeled),
           ("y", labeled),
           ("?", labeled),
         ],
