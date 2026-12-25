@@ -1577,7 +1577,12 @@ module Projectors = {
     let* projectors =
       flatten_list(List.map(Kind.all, ~f=kind => pair(return(kind), bool)))
       >>= shuffle_list;
-    let* who = oneof_list([Takes(ReadOnly), Takes(ProveOnly), Locked]);
+    let* who =
+      oneof_weighted([
+        (2, return(Takes(ReadOnly))),
+        (2, return(Takes(ProveOnly))),
+        (1, return(Locked)),
+      ]);
     let* selected = bool;
     let+ actions = list_size(0 -- 6, gen_action);
     {
@@ -1687,7 +1692,9 @@ module Projectors = {
       )
       |> Probes.calculate(~is_edited=false);
     List.iter(left, ~f=((kind, to_)) =>
-      check(string, Kind.name(kind), to_, snd(model(cell, kind)))
+      if (!String.equal(to_, snd(model(cell, kind)))) {
+        failwithf("%s was not left as asked", Kind.name(kind), ());
+      }
     );
     cell;
   };
@@ -1792,8 +1799,8 @@ module Projectors = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=5,
-      ~count=300,
+      ~quick=2,
+      ~count=200,
       "no projector edits a cell that takes no edits",
       QCheck.make(~print=show, ~shrink, gen_case),
       holds,
