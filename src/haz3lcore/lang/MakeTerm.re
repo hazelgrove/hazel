@@ -280,7 +280,12 @@ let kids_of_unsorted =
             annotation,
             term: Parens(t),
           })
-        | TPat(_)
+        /* the `(b)` of `type t(b) + u = …` */
+        | TPat(tp) =>
+          TPat({
+            annotation,
+            term: Parens(tp),
+          })
         | Rul(_)
         | Drv(_)
         | Mod(_)
@@ -1934,6 +1939,9 @@ and tpat_term: unsorted => TPat.term = {
   | Bin(TPat(t1), tiles, TPat(t2)) as tm =>
     switch (is_tuple_tpat(tiles)) {
     | Some(between_kids) =>
+      /* A list that no binder takes (binder_of_tpat, params_of_tpat) stays a
+         hole, which prints its comma. */
+      set_lexeme(",");
       ret(
         MultiHole(
           [Grammar.TPat(t1)]

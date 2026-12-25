@@ -365,7 +365,7 @@ let tests = (
         );
       },
     ),
-    test_case("Signature and module items print whole and bare", `Quick, () =>
+    test_case("Module items, and binders in odd places, print whole and bare", `Quick, () =>
       List.iter(
         ~f=
           ((show_ascriptions, text)) => {
@@ -393,6 +393,9 @@ let tests = (
           (true, "{ type T = A + B(Int); let x = 1 }"),
           (true, "1:{ let f:Int -> Int; let x:? }"),
           (true, "module M:S = 1 in M"),
+          (true, "type t(a) + u = Int in 1"),
+          (true, "type t(a, b) + u = Int in 1"),
+          (true, "1:(rec (a, b) -> Int)"),
           (true, "module M:{ let x:Int } = 1 in M"),
           (false, "type S = { let x:Int; type T = Bool } in 1"),
         ],
