@@ -5,6 +5,10 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
+/* As in Test_Statics_Prelude, but read at once: the tests are of types, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 let marks = (~parse=parse_exp, src: string): list(Mark.t) =>
   statics(parse(src)) |> errors |> List.concat_map(~f=snd);
 
@@ -1735,96 +1739,122 @@ let y : O.I.T = ? in y|},
       },
     ),
   ]
-  @ List.map(
+  @ List.concat_map(
       /* A recursive let is analyzed for its type alone before its final pass
          (Statics, Let), and each pass quantifies and puts in the `typfun`s
          again. An extra full pass at each level would multiply with the depth. A type
          that differs between passes would be an error. LEVEL(i, inner) is the
          i-th let, whose type variable has a name of its own. */
-      [
-        (
-          "annotated functions",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions quantified by their header",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d(y : t%d)(x : Int) : Int = (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions with an ascribed definition",
-          12,
-          (i, inner) =>
-            Printf.sprintf(
-              "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
-              i,
-              i,
-              inner,
-              i,
-              i,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions in a module declared by name",
-          /* A signature doubles the work of each level, quantifiers or not. */
-          8,
-          (i, inner) =>
-            Printf.sprintf(
-              "module M%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in M%d.f@<Bool>(true)",
-              i,
-              i,
-              i,
-              inner,
-              i,
-              i,
-            ),
-        ),
-        (
-          "functions in a module with a signature",
-          /* A signature doubles the work of each level, quantifiers or not. */
-          8,
-          (i, inner) =>
-            Printf.sprintf(
-              "let m%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in m%d.f@<Bool>(true)",
-              i,
-              i,
-              i,
-              inner,
-              i,
-              i,
-            ),
-        ),
-      ],
-      ~f=((what, depth, level)) =>
-      test_case(
-        Printf.sprintf("%d nested recursive %s", depth, what), `Quick, () =>
-        no_errors(
-          ~parse=AtOnce.exp,
-          List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level),
-        )
+
+        [
+          (
+            "annotated functions",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions quantified by their header",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d(y : t%d)(x : Int) : Int = (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions with an ascribed definition",
+            false,
+            12,
+            (i, inner) =>
+              Printf.sprintf(
+                "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
+                i,
+                i,
+                inner,
+                i,
+                i,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions in a module declared by name",
+            /* A signature doubles the work of each level, quantifiers or not. */
+            true,
+            8,
+            (i, inner) =>
+              Printf.sprintf(
+                "module M%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in M%d.f@<Bool>(true)",
+                i,
+                i,
+                i,
+                inner,
+                i,
+                i,
+              ),
+          ),
+          (
+            "functions in a module with a signature",
+            /* A signature doubles the work of each level, quantifiers or not. */
+            true,
+            8,
+            (i, inner) =>
+              Printf.sprintf(
+                "let m%d : { let f : t%d -> Int } = { let f(y : u%d) : Int = (%s) + f@<u%d>(y) } in m%d.f@<Bool>(true)",
+                i,
+                i,
+                i,
+                inner,
+                i,
+                i,
+              ),
+          ),
+        ],
+        ~f=((what, doubles, depth, level)) => {
+          let nested = depth =>
+            no_errors(
+              List.fold_right(
+                List.init(depth, ~f=Fn.id),
+                ~init="1",
+                ~f=level,
+              ),
+            );
+          let deep = speed =>
+            test_case(
+              Printf.sprintf("%d nested recursive %s", depth, what), speed, () =>
+              nested(depth)
+            );
+          doubles
+            ? [
+              /* Twice the work at each of three levels more, and not four times. */
+              Test_TypWalk.at_once(
+                ~count=IdTagged.built,
+                ~n=3,
+                ~growth=20,
+                "nested recursive " ++ what,
+                nested,
+              ),
+              deep(`Slow),
+            ]
+            : [deep(`Quick)];
+        },
       )
-    )
   @ [
     test_case(
       "an error in a recursive function is found in another one too",

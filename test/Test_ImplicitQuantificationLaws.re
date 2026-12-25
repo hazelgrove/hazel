@@ -1266,9 +1266,8 @@ let programs = (~ill) =>
   );
 
 /* The type of each use of a name, with its quantifiers. */
-let types_of_names = (e: Exp.t): list(string) =>
-  Id.Map.fold(
-    statics(e), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+let types_of_names = (map: Statics.Map.t): list(string) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoExp({
         user_term: { term: Var(x) | Constructor(x, _), _ },
@@ -1284,18 +1283,23 @@ let types_of_names = (e: Exp.t): list(string) =>
   )
   |> List.sort(~compare=String.compare);
 
-let elaborate = (e: Exp.t): Exp.t =>
-  snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e));
+/* The infos of the program and its elaboration. */
+let checked = (text: string): (Statics.Map.t, Exp.t) =>
+  Statics.mk(
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Int)),
+    AtOnce.exp(text),
+  );
 
-let result = (e: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elaborate(e)));
+let result = (elaborated: Exp.t): Exp.t =>
+  fst(Evaluator.evaluate(~env=Builtins.env_init, elaborated));
 
 let same_result = Alcotest.equal(Test_Evaluator_Prelude.testable_exp());
 
-let marks = Test_Statics_AlphaRenaming.errors;
+let marks = Test_Statics_AlphaRenaming.errors_in;
 
-/* Whether statics inserted a `typfun` in [e]. */
-let inserts = (e: Exp.t): bool => {
+/* Whether statics inserted a `typfun` in what it elaborated. */
+let inserts = (elaborated: Exp.t): bool => {
   let found = ref(false);
   let _ =
     Exp.map_term(
@@ -1306,7 +1310,7 @@ let inserts = (e: Exp.t): bool => {
           };
           continue(tp);
         },
-      elaborate(e),
+      elaborated,
     );
   found^;
 };
@@ -1320,8 +1324,9 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
        String.concat(written, ~sep="\n"),
      );
 
-let law = (name, ~ill, holds) =>
-  QuickAndSlow.law(~quick=30, ~count=1000, name, programs(~ill), holds);
+/* [quick]: as many programs as take up to half a second. */
+let law = (~quick, name, ~ill, holds) =>
+  QuickAndSlow.law(~quick, ~count=1000, name, programs(~ill), holds);
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1400,6 +1405,45 @@ let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
   of_terms @ List.concat_map(ctxs, ~f=of_variables);
 };
 
+/* Those of [shown_types] that an implicit `poly` is left out of, each with its
+   body. What a type reads as depends on the types in scope alone, and most are
+   shown again at each term and in the scope of each value: each is taken once
+   for the types in scope. */
+let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
+  let seen = Hash_set.Poly.create();
+  let is_new = (ctx: Ctx.t, ty) => {
+    let types =
+      List.filter_map(ctx.entries, ~f=(entry: Ctx.entry) =>
+        switch (entry) {
+        | TVarEntry({ id, _ }) => Some(id)
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => None
+        }
+      );
+    switch (
+      Hash_set.strict_add(
+        seen,
+        (Typ.pretty_print(ty), List.map(types, ~f=Id.to_string)),
+      )
+    ) {
+    | Ok => true
+    | Duplicate => false
+    };
+  };
+  List.filter_map(
+    shown_types(e),
+    ~f=((ctx, ty)) => {
+      let displayed = Typ.as_displayed(ty);
+      switch (ImplicitQuantification.split_implicit_poly(displayed)) {
+      | Some((_, body)) when is_new(ctx, ty) => Some((ctx, ty, body))
+      | Some(_)
+      | None => None
+      };
+    },
+  );
+};
+
 /* Whether each variable of [ty] reads as itself, and none has a tag, which is
    not in the text. */
 let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
@@ -1420,65 +1464,62 @@ let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
     law(
+      ~quick=8,
       "a program means what it does with its quantifiers written out",
       ~ill=false,
       p => {
-        let (left_out, written) = (
-          AtOnce.exp(p.implicit),
-          AtOnce.exp(p.explicit),
-        );
+        let (left_out, e) = checked(p.implicit);
+        let (written, e') = checked(p.explicit);
         List.is_empty(marks(left_out))
         && List.is_empty(marks(written))
         && same_lines(types_of_names(left_out), types_of_names(written))
-        && same_result(result(left_out), result(written));
+        && same_result(result(e), result(e'));
       },
     ),
     law(
+      ~quick=10,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {
-        let (left_out, written) = (
-          AtOnce.exp(p.implicit),
-          AtOnce.exp(p.explicit),
-        );
+        let (left_out, e) = checked(p.implicit);
+        let (written, e') = checked(p.explicit);
         same_lines(marks(left_out), marks(written))
-        && same_result(result(left_out), result(written));
+        && same_result(result(e), result(e'));
       },
     ),
-    law("quantifiers are inserted only where they are left out", ~ill=false, p =>
-      inserts(AtOnce.exp(p.implicit)) && !inserts(AtOnce.exp(p.explicit))
+    law(
+      ~quick=10,
+      "quantifiers are inserted only where they are left out",
+      ~ill=false,
+      p =>
+      inserts(snd(checked(p.implicit)))
+      && !inserts(snd(checked(p.explicit)))
     ),
-    law("a type shown without its poly reads back as itself", ~ill=false, p =>
+    law(
+      ~quick=10,
+      "a type shown without its poly reads back as itself",
+      ~ill=false,
+      p =>
       List.for_all(
-        shown_types(AtOnce.exp(p.implicit)),
-        ~f=((ctx, ty)) => {
-          let displayed = Typ.as_displayed(ty);
+        shown_without_poly(AtOnce.exp(p.implicit)),
+        ~f=((ctx, ty, body)) => {
           let shown = (~show_implicit_quantifiers) =>
             text_of(~show_implicit_quantifiers, ctx, ty);
-          let reads_back = body => {
-            let with_poly = shown(~show_implicit_quantifiers=true);
-            let text = shown(~show_implicit_quantifiers=false);
-            String.equal(text, with_poly)
-            || !is_legible(ctx, body)
-            || Typ.fast_equal(
-                 Typ.normalize(ctx, displayed),
-                 Typ.normalize(ctx, read_back(ctx, text)),
-               )
-            || QCheck.Test.fail_reportf(
-                 "%s\nis shown as:\n%s",
-                 with_poly,
-                 text,
-               );
-          };
-          switch (ImplicitQuantification.split_implicit_poly(displayed)) {
-          | Some((_, body)) => reads_back(body)
-          | None => true
-          };
+          let with_poly = shown(~show_implicit_quantifiers=true);
+          let text = shown(~show_implicit_quantifiers=false);
+          String.equal(text, with_poly)
+          || !is_legible(ctx, body)
+          || Typ.fast_equal(
+               Typ.normalize(ctx, Typ.as_displayed(ty)),
+               Typ.normalize(ctx, read_back(ctx, text)),
+             )
+          || QCheck.Test.fail_reportf("%s\nis shown as:\n%s", with_poly, text);
         },
       )
     ),
     /* `Poly.equal`: ids and all. */
     law(
+      ~quick=30,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>
