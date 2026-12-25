@@ -1181,6 +1181,12 @@ let faults = [
     "^^table([(a=⟨x, 5⟩, b=⟨2⟩), (a=⟨3⟩, b=⟨4⟩)])",
   ),
   session_case(
+    "a shown syntax is read with a stray token in the program",
+    "livelit, syntax shown",
+    [Click(2, 0, 7), Key("y")],
+    "^^livelit_syntax(⟨^two((lo=(⟨x⟩), hi=(⟨2y⟩)))⟩) + x",
+  ),
+  session_case(
     "Format keeps the caret in its cell",
     "table",
     [Click(0, 0, 1), Format(1), Key("7"), Format(2), Key("8")],
