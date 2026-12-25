@@ -1111,6 +1111,15 @@ module View = {
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
+      div(
+        ~attrs=[
+          Attr.id("link-toast"),
+          Attr.create("role", "status"),
+          Attr.create("aria-live", "polite"),
+          Attr.create("aria-atomic", "true"),
+        ],
+        [],
+      ),
     ];
   };
 

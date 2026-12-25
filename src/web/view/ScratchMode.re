@@ -559,10 +559,9 @@ module Persist = {
     };
 };
 
-/* A link never writes over a scratchpad. Its text goes to the first of
-   "name", "name (shared)", "name (shared 2)", ... that is free; one of these
-   that already holds the text, as after a reload of the link, is opened
-   instead. */
+/* Opens a share link's scratchpad without touching any that is there. A taken
+   name gets a number, unless the scratchpad that has it (or has a numbered
+   name on the way) already holds the link's content: then that one opens. */
 let add_shared =
     (
       ~settings: Language.CoreSettings.t,
@@ -571,79 +570,47 @@ let add_shared =
       model: Model.t,
     )
     : Model.t => {
-  /* zipper: "" = the intentional text path (share links carry only
-     text); a non-empty sentinel would take the sexp arm and print the
-     stale-serialization warning on every share-link load */
+  let prefix = "scratch";
+  /* Reading stored text strips one final newline. */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          zipper: {
-            zipper: "",
-            backup_text: text,
-          },
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text ++ "\n")
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
-  let holds_shared = (sp: Scratchpad.t) => {
-    let sp =
-      sp.dormant
-        ? Persist.load_scratchpad(~settings, "scratch", sp.name) : sp;
+  let is_shared_content = (sp: Scratchpad.t) =>
     switch (sp.kind) {
     | Code({ editor, _ }) =>
       String.equal(CellEditor.Model.to_string(editor), shared)
     | Drv(_) => false
     };
-  };
   let names = Model.scratchpad_names(model);
-  let rec place = (n: int): Model.t => {
-    let candidate =
-      switch (n) {
-      | 0 => name
-      | 1 => name ++ " (shared)"
-      | n => name ++ " (shared " ++ string_of_int(n) ++ ")"
-      };
-    switch (
-      List.findi(model.scratchpads, ~f=(_, sp) =>
-        String.equal(sp.name, candidate)
-      )
-    ) {
-    | None when Persist.keys_are_free("scratch", ~names, candidate) => {
+  let rec place = (candidate: string, next: int): Model.t => {
+    let try_next = () =>
+      place(name ++ " (" ++ string_of_int(next) ++ ")", next + 1);
+    switch (List.findi(names, ~f=(_, n) => String.equal(n, candidate))) {
+    | Some((current, _)) =>
+      let existing =
+        Persist.hydrate_current(
+          ~settings,
+          prefix,
+          {
+            ...model,
+            current,
+          },
+        );
+      is_shared_content(List.nth_exn(existing.scratchpads, current))
+        ? existing : try_next();
+    | None when Persist.keys_are_free(prefix, ~names, candidate) => {
         current: List.length(model.scratchpads),
         scratchpads:
           model.scratchpads
           @ [Scratchpad.mk_code(~name=candidate, ~editor, ())],
       }
-    | Some((current, sp)) when holds_shared(sp) =>
-      Persist.hydrate_current(
-        ~settings,
-        "scratch",
-        {
-          ...model,
-          current,
-        },
-      )
-    | None
-    | Some(_) => place(n + 1)
+    | None => try_next()
     };
   };
-  place(0);
+  place(name, 2);
 };
-
-let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let name =
-      JsUtil.QueryParams.get_param("name")
-      |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
-  };
 
 module Update = {
   open Updated;
@@ -684,28 +651,32 @@ module Update = {
     };
   };
 
-  /* What Share does to the URL's query params for a slide, in order; `None`
-     removes one. A derivation slide has no shareable text, so it removes
-     both, lest an earlier slide's link be copied as this one's. */
-  let share_params =
-      (scratchpad: Scratchpad.t): list((string, option(string))) =>
+  /* The link Share copies for a slide. A derivation slide has no shareable
+     text, so it produces none. */
+  let share_link = (scratchpad: Scratchpad.t): option(ShareLink.t) =>
     switch (scratchpad.kind) {
-    | Code({ editor, _ }) => [
-        ("name", Some(scratchpad.name)),
-        (
-          "share",
-          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
-        ),
-      ]
-    | Drv(_) => [("name", None), ("share", None)]
+    | Code({ editor, _ }) =>
+      Some({
+        name: scratchpad.name,
+        text: CellEditor.Model.to_string(editor),
+      })
+    | Drv(_) => None
     };
 
+  /* The link goes to the clipboard and not into the address bar, where a
+     reload would open the scratchpad as it was when the link was made. */
   let encode_scratch_slide = (model: Model.t): unit =>
-    List.nth_exn(model.scratchpads, model.current)
-    |> share_params
-    |> List.iter(~f=((name, value)) =>
-         JsUtil.QueryParams.set_param(name, value)
-       );
+    switch (share_link(List.nth_exn(model.scratchpads, model.current))) {
+    | Some(link) =>
+      JsUtil.copy_text(ShareLink.url(link), ~on_result=ok =>
+        JsUtil.show_copy_toast(
+          ~id="link-toast",
+          ~message=ok ? "Link copied" : "Could not copy link",
+          (),
+        )
+      )
+    | None => ()
+    };
 
   let key_prefix = (~is_documentation) =>
     is_documentation ? "doc" : "scratch";
@@ -716,7 +687,7 @@ module Update = {
             ~is_free: string => bool,
             default: string,
           )
-          : Option.t(string) => {
+          : option(string) => {
     let new_name =
       JsUtil.prompt(
         (
@@ -728,11 +699,11 @@ module Update = {
         ++ "Enter new slide name:",
         default,
       );
-
     switch (new_name) {
     | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already in use. Please choose a different name.",
+        ~error=
+          "Slide name is taken or reserved. Please choose a different name.",
         ~is_free,
         name,
       )
@@ -916,14 +887,16 @@ module Update = {
       );
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
+      let others =
+        List.filteri(Model.scratchpad_names(model), ~f=(i, _) =>
+          i != model.current
+        );
       let new_name =
         prompt_slide_name(
           ~is_free=
             Persist.keys_are_free(
               key_prefix(~is_documentation),
-              ~names=
-                Model.scratchpad_names(model)
-                |> List.filteri(~f=(i, _) => i != model.current),
+              ~names=others,
             ),
           current.name,
         );
@@ -1339,7 +1312,7 @@ module View = {
       Widgets.button_named(
         Icons.export,
         _ => inject(Encode),
-        ~tooltip="Encode Scratchpad in URL",
+        ~tooltip=ShortcutAction.label(EncodeCurrentScratchpadInUrl),
       );
 
     let import_button =

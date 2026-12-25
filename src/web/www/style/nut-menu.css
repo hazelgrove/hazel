@@ -442,3 +442,23 @@
 #top-bar .nut-menu .top-menu-item:has(:focus-visible) > .submenu {
   display: flex;
 }
+
+/* Says that a scratchpad's link was copied (JsUtil.show_copy_toast) */
+#link-toast {
+  position: fixed;
+  top: 3em;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.4em 1em;
+  border-radius: 0.5em;
+  background-color: var(--primary-accent);
+  color: var(--cell-active);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+#link-toast.show {
+  opacity: 1;
+}

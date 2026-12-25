@@ -130,6 +130,12 @@ let apply =
       updated.model,
     );
 
+  /* The initial render runs without evaluation. Wait for Start to finish
+     calculating before saving what the link opened. */
+  if (Poly.equal(action, Page.Update.Start)
+      && Option.is_none(CrashHandling.current_exception^)) {
+    Editors.Store.link_followed(model'.model.current.current.editors);
+  };
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
     schedule_autosave(
