@@ -2187,6 +2187,20 @@ let g : Int -> Int = h(3) in g(100) + n|},
   check_edit(~expected="115", exp, replace_int_lit(~from=3, ~to_=4, exp));
 };
 
+/* The same when `let.show_labels` re-evaluates a stuck call whose callee
+ * asks for labels: the rebuilt call leaves its place (`AscriptionAp`), so
+ * `h`'s inner closure does not read or write the outer scope's cache. */
+let test_show_labels_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let n = 1 in
+let h : Int -> ? = fun n -> fun (a=x : Int) -> x + n in
+let a = 10 in
+let g = h(3) in g(a) + n|},
+    );
+  check_edit(~expected="15", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
 /* The same for a projection from each of a list of labeled tuples. */
 let test_projected_function_value_edit = () => {
   let exp =
@@ -3206,6 +3220,11 @@ let tests = (
       "A function applied through an ascription keeps its own environment",
       `Quick,
       test_ascribed_function_value_edit,
+    ),
+    test_case(
+      "A function whose call casts to labels keeps its own environment",
+      `Quick,
+      test_show_labels_function_value_edit,
     ),
     test_case(
       "A function projected from a list keeps its own environment",
