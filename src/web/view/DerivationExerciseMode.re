@@ -77,8 +77,6 @@ module Model = {
     };
   };
 
-  let is_editable = DerivationExercise.is_editable;
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
@@ -289,7 +287,7 @@ module Update = {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
         let editable =
-          Model.is_editable(
+          DerivationExercise.is_editable(
             pos,
             ~instructor_mode,
             ~scratch_mode,

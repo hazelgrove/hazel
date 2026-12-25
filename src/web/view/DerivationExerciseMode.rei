@@ -22,14 +22,6 @@ module Model: {
       DerivationExercise.p(Haz3lcore.Zipper.t)
     ) =>
     t;
-  let is_editable:
-    (
-      ~instructor_mode: bool,
-      ~scratch_mode: bool=?,
-      ~trees: list('a),
-      DerivationExercise.pos
-    ) =>
-    bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
   /* `persist` and `unpersist` are for slides, the other two for exercises. */
