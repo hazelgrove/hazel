@@ -767,11 +767,10 @@ let go =
 
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details.
- * ~regrout=false is for Parser.to_zipper ~by_run only. It defaults to true
- * here and on Zipper.put_down_target, the two functions it reaches from
- * outside this module. The exported replace_shard and merge_or_noop take no
- * ~regrout and always regrout. It is required on the helpers only this
- * module calls, so none of them can drop it. */
+ * ~regrout=false is for Parser.to_zipper ~by_run only, so it defaults to
+ * true wherever code outside this module calls in. The exported
+ * replace_shard and merge_or_noop take no ~regrout and always regrout. It
+ * is required on the helpers only this module calls, so none can drop it. */
 let go =
     (
       ~auto_indent: bool=true,
