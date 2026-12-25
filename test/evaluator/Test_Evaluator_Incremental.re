@@ -2455,13 +2455,15 @@ let test_provenance_tells_patterns_apart = () => {
     "(x, _) : (Int, Int)",
     "(x : Int, _)",
   ];
-  List.iteri(patterns, ~f=(i, p) =>
-    List.iteri(patterns, ~f=(j, q) =>
+  /* Parsed once each, not once for each pair */
+  let patterns = List.map(patterns, ~f=pat => (pat, provenance(pat)));
+  List.iteri(patterns, ~f=(i, (p, provenance_p)) =>
+    List.iteri(patterns, ~f=(j, (q, provenance_q)) =>
       check(
         bool,
         p ++ " and " ++ q,
         i == j,
-        IncrEval.equal_reuse_map(provenance(p), provenance(q)),
+        IncrEval.equal_reuse_map(provenance_p, provenance_q),
       )
     )
   );

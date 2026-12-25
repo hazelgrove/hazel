@@ -718,12 +718,12 @@ let check_incremental_runs =
           ) =>
       None
     };
-  /* Not around ProgramEntries.check, whose failure is one. */
+  /* Not around the check of the entries, whose failure is one. */
   let try_statics = (probes, exp) =>
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      ProgramEntries.check(exp);
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* `prev` is the cache of the run before, if there was one. */
