@@ -258,16 +258,6 @@ let tests = (
             ~root=Exp,
           )
           |> Option.value_exn;
-        /* As each mode's calculate ends: an undo test before this one may have
-           left a canceled request, and then a pending result is requested
-           again (WorkerClient.was_canceled). */
-        Web.WorkerClient.request(
-          [],
-          ~on_result=_ => (),
-          ~on_timeout=_ => (),
-          ~on_ack=_ => (),
-          ~on_stream=(_, _) => (),
-        );
         let check_unchanged = (~probe_all, label) => {
           let settings = {
             ...Language.CoreSettings.off,

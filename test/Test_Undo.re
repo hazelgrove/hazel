@@ -1801,21 +1801,40 @@ let tests = (
       `Quick,
       () => {
         let overrides_t = list(pair(string, option(string)));
-        let deliver_result = (result: Language.Exp.t): Page.Update.t =>
-          Editors(
-            Configuration(
-              CellAction(
-                ResultAction(
-                  UpdateResult(
-                    ResultOk({
-                      result,
-                      state: Language.EvaluatorState.empty,
-                    }),
+        /* The answer to the request that the slide waits for. */
+        let deliver_result =
+            (result: Language.Exp.t, m: History.Model.t): History.Model.t => {
+          let asked =
+            switch (m.current.editors) {
+            | Config(c) =>
+              let (_, cell) = ConfigurationMode.Model.get_current_config(c);
+              cell.result.asked;
+            | Scratch(_)
+            | Documentation(_)
+            | Tutorial(_)
+            | Exercises(_) => fail("expected the configuration page")
+            };
+          apply_with_scheduled(
+            m,
+            Editors(
+              Configuration(
+                CellAction(
+                  ResultAction(
+                    Answer(
+                      asked,
+                      UpdateResult(
+                        ResultOk({
+                          result,
+                          state: Language.EvaluatorState.empty,
+                        }),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           );
+        };
         let v0 = shortcuts_value(Bound([Meta], "z"));
         let v1 = shortcuts_value(Unbound);
         let o0 = ShortcutConfiguration.overrides_of_value(v0);
@@ -1842,7 +1861,7 @@ let tests = (
                 MakeActive(Configuration(Cell(MainEditor))),
               )
           )
-          |> (m => apply_with_scheduled(m, deliver_result(v0)));
+          |> deliver_result(v0);
         check(
           overrides_t,
           "initial evaluation sets shortcut_overrides",
@@ -1853,7 +1872,7 @@ let tests = (
         let m1 =
           m0
           |> (m => apply_with_scheduled(m, insert(" ")))
-          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+          |> deliver_result(v1);
         check(
           int,
           "edit + evaluation pushed only one undo entry",
@@ -1892,7 +1911,7 @@ let tests = (
             m =>
               apply_with_scheduled(m, Editors(Configuration(ResetCurrent)))
           )
-          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+          |> deliver_result(v1);
         check(
           overrides_t,
           "post-reset evaluation updated shortcut_overrides",

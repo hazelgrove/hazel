@@ -18,10 +18,15 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
-// A worker that never answers. js_of_ocaml looks the class up when the test
-// bundle loads; a test that needs an answer takes the request from WorkerClient.
+// js_of_ocaml keeps `location` as it is when the bundle loads, too; a test that
+// needs an address sets its href.
+globalThis.location ??= new URL("http://localhost/");
+// The page's evaluation worker, which js_of_ocaml also looks up when the bundle
+// loads. It says nothing unless a test answers for it (Test_UndoDuringRun).
 globalThis.Worker ??= class Worker {
-  postMessage() {}
+  postMessage(message) {
+    globalThis.on_worker_request?.(this, message);
+  }
   terminate() {}
 };
 if (typeof IDBKeyRange === "undefined") {

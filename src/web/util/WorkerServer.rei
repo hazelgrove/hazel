@@ -88,12 +88,17 @@ let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
+type unposted = {
+  finished: list((key, ServerMessage.stream_update)),
+  due: float,
+};
 type running = {
   request_id: int,
   key,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  unposted,
 };
 type runtime =
   | Idle

@@ -16,6 +16,7 @@ let suites =
       Test_Undo.tests,
       Test_SaveLeft.tests,
       Test_ApiKey.tests,
+      Test_UndoDuringRun.tests,
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
