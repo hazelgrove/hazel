@@ -80,8 +80,15 @@ module Persist: {
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
 };
-let open_shared:
-  (~settings: Language.CoreSettings.t, string, ShareLink.t, Model.t) => Model.t;
+/* Opens the text of a share link, without writing over any scratchpad. */
+let add_shared:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~name: string,
+    ~text: string,
+    Model.t
+  ) =>
+  Model.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

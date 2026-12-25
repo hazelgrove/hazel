@@ -165,10 +165,10 @@ module Store = {
     /* A link that can be read stays in the address: Main takes it out once
        the scratchpad it opened is saved. */
     switch (ShareLink.current()) {
-    | Some(link) =>
+    | Some({ name, text }) =>
       Model.Scratch(
         load_scratch(~settings)
-        |> ScratchMode.open_shared(~settings, "scratch", link),
+        |> ScratchMode.add_shared(~settings, ~name, ~text),
       )
     | None =>
       if (ShareLink.in_address()) {

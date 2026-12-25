@@ -4,7 +4,7 @@ open Web;
 /* Opening a share link never changes or removes a scratchpad that is there. */
 
 let settings = Language.CoreSettings.on;
-let prefix = "test-share";
+let prefix = "scratch";
 
 let link = testable(ShareLink.pp, ShareLink.equal);
 
@@ -28,14 +28,7 @@ let load = (): ScratchMode.Model.t =>
 /* What a page load with the link does: stored state, link, save. */
 let visit = (~name, text): unit =>
   load()
-  |> ScratchMode.open_shared(
-       ~settings,
-       prefix,
-       {
-         name,
-         text,
-       },
-     )
+  |> ScratchMode.add_shared(~settings, ~name, ~text)
   |> ScratchMode.Persist.save_current(~autosave=false, prefix);
 
 /* What a later load without the link finds: each scratchpad, and the name of
@@ -185,79 +178,6 @@ let opening = [
   }),
 ];
 
-/* The names of the scratchpads after renaming the open one, when the user
-   gives the prompt these answers in turn. */
-let rename = (~answers: list(string), m: ScratchMode.Model.t): list(string) => {
-  module Js = Js_of_ocaml.Js;
-  let left = ref(answers);
-  let prompt = (_, _) =>
-    switch (left^) {
-    | [] => Js.null
-    | [answer, ...rest] =>
-      left := rest;
-      Js.some(Js.string(answer));
-    };
-  FakePage.with_props(
-    FakePage.window,
-    [("prompt", Js.Unsafe.inject(Js.wrap_callback(prompt)))],
-    () =>
-    ScratchMode.Update.update(
-      ~schedule_action=_ => (),
-      ~settings=Settings.Model.init,
-      ~is_documentation=false,
-      RenameSlide,
-      m,
-    ).
-      model
-    |> ScratchMode.Model.scratchpad_names
-  );
-};
-
-let renaming = [
-  case("a scratchpad is not renamed over another's storage", () => {
-    let m: ScratchMode.Model.t = {
-      current: 1,
-      scratchpads:
-        List.map(["Demo", "Mine"], ~f=ScratchMode.Scratchpad.blank_code),
-    };
-    check(
-      list(string),
-      "asked again until the name is free",
-      ["Demo", "Fresh"],
-      rename(~answers=["Demo", "_meta", "Demo:agent", "Fresh"], m),
-    );
-    check(
-      list(string),
-      "its own name is free",
-      ["Demo", "Mine"],
-      rename(~answers=["Mine"], m),
-    );
-  }),
-];
-
-let adding = [
-  case("a new scratchpad's number is not one whose storage is used", () => {
-    let m: ScratchMode.Model.t = {
-      current: 0,
-      scratchpads: [ScratchMode.Scratchpad.blank_code("Scratchpad 1:agent")],
-    };
-    check(
-      list(string),
-      "1 would have its conversation where that program is",
-      ["Scratchpad 1:agent", "Scratchpad 2"],
-      ScratchMode.Update.update(
-        ~schedule_action=_ => (),
-        ~settings=Settings.Model.init,
-        ~is_documentation=false,
-        AddSlide,
-        m,
-      ).
-        model
-      |> ScratchMode.Model.scratchpad_names,
-    );
-  }),
-];
-
 let of_params = params =>
   ShareLink.of_params(List.Assoc.find(params, ~equal=String.equal));
 
@@ -303,7 +223,7 @@ let attr_of = (name: string, node: H.t): option(string) =>
 
 /* Run [f] with the page at [href]; [f] gets a function that reads the address,
    which history.replaceState changes. */
-let at_address = (href: string, f: (unit => string) => unit): unit => {
+let at_address = (href: string, f: (unit => string) => 'a): 'a => {
   let location: Js.Unsafe.any = Js.Unsafe.get(FakePage.window, "location");
   let replace_state = (_, _, url: Js.t(Js.js_string)) =>
     Js.Unsafe.set(location, "href", url);
@@ -323,10 +243,7 @@ let at_address = (href: string, f: (unit => string) => unit): unit => {
         ),
       ],
       () =>
-      Exn.protect(
-        ~f=() => f(() => Js.to_string(Js.Unsafe.get(location, "href"))),
-        ~finally=ShareLink.clear_address,
-      )
+      f(() => Js.to_string(Js.Unsafe.get(location, "href")))
     )
   );
 };
@@ -350,26 +267,36 @@ let address = [
       );
     });
   }),
-  case("a page load with a link opens it, whatever the mode was", () => {
+  case("a link with or without a name opens from another mode", () => {
     Editors.StoreMode.save(Documentation);
-    let shared: ShareLink.t = {
-      name: "Demo",
-      text: "1",
-    };
-    at_address("http://localhost/", _ =>
-      at_address(ShareLink.url(shared), _ =>
-        switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
-        | Scratch(m) =>
-          let sp = List.nth_exn(m.scratchpads, m.current);
-          check(
-            pair(string, string),
-            "the shared scratchpad is open",
-            ("Demo", "1"),
-            (sp.name, text_of(sp)),
-          );
-        | other => fail("opened " ++ Editors.Model.mode_string(other))
-        }
-      )
+    List.iter(
+      [("?share=1", "Unknown Share"), ("?name=Demo&share=1", "Demo")],
+      ~f=((query, name)) => {
+        let href = "http://localhost/" ++ query;
+        at_address(
+          href,
+          address => {
+            switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
+            | Scratch(m) =>
+              let sp = List.nth_exn(m.scratchpads, m.current);
+              check(
+                pair(string, string),
+                "open",
+                (name, "1"),
+                (sp.name, text_of(sp)),
+              );
+            | other => fail("opened " ++ Editors.Model.mode_string(other))
+            };
+            check(string, "not yet on screen", href, address());
+            check(
+              option(string),
+              "not yet saved",
+              None,
+              HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", name)),
+            );
+          },
+        );
+      },
     );
   }),
   case("a link that cannot be read is taken out at page load", () => {
@@ -384,28 +311,94 @@ let address = [
   case("only the link is taken out of the address", () =>
     List.iter(
       [
-        "http://localhost/dev/?name=Demo&share=1&x=2#y",
-        /* one that does not decode */
-        "http://localhost/dev/?name=Demo&share=%25&x=2#y",
+        ("https://h.org/a/b/?share=1&name=2", "https://h.org/a/b/"),
+        ("https://h.org/a?x&share=1=&y=%20+", "https://h.org/a?x&y=%20+"),
+        ("https://h.org/a?name=2#f?share=1", "https://h.org/a#f?share=1"),
+        (
+          "https://h.org/a?shared=1&rename=2",
+          "https://h.org/a?shared=1&rename=2",
+        ),
+        ("file:///a%20b/index.html?share=1", "file:///a%20b/index.html"),
+        ("https://h.org/?%73hare=1&share=2&n%61me=Demo", "https://h.org/"),
       ],
-      ~f=href =>
+      ~f=((href, expected)) =>
       at_address(
         href,
         address => {
-          check(bool, "there is a link", true, ShareLink.in_address());
           ShareLink.clear_address();
-          check(bool, "it is gone", false, ShareLink.in_address());
-          check(
-            string,
-            "the rest stays",
-            "http://localhost/dev/?x=2#y",
-            address(),
-          );
+          check(string, href, expected, address());
         },
       )
     )
   ),
+  case("a frame may be forbidden to change its address", () => {
+    let href = "http://localhost/?share=1";
+    at_address(href, address =>
+      FakePage.with_props(
+        FakePage.window,
+        [
+          (
+            "history",
+            Js.Unsafe.eval_string(
+              {|({ replaceState() { throw new DOMException("sandbox", "SecurityError"); } })|},
+            ),
+          ),
+        ],
+        () => {
+          ShareLink.clear_address();
+          check(string, "unchanged", href, address());
+        },
+      )
+    );
+  }),
 ];
+
+/* Adding a link and then following it leaves every unrelated byte alone. */
+let address_law = {
+  let params = {
+    QCheck.Gen.(
+      QCheck.make(
+        ~print=QCheck.Print.list(Fn.id),
+        ~shrink=QCheck.Shrink.list,
+        list_size(
+          int_bound(5),
+          oneof_list([
+            "flag",
+            "x=a+b",
+            "x=%20+",
+            "y=",
+            "shared=1",
+            "rename=2",
+            "x=%2f",
+          ]),
+        ),
+      )
+    );
+  };
+  let cases = QCheck.pair(params, params);
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "taking out a link restores the address",
+    cases,
+    ((before, after)) => {
+      let url = params =>
+        "https://h.org/a%20b/"
+        ++ (
+          List.is_empty(params) ? "" : "?" ++ String.concat(~sep="&", params)
+        )
+        ++ "#f?share=1";
+      let href = url(before @ ["name=Demo", "share=1="] @ after);
+      at_address(
+        href,
+        address => {
+          ShareLink.clear_address();
+          String.equal(url(before @ after), address());
+        },
+      );
+    },
+  );
+};
 
 /* Fake #link-toast element and controllable timers on window/document. */
 let make_toast_harness: Js.Unsafe.any =
@@ -738,5 +731,5 @@ let toast_tests = [
 
 let tests = (
   "ShareLink",
-  opening @ renaming @ adding @ reading @ address @ toast_tests,
+  opening @ reading @ address @ address_law @ toast_tests,
 );

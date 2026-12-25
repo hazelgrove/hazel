@@ -562,14 +562,15 @@ module Persist = {
 /* Opens a share link's scratchpad without touching any that is there. A taken
    name gets a number, unless the scratchpad that has it (or has a numbered
    name on the way) already holds the link's content: then that one opens. */
-let open_shared =
+let add_shared =
     (
       ~settings: Language.CoreSettings.t,
-      prefix: string,
-      { name, text }: ShareLink.t,
+      ~name: string,
+      ~text: string,
       model: Model.t,
     )
     : Model.t => {
+  let prefix = "scratch";
   /* Reading stored text strips one final newline. */
   let editor =
     PersistentZipper.of_text(text ++ "\n")

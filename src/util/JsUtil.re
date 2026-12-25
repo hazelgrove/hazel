@@ -927,86 +927,59 @@ let on_page_leave = (f: unit => unit): unit => {
 };
 
 module QueryParams = {
-  let get_arguments = (url: Url.url): list((string, string)) =>
-    switch (url) {
-    | Http({ hu_arguments, _ }) => hu_arguments
-    | Https({ hu_arguments, _ }) => hu_arguments
-    | File({ fu_arguments, _ }) => fu_arguments
-    };
-
-  let set_arguments = (url: Url.url, args: list((string, string))): Url.url =>
-    switch (url) {
-    | Http(u) =>
-      Http({
-        ...u,
-        hu_arguments: args,
-      })
-    | Https(u) =>
-      Https({
-        ...u,
-        hu_arguments: args,
-      })
-    | File(u) =>
-      File({
-        ...u,
-        fu_arguments: args,
-      })
-    };
-
-  let get_param = (name: string): option(string) => {
-    let q_opt =
-      Url.Current.get()
-      |> Option.map(~f=url =>
-           url
-           |> get_arguments
-           |> List.find(~f=((k, _)) => String.equal(k, name))
-         );
-    switch (q_opt) {
-    | Some(Some((_, v))) => Some(v)
-    | _ => None
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
     };
   };
 
-  let clear_fragment = (url: Url.url): Url.url =>
-    switch (url) {
-    | Http(u) =>
-      Http({
-        ...u,
-        hu_fragment: "",
-      })
-    | Https(u) =>
-      Https({
-        ...u,
-        hu_fragment: "",
-      })
-    | File(u) =>
-      File({
-        ...u,
-        fu_fragment: "",
-      })
-    };
+  let get_param = (name: string): option(string) => {
+    let (_, query, _) = parts();
+    List.Assoc.find(Url.decode_arguments(query), name, ~equal=String.equal);
+  };
 
-  let url_with = (args: list((string, string))): string =>
-    switch (Url.Current.get()) {
-    | None => ""
-    | Some(url) =>
-      url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
-    };
+  let url_with = (args: list((string, string))): string => {
+    let (page, _, _) = parts();
+    page ++ "?" ++ Url.encode_arguments(args);
+  };
 
-  let remove_params = (names: list(string)): unit =>
-    Url.Current.get()
-    |> Option.iter(~f=url => {
-         let args =
-           get_arguments(url)
-           |> List.filter(~f=((k, _)) =>
-                !List.mem(names, k, ~equal=String.equal)
-              );
-         Dom_html.window##.history##replaceState(
-           Js.null,
-           Js.string(""),
-           Js.some(Js.string(Url.string_of_url(set_arguments(url, args)))),
-         );
-       });
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    try(
+      Dom_html.window##.history##replaceState(
+        Js.null,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
+  };
 };
 
 /* Navigate between the probe elements of a cell in document order.

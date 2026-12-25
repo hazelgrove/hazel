@@ -471,7 +471,7 @@ let share_link_keeps_the_scratchpad =
     let follow = text => {
       let loaded =
         Editors.Store.load_scratch(~settings)
-        |> ScratchMode.open_shared(~settings, "scratch", { name: mine, text });
+        |> ScratchMode.add_shared(~settings, ~name=mine, ~text);
       ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
       (
         List.nth_exn(loaded.scratchpads, loaded.current).name,
@@ -492,7 +492,7 @@ let share_link_keeps_the_scratchpad =
     let conversation = mine ++ ":agent";
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", { name: conversation, text: "5" });
+      |> ScratchMode.add_shared(~settings, ~name=conversation, ~text="5");
     check(
       string,
       "not the key of a conversation",
@@ -501,7 +501,7 @@ let share_link_keeps_the_scratchpad =
     );
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", { name: "_meta", text: "5" });
+      |> ScratchMode.add_shared(~settings, ~name="_meta", ~text="5");
     check(
       string,
       "not the key of the slide list",
@@ -519,7 +519,7 @@ let share_link_keeps_the_text_at_its_conversation_key =
     let other = name ++ ":agent";
     let scratch = Editors.Store.load_scratch(~settings);
     let _: ScratchMode.Model.t =
-      ScratchMode.open_shared(~settings, "scratch", { name: "B", text: "1 + 2" }, scratch)
+      ScratchMode.add_shared(~settings, ~name="B", ~text="1 + 2", scratch)
       |> (
         m => {
           /* as renamed by hand */
@@ -549,7 +549,7 @@ let share_link_keeps_the_text_at_its_conversation_key =
     check(bool, "stored", true, Option.is_some(before));
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", { name, text: "3 + 4" });
+      |> ScratchMode.add_shared(~settings, ~name, ~text="3 + 4");
     ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
     check(option(string), "the text is kept", before, stored());
     check(
@@ -590,7 +590,7 @@ let slide_names_keep_the_keys_apart =
     let add: Page.Update.t = Editors(Scratch(AddSlide));
     let m = run_all(open_in(Scratch), [add]);
     let m =
-      answering(["_meta", "Scratchpad 1:agent", "Mine"], () =>
+      answering(["Scratchpad 1", "_meta", "Scratchpad 1:agent", "Mine"], () =>
         run(m, rename)
       );
     Page.Store.save(m.current);
@@ -600,6 +600,7 @@ let slide_names_keep_the_keys_apart =
       ["Scratchpad 1", "Mine"],
       ScratchMode.Model.scratchpad_names(scratchpads(History.Model.load())),
     );
+    let m = answering(["Mine"], () => run(m, rename));
     /* A name given by number is new in the same way. */
     let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
     check(
