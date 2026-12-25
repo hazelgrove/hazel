@@ -17,7 +17,8 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
   | Slider => Some("Numeric literal editor (integer).")
   | SliderF => Some("Numeric literal editor (floating-point).")
   | TextArea => Some("Multiline string literal editor.")
-  | Livelit => Some("Custom livelit projector for structured literal editing.")
+  | Livelit =>
+    Some("Custom livelit projector for structured literal editing.")
   | Table =>
     Some(
       "Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
