@@ -930,6 +930,99 @@ let test_failed_item_streams = (): test_case(_) =>
     },
   );
 
+/* An uncaught exception escaping a slice must not leave slice_already_scheduled
+ * stuck true and wedge all subsequent requests. */
+let test_slice_exception_recovers = (): test_case(_) =>
+  test_case(
+    "worker schedules the next request after an exception in a slice",
+    `Quick,
+    () =>
+    Loop.with_worker((~send, ~take_posted) => {
+      open Js_of_ocaml;
+      let req1: WorkerServer.Request.t = {
+        request_id: 1,
+        batch: [request(Test_Evaluator_Prelude.parse_exp("1 + 2"))],
+      };
+      let req2: WorkerServer.Request.t = {
+        request_id: 2,
+        batch: [request(Test_Evaluator_Prelude.parse_exp("3 + 4"))],
+      };
+      send(req1);
+      ignore(take_posted());
+      let orig_post = Js.Unsafe.get(Js.Unsafe.global, "postMessage");
+      Js.Unsafe.set(
+        Js.Unsafe.global,
+        "postMessage",
+        Js.Unsafe.inject(Js.wrap_callback(_ => failwith("boom"))),
+      );
+      let threw =
+        try(
+          {
+            Loop.run_slice();
+            false;
+          }
+        ) {
+        | _ => true
+        };
+      Js.Unsafe.set(Js.Unsafe.global, "postMessage", orig_post);
+      check(bool, "first slice threw", true, threw);
+      send(req2);
+      ignore(Loop.drain());
+      let shown = List.filter_map(take_posted(), ~f=show_message);
+      check(
+        list(string),
+        "second request completes",
+        ["ack 2", "plan 2", "result 2: 7"],
+        shown,
+      );
+    })
+  );
+
+/* Yielding completions must drop transient evaluator state (obs_trace) before
+ * posting the result, matching evaluate_sync. */
+let test_yielding_clears_transient = (): test_case(_) =>
+  test_case("yielding completion clears transient obs_trace", `Quick, () =>
+    Loop.with_worker((~send, ~take_posted) => {
+      let expr = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
+      let eval_info_map: EvalInfo.t = {
+        ...EvalInfo.empty,
+        targets:
+          Util.Id.Map.singleton(Exp.rep_id(expr), Sample.empty_capture_spec),
+      };
+      send({
+        request_id: 1,
+        batch: [
+          (
+            "cell",
+            {
+              expr,
+              eval_info_map,
+              prev: IncrEval.empty,
+            },
+          ),
+        ],
+      });
+      ignore(Loop.drain());
+      let trace_len =
+        List.find_map(take_posted(), ~f=msg =>
+          switch (msg) {
+          | WorkerServer.ServerMessage.Result({
+              response: [("cell", Ok((_, state)))],
+              _,
+            }) =>
+            Some(List.length(Util.JoinList.to_list(state.obs_trace)))
+          | _ => None
+          }
+        );
+      check(
+        option(int),
+        "obs_trace is cleared before posting Result",
+        Some(0),
+        trace_len,
+      );
+    })
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -955,6 +1048,8 @@ let tests = [
       test_streams_when_due(),
       test_finished_item_streams_with_the_next(),
       test_failed_item_streams(),
+      test_slice_exception_recovers(),
+      test_yielding_clears_transient(),
     ],
   ),
   (

@@ -615,8 +615,14 @@ and run_scheduled_slice = model => {
     ) {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
-    | EvaluationCompleted(value) =>
-      finish_current_item(model, running, Ok(value))
+    | EvaluationCompleted((result, state)) =>
+      /* Drop transient eval-only data (probe enter-data can hold large arg
+       * values) before serializing over postMessage, matching evaluate_sync. */
+      finish_current_item(
+        model,
+        running,
+        Ok((result, Language.EvaluatorState.clear_transient(state))),
+      )
     | EvaluationYielded(evaluation) =>
       let running =
         stream_if_due(
@@ -677,7 +683,21 @@ let install_message_handler = () => {
     };
   };
   channel##.port1##.onmessage :=
-    Js.wrap_callback(_ => commit(run_scheduled_slice(model^)));
+    Js.wrap_callback(_ => {
+      /* Clear slice_already_scheduled before running the slice so an uncaught
+       * exception cannot leave the worker permanently unable to schedule
+       * subsequent requests. */
+      let current = {
+        ...model^,
+        slice_already_scheduled: false,
+      };
+      model :=
+        {
+          ...current,
+          runtime: Idle,
+        };
+      commit(run_scheduled_slice(current));
+    });
 
   let on_request = (req: Active.request): unit => {
     let ClientMessage.Evaluate(request) = Active.decode_request(req);

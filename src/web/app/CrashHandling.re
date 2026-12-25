@@ -99,6 +99,7 @@ module Update = {
     | Globals(RestoreLastKnownGood) =>
       switch (last_known_good^) {
       | Some(good_model) =>
+        WorkerClient.cancel();
         clear_last_exception();
         clear_current_exception();
         /* Not the live culling range: scrolling to a probe whose view

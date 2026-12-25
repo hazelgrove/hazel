@@ -482,9 +482,15 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
-        | (ProgramResult.ResultFail(_), _) =>
+        | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultFail(_), _) =>
+          /* Keep dynamics only when this run already received a ReusePlan or
+             stream update; if it failed before ReusePlan arrived (e.g. ACK
+             timeout or sync error), saved dynamics still belong to the
+             previous version of the program. */
+          Option.is_some(Calc.get_saved(None, model.streaming_outbox))
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };

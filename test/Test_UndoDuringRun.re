@@ -45,7 +45,8 @@ let act = (page, action) => {
 /* The statics debounce fires. */
 let refresh = page => act(page, Editors(Scratch(RefreshStatics)));
 
-/* The store is empty, as a slide that is left is kept there. f gets the page, a way to run some slices and hand the page what they post,
+/* The store is empty, as a slide that is left is kept there. f gets the page,
+ * a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page = f =>
   Test_SaveLeft.with_clean_store(
@@ -116,6 +117,27 @@ let type_ = (page, text) =>
 let tests = (
   "Undo during a run",
   [
+    /* An import cancels what runs only once the file is read. */
+    test_case("An unreadable import leaves the run alone", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        type_(page, "1 + 1");
+        refresh(page);
+        let in_flight = () => Option.is_some(WorkerClient.latest_request^);
+        check(bool, "in flight before", true, in_flight());
+        switch (
+          act(
+            page,
+            Globals(FinishImportAll(Some(Keyless.File.of_string("(")))),
+          )
+        ) {
+        | () => fail("read a file that is none")
+        | exception (Yojson.Json_error(_)) => ()
+        };
+        check(bool, "in flight after", true, in_flight());
+        finish();
+        check_shown("finished", ("1 + 1", "2"), page);
+      })
+    ),
     test_case(
       "The undone program's result is not the restored one's", `Quick, () =>
       with_page((page, ~run, ~finish) => {
@@ -294,6 +316,298 @@ let tests = (
         act(page, Editors(Configuration(SwitchConfig(0))));
         finish();
         check(string, "back on first config slide", "ok", config_status());
+      })
+    ),
+    /* A failure before ReusePlan arrives (e.g. ACK timeout) must clear the
+       previous version's probe/test dynamics rather than leaving them beside
+       the error. */
+    test_case(
+      "A failure before ReusePlan clears stale dynamics from the old program",
+      `Quick,
+      () =>
+      with_page((page, ~run as _, ~finish) => {
+        type_(page, "test 1 == 1 end");
+        refresh(page);
+        finish();
+        check(
+          option(int),
+          "passing test before edit",
+          Some(1),
+          Option.map(EvalResult.Model.test_results(cell(page).result), ~f=t =>
+            t.passing
+          ),
+        );
+        type_(page, "; 2");
+        refresh(page);
+        switch (WorkerClient.latest_request^) {
+        | None => fail("expected in-flight request")
+        | Some({ request, callbacks, _ }) =>
+          WorkerClient.latest_request := None;
+          callbacks.on_timeout(request.batch);
+        };
+        settle(page);
+        check_shown("failed", ("test 1 == 1 end; 2", "failed"), page);
+        check(
+          option(int),
+          "no stale test results from old version",
+          None,
+          Option.map(EvalResult.Model.test_results(cell(page).result), ~f=t =>
+            t.passing
+          ),
+        );
+      })
+    ),
+    /* Deleting a mutant whose key is in flight must cancel the old request so
+       WorkerClient.supersede does not carry the deleted mutant into the next
+       batch. */
+    test_case(
+      "Deleting a running mutant does not carry its key into the next request",
+      `Quick,
+      () =>
+      with_page((page, ~run, ~finish) => {
+        act(page, Globals(Set(InstructorMode)));
+        act(page, Editors(SwitchMode(Exercises)));
+        finish();
+        act(
+          page,
+          Editors(Exercises(Exercise(Instructor(AddBuggyImplementation)))),
+        );
+        run(1);
+        let keys_before =
+          switch (WorkerClient.latest_request^) {
+          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
+          | None => fail("expected in-flight request after add mutant")
+          };
+        let n_mutants =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Code(ex) => List.length(ex.cells.hidden_bugs)
+            | Derivation(_)
+            | Theorem(_) => fail("not a code exercise")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        let last_key =
+          CodeExercise.key_for_statics(HiddenBugs(n_mutants - 1));
+        check(
+          bool,
+          "added mutant is in flight",
+          true,
+          List.mem(keys_before, last_key, ~equal=String.equal),
+        );
+        act(
+          page,
+          Editors(
+            Exercises(
+              Exercise(
+                Instructor(DeleteBuggyImplementation(n_mutants - 1)),
+              ),
+            ),
+          ),
+        );
+        let keys_after =
+          switch (WorkerClient.latest_request^) {
+          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
+          | None => []
+          };
+        check(
+          bool,
+          "deleted mutant key is no longer in flight",
+          false,
+          List.mem(keys_after, last_key, ~equal=String.equal),
+        );
+      })
+    ),
+    /* Restoring a last_known_good snapshot captured while a run was pending
+       must cancel the worker so the restored cell re-asks instead of staying
+       pending forever. */
+    test_case(
+      "RestoreLastKnownGood re-asks an abandoned pending run", `Quick, () =>
+      Test_WorkerServer.Loop.with_client((~receive) => {
+        open Js_of_ocaml;
+        let model =
+          ref(
+            CrashHandling.Model.{
+              model: {
+                current: mk_model(),
+                future_log: [],
+                past_log: [],
+                replay_messages: [],
+                replay_toggle: false,
+              },
+            },
+          );
+        let scheduled = Queue.create();
+        let apply_one = action => {
+          let schedule_action = Queue.enqueue(scheduled);
+          let updated =
+            CrashHandling.Update.update(
+              ~import_log=_ => (),
+              ~get_log_and=_ => (),
+              ~schedule_action,
+              action,
+              model^,
+            );
+          model :=
+            CrashHandling.Update.calculate(
+              ~schedule_action,
+              ~is_edited=updated.is_edit,
+              ~dynamics=true,
+              model^,
+              updated.model,
+            );
+        };
+        let rec settle = () =>
+          switch (Queue.dequeue(scheduled)) {
+          | Some(action) =>
+            apply_one(action);
+            settle();
+          | None => ()
+          };
+        let act = action => {
+          apply_one(action);
+          settle();
+        };
+        let run = n => {
+          for (_ in 1 to n) {
+            if (Test_WorkerServer.Loop.queued^ > 0) {
+              Test_WorkerServer.Loop.run_slice();
+            };
+          };
+          receive();
+          settle();
+        };
+        let finish = () => {
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle();
+        };
+        let cell_status = () =>
+          switch (model^.model.current.current.editors) {
+          | Scratch(m) =>
+            switch (List.nth_exn(m.scratchpads, m.current).kind) {
+            | Code({ editor, _ }) =>
+              switch (Util.Calc.get_value(editor.result.result)) {
+              | ResultOk({ result: { term: Atom(Int(n)), _ }, _ }) =>
+                Bigint.to_string(n)
+              | ResultOk(_) => "another value"
+              | ResultFail(_) => "failed"
+              | ResultPending(_) => "pending"
+              }
+            | Drv(_) => fail("a derivation slide")
+            }
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("not in Scratch mode")
+          };
+        let doc = Js.Unsafe.get(Js.Unsafe.global, "document");
+        let orig_get_by_id = Js.Unsafe.get(doc, "getElementById");
+        Exn.protect(
+          ~f=
+            () => {
+              act(insert("1"));
+              act(Editors(Scratch(RefreshStatics)));
+              run(1);
+              check(
+                string,
+                "pending before snapshot",
+                "pending",
+                cell_status(),
+              );
+              Js.Unsafe.set(
+                doc,
+                "getElementById",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(_ =>
+                    Js.Unsafe.obj([|
+                      ("style", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+                    |])
+                  ),
+                ),
+              );
+              ignore(
+                CrashHandling.View.view(
+                  ~get_log_and=_ => (),
+                  ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+                  model^,
+                ),
+              );
+              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
+              act(insert("2"));
+              act(Editors(Scratch(RefreshStatics)));
+              finish();
+              check(string, "new edit finished", "12", cell_status());
+              act(Globals(RestoreLastKnownGood));
+              finish();
+              check(string, "restored cell evaluated", "1", cell_status());
+            },
+          ~finally=
+            () => {
+              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
+              CrashHandling.current_exception := None;
+              CodeWithStatics.StaticsDebounce.timer_id := None;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
+            },
+        );
+      })
+    ),
+    /* In student mode, TheoremExerciseMode's Prelude is read-only to the user
+       but still receives evaluation results from the worker. */
+    test_case(
+      "TheoremExerciseMode accepts Prelude results in student mode", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        act(page, Editors(SwitchMode(Exercises)));
+        let thm_idx =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (
+              List.findi(m.exercises, ~f=(_, ex) =>
+                switch (ex) {
+                | Theorem(_) => true
+                | Code(_)
+                | Derivation(_) => false
+                }
+              )
+            ) {
+            | Some((idx, _)) => idx
+            | None => fail("no theorem exercise in ExercisesMode")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        act(page, Editors(Exercises(SwitchExercise(thm_idx))));
+        finish();
+        let prelude_status =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Theorem(t) =>
+              switch (Util.Calc.get_value(t.cells.prelude.result.result)) {
+              | ResultOk(_) => "ok"
+              | ResultFail(_) => "failed"
+              | ResultPending(_) => "pending"
+              }
+            | Code(_)
+            | Derivation(_) => fail("not a theorem exercise")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        check(
+          string,
+          "prelude finished in student mode",
+          "ok",
+          prelude_status,
+        );
       })
     ),
   ],
