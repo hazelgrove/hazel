@@ -3192,11 +3192,14 @@ let followed = (units: list(unit_)): list(unit_) => {
   go([], units);
 };
 
-/* Bare rules take the whole of their part of the level
-   (MemberLines.partition_segment) into the `case` they get, unless they follow
-   one that only lacks its `end`: so they are completed together with the units
-   that their part reaches into. Beside other unfinished forms they may be
-   taken by those, which are completed with them */
+/* How far an earlier damage reaches. What completion reads of a level is a
+   part of it (MemberLines.partition_segment), and only an unfinished form ends
+   one: so where a form is completed can depend on an unfinished form before it,
+   as far as that one's part goes, which is to the next line that is not
+   indented deeper, and not on anything beyond. Units with something to complete
+   are therefore completed together, with what lies between them, if one part
+   reaches into both. Bare rules take the whole of their part into the `case`
+   they get, unless they follow one that only lacks its `end` */
 let with_damage =
     (~line: option(int), ~sort: Sort.t, units: list(unit_)): list(unit_) => {
   let us = Array.of_list(units);
@@ -3206,7 +3209,7 @@ let with_damage =
       bare[i] || !List.is_empty(Segment.incomplete_tiles(seg))
     );
   let count = Array.count(~f=Fn.id);
-  if (count(bare) == 0) {
+  if (count(damaged) < 2 && count(bare) == 0) {
     units;
   } else {
     let n = Array.length(us);

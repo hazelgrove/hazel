@@ -780,6 +780,15 @@ let cuts =
       @ word("; 4"),
       "case let x = 1 in x | A => 2; 3; 4 end",
     ),
+    (
+      "an unfinished form before, which ends at the line of a lost opener",
+      Mod,
+      delim("test")
+      @ word(" ")
+      @ delim("let")
+      @ word(" y = x in 2; let x = 2 in\n  1 end;"),
+      "let y = x in 2; let x = 2 in test 1 end;?",
+    ),
   ];
 let cut_case = ((name, root, tokens, want)) =>
   test_case("a cut: " ++ name, `Quick, () =>
