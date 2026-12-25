@@ -987,7 +987,8 @@ module View = {
   let measure_rows = (~font_metrics: FontMetrics.t): Globals.VisibleRows.t => {
     let (scroll_top, client_height) =
       JsUtil.code_viewport_geometry()
-      /* before the first frame: the top of the code */
+      /* before the first frame: the top of the code; with nothing to scroll:
+         all of it */
       |> Option.value(
            ~default=(0., float_of_int(Dom_html.window##.innerHeight)),
          );
@@ -1002,22 +1003,13 @@ module View = {
   let rows_moved = (~font_metrics: FontMetrics.t): bool =>
     Lazy.is_val(rows_drawn^)
     && (
-      switch (Lazy.force(rows_drawn^), JsUtil.code_viewport_geometry()) {
-      | (Some(_) as drawn, Some((scroll_top, client_height))) =>
-        Globals.VisibleRows.changed(
-          drawn,
-          Globals.VisibleRows.compute(
-            ~scroll_top,
-            ~client_height,
-            ~row_height=font_metrics.row_height,
-            (),
-          ),
-        )
-      /* No code container is mounted (e.g. crash screen), so redrawing
-         cannot update rows_drawn and would loop. */
-      | (Some(_), None)
-      | (None, Some(_))
-      | (None, None) => false
+      switch (Lazy.force(rows_drawn^)) {
+      | None => false
+      | Some(_) as drawn =>
+        /* With no code container mounted (e.g. crash screen), redrawing
+           cannot update rows_drawn and would loop. */
+        Option.is_some(JsUtil.culled_code())
+        && Globals.VisibleRows.changed(drawn, measure_rows(~font_metrics))
       }
     );
 

@@ -586,8 +586,8 @@ let cast_short_circuit = () =>
 
 /* Renders Page.View.main_view with a pending 100-definition scratchpad and a
    mocked scrollable viewport, then passes the rendered nodes, dispatched
-   actions, font metrics, and refs controlling scroll_top and DOM mount state
-   to [f]. */
+   actions, font metrics, refs controlling scroll_top and DOM mount state, and
+   a function that makes the viewport as high as the code to [f]. */
 let with_pending_page = f => {
   open Js_of_ocaml;
   let scroll_top = ref(0.);
@@ -731,7 +731,15 @@ let with_pending_page = f => {
             ~cursor,
             model,
           );
-        f(~nodes, ~dispatched, ~font_metrics, ~scroll_top, ~mounted);
+        let show_all = () => Js.Unsafe.set(container, "clientHeight", 4000);
+        f(
+          ~nodes,
+          ~dispatched,
+          ~font_metrics,
+          ~scroll_top,
+          ~mounted,
+          ~show_all,
+        );
       },
     )
   );
@@ -742,7 +750,14 @@ let with_pending_page = f => {
    report a move against the window.innerHeight fallback. */
 let rows_moved_unmounted = () =>
   with_pending_page(
-    (~nodes as _, ~dispatched as _, ~font_metrics, ~scroll_top as _, ~mounted) => {
+    (
+      ~nodes as _,
+      ~dispatched as _,
+      ~font_metrics,
+      ~scroll_top as _,
+      ~mounted,
+      ~show_all as _,
+    ) => {
     check(
       bool,
       "unchanged while mounted",
@@ -758,11 +773,39 @@ let rows_moved_unmounted = () =>
     );
   });
 
+/* When the window grows until nothing is left to scroll, there is no scroll
+   container to measure, but there are new rows to draw */
+let rows_moved_all_shown = () =>
+  with_pending_page(
+    (
+      ~nodes as _,
+      ~dispatched as _,
+      ~font_metrics,
+      ~scroll_top as _,
+      ~mounted as _,
+      ~show_all,
+    ) => {
+    show_all();
+    check(
+      bool,
+      "the rows that came into view are to be drawn",
+      true,
+      Web.Page.View.rows_moved(~font_metrics),
+    );
+  });
+
 /* Scrolling #main with default auto-probe Off must still dispatch Redraw when
    waiting-code highlights were culled to rows_drawn and the viewport moved. */
 let scroll_redraws_with_autoprobe_off = () =>
   with_pending_page(
-    (~nodes, ~dispatched, ~font_metrics as _, ~scroll_top, ~mounted as _) => {
+    (
+      ~nodes,
+      ~dispatched,
+      ~font_metrics as _,
+      ~scroll_top,
+      ~mounted as _,
+      ~show_all as _,
+    ) => {
     let root =
       Virtual_dom.Vdom.Node.div(nodes)
       |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
@@ -819,6 +862,11 @@ let tests = (
       "rows_moved does not request redraw when code container is unmounted",
       `Quick,
       rows_moved_unmounted,
+    ),
+    test_case(
+      "rows that show once nothing is left to scroll are drawn",
+      `Quick,
+      rows_moved_all_shown,
     ),
     test_case(
       "scrolling with auto-probe off dispatches Redraw when waiting rows move",

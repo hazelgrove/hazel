@@ -363,24 +363,26 @@ let find_scroll_container =
     (element: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
   find_scroll_container_node(element_to_node(element));
 
+/* The first cell that has not opted out of culling (CodeWithStatics
+ * `cull-scope`, CellEditor ~cull), if one is mounted */
+let culled_code = (): option(Js.t(Dom_html.element)) =>
+  Js.Opt.to_option(
+    Dom_html.document##querySelector(
+      Js.string(".code-container.cull-scope"),
+    ),
+  );
+
 /* Viewport-culling geometry for the active code editor: (scroll_top,
  * client_height), scroll_top measured from the editor's OWN row 0 (feed into
  * VisibleRows.compute) so it's correct however the editor is nested. None if
- * not mounted / no scroll container. Measures the first cell that has not
- * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
+ * not mounted / no scroll container. */
 let code_viewport_geometry = (): option((float, float)) => {
   let rect_prop = (el, prop): float =>
     Js.Unsafe.get(
       Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
       prop,
     );
-  switch (
-    Js.Opt.to_option(
-      Dom_html.document##querySelector(
-        Js.string(".code-container.cull-scope"),
-      ),
-    )
-  ) {
+  switch (culled_code()) {
   | None => None
   | Some(code) =>
     switch (find_scroll_container(code)) {
