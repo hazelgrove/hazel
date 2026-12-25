@@ -589,6 +589,9 @@ let is_unknown: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 
+/* Whether an expected type is only what the form around asks for, and holds
+   nothing that the program says: none, a function (of an application), or what
+   takes types (of a type application). */
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
