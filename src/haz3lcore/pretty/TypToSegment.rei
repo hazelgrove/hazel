@@ -19,7 +19,7 @@ let typ_to_segment:
 
 /* typ_to_segment of [typ] as shown. */
 let typ_to_segment_for_view:
-  (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t=?, Typ.t) => Base.segment;
 
 /* Print [typ], with how each type variable token it printed shows, by
    the token's id, as [show] (see Typ.show_vars_in) says: [show] gives

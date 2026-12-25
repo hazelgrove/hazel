@@ -26,7 +26,11 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
   let typ_to_seg = (inline, ctx, typ) =>
-    TypToSegment.typ_to_segment(~settings=seg_settings(~inline), ~ctx, typ);
+    TypToSegment.typ_to_segment_for_view(
+      ~settings=seg_settings(~inline),
+      ~ctx,
+      typ,
+    );
   let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings=seg_settings(~inline),

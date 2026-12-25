@@ -88,6 +88,14 @@ let tests = (
       "⇒(Int, Int)",
     ),
     shows(
+      "let q = (type Pair(a) = (a, Int) in ((1, 2) : Pair(?))) in q",
+      "⇒(?, Int)",
+    ),
+    shows(
+      "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
+      "⇒(?, Int)",
+    ),
+    shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
       "⇐?",
     ),
