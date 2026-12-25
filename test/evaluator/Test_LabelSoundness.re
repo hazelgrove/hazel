@@ -25,6 +25,8 @@
      gives the same, or shows why not, where nothing is known of its type.
    - Without labels: a partial application where a function of arguments without
      labels is expected gives the same as without that type.
+   - Samples: an expression evaluated once in a call has one sample there, also
+     where the call casts its argument to show labels.
 
    Ascription, filling and precision are about programs without marks as well
    (other than Redundant), both the one that is changed and the one it is
@@ -581,8 +583,8 @@ let plainness = (src: string): verdict => {
       ~eval_info=
         Test_Evaluator_Prelude.eval_info_with_probes(
           {
+            ...Test_Evaluator_Prelude.no_probes,
             all: true,
-            own: [],
           },
           exp,
           map,
@@ -611,6 +613,47 @@ let plainness = (src: string): verdict => {
     ) {
     | Some(message) => Fails(message)
     | None => Holds
+    };
+  };
+};
+
+/* With a probe on every expression, none has two samples in one call: that is
+   for programs in which nothing is evaluated twice in a call. */
+let one_sample = (src: string): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  let targets =
+    Id.Map.filter_map(map, ~f=info =>
+      switch (info) {
+      | Info.InfoExp(_) => Some(Sample.empty_capture_spec)
+      /* only an expression is evaluated */
+      | _ => None
+      }
+    );
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=10000,
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elab,
+    )
+  ) {
+  | StepLimitExceeded => SaysNothing
+  | LimitedCompleted((_, state)) =>
+    let probes = Id.Map.data(EvaluatorState.get_probes(state));
+    let twice = samples =>
+      List.find_a_dup(samples, ~compare=(a: Sample.t, b: Sample.t) =>
+        List.compare(
+          Id.compare,
+          CallStack.ids_of_stack(a.call_stack),
+          CallStack.ids_of_stack(b.call_stack),
+        )
+      );
+    switch (List.find_map(probes, ~f=twice)) {
+    | Some(s) =>
+      Fails(
+        Printf.sprintf("`%s` has %s twice in a call", src, show(s.value)),
+      )
+    | None => List.is_empty(probes) ? SaysNothing : Holds
     };
   };
 };
@@ -2176,6 +2219,15 @@ let program_with_hole: Gen.t(string) = {
   go(20);
 };
 
+/* A function whose type is not known, called on a tuple that may not have the
+   labels or the size that its pattern asks for */
+let call_of_unknown: Gen.t(string) = {
+  let* es = entries;
+  let* p = pattern_near(es);
+  let* arg = pick([written(es), "(" ++ written(es) ++ ")"]);
+  Gen.return(Printf.sprintf("let g : ? = fun %s -> 0 in g%s", p, arg));
+};
+
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
    labels is a hole, or both types have one at the same place, which is one hole,
@@ -2627,6 +2679,14 @@ let tests = (
           in_part ++ " and " ++ Option.value(without_labels, ~default="-"),
       two_ways,
       same_without_labels,
+    ),
+    law(
+      "An expression evaluated once in a call has one sample",
+      ~count=300,
+      ~enough=300,
+      ~print=Fn.id,
+      call_of_unknown,
+      one_sample,
     ),
     law(
       "An arm marked Redundant never runs",
