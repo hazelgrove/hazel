@@ -5391,6 +5391,30 @@ let module_member_tests = (
       )
     ),
     test_case(
+      "renaming a module named like a constructor follows the later binding",
+      `Quick,
+      () => {
+        /* `M` is the module, which hides the constructor. */
+        check_rendered(
+          "module_after_constructor",
+          "type T = +M in module P = { let x = 1 } in P",
+          apply_and_render(
+            "type T = +M in module M = { let x = 1 } in M",
+            Update(Pattern, "M", "P"),
+          ),
+        );
+        /* `M` is the constructor, which hides the module. */
+        check_rendered(
+          "constructor_after_module",
+          "module P = { let x = 1 } in type T = +M in M",
+          apply_and_render(
+            "module M = { let x = 1 } in type T = +M in M",
+            Update(Pattern, "M", "P"),
+          ),
+        );
+      },
+    ),
+    test_case(
       "oversized chunk on the fast path succeeds",
       `Slow,
       () => {
