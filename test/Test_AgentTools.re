@@ -4408,6 +4408,78 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
+    /* Each: the program, the path, the new pattern, and the program after it or
+       what the refusal says. */
+    test_case("what a renaming reaches, and why it is refused", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let x = 1 in ^^fold(x + 1) + ?",
+            "x",
+            "y",
+            Ok("let y = 1 in ^^fold(y + 1) + ?"),
+          ),
+          (
+            "type ? = Int in 1",
+            "{empty type pattern hole}",
+            "T",
+            Ok("type T = Int in 1"),
+          ),
+          (
+            "module M = { let ? = 1 } in M",
+            "M/{empty pattern hole}",
+            "x",
+            Ok("module M = { let x = 1 } in M"),
+          ),
+          /* In a filter, $v stands for any value. */
+          (
+            "let $v = 0 in pause $v in $v",
+            "$v",
+            "$w",
+            Ok("let $w = 0 in pause $v in $w"),
+          ),
+          (
+            "let $x = 0 in pause $x in 1",
+            "$x",
+            "$v",
+            Error("a use of it would no longer be in its scope"),
+          ),
+          (
+            "let x = ? in x + 1",
+            "x",
+            "y : Bool",
+            Error("would introduce new static error(s)"),
+          ),
+          (
+            "let (x, y) = ((x=1), 2) in x",
+            "(x, y)",
+            "(z, y)",
+            Error("the name of the only label in its definition"),
+          ),
+          (
+            "module M = { let x = 1 } in case `x` | `x` => 1 | _ => 0 end",
+            "M/x",
+            "y",
+            Error("uses the label \"x\""),
+          ),
+          (
+            "module M = { type T = Int } in fun (m : { type T = Int }) -> 1",
+            "M/T",
+            "U",
+            Error("uses the label \"T\""),
+          ),
+        ],
+        ~f=((code, path, by, expected)) => {
+          let edit = Action.Structural.Update(Pattern, path, by);
+          switch (expected) {
+          | Ok(after) =>
+            check_rendered(code, after, apply_and_render(code, edit))
+          | Error(reason) =>
+            expect_failure_mentioning(code, edit, [reason], code)
+          };
+        },
+      )
+    ),
     test_case(
       "rename to a name shadowed later in scope is rejected", `Quick, ()
       /* Renaming x -> y would make the rewritten use of x in [x + y] be
@@ -5750,10 +5822,10 @@ let arb_rename =
     ),
   );
 
-/* Renaming a binding to a fresh name keeps what the program means, up to the
-   name, and renaming it back gives the program again. Renaming it to a name
-   that may be taken keeps the meaning too, or is refused; it is not refused
-   without a reason if the program does not have the name. */
+/* Renaming a binding to a fresh name gives it that name and keeps what the
+   program means, up to the name, and renaming it back gives the program again.
+   Renaming it to a name that may be taken keeps the meaning too, or is refused;
+   it is not refused without a reason if the program does not have the name. */
 let rename_keeps_meaning =
   QCheck.Test.make(
     ~name="renaming a binding keeps the program's value, type and errors",
@@ -5818,7 +5890,22 @@ let rename_keeps_meaning =
           let (value, ty, errors) = meaning(z);
           let (value', ty', errors') = meaning(z');
           let text = render_zipper(z');
+          /* It is this binding that was renamed, and not nothing. */
+          let (_, path', pattern') =
+            List.find_exn(addressable(z'), ~f=((id', _, _)) =>
+              Id.equal(id, id')
+            );
           (
+            List.equal(
+              String.equal,
+              List.map(names_bound(pattern), ~f=x =>
+                String.equal(x, old) ? by : x
+              ),
+              names_bound(pattern'),
+            )
+            || fail("name", pattern, pattern')
+          )
+          && (
             switch (value, value') {
             | (Some(value), Some(value')) =>
               /* The value shows the names of a module's members. If others
@@ -5862,21 +5949,17 @@ let rename_keeps_meaning =
           && (
             !is_fresh
             || same("text", render_zipper(z), text)
-            && {
-              let (_, path, _) =
-                List.find_exn(addressable(z'), ~f=((id', _, _)) =>
-                  Id.equal(id, id')
-                );
+            && (
               switch (
-                run_agent_action_on(z', Update(Pattern, path, pattern))
+                run_agent_action_on(z', Update(Pattern, path', pattern))
               ) {
               | Ok(back) =>
                 String.equal(render_zipper(z), render_zipper(back))
                 || fail("back", render_zipper(z), render_zipper(back))
               | Error(e) =>
                 fail("back refused", text, Action.Failure.show(e))
-              };
-            }
+              }
+            )
           );
         };
       };

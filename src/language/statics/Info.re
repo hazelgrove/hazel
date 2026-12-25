@@ -532,9 +532,12 @@ let typ_is_constructor_expected = t =>
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
+  /* A filter's $e and $v stand for any expression or value: statics does not
+     look them up, so its co_ctx, the variables used, does not have them. */
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, co_ctx, _ }) =>
     let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+    Id.equal(entry.id, Id.invalid) || !CoCtx.has_any(co_ctx, [name])
+      ? None : Some(entry.id);
   /* A capitalized name may be a module's. As in Statics, the most recent
      binding of the name wins, whether of a constructor or a variable. */
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
