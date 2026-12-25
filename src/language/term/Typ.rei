@@ -617,10 +617,6 @@ let is_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (t => bool, t) => bool;
 
-/* The class of the atomic type that `ty`, a type of `ctx`, is, whether
-   written as itself, by an alias, or unfolded from a recursive type. */
-let is_ana_atom: (Ctx.t, t) => option(Atom.cls);
-
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;

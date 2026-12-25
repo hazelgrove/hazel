@@ -1094,7 +1094,7 @@ and uexp_to_info_map_core =
       let c =
         Operators.replace_literal(
           c,
-          Typ.is_ana_atom(ctx, ana),
+          MatchedTyp.atom(ctx, ana),
           ctx.use_mode,
         );
       switch (c) {
@@ -1430,7 +1430,7 @@ and uexp_to_info_map_core =
         | (None, _)
         | (_, Bool(_)) => (op, None)
         | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
-          switch (Typ.is_ana_atom(ctx, ana)) {
+          switch (MatchedTyp.atom(ctx, ana)) {
           | Some(Int | Nat | Float | SInt) as ana_cls => (
               Operators.replace_un_op_cls(op, ana_cls, None),
               None,
@@ -1443,7 +1443,7 @@ and uexp_to_info_map_core =
               Operators.replace_un_op_cls(
                 op,
                 None,
-                Typ.is_ana_atom(ctx, e_info.elab_syn_ty),
+                MatchedTyp.atom(ctx, e_info.elab_syn_ty),
               ),
               Some((e_info, e_elab, m)),
             );
@@ -4153,7 +4153,7 @@ and upat_to_info_map =
       let c =
         Operators.replace_literal(
           c,
-          Typ.is_ana_atom(ctx, ana),
+          MatchedTyp.atom(ctx, ana),
           ctx.use_mode,
         ); // Replace literal if necessary due to `use`
       switch (c) {
