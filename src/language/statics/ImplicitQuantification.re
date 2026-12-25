@@ -172,6 +172,12 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   | Var(_) => []
   };
 
+/* Whether a name, written where [ctx] is in scope, is a type variable that
+   nothing binds. */
+let is_free = (ctx: Ctx.t, name: string): bool =>
+  quantifiable(name)
+  && Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)));
+
 /* The free quantifiable type variables of [tys], in order of first
    occurrence, that neither [ctx] nor a binder inside the types binds. The
    type function in `f(Int)` and the module in `m.t` are not types, and are
@@ -186,11 +192,7 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | Var(a) =>
       switch (TyVar.as_written(a)) {
       | Some(name)
-          when
-            quantifiable(name)
-            && !mem(name, bound)
-            && !mem(name, found^)
-            && Option.is_none(Ctx.lookup_in_term(ctx, a)) =>
+          when is_free(ctx, name) && !mem(name, bound) && !mem(name, found^) =>
         found := [name, ...found^]
       | Some(_)
       | None => ()
@@ -1266,18 +1268,14 @@ let reads_the_same_without_poly =
   switch (split_implicit_poly(ty)) {
   | None => true
   | Some((tp, body)) =>
-    let bound = TPat.tyvars_of(tp);
     !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
-    && List.for_all(names(tp), ~f=name =>
-         Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
-       )
-    /* The type function of an alias can drop or reorder the variables. */
+    /* Read without the `poly`, the names that nothing binds are quantified. */
     && List.equal(
          TyVar.equal,
          List.filter(Typ.free_vars(body), ~f=x =>
-           List.mem(bound, x, ~equal=TyVar.equal)
+           is_free(ctx, TyVar.written(x))
          ),
-         bound,
+         TPat.tyvars_of(tp),
        )
     && List.for_all(beside, ~f=other =>
          switch (split_implicit_poly(other)) {
@@ -1285,7 +1283,7 @@ let reads_the_same_without_poly =
            List.equal(String.equal, names(tp), names(other_tp))
          | None => false
          }
-       );
+       )
   };
 };
 

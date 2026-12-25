@@ -767,7 +767,8 @@ Focused coverage lives in:
   and its display across inspector, results, stepper, and probes.
 - `test/Test_ImplicitQuantificationLaws.re` for its laws on random
   programs: a program means what it does with its quantifiers written out,
-  and hiding them gives the program back.
+  hiding them gives the program back, and a type shown without its `poly`
+  reads back as itself.
 - `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
   arguments: kinds, arity and kind errors, constructor instantiation,
   exhaustiveness, chained partial application, capture avoidance and

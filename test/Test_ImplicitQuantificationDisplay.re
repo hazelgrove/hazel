@@ -477,6 +477,12 @@ let g : a -> b -> ? = f in g|},
           {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
         );
         shows(
+          "with a variable in it that has no name there",
+          ~of_="g",
+          ["poly b ->"],
+          {|let f : Int -> (poly a -> a -> a) = fun _ -> fun x -> let g(y : b) = x in let h = g in x in 1|},
+        );
+        shows(
           "of a recursive function, in its definition",
           ~of_="f",
           ["poly a ->"],

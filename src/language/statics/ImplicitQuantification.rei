@@ -138,9 +138,10 @@ let is_implicit_typap: Exp.t => bool;
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
 /* Whether a type can be shown without its outermost implicit `poly`, if it has
-   one: the names it binds have no other meaning in [ctx], where the type is
-   shown (`a -> a` where `type a = Int`), the rest has them all in the same
-   order (`Int -> Int` has no `a`), nothing polymorphic is left (the
+   one: the names that rule 1 would quantify in the rest, in [ctx], where the type
+   is shown, are those it binds, in the same order (not so for `a -> a` where
+   `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a variable of an
+   implicit `typfun` that has no name there), nothing polymorphic is left (the
    `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
    first), and the types it is shown [beside] have an implicit `poly` with the
    same names in the same order (`a -> b -> a` and `b -> a -> b` take their
