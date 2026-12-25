@@ -94,18 +94,10 @@ module Laws = {
       ~labels=(_, fillings) => List.nth_exn(fillings, i),
     );
 
-  let rec product = (choices: list(list('a))): list(list('a)) =>
-    switch (choices) {
-    | [] => [[]]
-    | [xs, ...rest] =>
-      let rest = product(rest);
-      List.concat_map(xs, ~f=x => List.map(rest, ~f=xs => [x, ...xs]));
-    };
-
   /* Every way to put one of [fills] for each hole among a tuple's labels. No
      tuple has a name twice. */
   let fill_labels = (~fills: list(label), labels: list(label)) =>
-    product(List.map(labels, ~f=l => String.equal(l, "?") ? fills : [l]))
+    List.Cartesian_product.all(List.map(labels, ~f=l => String.equal(l, "?") ? fills : [l]))
     |> List.filter(~f=labels =>
          !
            List.contains_dup(
@@ -124,10 +116,10 @@ module Laws = {
     | Leaf(_)
     | Hole(_) => [p]
     | Node(mk, ps) =>
-      product(List.map(ps, ~f=label_fillings))
+      List.Cartesian_product.all(List.map(ps, ~f=label_fillings))
       |> List.map(~f=ps => Node(mk, ps))
     | Entries(labels, _, ps) =>
-      let pss = product(List.map(ps, ~f=label_fillings));
+      let pss = List.Cartesian_product.all(List.map(ps, ~f=label_fillings));
       List.concat_map(fill_labels(~fills=names, labels), ~f=labels =>
         List.map(pss, ~f=ps => Entries(labels, [], ps))
       );

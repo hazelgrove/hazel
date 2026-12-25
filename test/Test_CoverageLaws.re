@@ -75,13 +75,6 @@ let rec has_void = (ty: ty): bool =>
 
 let big = n => C.BigInt(Bigint.of_int(n));
 
-let product = (choices: list(list('a))): list(list('a)) =>
-  List.fold_right(choices, ~init=[[]], ~f=(heads, tails) =>
-    List.concat_map(heads, ~f=head =>
-      List.map(tails, ~f=tail => [head, ...tail])
-    )
-  );
-
 /* The values of [ty], as constraints without `Truth` or `Hole`. Of an infinite
    type, enough of them that each example made from the patterns of [gen_pat]
    stands for one. */
@@ -102,11 +95,11 @@ let rec values = (ty: ty): list(C.t) =>
   | List(ty) =>
     let elts = values(ty);
     List.concat_map([0, 1, 2, 3], ~f=n =>
-      product(List.init(n, ~f=_ => elts))
+      List.Cartesian_product.all(List.init(n, ~f=_ => elts))
       |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
     );
   | Tuple(entries) =>
-    product(List.map(entries, ~f=((_, ty)) => values(ty)))
+    List.Cartesian_product.all(List.map(entries, ~f=((_, ty)) => values(ty)))
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
