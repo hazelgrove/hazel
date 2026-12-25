@@ -64,14 +64,17 @@ module Make = (P: PARAMS) : Projector => {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, _ }: View.args(model, action)) =>
+  let view = ({ info, parent, status, _ }: View.args(model, action)) =>
     View.mk(
       Util.WebUtil.range(
-        ~attrs=[
-          Attr.on_input_js_of_ocaml((_, v) =>
-            parent(SetSyntax(put(info, v)))
-          ),
-        ],
+        ~attrs=
+          status.read_only
+            ? [Attr.disabled]
+            : [
+              Attr.on_input_js_of_ocaml((_, v) =>
+                parent(SetSyntax(put(info, v)))
+              ),
+            ],
         info |> get |> P.to_string,
       ),
     );

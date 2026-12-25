@@ -1017,12 +1017,75 @@ module Probes = {
     );
   };
 
+  /* Native HTML input projectors (checkbox, slider, textarea) must not remain
+     editable in a read-only cell: otherwise users can visually uncheck, drag,
+     or type into them while parent silently drops the updates, leaving the
+     rendered code diverged from the program. */
+  let native_input_projectors_are_read_only = () => {
+    let inputs_cell =
+      eval_cell(
+        "let a = ^^check(true) in let b = ^^slider(50) in let c = ^^text(\"hello\") in 1",
+      );
+    ProjectorView.ViewCache.clear();
+    let ed = view(~mode=Editable, ~did=ignore, inputs_cell);
+    ProjectorView.ViewCache.clear();
+    let ro = view(~mode=ReadOnly, ~did=ignore, inputs_cell);
+    let check_input = (name, ~selector, ~ro_selector) => {
+      let ed_el = H.select_first_exn(ed, ~selector);
+      let ro_el = H.select_first_exn(ro, ~selector);
+      check(
+        bool,
+        name ++ ": editable handles oninput",
+        true,
+        handles(ed_el, "oninput"),
+      );
+      check(
+        int,
+        name ++ ": editable is not disabled/readonly",
+        0,
+        List.length(H.select(ed, ~selector=ro_selector)),
+      );
+      check(
+        bool,
+        name ++ ": read-only omits oninput",
+        false,
+        handles(ro_el, "oninput"),
+      );
+      check(
+        int,
+        name ++ ": read-only is disabled/readonly",
+        1,
+        List.length(H.select(ro, ~selector=ro_selector)),
+      );
+    };
+    check_input(
+      "checkbox",
+      ~selector="input[type=checkbox]",
+      ~ro_selector="input[type=checkbox][disabled]",
+    );
+    check_input(
+      "slider",
+      ~selector="input[type=range]",
+      ~ro_selector="input[type=range][disabled]",
+    );
+    check_input(
+      "textarea",
+      ~selector="textarea.text-projector-input",
+      ~ro_selector="textarea.text-projector-input[readonly]",
+    );
+  };
+
   let tests = [
     test_case("the caret passes a projector", `Quick, passes_projector),
     test_case(
       "an open context menu renders no backdrop inside the editor",
       `Quick,
       context_menu_has_no_backdrop,
+    ),
+    test_case(
+      "native input projectors are disabled or readonly in a read-only cell",
+      `Quick,
+      native_input_projectors_are_read_only,
     ),
     test_case(
       "a read-only cell's probes take nothing",

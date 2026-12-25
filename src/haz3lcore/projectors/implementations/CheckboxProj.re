@@ -48,16 +48,20 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, _ }: View.args(model, action)) =>
+  let view = ({ info, parent, status, _ }: View.args(model, action)) =>
     View.mk(
       Node.input(
         ~attrs=
-          [
-            Attr.create("type", "checkbox"),
-            Attr.on_input_js_of_ocaml((_, _) =>
-              parent(SetSyntax(toggle(info)))
-            ),
-          ]
+          [Attr.create("type", "checkbox")]
+          @ (
+            status.read_only
+              ? [Attr.disabled]
+              : [
+                Attr.on_input_js_of_ocaml((_, _) =>
+                  parent(SetSyntax(toggle(info)))
+                ),
+              ]
+          )
           @ (info |> get ? [Attr.checked] : []),
         (),
       ),
