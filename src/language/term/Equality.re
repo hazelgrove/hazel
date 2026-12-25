@@ -937,7 +937,9 @@ let equality =
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* As [mod_item]; a `let` item binds nothing that a type can refer to. */
+  /* As [mod_item]; a `let` or `module` item binds nothing that a type can refer
+     to. A row `(C(_), _)` is for two different forms, which are never equal; a
+     new form is in no row until it has its own two. */
   and sig_item =
       (
         alphas_exp: Alphas.t(string),
@@ -970,6 +972,11 @@ let equality =
         (tp2, t2),
       )
     | (SigType(_, _), _) => None
+    | (SigModule(mp1), SigModule(mp2)) =>
+      mpat(~exp_alpha=false, alphas_exp, alphas_typ, mp1, mp2)
+      |> Option.is_some
+      |> binds_nothing
+    | (SigModule(_), _) => None
     };
   }
   and mpat =
