@@ -20,25 +20,8 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let perform = (z: Zipper.t, a: Action.t): result(Zipper.t, Action.Failure.t) => {
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let statics =
-    CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-  Perform.go(
-    ~settings,
-    ~statics,
-    ~syntax=CachedSyntax.init(z),
-    ~root=Sort.Exp,
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-  );
-};
-
 let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (perform(z, a)) {
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
@@ -46,7 +29,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
-    switch (perform(z, a)) {
+    switch (Test_Editing.perform_one(~settings, a, z)) {
     | Ok(z) => z
     | Error(err) =>
       Alcotest.failf(
