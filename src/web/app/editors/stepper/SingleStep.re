@@ -27,6 +27,34 @@ type action'('step) =
 type focus'('step) =
   |;
 
+/* A step's label. Names too long for it pop up over the steps below, on hover
+   or keyboard focus. */
+let justification_view = (kind: Transition.step_kind) => {
+  let text = WebUtil.Node.text(Transition.stepper_justification(kind));
+  switch (Transition.stepper_justification_vars(kind)) {
+  | [] => text
+  | vars =>
+    WebUtil.(
+      Node.div(
+        ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
+        [
+          span_c("substitutions-hint", [text]),
+          div_c(
+            "substitutions-popup",
+            [
+              div_c("substitutions-label", [Node.text("substituted")]),
+              ...List.map(
+                   ~f=x => div_c("substituted-var", [Node.text(x)]),
+                   vars,
+                 ),
+            ],
+          ),
+        ],
+      )
+    )
+  };
+};
+
 /* The methods in this file, like the other step files, are
    parameterized by a Stepper module that implements the
    stepper interface. This allows us to use steppers inside
@@ -143,37 +171,11 @@ module F =
         ~undo as _: option(Ui_effect.t(unit)),
         ~is_toplevel as _: bool,
         m: model,
-      ) => {
-    let kind =
-      m.evalobj
-      |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
-      |> EvaluatorStep.get_step_kind;
-    let text = WebUtil.Node.text(Transition.stepper_justification(kind));
-    switch (Transition.stepper_justification_vars(kind)) {
-    | [] => text
-    | vars =>
-      /* The substituted variables pop up over the steps below, on hover or
-         keyboard focus. */
-      WebUtil.(
-        Node.div(
-          ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
-          [
-            span_c("substitutions-hint", [text]),
-            div_c(
-              "substitutions-popup",
-              [
-                div_c("substitutions-label", [Node.text("substituted")]),
-                ...List.map(
-                     ~f=x => div_c("substituted-var", [Node.text(x)]),
-                     vars,
-                   ),
-              ],
-            ),
-          ],
-        )
-      )
-    };
-  };
+      ) =>
+    m.evalobj
+    |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
+    |> EvaluatorStep.get_step_kind
+    |> justification_view;
 
   let view_content =
       (

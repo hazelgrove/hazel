@@ -1,6 +1,7 @@
 open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
+module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Steps that substitute into a body (let, theorem, function and type
    application, fixpoint unrolling, case selection) record which names they
@@ -46,9 +47,56 @@ let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
   );
 };
 
+/* Every name is shown exactly once: in the line, or else in the popup that the
+   line's "..." stands for, which Tab reaches. */
+let names_shown_once =
+  QCheck.Test.make(
+    ~name="The view shows every name once, in the line or in the popup",
+    ~count=200,
+    QCheck.(
+      list_size(
+        Gen.int_range(0, 6),
+        string_size_of(Gen.int_range(1, 12), Gen.char_range('a', 'z')),
+      )
+    ),
+    names => {
+      let node =
+        Web.SingleStep.justification_view(LetBind(names))
+        |> H.unsafe_convert_exn;
+      let in_line =
+        List.is_empty(names)
+          ? "substitution"
+          : "substitution for " ++ String.concat(~sep=", ", names);
+      switch (node) {
+      | Text(line) => String.equal(line, in_line)
+      | Element(_) =>
+        String.equal(
+          H.inner_text(
+            H.select_first_exn(node, ~selector=".substitutions-hint"),
+          ),
+          "substitution for ...",
+        )
+        && List.equal(
+             String.equal,
+             List.map(
+               H.select(node, ~selector=".substituted-var"),
+               ~f=H.inner_text,
+             ),
+             names,
+           )
+        && String.is_substring(
+             H.to_string_html(node),
+             ~substring="tabindex=\"0\"",
+           )
+      | Widget => false
+      };
+    },
+  );
+
 let tests = (
   "Evaluator.StepSubstitution",
   [
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
     test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
         "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
