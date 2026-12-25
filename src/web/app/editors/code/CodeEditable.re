@@ -12,23 +12,6 @@ open Poly;
 
 module Model = CodeWithStatics.Model;
 
-/* Whether a plain arrow key toward `side` leaves the editor: the caret
- * is a bare caret (no selection) at the buffer's edge on that side. With
- * a selection, the arrow instead collapses it, so it must not escape
- * (e.g. a lone selected projector is at both edges). */
-let escapes_at_boundary = (side: Direction.t, z: Zipper.t): bool => {
-  let (l, r) = Siblings.neighbors(z.relatives.siblings);
-  let neighbor =
-    switch (side) {
-    | Left => l
-    | Right => r
-    };
-  Selection.is_empty(z.selection)
-  && z.caret == Outer
-  && z.relatives.ancestors == []
-  && Option.is_none(neighbor);
-};
-
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -647,6 +630,19 @@ module View = {
     | Action(Update.t)
     | Ignore;
 
+  /* Whether nothing is beside a bare caret on this side in the whole editor. */
+  let at_edge = (side: Direction.t, z: Zipper.t): bool => {
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
+    let neighbor =
+      switch (side) {
+      | Left => l
+      | Right => r
+      };
+    z.caret == Outer
+    && z.relatives.ancestors == []
+    && Option.is_none(neighbor);
+  };
+
   /* Navigation keys that hand focus out of the editor (escaping to a
    * neighboring cell, bouncing from end-of-line into a probe on the row,
    * or entering an adjacent keyboard-focusable projector) apply only from
@@ -666,7 +662,7 @@ module View = {
           alt: Up,
           _,
         }
-          when escapes_at_boundary(Left, z) =>
+          when at_edge(Left, z) =>
         Some(Escape(Left))
       | {
           key: D("ArrowRight" | "ArrowDown"),
@@ -676,7 +672,7 @@ module View = {
           alt: Up,
           _,
         }
-          when escapes_at_boundary(Right, z) =>
+          when at_edge(Right, z) =>
         Some(Escape(Right))
       /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
       | {

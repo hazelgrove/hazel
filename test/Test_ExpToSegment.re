@@ -3762,18 +3762,21 @@ let hole_operator_tests = (
             children: [],
           });
         let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* The tests run with a stack of 8 MB. A frame for each piece was too
-           much at 16,000 pairs. */
+        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
+           what a browser has at 2,000. */
         List.iter(
-          [(0, 50_000), (30, 50_000)],
+          [(0, 6_000), (30, 6_000)],
           ~f=((depth, n)) => {
-            let printed = strip_open_parens(~depth, pairs(n));
+            let printed = ref([]);
+            Test_LongSegments.on_a_browser_s_stack(() =>
+              printed := strip_open_parens(~depth, pairs(n))
+            );
             check(
               int,
               "every piece is printed, at one level",
               /* and the `x` and one `(` of `(x` */
               2 * n + depth + 2,
-              List.length(printed),
+              List.length(printed^),
             );
           },
         );

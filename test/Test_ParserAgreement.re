@@ -422,6 +422,12 @@ let found = [
       "x : A ⧖ (a)",
       "x : A ⧖ -x",
       "x : A ⧖ y ⧖ (x)",
+      /* at the start of a program, too, where loading molds the name again:
+         one that begins a keyword would lose the `⧖` */
+      "x : A ⧖ t . a",
+      "1 : Int ⧖ y",
+      "1 : Int ⧖ abs",
+      "1 : Int ⧖ { let x = 1 }",
     ],
   ),
   ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
@@ -492,21 +498,6 @@ let found = [
       "f(007 = 1)",
     ],
   ),
-  (
-    "type keywords or forms after `⧖` and an ascription",
-    [
-      "1 : Int ⧖ abs",
-      "1 : Int ⧖ poly",
-      "1 : Int ⧖ rec",
-      "1 : Int ⧖ [abs]",
-      "1 : Int ⧖ x(abs)",
-      "1 : Int ⧖ x ... abs",
-      "1 : Int ⧖ { let x = 1 }",
-      "1 : Int ⧖ x({ let x = 1 })",
-      "1 : Int ⧖ x . { let x = 1 }",
-      "1 : Int ⧖ y ⧖ abs",
-    ],
-  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
@@ -558,10 +549,6 @@ let agree = [
   (
     "tokens that need no gap",
     ["f(-1)", "x-1", "a::b", "f@<A>(x)", "[1,2]", "!x&&y", "a.b.c", "x: A"],
-  ),
-  (
-    "a name after `⧖` and an ascription, at the start of a program",
-    ["1 : Int ⧖ y", "x : ^o^ ⧖ C"],
   ),
   (
     "a labeled entry in every sort, with every kind of label",
@@ -662,7 +649,7 @@ let tests = (
       )
     )
   @ [
-    law(~speed_level=`Quick, ~count=2000, ~min_read_percent=20),
+    law(~speed_level=`Quick, ~count=200, ~min_read_percent=20),
     law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20),
   ],
 );

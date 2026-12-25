@@ -20,25 +20,8 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let perform = (z: Zipper.t, a: Action.t): result(Zipper.t, Action.Failure.t) => {
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let statics =
-    CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-  Perform.go(
-    ~settings,
-    ~statics,
-    ~syntax=CachedSyntax.init(z),
-    ~root=Sort.Exp,
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-  );
-};
-
 let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (perform(z, a)) {
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
@@ -46,7 +29,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
-    switch (perform(z, a)) {
+    switch (Test_Editing.perform_one(~settings, a, z)) {
     | Ok(z) => z
     | Error(err) =>
       Alcotest.failf(
@@ -109,6 +92,54 @@ let action_of = (n: int): Action.t => {
   | 8 => Move(Local(Right, ByChar))
   | _ => Destruct(Local(Left, ByChar))
   };
+};
+
+let select_of = (k: int): Action.t => {
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (k / 2 mod 4) {
+  | 0 => Select(All)
+  | 1 => Select(Resize(Local(d, ByToken)))
+  | 2 => Select(Resize(Local(d, ByChar)))
+  | _ => Select(Resize(Line(d)))
+  };
+};
+/* action_of's edits, and selecting, projecting and probing: for laws whose
+   domain includes projectors. */
+let wide_action_of = (n: int): Action.t => {
+  let k = n / 4;
+  switch (n mod 4) {
+  | 0 => select_of(k)
+  | 1 =>
+    switch (k mod 6) {
+    | 0 => Project(SetIndicated(Specific(Fold)))
+    | 1 => Project(SetIndicated(Specific(TextArea)))
+    | 2 => Project(RemoveIndicated)
+    | 3 => Probe(ToggleManual)
+    | 4 => Probe(ToggleAuto)
+    | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
+    }
+  | _ => action_of(k)
+  };
+};
+
+/* Edits of one of these programs: which, how many tokens from its end the
+   caret starts, and what each edit is drawn from. */
+let edits_of = (programs: array(string)) =>
+  QCheck.(
+    triple(
+      int_bound(Array.length(programs) - 1),
+      int_bound(24),
+      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+    )
+  );
+let edited =
+    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    : (list(Action.t), Zipper.t) => {
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+    @ List.concat_map(ns, ~f=edit);
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+  (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
@@ -192,21 +223,9 @@ let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
     ~count=800,
-    /* the program, how many tokens from its end the caret starts, and edits */
-    QCheck.(
-      triple(
-        int_bound(Array.length(label_programs) - 1),
-        int_bound(24),
-        list_size(Gen.int_range(1, 8), int_bound(1000000)),
-      )
-    ),
-    ((start, left, ns)) => {
-      let actions =
-        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-        @ List.concat_map(ns, ~f=label_edit);
-      let z =
-        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
-      let final = List.fold_left(~f=apply, ~init=z, actions);
+    edits_of(label_programs),
+    ((start, _, _) as case) => {
+      let (actions, final) = edited(label_programs, ~edit=label_edit, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. */
@@ -438,10 +457,10 @@ let typing_order_case = (before, inserted) =>
 /* Deleting any one character of `text` and typing it again, with the caret
    still there, holds the same segment as before. The caret is inside a token
    when the character is, as at the `n` of `end`. */
-let retyped_case = text =>
+let retyped_case = (~speed_level=`Quick, text) =>
   Alcotest.test_case(
     "each character retyped: " ++ text,
-    `Quick,
+    speed_level,
     () => {
       let typed = type_string(text, text);
       let segment = Zipper.unselect_and_zip(~erase_buffer=true);
@@ -588,7 +607,7 @@ let retyped_regressions = (
     deleted_in_an_unfinished_form,
   ]
   @ List.map(
-      ~f=retyped_case,
+      ~f=text => retyped_case(text),
       [
         "let m = {let a = 1; case a | b => c end; let d = 2} in m",
         "let m = {let f = if a then b else c; type t = Int} in m",
@@ -596,14 +615,21 @@ let retyped_regressions = (
         "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
         "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
         "let m : {let (a, c) : t; type t = Int -> t} = c in m",
-        "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
+        "case x | (a, b) => {let y = a; b} | c => d end",
         "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
         "of_alfa_exp let x = 1 in x end",
         "of_alfa_exp if a then b else c end",
         "of_alfa_typ a end",
         "of_alfa_pat x end",
       ],
+    )
+  @ [
+    /* long, and every character is an edit of all of it */
+    retyped_case(
+      ~speed_level=`Slow,
+      "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
     ),
+  ],
 );
 
 let replay_regressions = (
