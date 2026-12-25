@@ -177,10 +177,7 @@ let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
 let label_fits_after = (shape: Nib.Shape.t): bool =>
   switch (shape) {
   | Concave(left) =>
-    Language.Precedence.right_takes_operand(
-      ~left,
-      ~right=Language.Precedence.lab,
-    )
+    Precedence.right_takes_operand(~left, ~right=Precedence.lab)
   | Convex => false
   };
 
