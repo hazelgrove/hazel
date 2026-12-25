@@ -413,8 +413,6 @@ let key_tests =
         Test_HTMLProj.key_stopped_on(
           inline(slider("^^livelit(^pct(25))")),
           ~ctrl,
-          ~meta=false,
-          ~text_field=false,
         ),
       )
     )

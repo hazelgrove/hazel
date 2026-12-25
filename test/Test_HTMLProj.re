@@ -518,16 +518,17 @@ let commit_guard_tests = [
   ),
 ];
 
-/* Whether a keydown on the projector's box stops there, by the keys held
-   and whether its target is a text field. */
-let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
+/* Whether a keydown on box stops there, by whether Ctrl is held. The
+   target is never a text field; keep_keys asks only when Ctrl is held, so
+   the target is there for that row. */
+let key_stopped_on = (box: H.t, ~ctrl): bool => {
   let stopped = ref(false);
   let target =
     Js_of_ocaml.Js.Unsafe.obj([|
       (
         "matches",
         Js_of_ocaml.Js.Unsafe.inject(
-          Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js.bool(text_field)),
+          Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js.bool(false)),
         ),
       ),
     |]);
@@ -539,7 +540,6 @@ let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
     ~event_name="onkeydown",
     ~extra_fields=[
       field("ctrlKey", Js_of_ocaml.Js.bool(ctrl)),
-      field("metaKey", Js_of_ocaml.Js.bool(meta)),
       field("target", target),
       field(
         "stopPropagation",
@@ -550,31 +550,22 @@ let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
   stopped^;
 };
 
-let key_stopped = (~ctrl, ~meta, ~text_field): bool =>
-  key_stopped_on(
-    fst(boxed({|Div([], [Input([])])|})),
-    ~ctrl,
-    ~meta,
-    ~text_field,
-  );
+/* The same, on the projector's box. */
+let key_stopped = (~ctrl): bool =>
+  key_stopped_on(fst(boxed({|Div([], [Input([])])|})), ~ctrl);
 
 /* Only that the box carries HazelDOM.keep_keys; which keys it keeps is
    tested in Test_HazelDOM. A plain key stays; undo on a control reaches
    the editor. */
-let key_table: list((string, bool, bool, bool, bool)) = [
-  ("a plain key", false, false, false, true),
-  ("Ctrl+Z on a control", true, false, false, false),
+let key_table: list((string, bool, bool)) = [
+  ("a plain key", false, true),
+  ("Ctrl+Z on a control", true, false),
 ];
 
 let key_tests =
-  List.map(key_table, ~f=((name, ctrl, meta, text_field, stays)) =>
+  List.map(key_table, ~f=((name, ctrl, stays)) =>
     test_case(name, `Quick, () =>
-      check(
-        bool,
-        "stays in the box",
-        stays,
-        key_stopped(~ctrl, ~meta, ~text_field),
-      )
+      check(bool, "stays in the box", stays, key_stopped(~ctrl))
     )
   );
 
