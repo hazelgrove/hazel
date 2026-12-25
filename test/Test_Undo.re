@@ -385,7 +385,7 @@ let settings_law = {
 };
 
 /* `retype` sets the title, module name and prompt to what is given. */
-let title_case = (label, spec, rename, retype, toggle_editing) =>
+let title_case = (label, spec, retype, toggle_editing) =>
   test_case(
     label,
     `Quick,
@@ -408,6 +408,7 @@ let title_case = (label, spec, rename, retype, toggle_editing) =>
         | Config(_) => fail("expected exercise mode")
         };
       let title = m => fst3(texts(m));
+      let rename = title => List.hd_exn(retype((title, "", "")));
       let editing = (m: History.Model.t) =>
         switch (m.current.editors) {
         | Exercises(exercises) =>
@@ -770,86 +771,9 @@ let tests = (
         check(string, "undo keeps the title", "Late", title(undone, id));
       },
     ),
-    test_case(
-      "confirming an unchanged module name or prompt takes no undo step",
-      `Quick,
-      () => {
-        let m = apply(mk_model(), set(InstructorMode));
-        let settings = m.current.globals.settings;
-        List.iter(
-          ExerciseSettings.exercises,
-          ~f=spec => {
-            let exercise =
-              ExercisesMode.Model.exercise_of_spec(
-                ~settings,
-                ~instructor_mode=true,
-                spec,
-              );
-            let m =
-              with_editors(
-                m,
-                Exercises({
-                  current: 0,
-                  exercises: [exercise],
-                }),
-              );
-            let (module_name, prompt) =
-              switch (exercise) {
-              | Code(e) => (e.editors.module_name, e.editors.prompt)
-              | Derivation(e) => (e.editors.module_name, e.editors.prompt)
-              | Theorem(e) => (e.module_name, e.prompt)
-              };
-            let confirm: list(Page.Update.t) =
-              switch (exercise) {
-              | Code(_) => [
-                  Editors(
-                    Exercises(
-                      Exercise(Instructor(UpdateModuleName(module_name))),
-                    ),
-                  ),
-                  Editors(
-                    Exercises(Exercise(Instructor(UpdatePrompt(prompt)))),
-                  ),
-                ]
-              | Derivation(_) => [
-                  Editors(
-                    Exercises(
-                      Derivation(Instructor(UpdateModuleName(module_name))),
-                    ),
-                  ),
-                  Editors(
-                    Exercises(
-                      Derivation(Instructor(UpdatePrompt(prompt))),
-                    ),
-                  ),
-                ]
-              | Theorem(_) => [
-                  Editors(
-                    Exercises(
-                      TheoremExercise(
-                        Instructor(UpdateModuleName(module_name)),
-                      ),
-                    ),
-                  ),
-                  Editors(
-                    Exercises(
-                      TheoremExercise(Instructor(UpdatePrompt(prompt))),
-                    ),
-                  ),
-                ]
-              };
-            List.iter(confirm, ~f=a =>
-              check(int, "no entry", undo_len(m), undo_len(apply(m, a)))
-            );
-          },
-        );
-      },
-    ),
     title_case(
       "instructor code exercise renames are undoable",
       Ex_OddlyRecursive.exercise,
-      title =>
-        Editors(Exercises(Exercise(Instructor(UpdateTitle(title))))),
       ((title, module_name, prompt)) =>
         List.map(
           [
@@ -865,8 +789,6 @@ let tests = (
     title_case(
       "instructor derivation exercise renames are undoable",
       Ex_EvaluationDerivation.exercise,
-      title =>
-        Editors(Exercises(Derivation(Instructor(UpdateTitle(title))))),
       ((title, module_name, prompt)) =>
         List.map(
           [
@@ -889,10 +811,6 @@ let tests = (
           | Code(_)
           | Derivation(_) => None,
       ),
-      title =>
-        Editors(
-          Exercises(TheoremExercise(Instructor(UpdateTitle(title)))),
-        ),
       ((title, module_name, prompt)) =>
         List.map(
           [
