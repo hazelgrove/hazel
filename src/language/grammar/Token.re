@@ -187,10 +187,7 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
-  let s =
-    s
-    |> StringUtil.replace(regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let escaped = ref(false);
@@ -382,7 +379,7 @@ let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
 let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
+  if (String.is_prefix(t, ~prefix=">")) {
     /* This case is necessary due to the ambiguity between operators
      * beginning with `>` and `>` as closing delimiter for type ap;.
      * e.g. `map@<a>==1 has an ambiguous lex otherwise*/

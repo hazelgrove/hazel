@@ -27,3 +27,6 @@ let of_text:
     string
   ) =>
   option(Segment.t);
+/* A parsed segment as typing its text at `place` would give it, or None if that
+   has other tokens. */
+let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);
