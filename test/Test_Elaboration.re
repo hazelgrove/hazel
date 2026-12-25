@@ -1890,10 +1890,50 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* What says more than it has to is cast where it is kept, as that says what it
+     is, and not where it is only taken (StaticsBase.ascribe_parts). So with an
+     entry of a tuple. */
+  let passed_on =
+    test_case(
+      "An argument that says more than it has to is cast where it is kept",
+      `Quick,
+      () => {
+        let argument = (~of_) => {
+          let rec find = (e: Exp.t) =>
+            switch (e.term) {
+            | Let(_, _, e) => find(e)
+            | Ap(_, _, arg) => QCheck_Util.show_core_exp(arg)
+            /* Not the program that is meant */
+            | _ => fail("no application")
+            };
+          find(dhexp_of_uexp(parse_exp(of_)));
+        };
+        check(
+          string,
+          "of a function",
+          "(l, v:Int)",
+          argument(
+            ~of_=
+              "let f : ([?], Int) -> Int = fun _ -> 1 in let v : ? = 1 in let l = [1] in f(l, v)",
+          ),
+        );
+        check(
+          string,
+          "of a constructor",
+          "(l:[?], v:Int)",
+          argument(
+            ~of_=
+              "type S = + C([?], Int) in let v : ? = 1 in let l = [1] in C(l, v)",
+          ),
+        );
+      },
+    );
+
   let tests =
     no_alias_in_any_elaboration
     @ alias_tests
     @ [
+      passed_on,
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),

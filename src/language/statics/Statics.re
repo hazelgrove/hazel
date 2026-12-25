@@ -105,8 +105,8 @@ let cast_in_program =
         d,
         ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
       ]
-    /* ascribe_argument and ascribe_element go into these only: any other term
-       is as it was, or has the cast around it. */
+    /* ascribe_parts goes into these only: any other term is as it was, or has
+       the cast around it. */
     | _ => []
     };
   let casted = cast(d, t);
@@ -2287,7 +2287,7 @@ and uexp_to_info_map_core =
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           let (arg_elab, m) =
             cast_in_program(
-              (d, t) => ascribe_argument_of(ctx, ~fn=fn_elab, d, t, ty_in),
+              ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
               arg_elab,
               arg.elab_syn_ty,
               m,
@@ -2498,7 +2498,7 @@ and uexp_to_info_map_core =
                     Exp.is_deferral(arg.user_term)
                       ? (elab, m)
                       : cast_in_program(
-                          (d, t) => ascribe_argument(ctx, d, t, ty_in),
+                          ascribe_argument(ctx, ty_in),
                           elab,
                           arg.elab_syn_ty,
                           m,
