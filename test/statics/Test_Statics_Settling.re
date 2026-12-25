@@ -1283,7 +1283,7 @@ let tests = (
     marked_once(
       "A nullary constructor of the expected family, applied, is marked once",
       "type T(a) = N + S(a) in let x : T(Int) = N(3) in 1",
-      "N takes no argument",
+      "Constructor N takes no argument",
     ),
     marked_once(
       "A nullary constructor of the matched sum, applied, is marked once",
