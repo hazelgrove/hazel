@@ -121,34 +121,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | ModuleExp(_) => false
   };
 
-/* Whether a type is just a name, possibly parenthesized or projected. As
-   the head of a type application (`f` in `f(Int)`) it names a type
-   function, and before a dot (`m` in `m.t`) a module, not a type. */
-let rec is_name = (f: Typ.t): bool =>
-  switch (f.term) {
-  | Var(_) => true
-  | Parens(t)
-  | Projector(_, t) => is_name(t)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | List(_)
-  | Arrow(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
-
 /* The annotations of a pattern, left to right. */
 let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
@@ -178,68 +150,15 @@ let is_free = (ctx: Ctx.t, name: string): bool =>
   quantifiable(name)
   && Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)));
 
-/* The free quantifiable type variables of [tys], in order of first
-   occurrence, that neither [ctx] nor a binder inside the types binds. The
-   type function in `f(Int)` and the module in `m.t` are not types, and are
-   left alone, as are expressions inside types. So is a signature: each of its
-   `let` lines quantifies its own (resolve_written), and a name that nothing
-   binds in one of its `type` members is an error there. */
-let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
-  let found = ref([]);
-  let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
-  let rec go = (bound, ty: Typ.t) =>
-    switch (ty.term) {
-    | Var(a) =>
-      switch (TyVar.as_written(a)) {
-      | Some(name)
-          when is_free(ctx, name) && !mem(name, bound) && !mem(name, found^) =>
-        found := [name, ...found^]
-      | Some(_)
-      | None => ()
-      }
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | ProofOf(_)
-    | Sig(_) => ()
-    | List(t)
-    | Parens(t)
-    | Projector(_, t) => go(bound, t)
-    | ProdProjection(t, _) =>
-      if (!is_name(t)) {
-        go(bound, t);
-      }
-    | Arrow(t1, t2)
-    | ProdExtension(t1, t2) =>
-      go(bound, t1);
-      go(bound, t2);
-    | TypParamAp(f, arg) =>
-      if (!is_name(f)) {
-        go(bound, f);
-      };
-      go(bound, arg);
-    | TypTuple(ts) => List.iter(~f=go(bound), ts)
-    | Prod(entries) =>
-      List.iter(entries, ~f=entry => go(bound, TupleEntry.value(entry)))
-    | Sum(variants) =>
-      List.iter(
-        ~f=
-          fun
-          | ConstructorMap.Variant(_, _, Some(t))
-          | BadEntry(t) => go(bound, t)
-          | Variant(_, _, None) => (),
-        variants,
-      )
-    | Poly(tp, t)
-    | TypAbs(tp, t)
-    | Rec(tp, t) =>
-      go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
-    };
-  List.iter(~f=go([]), tys);
-  List.rev(found^);
-};
+/* The type variables that [tys] quantify where [ctx] is in scope, in order of
+   first occurrence. Each `let` line of a signature quantifies its own
+   (resolve_written), and a name that nothing binds in one of its `type` members
+   is an error there. */
+let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) =>
+  List.concat_map(tys, ~f=Typ.free_vars(~types_only=true))
+  |> List.filter_map(~f=TyVar.as_written)
+  |> List.filter(~f=is_free(ctx))
+  |> ListUtil.dedup_f(String.equal);
 
 /* A binder list for [names], with implicit ids derived from [seed]: a
    single `Var` or a `Tuple` of them, as a written `poly a, b` parses. */
@@ -1272,7 +1191,7 @@ let reads_the_same_without_poly =
     /* Read without the `poly`, the names that nothing binds are quantified. */
     && List.equal(
          TyVar.equal,
-         List.filter(Typ.free_vars(body), ~f=x =>
+         List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
            is_free(ctx, TyVar.written(x))
          ),
          TPat.tyvars_of(tp),

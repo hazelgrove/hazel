@@ -159,7 +159,9 @@ let info_ids: t => list(Id.t);
 /* A product entry labeled by statics rather than written by the user */
 let labeled_entry: (LabeledTuple.label, t) => TupleEntry.t(t);
 
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* See TypWalk.free_vars. */
+let free_vars:
+  (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;

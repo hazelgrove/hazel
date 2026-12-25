@@ -131,10 +131,16 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
    reorders them and one without any. */
 let alias_declarations = "type Const(x, y) = x; type Swap(x, y) = (y, x); type T = Int";
 
+/* In an ill-typed program the names can start with one of these, which nothing
+   binds: `gone.Const` has a module and `goneConst` a type function that is not
+   there, and neither is a variable to quantify. */
+let unbound = ["gone.", "gone"];
+
 /* One use of them, each named after [prefix]; [t2] is dropped or comes first. */
 let const = (prefix, t1, t2) => Alias(prefix ++ "Const", [t1, t2], t1);
 let gen_alias = (prefix, gen: Gen.t(typ), rs): typ =>
-  switch (Gen.int_bound(2, rs)) {
+  /* `goneT` would be a variable. */
+  switch (Gen.int_bound(String.equal(prefix, "gone") ? 1 : 2, rs)) {
   | 0 =>
     let t = gen(rs);
     const(prefix, t, gen(rs));
@@ -1129,15 +1135,15 @@ and gen_args = (~ill, counter, env, fuel, args, params, rs): src =>
 /* A module whose signature's lines quantify, and a use of each. An item may
    quantify variables of its own. No two of the names are the same, as an
    item's `a` is not its line's. */
-let gen_module = (~ill, counter, fuel, rs): (src, list(src)) => {
+let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
   /* The module's own aliases, or those from outside. */
   let env =
     Gen.bool(rs)
       ? {
-        ...empty_env,
+        ...outside,
         aliases: "",
       }
-      : empty_env;
+      : outside;
   let aliases = env.aliases;
   let members = String.is_empty(aliases) ? [same(alias_declarations)] : [];
   let names = rs =>
@@ -1212,7 +1218,7 @@ let gen_module = (~ill, counter, fuel, rs): (src, list(src)) => {
       ~f=((p, (params, _) as s)) => {
         let quantified = vars(typ_of(s));
         let args =
-          gen_typ_args(~aliases=empty_env.aliases, quantified, fuel, rs);
+          gen_typ_args(~aliases=outside.aliases, quantified, fuel, rs);
         /* The module's own aliases have no name out here. */
         let params = List.map(params, ~f=expand);
         let use = (env, rs) =>
@@ -1220,7 +1226,7 @@ let gen_module = (~ill, counter, fuel, rs): (src, list(src)) => {
             same("M." ++ p ++ "@<" ++ print_typ_args(args) ++ ">"),
             gen_args(~ill, counter, env, fuel, args, params, rs),
           ]);
-        gen_where_taken(counter, empty_env, quantified, use, rs);
+        gen_where_taken(counter, outside, quantified, use, rs);
       },
     ),
   );
@@ -1230,12 +1236,19 @@ let gen_program = (~ill): Gen.t(src) =>
   rs => {
     let counter = ref(0);
     let fuel = 2 + Gen.int_bound(14, rs);
+    let env =
+      ill && Gen.int_bound(2, rs) == 0
+        ? {
+          ...empty_env,
+          aliases: Gen.oneof_list(unbound, rs),
+        }
+        : empty_env;
     let (definition, uses) =
       Gen.int_bound(2, rs) == 0
-        ? gen_module(~ill, counter, fuel, rs)
+        ? gen_module(~ill, counter, env, fuel, rs)
         : {
           let (definition, use, _) =
-            gen_definition(~ill, counter, empty_env, fuel, rs);
+            gen_definition(~ill, counter, env, fuel, rs);
           (definition, [use]);
         };
     cat([
