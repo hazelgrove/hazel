@@ -134,22 +134,30 @@ type step_kind =
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
-   invisible (Administrative). Administrative steps with `may_delegate`
-   can rebuild a redex under its own id (rewrap here; fast_copy in
-   Ascriptions), re-evaluating user syntax as a CONTINUATION of its
-   enclosing observation span rather than a fresh event (at most one
-   open span per (id, call-stack) key — see
-   Evaluator.eval_3_record_probe_sample).
+   invisible (Administrative). Administrative steps can rebuild a redex
+   under its own id (rewrap here; fast_copy in Ascriptions), re-evaluating
+   user syntax as a CONTINUATION of its enclosing observation span rather
+   than a fresh event (at most one open span per (id, call-stack) key — see
+   Evaluator.eval_3_record_probe_sample). `again` says what of the user's
+   is then evaluated a second time.
 
    Distinct from should_hide_step_kind below: that is a display
    preference (e.g. Conditional is hideable but Proper); provenance is
    semantics. Kind granularity: a kind can cover several rules, so
-   may_delegate marks kinds ANY of whose rules can produce same-id
-   re-evaluation. */
+   its `again` is the most that ANY of its rules re-evaluates. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type again =
+  | Nothing
+  | Redex
+  /* and its function and arguments, which are values by then: applying a
+     partial application, or a function through its type, or casting the
+     argument of a stuck call to show labels */
+  | Redex_and_operands;
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
-  | Administrative({may_delegate: bool});
+  | Administrative(again);
 
 let provenance_of_kind: step_kind => provenance =
   fun
@@ -182,10 +190,10 @@ let provenance_of_kind: step_kind => provenance =
   | MarkIncomparable
   | RecordTheorem
   | RemoveParens
-  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
+  | RemoveExplicitNonlabel => Administrative(Nothing)
+  | Ascription => Administrative(Redex)
   | DeferredAp
-  | Ascription
-  | AscriptionAp => Administrative({ may_delegate: true });
+  | AscriptionAp => Administrative(Redex_and_operands);
 
 type rule =
   | Step({

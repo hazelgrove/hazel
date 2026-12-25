@@ -74,10 +74,8 @@ module Eval = Transition(EvaluatorEVMode);
 type delegations = {
   /* the redexes, whose spans are open; only those that are probe targets */
   redexes: list(Id.t),
-  /* applying a partial application, or a function through its type, or casting
-     the argument of a stuck call to show labels: the function and the
-     arguments, all of them evaluated, are evaluated again as those of the
-     rebuilt call */
+  /* the redex's function and arguments, all of them evaluated, are evaluated
+     again as those of the rebuilt call (Transition.Redex_and_operands) */
   operands: bool,
 };
 
@@ -297,22 +295,22 @@ let rec evaluate =
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
         phys_equal(call_stack, outer_stack) ? delegations : no_delegations;
-      let delegations =
-        switch (Option.map(~f=provenance_of_kind, kind)) {
-        | Some(Administrative({ may_delegate: true }))
-            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => {
+      let with_redex =
+        Id.Map.mem(eval_info.targets, DHExp.rep_id(exp))
+          ? {
             ...delegations,
             redexes: [DHExp.rep_id(exp), ...delegations.redexes],
           }
-        | _ => delegations
-        };
+          : delegations;
       let delegations =
-        switch (kind) {
-        | Some(DeferredAp | AscriptionAp) => {
-            ...delegations,
+        switch (Option.map(~f=provenance_of_kind, kind)) {
+        | None
+        | Some(Proper | Administrative(Nothing)) => delegations
+        | Some(Administrative(Redex)) => with_redex
+        | Some(Administrative(Redex_and_operands)) => {
+            ...with_redex,
             operands: true,
           }
-        | _ => delegations
         };
       Trampoline.Next(
         () =>
