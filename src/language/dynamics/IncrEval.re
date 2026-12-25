@@ -148,8 +148,8 @@ let copy_descendant_entries =
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
  * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
- * (to paint a reuse prediction). */
+ * frozen debug tint (to paint a reuse prediction); the pending-eval worklist
+ * drops settled ids with newly_finished_ids. */
 let visible_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
   let collect_subtree = (root: Exp.t): unit => {
