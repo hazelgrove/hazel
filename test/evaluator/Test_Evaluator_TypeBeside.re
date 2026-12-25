@@ -230,6 +230,66 @@ let tests = (
       ],
     ),
     gives(
+      "In a function that is told its argument's type",
+      [
+        (
+          "let f : $ -> Bool = fun y -> y == x in "
+          ++ "case f :: [fun z -> z == S((1, true))] | _ :: g :: _ => g(x) | _ => false end",
+          "true",
+        ),
+      ],
+    ),
+    gives(
+      ~marks=1,
+      "An error in such a function",
+      [
+        (
+          "let f : $ -> Bool = fun _ -> true in let _ = f :: [fun z -> z == S(\"hi\")] in 0",
+          "0",
+        ),
+      ],
+    ),
+    /* With a type W that has a parameter too, and one that has none */
+    test_case("In a constructor's argument that is told its type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "$ -> Bool",
+            "let h : & = K(fun y -> y == x) in "
+            ++ "case [h, K(fun z -> z == S((1, true)))] | [_, K(g)] => g(x) | _ => false end",
+            "true",
+          ),
+          /* 1 and 2 are Ints where nothing is expected of them. */
+          (
+            "[(Float, ?)]",
+            "let r = 2.5 in let y : & = K([]) in "
+            ++ "case [y, K([(1, x), (r, x), (2, S((1, true)))])] | [_, K([_, _, (_, s)])] => s | _ => N end",
+            labeled,
+          ),
+        ],
+        ~f=((argument, src, result)) =>
+        List.iter(
+          [true, false],
+          ~f=parameter => {
+            let (def, ty) =
+              parameter
+                ? ("type W(t) = + K(t) in ", "W(" ++ argument ++ ")")
+                : ("type W = + K(" ++ argument ++ ") in ", "W");
+            let ty_of_x = parameter ? "O((a=Int, b=Bool))" : "O";
+            let src =
+              written(~parameter, src)
+              |> String.substr_replace_first(
+                   ~pattern="let x",
+                   ~with_=def ++ "let x",
+                 )
+              |> String.substr_replace_all(~pattern="&", ~with_=ty)
+              |> String.substr_replace_all(~pattern="$", ~with_=ty_of_x);
+            check(pair(int, string), src, (0, result), outcome(src));
+          },
+        )
+      )
+    ),
+    gives(
       "Patterns",
       [
         ("case x | S((p, _)) => p | N => 0 end", "1"),
