@@ -7585,12 +7585,22 @@ let fold_tests = [
     () => {
       let folded =
         perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
-      let cut = Action.Destruct(Local(Right, ByChar));
+      let delete = Action.Destruct(Local(Right, ByChar));
       let left = Action.Select(Resize(Local(Left, ByChar)));
       let folds = (name, expected, acts) =>
         check(bool, name, expected, has_fold(perform(folded, acts)));
-      folds("cut from its edge", true, [left, left, left, left, cut]);
-      folds("delete at its edge", true, mv_l(4) @ [cut]);
+      let selected = [left, left, left, left];
+      folds("cut from its edge", true, selected @ [Cut]);
+      check(
+        string,
+        "only the cut text is gone",
+        "^^fold(t)",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(folded, selected @ [Cut])),
+        ),
+      );
+      folds("delete a selection from its edge", true, selected @ [delete]);
+      folds("delete at its edge", true, mv_l(4) @ [delete]);
       folds(
         "backspace at its edge",
         false,
