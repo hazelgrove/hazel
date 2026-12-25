@@ -114,7 +114,6 @@ let sort_plate(c) =
       `derivation` = wash(p.`success`, 0.82, 0.67),
       `locked-cell` = role.`frame-border`,
       # findable aliases; each defaults to its place in the ramp #
-      `string` = p.`attention-4`,
       `comment` = p.`success-muted`,
       `selection` = p.`attention-2`,
       # the hues a token cycles through while an LLM is filling it, at #
@@ -273,6 +272,7 @@ let light =
       `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
       `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
+      `string` = ^^color(Oklch(74., 0.18, 72.)),
       `error-1` = ^^color(Oklch(85., 0.1, 30.)),
       `error-2` = ^^color(Oklch(60., 0.3, 30.)),
       `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -354,6 +354,7 @@ let dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(32., 0.09, 169.5)),
       `attention-3` = ^^color(Oklch(45., 0.15, 95.)),
       `attention-4` = ^^color(Oklch(65., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(40., 0.1, 30.)),
       `error-2` = ^^color(Oklch(55., 0.25, 30.)),
       `error-3` = ^^color(Oklch(70., 0.3, 30.)),
@@ -404,6 +405,8 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
+      # high contrast: darker than in the other schemes #
+      `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
       `error-3` = ^^color(Oklch(28., 0.28, 30.)),
@@ -457,6 +460,7 @@ let contrast_dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(38., 0.13, 169.5)),
       `attention-3` = ^^color(Oklch(75., 0.16, 95.)),
       `attention-4` = ^^color(Oklch(88., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(30., 0.14, 30.)),
       `error-2` = ^^color(Oklch(70., 0.2, 30.)),
       `error-3` = ^^color(Oklch(80., 0.15, 30.)),
