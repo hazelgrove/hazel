@@ -134,7 +134,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | CtrExtraArg(name) => prn("%s takes no argument", name)
+  | CtrExtraArg(name) => prn("Constructor %s takes no argument", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
