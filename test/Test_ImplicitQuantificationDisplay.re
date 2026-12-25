@@ -452,6 +452,30 @@ let g : a -> b -> ? = f in g|},
           ["poly b ->"],
           {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
         );
+        shows(
+          "a variable dropped by a module's alias",
+          ~of_="g",
+          ["poly a ->"],
+          {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
+        );
+        shows(
+          "a variable dropped by a signature's alias",
+          ~of_="g",
+          ["poly a ->"],
+          {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
+        );
+        shows(
+          "a variable dropped by a local alias",
+          ~of_="f",
+          ["poly a ->"],
+          {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in f|},
+        );
+        shows(
+          "variables reordered by a module's alias",
+          ~of_="g",
+          ["poly a, b ->"],
+          {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
+        );
         /* In a definition, the names are those of its own `typfun`. */
         let definition = (msg, expected, src) =>
           check(
