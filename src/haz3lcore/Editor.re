@@ -149,37 +149,6 @@ module Update = {
       (state, syntax);
     };
 
-  let should_pend_tydi =
-      (~settings: Language.CoreSettings.t, ~a: Action.t, z: Zipper.t): bool =>
-    settings.assist
-    && settings.statics
-    && Action.is_edit(a)
-    && (
-      switch (a) {
-      | Buffer(Clear | Set(LLM(_)))
-      | Copy
-      | Move(_)
-      | Select(_)
-      | Unselect(_) => false
-      | Buffer(Accept | Set(TyDi))
-      | Reparse
-      | Paste(_)
-      | Cut
-      | Project(_)
-      | Destruct(_)
-      | Insert(_)
-      | Put_down
-      | ApplyCompletion(_)
-      | Introduce
-      | Probe(_)
-      | Format(_)
-      | AdjustIndent(_, _)
-      | ToggleLineComment
-      | Structural(_) => true
-      }
-    )
-    && TyDi.can_offer(z);
-
   let update =
       (
         ~settings: Language.CoreSettings.t,
@@ -217,7 +186,11 @@ module Update = {
         zipper,
       },
       syntax,
-      tydi_pending: should_pend_tydi(~settings, ~a, zipper),
+      tydi_pending:
+        settings.assist
+        && settings.statics
+        && Action.is_edit(a)
+        && TyDi.can_offer(zipper),
     };
   };
 
