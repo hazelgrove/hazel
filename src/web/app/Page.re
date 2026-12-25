@@ -331,6 +331,7 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      WorkerClient.cancel();
       Export.import_all(
         ~import_log,
         data,

@@ -419,6 +419,7 @@ module Update = {
       };
     | (_, Derivation(_)) => model |> raise_invalid_action
     | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
+      WorkerClient.cancel();
       /* Rebuild the current exercise from its registered spec, whatever
          its kind. `exercises` is index-aligned with
          `ExerciseSettings.exercises` (see `Model.unpersist`). */

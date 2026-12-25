@@ -54,6 +54,7 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
+        WorkerClient.cancel();
         let of_data = (data: string): list((float, History.Update.t)) =>
           Export.import_just_log(data)
           |> Sexplib.Sexp.of_string

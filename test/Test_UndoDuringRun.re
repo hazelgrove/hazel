@@ -331,5 +331,70 @@ let tests = (
         );
       })
     ),
+    /* Deleting a mutant whose key is in flight must cancel the old request so
+       WorkerClient.supersede does not carry the deleted mutant into the next
+       batch. */
+    test_case(
+      "Deleting a running mutant does not carry its key into the next request",
+      `Quick,
+      () =>
+      with_page((page, ~run, ~finish) => {
+        act(page, Globals(Set(InstructorMode)));
+        act(page, Editors(SwitchMode(Exercises)));
+        finish();
+        act(
+          page,
+          Editors(Exercises(Exercise(Instructor(AddBuggyImplementation)))),
+        );
+        run(1);
+        let keys_before =
+          switch (WorkerClient.latest_request^) {
+          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
+          | None => fail("expected in-flight request after add mutant")
+          };
+        let n_mutants =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Code(ex) => List.length(ex.cells.hidden_bugs)
+            | Derivation(_)
+            | Theorem(_) => fail("not a code exercise")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        let last_key =
+          CodeExercise.key_for_statics(HiddenBugs(n_mutants - 1));
+        check(
+          bool,
+          "added mutant is in flight",
+          true,
+          List.mem(keys_before, last_key, ~equal=String.equal),
+        );
+        act(
+          page,
+          Editors(
+            Exercises(
+              Exercise(
+                Instructor(DeleteBuggyImplementation(n_mutants - 1)),
+              ),
+            ),
+          ),
+        );
+        let keys_after =
+          switch (WorkerClient.latest_request^) {
+          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
+          | None => []
+          };
+        check(
+          bool,
+          "deleted mutant key is no longer in flight",
+          false,
+          List.mem(keys_after, last_key, ~equal=String.equal),
+        );
+      })
+    ),
   ],
 );
