@@ -189,6 +189,26 @@ let note_tests = [
       );
     },
   ),
+  notes_test(
+    "A pattern with some labels, and a module that is written out",
+    "let (y=m, n) = (A, { type T = String; let x : T = \"hi\" }) in",
+    [("m", a), ("n", None)],
+  ),
+  notes_test(
+    "A pattern with some labels, and a hole",
+    "let (y=m, n) = (A, ?) in",
+    [("m", a), ("n", None)],
+  ),
+  notes_test(
+    "A pattern with some labels, against a tuple with others",
+    "let (n, m, y=k) = (y=1, A, A.Inner) in",
+    [("n", a), ("m", inner), ("k", None)],
+  ),
+  notes_test(
+    "A label twice",
+    "let (x=m, x=n) = (x=A, x=A.Inner) in",
+    [("m", None), ("n", None)],
+  ),
 ];
 
 let canonical_tests = [
@@ -223,4 +243,258 @@ let canonical_tests = [
   ),
 ];
 
-let tests = ("Statics.ModuleNames", note_tests @ canonical_tests);
+/* ==================== Laws ==================== */
+
+/* Tuples with a module among the entries, taken apart by patterns with labels:
+   in another order, and with some of the labels left out or others put in. */
+
+type value =
+  /* An expression, of one entry. */
+  | One(string)
+  | Entries(list((option(string), value)));
+type pattern =
+  | Name(string)
+  | Patterns(list((option(string), pattern)));
+
+/* Each module has an `id` of its own, by which a value of it is told from one of
+   another with the same types. Those with a name have the first. */
+let named_modules = ["A", "B", "C"];
+let written_out = (~id, ~ty, ~x) =>
+  Printf.sprintf("{ type T = %s; let x : T = %s; let id = %d }", ty, x, id);
+let definitions =
+  [("A", "Int", "1"), ("B", "String", "\"hi\""), ("C", "Int", "1")]
+  |> List.mapi(~f=(id, (name, ty, x)) =>
+       Printf.sprintf("module %s = %s in ", name, written_out(~id, ~ty, ~x))
+     )
+  |> String.concat;
+
+let pick = (xs, rs) => QCheck.Gen.oneof_list(xs, rs);
+let below = (n, rs) => QCheck.Gen.int_bound(n - 1, rs);
+let gen_label = pick([None, None, Some("x"), Some("y"), Some("z")]);
+
+let rec gen_value = (~id, ~depth, rs): value =>
+  switch (below(depth > 0 ? 7 : 6, rs)) {
+  | 0
+  | 1
+  | 2 => One(pick(named_modules, rs))
+  | 3 =>
+    incr(id);
+    One(written_out(~id=id^, ~ty="Int", ~x="1"));
+  | 4 =>
+    incr(id);
+    One(written_out(~id=id^, ~ty="String", ~x="\"hi\""));
+  | 5 => One("1")
+  | _ => gen_entries(~id, ~depth=depth - 1, rs)
+  }
+and gen_entries = (~id, ~depth, rs) =>
+  Entries(
+    List.init(2 + below(2, rs), ~f=_ =>
+      (gen_label(rs), gen_value(~id, ~depth, rs))
+    ),
+  );
+
+let rec gen_pattern = (~names, value, rs): pattern =>
+  switch (value) {
+  | Entries(entries) when below(6, rs) > 0 =>
+    let entries =
+      below(2, rs) == 0 ? entries : QCheck.Gen.shuffle_list(entries, rs);
+    Patterns(
+      List.map(
+        entries,
+        ~f=((label, value)) => {
+          let label =
+            switch (below(5, rs)) {
+            | 0 => gen_label(rs)
+            | 1 => None
+            | _ => label
+            };
+          (label, gen_pattern(~names, value, rs));
+        },
+      ),
+    );
+  | Entries(_)
+  | One(_) =>
+    let name = "n" ++ Int.to_string(List.length(names^));
+    names := [name, ...names^];
+    Name(name);
+  };
+
+let show_entries = (~show, entries) =>
+  List.map(entries, ~f=((label, entry)) =>
+    Option.value_map(label, ~default="", ~f=label => label ++ "=")
+    ++ show(entry)
+  )
+  |> String.concat(~sep=", ")
+  |> Printf.sprintf("(%s)");
+let rec show_value =
+  fun
+  | One(e) => e
+  | Entries(entries) => show_entries(~show=show_value, entries);
+let rec show_pattern =
+  fun
+  | Name(x) => x
+  | Patterns(entries) => show_entries(~show=show_pattern, entries);
+
+/* A binding of the names given: what goes before and after its scope. */
+type binding = {
+  names: list(string),
+  before: string,
+  after: string,
+};
+let in_binding = ({ before, after, _ }, body) => before ++ body ++ after;
+
+let gen_binding = (rs): binding => {
+  let value =
+    gen_entries(~id=ref(List.length(named_modules)), ~depth=1, rs);
+  let names = ref([]);
+  let pattern = gen_pattern(~names, value, rs) |> show_pattern;
+  let value = show_value(value);
+  let names = names^;
+  switch (below(4, rs)) {
+  | 0 => {
+      names,
+      before: Printf.sprintf("case %s | %s => ", value, pattern),
+      after: " end",
+    }
+  /* An item of a module, whose context has the items before it. */
+  | 1 => {
+      names,
+      before:
+        Printf.sprintf(
+          "let m = { module D = A; let %s = %s; let it = ",
+          pattern,
+          value,
+        ),
+      after: " } in m.it",
+    }
+  | _ => {
+      names,
+      before: Printf.sprintf("let %s = %s in ", pattern, value),
+      after: "",
+    }
+  };
+};
+
+let parse = Test_Statics_ParameterizedTypes.parse_menhir_exp;
+
+/* What [source] gives, if it has no errors. */
+let result = (source: string): option(Exp.term) => {
+  let (map, elab) = StandaloneProgram.statics_and_elab(parse(source));
+  List.is_empty(errors(map))
+    ? Some(Exp.strip_wrappers(Test_Evaluator_Prelude.evaluate(elab)).term)
+    : None;
+};
+
+/* [holds] of a binding, and how many programs it was about: not too few. */
+let law = (~count, ~at_least, name, holds) => {
+  let programs = ref(0);
+  let (name, speed, run) =
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name,
+        ~count,
+        QCheck.make(
+          ~print=binding => definitions ++ in_binding(binding, ".."),
+          gen_binding,
+        ),
+        holds(~programs),
+      ),
+    );
+  (
+    name,
+    speed,
+    arg => {
+      run(arg);
+      if (programs^ < at_least) {
+        Alcotest.failf("only about %d programs", programs^);
+      };
+    },
+  );
+};
+
+let laws = [
+  /* A name bound to a module stands for it if it has one here, and for none
+     otherwise. */
+  law(
+    ~count=300,
+    ~at_least=30,
+    "What a name stands for is what it is bound to",
+    (~programs, binding) => {
+      let source = body => definitions ++ in_binding(binding, body);
+      let map = statics_unchecked(parse(source("\"here\"")));
+      if (List.is_empty(errors(map))) {
+        let ctx = ctx_at_here(map);
+        let is_right =
+          List.filter_map(binding.names, ~f=x =>
+            switch (Ctx.lookup_var(ctx, x)) {
+            | Some({ typ, stands_for, _ })
+                when Option.is_some(Typ.head_sig(ctx, typ)) =>
+              Some(
+                switch (stands_for) {
+                | Some(path) =>
+                  Printf.sprintf("(%s.id == %s.id)", x, show_path(path))
+                | None =>
+                  Printf.sprintf(
+                    "(%s.id >= %d)",
+                    x,
+                    List.length(named_modules),
+                  )
+                },
+              )
+            | Some(_)
+            | None => None
+            }
+          );
+        if (List.is_empty(is_right)) {
+          true;
+        } else {
+          incr(programs);
+          let source = source(String.concat(~sep=" && ", is_right));
+          switch (result(source)) {
+          | Some(Atom(Bool(true))) => true
+          | _ => QCheck.Test.fail_reportf("not so: %s", source)
+          };
+        };
+      } else {
+        true;
+      };
+    },
+  ),
+  law(
+    ~count=100,
+    ~at_least=30,
+    "A type of a module from a tuple is never taken for another",
+    (~programs, binding) =>
+    List.for_all(binding.names, ~f=x =>
+      List.for_all(
+        [
+          ("1", " + 1"),
+          ("1", " ++ \"\""),
+          ("\"hi\"", " + 1"),
+          ("\"hi\"", " ++ \"\""),
+        ],
+        ~f=((member, use)) => {
+          let source =
+            Printf.sprintf(
+              "%slet w = (%s) in w%s",
+              definitions,
+              in_binding(
+                binding,
+                Printf.sprintf("(let v : %s.T = %s in v)", x, member),
+              ),
+              use,
+            );
+          switch (result(source)) {
+          | None => true
+          | Some(Atom(Int(_) | String(_))) =>
+            incr(programs);
+            true;
+          | Some(_) => QCheck.Test.fail_reportf("sticks: %s", source)
+          };
+        },
+      )
+    )
+  ),
+];
+
+let tests = ("Statics.ModuleNames", note_tests @ canonical_tests @ laws);
