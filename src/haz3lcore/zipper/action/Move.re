@@ -546,6 +546,12 @@ let pre_unselect = (a: Action.move, z: t): t => {
   let z = Zipper.directional_unselect(d, z);
   canonicalize_inner_unselect(~locator, ~target_caret, z);
 };
+
+/* Drop the selection, caret at its focus, which may be inside a token. */
+let unselect_at_focus = (z: t): t =>
+  Selection.is_empty(z.selection)
+    ? z : pre_unselect(Local(z.selection.focus, ByChar), z);
+
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
   if (fuel <= 0 || !in_skippable_indent(z)) {
     z;
