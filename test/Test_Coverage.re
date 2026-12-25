@@ -691,40 +691,13 @@ let redundant_branches = (name, src, expected: list(int)) =>
     `Quick,
     () => {
       let exp = parse_exp(src);
-      let map = statics(exp);
-      let matches = ref([]);
-      let _: Exp.t =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) => {
-              switch (Exp.term_of(e)) {
-              | Match(_, rules) => matches := [rules, ...matches^]
-              /* only matches have branches */
-              | _ => ()
-              };
-              continue(e);
-            },
-          exp,
-        );
-      let is_redundant = ((p, _)) =>
-        switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
-        | Some(info) =>
-          List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
-        | None => fail("no info for " ++ Pat.show(p))
-        };
-      switch (matches^) {
-      | [rules] =>
-        check(
-          list(int),
-          src,
-          expected,
-          List.filter_mapi(rules, ~f=(i, rule) =>
-            is_redundant(rule) ? Some(i + 1) : None
-          ),
-        )
-      | [] => fail("no match in " ++ src)
-      | [_, _, ..._] => fail("several matches in " ++ src)
-      };
+      check(
+        list(int),
+        src,
+        expected,
+        marked_arms(statics(exp), exp)
+        |> List.filter_mapi(~f=(i, marked) => marked ? Some(i + 1) : None),
+      );
     },
   );
 
