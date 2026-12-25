@@ -93,36 +93,51 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
 /* ---- the law, on programs with a delimiter or two deleted ---- */
 
 module Broken = {
+  /* [form]: which form a delimiter belongs to, told apart from the others of
+     its program */
   type token = {
     text: string,
-    delimiter: bool,
+    form: option(int),
   };
   let word = (text): list(token) => [
     {
       text,
-      delimiter: false,
+      form: None,
     },
   ];
-  let delim = (text): list(token) => [
-    {
-      text,
-      delimiter: true,
-    },
-  ];
+  let forms = ref(0);
+  /* the delimiters of one form, in order */
+  let form = (): (string => list(token)) => {
+    incr(forms);
+    let form = Some(forms^);
+    text => [
+      {
+        text,
+        form,
+      },
+    ];
+  };
+  let delim = (text): list(token) => form((), text);
 
   let pick = (r, xs) =>
     List.nth_exn(xs, Stdlib.Random.State.int(r, List.length(xs)));
   let int = Stdlib.Random.State.int;
 
-  /* what follows a separator, on its line or on the next, at the level's
-     indentation */
-  let gap = (r, indent) =>
-    word(pick(r, [" ", " ", "\n" ++ String.make(indent, ' ')]));
+  /* what follows a separator: on its line, or on the next, at the level's
+     indentation or a step deeper, or after a blank line, since by these a
+     form's end is guessed */
+  let gap = (r, indent) => {
+    let line = String.make(indent, ' ');
+    word(
+      pick(r, [" ", " ", " ", "\n" ++ line, "\n  " ++ line, "\n\n" ++ line]),
+    );
+  };
 
   let rec expression = (r, ~indent, depth): list(token) => {
     let sub = () => expression(r, ~indent, depth - 1);
-    switch (depth <= 0 ? 0 : int(r, 11)) {
-    | 1 => delim("(") @ sub() @ delim(")")
+    let delim = form();
+    switch (depth <= 0 ? 0 : int(r, 13)) {
+    | 1 => delim("(") @ statements(r, ~indent, depth - 1) @ delim(")")
     | 2 => delim("[") @ sub() @ word(", ") @ sub() @ delim("]")
     | 3
     | 4 => sub() @ delim(";") @ gap(r, indent) @ sub()
@@ -150,21 +165,50 @@ module Broken = {
       @ sub()
     | 9 => sub() @ word(" + ") @ sub()
     | 10 => delim("fun") @ word(" x ") @ delim("->") @ word(" ") @ sub()
+    | 11
+    | 12 =>
+      let rule = _ => {
+        let delim = form();
+        gap(r, indent)
+        @ delim("|")
+        @ word(" " ++ pick(r, ["A", "1", "_"]) ++ " ")
+        @ delim("=>")
+        @ word(" ")
+        @ sub();
+      };
+      delim("case")
+      @ word(" ")
+      @ sub()
+      @ List.concat(List.init(1 + int(r, 2), ~f=rule))
+      @ gap(r, indent)
+      @ delim("end");
     | _ => word(pick(r, ["1", "2", "x"]))
     };
-  };
+  }
+  /* what a bracket holds: an expression, or some, one after the other */
+  and statements = (r, ~indent, depth) =>
+    List.init(1 + int(r, 3), ~f=k =>
+      (k == 0 ? [] : delim(";") @ gap(r, indent))
+      @ expression(r, ~indent, k == 0 ? depth : min(depth, 1))
+    )
+    |> List.concat;
 
   let members = (r, ~indent, depth): list(token) =>
     List.init(
       1 + int(r, 3),
       ~f=k => {
-        let body = expression(r, ~indent=indent + 2, depth);
+        let body = () => expression(r, ~indent=indent + 2, depth);
+        let delim = form();
         (k == 0 ? [] : word("\n" ++ String.make(indent, ' ')))
         @ (
           switch (int(r, 6)) {
-          | 0 => body
+          | 0 => body()
           | 1 =>
-            delim("test") @ word(" ") @ body @ word(" ") @ delim("end")
+            delim("test")
+            @ word(" ")
+            @ statements(r, ~indent=indent + 2, depth)
+            @ word(" ")
+            @ delim("end")
           | 2 =>
             delim("module")
             @ word(" N ")
@@ -175,7 +219,7 @@ module Broken = {
             @ word(" " ++ pick(r, ["a", "b"]) ++ " ")
             @ delim("=")
             @ word(" ")
-            @ body
+            @ body()
           }
         )
         @ delim(";");
@@ -185,21 +229,23 @@ module Broken = {
 
   let program = (r, ~root: Sort.t): list(token) =>
     switch (root, int(r, 4)) {
-    | (Mod, _) => members(r, ~indent=0, 2)
+    | (Mod, _) => members(r, ~indent=0, 3)
     | (_, 0) =>
+      let delim = form();
+      let brace = form();
       delim("module")
       @ word(" M ")
       @ delim("=")
       @ word(" ")
-      @ delim("{")
+      @ brace("{")
       @ word("\n  ")
       @ members(r, ~indent=2, 2)
       @ word("\n")
-      @ delim("}")
+      @ brace("}")
       @ word(" ")
       @ delim("in")
       @ word("\n")
-      @ expression(r, ~indent=0, 1)
+      @ expression(r, ~indent=0, 1);
     | _ => expression(r, ~indent=0, 4)
     };
 
@@ -209,22 +255,50 @@ module Broken = {
       token,
       ~equal=String.equal,
     );
+  /* a form that ends with a delimiter of its own */
+  let closes = token =>
+    List.mem([")", "]", "end"], token, ~equal=String.equal);
 
-  /* a program, and which of its tokens to delete: one or two openers */
+  /* a program, and which of its tokens to delete: an opener, two openers next
+     to each other or anywhere, any two delimiters, or a form's opener and
+     closer, alone or with an opener more */
   let source = (~root, seed: int): (list(token), list(int)) => {
     let r = Stdlib.Random.State.make([|seed|]);
     let tokens = program(r, ~root);
-    let at =
+    let at = is =>
       List.filter_mapi(tokens, ~f=(i, t) =>
-        t.delimiter && opens(t.text) ? Some(i) : None
+        Option.is_some(t.form) && is(t.text) ? Some(i) : None
       );
-    (
-      tokens,
-      List.is_empty(at)
-        ? []
-        : List.init(1 + int(r, 2), ~f=_ => pick(r, at))
-          |> List.dedup_and_sort(~compare=Int.compare),
-    );
+    let some = (n, places) =>
+      List.is_empty(places) ? [] : List.init(n, ~f=_ => pick(r, places));
+    let openers = at(opens);
+    let neighbours = () =>
+      List.take(
+        List.drop(openers, int(r, max(1, List.length(openers) - 1))),
+        2,
+      );
+    let both_ends = () =>
+      switch (some(1, at(closes))) {
+      | [closer] =>
+        let form = List.nth_exn(tokens, closer).form;
+        List.findi(tokens, ~f=(_, t) => Poly.equal(t.form, form))
+        |> Option.value_map(~default=[], ~f=((opener, _)) =>
+             [opener, closer]
+           );
+      | _ => []
+      };
+    let gone =
+      switch (int(r, 8)) {
+      | 0
+      | 1 => some(1, openers)
+      | 2
+      | 3 => neighbours()
+      | 4 => some(2, openers)
+      | 5 => some(2, at(_ => true))
+      | 6 => both_ends()
+      | _ => both_ends() @ some(1, openers)
+      };
+    (tokens, List.dedup_and_sort(gone, ~compare=Int.compare));
   };
 
   let text = (~without=[], tokens) =>
@@ -234,30 +308,17 @@ module Broken = {
       ),
     );
 
+  /* where the delimiters are: in a program written out, those to delete */
+  let delimiters = tokens =>
+    List.filter_mapi(tokens, ~f=(i, t) =>
+      Option.is_some(t.form) ? Some(i) : None
+    );
+
   /* [tokens] read whole, then the ones at [gone] deleted key by key, the
      last first: the forms they opened keep their other delimiters, where
      typing the rest would make names of `end` and `then` */
   let deleted = (~root, tokens, gone): Segment.t => {
     let z = Zipper.unzip(CorpusUtil.seg_of(~root, text(tokens)));
-    let act = (z, a) =>
-      switch (
-        Perform.go(
-          ~settings=Test_Editing.default_settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      /* the caret is there already */
-      | Error(Cant_move) => z
-      | Error(_) => fail("inapplicable: " ++ text(tokens))
-      };
     List.fold_right(
       gone,
       ~f=
@@ -268,15 +329,16 @@ module Broken = {
             row: List.length(lines) - 1,
             col: String.length(List.last_exn(lines)),
           };
-          let n = String.length(List.nth_exn(tokens, i).text);
-          List.fold_left(
-            ~f=act,
-            ~init=z,
-            [
-              Action.Move(Point(after, None)),
-              ...List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar))),
-            ],
-          );
+          switch (
+            Deletions.delete(
+              ~root,
+              z,
+              (List.nth_exn(tokens, i).text, after),
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("inapplicable: " ++ text(tokens))
+          };
         },
       ~init=z,
     )
@@ -433,24 +495,9 @@ module Session = {
     "fun x -> ",
   ];
 
+  /* a key with no effect there leaves the program */
   let act = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
-    switch (
-      Perform.go(
-        ~settings=Test_Editing.default_settings,
-        ~statics=CachedStatics.empty,
-        ~syntax=CachedSyntax.init(z),
-        ~root,
-        a,
-        {
-          zipper: z,
-          col_target: None,
-        },
-      )
-    ) {
-    | Ok(z) => z
-    /* a key with no effect there */
-    | Error(_) => z
-    };
+    Option.value(Deletions.perform(~root, z, a), ~default=z);
 
   /* somewhere in the program: keys typed or taken away */
   let step = (r, z: Zipper.t): step => {
@@ -675,7 +722,8 @@ let member_two_case =
   );
 
 /* where a level must not be cut, or not without what follows the cut: each
-   program, the token deleted from it, and what completion makes of the rest */
+   program with the delimiters deleted from it, and what completion makes of
+   the rest */
 let cuts =
   Broken.[
     (
@@ -706,10 +754,40 @@ let cuts =
       @ word(" let z = 3 in z;\nlet b = 1;"),
       "let a = let y = 1 in let x = 2 in let z = 3 in z;\nlet b = 1;?",
     ),
+    (
+      "rules without `case` and `end`",
+      Exp,
+      delim("case") @ word(" 1 | A => 2 ") @ delim("end"),
+      "case 1 | A => 2 end",
+    ),
+    (
+      "rules without `case` and `end`, in a member's bracket",
+      Mod,
+      word("let a = (")
+      @ delim("case")
+      @ word(" 1 | A => 2 | B => 3 ")
+      @ delim("end")
+      @ word(");"),
+      "let a = (case 1 | A => 2 | B => 3 end);?",
+    ),
+    (
+      "rules without `case` and `end`, which take all of the level",
+      Exp,
+      word("let x = 1 in\n")
+      @ delim("case")
+      @ word(" x | A => 2; 3 ")
+      @ delim("end")
+      @ word("; 4"),
+      "case let x = 1 in x | A => 2; 3; 4 end",
+    ),
   ];
 let cut_case = ((name, root, tokens, want)) =>
   test_case("a cut: " ++ name, `Quick, () =>
-    completes(~root, Broken.deleted(~root, tokens, [1]), want)
+    completes(
+      ~root,
+      Broken.deleted(~root, tokens, Broken.delimiters(tokens)),
+      want,
+    )
   );
 
 /* a space typed where the editor puts a grout is owed until the grout goes,

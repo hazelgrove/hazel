@@ -19,11 +19,10 @@ let records_sorted = (rs: list(CanonicalCompletion.shard_record)) =>
     rs,
   );
 
-/* nothing to complete: no incomplete tile, and no open slot before a
-   member head (whose member completion ends with a `;`) */
+/* nothing to complete */
 let complete = (~sort: Sort.t, item: Segment.t): bool =>
   List.is_empty(Segment.incomplete_tiles_deep(item))
-  && !CanonicalCompletion.has_open_slot(~sort, item);
+  && !CanonicalCompletion.has_open_end(~sort, item);
 
 let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
   let whole = CanonicalCompletion.complete_segment_deep(~sort, seg);

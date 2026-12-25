@@ -1297,22 +1297,39 @@ let open_slots = (~follows: option(follows)=None, seg: Segment.t): list(int) => 
      );
 };
 
-/* any member level of [seg] (its own, at [sort]) with an open slot that
-   ends its member */
-let rec has_open_slot =
+/* rules outside any `case`, at an expression level (the other sorts have no
+   `case` to give them): see Orphaned rule chains below */
+let has_bare_rule = (~sort: Sort.t, seg: Segment.t): bool =>
+  (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
+  && List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => Tile.is_case_rule(t)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+
+/* what completion has something to do for although every tile is complete, at
+   any level of [seg] (its own, at [sort]): a member level's open slot that
+   ends its member, and a rule without its `case` */
+let rec has_open_end =
         (~sort: Sort.t, ~follows: option(follows)=None, seg: Segment.t): bool =>
   at_members(sort)
   && !List.is_empty(open_slots(~follows, seg))
+  || has_bare_rule(~sort, seg)
   || List.exists(
        ~f=
          (p: Piece.t) =>
            switch (p) {
            | Tile(t) =>
              List.exists(
-               ~f=((s, kid)) => has_open_slot(~sort=s, kid),
+               ~f=((s, kid)) => has_open_end(~sort=s, kid),
                Tile.sorted_children(t),
              )
-           | _ => false
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => false
            },
        seg,
      );
@@ -3175,10 +3192,86 @@ let followed = (units: list(unit_)): list(unit_) => {
   go([], units);
 };
 
+/* Bare rules take the whole of their part of the level
+   (MemberLines.partition_segment) into the `case` they get, unless they follow
+   one that only lacks its `end`: so they are completed together with the units
+   that their part reaches into. Beside other unfinished forms they may be
+   taken by those, which are completed with them */
+let with_damage =
+    (~line: option(int), ~sort: Sort.t, units: list(unit_)): list(unit_) => {
+  let us = Array.of_list(units);
+  let bare = Array.map(us, ~f=((seg, _)) => has_bare_rule(~sort, seg));
+  let damaged =
+    Array.mapi(us, ~f=(i, (seg, _)) =>
+      bare[i] || !List.is_empty(Segment.incomplete_tiles(seg))
+    );
+  let count = Array.count(~f=Fn.id);
+  if (count(bare) == 0) {
+    units;
+  } else {
+    let n = Array.length(us);
+    /* [glued[i]]: unit i is completed with the one before it */
+    let glued = Array.create(~len=n, false);
+    let ends = Array.create(~len=n, 0);
+    let _: int =
+      Array.foldi(
+        us,
+        ~init=0,
+        ~f=(i, at, (seg, _)) => {
+          ends[i] = at + List.length(seg);
+          ends[i];
+        },
+      );
+    /* the first of [seg]'s rules has no `case` before it */
+    let rec bare_rule = (seg: Segment.t) =>
+      switch (seg) {
+      | [Tile(t), ..._]
+          when
+            Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.is_complete(t) =>
+        false
+      | [p, ...seg] => has_bare_rule(~sort, [p]) || bare_rule(seg)
+      | [] => false
+      };
+    let part = ((i, lo), (seg, _)) => {
+      let hi = lo + List.length(seg);
+      /* the units that the part reaches into: i to j */
+      let rec first = i => i < n && ends[i] <= lo ? first(i + 1) : i;
+      let i = first(i);
+      let rec last = j => j + 1 < n && ends[j] < hi ? last(j + 1) : j;
+      let j = last(i);
+      let (a, b) =
+        if (bare_rule(seg)) {
+          (i, j);
+        } else {
+          let rec up = a => a <= j && !damaged[a] ? up(a + 1) : a;
+          let rec down = b => b >= i && !damaged[b] ? down(b - 1) : b;
+          (up(i), down(j));
+        };
+      for (k in a + 1 to b) {
+        glued[k] = true;
+      };
+      (i, hi);
+    };
+    let _: (int, int) =
+      partition_segment(~line, List.concat_map(~f=fst, units))
+      |> List.fold_left(~init=(0, 0), ~f=part);
+    List.foldi(units, ~init=[], ~f=(i, acc, (seg, follows) as unit) =>
+      switch (acc) {
+      | [(above, _), ...acc] when glued[i] => [
+          (above @ seg, follows),
+          ...acc,
+        ]
+      | acc => [unit, ...acc]
+      }
+    )
+    |> List.rev;
+  };
+};
+
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
   switch (Segment.incomplete_tiles_deep(item)) {
-  | [] when !has_open_slot(~sort, ~follows, item) => {
+  | [] when !has_open_end(~sort, ~follows, item) => {
       completed_seg: item,
       shard_records: [],
       insertions: [],
@@ -3281,6 +3374,8 @@ and complete_members =
     | Some((items, put, line))
         when
           holds_all(items)
+          /* at the member's level a bare rule gets no `case` */
+          && !List.exists(~f=has_bare_rule(~sort=Exp), items)
           && !List.exists(~f=mod_semi, items)
           && !ends_unfinished(items) =>
       compose(~sort=Sort.Exp, ~line, items, put)
@@ -3333,7 +3428,8 @@ and complete_slices =
       ~init=[],
       units,
     )
-    |> List.rev;
+    |> List.rev
+    |> with_damage(~line, ~sort);
   /* [cut]: the unit starts where a member part ended its member */
   let rec go =
           (
