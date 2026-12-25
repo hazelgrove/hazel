@@ -1,3 +1,5 @@
+open Util;
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
@@ -144,7 +146,8 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    );
+    )
+    |> ScratchMode.integrate_share(~settings);
   };
 
   let load_documentation = (~settings) => {
@@ -161,15 +164,16 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let load = (~settings, ~instructor_mode) =>
-    switch (ScratchMode.link_to_follow()) {
-    | Some((name, text)) =>
-      Model.Scratch(
-        load_scratch(~settings)
-        |> ScratchMode.add_shared(~settings, ~name, ~text),
-      )
-    | None =>
-      switch (StoreMode.load()) {
+  let load = (~settings, ~instructor_mode) => {
+    let has_share_params =
+      Option.is_some(JsUtil.QueryParams.get_param("name"))
+      && Option.is_some(JsUtil.QueryParams.get_param("share"));
+
+    if (has_share_params) {
+      Model.Scratch(load_scratch(~settings));
+    } else {
+      let mode = StoreMode.load();
+      switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
       | Documentation => Model.Documentation(load_documentation(~settings))
       | Tutorial =>
@@ -183,8 +187,9 @@ module Store = {
           |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
         )
       | Config => Model.Config(load_config(~settings))
-      }
+      };
     };
+  };
 
   let save = (~autosave=false, model: Model.t) => {
     switch (model) {
@@ -205,16 +210,6 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
-
-  /* A share link is followed once. For when the page that `load` made of it is
-     on screen: not before, as a program that crashes the page would then be
-     stored, and crash it without the link too. Saved first, so that a reload
-     without the link finds it. */
-  let link_followed = (model: Model.t) =>
-    if (Option.is_some(ScratchMode.link_to_follow())) {
-      save(model);
-      ScratchMode.forget_link();
-    };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update
