@@ -88,6 +88,7 @@ let suites =
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
     @ [Test_ArrowEscape.tests]
+    @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
