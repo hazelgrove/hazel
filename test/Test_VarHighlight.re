@@ -1087,5 +1087,61 @@ let tests = (
     test_ctr_def_named_like_its_type,
     test_bare_ctr_def_named_like_its_type,
     test_ctr_and_module_of_one_name,
+    test_case(
+      "Projected type label at caret is excluded from var-highlight overlays",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let code = "module M = { type L(a) = (a, a) } in let x : M.L(Int) = (1, 2) in x";
+        let z0 =
+          Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
+        let syntax = Haz3lcore.CachedSyntax.init(z0);
+        let (info_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            Haz3lcore.MakeTerm.from_zip_for_sem(z0, ~root=Exp).term,
+          );
+        let l_use_id =
+          Id.Map.fold(
+            info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+            switch (acc, info) {
+            | (Some(_), _) => acc
+            | (None, InfoLabel({ user_term: { term: Label("L"), _ }, _ })) =>
+              Some(Info.id_of(info))
+            | (
+                None,
+                InfoLabel(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+                InfoTPat(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                InfoDrv(_) |
+                Secondary(_),
+              ) =>
+              None
+            }
+          )
+          |> Option.value_exn;
+        let z_on_l =
+          Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, l_use_id));
+        let overlay_count =
+          switch (
+            Web.VarHighlight.view(
+              ~measured=syntax.measured,
+              ~font_metrics=Web.FontMetrics.init,
+              ~info_map,
+              z_on_l,
+            )
+            |> H.unsafe_convert_exn
+          ) {
+          | Element({ children, _ }) => List.length(children)
+          | Text(_)
+          | Widget => fail("expected var-highlights container div")
+          };
+        /* Only the binding of L in module M should be highlighted, not L at the caret. */
+        check(int, "highlight count at M.L", 1, overlay_count);
+      },
+    ),
   ],
 );
