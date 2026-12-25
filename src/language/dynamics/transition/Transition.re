@@ -163,7 +163,6 @@ let provenance_of_kind: step_kind => provenance =
   | UpdateTest
   | TypFunAp(_)
   | FunAp(_)
-  | DeferredAp
   | BuiltinAp(_)
   | UnOp(_)
   | BinOp(_)
@@ -186,6 +185,7 @@ let provenance_of_kind: step_kind => provenance =
   | RecordTheorem
   | RemoveParens
   | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
+  | DeferredAp
   | Ascription
   | AscriptionAp => Administrative({ may_delegate: true });
 
@@ -593,7 +593,8 @@ module Transition = (EV: EV_MODE) => {
       };
 
     /* If the call is stuck and asks for labels, a cast of its argument may give
-       them, and else shows them. */
+       them, and else shows them. The function and the argument are finished, so
+       this is the call through a type again. */
     let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
       switch (f()) {
       | Indet =>
@@ -969,7 +970,10 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr:
               wrap_expr(
-                ap(
+                /* The same call, now with all its arguments, so it keeps its
+                   id; it is a call if applying the function records its frame:
+                   a constructor, or a function that does not match, has none. */
+                Ap(
                   Forward,
                   d3,
                   /* A single argument is a tuple only if something is written
@@ -980,17 +984,10 @@ module Transition = (EV: EV_MODE) => {
                   | []
                   | [_, _, ..._] => tuple_entries(args)
                   },
-                ),
+                )
+                |> rewrap,
               ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [
-              RecordStackFrame(
-                get_fn_name_from_expr(d3),
-                Some(arg),
-                get_fn_def_id_from_expr(d3),
-              ),
-            ],
+            side_effects: [RecordPartialArg(arg)],
             kind,
             is_value: false,
           });

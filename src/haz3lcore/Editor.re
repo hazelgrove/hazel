@@ -218,7 +218,13 @@ module Update = {
       root,
       state: {
         ...state,
-        zipper,
+        zipper:
+          Zipper.update_refractors(zipper, r =>
+            {
+              ...r,
+              line_edited: Action.is_program_edit(a),
+            }
+          ),
       },
       syntax,
       tydi_pending: should_pend_tydi(~settings, ~a, zipper),
@@ -230,6 +236,8 @@ module Update = {
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
         ~is_edited,
+        /* the run that new_dynamics come from */
+        ~run: Dynamics.run,
         ~statics_fresh=?,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
@@ -295,45 +303,18 @@ module Update = {
         syntax,
       );
 
-    /* 3. Probe effects: collision cleanup, auto-probe regeneration,
+    /* 3. Probe effects: collision cleanup, auto-probe placement,
      *    step-into focus resolution, and cursor reset. May mutate
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~autoprobe_mode,
+        ~run,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
         zipper,
       );
-
-    /* 4. Handle auto probe (Off/Caret/All — see AutoProbe.t). */
-    let zipper =
-      switch (autoprobe_mode) {
-      | Off =>
-        AutoProbePerform.clear_autoprobe(
-          ~syntax,
-          ~info_map=statics.info_map,
-          zipper,
-        )
-      | Caret
-      | All =>
-        let z =
-          AutoProbePerform.update_autoprobe(
-            ~mode=autoprobe_mode,
-            ~syntax,
-            ~info_map=statics.info_map,
-            zipper,
-          );
-        /* Resolve pending_probe_cursor again since update_autoprobe
-           may have set it after editor_effects already ran */
-        ProbeFocus.resolve_pending_probe_cursor(
-          ~dynamics=new_dynamics,
-          ~syntax,
-          ~info_map=statics.info_map,
-          z,
-        );
-      };
 
     Model.{
       root,

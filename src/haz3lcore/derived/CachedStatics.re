@@ -10,6 +10,7 @@ type t = {
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
   targets: Sample.targets, /* Maps expr/pat IDs to capture specs for sampling */
+  outdated: bool, /* See CachedStatics.rei */
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
   probe_ids: Id.Map.t(unit),
@@ -36,6 +37,7 @@ let empty: t = {
   warning_ids: [],
   completion: None,
   targets: Sample.no_targets,
+  outdated: false,
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
@@ -177,6 +179,7 @@ let init_from_term =
     warning_ids,
     completion: None,
     targets,
+    outdated: false,
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,

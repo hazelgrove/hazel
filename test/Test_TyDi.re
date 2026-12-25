@@ -1027,6 +1027,7 @@ let fast_typing_tests = {
       ~stitch=Fn.id,
       ~dynamics=Dynamics.Map.empty,
       ~is_dynamic_term=false,
+      ~run=Unsettled,
       m,
     );
   let step = (~statics_mode, action: CodeEditable.Update.t, m) => {
@@ -1201,8 +1202,10 @@ let fast_typing_tests = {
             let move = (dir, m) =>
               Fn.apply_n_times(
                 ~n=String.length(" = 1 in g"),
+                /* Deferred: nothing here has the timer running, without which
+                   a move takes the edit's refresh to be lost. */
                 step(
-                  ~statics_mode=Normal,
+                  ~statics_mode=Defer,
                   Perform(Move(Local(dir, ByChar))),
                 ),
                 m,
@@ -1387,6 +1390,7 @@ let fast_typing_tests = {
             Editor.Update.calculate(
               ~settings=core_settings,
               ~autoprobe_mode=AutoProbe.Off,
+              ~run=Unsettled,
               ~is_edited=false,
               stale_statics,
               Dynamics.Map.empty,
@@ -1411,6 +1415,7 @@ let fast_typing_tests = {
             Editor.Update.calculate(
               ~settings=core_settings,
               ~autoprobe_mode=AutoProbe.Off,
+              ~run=Unsettled,
               ~is_edited=false,
               fresh_statics,
               Dynamics.Map.empty,

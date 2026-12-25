@@ -65,32 +65,30 @@ module EvaluatorEVMode: {
 
 module Eval = Transition(EvaluatorEVMode);
 
-/* A declared delegation: a delegating administrative step (cast
- * distribution rebuilding a redex under its own id — see
- * Transition.provenance_of_kind) pushes the redex's span key here, and a
- * nested evaluation matching it CONTINUES the enclosing observation span
- * instead of opening its own (the delegation law; consumed in
- * eval_3_record_probe_sample). Keys are (syntax id, call-stack instance);
- * genuine re-entry (recursion) always differs in stack. The stack is
- * kept by reference, not projected to ids: projecting is O(depth) per
- * delegating step, which made an ascription inside deep recursion
- * quadratic (#2524). Only probe targets are declared, since only a
- * target's key is ever looked up. */
-type delegation = (Id.t, CallStack.t);
+/* Declared delegations: a delegating administrative step (see
+ * Transition.provenance_of_kind) rebuilds a redex under its own id, and some of
+ * what is evaluated then was observed before. It CONTINUES that observation
+ * instead of opening a span of its own (the delegation law; consumed in
+ * eval_3_record_probe_sample). A delegation holds until a call is entered: what
+ * runs in one is new, also if it has the same id (recursion). */
+type delegations = {
+  /* the redexes, whose spans are open; only those that are probe targets */
+  redexes: list(Id.t),
+  /* applying a partial application, or a function through its type, or casting
+     the argument of a stuck call to show labels: the function and the
+     arguments, all of them evaluated, are evaluated again as those of the
+     rebuilt call */
+  operands: bool,
+};
 
-let continues_delegation =
-    (expr_id: Id.t, call_stack: CallStack.t, delegations: list(delegation))
-    : bool =>
-  List.exists(
-    ~f=
-      ((id, stack): delegation) =>
-        Id.equal(id, expr_id)
-        /* the continuation runs on the very stack value that was declared */
-        && (
-          phys_equal(stack, call_stack) || CallStack.equal(stack, call_stack)
-        ),
-    delegations,
-  );
+let no_delegations = {
+  redexes: [],
+  operands: false,
+};
+
+let continues_delegation = (expr_id: Id.t, delegations): bool =>
+  delegations.operands
+  || List.mem(delegations.redexes, expr_id, ~equal=Id.equal);
 
 let rec evaluate =
         // Constants
@@ -109,7 +107,7 @@ let rec evaluate =
           /* The type of the ascription pushed into `exp`, if one was
              (Transition.pushed_ascription) */
           ~ascribed: option(Typ.t)=None,
-          ~delegations: list(delegation),
+          ~delegations: delegations,
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
           env,
@@ -269,6 +267,7 @@ let rec evaluate =
         env,
         exp: DHExp.t,
       ) => {
+    let outer_stack = call_stack;
     let.trampoline (
       is_finished,
       call_stack,
@@ -296,12 +295,22 @@ let rec evaluate =
        * inferred — so an undeclared same-id re-evaluation now surfaces
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
+        phys_equal(call_stack, outer_stack) ? delegations : no_delegations;
+      let delegations =
         switch (Option.map(~f=provenance_of_kind, kind)) {
         | Some(Administrative({ may_delegate: true }))
-            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
-            (DHExp.rep_id(exp), call_stack),
+            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => {
             ...delegations,
-          ]
+            redexes: [DHExp.rep_id(exp), ...delegations.redexes],
+          }
+        | _ => delegations
+        };
+      let delegations =
+        switch (kind) {
+        | Some(DeferredAp | AscriptionAp) => {
+            ...delegations,
+            operands: true,
+          }
         | _ => delegations
         };
       Trampoline.Next(
@@ -344,8 +353,7 @@ let rec evaluate =
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
     switch (Id.Map.find(eval_info.targets, expr_id)) {
-    | Some(probe)
-        when !continues_delegation(expr_id, call_stack, delegations) =>
+    | Some(probe) when !continues_delegation(expr_id, delegations) =>
       /* The probe sample for THIS expression uses the call_stack it was
        * entered with, before any RecordStackFrame inside it; the updated
        * call_stack is what recursive evaluation passes to inner
@@ -418,7 +426,9 @@ let rec evaluate =
       : Trampoline.t(DHExp.t) =>
     if (!in_place) {
       /* no entry is reused or recorded, so the result passes straight
-         through, with no bind. */
+         through, with no bind. Operands evaluated again (delegations) are
+         not in place either: they have their entry, with the samples, from
+         the first time. */
       eval_3_record_probe_sample(
         ~call_stack,
         ~delegations,
@@ -505,12 +515,17 @@ let rec evaluate =
 
   /* [PERF] Where the incremental cache works, each expression collects
      its own state, which eval_4_reuse records in its entry and a reuse
-     replays; elsewhere (inside a call, say) the caller's state is shared. */
+     replays; elsewhere (inside a call, say) the caller's state is shared.
+     The open spans are not its own, but it can tell of the one that it
+     continues: the call that a delegating step rebuilt is entered here. */
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
     if (in_place) {
       let inner_state =
-        ref(EvaluatorState.empty_at(parent_state^.step_count));
+        ref({
+          ...EvaluatorState.empty_at(parent_state^.step_count),
+          obs_opens: parent_state^.obs_opens,
+        });
       let.trampoline final_value =
         eval_4_reuse(
           ~call_stack,
@@ -524,6 +539,7 @@ let rec evaluate =
       state :=
         {
           ...new_state,
+          obs_opens: inner_state^.obs_opens,
           incr_eval:
             IncrEval.add_stream(inner_state^.incr_eval, new_state.incr_eval),
         };
@@ -615,7 +631,7 @@ let prepare_evaluation =
       ~eval_info,
       ~call_stack=CallStack.empty,
       ~in_place=true,
-      ~delegations=[],
+      ~delegations=no_delegations,
       ~reuse_map,
       ~reused_ids,
       ~parent_state=state,

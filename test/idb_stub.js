@@ -18,6 +18,12 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// A worker that never answers. js_of_ocaml looks the class up when the test
+// bundle loads; a test that needs an answer takes the request from WorkerClient.
+globalThis.Worker ??= class Worker {
+  postMessage() {}
+  terminate() {}
+};
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

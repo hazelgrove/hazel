@@ -69,8 +69,48 @@ let solution_cases =
        )
      );
 
+/* The starter @code of a task must fail at least one hidden test, or the
+   lesson is already "solved" when it opens. Checked for the Probes lessons
+   whose tests were tightened by hand; other lessons (e.g. Basics / Probes)
+   legitimately open with passing code. */
+let starter_lessons = [
+  "Probes / Aligning Samples",
+  "Probes / Tuples and Records",
+  "Probes / Task - Growth Plotter",
+  "Probes / Task - Planting Bug",
+  "Probes / Task - Dew Ledger",
+  "Probes / Task - Crop Plotter",
+];
+
+/* The lessons are parsed when a case runs, not when this module loads: see
+   Test_TutorialText. */
+let starter_cases =
+  starter_lessons
+  |> List.map(~f=title =>
+       test_case(
+         title ++ " starter fails a hidden test",
+         `Quick,
+         () => {
+           let spec =
+             List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
+               String.equal(spec.title, title)
+             );
+           let results = test_results_with(spec, spec.your_impl);
+           check(bool, "has tests", true, results.total > 0);
+           check(
+             bool,
+             "starter must not pass every test: "
+             ++ TestResults.test_summary_str(results),
+             true,
+             results.passing < results.total,
+           );
+         },
+       )
+     );
+
 let tests = [
   ("Tutorial lesson solutions", solution_cases),
+  ("Tutorial lesson starters", starter_cases),
   (
     "Tutorial lesson paths",
     [

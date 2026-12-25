@@ -60,20 +60,14 @@ let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
 let focus_action = (a: Haz3lcore.Action.sample_focus): Page.Update.t =>
   Globals(ActiveEditor(Project(SampleFocus(a))));
-/* The stack is never checked against samples during update. */
-let call_stack: Language.CallStack.t = [
-  {
-    id: Haz3lcore.Id.mk(),
-    name: Some("f"),
-    fn_def_id: None,
-  },
-];
-let pin: Page.Update.t = focus_action(TogglePin(call_stack));
+/* The call is never checked against samples during update. */
+let call: list(Haz3lcore.Id.t) = [Haz3lcore.Id.mk()];
+let pin: Page.Update.t = focus_action(TogglePin(call));
 let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
   Page.Update.get_editor(model.current).editor.state.zipper.refractors.
     sample_focus;
 let pinned = (model: History.Model.t) =>
-  Option.is_some(focus_of(model).pinned_stack);
+  Option.is_some(focus_of(model).pinned);
 
 /* Probe UI actions */
 
@@ -504,15 +498,8 @@ let tests = (
       `Quick,
       () => {
         let m1 = apply(mk_model(), insert("1"));
-        let other: Language.CallStack.t = [
-          {
-            id: Haz3lcore.Id.mk(),
-            name: Some("g"),
-            fn_def_id: None,
-          },
-        ];
         let m2 = apply(m1, pin);
-        let m3 = apply(m2, focus_action(TogglePin(other)));
+        let m3 = apply(m2, focus_action(TogglePin([Haz3lcore.Id.mk()])));
         check(int, "re-pin pushed an entry", 3, undo_len(m3));
         check(
           bool,
@@ -543,13 +530,10 @@ let tests = (
         let m2 = apply(m1, pin);
         let capture: Language.Sample.Capture.t = {
           probe_id: Haz3lcore.Id.mk(),
-          time: 1.0,
-          seq: 7,
-          call_stack,
-          step_start: 0,
-          step_end: 1,
+          stack: call,
+          is_call: false,
         };
-        let m3 = apply(m2, focus_action(Capture(capture, None)));
+        let m3 = apply(m2, focus_action(Capture(capture)));
         check(
           bool,
           "focus changed",
@@ -565,13 +549,7 @@ let tests = (
       `Quick,
       () => {
         let m1 = apply(mk_model(), insert("1"));
-        let m2 =
-          apply(
-            m1,
-            Globals(
-              ActiveEditor(Probe(Pin(call_stack, Haz3lcore.Id.mk()))),
-            ),
-          );
+        let m2 = apply(m1, Globals(ActiveEditor(Probe(Pin(call)))));
         check(bool, "pinned", true, pinned(m2));
         let m3 = apply(m2, focus_action(Reset));
         check(bool, "unpinned", false, pinned(m3));
@@ -588,7 +566,7 @@ let tests = (
       () => {
         let m1 = apply(mk_model(), insert("1"));
         let t1 = text_of(m1);
-        let m2 = apply(m1, focus_action(SetIndex(0)));
+        let m2 = apply(m1, focus_action(MoveTo([])));
         let m3 = apply(m2, focus_action(Reset));
         check(int, "focus moves pushed nothing", 1, undo_len(m3));
         let m4 = apply(m3, pin);
