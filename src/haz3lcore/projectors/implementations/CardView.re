@@ -32,7 +32,7 @@ module Card = {
       (sort, card, ~flipped, clss) =>
     Node.div(
       ~attrs=[
-        Attr.classes(["card-sprite", clss, Sort.show(sort)]),
+        Attr.classes(["card-sprite", clss, Sort.class_of(sort)]),
         Attr.style(background_offset(~flipped, sort, card)),
       ],
       [],
@@ -46,7 +46,7 @@ module Card = {
       ~cache_size_bound=256,
       ((sort: Sort.t, card: card)) =>
       Node.div(
-        ~attrs=[Attr.classes(["card-scene", Sort.show(sort)])],
+        ~attrs=[Attr.classes(["card-scene", Sort.class_of(sort)])],
         [
           side(sort, card, ~flipped=false, "front"),
           side(sort, card, ~flipped=true, "back"),
@@ -149,7 +149,7 @@ module Chooser = {
       )
       : Node.t =>
     Node.div(
-      ~attrs=[Attr.classes(["chooser", Sort.show(sort)])],
+      ~attrs=[Attr.classes(["chooser", Sort.class_of(sort)])],
       List.mapi(
         ~f=
           (r, row) =>
