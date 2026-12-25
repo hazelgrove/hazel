@@ -198,40 +198,26 @@ let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
     t;
   };
 
-/* The first tile of [seg] holding the placeholder operator mold of a
-   mid-form keyword's proper prefix (`t` of `then`, `te` of `test`) as the
-   first content of its line, where no open form before it, nor [owed],
-   expects that keyword: with its operand form, so it starts something new
-   as any variable there does, rather than continuing the line above. */
-let fresh_line_prefix =
-    (~owed: list(Token.t), seg: t): option((Id.t, Form.t, Sort.t)) => {
-  /* an open form before [id] expects a keyword [tok] begins */
-  let expected = (id, tok) => {
-    let begins = dt =>
-      Token.length(tok) < Token.length(dt)
-      && String.sub(dt, ~pos=0, ~len=Token.length(tok)) == tok;
-    let rec go = (ps: t) =>
-      switch (ps) {
-      | [] => false
-      | [p, ..._] when Id.equal(Piece.id(p), id) => false
-      | [Tile(t), ...ps] =>
-        let r = Tile.r_shard(t);
-        List.exists(
-          ~f=i => i > r && begins(Tile.token(t, i)),
-          Tile.missing_shard_indices(t),
-        )
-        || go(ps);
-      | [_, ...ps] => go(ps)
-      };
-    List.exists(~f=begins, owed) || go(seg);
-  };
-  let rec go = (fresh, ps: t) =>
+/* The tiles of [seg] that hold the placeholder operator mold of a mid-form
+   keyword's proper prefix (`t` of `then`, `te` of `test`) as the first content
+   of their line, where no open form before them, nor [owed], expects that
+   keyword: each with its operand form, so it starts something new as any
+   variable there does, rather than continuing the line above. */
+let fresh_line_prefixes =
+    (~owed: list(Token.t), seg: t): Id.Map.t((Form.t, Sort.t)) => {
+  let begins = (tok, dt) =>
+    Token.length(tok) < Token.length(dt)
+    && String.sub(dt, ~pos=0, ~len=Token.length(tok)) == tok;
+  /* [expected]: the keywords that the forms so far wait for */
+  let rec go = (~expected, found, fresh, ps: t) =>
     switch (ps) {
-    | [] => None
-    | [p, ...ps] when Piece.is_linebreak(p) => go(true, ps)
-    | [Secondary(_) as p, ...ps] when Piece.is_space(p) => go(fresh, ps)
-    | [Grout(_), ...ps] => go(fresh, ps)
-    | [Tile({ form: TokInfix(tok), id, sort, _ }), ..._]
+    | [] => found
+    | [p, ...ps] when Piece.is_linebreak(p) =>
+      go(~expected, found, true, ps)
+    | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
+      go(~expected, found, fresh, ps)
+    | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
+    | [Tile({ form: TokInfix(tok), id, sort, _ }), ...ps]
         when
           fresh
           && Token.is_potential_operand(tok)
@@ -240,11 +226,19 @@ let fresh_line_prefix =
                (Form.Tok(tok), sort),
                ~equal=Poly.equal,
              )
-          && !expected(id, tok) =>
-      Some((id, Form.Tok(tok), sort))
-    | [_, ...ps] => go(false, ps)
+          && !List.exists(~f=begins(tok), expected) =>
+      let found = Id.Map.set(found, ~key=id, ~data=(Form.Tok(tok), sort));
+      go(~expected, found, false, ps);
+    | [Tile(t), ...ps] =>
+      let r = Tile.r_shard(t);
+      let missing =
+        Tile.missing_shard_indices(t)
+        |> List.filter(~f=i => i > r)
+        |> List.map(~f=Tile.token(t));
+      go(~expected=missing @ expected, found, false, ps);
+    | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
     };
-  go(false, seg);
+  go(~expected=owed, Id.Map.empty, false, seg);
 };
 
 /* [t] heads a member of an enclosing member level in [parent_sorts]: a
@@ -426,32 +420,44 @@ and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => 
       Id.Map.is_empty(pinned)
         ? remold(~shape?, seg, s)
         : List.map(~f=restore, remold(~shape?, List.map(~f=hold, seg), s));
-    let original = id =>
-      List.find_map(
-        ~f=
-          fun
-          | Piece.Tile(t) when Id.equal(t.id, id) => Some(t)
-          | _ => None,
-        seg,
+    let fresh = fresh_line_prefixes(~owed, r);
+    if (Id.Map.is_empty(fresh)) {
+      r;
+    } else {
+      /* one that follows another may read as an operand because of it, and
+         shows as a prefix in the next pass only */
+      go(
+        List.fold_left(
+          ~f=
+            (pinned, p: Piece.t) =>
+              switch (p) {
+              | Tile(t) =>
+                switch (Id.Map.find(fresh, t.id)) {
+                | Some((form, sort)) =>
+                  let kept =
+                    Form.equal(t.form, form) && Sort.equal(t.sort, sort);
+                  Id.Map.set(
+                    pinned,
+                    ~key=t.id,
+                    ~data=
+                      kept
+                        ? t
+                        : {
+                          ...t,
+                          form,
+                          sort,
+                        },
+                  );
+                | None => pinned
+                }
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => pinned
+              },
+          ~init=pinned,
+          seg,
+        ),
       );
-    switch (fresh_line_prefix(~owed, r)) {
-    | Some((id, form, sort)) =>
-      switch (original(id)) {
-      | Some(t) =>
-        let t =
-          Form.equal(t.form, form) && Sort.equal(t.sort, sort)
-            ? t
-            : {
-              ...t,
-              form,
-              sort,
-            };
-        go(Id.Map.set(pinned, ~key=id, ~data=t));
-      | None =>
-        /* remold keeps ids, so a prefix at [r]'s top is one at [seg]'s */
-        failwith("Segment.remold_level: fresh-line prefix not in segment")
-      }
-    | None => r
     };
   };
   go(Id.Map.empty);
