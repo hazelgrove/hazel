@@ -206,7 +206,7 @@ let tests = (
                     Transition.stepper_justification(
                       EvaluatorStep.get_step_kind(step),
                     ),
-                    Transition.stepper_justification(LetBind("x")),
+                    Transition.stepper_justification(LetBind(["x"])),
                   ),
               offered_steps(exp),
             )

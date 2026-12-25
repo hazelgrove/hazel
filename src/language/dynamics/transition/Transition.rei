@@ -3,15 +3,15 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionTypAp
   | AscriptionAp
@@ -26,7 +26,7 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -105,4 +105,7 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
+/* The step's label, including the names it substitutes. A list too long for
+   the line is elided there, and stepper_justification_vars returns it. */
 let stepper_justification: step_kind => string;
+let stepper_justification_vars: step_kind => list(string);

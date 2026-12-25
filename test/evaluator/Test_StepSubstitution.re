@@ -1,0 +1,274 @@
+open Alcotest;
+open Language;
+open Test_Evaluator_Prelude;
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* Steps that substitute into a body (let, theorem, function and type
+   application, fixpoint unrolling, case selection) record which names they
+   substitute, so the stepper can show them next to the step. */
+
+let step_kind =
+  testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
+
+/* The kinds of the steps the stepper takes on `s`, in order, always taking
+   the first available step. */
+let step_kinds = (s: string): list(Transition.step_kind) => {
+  let kinds = ref([]);
+  let _ =
+    Test_Stepper.step_through(
+      ~on_state=
+        (_, steps) =>
+          kinds :=
+            kinds^
+            @ List.map(~f=EvaluatorStep.get_step_kind, List.take(steps, 1)),
+      elaborate(parse_exp(s)),
+    );
+  kinds^;
+};
+
+/* Stepping `s` takes a step of exactly this kind, which the stepper shows
+   like this. */
+let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
+  let kinds = step_kinds(s);
+  if (!List.mem(kinds, kind, ~equal=Poly.equal)) {
+    check(list(step_kind), "no such step", [kind], kinds);
+  };
+  check(
+    string,
+    "justification",
+    justification,
+    Transition.stepper_justification(kind),
+  );
+  check(
+    list(string),
+    "hover vars",
+    hover_vars,
+    Transition.stepper_justification_vars(kind),
+  );
+};
+
+/* Every name is shown exactly once: in the line, or else in the popup that the
+   line's "..." stands for, which Tab reaches. */
+let names_shown_once =
+  QCheck.Test.make(
+    ~name="The view shows every name once, in the line or in the popup",
+    ~count=200,
+    QCheck.(
+      list_size(
+        Gen.int_range(0, 6),
+        string_size_of(Gen.int_range(1, 12), Gen.char_range('a', 'z')),
+      )
+    ),
+    names => {
+      let node =
+        Web.SingleStep.justification_view(LetBind(names))
+        |> H.unsafe_convert_exn;
+      let in_line =
+        List.is_empty(names)
+          ? "substitution"
+          : "substitution for " ++ String.concat(~sep=", ", names);
+      switch (node) {
+      | Text(line) => String.equal(line, in_line)
+      | Element(_) =>
+        String.equal(
+          H.inner_text(
+            H.select_first_exn(node, ~selector=".substitutions-hint"),
+          ),
+          "substitution for ...",
+        )
+        && List.equal(
+             String.equal,
+             List.map(
+               H.select(node, ~selector=".substituted-var"),
+               ~f=H.inner_text,
+             ),
+             names,
+           )
+        && String.is_substring(
+             H.to_string_html(node),
+             ~substring="tabindex=\"0\"",
+           )
+      | Widget => false
+      };
+    },
+  );
+
+let tests = (
+  "Evaluator.StepSubstitution",
+  [
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
+    test_case("Short names stand in the line, however many", `Quick, () =>
+      check_step(
+        "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
+        ~kind=LetBind(["a", "b", "c", "d"]),
+        ~justification="substitution for a, b, c, d",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Long names go in the popup, however few", `Quick, () =>
+      check_step(
+        "let (first_total, second_total) = (1, 2) in first_total",
+        ~kind=LetBind(["first_total", "second_total"]),
+        ~justification="substitution for ...",
+        ~hover_vars=["first_total", "second_total"],
+      )
+    ),
+    test_case("Let binding no variables", `Quick, () =>
+      check_step(
+        "let _ = 1 in 2",
+        ~kind=LetBind([]),
+        ~justification="substitution",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Let binding labeled tuple preserves pattern order", `Quick, () =>
+      check_step(
+        "let (b=y, a=x) = (a=1, b=2) in x + y",
+        ~kind=LetBind(["y", "x"]),
+        ~justification="substitution for y, x",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Let binding duplicate names records both bindings", `Quick, () =>
+      check_step(
+        "let (x, x) = (1, 2) in x",
+        /* the step that takes off the value's parentheses substitutes in
+           the pattern first, which renames the second binder */
+        ~kind=LetBind(["x", "x'"]),
+        ~justification="substitution for x, x'",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Function application names its parameters", `Quick, () =>
+      check_step(
+        "(fun (x, y) -> x + y)(1, 2)",
+        ~kind=FunAp(["x", "y"]),
+        ~justification="apply function, substituting x, y",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
+      "Function application with a long parameter list uses the popup",
+      `Quick,
+      () =>
+      check_step(
+        "(fun (alpha, beta, gamma, delta) -> alpha)(1, 2, 3, 4)",
+        ~kind=FunAp(["alpha", "beta", "gamma", "delta"]),
+        ~justification="apply function, substituting ...",
+        ~hover_vars=["alpha", "beta", "gamma", "delta"],
+      )
+    ),
+    test_case(
+      "Function application with unit pattern names nothing", `Quick, () =>
+      check_step(
+        "(fun () -> 1)()",
+        ~kind=FunAp([]),
+        ~justification="apply function",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
+      "Function application with wildcard pattern names nothing", `Quick, () =>
+      check_step(
+        "(fun _ -> 1)(2)",
+        ~kind=FunAp([]),
+        ~justification="apply function",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
+      "Deferred application names nothing; the later FunAp does",
+      `Quick,
+      () => {
+        let program = "(fun (x, y) -> x + y)(1, _)(2)";
+        check_step(
+          program,
+          ~kind=DeferredAp,
+          ~justification="deferred application",
+          ~hover_vars=[],
+        );
+        check_step(
+          program,
+          ~kind=FunAp(["x", "y"]),
+          ~justification="apply function, substituting x, y",
+          ~hover_vars=[],
+        );
+      },
+    ),
+    test_case("Case selection names the matched rule's variables", `Quick, () =>
+      check_step(
+        "case [1, 2] | [] => 0 | hd :: tl => hd end",
+        ~kind=CaseApply(["hd", "tl"]),
+        ~justification="case selection, substituting hd, tl",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Case selection binding nothing names nothing", `Quick, () =>
+      check_step(
+        "case 1 | 1 => true | _ => false end",
+        ~kind=CaseApply([]),
+        ~justification="case selection",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Theorem substitution names the theorem", `Quick, () =>
+      check_step(
+        "theorem p = 1 in 2",
+        ~kind=TheoremBind(["p"]),
+        ~justification="theorem substitution for p",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Unrolling a recursive function names it", `Quick, () =>
+      check_step(
+        "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(1)",
+        ~kind=FixUnwrap(["f"]),
+        ~justification="unroll fixpoint, substituting f",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Unrolling mutually recursive functions names both", `Quick, () =>
+      check_step(
+        "let (f, g) = (fun n -> g(n), fun n -> n) in f(1)",
+        ~kind=FixUnwrap(["f", "g"]),
+        ~justification="unroll fixpoint, substituting f, g",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Type application names the type variable", `Quick, () =>
+      check_step(
+        "(typfun a -> fun x : a -> x)@<Int>(1)",
+        ~kind=TypFunAp(["a"]),
+        ~justification="apply type function, substituting a",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
+      "Type application without a type variable names nothing", `Quick, () =>
+      check_step(
+        "(typfun ? -> 1)@<Int>",
+        ~kind=TypFunAp([]),
+        ~justification="apply type function",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
+      "Non-binding steps name nothing",
+      `Quick,
+      () => {
+        check_step(
+          "1 + 2",
+          ~kind=BinOp(Operators.Int(Operators.Plus)),
+          ~justification="arithmetic",
+          ~hover_vars=[],
+        );
+        check_step(
+          "1; 2",
+          ~kind=Seq,
+          ~justification="sequence",
+          ~hover_vars=[],
+        );
+      },
+    ),
+  ],
+);
