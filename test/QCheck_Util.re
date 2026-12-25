@@ -100,8 +100,8 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
 };
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
- * size and fuel. With `loose_rules`, over every sort of term: for properties that neither
- * print nor parse. */
+ * size and fuel. With `loose_rules`, over every sort of term: for properties
+ * that neither print nor parse. */
 let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
   let exps = core_exps(AST.arb_exp_full(~size?, ~fuel?, ()));
   loose_rules

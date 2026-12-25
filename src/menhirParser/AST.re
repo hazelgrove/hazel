@@ -580,8 +580,8 @@ and sig_item =
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
  * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
  * runs out of memory. So the fuel is fixed, unless a property asks for less (2
- * is two levels, in no time), and each tree is built once, on first use. Bound here, before the curated generators below shadow the
- * derived names. */
+ * is two levels, in no time), and each tree is built once, on first use. Bound
+ * here, before the curated generators below shadow the derived names. */
 let full_fuel = 5;
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
   let tree = lazy(gen_typ_sized(full_fuel));
