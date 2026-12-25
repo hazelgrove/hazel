@@ -446,6 +446,7 @@ let should_accept_repair =
 
 let accept_candidate =
     (
+      ~root: Sort.t,
       ~base_scope: Relatives.t,
       ~candidate_siblings: Siblings.t,
       ~outer_ancestors: Ancestors.t,
@@ -475,6 +476,12 @@ let accept_candidate =
     |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
+    /* Reassembly can close previously unclosed forms or change nesting across
+       generations, which changes sorts for everything inside and after them
+       (e.g. closing `{` in `?:{{e}}.a` restores Typ sort for `.a`). Remold
+       the reassociated scope before regrouting. */
+    let scope_sort = Ancestors.sort(root, outer_ancestors);
+    let local_relatives = Relatives.remold_all(local_relatives, scope_sort);
     {
       /* Reassembly only regrouts tile children (Segment.inner_regrout); the
          sibling level must be regrouted here. Otherwise, when reassociation
@@ -559,7 +566,7 @@ let flatten_to_depth =
    an incomplete tile reachable through a bounded number of ancestor
    generations) cheaply. Returns z UNCHANGED (physically) when it finds no
    local request to act on or when no candidate improves on the base. */
-let go_request = (z: t): t =>
+let go_request = (~root: Sort.t, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
@@ -597,6 +604,7 @@ let go_request = (z: t): t =>
         ancestors: affected_ancestors,
       };
       accept_candidate(
+        ~root,
         ~base_scope,
         ~candidate_siblings=siblings,
         ~outer_ancestors,
@@ -613,6 +621,7 @@ let go_request = (z: t): t =>
           ancestors: [],
         };
         accept_candidate(
+          ~root,
           ~base_scope,
           ~candidate_siblings=siblings,
           ~outer_ancestors=z.relatives.ancestors,
@@ -640,7 +649,7 @@ let max_repair_depth = 32;
    typical fire is proportional to the local nesting context that actually held
    the match — not the whole document. A non-matching orphan rejects at every
    depth and falls through (capped at max_repair_depth), leaving z unchanged. */
-let flatten_and_repair = (z: t): t => {
+let flatten_and_repair = (~root: Sort.t, z: t): t => {
   let limit = min(List.length(z.relatives.ancestors), max_repair_depth);
   let rec ascend = (depth: int): t =>
     if (depth > limit) {
@@ -652,6 +661,7 @@ let flatten_and_repair = (z: t): t => {
         crack_rescan_repair(~explode=true, ~fresh_map, flattened);
       let result =
         accept_candidate(
+          ~root,
           ~base_scope={
             Relatives.siblings: z.relatives.siblings,
             ancestors: affected_ancestors,
@@ -681,8 +691,8 @@ let flatten_and_repair = (z: t): t => {
    since a pasted leading keyword presents as an ordinary right-missing tile
    indistinguishable from a normal unclosed opener; should_accept_repair still
    rejects any flatten that would not strictly improve completeness. */
-let go_with = (~thorough: bool, z: t): t => {
-  let repaired = go_request(z);
+let go_with = (~root: Sort.t, ~thorough: bool, z: t): t => {
+  let repaired = go_request(~root, z);
   if (!phys_equal(repaired, z)) {
     repaired;
   } else {
@@ -690,12 +700,13 @@ let go_with = (~thorough: bool, z: t): t => {
       thorough
         ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
         : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-    needs_repair ? flatten_and_repair(z) : z;
+    needs_repair ? flatten_and_repair(~root, z) : z;
   };
 };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+let go = (~root: Sort.t, z: t): t => go_with(~root, ~thorough=false, z);
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */
-let go_thorough = (z: t): t => go_with(~thorough=true, z);
+let go_thorough = (~root: Sort.t, z: t): t =>
+  go_with(~root, ~thorough=true, z);

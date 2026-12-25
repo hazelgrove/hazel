@@ -177,6 +177,25 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   };
 };
 
+let rec remold_ancestors = (root: Sort.t, ancestors: Ancestors.t): Ancestors.t =>
+  switch (ancestors) {
+  | [] => []
+  | [gen, ...rest] =>
+    let rest = remold_ancestors(root, rest);
+    let outer_sort = Ancestors.sort(root, rest);
+    [remold_generation(outer_sort, gen), ...rest];
+  };
+
+let remold_all = (rs: t, root: Sort.t): t => {
+  let ancestors = remold_ancestors(root, rs.ancestors);
+  let s = Ancestors.sort(root, ancestors);
+  let siblings = Siblings.remold(rs.siblings, s);
+  {
+    ancestors,
+    siblings,
+  };
+};
+
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 

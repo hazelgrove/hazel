@@ -621,7 +621,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       },
       ~root,
     );
-  let z = Reassociate.go(z);
+  let z = Reassociate.go(~root, z);
   let right = snd(z.relatives.siblings);
   {
     ...z,
