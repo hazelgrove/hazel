@@ -1211,7 +1211,7 @@ let rec parenthesize =
     ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p) |> paren_param(~parenthesization),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       c // TODO: Parenthesize through closure
     )
