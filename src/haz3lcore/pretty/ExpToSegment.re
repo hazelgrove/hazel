@@ -5023,17 +5023,18 @@ let rec strip_synthesized_shards =
       ) => {
     let (space, next) = List.split_while(rest, ~f=Piece.is_secondary);
     let goes_on = (next: Segment.t): bool =>
-      CanonicalCompletion.continuation_line([form], next)
-      || (
-        switch (next) {
-        | [Tile(t), ..._] =>
-          List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
-            !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
-          )
-        | [Grout(_) | Secondary(_) | Projector(_), ..._]
-        | [] => false
-        }
-      );
+      switch (next) {
+      /* the `;` after an item of a module or a signature ends the item */
+      | [Tile({ sort: Mod | Sig, _ } as t), ..._] when Tile.is_semi(t) =>
+        false
+      | _ when CanonicalCompletion.continuation_line([form], next) => true
+      | [Tile(t), ..._] =>
+        List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
+          !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
+        )
+      | [Grout(_) | Secondary(_) | Projector(_), ..._]
+      | [] => false
+      };
     let on_next_line = (next: Segment.t) => {
       let newlines =
         List.init(goes_on(next) ? 2 : 1, ~f=_ =>
