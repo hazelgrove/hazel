@@ -578,7 +578,7 @@ module Law = {
     );
   };
 
-  let gen =
+  let gen = (~sizes) =>
     map3(
       (tokens, changes, seeds) =>
         {
@@ -586,13 +586,14 @@ module Law = {
           changes,
           seeds,
         },
-      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      oneof_list(sizes) >>= exp,
       list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
-  /* Reading a malformed program takes long, so the quick tests have few. */
-  let test = (speed_level, count) =>
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let test = (speed_level, ~sizes, count) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level,
       QCheck.Test.make(
@@ -602,7 +603,7 @@ module Law = {
             count,
           ),
         ~count,
-        QCheck.make(~print, ~shrink, gen),
+        QCheck.make(~print, ~shrink, gen(~sizes)),
         case => {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
@@ -1326,8 +1327,8 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, 8),
-    Law.test(`Slow, 500),
+    Law.test(`Quick, ~sizes=[1, 2, 3], 10),
+    Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
     ...normal_form_tests,
   ],
 );

@@ -292,7 +292,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens, cut everywhere",
-      ~quick=25,
+      ~quick=12,
       ~count=150,
       ~min_segment_size=1,
       ~min_cut_percent=20,
@@ -311,7 +311,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
-      ~quick=30,
+      ~quick=15,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=10,
@@ -321,7 +321,7 @@ let tests = (
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
-      ~quick=30,
+      ~quick=15,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=5,
