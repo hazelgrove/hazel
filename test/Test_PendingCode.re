@@ -76,7 +76,7 @@ let held = (batch: EvaluatorState.incr_eval): Id.Set.t => {
     continue(e);
   };
   Id.Map.iter(batch.entries, ~f=entry =>
-    ignore(TermBase.Exp.map_term(~f_exp, entry.prev_elab))
+    ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term))
   );
   held^;
 };
@@ -97,7 +97,11 @@ let batches_law =
             let gone = held(batch);
             let expected =
               Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
-            let batch = IncrEval.outbox_of_completed(batch);
+            let batch =
+              IncrEval.{
+                ...empty_outbox,
+                completed: batch,
+              };
             let left =
               EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
             check(list(id), "what waits", ids(expected), ids(left));
@@ -122,7 +126,10 @@ let all_finish_law =
       check(bool, "something waits at first", false, Id.Map.is_empty(all));
       let left =
         EvalWorklist.remove_streamed_ids(
-          IncrEval.outbox_of_completed(finished),
+          {
+            ...IncrEval.empty_outbox,
+            completed: finished,
+          },
           all,
         );
       check(list(id), "what is left", [], ids(left));

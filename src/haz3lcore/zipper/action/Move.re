@@ -518,7 +518,7 @@ let move_dispatch =
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Info.get_binding_site(ci);
+    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
     jump_to_tile(z, binding_id);
   };
 

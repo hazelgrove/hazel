@@ -77,7 +77,7 @@ let color_lightness = () => {
   );
 };
 
-let bad_entry_ignored = () => {
+let bad_entries = () => {
   let arrow =
     Typ.temp(
       Arrow(Typ.temp(Atom(Int)), Typ.temp(Var(TyVar.of_written("a")))),
@@ -104,8 +104,8 @@ let bad_entry_ignored = () => {
   );
   check(
     list(string),
-    "free_variables skips BadEntry and nullary ctrs",
-    ["x"],
+    "free_variables has those of a BadEntry, and none of a nullary ctr",
+    ["x", "x"],
     ConstructorMap.free_variables(
       _ => ["x"],
       [
@@ -439,7 +439,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -453,7 +453,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -529,7 +529,7 @@ let tests = (
     test_case("Mark.is_syntax_error by sort", `Quick, syntax_error_sorts),
     test_case("Constraint.is_irrefutable", `Quick, irrefutable),
     test_case("BuiltinsColor.lightness", `Quick, color_lightness),
-    test_case("Sum BadEntry ignored", `Quick, bad_entry_ignored),
+    test_case("A sum's bad entries", `Quick, bad_entries),
     test_case(
       "ConstructorMap pairwise matches",
       `Quick,
@@ -542,6 +542,6 @@ let tests = (
       info_classes_modules,
     ),
     test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );
