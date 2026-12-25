@@ -1046,6 +1046,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               ~any=e => Exp(e),
             );
           (ListLit(List.map(~f=element, es)), ids);
+        /* Only a tuple's commas separate elements, so a body of any other
+           form is the one element */
         | term => ret(ListLit([term]))
         };
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
@@ -1353,6 +1355,8 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
               ~any=p => Pat(p),
             );
           (ListLit(List.map(~f=element, ps)), ids);
+        /* Only a tuple's commas separate elements, so a body of any other
+           form is the one element */
         | term => ret(ListLit([term]))
         };
       | (F(Tok(t)), []) when is_hole_label(t) =>
@@ -2128,6 +2132,9 @@ let for_projection =
           ~finally=() => reset(),
           () => {
             let unsorted = unsorted(sort, skel, seg);
+            /* A bare tuple is no term in isolation, as its commas belong to
+             * the brackets around it. That is so of no other form, whatever
+             * it is: hence the second arm of each match on a term below. */
             switch (sort) {
             | Drv(_) =>
               switch (drv_exp(unsorted)) {
