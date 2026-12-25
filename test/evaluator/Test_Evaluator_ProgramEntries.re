@@ -8,9 +8,9 @@ let qcheck_random_programs =
   QCheck.Test.make(
     ~name="An entry is of the program's expression: random programs",
     ~count=150,
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
+    Programs.arb(Programs.running),
+    exp => {
+      ProgramEntries.check(exp);
       true;
     },
   );

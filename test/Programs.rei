@@ -1,0 +1,50 @@
+open Language;
+
+/* Random programs for laws about running programs: small and well typed, and
+   every one ends. Dense in the forms where a type reaches the result or where
+   one part reads another:
+
+   - type functions applied at several types, aliases, annotations that say less
+     than is known (`?`), sums, and labels that an annotation gives to an
+     expression without them; a label can be written `_` or be a hole,
+   - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
+     functions and modules; patterns of several names; one or two recursive
+     functions, a call always on a smaller argument,
+   - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
+   - derivation terms that quote others, functions taken out of a list of
+     labeled tuples, modules of which only a type is used, and values that are
+     thrown away.
+
+   The result shows an expression and every variable at the top. */
+
+/* What only some laws can have in a program */
+type options = {
+  /* a variable takes a name that is in scope, half of the times */
+  shadows: bool,
+  /* parts that never get a value: holes, unbound names, divisions by zero and
+     casts that fail. Unbound names are static errors. Without this there is a
+     hole only as a value of a type function's parameter. */
+  stuck: bool,
+  /* derivation terms */
+  quotations: bool,
+};
+/* Without shadowing and stuck parts */
+let running: options;
+
+/* The text, over several lines. Parser.to_term does not know the derivation
+   terms, `parse` reads all, and at once where it can. */
+let gen: options => QCheck.Gen.t(string);
+let parse: string => Exp.t;
+
+/* Read, printed over several lines, and shrunk */
+let arb: options => QCheck.arbitrary(Exp.t);
+
+/* An expression in the program replaced by a part of it (so, a definition left
+   out) or by a literal of its type, or one entry, arm or module item less, if
+   that gives no more static errors than before. For any expression. */
+let shrink: QCheck.Shrink.t(Exp.t);
+let show: Exp.t => string;
+
+/* For other generators */
+let pick: list('a) => QCheck.Gen.t('a);
+let percent: int => QCheck.Gen.t(bool);
