@@ -82,13 +82,22 @@ let action_of = (n: int): Action.t => {
 let print_g =
   Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
-let roundtrips = (seg: Segment.t): bool => {
+/* An edit state as the semantic parse reads it: completed, and which of its
+   tiles were unfinished */
+let complete = (seg: Segment.t) => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  (
+    CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
+
+let roundtrips = (seg: Segment.t): bool => {
+  let (masks, completed) = complete(seg);
+  let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
-    Segment.deep_tile_complete(result.completed_seg)
+    Segment.deep_tile_complete(completed)
     && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
@@ -98,7 +107,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ String.escaped(Printer.of_segment(~holes="?", ~refractors=[], s))
       ++ "\"";
     let why =
-      (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
+      (Segment.deep_tile_complete(completed) ? "" : " INCOMPLETE")
       ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
@@ -110,8 +119,7 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Edits around labels, from programs that have some: what comes before and
-   after a label is typed and deleted, and parts are selected and wrapped. */
+/* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -125,19 +133,19 @@ let label_programs = [|
   "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
 |];
 /* Those that make or unmake a label come often. */
-let label_chars =
+let edit_chars =
   Array.of_list(
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
-let label_edit = (n: int): list(Action.t) => {
+let edit_of = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
   switch (n mod 14) {
   | 0
   | 1
   | 2
-  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
+  | 3 => [Insert(edit_chars[k mod Array.length(edit_chars)])]
   | 4 => [Insert(" ")]
   | 5
   | 6 => [Move(Local(d, ByToken))]
@@ -152,25 +160,36 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+/* Edits of whole programs: text is typed and deleted around the caret, and
+   parts are selected and wrapped. Draws which of [programs], how many tokens
+   from its end the caret starts, and the edits. */
+let edits_of = (programs: array(string)) =>
+  QCheck.(
+    triple(
+      int_bound(Array.length(programs) - 1),
+      int_bound(24),
+      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+    )
+  );
+/* What [edits_of(programs)] drew: the program, the actions, and the result */
+let run_edits = (programs, (start, left, ns)) => {
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+    @ List.concat_map(ns, ~f=edit_of);
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+  (programs[start], actions, List.fold_left(~f=apply, ~init=z, actions));
+};
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
     ~count=800,
-    /* the program, how many tokens from its end the caret starts, and edits */
-    QCheck.(
-      triple(
-        int_bound(Array.length(label_programs) - 1),
-        int_bound(24),
-        list_size(Gen.int_range(1, 8), int_bound(1000000)),
-      )
-    ),
-    ((start, left, ns)) => {
-      let actions =
-        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-        @ List.concat_map(ns, ~f=label_edit);
-      let z =
-        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
-      let final = List.fold_left(~f=apply, ~init=z, actions);
+    edits_of(label_programs),
+    drawn => {
+      let (program, actions, final) = run_edits(label_programs, drawn);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. */
@@ -187,8 +206,8 @@ let fuzz_labels =
       | tiles =>
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
-          label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          program,
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )

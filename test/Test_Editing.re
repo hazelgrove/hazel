@@ -3162,6 +3162,28 @@ let module_tests = [
     ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
   ),
   test(
+    ~name="Module: Select from a broken item to the module",
+    ~acts=
+      mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
+  ),
+  test(
+    ~name="Module: Select from a stray item to the module",
+    ~acts=
+      mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
+  ),
+  test(
     ~name="Module Cmd+D: step 2 ModLet to module",
     ~acts=
       mk({|let m = { let x = ¦1; let y = 2 } in m|})

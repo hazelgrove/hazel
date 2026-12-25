@@ -11,3 +11,4 @@ let prime: Zipper.t => unit;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let move: list(Action.t);
 let edit: list(Action.t);
+let function_calls: (unit => unit) => int;

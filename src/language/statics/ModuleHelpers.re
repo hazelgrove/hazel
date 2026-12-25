@@ -432,7 +432,8 @@ let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
   };
 };
 
-/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
+/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels.
+   An item that is a syntax error keeps the label that says which. */
 let reclassify_expanded_module_items =
     (items: list(Mod.t), m: StaticsBase.Map.t) =>
   List.fold_left(
@@ -441,7 +442,7 @@ let reclassify_expanded_module_items =
         let ids = IdTagged.ids(item);
         let mod_cls = Cls.Mod(Mod.cls_of_term(item.term));
         switch (StaticsBase.Map.lookup_exp(IdTagged.rep_id(item), m)) {
-        | Some(info) =>
+        | Some(info) when !Info.is_syntax_error(InfoExp(info)) =>
           StaticsBase.Map.add_info(
             ids,
             Info.InfoExp({
@@ -450,6 +451,7 @@ let reclassify_expanded_module_items =
             }),
             m,
           )
+        | Some(_)
         | None => m
         };
       },
