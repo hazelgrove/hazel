@@ -86,6 +86,71 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
+/* What stands beside an expression, where all of it has one type: the elements
+   of a list, the branches of an if. Only a constructor without type arguments
+   reads what that says, as it would read what is expected of it. For all else it
+   makes no difference whether a type has a parameter, so an error is the same,
+   and in the same place, with one and without. */
+type beside = {
+  /* `?` where it says nothing */
+  says: Typ.t,
+  /* What a pass for the types alone found, if there was one over an expression
+     around this one: what stands side by side in here is looked up there. */
+  types: Map.t,
+  /* Whether there is a constructor in it, for the expressions looked through so
+     far, and so that none is looked through again at every level it is in */
+  constructors: Id.Map.t(bool),
+};
+
+let nothing_beside = {
+  says: Unknown(Internal) |> Typ.temp,
+  types: Map.empty,
+  constructors: Id.Map.empty,
+};
+
+let beside_with = (~f, beside) => {
+  ...beside,
+  says: f(beside.says),
+};
+
+let has_constructor = (beside, e: Exp.t): bool =>
+  Id.Map.find(beside.constructors, Exp.rep_id(e))
+  |> Option.value(~default=false);
+
+let look_for_constructors = (es: list(Exp.t), beside) => {
+  ...beside,
+  constructors:
+    List.fold(es, ~init=beside.constructors, ~f=(known, e) =>
+      Id.Map.mem(known, Exp.rep_id(e))
+        ? known : Exp.constructors_in(e, known)
+    ),
+};
+
+/* One of the expressions that stand side by side. All of them say something of
+   one type, the elements of a list of the type of an element, say. */
+type side = {
+  side_ctx: Ctx.t,
+  /* What is expected of it, whatever the others are */
+  side_ana: Typ.t,
+  exp: Exp.t,
+  /* What its type says of the one they share, and what that says of it */
+  says_of_all: Typ.t => Typ.t,
+  told_of_all: Typ.t => Typ.t,
+};
+
+let alike = (ctx, side_ana, exp) => {
+  side_ctx: ctx,
+  side_ana,
+  exp,
+  says_of_all: Fn.id,
+  told_of_all: Fn.id,
+};
+
+let as_pair =
+  fun
+  | [a, b] => (a, b)
+  | _ => failwith("as_pair: not two");
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -311,12 +376,26 @@ and uexp_to_info_map =
          a definition than the final one (see Let). Leaving this out is always
          right, and only costs time. */
       ~only_type=false,
+      /* What is said of UEXP's type beside it. A rule hands it on, as it does
+         ana, to what gives its value. */
+      ~beside=nothing_beside,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  /* A type found where something else was expected of UEXP need not be the one
+     here: a function's variables take theirs from what is expected of it. */
+  let beside =
+    switch (Map.lookup_exp(Exp.rep_id(uexp), beside.types)) {
+    | Some(found) when !Typ.equal(found.ana, ana) => {
+        ...beside,
+        types: Map.empty,
+      }
+    | Some(_)
+    | None => beside
+    };
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let add =
@@ -429,6 +508,7 @@ and uexp_to_info_map =
         ~is_in_filter=is_in_filter,
         ~is_ap_head=false,
         ~only_type=only_type,
+        ~beside=beside_with(~f=_ => nothing_beside.says, beside),
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -440,11 +520,157 @@ and uexp_to_info_map =
       ~is_in_filter,
       ~is_ap_head,
       ~only_type,
+      ~beside,
       ~ancestors,
       ~probe_ids,
       uexp,
       m,
     );
+  };
+  /* What these types say together, and with them what stands around them all, if
+     it agrees. If they disagree, which is an error or a cast, it is what stands
+     around them, with what `settled` say, those that no constructor can change. */
+  let said_by =
+      (~around=nothing_beside.says, ~settled=[], tys: list(Typ.t)): Typ.t => {
+    let together = Typ.meet_all(~empty=nothing_beside.says, ctx);
+    let and_ = (first, second) =>
+      Typ.meet(ctx, first, second) |> Option.value(~default=first);
+    Typ.synswitch_to_internal(
+      switch (together(tys), together(settled)) {
+      | (Some(ty), _) => and_(ty, around)
+      | (None, Some(ty)) => and_(around, ty)
+      | (None, None) => around
+      },
+    );
+  };
+  /* Analyzes expressions that stand side by side. A constructor among them takes
+     its type arguments from what the others say:
+
+       ana |- e1 => t1     ana, t1 |- C(e2) => t2
+       ------------------------------------------
+       ana |- e1 == C(e2)
+
+     So the types of the others are found first. How often each is analyzed:
+
+     - One without a constructor, which hears nothing: once, before the others.
+     - One with a constructor, if it is the only one and the others agree with
+       each other and with what stands around them all: once, after them. Its own
+       type would only tell it what it says itself.
+     - Any other with a constructor: first for its type alone, then in full. The
+       infos of the first pass do for all that stands side by side inside it, so
+       that nesting alone adds no pass. What they do not cover, or cover where
+       something else was expected, gets a pass of its own.
+
+     [ana_of_rest] is given where the type of the first decides what is expected
+     of the rest, as in a `::`. The rest then go after it. If it has a constructor,
+     what they say is first found by a pass for their types alone.
+
+     The type they have together is the same if none of them hears the others, so
+     a pass for the types alone analyzes each once, in order. But the first of a
+     `::` alone decides its type, and so hears the rest there too. */
+  let go_side_by_side =
+      (~beside, ~ana_of_rest=?, sides: list(side), m)
+      : (list((Info.exp, Exp.t)), Map.t) => {
+    let first_decides = Option.is_some(ana_of_rest);
+    let look_in = only_type ? List.take(sides, first_decides ? 1 : 0) : sides;
+    let beside =
+      look_for_constructors(List.map(look_in, ~f=side => side.exp), beside);
+    let is_open = ((_, side)) => has_constructor(beside, side.exp);
+    let sides = List.mapi(sides, ~f=(i, side) => (i, side));
+    let (first, rest) = List.split_n(sides, 1);
+    /* Those analyzed so far, each at its place */
+    let found = Array.create(~len=List.length(sides), None);
+    let found_type = i =>
+      Option.map(found[i], ~f=((info: Info.exp, _)) => info.elab_syn_ty);
+    let (now, later) =
+      if (first_decides && List.exists(first, ~f=is_open)) {
+        only_type ? (rest, first) : ([], sides);
+      } else if (only_type) {
+        (sides, []);
+      } else {
+        List.partition_tf(sides, ~f=side => !is_open(side));
+      };
+    let analyze = (~beside) =>
+      List.fold(~f=(m, (i, side)) => {
+        let ana =
+          switch (ana_of_rest, i > 0 ? found_type(0) : None) {
+          | (Some(ana_of_rest), Some(first_ty)) => ana_of_rest(first_ty)
+          | (None, _)
+          | (_, None) => side.side_ana
+          };
+        let (info, elab, m) =
+          go(
+            ~ctx=side.side_ctx,
+            ~ana,
+            ~beside=beside_with(~f=side.told_of_all, beside),
+            side.exp,
+            m,
+          );
+        found[i] = Some((info, elab));
+        m;
+      });
+    let m = analyze(~beside, now, ~init=m);
+    let m =
+      if (List.is_empty(later)) {
+        m;
+      } else {
+        let find_types =
+          List.fold(~f=(types, (i, { side_ctx, side_ana, exp, _ })) =>
+            Option.is_some(found[i]) || Id.Map.mem(types, Exp.rep_id(exp))
+              ? types
+              : trd3(
+                  go(
+                    ~ctx=side_ctx,
+                    ~ana=side_ana,
+                    ~only_type=true,
+                    exp,
+                    types,
+                  ),
+                )
+          );
+        let what_they_say = types =>
+          List.filter_map(~f=((i, side)) =>
+            (
+              switch (found_type(i)) {
+              | Some(ty) => Some(ty)
+              | None =>
+                Map.lookup_exp(Exp.rep_id(side.exp), types)
+                |> Option.map(~f=(info: Info.exp) => info.elab_syn_ty)
+              }
+            )
+            |> Option.map(~f=side.says_of_all)
+          );
+        let (open_, settled) =
+          only_type ? (later, now) : List.partition_tf(sides, ~f=is_open);
+        let types = find_types(settled, ~init=beside.types);
+        let settled = what_they_say(types, settled);
+        let agree = () =>
+          Typ.meet_all(
+            ~empty=nothing_beside.says,
+            ctx,
+            [beside.says, ...settled],
+          )
+          |> Option.is_some;
+        let (types, all) =
+          switch (open_) {
+          | [_] when only_type || agree() => (types, settled)
+          | _ =>
+            let types = find_types(open_, ~init=types);
+            (types, what_they_say(types, sides));
+          };
+        let says = said_by(~around=beside.says, ~settled, all);
+        analyze(
+          ~beside={
+            ...beside,
+            says,
+            types,
+          },
+          later,
+          ~init=m,
+        );
+      };
+    /* None is left out: each is in `now` or in `later`. */
+    (Array.to_list(found) |> List.filter_opt, m);
   };
   let map_m_go = (m, anas, es) => {
     let (pairs, m) =
@@ -493,9 +719,23 @@ and uexp_to_info_map =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
+    let entry_says =
+      List.fold([l, ...inner_labels], ~init=_, ~f=(says, l) =>
+        switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, says)) {
+        | Some((_, label, ty)) when LabeledTuple.equal_label(label, l) => ty
+        | Some(_)
+        | None => nothing_beside.says
+        }
+      );
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
     let original = Exp.fresh(Exp.term_of(uexp));
-    let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
+    let (entry, entry_elab, m) =
+      go(
+        ~ana=entry_ty,
+        ~beside=beside_with(~f=entry_says, beside),
+        original,
+        m,
+      );
     /* The cursor is on [e] as written, whose marks are those of the entry.
        They are recorded on [ids] below, and not also on the synthetic copy. */
     let m =
@@ -806,8 +1046,13 @@ and uexp_to_info_map =
     | ListLit(es) =>
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
-      let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
-      let ((es, es_elabs), m) = map_m_go(m, anas, es);
+      let (es, m) =
+        go_side_by_side(
+          ~beside=beside_with(~f=MatchedTyp.list_tolerant(ctx), beside),
+          List.map(es, ~f=alike(ctx, inner_ana_ty)),
+          m,
+        );
+      let (es, es_elabs) = List.unzip(es);
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys);
@@ -860,11 +1105,25 @@ and uexp_to_info_map =
         )
       };
     | Cons(hd, tl) =>
-      let head_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
-      let (hd, hd_elab, m) = go(~ana=head_ana_ty, hd, m);
-      let tail_ana_ty =
-        Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
-      let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
+      let elem = MatchedTyp.list_tolerant(ctx);
+      let list = ty => List(ty) |> Typ.temp;
+      let (both, m) =
+        go_side_by_side(
+          ~beside,
+          ~ana_of_rest=head_ty => Typ.match_synswitch(ana, list(head_ty)),
+          [
+            {
+              side_ctx: ctx,
+              side_ana: elem(ana),
+              exp: hd,
+              says_of_all: list,
+              told_of_all: elem,
+            },
+            alike(ctx, ana, tl),
+          ],
+          m,
+        );
+      let ((hd, hd_elab), (tl, tl_elab)) = as_pair(both);
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. It keeps its names: an alias of a large
          sum expanded here would be expanded once per cons cell. Only a cast on
@@ -904,8 +1163,13 @@ and uexp_to_info_map =
       let inner_ana_ty =
         List(MatchedTyp.list_tolerant(ctx, ana)) |> Typ.temp;
       let ids = List.map(~f=Exp.rep_id, [e1, e2]);
-      let (e1, e1_elab, m) = go(~ana=inner_ana_ty, e1, m);
-      let (e2, e2_elab, m) = go(~ana=inner_ana_ty, e2, m);
+      let (both, m) =
+        go_side_by_side(
+          ~beside,
+          List.map([e1, e2], ~f=alike(ctx, inner_ana_ty)),
+          m,
+        );
+      let ((e1, e1_elab), (e2, e2_elab)) = as_pair(both);
       /* Project each argument's synthesized type to its list element type.
          `list_tolerant` returns `?` when the arg's syn isn't a list, which
          is the correct behaviour for e.g. `A @ A` (where each `A` syns to
@@ -1016,7 +1280,7 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~beside, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1027,7 +1291,7 @@ and uexp_to_info_map =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~beside, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1100,12 +1364,14 @@ and uexp_to_info_map =
         );
       | DefinedPoly(_) =>
         let ids = List.map(~f=Exp.rep_id, [e1, e2]);
-        let ((es, es_elabs), m) =
-          map_m_go(
+        let unknown = Unknown(Internal) |> Typ.temp;
+        let (es, m) =
+          go_side_by_side(
+            ~beside=beside_with(~f=_ => unknown, beside),
+            List.map([e1, e2], ~f=alike(ctx, unknown)),
             m,
-            [Unknown(Internal) |> Typ.temp, Unknown(Internal) |> Typ.temp],
-            [e1, e2],
           );
+        let (es, es_elabs) = List.unzip(es);
         let tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
         let elab_poly =
           BinOp(op, List.nth_exn(es_elabs, 0), List.nth_exn(es_elabs, 1))
@@ -1237,16 +1503,27 @@ and uexp_to_info_map =
         );
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(TupleEntry.get_label, es);
+      let said_of_entries =
+        LabeledTupleStaticsHelpers.types_at_entries(
+          ctx,
+          beside.says,
+          inferred_es,
+        );
       /* Each entry's type in the tuple's elab syn type and in its syn type:
          the same label on its value's elab syn type and syn type. */
       let (entry_infos, es_elab, m) =
         List.fold2_exn(
-          ana_tys,
+          List.zip_exn(ana_tys, said_of_entries),
           inferred_es,
           ~init=([], [], m),
-          ~f=((infos, elabs, m), ana, (inferred_label, entry)) => {
+          ~f=((infos, elabs, m), (ana, says), (inferred_label, entry)) => {
             let (value_info, value_elab, m) =
-              go(~ana=TupleEntry.value(ana), TupleEntry.value(entry), m);
+              go(
+                ~ana=TupleEntry.value(ana),
+                ~beside=beside_with(~f=_ => says, beside),
+                TupleEntry.value(entry),
+                m,
+              );
             let (value_info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                 ~inferred_label,
@@ -1606,7 +1883,7 @@ and uexp_to_info_map =
       );
     | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let (body, body_elab, m) = go(~ana, body, m);
+      let (body, body_elab, m) = go(~ana, ~beside, body, m);
       add(
         ~elab_term=
           Filter(
@@ -1629,7 +1906,7 @@ and uexp_to_info_map =
         m,
       );
     | Filter(Residue(i, act), body) =>
-      let (body, body_elab, m) = go(~ana, body, m);
+      let (body, body_elab, m) = go(~ana, ~beside, body, m);
       add(
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
@@ -1641,7 +1918,7 @@ and uexp_to_info_map =
       );
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
-      let (e2, e2_elab, m) = go(~ana, e2, m);
+      let (e2, e2_elab, m) = go(~ana, ~beside, e2, m);
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
@@ -1653,6 +1930,16 @@ and uexp_to_info_map =
         m,
       );
     | Constructor(ctr, ty) =>
+      let ana =
+        Option.is_none(ty)
+          ? ConstructorStaticsHelpers.ana_beside(
+              ctx,
+              ctr,
+              ana,
+              ~beside=beside.says,
+            )
+          : ana;
+      let add = add(~ana);
       let (syn_res, marks_res) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
       /* A capitalized name is parsed as a constructor, but it may be a
@@ -1867,7 +2154,13 @@ and uexp_to_info_map =
             }
           | None => Arrow(syn, syn) |> Typ.temp
           };
-        let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
+        let fn_beside =
+          beside_with(
+            ~f=ty => Arrow(nothing_beside.says, ty) |> Typ.temp,
+            beside,
+          );
+        let (fn, fn_elab, m) =
+          go(~ana=fn_ana, ~beside=fn_beside, ~is_ap_head=true, fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -2009,7 +2302,7 @@ and uexp_to_info_map =
           }
         | None => Arrow(syn, syn) |> Typ.temp
         };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana, ~beside, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
@@ -2234,7 +2527,13 @@ and uexp_to_info_map =
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let p' = binder_info(~ana=mode_pat, p);
-      let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
+      let body_beside =
+        beside_with(
+          ~f=ty => snd(MatchedTyp.arrow_tolerant(ctx, ty)),
+          beside,
+        );
+      let (e, e_elab, m) =
+        go(~ctx=p'.ctx, ~ana=mode_body, ~beside=body_beside, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
          `fix` do: what the pattern itself says more, its variables cast to. */
@@ -2293,8 +2592,6 @@ and uexp_to_info_map =
          binders to the user-written names, all at once: renaming one
          at a time would capture when the names are permuted
          (`typfun b, a -> …` against `poly a, b -> …`). */
-      let (name_expected_opt, item) =
-        MatchedTyp.poly_pair_tolerant(ctx, ana);
       let m =
         utpat_to_info_map(
           ~only_type,
@@ -2307,9 +2604,9 @@ and uexp_to_info_map =
       let (ctx_body, utpat) =
         Typ.bind_tpat_abstract(~skip_base=true, ctx, utpat);
       let user_binders = TPat.binders_of(utpat);
-      let mode_body =
-        switch (name_expected_opt) {
-        | Some(expected_tpat) =>
+      let body_of = (ty: Typ.t): Typ.t =>
+        switch (MatchedTyp.poly_pair_tolerant(ctx, ty)) {
+        | (Some(expected_tpat), item) =>
           /* Each expected binder by the name the user has for it, and `?` where
              there is none: a hole, a name of a base type (an error), or another
              number of binders, which the abstraction reports if it does not fit.
@@ -2333,9 +2630,16 @@ and uexp_to_info_map =
             expected_binders,
             item,
           );
-        | None => item
+        | (None, item) => item
         };
-      let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
+      let (body, body_elab, m) =
+        go(
+          ~ctx=ctx_body,
+          ~ana=body_of(ana),
+          ~beside=beside_with(~f=body_of, beside),
+          body,
+          m,
+        );
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
@@ -2354,7 +2658,8 @@ and uexp_to_info_map =
          pattern as `ModuleExp` expansion above and `Typ.desugar_sig`. */
       let (f_name, fun_exp) = FunctionSugar.desugar(p, def);
       let rewritten = Let(f_name, fun_exp, body) |> rewrap;
-      let (rewritten_info, rewritten_elab, m) = go(~ana, rewritten, m);
+      let (rewritten_info, rewritten_elab, m) =
+        go(~ana, ~beside, rewritten, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
       add(
         ~elab_term=rewritten_elab,
@@ -2380,6 +2685,9 @@ and uexp_to_info_map =
         | _ => None
         };
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
+      /* The type a pattern `C(p) :: tl` is matched at is its head's. What the
+         tail says too is only in its syn type. */
+      let def_beside = beside_with(~f=_ => said_by([p_syn.syn_ty]), beside);
       /* Some(n) when the definition is function-shaped: n functions for
          the n variables the pattern binds. Only then can it be recursive. */
       let fn_vars =
@@ -2497,6 +2805,7 @@ and uexp_to_info_map =
           go(
             ~ctx=p_syn.ctx,
             ~ana=p_syn.ty,
+            ~beside=def_beside,
             ~only_type=only_type || !Lazy.force(may_be_final),
             def,
             Map.empty,
@@ -2578,7 +2887,7 @@ and uexp_to_info_map =
           let (def, def_elab, m) =
             switch (probed) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, def, m)
+            | None => go(~ana=p_syn.ty, ~beside=def_beside, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let p_ana' = binder_info(~ana=ty_p_ana, p);
@@ -2599,7 +2908,14 @@ and uexp_to_info_map =
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
             let (def_base2, _, _) =
-              go(~ctx=def_ctx, ~ana=p_syn.ty, ~only_type=true, def, m);
+              go(
+                ~ctx=def_ctx,
+                ~ana=p_syn.ty,
+                ~beside=def_beside,
+                ~only_type=true,
+                def,
+                m,
+              );
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
               Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
@@ -2639,7 +2955,8 @@ and uexp_to_info_map =
                   p_syn.ty,
                 )
               };
-            let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+            let (def, def_elab, m) =
+              go(~ctx=def_ctx, ~ana, ~beside=def_beside, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
@@ -2681,7 +2998,7 @@ and uexp_to_info_map =
           | _ => p_ana_ctx
           }
         };
-      let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
+      let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, ~beside, body, m);
       /* add co_ctx to pattern */
       let (p_ana, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=body.co_ctx, ~ana=ty_p_ana, p, m);
@@ -2802,7 +3119,7 @@ and uexp_to_info_map =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' = binder_info(~ana=Typ.fresh(ProofOf(e1)), p);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~beside, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -2835,7 +3152,7 @@ and uexp_to_info_map =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~beside, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -2881,7 +3198,7 @@ and uexp_to_info_map =
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
       let body_ana = fix_body_ana(ctx, m_pat, ana, p_elab);
-      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
+      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, ~beside, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
@@ -2912,8 +3229,13 @@ and uexp_to_info_map =
     | If(e0, e1, e2) =>
       let branch_ids = List.map(~f=Exp.rep_id, [e1, e2]);
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
-      let (cons, cons_elab, m) = go(~ana, e1, m);
-      let (alt, alt_elab, m) = go(~ana, e2, m);
+      let (branches, m) =
+        go_side_by_side(
+          ~beside,
+          List.map([e1, e2], ~f=alike(ctx, ana)),
+          m,
+        );
+      let ((cons, cons_elab), (alt, alt_elab)) = as_pair(branches);
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
           ctx,
@@ -2943,22 +3265,35 @@ and uexp_to_info_map =
         m,
       );
     | Match(scrut, rules) =>
-      let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
       let (ps, es) = List.unzip(rules);
+      let beside = look_for_constructors([scrut], beside);
+      /* A pattern says of what type its value is, `x : O(Int)`. */
+      let scrut_says =
+        has_constructor(beside, scrut)
+          ? said_by(
+              List.map(ps, ~f=p =>
+                binder_info(~is_synswitch=true, ~ana=syn, p).syn_ty
+              ),
+            )
+          : nothing_beside.says;
+      let (scrut, scrut_elab, m) =
+        go(
+          ~ana=syn,
+          ~beside=beside_with(~f=_ => scrut_says, beside),
+          scrut,
+          m,
+        );
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let ps' = List.map(~f=binder_info(~ana=scrut.elab_syn_ty), ps);
 
       let p_ctxs = List.map(~f=Info.pat_ctx, ps');
-      let (m, es_and_elabs) =
-        List.fold_map(
-          List.zip_exn(es, p_ctxs),
-          ~init=m,
-          ~f=(m, (e, ctx)) => {
-            let (e, elab, m) = go(~ctx, ~ana, e, m);
-            (m, (e, elab));
-          },
+      let (es, m) =
+        go_side_by_side(
+          ~beside,
+          List.map2_exn(p_ctxs, es, ~f=(ctx, e) => alike(ctx, ana, e)),
+          m,
         );
-      let (es, es_elabs) = List.unzip(es_and_elabs);
+      let (es, es_elabs) = List.unzip(es);
 
       let e_syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
@@ -3082,7 +3417,7 @@ and uexp_to_info_map =
           body_elab,
           m,
         ) =
-          go(~ctx=ctx_body, ~ana, body, m);
+          go(~ctx=ctx_body, ~ana, ~beside, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
         /* The definition as resolved above, where the alias and any
@@ -3136,7 +3471,7 @@ and uexp_to_info_map =
           body_elab,
           m,
         ) =
-          go(~ctx, ~ana, body, m);
+          go(~ctx, ~ana, ~beside, body, m);
         let m =
           utyp_to_info_map(
             ~only_type,
@@ -3185,7 +3520,7 @@ and uexp_to_info_map =
         | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
         | None => ctx
         };
-      let (body, body_elab, m) = go(~ctx=ctx', ~ana, body, m);
+      let (body, body_elab, m) = go(~ctx=ctx', ~ana, ~beside, body, m);
       switch (use_mode) {
       | Some(_) =>
         add(
@@ -3270,7 +3605,7 @@ and uexp_to_info_map =
           Exp.rep_id(uexp),
           Exp.fresh(Let(pat, def, body)),
         );
-      let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
+      let (expanded_info, expanded_elab, m) = go(~ana, ~beside, expanded, m);
       /* Override cls to show "Module binding" */
       let m =
         switch (Id.Map.find(m, Exp.rep_id(uexp))) {
@@ -5753,6 +6088,7 @@ and label_to_info_map =
 };
 
 /* Outside of a let's passes, every info is wanted. */
+let uexp_to_info_map = uexp_to_info_map(~beside=nothing_beside);
 let upat_to_info_map = upat_to_info_map(~only_type=false);
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map = utpat_to_info_map(~only_type=false);

@@ -433,3 +433,19 @@ let pat_typ =
     && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };
+
+let ana_beside =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
+  switch (
+    Ctx.newest_var_or_ctr(ctx, name),
+    lookup_ctr_for_ana(ctx, name, ana),
+    ctr_ana_typ(ctx, beside, name),
+  ) {
+  | (Some(`Ctr(_)), Some({ typ, _ }), Some(says)) when is_poly(typ) =>
+    /* It may be another type's constructor of that name. */
+    let (own, _) = exp_typ(ctx, name, ana, None);
+    Typ.is_consistent(ctx, own, says)
+      ? Typ.meet(ctx, ana, says) |> Option.value(~default=ana) : ana;
+  /* A variable, a constructor without type arguments, or nothing said */
+  | (Some(`Ctr(_) | `Var(_)) | None, _, _) => ana
+  };

@@ -880,6 +880,21 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   };
 };
 
+let constructors_in = (e: t, known: Id.Map.t(bool)): Id.Map.t(bool) => {
+  let known = ref(known);
+  let found = ref(false);
+  let f_exp = (cont, e) => {
+    let found_before = found^;
+    found := Option.is_some(ctr_name(e));
+    let e = cont(e);
+    known := Id.Map.set(known^, ~key=rep_id(e), ~data=found^);
+    found := found^ || found_before;
+    e;
+  };
+  let _: t = map_term(~f_exp, e);
+  known^;
+};
+
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
   map_fn_name(_ => name, exp);
