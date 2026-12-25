@@ -72,6 +72,8 @@ module View: {
     /* Is the parent editor the selected one? Exercises may draw a program,
        and so a projector, in two cells. */
     editor_active: bool,
+    /* Does the parent editor take no action from its projectors? */
+    read_only: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,

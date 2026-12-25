@@ -57,6 +57,7 @@ let shown_on = (x: string, code: string): string => {
           indication: None,
           selected: false,
           editor_active: false,
+          read_only: false,
           error: false,
           warning: false,
         },
