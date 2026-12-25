@@ -81,8 +81,8 @@ module Model = {
       (
         ~instructor_mode,
         ~scratch_mode=false,
+        ~trees: list('a),
         pos: DerivationExercise.pos,
-        model: t,
       )
       : bool =>
     /* In the unified scratch/derivation mode, all positions are freely
@@ -94,7 +94,7 @@ module Model = {
       switch (pos) {
       | Prelude => instructor_mode
       | Setup => true
-      | Trees(i, Value) when i + 1 == List.length(model.editors.trees) => instructor_mode
+      | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
       | Trees(_) => true
       };
     };
@@ -102,7 +102,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode as _: bool): persistent => {
+  let persist = (exercise: t): persistent => {
     DerivationExercise.map(exercise.editors, editor =>
       editor.state.zipper |> PersistentZipper.persist
     );
@@ -119,6 +119,34 @@ module Model = {
     {
       ...of_spec(~settings, ~instructor_mode, saved),
       spec,
+    };
+  };
+
+  /* What a student's export holds of saved work: the cells a student can edit,
+     and all else as the exercise has it. */
+  let students_part =
+      (saved: persistent, ~spec: DerivationExercise.spec): persistent => {
+    let own = DerivationExercise.map(spec, PersistentZipper.persist);
+    let cells =
+      DerivationExercise.mapi(saved, (pos, cell) =>
+        if (is_editable(~instructor_mode=false, ~trees=saved.trees, pos)) {
+          cell;
+        } else {
+          let selection: DerivationExercise.pos =
+            switch (pos) {
+            /* the goal: a student may have added trees before it */
+            | Trees(_, path) => Trees(List.length(own.trees) - 1, path)
+            | Prelude
+            | Setup => pos
+            };
+          DerivationExercise.main_editor_of_state(~selection, own);
+        }
+      );
+    {
+      ...own,
+      prelude: cells.prelude,
+      setup: cells.setup,
+      trees: cells.trees,
     };
   };
 
@@ -237,13 +265,14 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors: DerivationExercise.update_title(model.editors, title),
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return(
         {
@@ -253,6 +282,11 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     | UpdatePrompt(prompt) =>
       Updated.return(
         {
@@ -261,6 +295,7 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     };
   };
 
@@ -291,7 +326,12 @@ module Update = {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
         let editable =
-          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model);
+          Model.is_editable(
+            pos,
+            ~instructor_mode,
+            ~scratch_mode,
+            ~trees=model.editors.trees,
+          );
         switch (cell_action) {
         | MainEditor(action) when editable =>
           let editor =
@@ -377,6 +417,7 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
+      WorkerClient.cancel();
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
       {
@@ -410,11 +451,7 @@ module Update = {
         schedule_action(RefreshStatics)
       );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, expr) => {
-      worker_request :=
-        worker_request^ @ [(pos |> DerivationExercise.key_for_statics, expr)];
-    };
+    let requests = EvalRequest.mk();
     let cells: DerivationExercise.stitched(CellEditor.Model.t) =
       DerivationExercise.map_stitched(
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
@@ -437,7 +474,13 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     DerivationExercise.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              )
@@ -445,26 +488,11 @@ module Update = {
         stitched_elabs,
       );
 
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            DerivationExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =

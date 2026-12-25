@@ -16,7 +16,11 @@ module Model: {
 };
 module Store: {
   let load: unit => Model.t;
-  let save: Model.t => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  /* Saves the page, then downloads all that is saved. */
+  let export_submission:
+    (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
+    unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;
@@ -55,6 +59,8 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  /* Apply or restore the Probes lesson settings after the page changes. */
+  let sync_tutorial_settings: (~schedule_action: t => unit, Model.t) => unit;
   let update:
     (
       ~import_log: string => unit,

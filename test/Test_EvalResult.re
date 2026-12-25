@@ -102,7 +102,13 @@ let test_superseded_evaluation = () => {
   let calculate = (model, term) =>
     Web.EvalResult.Update.calculate(
       ~settings,
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
       ~is_edited=true,
       ~pinned=None,
       Haz3lcore.CachedStatics.init_from_term(
