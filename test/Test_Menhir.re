@@ -3834,6 +3834,27 @@ let found_read_back = [
     AST.(ApExp(Var("f"), DynamicErrorHole(Deferral, "DivideByZero"))),
   ),
   menhir_ast_roundtrip_test(
+    "An error mark around a deferred type argument",
+    AST.(
+      Asc(
+        EmptyHole,
+        TypParamAp(TypVar("T"), IndicationTyp(ExplicitNonlabelType)),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
+    "An error mark around one of several type arguments",
+    AST.(
+      Asc(
+        EmptyHole,
+        TypParamAp(
+          TypVar("T"),
+          TypTuple([IntType, IndicationTyp(ExplicitNonlabelType)]),
+        ),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
     "An error mark around arguments, one of them deferred",
     AST.(
       ApExp(

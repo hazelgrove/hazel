@@ -910,10 +910,15 @@ and Typ: {
     /* Only a `TypTuple` groups arguments; any other type is one by itself. */
     | t => slot(t)
     }
-  /* An argument of `T(…)`, which a bare `_` defers */
+  /* An argument of `T(…)`, which a bare `_` defers. An error mark around it
+     doesn't print. */
   and param_slot = (arg: AST.typ): IndicatedG.typ =>
     switch (arg) {
     | ExplicitNonlabelType => deferral()
+    | IndicationTyp(t) => {
+        annotation: true,
+        term: param_slot(t).term,
+      }
     /* Only a bare `_` defers its slot. */
     | t => of_menhir_ast(t)
     }
