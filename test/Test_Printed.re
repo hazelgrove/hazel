@@ -221,25 +221,36 @@ module Law = {
        );
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens (MakeTerm.hole_parens_id) do
+     not lose their derived id and turn into concave grout on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | e => e
           },
       ~f_pat=
         (continue, p) =>
           switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | p => p
           },
       ~f_typ=
         (continue, t) =>
           switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | t => t
           },
       read(show(e)),
@@ -1331,6 +1342,19 @@ let tests = (
         reads_as(
           typed(poly(a, poly(a', Typ.arrow(var(a), entry)))),
           "1 : poly a -> poly a1 -> a -> (+ a1)",
+        );
+      },
+    ),
+    test_case(
+      "Law.read_back keeps postfix hole_parens_id when collapsing doubled parens",
+      `Quick,
+      () => {
+        let e = read("1 : Int((true))");
+        check(
+          string,
+          "reprinted without concave grout",
+          "1:Int(true)",
+          Law.show(Law.read_back(e)),
         );
       },
     ),
