@@ -343,6 +343,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (Bool(_), _) => None
       }
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
+    | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') => Some(e)
     | (ListLit(ds), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')

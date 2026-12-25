@@ -412,5 +412,41 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "A name annotated with the type of derivation terms can be quoted",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "(fun $x : ALFAExp -> of_alfa_exp $x + 1 end)(of_alfa_exp 2 end)",
+          "type T = ALFAExp in let $x : T = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let ($x, y) : (ALFAExp, Int) = (of_alfa_exp 2 end, 1) in of_alfa_exp $x + 1 end",
+          "let $x : ? = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+        ],
+        ~f=src => {
+          let (info_map, elaborated) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(src),
+            );
+          check(
+            int,
+            src ++ ": static errors",
+            0,
+            List.length(Statics.Map.error_ids(info_map)),
+          );
+          let expected = parse_exp("of_alfa_exp 2 + 1 end");
+          check(dhexp_typ, src, expected, evaluate(elaborated));
+          check(
+            dhexp_typ,
+            src,
+            expected,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
   ],
 );
