@@ -148,8 +148,8 @@ let copy_descendant_entries =
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
  * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
- * (to paint a reuse prediction). */
+ * frozen debug tint (to paint a reuse prediction); the pending-eval worklist
+ * drops settled ids with newly_finished_ids. */
 let visible_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
   let collect_subtree = (root: Exp.t): unit => {
@@ -161,6 +161,39 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     ();
   };
   Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
+  acc^;
+};
+
+/* The surface ids that `stream` finishes, given what `finished` holds already:
+ * the ids `visible_ids` gives for both, less some that it gives for `finished`,
+ * and perhaps a few twice. An entry often lies inside another (every `let` of a
+ * chain is in the entry of the one before), so each walk stops where another
+ * entry begins, whose own walk covers the rest. Otherwise a chain costs the
+ * square of its length, in each batch.
+ *
+ * It relies on an entry coming no later than those around it, as evaluation
+ * gives them. All ids of a node count, as elaboration gives some terms a new
+ * first one. */
+let newly_finished_ids =
+    (~finished: t('state), stream: t('state)): list(Id.t) => {
+  let acc = ref([]);
+  let has_entry = id =>
+    Id.Map.mem(stream.entries, id) || Id.Map.mem(finished.entries, id);
+  Id.Map.iteri(stream.entries, ~f=(~key as root_id, ~data as entry) =>
+    if (!Id.Map.mem(finished.entries, root_id)) {
+      acc := [root_id, ...acc^];
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let id = Exp.rep_id(e);
+        acc := List.rev_append(IdTagged.ids(e), acc^);
+        /* the root's own id may be on more than one node, or wrapped in
+         * implicit casts (EvalInfo.with_elab_ids) whose own entry shares this
+         * prev_elab and stops at root_id */
+        EvalInfo.is_cast_of(root_id, e) || !has_entry(id) ? continue(e) : e;
+      };
+      let _ = TermBase.Exp.map_term(~f_exp, entry.prev_elab);
+      ();
+    }
+  );
   acc^;
 };
 

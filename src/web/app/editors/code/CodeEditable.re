@@ -679,7 +679,7 @@ module View = {
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
-        ~pending_eval_ids: list(Id.t)=[],
+        ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
         ~expand_selection=?,
         model: Model.t,
@@ -835,12 +835,9 @@ module View = {
           )
         : [];
     let zipper = model.editor.state.zipper;
-    /* never cull a cell that opted out (the range is measured on another
-       cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
-    let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
-        ? globals.visible_rows : None;
+    /* never cull a cell that opted out: the range is measured on another
+       cell */
+    let visible = cull ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
@@ -902,12 +899,15 @@ module View = {
     let incr_eval_deco =
       incr_eval_overlay_for(
         ~predicted_reuse,
-        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
+        ~show=
+          globals.settings.show_incremental_deco
+          || !Id.Map.is_empty(pending_eval_ids),
         predicted_reuse =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
+          ~visible?,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
           predicted_reuse,
