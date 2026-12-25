@@ -112,14 +112,8 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   | Constructor(_) => pat
   };
 
-/* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
-   descends an Ap pattern's ARGUMENT (right for constructor patterns,
-   wrong here — it would export the parameters instead of the function). */
 let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  switch (FunctionSugar.detect(pat)) {
-  | Some((f_name, _, _)) => Pat.bound_vars(f_name)
-  | None => Pat.bound_vars(pat)
-  };
+  Pat.bound_vars(FunctionSugar.binder(pat));
 
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
@@ -514,3 +508,16 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   | _ => strip_module_sig_pats(expanded_elab)
   };
 };
+
+/* Whether e, an expression of a tuple type, is a module: one written out, or
+   its name, which is capitalized (N or M.N) and parsed as a constructor. */
+let rec names_module = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(e) => names_module(e)
+  | Module(_)
+  | Constructor(_) => true
+  | Dot(_, { term: Label(name), _ }) =>
+    String.length(name) > 0 && Char.is_uppercase(name.[0])
+  /* Of any other form, its type alone does not say that it is a module. */
+  | _ => false
+  };

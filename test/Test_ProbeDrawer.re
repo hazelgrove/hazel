@@ -341,7 +341,7 @@ let tests = (
               Js.Unsafe.eval_string(
                 {|((focused, probe, in_other_cell) => {
                   const page = {};
-                  const el = id => ({id, isConnected: true,
+                  const el = id => ({id, tagName: "DIV", isConnected: true,
                     focus() { page.active = this; }});
                   const all = {};
                   const get = id => all[id] ??= el(id);
@@ -352,7 +352,7 @@ let tests = (
                   page.active = get(focused);
                   /* the probe's double, in another cell; the render replaces it */
                   if (in_other_cell) {
-                    page.active = {id: probe, isConnected: false};
+                    page.active = {id: probe, tagName: "DIV", isConnected: false};
                     page.chevron = {closest: () => ({contains: () => false})};
                   }
                   return page;
@@ -437,6 +437,74 @@ let tests = (
             ~dropped=true,
             "",
           ),
+        );
+      },
+    ),
+    test_case(
+      "Stay does not steal focus moved to another element before execute",
+      `Quick,
+      () => {
+        open Js_of_ocaml;
+        let active = ref(Js.null);
+        let mk_el = (~tag="DIV", id: string) => {
+          let el =
+            Js.Unsafe.obj([|
+              ("id", Js.Unsafe.inject(Js.string(id))),
+              ("tagName", Js.Unsafe.inject(Js.string(tag))),
+              ("isConnected", Js.Unsafe.inject(Js._true)),
+            |]);
+          Js.Unsafe.set(
+            el,
+            "focus",
+            Js.Unsafe.inject(Js.wrap_callback(_ => active := Js.some(el))),
+          );
+          el;
+        };
+        let editor = mk_el("active-code-editor");
+        let other = mk_el(~tag="INPUT", "other-input");
+        let body = mk_el(~tag="BODY", "");
+        let page = mk_el("page");
+        let with_active = f =>
+          FakePage.with_props(
+            FakePage.document(),
+            [("activeElement", Js.Unsafe.inject(active^))],
+            f,
+          );
+        let active_id = () =>
+          Js.Opt.to_option(active^)
+          |> Option.map(~f=el => Js.to_string(Js.Unsafe.get(el, "id")));
+        /* Focus moved to another element before execute: keep the new focus. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(other);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "keeps focus on other-input",
+          Some("other-input"),
+          active_id(),
+        );
+        /* Focus dropped to BODY: restore to editor. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(body);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "restores focus from BODY",
+          Some("active-code-editor"),
+          active_id(),
+        );
+        /* Focus dropped to #page: restore to editor. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(page);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "restores focus from #page",
+          Some("active-code-editor"),
+          active_id(),
         );
       },
     ),
@@ -1040,6 +1108,54 @@ let tests = (
         down("Shift");
         shows("typing in a text field", false);
       })
+    ),
+    test_case(
+      "drawer shows no _= in finished tuple values and keeps it when unfinished",
+      `Quick,
+      () => {
+        let eval_value = src => {
+          let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+          let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+          fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+        };
+        let drawer_text = value => {
+          let info = probe([value]);
+          let model = update(info, SetDrawerMode(true), plain);
+          drawer(info, model)
+          |> H.select_first_exn(~selector=".value")
+          |> H.inner_text;
+        };
+        check(
+          string,
+          "finished tuple value in drawer",
+          "(a = 1, 2)",
+          drawer_text(eval_value("let p : (a=Int, Int) = (1, _=2) in p")),
+        );
+        check(
+          string,
+          "extended tuple value in drawer",
+          "(name = \"Alice\", age = 30, \"Engineer\")",
+          drawer_text(
+            eval_value(
+              {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "tuple with hole in drawer drops _=",
+          "(1, ?)",
+          drawer_text(eval_value("(1, _=?)")),
+        );
+        check(
+          string,
+          "tuple with label hole in drawer keeps _=",
+          "(? = 1, _ = 2)",
+          drawer_text(eval_value("(?=1, _=2)")),
+        );
+      },
     ),
   ],
 );

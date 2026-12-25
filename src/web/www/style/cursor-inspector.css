@@ -59,37 +59,8 @@
   animation: jello 0.6s ease 0s 1 normal forwards;
 }
 
-#cursor-inspector .Exp .gamma {
-  background-color: var(--ci-icon-bkg);
-}
-
-#cursor-inspector .Pat .gamma {
-  background-color: var(--token-pat);
-}
-
-#cursor-inspector .Typ .gamma {
-  background-color: var(--token-typ);
-}
-
-#cursor-inspector .Drv .gamma {
-  background-color: var(--token-drv);
-}
-
-#cursor-inspector .TPat .gamma {
-  background-color: var(--token-tpat);
-}
-
-#cursor-inspector .Label .gamma {
-  background-color: var(--token-label);
-}
-#cursor-inspector .Mod .gamma {
-  background-color: var(--token-mod);
-}
-#cursor-inspector .Sig .gamma {
-  background-color: var(--token-sig);
-}
-#cursor-inspector .MPat .gamma {
-  background-color: var(--token-mpat);
+#cursor-inspector .ci-header .gamma {
+  background-color: var(--ci-badge);
 }
 
 #cursor-inspector .ci-header .gamma.visible,
@@ -119,6 +90,9 @@
   border-radius: 0;
 }
 
+/* The header takes its sort's colors through the --sort-* roles
+   (sorts.css). Exp, the default sort, wears the inspector's own accent
+   instead. */
 #cursor-inspector .ci-header {
   outline: 0.6px solid var(--border-default);
   padding: 0em 0.6em 0em 0em;
@@ -127,6 +101,16 @@
   gap: 0.5em;
   align-items: center;
   white-space: nowrap;
+  --ci-accent: var(--sort-token);
+  --ci-accent-surface: var(--sort-token);
+  --ci-badge: var(--sort-token);
+  --ci-divider: var(--sort-token);
+}
+#cursor-inspector .ci-header.Exp {
+  --ci-accent: var(--text-accent);
+  --ci-accent-surface: var(--surface-accent);
+  --ci-badge: var(--ci-icon-bkg);
+  --ci-divider: var(--text-muted);
 }
 
 #cursor-inspector .ci-header.error {
@@ -162,118 +146,16 @@
 
 #cursor-inspector .ci-header.ok .toggle-switch .toggle-knob {
   background-color: var(--surface-code);
+  color: var(--ci-accent);
 }
 
-#cursor-inspector .ci-header.ok.Exp .toggle-switch.active {
-  background-color: var(--surface-accent);
+#cursor-inspector .ci-header.ok .toggle-switch.active {
+  background-color: var(--ci-accent-surface);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch.active {
-  background-color: var(--token-pat);
-}
-
-#cursor-inspector .ci-header.ok.Typ .toggle-switch.active {
-  background-color: var(--token-typ);
-}
-
-#cursor-inspector .ci-header.ok.Drv .toggle-switch.active {
-  background-color: var(--token-drv);
-}
-
-#cursor-inspector .ci-header.ok.TPat .toggle-switch.active {
-  background-color: var(--token-tpat);
-}
-
-#cursor-inspector .ci-header.ok.Label .toggle-switch.active {
-  background-color: var(--token-label);
-}
-#cursor-inspector .ci-header.ok.Mod .toggle-switch.active {
-  background-color: var(--token-mod);
-}
-#cursor-inspector .ci-header.ok.Sig .toggle-switch.active {
-  background-color: var(--token-sig);
-}
-#cursor-inspector .ci-header.ok.MPat .toggle-switch.active {
-  background-color: var(--token-mpat);
-}
-#cursor-inspector .ci-header.ok.Exp .toggle-switch .toggle-knob {
-  color: var(--text-accent);
-}
-
-#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob {
-  color: var(--token-pat);
-}
-
-#cursor-inspector .ci-header.ok.Typ .toggle-switch .toggle-knob {
-  color: var(--token-typ);
-}
-
-#cursor-inspector .ci-header.ok.Drv .toggle-switch .toggle-knob {
-  color: var(--token-drv);
-}
-
-#cursor-inspector .ci-header.ok.TPat .toggle-switch .toggle-knob {
-  color: var(--token-tpat);
-}
-
-#cursor-inspector .ci-header.ok.Label .toggle-switch .toggle-knob {
-  color: var(--token-label);
-}
-#cursor-inspector .ci-header.ok.Mod .toggle-switch .toggle-knob {
-  color: var(--token-mod);
-}
-#cursor-inspector .ci-header.ok.Sig .toggle-switch .toggle-knob {
-  color: var(--token-sig);
-}
-#cursor-inspector .ci-header.ok.MPat .toggle-switch .toggle-knob {
-  color: var(--token-mpat);
-}
-
-#cursor-inspector .ci-header.ok.Any {
-  background-color: var(--shard-any);
-  color: var(--shadow-any);
-}
-
-#cursor-inspector .ci-header.ok.Exp {
-  background-color: var(--shard-exp);
-  color: var(--text-accent);
-}
-
-#cursor-inspector .ci-header.ok.Pat {
-  background-color: var(--shard-pat);
-  color: var(--token-pat);
-}
-
-#cursor-inspector .ci-header.ok.Typ {
-  background-color: var(--shard-typ);
-  color: var(--token-typ);
-}
-
-#cursor-inspector .ci-header.ok.Drv {
-  background-color: var(--shard-drv);
-  color: var(--token-drv);
-}
-
-#cursor-inspector .ci-header.ok.TPat {
-  background-color: var(--shard-tpat);
-  color: var(--token-tpat);
-}
-
-#cursor-inspector .ci-header.ok.Label {
-  background-color: var(--shard-label);
-  color: var(--token-label);
-}
-#cursor-inspector .ci-header.ok.Mod {
-  background-color: var(--shard-mod);
-  color: var(--token-mod);
-}
-#cursor-inspector .ci-header.ok.Sig {
-  background-color: var(--shard-sig);
-  color: var(--token-sig);
-}
-#cursor-inspector .ci-header.ok.MPat {
-  background-color: var(--shard-mpat);
-  color: var(--token-mpat);
+#cursor-inspector .ci-header.ok {
+  background-color: var(--sort-shard);
+  color: var(--ci-accent);
 }
 
 #cursor-inspector .term-tag {
@@ -291,36 +173,16 @@
 #cursor-inspector.warning .divider {
   color: var(--warning-hole-stroke) !important;
 }
-#cursor-inspector .Pat .divider {
-  color: var(--token-pat);
+#cursor-inspector .ci-header .divider {
+  color: var(--ci-divider);
 }
 
-#cursor-inspector .Typ .divider {
-  color: var(--token-typ);
-}
-
-#cursor-inspector .TPat .divider {
-  color: var(--token-tpat);
-}
-#cursor-inspector .Label .divider {
-  color: var(--token-label);
-}
-#cursor-inspector .Mod .divider {
-  color: var(--token-mod);
-}
-#cursor-inspector .Sig .divider {
-  color: var(--token-sig);
-}
-#cursor-inspector .MPat .divider {
-  color: var(--token-mpat);
-}
-
-#cursor-inspector .status.error .code {
+#cursor-inspector .status.error .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-error-text);
 }
-#cursor-inspector .status.warning .code {
+#cursor-inspector .status.warning .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-warning-text);
@@ -331,7 +193,8 @@
 #cursor-inspector .status.error,
 #cursor-inspector .status.warning {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  align-self: center;
   gap: 0.5em;
   white-space: nowrap;
   color: var(--ci-status-text);

@@ -10,6 +10,7 @@ if (typeof document === "undefined") {
   globalThis.addEventListener ??= () => {};
   globalThis.HTMLElement ??= class HTMLElement {};
   globalThis.document = {
+    documentElement: {style: {setProperty: () => {}}},
     addEventListener: () => {},
     getElementById: () => null,
     querySelector: () => null,

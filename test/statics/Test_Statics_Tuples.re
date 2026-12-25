@@ -151,6 +151,52 @@ module LetPatternLabels = {
       "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    /* Issue 3412: only one that stood in a tuple itself was marked. */
+    marks(
+      "A repeated variable is marked under ascriptions",
+      "fun (x : Int, x : Int) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a cons",
+      "fun (x::x) -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a list",
+      "fun [x, x] -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked under constructors",
+      "type T = +A(Int) in fun (A(x), A(x)) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a constructor's argument",
+      "type T = +A(Int, Int) in fun (A(x, x) : T) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked at two depths",
+      "fun (x, [(y, x : Int)]) -> y",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a rule",
+      "case [1, 2] | x::x::_ => x | _ => 0 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    /* Such a rule may not match, as any other with an error. */
+    marks(
+      "A rule after one that repeats a variable is not redundant",
+      "case [1] | [] => 0 | x::x => 1 | y::z => 2 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    no_marks(
+      "A variable of an outer pattern is not repeated by an inner one",
+      "fun (x : Int) -> fun (x : Int, y : Int) -> x + y",
+    ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
@@ -1203,6 +1249,40 @@ let tests = (
       },
     ),
     test_case(
+      "Wide tuple elaborates in the order of its ascribed type",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let n = 2500;
+        let fields = List.init(n, ~f=i => Grammar.Unlabeled(F.Exp.int(i)));
+        let types = List.init(n, ~f=_ => Grammar.Unlabeled(F.Typ.int()));
+        let last = F.Exp.labeled("last", F.Exp.int(n));
+        let last_ty = F.Typ.labeled("last", F.Typ.int());
+        let tuple = F.Exp.tuple_entries([last, ...fields]);
+        let map =
+          statics(F.Exp.asc(tuple, F.Typ.prod_entries(types @ [last_ty])));
+        check(
+          Alcotest.bool,
+          "no type errors",
+          true,
+          List.is_empty(errors(map)),
+        );
+        let info =
+          Option.value_exn(
+            Statics.Map.lookup_exp(Language.Exp.rep_id(tuple), map),
+          );
+        check(
+          Alcotest.bool,
+          "label moved, positional entries in order",
+          true,
+          Language.Exp.fast_equal(
+            F.Exp.tuple_entries(fields @ [last]),
+            info.elab_term,
+          ),
+        );
+      },
+    ),
+    test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
       () => {
@@ -1461,7 +1541,7 @@ let tests = (
     ),
     inconsistent_typecheck(
       "Repeated label ascribed to a labeled tuple type",
-      parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
+      {|((a=1, a=2) : (a=Int, b=Int))|},
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test(

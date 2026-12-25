@@ -12,6 +12,23 @@ open Poly;
 
 module Model = CodeWithStatics.Model;
 
+/* Whether a plain arrow key toward `side` leaves the editor: the caret
+ * is a bare caret (no selection) at the buffer's edge on that side. With
+ * a selection, the arrow instead collapses it, so it must not escape
+ * (e.g. a lone selected projector is at both edges). */
+let escapes_at_boundary = (side: Direction.t, z: Zipper.t): bool => {
+  let (l, r) = Siblings.neighbors(z.relatives.siblings);
+  let neighbor =
+    switch (side) {
+    | Left => l
+    | Right => r
+    };
+  Selection.is_empty(z.selection)
+  && z.caret == Outer
+  && z.relatives.ancestors == []
+  && Option.is_none(neighbor);
+};
+
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -94,9 +111,30 @@ module Update = {
     | Structural(_) => u
     };
 
+  /* The actions that ask statics what the term at the caret, or a probed one,
+   * is. Typing asks too, and makes do with what it has: it is what statics
+   * waits for. */
+  let reads_term_info = (action: Action.t): bool =>
+    switch (action) {
+    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Introduce
+    | Select(Term(Current) | Smart(_))
+    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Buffer(Set(TyDi)) => true
+    | _ => false
+    };
+
+  let with_current_statics = (model: Model.t): Model.t => {
+    ...model,
+    statics:
+      CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
-    let perform = (action: Action.t, model: Model.t) =>
+    let perform = (action: Action.t, model: Model.t) => {
+      let model =
+        reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -164,6 +202,7 @@ module Update = {
          )
       |> pin_step(model)
       |> model_step(action, model);
+    };
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
@@ -181,6 +220,15 @@ module Update = {
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
+      /* the menu offers what can be done with the term at the caret */
+      let opens =
+        switch (action) {
+        | Open => true
+        /* the right click */
+        | Toggle => !Model.context_menu_is_open(model)
+        | _ => false
+        };
+      let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,
@@ -389,35 +437,6 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-    | {
-        key: D("ArrowRight"),
-        sys: Mac,
-        shift: Up,
-        meta: Down,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        when
-          Zipper.linebreak_on(
-            Right,
-            Zipper.generalized_neighbors(model.editor.state.zipper),
-          ) =>
-      switch (focus_probe_on_row(model)) {
-      | Some(_) as result => result
-      | None => Some(Update.Perform(Move(Line(Right))))
-      }
-    | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-        when
-          Zipper.linebreak_on(
-            Right,
-            Zipper.generalized_neighbors(model.editor.state.zipper),
-          ) =>
-      switch (focus_probe_on_row(model)) {
-      | Some(_) as result => result
-      | None => Some(Update.Perform(Move(Line(Right))))
-      }
     /* Cmd+/ (Mac) / Ctrl+/ (PC) toggles line comment */
     | { key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
     | { key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
@@ -442,21 +461,6 @@ module Selection = {
       Some(Update.DebugConsole(key))
     | k =>
       Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
-
-  let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
-    /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
-     * at the document level by ContextMenuListener while the menu is open,
-     * so it doesn't reach this handler. */
-    switch (
-      ProjectorView.key_handoff(
-        model.editor,
-        key,
-        model.editor.syntax.projector_list,
-      )
-    ) {
-    | Some(action) => Some(Update.Perform(Project(action)))
-    | None => handle_key_event(~selection, model, key)
-    };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -635,6 +639,155 @@ module View = {
     );
   };
 
+  type key_dispatch =
+    | Escape(Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | Ignore;
+
+  /* Navigation keys that hand focus out of the editor (escaping to a
+   * neighboring cell, bouncing from end-of-line into a probe on the row,
+   * or entering an adjacent keyboard-focusable projector) apply only from
+   * a bare caret. While anything is selected, they fall through to normal
+   * editor handling so they collapse (or resize) the selection instead. */
+  let bare_caret_handoff = (model: Model.t, key: Key.t): option(key_dispatch) => {
+    let z = model.editor.state.zipper;
+    if (!Haz3lcore.Selection.is_empty(z.selection)) {
+      None;
+    } else {
+      switch (key) {
+      | {
+          key: D("ArrowLeft" | "ArrowUp"),
+          shift: Up,
+          meta: Up,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+          when escapes_at_boundary(Left, z) =>
+        Some(Escape(Left))
+      | {
+          key: D("ArrowRight" | "ArrowDown"),
+          shift: Up,
+          meta: Up,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+          when escapes_at_boundary(Right, z) =>
+        Some(Escape(Right))
+      /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
+      | {
+          key: D("ArrowRight"),
+          sys: Mac,
+          shift: Up,
+          meta: Down,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+      | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
+          when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
+        Selection.focus_probe_on_row(model)
+        |> Option.map(~f=action => Action(action))
+      /* Key.t carries open DOM key name strings, not a closed variant; any
+       * other key checks adjacent-projector handoff, then falls through. */
+      | _ =>
+        ProjectorView.key_handoff(
+          model.editor,
+          key,
+          model.editor.syntax.projector_list,
+        )
+        |> Option.map(~f=action => Action(Update.Perform(Project(action))))
+      };
+    };
+  };
+
+  /* Pure key-event dispatch for the active code editor: bare-caret
+   * navigation handoffs, clipboard shortcuts, then normal editor handling.
+   * Extracted from the Vdom listener so arrow-key behavior is directly
+   * testable. */
+  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+    /* 1. Check bare-caret navigation handoffs FIRST.
+     *    Keyboard.handle_key_event always returns Some for arrows and End,
+     *    so handoffs must be checked before delegation. */
+    switch (bare_caret_handoff(model, key)) {
+    | Some(result) => result
+    | None =>
+      /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
+      switch (key) {
+      | {
+          key: D("c" | "C"),
+          sys: Mac,
+          shift: Up,
+          meta: Down,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+      | {
+          key: D("c" | "C"),
+          sys: PC,
+          shift: Up,
+          meta: Up,
+          ctrl: Down,
+          alt: Up,
+          _,
+        } =>
+        Copy
+      | {
+          key: D("x" | "X"),
+          sys: Mac,
+          shift: Up,
+          meta: Down,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+      | {
+          key: D("x" | "X"),
+          sys: PC,
+          shift: Up,
+          meta: Up,
+          ctrl: Down,
+          alt: Up,
+          _,
+        } =>
+        Cut
+      | {
+          key: D("v" | "V"),
+          sys: Mac,
+          shift: Up,
+          meta: Down,
+          ctrl: Up,
+          alt: Up,
+          _,
+        }
+      | {
+          key: D("v" | "V"),
+          sys: PC,
+          shift: Up,
+          meta: Up,
+          ctrl: Down,
+          alt: Up,
+          _,
+        } =>
+        Paste
+      /* Key.t carries open DOM key name strings, not a closed variant; any
+       * key other than bare-caret handoffs and clipboard shortcuts goes to
+       * normal editor handling. */
+      | _ =>
+        /* 3. Normal editor key handling:
+         *    context menu (capture listener) → Selection → Keyboard */
+        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        | Some(action) => Action(action)
+        | None => Ignore
+        }
+      }
+    };
+
   let view =
       (
         ~globals: Globals.t,
@@ -643,6 +796,9 @@ module View = {
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
+        /* for a caller whose `inject` drops edits. Not the class read-only, which
+           turns on the browser's text selection beside Hazel's own */
+        ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
@@ -805,7 +961,7 @@ module View = {
        cell), and cull only in auto-probe mode, else a stale range could hide
        manual probes */
     let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
+      cull && Globals.VisibleRows.tracked(globals.settings)
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
@@ -1086,129 +1242,39 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        let z = model.editor.state.zipper;
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
-        Key.listener(~f=key => {
-          /* 1. Check for arrow key escape at boundaries FIRST.
-           *    Keyboard.handle_key_event always returns Some for arrows,
-           *    so boundary escape must be checked before delegation. */
-          switch (key) {
-          | {
-              key: D("ArrowLeft" | "ArrowUp"),
-              shift: Up,
-              meta: Up,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     fst(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
-            Effect.Many([Effect.Prevent_default, escape(Left)])
-          | {
-              key: D("ArrowRight" | "ArrowDown"),
-              shift: Up,
-              meta: Up,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     snd(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
-            Effect.Many([Effect.Prevent_default, escape(Right)])
-          /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
-          | {
-              key: D("c" | "C"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("c" | "C"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+        Key.listener(~f=key =>
+          switch (dispatch_key(model, key)) {
+          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy =>
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
-          | {
-              key: D("x" | "X"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("x" | "X"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+          | Cut =>
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
               inject(Perform(Destruct(Local(Right, ByChar)))),
             ])
-          | {
-              key: D("v" | "V"),
-              sys: Mac,
-              shift: Up,
-              meta: Down,
-              ctrl: Up,
-              alt: Up,
-              _,
-            }
-          | {
-              key: D("v" | "V"),
-              sys: PC,
-              shift: Up,
-              meta: Up,
-              ctrl: Down,
-              alt: Up,
-              _,
-            } =>
+          | Paste =>
             Effect.Many([
               paste_from_clipboard(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
-          | _ =>
-            /* 3. Normal editor key handling:
-             *    context menu → projector handoff → Keyboard */
-            switch (Selection.handle_key_event(~selection=(), model, key)) {
-            | Some(action) =>
-              Effect.Many([
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-                inject(action),
-              ])
-            | None => Effect.Ignore
-            }
+          | Action(action) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              inject(action),
+            ])
+          | Ignore => Effect.Ignore
           }
-        });
+        );
       };
     Node.div(
       ~attrs=[
@@ -1218,7 +1284,7 @@ module View = {
           @ (
             switch (edit_mode) {
             | ReadOnly => ["read-only"]
-            | Editable(_) => []
+            | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
           @ (display_line_numbers ? ["has-line-numbers"] : []),

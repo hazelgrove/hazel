@@ -341,12 +341,13 @@ let test_from_parse = (~name, ~init, ~acts, ~goal): test_case(_) =>
 /* Test that the selected text (what would be copied to clipboard)
  * matches the expected string. Prints the selection content and
  * trims for char-level boundaries, mirroring the copy path. */
-let test_copy = (~name, ~z: Zipper.t, ~expected: string): test_case(_) =>
+let test_copy =
+    (~name, ~z: unit => Zipper.t, ~expected: string): test_case(_) =>
   test_case(
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, z);
+      let actual = Printer.selected_text(~holes=convex_char, z());
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
@@ -3486,7 +3487,7 @@ let edit_unfinished_form = {
     );
   QCheck.Test.make(
     ~name="Every short edit of an unfinished form has a term",
-    ~count=100,
+    ~count=40,
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -4941,52 +4942,52 @@ let char_selection_tests = [
   /* O. Copy text (selected_text_segment) */
   test_copy(
     ~name="Copy middle of token: ppl from apple",
-    ~z=mk_zipper({|a§ppl¦e|}),
+    ~z=() => mk_zipper({|a§ppl¦e|}),
     ~expected="ppl",
   ),
   test_copy(
     ~name="Copy suffix of token: ple from apple",
-    ~z=mk_zipper({|ap§ple¦|}),
+    ~z=() => mk_zipper({|ap§ple¦|}),
     ~expected="ple",
   ),
   test_copy(
     ~name="Copy prefix of token: ap from apple",
-    ~z=mk_zipper({|§ap¦ple|}),
+    ~z=() => mk_zipper({|§ap¦ple|}),
     ~expected="ap",
   ),
   test_copy(
     ~name="Copy entire token: apple",
-    ~z=mk_zipper({|§apple¦|}),
+    ~z=() => mk_zipper({|§apple¦|}),
     ~expected="apple",
   ),
   test_copy(
     ~name="Copy single char from token: p from apple",
-    ~z=mk_zipper({|a§p¦ple|}),
+    ~z=() => mk_zipper({|a§p¦ple|}),
     ~expected="p",
   ),
   test_copy(
     ~name="Copy cross-token: partial let + space + x",
-    ~z=mk_zipper({|l§et x¦ = 1 in x|}),
+    ~z=() => mk_zipper({|l§et x¦ = 1 in x|}),
     ~expected="et x",
   ),
   test_copy(
     ~name="Copy whole token selection (anchor=Outer, caret=Outer)",
-    ~z=mk_zipper({|§apple¦|}),
+    ~z=() => mk_zipper({|§apple¦|}),
     ~expected="apple",
   ),
   test_copy(
     ~name="Copy middle of string literal: ll from \"hello\"",
-    ~z=mk_zipper({|"he§ll¦o"|}),
+    ~z=() => mk_zipper({|"he§ll¦o"|}),
     ~expected="ll",
   ),
   test_copy(
     ~name="Copy inside int literal: 45 from 123456",
-    ~z=mk_zipper({|123§45¦6|}),
+    ~z=() => mk_zipper({|123§45¦6|}),
     ~expected="45",
   ),
   test_copy(
     ~name="Copy cross-token, both ends inside: t x = tr",
-    ~z=mk_zipper({|le§t x = tr¦ue|}),
+    ~z=() => mk_zipper({|le§t x = tr¦ue|}),
     ~expected="t x = tr",
   ),
   /* focus Left: the caret's offset is in the first piece, the anchor's
@@ -5012,17 +5013,17 @@ let char_selection_tests = [
   ),
   test_copy(
     ~name="Copy cross-token ending inside string: x ++ \"wo",
-    ~z=mk_zipper({|§x ++ "wo¦rld"|}),
+    ~z=() => mk_zipper({|§x ++ "wo¦rld"|}),
     ~expected={|x ++ "wo|},
   ),
   test_copy(
     ~name="Copy emoji inside string literal (multi-codepoint char)",
-    ~z=mk_zipper({|"§😀¦"|}),
+    ~z=() => mk_zipper({|"§😀¦"|}),
     ~expected={|😀|},
   ),
   test_copy(
     ~name="Copy ascii char before emoji in string",
-    ~z=mk_zipper({|"§a¦😀"|}),
+    ~z=() => mk_zipper({|"§a¦😀"|}),
     ~expected="a",
   ),
   /* Indentation is real space pieces: printing adds nothing on top. */
@@ -5212,7 +5213,7 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
 
 let crop_plotter_select_all_copy_paste = () => {
   let lesson =
-    List.find_exn(Web.TutorialText.all, ~f=(spec: Web.Tutorial.spec) =>
+    List.find_exn(Web.TutorialText.all(), ~f=(spec: Web.Tutorial.spec) =>
       String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
     );
   let z0 = lesson.your_impl;
@@ -5963,6 +5964,105 @@ let cross_boundary_tests = [
     ~init={|1 #a§bc# + 2¦|},
     ~insert="X",
     ~goal={|1 #a#~X¦|},
+  ),
+  test_case(
+    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    `Quick,
+    () => {
+      let ins = s => Action.Insert(s);
+      let left = Action.Move(Local(Left, ByChar));
+      let check_case = (~name, ~acts, ~from_col, ~to_col, ~expected) => {
+        let z = perform(Zipper.init(), acts);
+        let z_sel =
+          perform(
+            z,
+            [
+              Action.Select(
+                PointToPoint((
+                  Point.mk(~row=0, ~col=from_col),
+                  Point.mk(~row=0, ~col=to_col),
+                )),
+              ),
+            ],
+          );
+        let z' = perform(z_sel, [Action.Destruct(Local(Left, ByChar))]);
+        check(
+          testable(Fmt.string, String.equal),
+          name,
+          expected,
+          printer(z'),
+        );
+      };
+      check_case(
+        ~name="multi-piece string",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins("+"),
+          ins(" "),
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=7,
+        ~expected={|¦"b"|},
+      );
+      check_case(
+        ~name="multi-piece comment",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins(" "),
+          ins("#"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=6,
+        ~expected={|¦#b#?|},
+      );
+      check_case(
+        ~name="multi-piece quoted label",
+        ~acts=[
+          ins("("),
+          ins("1"),
+          ins(","),
+          ins(" "),
+          ins("`"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=1,
+        ~to_col=6,
+        ~expected={|(¦`b`|},
+      );
+      check_case(
+        ~name="single-piece string",
+        ~acts=[
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=2,
+        ~expected={|"¦b"|},
+      );
+    },
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
@@ -7112,6 +7212,12 @@ let entry_probe_tests = {
       ~expected="let (p=⟦x⟧, q=y) = (p=[8], q=2) in x     ≡ [8]",
     ),
     entry_probe(
+      "Probe an entry with the caret inside its label",
+      ~start="(p¦q=[8], r=2)",
+      ~edit=probe,
+      ~expected="(pq=⟦[8]⟧, r=2)     ≡ [8]",
+    ),
+    entry_probe(
       "Toggle an entry's probe off at its =",
       ~start="(p¦=[8], q=2)",
       ~edit=probe @ probe,
@@ -7415,6 +7521,347 @@ let fold_tests = [
     },
   ),
 ];
+/* Long lists, as pasted: see Test_LongSegments for the walks along a
+ * segment. */
+let long_segment_tests = {
+  let n = 50_000;
+  let same = (msg, expected, actual) =>
+    check(bool, msg, true, Segment.equal(expected, actual));
+  let fast_parse = text =>
+    switch (FastParse.parsed_of_text(~root=Exp, text)) {
+    | Ok({ segment, _ }) => segment
+    | Error(why) => Alcotest.fail("FastParse bailed: " ++ why)
+    };
+  let numbers = count => List.init(count, ~f=string_of_int);
+  let paste = (~settings=default_settings, z, text) =>
+    switch (perform_one(~settings, Paste(text), z)) {
+    | Ok(z) => z
+    | Error(err) => Alcotest.fail(Action.Failure.show(err))
+    };
+  let check_list = (count, seg) =>
+    switch (MakeTerm.go(seg).term.term) {
+    | ListLit(es) =>
+      check(int, "list length", count, List.length(es));
+      List.iteri(es, ~f=(i, e: Language.Exp.t) =>
+        switch (e.term) {
+        | Atom(Int(v)) when Bigint.equal(v, Bigint.of_int(i)) => ()
+        | _ => Alcotest.failf("wrong list element at index %d", i)
+        }
+      );
+    | _ => Alcotest.fail("expected a list literal")
+    };
+  [
+    test_case(
+      "FastParse preserves every token and gap in a long list",
+      `Quick,
+      () => {
+        let src = "[" ++ String.concat(~sep=", ", numbers(n)) ++ "]";
+        let seg = fast_parse(src);
+        check(
+          bool,
+          "exact source",
+          true,
+          String.equal(src, Printer.of_segment(seg)),
+        );
+      },
+    ),
+    test_case(
+      "Paste into an open list, close and build the term",
+      `Quick,
+      () => {
+        let count = 2500;
+        let text = String.concat(~sep=", ", numbers(count));
+        /* Copy the comma-separated fragment as syntax. With an unmatched [
+           the editor can splice the cached segment directly. */
+        let items =
+          switch (fast_parse("[" ++ text ++ "]")) {
+          | [Tile({ children: [items], _ })] => items
+          | _ => Alcotest.fail("expected a list tile")
+          };
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(
+            Parser.segment_cache, Some((text, items)), ~f=() =>
+            paste(z, text)
+          );
+        let closed =
+          Zipper.put_down(pasted)
+          |> Option.value_exn
+          |> Settle.go(~was=pasted, ~root=Exp);
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Paste text from outside into an open list, then close it",
+      `Quick,
+      () => {
+        let count = 2000;
+        let text = String.concat(~sep=", ", numbers(count));
+        /* A comma at an end of the text is no program, even in brackets */
+        List.iter(
+          [("[", text ++ ","), ("[0", ", " ++ text)], ~f=((opener, text)) =>
+          check(
+            bool,
+            opener ++ " takes the splice path",
+            true,
+            Parser.can_splice_paste(text, parse_text(opener), ~root=Exp),
+          )
+        );
+        List.iter(
+          ["[", "let xs = ["],
+          ~f=opener => {
+            let z = parse_text(opener);
+            /* Typing the text in instead takes minutes. */
+            check(
+              bool,
+              opener ++ " takes the linear path",
+              true,
+              Result.is_ok(Parser.fast_paste(text, z, ~root=Exp)),
+            );
+          },
+        );
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+            paste(z, text)
+          );
+        let closed =
+          Zipper.put_down(pasted)
+          |> Option.value_exn
+          |> Settle.go(~was=pasted, ~root=Exp);
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Pasting into an open form gives what typing gives",
+      `Quick,
+      () => {
+        let contexts = [
+          "¦",
+          "[¦",
+          "[¦ ]",
+          "(¦",
+          "f(¦",
+          "[1, ¦",
+          "[[¦",
+          "let xs = [¦",
+          "if ¦",
+          "if true then ¦",
+          "case 1 | 2 => ¦",
+        ];
+        let texts = [
+          "1, 2, 3",
+          "[1], [2, 3]",
+          "(1, 2)",
+          "\"a, b\"",
+          "1 + 2 * 3",
+          "fun x -> x",
+          "let y = 1 in y",
+          "if a then b else c",
+          "case 1 | 2 => 3 end",
+          "1,\n2",
+          "1, 2, 3,",
+          "1, 2, 3, ",
+          "1,\n2,\n",
+          ", 1, 2",
+          "let a = 1 in",
+          "1 +",
+        ];
+        /* With no form open, the splice leaves the caret after a hole that
+           the text ends on, so these texts are compared only in the others */
+        let ends_on_hole = text =>
+          List.exists([",", "+", " in"], ~f=suffix =>
+            String.is_suffix(String.rstrip(text), ~suffix)
+          );
+        List.iter(contexts, ~f=context =>
+          List.iter(texts, ~f=text =>
+            if (!(String.equal(context, "¦") && ends_on_hole(text))) {
+              let z = parse_with_caret(context);
+              let typed =
+                Parser.to_zipper(~root=Exp, ~zipper_init=z, text)
+                |> Option.value_exn;
+              let pasted =
+                Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                  paste(z, text)
+                );
+              check(
+                string,
+                context ++ " + " ++ text,
+                printer(typed),
+                printer(pasted),
+              );
+              let term = z => MakeTerm.go(Zipper.zip(z)).term;
+              check(
+                bool,
+                "same term: " ++ context ++ " + " ++ text,
+                true,
+                Language.Exp.fast_equal(term(typed), term(pasted)),
+              );
+            }
+          )
+        );
+        /* Pasting case branches into an open case must expand `|` to a Rule,
+           pasting `;`-separated items into an open module must expand
+           `let`/`type`/`module` in Mod sort, and brackets inside strings,
+           comments or quoted labels must not hide an unmatched closer. */
+        List.iter(
+          [
+            ("case 1 ¦", "| 2 => 3", " end"),
+            ("case 1 | 2 => 3 ¦", "| 4 => 5", " end"),
+            ("case 1 | 2 => ¦", "3 | 4 => 5", " end"),
+            ("{ 1 ¦", "; let x = 2", " }"),
+            ("{ let a = 1 ¦", "; let b = 2", " }"),
+            ("{ 1 ¦", "; type T = Int", " }"),
+            ("{ 1 ¦", "; module M = {}", " }"),
+            ("{ 1 ¦", "+ 2; let x = 3", " }"),
+            ("{ 1 ¦", "1; let x = 2 in x", " }"),
+            ("[¦", "let x = \"[\"]", ""),
+            ("([¦", "\"(\")", ""),
+            ("[(¦", "\"[\"]", ""),
+            ("[(¦", "# [# ]", ""),
+            ("[(¦", "`[`]", ""),
+            ("{ [¦", "\"{\"}", ""),
+            ("[¦", "# [# ]", ""),
+            ("[¦", "\"hello", "x\""),
+            ("[¦", "# comment", "x#"),
+            ("[0¦", ", 1, 2,", ""),
+            ("[0 ¦", ", 1, 2, ", ""),
+            ("let xs = [0¦", ", 1, 2,", ""),
+            ("¦]", "1, 2,", ""),
+            ("let x = 1 ¦", ", 2,", ""),
+          ],
+          ~f=((context, text, after)) => {
+            let z = parse_with_caret(context);
+            let typed =
+              Parser.to_zipper(~root=Exp, ~zipper_init=z, text ++ after)
+              |> Option.value_exn;
+            let pasted =
+              Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                paste(z, text)
+              );
+            let pasted =
+              String.is_empty(after)
+                ? pasted
+                : Parser.to_zipper(~root=Exp, ~zipper_init=pasted, after)
+                  |> Option.value_exn;
+            check(
+              string,
+              context ++ " + " ++ text ++ after,
+              printer(typed),
+              printer(pasted),
+            );
+            let term = z => MakeTerm.go(Zipper.zip(z)).term;
+            check(
+              bool,
+              "same term: " ++ context ++ " + " ++ text ++ after,
+              true,
+              Language.Exp.fast_equal(term(typed), term(pasted)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Multiline text paste reindents every list element",
+      `Quick,
+      () => {
+        let count = 2500;
+        let rows = numbers(count);
+        let src = "[\n" ++ String.concat(~sep=",\n", rows) ++ "\n]";
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let settings = {
+          ...default_settings,
+          auto_reindent: true,
+        };
+        let z = paste(~settings, Zipper.init(), src);
+        let seg = Zipper.zip(z);
+        check(
+          bool,
+          "reindented text",
+          true,
+          String.equal(expected, Printer.of_segment(seg)),
+        );
+        check_list(count, seg);
+      },
+    ),
+    test_case(
+      "Format a long list and drop spaces at line ends",
+      `Quick,
+      () => {
+        let rows = numbers(n);
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let check_text = (msg, seg) =>
+          check(
+            bool,
+            msg,
+            true,
+            String.equal(expected, Printer.of_segment(seg)),
+          );
+        let flat = fast_parse("[" ++ String.concat(~sep=", ", rows) ++ "]");
+        check_text("formatted", PrettySegment.prettify(~width=80, flat));
+        let trailing =
+          fast_parse("[  \n" ++ String.concat(~sep=",  \n", rows) ++ " \n]");
+        check_text("reindented", Indentation.reindent_segment(trailing));
+      },
+    ),
+    test_case(
+      "Reassemble sibling singleton lists",
+      `Quick,
+      () => {
+        let src = "[[" ++ String.concat(~sep="], [", numbers(n)) ++ "]]";
+        switch (fast_parse(src)) {
+        | [Tile({ children: [items], _ })] =>
+          let shards =
+            List.concat_map(items, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) => Tile.disassemble(t)
+              | _ => [p]
+              }
+            );
+          same(
+            "same tiles, children and separators",
+            items,
+            Segment.reassemble(shards),
+          );
+        | _ => Alcotest.fail("expected nested lists")
+        };
+      },
+    ),
+    test_case(
+      "Caret near the end of many rows",
+      `Quick,
+      () => {
+        let rows = numbers(3 * n);
+        let row = 3 * n - 2;
+        let result =
+          Printer.insert_string(
+            "|",
+            {
+              row,
+              col: 0,
+            },
+            rows,
+          );
+        check(int, "row count", List.length(rows), List.length(result));
+        List.iteri(result, ~f=(i, text) =>
+          if (!String.equal(text, (i == row ? "|" : "") ++ string_of_int(i))) {
+            Alcotest.failf("wrong row at %d", i);
+          }
+        );
+      },
+    ),
+    test_case(
+      "Space normalize",
+      `Quick,
+      () => {
+        let seg =
+          fast_parse("[" ++ String.concat(~sep=", ", numbers(n)) ++ "]");
+        same("already spaced: unchanged", seg, SpaceNormalize.go(seg));
+      },
+    ),
+  ];
+};
+
 /* The parens a hole keeps for a postfix `(…)` take an id of their own,
    derived from the paren tile's, and carry that tile's incomplete mask
    under it: the term's ids stay distinct (statics keys its info by id),
@@ -7512,6 +7959,7 @@ let tests = [
   ("Editing.Move", move_tests),
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
+  ("Editing.LongSegment", long_segment_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),

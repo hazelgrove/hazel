@@ -294,10 +294,12 @@ module Update = {
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -313,7 +315,7 @@ module Update = {
         | Some(queue_worker) =>
           queue_worker({
             expr: elab,
-            eval_info_map,
+            eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
           });
           ProgramResult.awaiting_worker_ack;
@@ -322,7 +324,7 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map,
+              eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
             })
           ) {
@@ -379,7 +381,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
@@ -538,9 +540,26 @@ module Selection = {
     | Stepper(StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
 
+  let has_failed = (mr: Model.t): bool =>
+    switch (Calc.get_value(mr.result)) {
+    | ResultFail(_) => true
+    | ResultOk(_)
+    | ResultPending(_) => false
+    };
+
+  let evaluation_is_off = (mr: Model.t): bool =>
+    switch (Calc.get_saved_opt(mr.cached_settings)) {
+    | Some(settings) => !settings.dynamics
+    | None => false
+    };
+
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
     switch (selection, mr.display) {
+    /* The view shows no result, stepper or theorems with evaluation off. */
+    | _ when evaluation_is_off(mr) => Cursor.empty
+    /* The view hides the last result's editor when a run fails. */
+    | (Evaluation(_), Evaluation(_)) when has_failed(mr) => Cursor.empty
     | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
       let+ ci =
         CodeSelectable.Selection.get_cursor_info(

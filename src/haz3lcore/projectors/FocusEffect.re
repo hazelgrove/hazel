@@ -130,6 +130,12 @@ let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
     |],
   );
 
+let fell_to_nothing = (active: option(Js.t(Dom_html.element))): bool =>
+  Option.for_all(active, ~f=el =>
+    String.equal(Js.to_string(el##.tagName), "BODY")
+    || String.equal(Js.to_string(el##.id), "page")
+  );
+
 let execute = (): bool =>
   switch (scheduled^) {
   | Some(Editor) =>
@@ -177,7 +183,7 @@ let execute = (): bool =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
     if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+        && fell_to_nothing(active)) {
       focus_no_scroll(el);
       true;
     } else {
@@ -215,6 +221,18 @@ let pressed_outside = (id: string, target): bool =>
   | None => true
   };
 
+/* A press that selected a table heading (a drag, a double-click) also takes
+   the keyboard from the editor around the table, or its Ctrl/Cmd+C would copy
+   its own selection in place of the heading. */
+let release_for_heading_copy = (target: Js.t(Dom_html.element)): unit => {
+  let selection = Js.Unsafe.meth_call(Dom_html.window, "getSelection", [||]);
+  if (Js.Opt.test(target##closest(Js.string(".table th")))
+      && !Js.to_bool(Js.Unsafe.get(selection, "isCollapsed"))) {
+    expect_blur();
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
+  };
+};
+
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
    since projectors stop pointerdown propagation. */
@@ -242,6 +260,16 @@ let install_press_tracking = (): unit => {
         Js._true;
       }),
     );
+  let _: Dom_html.event_listener_id =
+    Dom_html.addEventListenerWithOptions(
+      Dom_html.document,
+      Dom_html.Event.make("pointerup"),
+      ~capture=Js._true,
+      Dom_html.handler((evt: Js.t(Dom_html.event)) => {
+        Js.Opt.iter(evt##.target, release_for_heading_copy);
+        Js._true;
+      }),
+    );
   ();
 };
 
@@ -263,21 +291,14 @@ let keep_textarea_focus = (): unit => {
     | None => ()
     }
   | _ =>
-    let fell_to_nothing =
-      switch (active) {
-      | None => true
-      | Some(el) =>
-        let id = Js.to_string(el##.id);
-        String.equal(Js.to_string(el##.tagName), "BODY")
-        || String.equal(id, "page")
-        || String.equal(id, "clipboard-shim");
-      };
     switch (kept_textarea^) {
     | Some(TextAreaFocus(id, start, finish, direction))
         /* A press elsewhere (e.g. on the blank editor area) is a deliberate
            blur, not a vdom drop: let focus go. */
         when
-          fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
+          fell_to_nothing(active)
+          && ! blur_expected^
+          && ! textarea_pressed_elsewhere^ =>
       switch (
         JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
@@ -294,7 +315,7 @@ let keep_textarea_focus = (): unit => {
     | Some(TextAreaFocus(_))
     | Some(EditorFocus)
     | None => kept_textarea := None
-    };
+    }
   };
 };
 
@@ -316,14 +337,10 @@ let keep_focus = (): unit => {
       switch (kept^) {
       | None => ()
       | Some(id) =>
-        let fell_to_nothing =
-          Option.for_all(active, ~f=el =>
-            String.equal(Js.to_string(el##.tagName), "BODY")
-            || String.equal(Js.to_string(el##.id), "page")
-          );
-        if (fell_to_nothing && pressed_elsewhere^) {
+        let dropped = fell_to_nothing(active);
+        if (dropped && pressed_elsewhere^) {
           kept := None;
-        } else if (fell_to_nothing) {
+        } else if (dropped) {
           switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */

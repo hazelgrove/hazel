@@ -1085,13 +1085,22 @@ and split_at_semi_multi =
    in Group (waterfall layout) still recurse, but their depth is bounded
    by term nesting rather than segment length. */
 and segment_to_doc = (s: settings, pieces: list(Piece.t)): doc =>
-  seg_loop(s, [], pieces)
+  seg_loop(~has_semi=List.exists(~f=Piece.is_semi, pieces), s, [], pieces)
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
-and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+/* has_semi: whether PIECES may contain a semicolon. The loop passes it on,
+   so a long comma chain is searched for one only once. */
+and seg_loop =
+    (
+      ~has_semi: bool,
+      s: settings,
+      acc_rev: list(doc),
+      pieces: list(Piece.t),
+    )
+    : doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1113,7 +1122,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
+  | _ when has_semi && Option.is_some(split_at_semi_multi(pieces)) =>
     let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
     seg_finish(
       acc_rev,
@@ -1138,7 +1147,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     switch (rest) {
     | [] => seg_finish(acc_rev, left)
     | _ when List.exists(~f=Piece.is_semi, rest) =>
-      seg_loop(s, [Cat(left, brk), ...acc_rev], rest)
+      seg_loop(~has_semi, s, [Cat(left, brk), ...acc_rev], rest)
     | _ =>
       seg_finish(
         acc_rev,
@@ -1168,7 +1177,8 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
       );
     switch (rest_after) {
     | [] => seg_finish(acc_rev, left)
-    | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
+    | _ =>
+      seg_loop(~has_semi, s, [Cat(left, Break), ...acc_rev], rest_after)
     };
 
   /* Case rule (|...=>): group rule with its body, HardBreak between rules
@@ -1184,12 +1194,23 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     let rule_doc = Group(cats([piece_doc(p), body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
-    | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
+    | _ =>
+      seg_loop(
+        ~has_semi,
+        s,
+        [Cat(rule_doc, HardBreak), ...acc_rev],
+        remaining,
+      )
     };
 
   /* Dot accessor: keep tight, no space or break */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    seg_loop(
+      ~has_semi,
+      s,
+      [Cat(piece_doc(p), piece_doc(op)), ...acc_rev],
+      rest,
+    )
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1228,17 +1249,22 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
       when
         !Token.begins_with_potential_operator(n)
         && (Token.is_int(n) || Token.is_float(n)) =>
-    seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
+    seg_loop(
+      ~has_semi,
+      s,
+      [piece_doc(minus), ...acc_rev],
+      [number, ...rest],
+    )
 
   /* Single-token prefix (leading +): keep attached via Space */
   | [p, ...rest] when is_single_prefix(p) =>
-    seg_loop(s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
+    seg_loop(~has_semi, s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
 
   /* Infix operator at start of piece list (e.g., + between sum type
      constructors after preceding piece was processed): keep attached
      to the following piece with Space, since there's nothing to its left. */
   | [p, ...rest] when is_infix(p) =>
-    seg_loop(s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
+    seg_loop(~has_semi, s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
 
   /* Default: space between pieces, Group for independent breaking.
      Trailing comments stay attached to the preceding piece.
@@ -1267,9 +1293,14 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
         cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
       )
     | [next, ..._] when Piece.is_case_rule(next) =>
-      seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
+      seg_loop(
+        ~has_semi,
+        s,
+        [Cat(p_doc, HardBreak), ...acc_rev],
+        rest_after,
+      )
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
-      seg_loop(s, [p_doc, ...acc_rev], rest_after)
+      seg_loop(~has_semi, s, [p_doc, ...acc_rev], rest_after)
     | _ =>
       seg_finish(
         acc_rev,

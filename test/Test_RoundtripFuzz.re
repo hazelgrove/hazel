@@ -20,28 +20,44 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  switch (go(a, z, ~root=Sort.Exp)) {
+let perform = (z: Zipper.t, a: Action.t): result(Zipper.t, Action.Failure.t) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let statics =
+    CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
+  Perform.go(
+    ~settings,
+    ~statics,
+    ~syntax=CachedSyntax.init(z),
+    ~root=Sort.Exp,
+    a,
+    {
+      zipper: z,
+      col_target: None,
+    },
+  );
+};
+
+let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (perform(z, a)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
-};
+
+let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
+  List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
+    switch (perform(z, a)) {
+    | Ok(z) => z
+    | Error(err) =>
+      Alcotest.failf(
+        "%s: setup action %d (%s) failed: %s",
+        name,
+        i,
+        Action.show(a),
+        Action.Failure.show(err),
+      )
+    }
+  );
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -249,11 +265,11 @@ let fuzz_roundtrip =
    promoting shrunk fuzz counterexamples to targeted tests). For
    counterexamples that need moves/destructs, fold action_of over the
    shrunk int list instead. */
-let type_string = (s: string): Zipper.t =>
+let type_string = (name: string, s: string): Zipper.t =>
   s
   |> String.to_list
   |> List.map(~f=c => Action.Insert(String.make(1, c)))
-  |> List.fold_left(~f=apply, ~init=Zipper.init());
+  |> apply_all_exn(name);
 
 /* The property runs un-gated; suite runs are seeded (run_node.sh
    defaults QCHECK_SEED) so only explicit seed sweeps hunt new
@@ -279,7 +295,7 @@ let typed_case = (name, str) =>
     `Quick,
     () => {
       let seg =
-        Zipper.unselect_and_zip(~erase_buffer=true, type_string(str));
+        Zipper.unselect_and_zip(~erase_buffer=true, type_string(name, str));
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
@@ -331,7 +347,7 @@ let actions_case = (name, actions: list(Action.t)) =>
     name,
     `Quick,
     () => {
-      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
+      let z = apply_all_exn(name, actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
@@ -399,7 +415,7 @@ let typed_between_case = (before, inserted, after) => {
         List.range(0, String.length(after))
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(before ++ after),
+             ~init=type_string(text, before ++ after),
            );
       let z =
         String.to_list(inserted)
@@ -431,7 +447,7 @@ let retyped_case = text =>
     "each character retyped: " ++ text,
     `Quick,
     () => {
-      let typed = type_string(text);
+      let typed = type_string(text, text);
       let segment = Zipper.unselect_and_zip(~erase_buffer=true);
       let read = segment(typed);
       let _: Zipper.t =
@@ -483,7 +499,7 @@ let hole_between_delimiters =
       let delete = times(1, Action.Destruct(Local(Left, ByChar)));
       /* The caret also stops at each hole. */
       let z =
-        type_string("of_alfa_exp  (1 in in 2) end")
+        type_string("a hole in an operand", "of_alfa_exp  (1 in in 2) end")
         |> left(String.length("(1 in in 2) end") + 1)
         |> type_("let x = let y =")
         |> times(1, Action.Move(End))
@@ -518,7 +534,7 @@ let letter_deleted_case = (before, extra, after) => {
         List.range(0, String.length(after))
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(before ++ extra ++ after),
+             ~init=type_string(text, before ++ extra ++ after),
            )
         |> apply(_, Destruct(Local(Left, ByChar)));
       let edited = Zipper.unselect_and_zip(~erase_buffer=true, z);
@@ -540,7 +556,7 @@ let deleted_in_an_unfinished_form =
         List.range(0, String.length(text) - 9)
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(text),
+             ~init=type_string(text, text),
            )
         |> apply(_, Destruct(Local(Left, ByChar)));
       Alcotest.(check(string))(

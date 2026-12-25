@@ -207,7 +207,7 @@ and sig_item =
   | SigItemType(tpat, typ);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
-/* Tokens no form reads. */
+/* Tokens that read as one invalid token in every sort */
 let invalid_token_examples: list(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
 let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);

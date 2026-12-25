@@ -1156,35 +1156,39 @@ let inner_regrout = (children: list(t)): list(t) =>
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
 let rec reassemble = (seg: t): t => {
-  let incomplete = List.map(incomplete_tiles(seg), ~f=(t: Tile.t) => t.id);
-  let in_parts =
-    List.find_all_dups(incomplete, ~compare=Id.compare) |> Id.Set.of_list;
-  let rec go = (acc: t, seg: t): t =>
+  /* Bound each split by the last shard of its tile. Searching the entire
+     remaining suffix for every sibling is quadratic, even for unmatched
+     openers. A child has its own segment and its own shard positions. */
+  let last_shard =
+    List.foldi(seg, ~init=Id.Map.empty, ~f=(i, acc, p) =>
+      switch (p) {
+      | Piece.Tile(t) when !Tile.is_complete(t) =>
+        Id.Map.set(acc, ~key=t.id, ~data=i)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => acc
+      }
+    );
+  let rec go = (acc, i, seg: t) =>
     switch (seg) {
     | [] => List.rev(acc)
-    | [Tile(t), ...tl] when !Tile.is_complete(t) =>
-      let (t, tl) =
-        switch (
-          Id.Set.mem(in_parts, t.id)
-            ? Aba.trim(split_by_matching(t.id, seg)) : None
-        ) {
-        | None => (t, tl)
-        | Some((_, match, tl)) => (Tile.reassemble(match), tl)
-        };
+    | [Tile(t), ..._] when !Tile.is_complete(t) =>
+      let next = Id.Map.find_exn(last_shard, t.id) + 1;
+      let (group, rest) = List.split_n(seg, next - i);
+      let (_, match, _) =
+        Option.value_exn(Aba.trim(split_by_matching(t.id, group)));
+      let t = Tile.reassemble(match);
       let children = List.map(~f=reassemble, t.children);
-      go(
-        [
-          Tile({
-            ...t,
-            children,
-          }),
-          ...acc,
-        ],
-        tl,
-      );
-    | [p, ...tl] => go([p, ...acc], tl)
+      let p =
+        Tile.to_piece({
+          ...t,
+          children,
+        });
+      go([p, ...acc], next, rest);
+    | [p, ...rest] => go([p, ...acc], i + 1, rest)
     };
-  List.is_empty(incomplete) ? seg : go([], seg);
+  Id.Map.is_empty(last_shard) ? seg : go([], 0, seg);
 };
 
 /* `seg` with the molds of its place, where `was` is the code before it was

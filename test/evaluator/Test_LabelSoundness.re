@@ -59,6 +59,8 @@ open Language;
 open Test_Statics_Prelude;
 module Gen = QCheck.Gen;
 
+let parse_exp = AtOnce.exp;
+
 let evaluate = (elab: Exp.t): Exp.t =>
   fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
 
@@ -905,6 +907,14 @@ let open_program = (entries): Gen.t(open_program) => {
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
+      Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p1, body),
+      Printf.sprintf(
+        "let x : %s = fix (%s : %s) -> $ in %s",
+        ty,
+        p1,
+        ty2,
+        body,
+      ),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
       Printf.sprintf(
         "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",

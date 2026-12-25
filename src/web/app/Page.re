@@ -38,8 +38,48 @@ module Model = {
     | Config(_) => None
     };
 
-  let reset = (~font_metrics=?, ()) => {
-    let globals = Globals.Model.init(~font_metrics?, ());
+  /* Keep what belongs to the live page (font metrics, held modifiers,
+     viewport culling range, settings filter) when replacing the whole
+     model — on undo/redo, import, log import, or crash recovery. The
+     culling range belongs to the live editor, so it is kept only when the
+     new state shows the same editor and tracks the range; otherwise it is
+     reset to None for Main.seed_visible_rows to re-measure, as
+     Page.Update.update_model does on a slide or mode switch. Without
+     [live_rows] the new state keeps its own range: an import or a crash
+     recovery can change what the same editor holds. */
+  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
+    let (f, g) = (from.globals, state.globals);
+    let visible_rows =
+      if (!live_rows) {
+        g.visible_rows;
+      } else if (Globals.VisibleRows.tracked(g.settings)
+                 && String.equal(
+                      Editors.Model.editor_key(from.editors),
+                      Editors.Model.editor_key(state.editors),
+                    )) {
+        f.visible_rows;
+      } else {
+        None;
+      };
+    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    && Bool.equal(f.meta_down, g.meta_down)
+    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
+    && String.equal(f.settings_filter, g.settings_filter)
+      ? state
+      : {
+        ...state,
+        globals: {
+          ...g,
+          font_metrics: f.font_metrics,
+          meta_down: f.meta_down,
+          visible_rows,
+          settings_filter: f.settings_filter,
+        },
+      };
+  };
+
+  let reset = () => {
+    let globals = Globals.Model.init();
     let settings = globals.settings;
     let instructor_mode = globals.settings.instructor_mode;
     let editors =
@@ -97,8 +137,7 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) =>
-      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) => TutorialsMode.Model.get_current(m).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
     | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
@@ -128,10 +167,7 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (
-          None,
-          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
-        ),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -229,11 +265,16 @@ module Update = {
           ~action,
           ~settings=model.globals.settings,
         );
+      /* A range that stops being tracked goes stale as the user scrolls. */
+      let visible_rows =
+        Globals.VisibleRows.tracked(settings)
+          ? model.globals.visible_rows : None;
       {
         ...model,
         globals: {
           ...model.globals,
           settings,
+          visible_rows,
         },
       };
     | SetAgentGlobals(agent_globals_action) =>
@@ -335,12 +376,17 @@ module Update = {
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_lessons=TutorialSettings.lessons,
       );
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      Store.load()
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -1063,7 +1109,7 @@ module View = {
     let on_scroll = (_evt: Js.t(Dom_html.event)) => {
       let culling_enabled =
         Editors.Model.supports_viewport_culling(editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
+        && Globals.VisibleRows.tracked(globals.settings);
       if (!culling_enabled) {
         Effect.Ignore;
       } else {

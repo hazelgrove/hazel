@@ -27,7 +27,7 @@ src/web/util/ColorConfiguration.re         the CSS side: a fan-out table
   │  decoded to (name, value) pairs
   ▼
 src/web/view/ConfigurationMode.re          applies them with
-  │                                        JsUtil.set_css_variable, and caches
+  │                                        JsUtil.set_css_custom_property, and caches
   │                                        the result in localStorage.
   ▼
 :root { --editor-cell: oklch(…); … }       custom properties, inline on the
@@ -39,9 +39,16 @@ Two things run before that pipeline can:
 - **`style/theme-generated.css`** holds a default for every one of those
   properties. It is generated from the slide's light scheme, so a default is
   byte-for-byte what the theme will set and nothing shifts when the theme
-  lands. It covers the first frame, and a slide that fails to evaluate.
+  lands. It covers the first frame, and a slide that fails to evaluate. It is
+  also embedded in the app as the committed slide's theme: the pipeline above
+  runs at startup only for a slide the user has changed.
 - **An inline script in `index.html`** replays the cached theme from
   `localStorage` before first paint, so the loading screen is already themed.
+  It does so only for a cache written beside the same
+  `--hazel-theme-table`, the digest of the generated colors: after an update
+  that changes them, the old ones are not shown, and a changed slide is
+  evaluated again. A change to the color code that moves none of the committed
+  slide's light colors keeps the digest, and so the cache.
 
 ## Who owns what
 
@@ -49,6 +56,7 @@ Two things run before that pipeline can:
 |---|---|
 | `theme-generated.css` | **Generated.** Every color the theme owns. Do not edit; run `make update-css-defaults`. |
 | `variables.css` | Hand-written, and deliberately color-free: type, timing, the z-index ladder. Plus `color-scheme`, which is a real property and so must be *used* somewhere. |
+| `sorts.css` | Binds each sort class (`.Exp`, `.Pat`, …) to the `--sort-*` roles once, so component rules write `var(--sort-token)` instead of one rule per sort. Adding a sort is one block here. |
 | everything else | Component stylesheets. They consume role names and define no colors. |
 
 ## The two layers
@@ -235,10 +243,13 @@ property × every scheme — that no color has changed value.
 
 ## Gotchas
 
-- The slide is committed Hazel text, parsed on load. It must take the fast
+- The slide is committed Hazel text, parsed when it is evaluated. It must take the fast
   parse path; the symptom of losing it is not an error but a test suite that
   runs for minutes. Float literals longer than about six significant digits do
   not survive the print/parse round trip and will cost you that.
+- After editing `colors.hz`, run `make update-css-defaults` and build again. The
+  app starts in the colors of `theme-generated.css`, so until then it shows the
+  old ones, except while the slide is open in Configuration mode.
 - A user's edited slide is persisted, and shadows the built-in one. When
   testing theme changes in the browser, clear `HAZEL_THEME` from localStorage
   and the `hazel` IndexedDB first, or you are looking at their copy. To avoid

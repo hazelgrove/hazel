@@ -842,6 +842,48 @@ let float_tests = [
       );
     },
   ),
+  test_case(
+    "abbreviated numeric atoms drop oversized source lexemes",
+    `Quick,
+    () => {
+      let settings = ExpToSegment.Settings.editable(~inline=true);
+      let exp: Exp.t = {
+        let base = IdTagged.fresh(Atom(Float(4.0)): Exp.term);
+        {
+          ...base,
+          annotation: {
+            ...base.annotation,
+            lexeme: Some("4.000000"),
+          },
+        };
+      };
+      let (abbr_exp, width_exp) =
+        Abbreviate.abbreviate_exp(~available=3, exp);
+      let exp_text =
+        ExpToSegment.exp_to_segment(~settings, abbr_exp)
+        |> Printer.of_segment(~holes="?", _);
+      check(int, "exp charged width", 3, width_exp);
+      check(string, "exp printed text fits budget", "4.0", exp_text);
+
+      let pat: Pat.t = {
+        let base = IdTagged.fresh(Atom(Float(4.0)): Pat.term);
+        {
+          ...base,
+          annotation: {
+            ...base.annotation,
+            lexeme: Some("4.000000"),
+          },
+        };
+      };
+      let (abbr_pat, width_pat) =
+        Abbreviate.abbreviate_pat(~available=3, pat);
+      let pat_text =
+        ExpToSegment.any_to_segment(~settings, Pat(abbr_pat))
+        |> Printer.of_segment(~holes="?", _);
+      check(int, "pat charged width", 3, width_pat);
+      check(string, "pat printed text fits budget", "4.0", pat_text);
+    },
+  ),
 ];
 
 /* ===== Stepping wider ===== */
@@ -1370,6 +1412,60 @@ let colour_tests = [
           )
         )
       );
+    },
+  ),
+  test_case(
+    "a whole label has backticks only if it needs them",
+    `Quick,
+    () => {
+      let shown = (budget, src) => {
+        let (exp, width) =
+          Abbreviate.abbreviate_exp(~available=budget, parse(src));
+        (render_exp(exp), width);
+      };
+      check(
+        pair(string, int),
+        "not needed",
+        ("(a=1)", 3),
+        shown(3, "`a`=1"),
+      );
+      check(string, "needed", "(`a b`=1)", fst(shown(40, "`a b`=1")));
+      check(string, "after a dot", "x.a", fst(shown(40, "x.`a`")));
+    },
+  ),
+  test_case(
+    "a label is as wide as it is reported, with its backticks",
+    `Quick,
+    () => {
+      let widths = src =>
+        List.map(
+          List.range(3, 16),
+          ~f=budget => {
+            let (exp, width) =
+              Abbreviate.abbreviate_exp(~available=budget, parse(src));
+            /* The parentheses of a tuple of one entry are not counted. */
+            let shown =
+              render_exp(exp)
+              |> String.chop_prefix_if_exists(~prefix="(")
+              |> String.chop_suffix_if_exists(~suffix=")");
+            check(
+              int,
+              Printf.sprintf("%s at %d: %s", src, budget, shown),
+              Util.Unicode.Width.columns_of_string(shown),
+              width,
+            );
+            check(bool, "fits", true, width <= budget);
+            shown;
+          },
+        );
+      let of_entry = widths("`a b`=1");
+      check(string, "at 5", "a …=1", List.nth_exn(of_entry, 2));
+      check(string, "at 7", "`a b`=1", List.nth_exn(of_entry, 4));
+      let of_literal = widths("`abc`");
+      check(string, "literal at 4", "ab…", List.nth_exn(of_literal, 1));
+      check(string, "literal at 5", "`abc`", List.nth_exn(of_literal, 2));
+      let _: list(string) = widths("`let`=1");
+      ();
     },
   ),
   test_case(

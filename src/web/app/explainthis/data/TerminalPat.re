@@ -12,50 +12,20 @@ let wild_pat: form = {
   };
 };
 
-let sintlit_pat = (i: int): form => {
-  id: SIntPat,
-  syntactic_form: [i |> string_of_int |> abbreviate |> pat],
-  colorings: [],
-  expandable_id: None,
-  explanation:
-    sprintf(
-      "Only expressions with value `%i` match the *`%i` pattern*.",
-      i,
-      i,
-    ),
-  examples: [],
-};
-
-let intlit_pat = (i: string): form => {
-  id: IntPat,
-  syntactic_form: [i |> abbreviate |> pat],
-  colorings: [],
-  expandable_id: None,
-  explanation:
-    sprintf(
-      "Only expressions with value `%s` match the *`%s` pattern*.",
-      i,
-      i,
-    ),
-  examples: [],
-};
-
-let floatlit_pat = (f: float): form => {
-  let literal = Language.Atom.to_literal(Float(f));
-  {
-    id: FloatPat,
-    syntactic_form: [literal |> abbreviate |> pat],
+let number_pat = (id: form_id, n: string): group =>
+  singleton({
+    id,
+    syntactic_form: [pat(n)],
     colorings: [],
     expandable_id: None,
     explanation:
       sprintf(
         "Only expressions with value `%s` match the *`%s` pattern*.",
-        literal,
-        literal,
+        n,
+        n,
       ),
     examples: [],
-  };
-};
+  });
 
 let boollit_pat = (b: bool): form => {
   id: BoolPat,
@@ -128,11 +98,9 @@ let wild: group = {
   forms: [wild_pat],
 };
 
-let intlit = (i: Bigint.t): group =>
-  singleton(intlit_pat(i |> Bigint.to_string));
-let sintlit = (i: int): group => singleton(sintlit_pat(i));
-
-let floatlit = (f: float): group => singleton(floatlit_pat(f));
+let intlit = number_pat(IntPat);
+let sintlit = number_pat(SIntPat);
+let floatlit = number_pat(FloatPat);
 
 let boollit = (b: bool): group => singleton(boollit_pat(b));
 

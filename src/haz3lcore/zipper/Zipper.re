@@ -188,6 +188,37 @@ let destroy_selection = (z: t): t =>
     selection: Selection.empty,
   });
 
+/* A copy of z with a fresh id for every piece, for content that will live
+   alongside the original (ids must be unique across a slide's editors).
+   Transient completion buffers are cleared before zipping so unaccepted
+   suggestions are not baked into the copy. The caret moves to the start;
+   manual probes follow their pieces' new ids, and the derived refractor
+   state is reset to be recomputed. */
+let refresh_ids = (z: t): t => {
+  let z =
+    switch (z.selection.mode) {
+    | Buffer(Unparsed) => clear_unparsed_buffer(z)
+    | Buffer(Parsed) => z |> destroy_selection |> regrout(Left)
+    | Normal => z
+    };
+  let seg = zip(z);
+  let seg' = Segment.IDs.replace(seg);
+  let fresh =
+    List.zip_exn(Segment.IDs.all(seg), Segment.IDs.all(seg'))
+    |> Id.Map.of_alist_reduce(~f=(id, _) => id);
+  let manuals =
+    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
+    );
+  {
+    ...unzip(~direction=Left, seg'),
+    refractors: {
+      ...Refractor.init,
+      manuals,
+    },
+  };
+};
+
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
  * boundary. smart_rounded reads as Outer: the anchor is displayed at its
@@ -350,9 +381,14 @@ let normalize_char_selection = (z: t): t =>
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
       | Some(tok) when Token.is_string_or_comment(tok) =>
-        let (opening, _) = Token.split_nth(tok, 1);
-        let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
-        Some((opening, closing));
+        /* Every delimiter (quote, hash, or backtick) is one ASCII byte;
+         * splitting by grapheme would pull a leading combining mark into
+         * `opening`. */
+        let len = String.length(tok);
+        Some((
+          String.sub(tok, ~pos=0, ~len=1),
+          String.sub(tok, ~pos=len - 1, ~len=1),
+        ));
       | Some(_)
       | None => None
       };

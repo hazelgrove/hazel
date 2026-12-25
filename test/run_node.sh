@@ -25,6 +25,18 @@ fi
 
 TEST_CMD=(node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS")
 
+# Node keeps the bundle's compiled code, which saves each process about a second
+# of its start (Node 22.1 on; older ones ignore this). Kept in _build but outside
+# _build/default, where dune deletes unknown files. Set NODE_COMPILE_CACHE to
+# put it elsewhere, or to nothing to do without.
+if [ -z "${NODE_COMPILE_CACHE+set}" ]; then
+  case "$INSIDE_DUNE" in
+    /*) NODE_COMPILE_CACHE="$(dirname "$INSIDE_DUNE")/node-compile-cache" ;;
+    *) NODE_COMPILE_CACHE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/_build/node-compile-cache" ;;
+  esac
+  export NODE_COMPILE_CACHE
+fi
+
 # The suite is split between processes, one per core up to 16. Each builds the
 # whole list of tests and runs its share (HAZEL_TEST_SHARD, see SuiteShard.rei).
 #
@@ -158,8 +170,12 @@ trap 'exit 143' TERM
 echo "Running the tests in $SHARDS processes (HAZEL_TEST_SHARDS=1 for one)"
 echo "Logs: $SHARD_DIR"
 for ((i = 0; i < SHARDS; i++)); do
+  # CI sets this where perf works, for bench/test_times.py.
+  count=()
+  [ "$HAZEL_TEST_COUNT_INSTRUCTIONS" != 1 ] ||
+    count=(perf stat -x, -e instructions:u -o "$SHARD_DIR/$i.perf" --)
   HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="$SHARD_DIR/$i.xml" \
-    "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
+    "${count[@]}" "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
   pids[i]=$!
 done
 
@@ -171,7 +187,9 @@ for ((i = 0; i < SHARDS; i++)); do
   # The system may now give its id to another process, which the trap must spare.
   unset "pids[i]"
   codes[i]=$code
-  if [ "$code" -eq 0 ]; then
+  # perf exits with 0 also when a signal killed the tests, which then left no
+  # report.
+  if [ "$code" -eq 0 ] && [ -s "$SHARD_DIR/$i.xml" ]; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
     echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
   else

@@ -65,13 +65,32 @@ let gives_labeled_literal: Exp.t => bool;
 let labels_missing_around:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(LabeledTuple.label), Typ.t));
+/* A piece of a message the cursor inspector also shows: joined to text in
+   ErrorPrint, rendered with label styling in CursorInspector. */
+type message_part =
+  | Text(string)
+  | Label(LabeledTuple.label);
+
 let shape_mismatch_message:
-  (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+  (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
+  option(list(message_part));
+/* What to add to a message showing these types, `ana` the expected one if
+   any, when they do not fit only because of entries that take no label. Shown
+   (Typ.as_shown), such an entry reads as one that could take it. */
+let hidden_label_message:
+  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(message_part));
 /* Whether the labels a tuple repeats, marked themselves, already say why it
    does not fit `ana`, given how many entries are `written` and how many of
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* Whether an expression is a constructor or its (full or partial) application,
+   which is never a tuple, whatever type it synthesizes. A capitalized name
+   whose newest binding is a variable, such as a module's, is not a
+   constructor. */
+let is_constructed_exp: (Ctx.t, Exp.t) => bool;
+/* The same for a pattern */
+let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
    be expected of it, unless it is a hole, which may be filled with one. */
@@ -106,7 +125,9 @@ let partial_application:
   ) =>
   partial_application;
 /* Its elaboration, cast to its own type, if it takes the rest, so that this is
-   cast to that wherever it comes from. No other cast takes this one off. */
+   cast to that wherever it comes from. No other cast takes this one off. The
+   cast is for the labels of the rest: where the type asks for none, it is left
+   out, as it would take steps at each call, and the function has its own casts. */
 let ascribe_partial_application:
   (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => Exp.t;
 /* Match a tuple's entries with the tuple type it is expected to be: the

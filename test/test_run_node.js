@@ -1,4 +1,5 @@
-// Tests run_node.sh and merge_junit.js on a stand-in for haz3ltest.bc.js:
+// Tests run_node.sh and merge_junit.js on a stand-in for haz3ltest.bc.js, and
+// SuiteRunner, which runs haz3ltest's suites, at the end:
 //   dune build @test/test-run-node
 // SuiteShard's own split is tested in Test_SuiteShard.re.
 'use strict';
@@ -12,7 +13,7 @@ const path = require('node:path');
 const { merge, parse } = require('./merge_junit.js');
 
 // Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
-// "all") exits shard i before it reports, SKIP_ALL skips every case, and
+// "all") exits shard i before it reports, KILLED=i has a signal do so, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
 // write its process id to pid<i> and wait, the first only until there is a file
 // "go"; one that is never stopped writes "gave-up" and goes on. Written the way the junit library prints.
@@ -23,6 +24,7 @@ const STAND_IN = `
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
+  if (env.KILLED === String(i)) process.kill(process.pid, 'SIGKILL');
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
     for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
@@ -161,6 +163,35 @@ test('the report has a failing entry for a shard that crashed', () => {
     assert.match(stdout, new RegExp(`^${tests} tests: 0 failed, 0 skipped$`, 'm'));
     assert.match(stdout, /^1 of 4 shards left no complete report/m);
   }
+});
+
+// Stands in for perf stat, which exits with 0 when a signal ends its command.
+const PERF = `#!/usr/bin/env bash
+while [ "$1" != -- ]; do
+  [ "$1" != -o ] || echo '100,,instructions:u,1,100.00,,' >"$2"
+  shift
+done
+shift
+"$@"
+code=$?
+[ "$code" -lt 128 ] || exit 0
+exit "$code"
+`;
+
+test('a shard that a signal ends under perf fails and prints its log', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'perf'), PERF, { mode: 0o755 });
+  const { cwd, status, stdout, xml } = run({
+    KILLED: '1',
+    HAZEL_TEST_SHARDS: '2',
+    HAZEL_TEST_COUNT_INSTRUCTIONS: '1',
+    PATH: `${bin}:${process.env.PATH}`,
+  });
+  assert.equal(status, 1);
+  assert.deepEqual(shardFiles(cwd), ['0.log', '0.perf', '0.xml', '1.log', '1.perf']);
+  assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
+  assert.match(stdout, /^1 of 2 shards failed: 1$/m);
+  assert.equal(missingEntries(xml).length, 1);
 });
 
 test('if every shard crashes, the report has their entries', () => {
@@ -470,13 +501,16 @@ test('the summary line is shown under GitHub Actions', () => {
   assert.match(stdout, /^shard 1\/2: 11 tests run\.$/m);
 });
 
-// The real haz3ltest.bc.js, which dune names.
-const { REAL_TEST_JS, REAL_IDB_STUB } = process.env;
-const real = {
-  skip: !(REAL_TEST_JS && REAL_IDB_STUB) && 'run through dune for this',
-};
+// SuiteRunner, which runs haz3ltest's suites, in two programs that dune names:
+// runner_standin.bc.js has three cases of its own and starts at once, and the
+// real haz3ltest.bc.js takes seconds, so only one test starts it.
+const { REAL_TEST_JS, RUNNER_STANDIN_JS, REAL_IDB_STUB } = process.env;
+const built = (js) =>
+  ({ skip: !(js && REAL_IDB_STUB) && 'run through dune for this' });
+const real = built(REAL_TEST_JS);
+const runner = built(RUNNER_STANDIN_JS);
 
-function runReal(args, env = {}) {
+function runProgram(js, args, env = {}) {
   // Four directories down, so no test finds the repository's files from here.
   const cwd = path.join(
     fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-')), 'a/b/c/d');
@@ -487,6 +521,7 @@ function runReal(args, env = {}) {
   delete inherited.ALCOTEST_QUICK_TESTS;
   delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
+  const times = path.join(cwd, 'junit_tests.times');
   // Files, as in run_node.sh.
   const stdout = path.join(cwd, 'stdout');
   const stderr = path.join(cwd, 'stderr');
@@ -495,7 +530,7 @@ function runReal(args, env = {}) {
   const { status, signal } = spawnSync(
     process.execPath,
     ['--stack-size=8192', '--require', path.resolve(REAL_IDB_STUB),
-      path.resolve(REAL_TEST_JS), ...args],
+      path.resolve(js), ...args],
     {
       cwd,
       stdio: ['ignore', out, fd],
@@ -509,10 +544,11 @@ function runReal(args, env = {}) {
     stdout: fs.readFileSync(stdout, 'utf8'),
     stderr: fs.readFileSync(stderr, 'utf8').slice(-2000),
     xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
+    times: fs.existsSync(times) ? fs.readFileSync(times, 'utf8') : null,
   };
 }
 
-test('a long list waits for a slow reader of its pipe', real, () => {
+test('a long list waits for a slow reader of its pipe', built(REAL_IDB_STUB), () => {
   // More than a pipe holds, after console.log as in haz3ltest.
   const script = `console.log("");
     for (let i = 0; i < 5000; i++) require("fs").writeSync(1, "x".repeat(99) + "\\n");`;
@@ -527,8 +563,8 @@ test('a long list waits for a slow reader of its pipe', real, () => {
 // a test fails or the filter matches none. haz3ltest exits with 2 if no test ran.
 const REJECTED = 124;
 
-function expectReal(expected, args, env = {}) {
-  const result = runReal(args, env);
+function expectStatus(expected, args, env = {}, js = RUNNER_STANDIN_JS) {
+  const result = runProgram(js, args, env);
   const { status, signal, stderr } = result;
   assert.equal(status, expected,
     `${JSON.stringify(env)} ${JSON.stringify(args)}: status ${status}, ` +
@@ -539,59 +575,84 @@ function expectReal(expected, args, env = {}) {
 // Far more shards than the suite has cases, so the last one holds none.
 const shard = { HAZEL_TEST_SHARD: '999999/1000000' };
 
-test('with more shards than tests, an empty one passes', real, () => {
+test('with more shards than tests, an empty one passes', runner, () => {
   const other = parse(run({ HAZEL_TEST_SHARDS: '1' }).xml);
   for (const args of [[], ['-q'], ['--quick-tests']]) {
-    const { xml } = expectReal(0, args, shard);
+    const { xml } = expectStatus(0, args, shard);
     const empty = parse(xml);
     assert.equal(empty.counts.tests, 0);
     assert.equal(merge([empty, other]).counts.tests, CASES);
   }
 });
 
-test('an empty shard fails if Alcotest rejects how it was run', real, () => {
-  expectReal(REJECTED, ['-q', '-q'], shard);
-  expectReal(REJECTED, ['-q'], { ...shard, ALCOTEST_COLOR: 'bad' });
-  expectReal(1, ['test', 'x'], shard);
+test('an empty shard fails if Alcotest rejects how it was run', runner, () => {
+  expectStatus(REJECTED, ['-q', '-q'], shard);
+  expectStatus(REJECTED, ['-q'], { ...shard, ALCOTEST_COLOR: 'bad' });
+  expectStatus(1, ['test', 'x'], shard);
 });
 
-test('a whole run in which no test ran fails', real, () => {
-  const { stderr } = expectReal(2, [], { ALCOTEST_TAGS: '-quick,-slow' });
+test('a malformed HAZEL_TEST_SHARD is refused', runner, () => {
+  const { stderr, xml } =
+    expectStatus(2, ['test', '^Passes$'], { HAZEL_TEST_SHARD: '2/2' });
+  assert.match(stderr, /HAZEL_TEST_SHARD must be/);
+  assert.equal(xml, null);
+});
+
+test('a whole run in which no test ran fails', runner, () => {
+  const { stderr } = expectStatus(2, [], { ALCOTEST_TAGS: '-quick,-slow' });
   assert.match(stderr, /no tests ran/);
 });
 
-test('an empty HAZEL_JUNIT_PATH means the default', real, () => {
+test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
   const { xml } =
-    expectReal(0, ['test', '^SuiteShard$'], { HAZEL_JUNIT_PATH: '' });
+    expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
   assert.ok(parse(xml).counts.tests > 0);
 });
 
+test('a case\'s time is written beside the report, one line per case', runner, () => {
+  const { times } = expectStatus(0, ['test', '^Passes$']);
+  assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
+  const failed = expectStatus(1, ['test', '^Fails$']);
+  assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
+});
+
 // merge_junit.js passes reports that count failures, so CI depends on this.
-test('a failing test fails the runner', real, () => {
-  // BrowserCheck reads index.html, which is not to be found from here.
+test('a failing test fails the runner', runner, () => {
   for (const env of [{}, { HAZEL_TEST_SHARD: '0/2' }]) {
-    const { stdout, xml } = expectReal(1, ['test', '^BrowserCheck$'], env);
+    const { stdout, xml } = expectStatus(1, ['test', '^Fails$'], env);
     // If the runner does not exit after its report, Alcotest runs the suite
     // again and the status is that run's, which no report shows.
     assert.equal(stdout.match(/\btests? run\./g).length, 1, stdout);
     const { failures, errors } = parse(xml).counts;
     // A filter that matched no test would exit with 1 too.
-    assert.ok(failures + errors > 0, 'no BrowserCheck test failed');
+    assert.ok(failures + errors > 0, 'no Fails test failed');
   }
 });
 
-test('only well-formed requests for information pass', real, () => {
+// What the stand-in cannot show: that haz3ltest is run by SuiteRunner.
+test('a failing test fails haz3ltest, run as a shard', real, () => {
+  // BrowserCheck reads index.html, which is not to be found from here.
+  const { stdout, xml } = expectStatus(
+    1, ['test', '^BrowserCheck$'], { HAZEL_TEST_SHARD: '0/2' }, REAL_TEST_JS);
+  assert.equal(stdout.match(/\btests? run\./g).length, 1, stdout);
+  // Only a shard says how to rerun its failures.
+  assert.match(stdout, /run_tests test '\^BrowserCheck\$'/);
+  const { failures, errors } = parse(xml).counts;
+  assert.ok(failures + errors > 0, 'no BrowserCheck test failed');
+});
+
+test('only well-formed requests for information pass', runner, () => {
   for (const args of [
     ['list'], ['list', '--'], ['tags', '--'], ['tags', '--color=never'],
     ['--help=plain'], ['test', '--help=plain'],
   ]) {
-    expectReal(0, args);
+    expectStatus(0, args);
   }
   for (const args of [
     ['--bogus'], ['list', '--bogus'], ['list', 'extra'], ['tags', '--color=al'],
     ['list', '--', '--help'], ['lisst', '--help'],
   ]) {
-    expectReal(REJECTED, args);
+    expectStatus(REJECTED, args);
   }
 });
 

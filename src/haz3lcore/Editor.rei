@@ -6,8 +6,10 @@ module Model: {
     root: Language.Sort.t,
     state,
     syntax: CachedSyntax.t,
+    tydi_pending: bool,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
+  let refresh_ids: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Language.Sort.t,
@@ -47,12 +49,17 @@ module Update: {
       Model.t
     ) =>
     Action.Result.t(Model.t);
+  /* ~statics_fresh: whether `statics` were computed for the current text, so
+   * that a completion waiting for them can be offered. Pass it when the
+   * caller tracks statics deferral; without it, statics count as fresh when
+   * their info map is not the one last used here. */
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
       ~run: Language.Dynamics.run,
+      ~statics_fresh: bool=?,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

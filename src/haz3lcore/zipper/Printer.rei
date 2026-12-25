@@ -1,4 +1,7 @@
 let measured_no_projectors: Segment.t => Measured.t;
+/* Insert a string into one of the printed rows, at a column. A point past
+   the last row changes nothing. */
+let insert_string: (string, Measured.Point.t, list(string)) => list(string);
 let of_segment:
   (
     ~holes: string=?,

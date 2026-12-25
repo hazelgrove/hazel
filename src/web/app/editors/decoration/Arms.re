@@ -82,35 +82,50 @@ let r_horizontal = (~hx: float, ~first: Point.t, ~last: Point.t): path => [
 
 /* This draws a C-shaped path with chamfered corners opening to the right.
  * The corners have radius `hx`, and the C is intended to be drawn starting
- * at the point `first`, with the initial (top) stroke of the the C going
- * towards the left, then down, then right. If the C would have no bottom
- * edge, that is, when the last point aligns with min_col, the C ends one
- * line early. */
+ * at the point `first` (at row offset `vf_delta`: 0 for the top edge of
+ * `first`'s row, 1 for the bottom), with the initial (top) stroke of the C
+ * going towards the left, then down, then right. If the C would have no
+ * bottom edge, that is, when the last point aligns with `min_col`, the C
+ * ends one line early. When that leaves no vertical drop (starting at row
+ * offset 1 with `last` on the next row at `min_col`), only the horizontal
+ * stroke is drawn—or nothing if `first` is already at `min_col`. */
 let base_path =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => {
+    (
+      ~vf_delta: int,
+      ~hx: float,
+      ~min_col: int,
+      ~first: Point.t,
+      ~last: Point.t,
+    )
+    : path => {
   let v_delta = last.col == min_col ? 0 : 1;
-  [
-    h(~x=min_col - first.col),
-    hook(hx, -1, 1),
-    v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
-    hook(hx, 1, 1),
-    h(~x=last.col - first.col),
-  ];
+  if (last.row - first.row + v_delta <= vf_delta) {
+    first.col == min_col ? [] : [h(~x=min_col - first.col)];
+  } else {
+    [
+      h(~x=min_col - first.col),
+      hook(hx, -1, 1),
+      v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
+      hook(hx, 1, 1),
+      h(~x=last.col - first.col),
+    ];
+  };
 };
 
 /* This draws a C-shaped path without edge hooks */
 let m_vertical =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => [
-  m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-  ...base_path(~hx, ~min_col, ~first, ~last),
-];
+    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
+  switch (base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last)) {
+  | [] => []
+  | path => [m(~x=0, ~y=1) |> cmdfudge(~x=hx), ...path]
+  };
 
 /* This draws a C-shaped path with a hook on the right */
 let r_vertical =
     (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
   [
     m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-    ...base_path(~hx, ~min_col, ~first, ~last),
+    ...base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last),
   ]
   @ [hook(hx, 1, -1)];
 
@@ -119,26 +134,21 @@ let l_vertical =
     (~flip: bool, ~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t)
     : path => {
   let vf_delta = first.col == min_col ? 0 : 1;
-  let edge_case =
-    last.row - first.row == 1 && last.col == min_col && first.col != min_col;
   [
     m(~x=0, ~y=vf_delta)
     |> cmdfudge(~y=float_of_int(vf_delta) *. (-. hx) /. 2.),
-    hook(hx, flip ? vf_delta : - vf_delta, vf_delta) /* hacky; don't draw if vf_delta==0 */
-  ]
-  @ (
-    edge_case
-      ? [h(~x=min_col - first.col)]
-      : base_path(~hx, ~min_col, ~first, ~last)
-  );
+    hook(hx, flip ? vf_delta : - vf_delta, vf_delta), /* hacky; don't draw if vf_delta==0 */
+    ...base_path(~vf_delta, ~hx, ~min_col, ~first, ~last),
+  ];
 };
 
 /* This draws the inner lines between shards; that is, lines other than
  * those that have one end not touching a shard. These are drawn by considering
  * the shards divided into lists representing rows. Pairs of shards in the same list,
- * and hence onthe same row, get a horizontal line between them (`m_horizontal`).
- * Pairs of shards that span two lists, and hence rows, get C-shaped vertical paths
- * between them (`m_vertical`))  */
+ * and hence on the same row, get a horizontal line between them (`m_horizontal`).
+ * Pairs of shards that span two lists, and hence rows, get paths between them
+ * (`m_vertical`), omitting any empty path (touching shards on consecutive rows
+ * that both sit at `min_col`). */
 let inner_lines =
     (~shard_rows: list(Shards.t), ~hx: float, ~min_col: int)
     : list(positioned_path) => {
@@ -162,7 +172,10 @@ let inner_lines =
          let first = snd(List.hd_exn(l)).origin;
          let last = snd(List.hd_exn(r)).origin;
          if (last.row > first.row) {
-           Some((first, m_vertical(~first, ~last, ~min_col, ~hx)));
+           switch (m_vertical(~first, ~last, ~min_col, ~hx)) {
+           | [] => None
+           | path => Some((first, path))
+           };
          } else {
            None;
          };
@@ -304,7 +317,7 @@ let tiles_data =
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
   Id.Map.find_exn(terms, id)
-  |> Language.Any.ids
+  |> Language.Any.form_ids
   |> List.filter_map(~f=of_tile);
 };
 
@@ -628,7 +641,7 @@ module Indicated = {
               tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
             },
             [
-              p.syntax |> Piece.sort |> fst |> Sort.to_string,
+              p.syntax |> Piece.sort |> fst |> Sort.class_of,
               "caret",
               "indicated",
             ],
@@ -770,7 +783,7 @@ module Refractors = {
           ~path_cls=[
             "child-line",
             cls ++ " " ++ kind_cls,
-            Sort.to_string(sort),
+            Sort.class_of(sort),
           ],
           range,
         );
