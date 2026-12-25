@@ -136,7 +136,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
       IncrEval.add_entry(
         id,
         IncrEval.{
-          prev_elab: parse_exp("1"),
+          prev_program_term: parse_exp("1"),
           prev_ascribed: None,
           prev_reuse_map: empty_reuse_map,
           prev_probe_targets,
@@ -1168,7 +1168,7 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  *   derive frozen ids by walking the reuse plan rather than visited output.
  *
  *   The fix is to derive a "frozen set" from the ACK reuse plan by walking
- *   each entry's `prev_elab` and unioning all rep_ids encountered.
+ *   each entry's `prev_program_term` and unioning all rep_ids encountered.
  *   That set is what the UI should paint as frozen. This test pins down
  *   the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
@@ -1228,8 +1228,8 @@ let c = {
   let (_, _, incr1) = eval_incr(exp1);
   /* The "frozen set" is what the UI should paint as frozen. The reuse
    * plan can contain an ancestor that short-circuits evaluation; frozen ids
-   * expand that to the elab-descendant closure by walking cached prev_elab
-   * (in `incr.entries`) and union all rep_ids. */
+   * expand that to the elab-descendant closure by walking cached
+   * prev_program_term (in `incr.entries`) and union all rep_ids. */
   let frozen = frozen_ids_for(~prev=incr1, exp2);
   let missing =
     List.filter(
@@ -1721,7 +1721,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   /* Sanity: on run 2, `(1+2)+3` is unchanged from run 1, so it should be
    * reused — short-circuiting the descent. That means `1+2` itself is
    * NOT directly visited on run 2 (its parent's reuse subsumed it), but
-   * its prev_elab is covered by `frozen_ids`. */
+   * its prev_program_term is covered by `frozen_ids`. */
   check(
     bool,
     "Run 2: `1 + 2` is in frozen_ids (subsumed by a reused ancestor)",

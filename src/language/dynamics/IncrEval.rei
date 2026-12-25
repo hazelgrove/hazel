@@ -6,9 +6,8 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  /* A value takes the type it is ascribed (Ascriptions). A reference, so that
-     types found equal can become one object (equal_reuse_map). */
-  | Ascribed(ref(Typ.t));
+  /* A value takes the type it is ascribed (Ascriptions). */
+  | Ascribed(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
@@ -24,10 +23,10 @@ type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -68,9 +67,7 @@ let visible_ids: t('state) => list(Util.Id.t);
 let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. Types
-   of the second that are equal to the entry's are replaced by those, so that
-   comparing them again costs nothing. */
+/* Whether an entry's reuse map, given first, is the one there is now. */
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
 let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;

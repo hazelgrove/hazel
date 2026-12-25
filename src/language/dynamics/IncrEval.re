@@ -14,9 +14,8 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  /* A value takes the type it is ascribed (Ascriptions). Once the type is
-     found equal to a previous run's, that one replaces it (equal_projection). */
-  | Ascribed(ref(Typ.t));
+  /* A value takes the type it is ascribed (Ascriptions). */
+  | Ascribed(Typ.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type flag =
@@ -40,10 +39,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -157,8 +156,8 @@ let copy_descendant_entries =
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
+ * so expand via prev_program_term rather than using only the map keys. Used by
+ * the pending-eval worklist (to drop settled ids) and by the frozen debug tint
  * (to paint a reuse prediction). */
 let visible_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
@@ -170,7 +169,9 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     let _ = TermBase.Exp.map_term(~f_exp, root);
     ();
   };
-  Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
+  Id.Map.iter(incr.entries, ~f=entry =>
+    collect_subtree(entry.prev_program_term)
+  );
   acc^;
 };
 
@@ -182,11 +183,8 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
  * A type is compared as those in the program are: a result shows it as it is
  * written, so types of one meaning are not enough.
  *
- * [PERF] Every read of a variable asks this of its type, so equal types
- * become one object: the type there is now gives way to the entry's. The
- * other reads then see that it is the same object, and so do those of the
- * next run, whose entries record it. So a binding's type is compared in full
- * once in each pass, however many expressions read the variable. */
+ * [PERF] Every read of a variable asks this of its type, and each time the
+ * type is compared in full, unless it is the same object. */
 let equal_projection = (previous: projection, now: projection): bool =>
   switch (previous, now) {
   | (TupleIndex(n1, i1), TupleIndex(n2, i2))
@@ -196,12 +194,7 @@ let equal_projection = (previous: projection, now: projection): bool =>
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
   | (Ascribed(t1), Ascribed(t2)) =>
-    phys_equal(t1^, t2^)
-    || Exp.fast_equal_typ_with_annotations(t1^, t2^)
-    && {
-      t2 := t1^;
-      true;
-    }
+    phys_equal(t1, t2) || Exp.fast_equal_typ_with_annotations(t1, t2)
   | (
       TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
       TupleLabel(_) |
@@ -298,7 +291,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, t) => go([Ascribed(ref(t)), ...path], p)
+    | Asc(p, t) => go([Ascribed(t), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -377,7 +370,10 @@ let reuse_check =
     );
 
   let* () =
-    Option.some_if(same_elab(entry.prev_elab, info.program_term), ());
+    Option.some_if(
+      same_elab(entry.prev_program_term, info.program_term),
+      (),
+    );
 
   let* () =
     Option.some_if(
