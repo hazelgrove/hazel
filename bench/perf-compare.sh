@@ -167,6 +167,12 @@ fi
 # Programs as paths relative to the head checkout, so they read the same in
 # both sides' results.
 cd "$HEAD"
+# Not mega/: its programs, of thousands of lines, would take all the time a run
+# has.
+PROGRAMS=()
+for p in hazel-programs/*; do
+  if [ "$p" != hazel-programs/mega ]; then PROGRAMS+=("$p"); fi
+done
 own_flag=()
 if $BASE_HAS_HARNESS; then own_flag=(--base-has-harness); fi
 python3 bench/perf_report.py \
@@ -174,7 +180,7 @@ python3 bench/perf_report.py \
   --base-work-harness "$WORK_HARNESS" --base-incr-harness "$INCR_HARNESS" \
   --base-time-harness "$TIME_HARNESS" \
   ${own_flag[@]+"${own_flag[@]}"} \
-  --programs hazel-programs bench/eval-bench.hz \
+  --programs "${PROGRAMS[@]}" bench/eval-bench.hz \
   --eval-bench bench/eval-bench.hz \
   ${REPORT_OPTS[@]+"${REPORT_OPTS[@]}"} \
   --base-label "$BASE_LABEL" --head-label "$HEAD_LABEL" \
