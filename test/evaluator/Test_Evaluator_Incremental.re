@@ -844,7 +844,7 @@ let test_edit_type_application = () => {
   let before = program("id@<Int>(1)");
   let after = program("if id@<Bool>(true) then 1 else 0");
   let (first, _, prev) = eval_incr(before);
-  let (edited, _, _, plan) = eval_incr_with_plan(~prev, after);
+  let (edited, _, incr) = eval_incr(~prev, after);
   let (fresh, _, _) = eval_incr(after);
   check(dhexp_typ, "Int call", parse_exp("1"), first);
   check(dhexp_typ, "Bool call", parse_exp("1"), fresh);
@@ -853,7 +853,7 @@ let test_edit_type_application = () => {
     bool,
     "the polymorphic definition was reused",
     true,
-    directly_reused(Exp.rep_id(typfun), plan),
+    directly_reused(Exp.rep_id(typfun), incr),
   );
   check(
     dhexp_typ,
@@ -865,7 +865,7 @@ let test_edit_type_application = () => {
     bool,
     "the specialized function was not cached under its source id",
     false,
-    directly_reused(Exp.rep_id(def), prev),
+    Id.Map.mem(prev.entries, Exp.rep_id(def)),
   );
 };
 
