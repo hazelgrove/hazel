@@ -346,6 +346,33 @@ let hosted_exp = (e: Exp.t): Any.t =>
     },
   });
 
+/* A rule chain (`scrut | p => e`) stranded in an Exp, Pat, or Typ slot
+ * (e.g. `case 1 | _ | _ => m => 1 end`): preserve it as a Rul(Rules(...))
+ * inside the enclosing MultiHole so its `|` and `=>` tiles survive printing
+ * instead of being dropped by hole(). Secondary stays on the outer MultiHole. */
+let hosted_rules = (tm: unsorted): option(Any.t) =>
+  switch (tm) {
+  | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
+    switch (is_rules(tiles)) {
+    | Some((ps, leading_clauses)) =>
+      let rids = ids(tm);
+      Some(
+        Rul({
+          term:
+            Rules(scrut, List.zip_exn(ps, leading_clauses @ [last_clause])),
+          annotation:
+            IdTagged.IdTag.mk(
+              ~incomplete=get_incomplete(rids),
+              rids,
+              IdTagged.IdTag.empty_secondary,
+            ),
+        }),
+      );
+    | None => None
+    }
+  | _ => None
+  };
+
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
  * PROBLEM: List literals and case expressions are multi-tile forms where the
@@ -1193,7 +1220,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | _ => hole(tm)
           },
         )
-      | _ => ret(hole(tm))
+      | _ =>
+        switch (hosted_rules(tm)) {
+        | Some(r) => ret(MultiHole([r]))
+        | None => ret(hole(tm))
+        }
       }
     }
   | (Pre(_) | Bin(_)) as tm => {
@@ -1394,7 +1425,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+  | (Pre(_) | Post(_) | Bin(_)) as tm =>
+    switch (hosted_rules(tm)) {
+    | Some(r) => ret(MultiHole([r]))
+    | None =>
       keep_unknown_op(tm);
       ret(hole(tm));
     };
@@ -1569,7 +1603,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | (Pre(_) | Bin(_)) as tm => {
+  | (Pre(_) | Bin(_)) as tm =>
+    switch (hosted_rules(tm)) {
+    | Some(r) => ret(Unknown(Hole(MultiHole([r]))))
+    | None =>
       keep_unknown_op(tm);
       ret(hole(tm));
     };

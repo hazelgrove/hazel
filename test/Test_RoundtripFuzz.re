@@ -321,6 +321,7 @@ let typed_regressions = (
     typed_case("cross-sort post-parens after =", ":?=e(l*"),
     typed_case("cross-sort post-parens after orphan ]", ":]? (l:"),
     typed_case("cross-sort post-parens after explicit hole", ":? ?(>"),
+    typed_case("rule nested in case pattern", "case 1 | _ | _ => m => 1 end"),
   ],
 );
 

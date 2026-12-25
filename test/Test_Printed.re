@@ -1414,6 +1414,21 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a rule nested in a case pattern keeps its | and => when read and printed",
+      `Quick,
+      () => {
+        let e = read("case 1 | _ | _ => m => 1 end");
+        let printed = QCheck_Util.show_core_exp(e);
+        check(bool, printed, true, Printed.equal.exp(e, read(printed)));
+        check(
+          bool,
+          "keeps inner | and => in: " ++ printed,
+          true,
+          String.is_substring(printed, ~substring="| _ =>"),
+        );
+      },
+    ),
     print_reads_back_test,
     Law.test(`Quick, 40),
     Law.test(`Slow, 500),
