@@ -1,11 +1,14 @@
 (include_subdirs unqualified)
 
-; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
-; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
-; they share modules.
+; The test modules are a library, which js_of_ocaml compiles only when they
+; change. As modules of an executable, each would be compiled again after every
+; edit in src/, as dune gives an executable's modules the JavaScript of all its
+; libraries. Not -linkall: a program gets the modules it refers to, so that
+; runner_standin starts at once and haz3ltest is without Test_PerfBudgets.
 
-(executables
- (names haz3ltest perf_budgets runner_standin)
+(library
+ (name hazelTests)
+ (modules :standard \ haz3ltest perf_budgets runner_standin)
  (flags
   (:standard -open Core))
  (libraries
@@ -20,6 +23,18 @@
   bisect_ppx.runtime
   str
   virtual_dom.vdom_test_helpers)
+ (preprocess
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+
+; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
+; (docs/performance.md). runner_standin is for test_run_node.js.
+
+(executables
+ (names haz3ltest perf_budgets runner_standin)
+ (modules haz3ltest perf_budgets runner_standin)
+ (flags
+  (:standard -open Core -open HazelTests))
+ (libraries core web alcotest hazelTests)
  (modes js)
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):
@@ -28,7 +43,7 @@
   (link_flags
    (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
-  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun)))
 
 ; Every file the tests open by path. One left out can change without the suite
 ; running again.
