@@ -23,5 +23,3 @@ let moduleexp_elab: (~def_elab_direct: Exp.t, Exp.t) => Exp.t;
 /* Whether an expression of a tuple type is a module: one written out, or its
    name. */
 let names_module: Exp.t => bool;
-/* The part of a pattern that binds the name, without its annotation. */
-let pat_for_bound_name: (Var.t, Pat.t) => Pat.t;

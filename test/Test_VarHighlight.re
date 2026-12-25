@@ -629,9 +629,42 @@ let test_bare_ctr_def_named_like_its_type =
     },
   );
 
+/* With the caret on any of the binder, the quoted use and the other use, all
+   three are highlighted. */
+let test_quoted_use =
+  test_case(
+    "Derivation: a quoted variable is highlighted with its binding",
+    `Quick,
+    () => {
+      let editor =
+        Test_ProblemCollection.editor_of_src(
+          "let $f = 1 in of_alfa_exp $f end + $f",
+        );
+      let info_map =
+        Test_ProblemCollection.statics_of_editor(editor).info_map;
+      let highlighted = column =>
+        Test_Indication.(
+          perform(
+            editor.state.zipper,
+            [Haz3lcore.Action.Move(Start)] @ mv_r(column),
+          )
+        )
+        |> Haz3lcore.Indicated.ci_of(_, info_map)
+        |> Option.value_map(~default=[], ~f=highlight_ids(info_map))
+        |> List.length;
+      check(
+        list(int),
+        "number highlighted",
+        [3, 3, 3],
+        List.map([5, 27, 36], ~f=highlighted),
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
+    test_quoted_use,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,

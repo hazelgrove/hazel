@@ -269,41 +269,24 @@ let refusal = ((old, by): renaming, reason: string): string => {
   "Not renaming " ++ old ++ " to \"" ++ by.name ++ "\": " ++ reason;
 };
 
-/* Whether INFO is of an `e.NAME` or a type `T.NAME` that is there. */
-let finds_member = (m: Statics.Map.t, name: string, info: Info.t): bool => {
-  let of_type = (ctx, ty) =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Prod(entries) => Option.is_some(Typ.project_type(entries, name))
-    /* Only a product has members. */
-    | _ => false
-    };
+/* Whether INFO is of an `e.NAME` or a type `T.NAME`. */
+let is_projection = (name: string, info: Info.t): bool =>
   switch (info) {
-  | InfoExp({
-      user_term: { term: Dot(e, { term: Label(l), _ }), _ },
-      ctx,
-      _,
-    })
-      when String.equal(l, name) =>
-    Statics.Map.lookup_exp(Exp.rep_id(e), m)
-    |> Option.exists(~f=(e: Info.exp) => of_type(ctx, e.elab_syn_ty))
+  | InfoExp({ user_term: { term: Dot(_, { term: Label(l), _ }), _ }, _ })
   | InfoTyp({
-      user_term: { term: ProdProjection(ty, { term: Label(l), _ }), _ },
-      ctx,
+      user_term: { term: ProdProjection(_, { term: Label(l), _ }), _ },
       _,
-    })
-      when String.equal(l, name) =>
-    of_type(ctx, ty)
+    }) =>
+    String.equal(l, name)
   /* These are the two forms with a member's name after a dot. */
   | _ => false
   };
-};
 
 /* Why a member of a module may not be renamed. EXPORTED are its binders after
    the edit, without parameters, and OTHERS the names of the other members. */
 let member_refusal =
     (
       ~before: Statics.Map.t,
-      ~after: Statics.Map.t,
       ~others: list(string),
       ~exported: Binding.s,
       (old, by) as renaming: renaming,
@@ -318,11 +301,6 @@ let member_refusal =
       Option.to_list(old_name) @ [by.name],
       ~f=List.mem(others, ~equal=String.equal),
     );
-  /* The uses `M.x` have no binding site in statics, so they are not renamed. */
-  let is_lost = (name, (id, info)) =>
-    finds_member(before, name, info)
-    && Id.Map.find(after, id)
-    |> Option.exists(~f=info => !finds_member(after, name, info));
   switch (old_name, twice) {
   | _ when !is_exported => None
   | (_, Some(name)) =>
@@ -336,14 +314,15 @@ let member_refusal =
         ++ "\", and only the last one of a name can be used outside.",
       ),
     )
-  | (Some(name), None)
-      when List.exists(Id.Map.to_alist(before), ~f=is_lost(name)) =>
+  | (Some(name), None) when Id.Map.exists(before, ~f=is_projection(name)) =>
+    /* Statics has no binding site for the member in `M.x`, so any `.x` may be
+       a use of this one. */
     Some(
       refusal(
         renaming,
-        "it is used outside its module, as `."
+        "the program uses `."
         ++ name
-        ++ "`, which is not renamed.",
+        ++ "`, which may be this member and is not renamed.",
       ),
     )
   | (_, None) => None
@@ -351,19 +330,33 @@ let member_refusal =
 };
 
 /* Why a renaming may not stay: a use refers to another binding AFTER it than
-   it did BEFORE. */
+   it did BEFORE. The binder is in the pattern with the id PAT_BEFORE, and then
+   PAT_AFTER. */
 let capture =
     (
       ~before: Statics.Map.t,
       ~after: Statics.Map.t,
+      ~pat_before: Id.t,
+      ~pat_after: Id.t,
       (old, by) as renaming: renaming,
     )
     : option(string) => {
+  /* Statics binds a module's types at the whole pattern, so with an annotation
+     on the module the uses `M.T` are not among those of its name. */
+  let uses = (m, pat, binder: Binding.t) =>
+    Statics.Map.ids_referencing_binding(m, pat)
+    |> Id.Set.to_list
+    |> List.fold(
+         ~init=Statics.Map.ids_referencing_binding(m, binder.id),
+         ~f=Id.Set.add,
+       );
   let uses_before =
-    Option.value_map(old, ~default=Id.Set.empty, ~f=(old: Binding.t) =>
-      Statics.Map.ids_referencing_binding(before, old.id)
+    Option.value_map(
+      old,
+      ~default=Id.Set.empty,
+      ~f=uses(before, pat_before),
     );
-  let uses_after = Statics.Map.ids_referencing_binding(after, by.id);
+  let uses_after = uses(after, pat_after, by);
   /* Of the uses that both programs have: not the binder itself, nor what
      statics makes up, as the uses that export a module's members. */
   let not_among = (uses', uses) =>
@@ -377,8 +370,21 @@ let capture =
     Id.Map.find(after, id)
     |> Option.bind(~f=Info.get_binding_site)
     |> Option.is_some;
+  let of_types = id =>
+    Id.Map.find(before, id)
+    |> Option.bind(~f=Info.get_binding_site)
+    |> Option.exists(~f=Id.equal(pat_before));
+  let is_annotated =
+    Option.exists(old, ~f=(old: Binding.t) => !Id.equal(old.id, pat_before));
   let lost = not_among(uses_after, uses_before);
-  if (!List.is_empty(lost)) {
+  if (is_annotated && List.exists(lost, ~f=of_types)) {
+    Some(
+      refusal(
+        renaming,
+        "types of this module are used, and with its annotation those uses are not renamed.",
+      ),
+    );
+  } else if (!List.is_empty(lost)) {
     Some(
       refusal(
         renaming,

@@ -1323,12 +1323,17 @@ module Local = {
                 switch (
                   List.find_map(renamings, ~f=renaming =>
                     switch (
-                      GeneralTreeUtils.capture(~before, ~after, renaming)
+                      GeneralTreeUtils.capture(
+                        ~before,
+                        ~after,
+                        ~pat_before=target_id,
+                        ~pat_after=new_target_id,
+                        renaming,
+                      )
                     ) {
                     | None when Utils.is_module_member(initial_node) =>
                       GeneralTreeUtils.member_refusal(
                         ~before,
-                        ~after,
                         ~others=other_members(),
                         ~exported=exported_by(new_pat),
                         renaming,

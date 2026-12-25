@@ -5340,7 +5340,7 @@ let module_member_tests = (
       expect_failure_mentioning(
         "module M = { let x = 1; let y = 2 } in M.x",
         Update(Pattern, "M/x", "z"),
-        ["used outside its module, as `.x`"],
+        ["uses `.x`"],
         "member_rename_external_rejected",
       )
     ),
@@ -5349,9 +5349,37 @@ let module_member_tests = (
       expect_failure_mentioning(
         "module M = { type T = Int } in let a : M.T = 1 in a",
         Update(Pattern, "M/T", "U"),
-        ["used outside its module, as `.T`"],
+        ["uses `.T`"],
         "type_member_rename_external_rejected",
       )
+    ),
+    /* With the outer M, no error would tell that `M.T` changes. */
+    test_case(
+      "renaming an annotated module is rejected if its types are used",
+      `Quick,
+      () => {
+        let program = pattern =>
+          "module M = { type T = Bool } in module "
+          ++ pattern
+          ++ " = { type T = Int } in (? : M.T)";
+        let annotated = "M : { type T = Int }";
+        List.iter(["N", "N : { type T = Int }"], ~f=by =>
+          expect_failure_mentioning(
+            program(annotated),
+            Update(Pattern, "M#2", by),
+            ["types of this module are used"],
+            "annotated_module_rename_rejected",
+          )
+        );
+        /* Only the annotation comes or goes. */
+        List.iter([("M", annotated), (annotated, "M")], ~f=((before, by)) =>
+          check_rendered(
+            "module_keeps_name",
+            program(by),
+            apply_and_render(program(before), Update(Pattern, "M#2", by)),
+          )
+        );
+      },
     ),
     /* `M.x` would become the first one, 1. */
     test_case("renaming one of two members of a name is rejected", `Quick, () =>
@@ -5546,10 +5574,10 @@ let names_bound = (pattern: string): list(string) =>
   };
 
 /* A fresh name is refused only for a module's member, and only if the module
-   has two of its name or it is used outside. */
+   has two of its name or the name is used after a dot. */
 let member_refusals = [
   "the module has another member",
-  "it is used outside its module",
+  "which may be this member",
 ];
 
 let arb_rename =
