@@ -772,7 +772,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),
@@ -825,7 +825,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),
@@ -848,7 +848,7 @@ module View = {
             switch (Model.test_results(model)) {
             | Some(result) => [
                 test_result_layer(
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   ~measured=editor.syntax.measured,
                   result,
                 ),
@@ -865,7 +865,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),

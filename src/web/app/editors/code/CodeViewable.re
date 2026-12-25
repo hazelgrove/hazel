@@ -24,7 +24,7 @@ let view =
       ~settings=globals.settings,
       ~shape_map,
       ~refractor_rows,
-      ~font_metrics=globals.font_metrics,
+      ~font_metrics=globals.live.font_metrics,
       ~term_data,
       ~refine_sort,
       ~buffer_ids,
