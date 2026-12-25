@@ -112,9 +112,10 @@ let cycle_glyphs =
    arrow. `Self` is stored by toggling while the types differ, and an edit can
    then make them agree, so it is asked of every term. */
 let every_toggle_changes_the_arrow =
-  QCheck.Test.make(
-    ~name="every toggle changes the arrow shown",
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=100,
+    "every toggle changes the arrow shown",
     QCheck_Util.arb_exp(~minimal_idents=true, 15),
     exp =>
     Id.Map.for_all(
@@ -124,20 +125,27 @@ let every_toggle_changes_the_arrow =
           | InfoExp(_)
           | InfoPat(_) =>
             let info = probe_info(statics);
-            let glyph = model =>
-              render_offside(~model, info)
-              |> fst
-              |> H.select_first_exn(~selector=".mode")
-              |> H.inner_text;
-            List.for_all(["Expected", "Self", "Dynamic"], ~f=model =>
+            /* Rendered once a mode: rendering is most of this law's time. */
+            let glyphs =
+              List.map(["Expected", "Self", "Dynamic"], ~f=model =>
+                (
+                  model,
+                  render_offside(~model, info)
+                  |> fst
+                  |> H.select_first_exn(~selector=".mode")
+                  |> H.inner_text,
+                )
+              );
+            let glyph = List.Assoc.find_exn(glyphs, ~equal=String.equal);
+            List.for_all(glyphs, ~f=((model, shown)) =>
               !
                 String.equal(
-                  glyph(model),
+                  shown,
                   glyph(Probe.update(model, info, "ToggleDisplay")),
                 )
               || QCheck.Test.fail_reportf(
                    "the arrow stays %s from the %s mode",
-                   glyph(model),
+                   shown,
                    model,
                  )
             );
@@ -215,6 +223,6 @@ let tests = (
         cycle_glyphs("1"),
       )
     ),
-    QCheck_alcotest.to_alcotest(every_toggle_changes_the_arrow),
-  ],
+  ]
+  @ every_toggle_changes_the_arrow,
 );
