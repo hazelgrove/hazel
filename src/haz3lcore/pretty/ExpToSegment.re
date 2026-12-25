@@ -148,15 +148,18 @@ let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
    operand-shaped keyword prefixes get the concave-grout bin mold of
    the host sort (TokInfix); truly unknown ops the Any-sorted
    max-precedence fallback (Tok at Any). */
-/* Insertion-time sort context is unrecorded, so approximate: host
-   sort, then Exp, then any other defined sort, then the undefined-token
-   fallbacks. Residual sort drift is absorbed by
-   equiv_mod_grout(~mold_sorts=false). */
+/* Insertion-time sort context is unrecorded, so approximate within the same
+   language layer (non-Drv vs Drv): host sort, then Exp, then any other defined
+   sort in that layer, then the undefined-token fallbacks. Residual sort drift
+   is absorbed by equiv_mod_grout(~mold_sorts=false). */
 let op_form_with =
     (~shape_filter, ~fallback: (Form.t, Sort.t), sort, op): (Form.t, Sort.t) => {
   let cands =
     Form.base_candidates([op])
-    |> List.filter(~f=((_, m): (Form.t, Mold.t)) => shape_filter(m));
+    |> List.filter(~f=((_, m): (Form.t, Mold.t)) =>
+         shape_filter(m)
+         && Bool.equal(Sort.is_drv(m.out), Sort.is_drv(sort))
+       );
   let at_sort = srt =>
     List.filter(~f=((_, m): (Form.t, Mold.t)) => m.out == srt, cands);
   switch (at_sort(sort), at_sort(Sort.Exp), cands) {
