@@ -245,60 +245,38 @@ let match_synswitch =
   inter' @ left;
 };
 
-/* The pairs that venn_regions(same_constructor(_)) makes of two maps of the
-   same constructors in the same order, or None for any other two maps. As
-   there, only the first of several variants of one constructor counts. */
-let pairs_in_order =
-    (m1: t('a), m2: t('a)): option(list((variant('a), variant('a)))) => {
-  let rec go = (m1, m2, seen, acc) =>
-    switch (m1, m2) {
-    | ([], []) => Some(List.rev(acc))
-    | (
-        [Variant(ctr1, _, _) as x, ...m1],
-        [Variant(ctr2, _, _) as y, ...m2],
-      ) =>
-      if (!Constructor.equal(ctr1, ctr2)) {
-        None;
-      } else if (Set.mem(seen, ctr1)) {
-        go(m1, m2, seen, acc);
-      } else {
-        go(m1, m2, Set.add(seen, ctr1), [(x, y), ...acc]);
-      }
-    | ([], [_, ..._])
-    | ([_, ..._], [])
-    | ([BadEntry(_), ..._], [Variant(_) | BadEntry(_), ..._])
-    | ([Variant(_), ..._], [BadEntry(_), ..._]) => None
-    };
-  go(m1, m2, String.Set.empty, []);
-};
-
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  /* [PERF] Mostly the maps compared are two copies of one type. venn_regions
-     looks for each constructor in the whole of the other map. */
-  let (inter, left, right) =
-    switch (pairs_in_order(m1, m2)) {
-    | Some(pairs) => (pairs, [], [])
-    | None => venn_regions(same_constructor(eq), m1, m2)
+  let equal_entry = (x, y) =>
+    switch (x, y) {
+    | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
+      eq(value1, value2)
+    | (Variant(_, _, None), Variant(_, _, None)) => true
+    | (BadEntry(x), BadEntry(y)) => eq(x, y)
+    | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+    | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+    | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => false
     };
-  switch (left, right) {
-  | ([], []) =>
-    List.for_all(
-      ~f=
-        ((x, y)) =>
-          switch (x, y) {
-          | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
-            eq(value1, value2)
-          | (Variant(_, _, None), Variant(_, _, None)) => true
-          | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
-          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
-          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
-            false
-          },
-      inter,
-    )
-  | ([_, ..._], _)
-  | (_, [_, ..._]) => false
+  let same_name = (x, y) =>
+    switch (x, y) {
+    | (Variant(ctr1, _, _), Variant(ctr2, _, _)) =>
+      Constructor.equal(ctr1, ctr2)
+    | (BadEntry(_), BadEntry(_) | Variant(_))
+    | (Variant(_), BadEntry(_)) => false
+    };
+  /* Most sums compared have the same constructors in the same order, and
+     finding each one's partner is quadratic. The result is the same: only a
+     constructor's first entry counts. */
+  if (List.equal(same_name, m1, m2)) {
+    List.for_alli(List.zip_exn(m1, m2), ~f=(i, (x, y)) =>
+      equal_entry(x, y) || List.exists(List.take(m1, i), ~f=same_name(x))
+    );
+  } else {
+    switch (venn_regions(same_constructor(eq), m1, m2)) {
+    | (inter, [], []) =>
+      List.for_all(inter, ~f=((x, y)) => equal_entry(x, y))
+    | (_, [_, ..._], _)
+    | (_, _, [_, ..._]) => false
+    };
   };
 };
 

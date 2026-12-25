@@ -120,19 +120,23 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
 let steps_to_keep = 50;
 type visits('a) = {
   steps: ref(int),
+  steps_to_keep: int,
   /* The variables bound since [around]. */
   names: list(TyVar.t),
   around: option(visits('a)),
   found: ObjectTable.t(t, 'a),
 };
-let visits = (): visits('a) => {
+let visits_keeping = (~after: int): visits('a) => {
   steps: ref(0),
+  steps_to_keep: after,
   names: [],
   around: None,
   found: ObjectTable.create(),
 };
+let visits = (): visits('a) => visits_keeping(~after=steps_to_keep);
 let under = (names: list(TyVar.t), visits: visits('a)): visits('a) => {
   steps: visits.steps,
+  steps_to_keep: visits.steps_to_keep,
   names,
   around: Some(visits),
   found: ObjectTable.create(),
@@ -143,7 +147,7 @@ let work = ref(0);
 let is_long = (visits: visits('a)): bool => {
   incr(visits.steps);
   incr(work);
-  visits.steps^ > steps_to_keep;
+  visits.steps^ > visits.steps_to_keep;
 };
 let rec table_for =
         (tys: list(t), visits: visits('a)): ObjectTable.t(t, 'a) =>
@@ -165,10 +169,10 @@ let visit = (visits: visits('a), ty: t, find: unit => 'a): 'a =>
   is_long(visits)
     ? ObjectTable.find_or_add(table_for([ty], visits), ty, find) : find();
 
-let once = (f: (t => t, t) => t): ((t => t, t) => t) => {
-  let visits = visits();
+let once_by = (visits: visits(t), f: (t => t, t) => t): ((t => t, t) => t) =>
   (continue, ty) => visit(visits, ty, () => f(continue, ty));
-};
+let once = f => once_by(visits(), f);
+let once_in_term = f => once_by(visits_keeping(~after=0), f);
 
 let each = (f: t => unit, ty: t): unit => {
   let visits = visits();

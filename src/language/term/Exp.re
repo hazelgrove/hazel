@@ -60,9 +60,7 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-type annotation_entry = IdTagged.annotation_entry;
-
-let annotation_trace = (e: t): list(annotation_entry) =>
+let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
@@ -71,6 +69,20 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_eq_with_annotations = Equality.with_annotations(fast_equal_eq);
 let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
 let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
+
+/* Whether two terms are the same term, one of them perhaps reached at
+   runtime: a list built along another path carries a different element
+   type, which is not part of the term. */
+let fast_equal_ignoring_list_types =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+      ignore_list_types: true,
+    })
+  ).
+    exp;
 
 let temp: term => t = term => {
   term,
@@ -709,7 +721,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=TypWalk.once(f),
+        ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_label=f,
@@ -1003,8 +1015,8 @@ let iter_with_free_vars =
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | ListLit(_)
     | Constructor(_)
+    | ListLit(_)
     | TypFun(_)
     | Tuple(_)
     | LabelLit(_)

@@ -7682,7 +7682,7 @@ let long_segment_tests = {
     };
   let check_list = (count, seg) =>
     switch (MakeTerm.go(seg).term.term) {
-    | ListLit(es) =>
+    | ListLit((es, _)) =>
       check(int, "list length", count, List.length(es));
       List.iteri(es, ~f=(i, e: Language.Exp.t) =>
         switch (e.term) {

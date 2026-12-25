@@ -19,6 +19,8 @@ let tests =
     Test_Evaluator_Function.tests,
     Test_Evaluator_Fixpoint.tests,
     Test_Evaluator_List.tests,
+    Test_Evaluator_List.ElementTypes.tests,
+    Test_Evaluator_ListTypes.tests,
     Test_Evaluator_Atom.tests,
     Test_Evaluator_Let.tests,
     Test_Evaluator_Operators.tests,
@@ -38,6 +40,7 @@ let tests =
     Test_Evaluator_Performance.tests,
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
+    Test_TypesInTerms.tests,
     Test_Evaluator_IncrCorpus.tests,
     Test_Evaluator_IncrTypes.tests,
   ];
