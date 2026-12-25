@@ -3812,9 +3812,42 @@ let check_added_probe = (src, ()) => {
   );
 };
 
+/* After an edit to the first print, the second was captured earlier in
+   wall time but still belongs after it in the program's evaluation. */
+let test_print_order = () => {
+  let original = parse_exp("print(1); print(2)");
+  let (_, _, prev) = eval_incr(original);
+  let edited = replace_int_lit(~from=1, ~to_=3, original);
+  let prints = (~prev, ()) => {
+    let (_, state, _) = eval_incr(~prev, edited);
+    Sample.Map.prints(state.probes)
+    |> List.map(~f=(s: Sample.t) => s.value);
+  };
+  check(list(dhexp_typ), "fresh and reused prints in the same order",
+    prints(~prev=IncrEval.empty, ()), prints(~prev, ()));
+};
+
+/* The clock of an edit includes reused work, even when a worker spends only
+   one slice on the new work. */
+let test_step_limit = () => {
+  let state = (steps): EvaluatorState.t => {
+    ...EvaluatorState.empty,
+    step_count: steps,
+  };
+  let almost = state(Int.max_value - 1);
+  let last = EvaluatorState.append(almost, state(1));
+  check(int, "last step", Int.max_value, last.step_count);
+  switch (EvaluatorState.append(last, state(1))) {
+  | exception EvaluatorState.StepCountOverflow => ()
+  | _ => fail("the step count wrapped")
+  };
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case("Print order after editing an earlier print", `Quick, test_print_order),
+    test_case("Reusing a cache cannot wrap the step count", `Quick, test_step_limit),
     test_case(
       "An unbound variable is reused until something binds it",
       `Quick,

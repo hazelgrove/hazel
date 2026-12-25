@@ -1044,6 +1044,21 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_case("Request numbers always fit the worker", `Quick, () => {
+        let old = SInt.max_value();
+        Exn.protect(
+          ~finally=() => SInt.set_max_value(old),
+          ~f=() => {
+            SInt.set_max_value(3);
+            Web.WorkerClient.cancel();
+            for (_i in 1 to 5) {
+              let id = Web.WorkerClient.new_request_id();
+              check(bool, "in range", true, id >= 1 && id <= 3);
+              check(bool, "live", false, Web.WorkerClient.is_abandoned(id));
+            };
+          },
+        );
+      }),
     ],
   ),
   (

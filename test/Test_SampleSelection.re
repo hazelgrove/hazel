@@ -30,7 +30,7 @@ let id_e = Id.mk();
 let id_f = Id.mk();
 /* Make a minimal sample with the given call stack */
 let mk_sample =
-    (~seq=0, ~step_start=0, ~step_end=0, stack: CallStack.t): Sample.t => {
+    (~step_start=0, ~step_end=0, stack: CallStack.t): Sample.t => {
   id: Hashtbl.hash((stack, Id.invalid)),
   syntax_id: Id.invalid,
   value: IdTagged.FreshGrammar.Exp.empty_hole(),
@@ -41,7 +41,6 @@ let mk_sample =
   time: {
     f: 0.0,
   },
-  seq,
   origin: Probe,
   step_start,
   step_end,
@@ -289,7 +288,7 @@ let many_samples_tests = {
   /* Samples at distinct sequence points, each with its own value; they
      share the (empty) call stack, so none is filtered out */
   let sample_with = (n: int): Sample.t => {
-    ...mk_sample(~seq=n, ~step_start=n, ~step_end=n, []),
+    ...mk_sample(~step_start=n, ~step_end=n, []),
     id: n,
     value: int_exp(n),
   };

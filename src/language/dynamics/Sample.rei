@@ -41,7 +41,6 @@ type t = {
   args: option(Env.elided_value),
   frame: option(CallStack.frame),
   time: Util.FloatUtil.t,
-  seq: int,
   origin,
   step_start: int,
   step_end: int,
@@ -73,6 +72,7 @@ module Map: {
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
   let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
   let finalize: t => t;
+  let prints: t => list(sample);
   let dominated: (sample, t) => bool;
 };
 module Window: {

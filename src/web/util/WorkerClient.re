@@ -49,10 +49,17 @@ let last_request_id = ref(0);
 let last_abandoned = ref(0);
 
 let new_request_id = (): int => {
-  last_request_id := last_request_id^ + 1;
+  /* A session can outlive a worker. Keep even the next id representable
+     on the wire, and start a new cancellation interval on wrap. */
+  if (last_request_id^ >= Language.SInt.max_value()) {
+    last_request_id := 0;
+    last_abandoned := 0;
+  };
+  incr(last_request_id);
   last_request_id^;
 };
-let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
+let is_abandoned = (request_id: int): bool =>
+  request_id <= last_abandoned^ || request_id > last_request_id^;
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);

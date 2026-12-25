@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Poly;
 
 /* This is a place to add ad-hoc debugging print actions.
    It was originally directly in Keyboard, but that added a handler
@@ -36,25 +35,9 @@ let print =
     };
   | "F7" => print(Haz3lcore.BuiltinsPrinter.builtin_value_signatures())
   | "F8" =>
-    let collect_print_samples =
-        ({ probes, _ }: Language.EvaluatorState.t): list(Language.Sample.t) =>
-      Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
-        List.fold_left(
-          ~f=
-            (acc, sample) =>
-              sample.Language.Sample.origin == Language.Sample.Print
-                ? [sample, ...acc] : acc,
-          ~init=acc,
-          samples,
-        )
-      );
-
     let collect_print_outputs =
         (state: Language.EvaluatorState.t): list(string) =>
-      collect_print_samples(state)
-      |> List.sort(~compare=(a, b) =>
-           Int.compare(a.Language.Sample.seq, b.Language.Sample.seq)
-         )
+      Language.Sample.Map.prints(state.probes)
       |> List.map(~f=sample =>
            sample.Language.Sample.value
            |> ExpToSegment.exp_to_segment(

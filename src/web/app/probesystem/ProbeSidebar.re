@@ -32,7 +32,6 @@ let legend_sample =
     time: {
       f: 0.0,
     },
-    seq: 0,
     origin: Sample.Probe,
     step_start,
     step_end,
@@ -342,25 +341,13 @@ let toggle_controls_view = (~globals: Globals.t, ~explain_this_inject) => {
 };
 
 type print_entry = {
-  seq: int,
   value_str: string,
   line: option(int),
 };
 
 let collect_print_entries =
     (probes: Sample.Map.t, measured: Measured.t): list(print_entry) => {
-  let samples =
-    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
-      List.fold_left(
-        ~f=
-          (acc, sample) =>
-            sample.Sample.origin == Sample.Print ? [sample, ...acc] : acc,
-        ~init=acc,
-        samples,
-      )
-    );
-  samples
-  |> List.sort(~compare=(a, b) => Int.compare(a.Sample.seq, b.Sample.seq))
+  Sample.Map.prints(probes)
   |> List.map(~f=sample => {
        let value_str =
          sample.Sample.value
@@ -373,7 +360,6 @@ let collect_print_entries =
          Measured.find_by_id(sample.syntax_id, measured)
          |> Option.map(~f=(m: Measured.measurement) => m.origin.row + 1);
        {
-         seq: sample.seq + 1,
          value_str,
          line,
        };

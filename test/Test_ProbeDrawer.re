@@ -53,7 +53,6 @@ let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
             time: {
               f: 0.0,
             },
-            seq: i,
             origin: Probe,
             step_start: i,
             step_end: i,

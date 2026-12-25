@@ -111,13 +111,10 @@ type t = {
   args: option(Env.elided_value), /* Argument value if probe is on an Ap */
   frame: option(CallStack.frame),
   time: FloatUtil.t, /* Time of evaluation */
-  seq: int, /* Sequence number: a count index of each sample taken */
   origin, /* Is this sample from a probe or a print statement */
   step_start: int, /* Step count when expression began evaluation */
   step_end: int /* Step count when expression finished evaluation */
 };
-
-let seq_counter = ref(0);
 
 let mk =
     (
@@ -144,10 +141,6 @@ let mk =
   frame,
   time: {
     f: JsUtil.precise_timestamp(),
-  },
-  seq: {
-    seq_counter := seq_counter^ + 1;
-    seq_counter^;
   },
   origin,
   step_start,
@@ -196,6 +189,16 @@ module Map = {
     );
 
   let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
+
+  /* A print takes one step. Its step is rebased with the sample on reuse,
+     unlike a global sequence number, which also overflowed across runs. */
+  let prints = (map: t): list(sample) =>
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
+      List.fold_left(samples, ~init=acc, ~f=(acc, s) =>
+        equal_origin(s.origin, Print) ? [s, ...acc] : acc
+      )
+    )
+    |> List.sort(~compare=(a, b) => Int.compare(a.step_end, b.step_end));
 
   /* Ascription dominance: a non-empty call_stack sample is dominated by
    * an existing empty call_stack sample for the same syntax_id. Guards
