@@ -70,8 +70,7 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => t;
-  let replace_piece: (~id: Util.Id.t=?, Base.piece) => Piece.t;
+  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };

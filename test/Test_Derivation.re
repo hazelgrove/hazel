@@ -575,6 +575,186 @@ let test_add_abbr_shifts_references = () => {
   };
 };
 
+/* Pushing an abbreviation back inline copies its tree into a second place
+   on the slide; the copy must get fresh piece ids, since ids are resolved
+   slide-wide (jump-to-tile, cursor inspector) and a shared id would always
+   resolve to the abbreviation's source (#2277). */
+let test_push_premise_fresh_ids = () => {
+  let ids = (ed: Editor.t) => Segment.IDs.all(Zipper.zip(ed.state.zipper));
+  /* Tree 0 is abbreviation d0; tree 1 has a premise referring to it. */
+  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
+  /* Give the abbreviation a premise too, so the copy is a tree, not a node. */
+  let eds =
+    Web.DerivationExercise.add_premise(eds, ~pos=Trees(0, Value), ~index=0);
+  let eds =
+    eds
+    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
+    |> Web.DerivationExercise.switch_abbr(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+         ~index=Some(0),
+       );
+  let eds =
+    Web.DerivationExercise.push_premise(
+      eds,
+      ~pos=Trees(1, Children(0, Value)),
+    );
+  let tree_ids = tree =>
+    Tree.flatten(tree)
+    |> List.concat_map(~f=a =>
+         switch (a) {
+         | Web.DerivationExercise.Abbr.Just(d) =>
+           ids(d.Web.DerivationExercise.jdmt)
+         | Abbr(_) => []
+         }
+       );
+  let source_ids = tree_ids(List.nth_exn(eds.trees, 0));
+  let inlined_ids =
+    tree_ids(
+      Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+    );
+  check(
+    int,
+    "inlined tree has the abbreviation's premise too",
+    2,
+    List.length(
+      Tree.flatten(
+        Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "no id in the inlined tree occurs in the abbreviation's tree",
+    true,
+    List.for_all(inlined_ids, ~f=id =>
+      !List.mem(source_ids, id, ~equal=Id.equal)
+    ),
+  );
+};
+
+/* Editor.Model.refresh_ids makes a copy to live beside the original: it has
+   the same text and no id in common, keeps the probes on their pieces (and
+   drops one whose piece is gone), and takes along no completion that was not
+   accepted. */
+type copy_source =
+  | Plain
+  | Selected
+  | Completing(Selection.buffer);
+
+let prop_refresh_ids =
+  QCheck.Test.make(
+    ~name="a copy: same text, fresh ids, same probes, no completion",
+    ~count=300,
+    QCheck.(
+      quad(
+        oneof_list(Sort.[Exp, Drv(Exp)]),
+        Test_ParserPieces.arb_tokens,
+        list_small(nat_small),
+        oneof_list([
+          Plain,
+          Selected,
+          Completing(Unparsed),
+          Completing(Parsed),
+        ]),
+      )
+      |> set_print(((root, tokens, probes, source)) =>
+           Printf.sprintf(
+             "%S at %s, probes %s, %s",
+             Test_ParserPieces.tokens_text(tokens),
+             Sort.show(root),
+             String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
+             switch (source) {
+             | Plain => "plain"
+             | Selected => "selected"
+             | Completing(Unparsed) => "completing a word"
+             | Completing(Parsed) => "completing code"
+             },
+           )
+         )
+    ),
+    ((root, tokens, probes, source)) => {
+      let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+      let z = parse(Test_ParserPieces.tokens_text(tokens));
+      let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
+      let ids = pieces(z);
+      let piece_at = n =>
+        List.nth(ids, Int.rem(n, max(1, List.length(ids))));
+      /* The first probe is on no piece */
+      let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
+      let z =
+        List.fold(probed, ~init=z, ~f=(z, id) =>
+          Zipper.add_manual(id, Probe, z)
+        );
+      let z =
+        switch (source) {
+        | Selected => Option.value(Zipper.select(Left, z), ~default=z)
+        | Plain
+        | Completing(_) => z
+        };
+      let buffered =
+        switch (source) {
+        | Plain
+        | Selected => z
+        | Completing(mode) =>
+          let content =
+            switch (mode) {
+            | Unparsed => [
+                Piece.Secondary({
+                  id: Id.mk(),
+                  content: Comment("b"),
+                }),
+              ]
+            | Parsed => Zipper.zip(parse("+ 2"))
+            };
+          Zipper.set_buffer(z, ~mode, ~content);
+        };
+      let model = Editor.Model.mk(z, ~root);
+      let copied =
+        Editor.Model.refresh_ids({
+          ...model,
+          state: {
+            ...model.state,
+            zipper: buffered,
+          },
+        }).
+          state.
+          zipper;
+      /* A probe as the place of its piece in the program, not its id */
+      let probes_at = (z: Zipper.t) =>
+        List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+          List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
+          |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
+        )
+        |> List.sort(~compare=Poly.compare);
+      let text = Printer.of_zipper(~holes="?");
+      let shared =
+        List.filter(pieces(copied), ~f=id =>
+          List.mem(ids, id, ~equal=Id.equal)
+        );
+      if (String.(text(z) != text(copied))) {
+        QCheck.Test.fail_reportf(
+          "text: %S\ncopy: %S",
+          text(z),
+          text(copied),
+        );
+      } else if (!List.is_empty(shared)) {
+        QCheck.Test.fail_reportf("%d ids shared", List.length(shared));
+      } else if (probes_at(z) != probes_at(copied)
+                 || List.length(copied.refractors.manuals)
+                 != List.length(probes_at(z))) {
+        QCheck.Test.fail_reportf(
+          "%d probes on pieces before, %d probes after, %d of them on pieces",
+          List.length(probes_at(z)),
+          List.length(copied.refractors.manuals),
+          List.length(probes_at(copied)),
+        );
+      } else {
+        true;
+      };
+    },
+  );
+
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
   let eds = eds_of_blank_spec();
@@ -1228,6 +1408,12 @@ let tests = (
       `Quick,
       test_add_abbr_shifts_references,
     ),
+    test_case(
+      "push_premise gives the inlined copy fresh ids",
+      `Quick,
+      test_push_premise_fresh_ids,
+    ),
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, prop_refresh_ids),
     test_case(
       "stitch_term memo is bounded",
       `Quick,
