@@ -19,7 +19,7 @@ let mk_results = (~descriptions=[], tests: TestMap.t): t => {
     statuses: test_map |> List.map(~f=r => r |> snd |> TestMap.joint_status),
     descriptions,
     hints: TestMap.hints(test_map),
-    total: TestMap.count(tests),
+    total: List.length(test_map),
     passing: TestMap.count_status(Pass, test_map),
     failing: TestMap.count_status(Fail, test_map),
     unfinished: TestMap.count_status(Indet, test_map),

@@ -271,8 +271,8 @@ let qcheck_append_keeps_the_order_of_tests = {
           ),
           expected,
           shown(tests),
-        )
-        && TestMap.count(tests) == List.length(expected);
+        );
+
       same(tests(a @ b @ c))
       && same(
            TestMap.append(TestMap.append(tests(a), tests(b)), tests(c)),

@@ -1097,7 +1097,7 @@ let rec check_streaming_tests_monotonic =
           accumulated,
         );
       let collected = StreamCollector.collect_stream_state(accumulated, exp);
-      TestMap.count(collected.tests);
+      List.length(TestMap.to_list(collected.tests));
     | EvaluationYielded(evaluation) =>
       let update = Evaluator.drain_streaming_outbox(evaluation);
       switch (update.current) {
@@ -1118,7 +1118,7 @@ let rec check_streaming_tests_monotonic =
       };
       let accumulated = IncrEval.merge_outbox(update, accumulated);
       let collected = StreamCollector.collect_stream_state(accumulated, exp);
-      let test_count = TestMap.count(collected.tests);
+      let test_count = List.length(TestMap.to_list(collected.tests));
       check(
         bool,
         "streamed test count is monotonic",
