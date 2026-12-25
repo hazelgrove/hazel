@@ -4260,9 +4260,8 @@ and normalize_term =
     Prod(ts) |> rewrap;
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     /* By the names the module has it by: `M.T` where `type U = T`. */
-    let definition = () =>
+    let definition =
       switch (Label.name(label), projected_from(~apply, ctx, tuple)) {
       | (Some(name), Projected({ term: Sig(s), _ } as ty)) =>
         let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
@@ -4271,10 +4270,13 @@ and normalize_term =
           ? written : Sig.find_type_def(members_of(ty), name);
       | (_, Projected(_) | Blocked | Nothing) => None
       };
+    let reduct =
+      Option.value_or_thunk(definition, ~default=() =>
+        weak_head_normalize(~apply, ~forms=?shared, ctx, ty)
+      );
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
-      : normalize(ctx, Option.value(definition(), ~default=reduct))
-        |> named(~by=by_itself());
+      : normalize(ctx, reduct) |> named(~by=by_itself());
   | ProdExtension(t1, t2) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     phys_equal(reduct, ty)
@@ -4806,9 +4808,10 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     | Arrow(_)
     | Poly(_)
     | ProofOf(_) =>
+      /* By what it is, as where a name is unfolded. */
       Some({
         members: [],
-        ty,
+        ty: IdTagged.with_called([], ty),
       })
     | Rec(tp, t)
     | TypAbs(tp, t) =>
