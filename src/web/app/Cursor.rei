@@ -1,6 +1,8 @@
 type cursor('update) = {
   info: option(Language.Info.t),
   inspected: option(Language.Info.t),
+  /* The value of the tuple entry whose label is inspected, if it is one. */
+  entry_value: option(Language.Info.t),
   implied_hole: Core.Lazy.t(option(Language.Info.t)),
   selected_text: option(unit => string),
   selection: option(Haz3lcore.Segment.t),
@@ -16,5 +18,6 @@ type cursor('update) = {
 let map: ('a => 'b, cursor('a)) => cursor('b);
 let map_opt: ('a => option('b), cursor('a)) => cursor('b);
 let empty: cursor('a);
+let indicated_id: cursor(_) => option(Util.Id.t);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
 let (let+): (cursor('a), 'a => 'b) => cursor('b);

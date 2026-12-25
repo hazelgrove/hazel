@@ -251,6 +251,7 @@ let info_kind: Info.t => string =
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
   | InfoMPat(_) => "mpat"
+  | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
   | InfoDrv(_) => "drv";
 
@@ -377,6 +378,7 @@ let info_classes_modules = () => {
         | InfoPat(_)
         | InfoTyp(_)
         | InfoTPat(_)
+        | InfoLabel(_)
         | Secondary(_)
         | InfoDrv(_) => false,
     );

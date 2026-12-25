@@ -487,19 +487,25 @@ let mk_view =
       }: Model.projector_data,
       projector_list: list(Id.t),
     )
-    : View.t =>
-  switch (
-    ViewCache.lookup(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-    )
-  ) {
+    : View.t => {
+  /* A cached view keeps the same properties, which the vdom differ skips,
+   * hooks included. A checkbox needs its hook run at every patch. */
+  let cached: option(View.t) =
+    switch (p.kind) {
+    | Checkbox => None
+    | _ =>
+      ViewCache.lookup(
+        p.id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~core_settings,
+        ~status,
+        ~model=p.model,
+      )
+    };
+  switch (cached) {
   | Some(view) =>
     ViewCache.hits := ViewCache.hits^ + 1;
     view;
@@ -561,6 +567,7 @@ let mk_view =
     );
     view;
   };
+};
 
 /* Extract and collate different layers of the resulting view
  * in order to stratify z-levels across all projectors */
