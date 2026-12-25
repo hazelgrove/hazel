@@ -824,7 +824,9 @@ let rec emit =
         let count = Array.length(items);
         let shown = max(1, min(count, cfg.limit(key, n)));
         let hidden = count - shown;
-        let next = min(count, shown + cfg.step(key, n));
+        let next = shown + cfg.step(key, n);
+        /* the last item, not a count that stands for it alone */
+        let next = next >= count - 1 ? count : next;
         let line_w = cfg.width - indent - 2;
         let kids =
           if (kind == List && packable(u, items, shown, line_w)) {

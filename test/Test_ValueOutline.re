@@ -1369,6 +1369,21 @@ let rec blocks = (o: out): list(block) =>
   | Block(b) => [b, ...List.concat_map(b.kids, ~f=blocks)]
   };
 
+/* The bodies of the rows, without the indentation around them. */
+let rec bodies = (o: out): list(body) =>
+  switch (o) {
+  | Row(_, body, _) => [body]
+  | Block(b) => List.concat_map(b.kids, ~f=bodies)
+  | Packed(rows) =>
+    List.concat_map(
+      List.concat(rows),
+      ~f=
+        fun
+        | Item(s) => [Text(lazy(s))]
+        | PackedMore(key, hidden, next) => [More(key, hidden, next)],
+    )
+  };
+
 let rec replace = (key, row: out, o: out): out =>
   switch (o) {
   | Block(b) when equal_path(b.key, key) => row
@@ -2233,6 +2248,88 @@ let test_focus_indicates_probe = () => {
   );
 };
 
+/* A long list that the user opens, and then its `…+N` until none is left. */
+let opened_list_counts = {
+  let key = path([step(Tuple)], ~part=List);
+  let gen =
+    QCheck.Gen.(
+      pair(
+        oneof([map(n => Leaf(E.int(n)), 0 -- 99999), gen_leaf])
+        >>= (item => list_size(15 -- 100, oneof([return(item), gen_leaf]))),
+        min_width -- 100,
+      )
+    );
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name=
+        "an opened list shows or counts each item, and counts no single one",
+      ~count=300,
+      QCheck.make(
+        ~print=
+          ((items, width)) =>
+            sprintf("%d items in %d columns", List.length(items), width),
+        gen,
+      ),
+      ((items, width)) => {
+        let unnamed = v => (None, v);
+        let v =
+          to_exp(
+            Group(
+              `Tuple,
+              [
+                unnamed(Group(`List, List.map(items, ~f=unnamed))),
+                unnamed(Leaf(E.int(1))),
+              ],
+            ),
+          );
+        /* in too few rows for the drawer to open it by itself */
+        let at = shown =>
+          layout(
+            u,
+            v,
+            ~width,
+            ~rows=4,
+            ~folds={
+              opened: [(key, true)],
+              shown,
+            },
+          );
+        let rec counted = shown =>
+          switch (
+            List.find(blocks(at(shown)), ~f=b => equal_path(b.key, key))
+          ) {
+          /* it is short enough for one line */
+          | None => true
+          | Some(b) =>
+            let (counts, items_shown) =
+              List.partition_map(bodies(Block(b)), ~f=body =>
+                switch (body) {
+                | More(_, hidden, next) => First((hidden, next))
+                | Text(_)
+                | Summary(_)
+                | Pretty(_)
+                | Cut(_) => Second()
+                }
+              );
+            let n = List.length(items_shown);
+            switch (counts) {
+            | [] => n == List.length(items)
+            | [(hidden, next)] =>
+              n
+              + hidden == List.length(items)
+              && hidden > 1
+              && next > n
+              && counted([(key, next)])
+              || QCheck.Test.fail_reportf("%d shown, …+%d", n, hidden)
+            | [_, _, ..._] => false
+            };
+          };
+        counted([]);
+      },
+    ),
+  );
+};
+
 /* ===== Laws over any value, by the full generator ===== */
 
 /* Any expression, in the forms whose parts fold: the generator alone would
@@ -2360,20 +2457,6 @@ let has_strings = (v, ~printed: string, outline: string): bool =>
     || QCheck.Test.fail_reportf("lost: %s\nin: %s", s, outline)
   );
 
-/* The bodies of the rows, without the indentation around them. */
-let rec bodies = (o: out): list(body) =>
-  switch (o) {
-  | Row(_, body, _) => [body]
-  | Block(b) => List.concat_map(b.kids, ~f=bodies)
-  | Packed(rows) =>
-    List.concat_map(
-      List.concat(rows),
-      ~f=
-        fun
-        | Item(s) => [Text(lazy(s))]
-        | PackedMore(key, hidden, next) => [More(key, hidden, next)],
-    )
-  };
 let bodies_text = o =>
   bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
 
@@ -2826,5 +2909,6 @@ let tests = (
     preview_is_first_rows,
     one_line_is_prettify,
     same_is_printed_alike,
+    opened_list_counts,
   ],
 );
