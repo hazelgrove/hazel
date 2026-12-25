@@ -554,7 +554,7 @@ let key_stopped_on = (box: H.t, ~ctrl): bool => {
 
 /* The same, on the projector's box. */
 let key_stopped = (~ctrl): bool =>
-  key_stopped_on(fst(boxed({|Div([], [Input([])])|})), ~ctrl);
+  key_stopped_on(fst(boxed({|Text("hi")|})), ~ctrl);
 
 /* Only that the box carries HazelDOM.keep_keys; which keys it keeps is
    tested in Test_HazelDOM. A plain key stays; undo on a control reaches
