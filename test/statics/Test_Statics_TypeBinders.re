@@ -354,15 +354,19 @@ let tests = (
       "a type declared above a program renames no type variable in it",
       `Quick,
       () =>
-      List.iter(below_any_alias, ~f=src =>
-        List.iter(["a", "b", "T", "Tree", "Unrelated"], ~f=name => {
-          check(
-            list(string),
-            "type " ++ name ++ " above " ++ src,
-            [],
-            changed_below(name, parse_exp(src)),
-          )
-        })
+      List.iter(
+        below_any_alias,
+        ~f=src => {
+          let exp = parse_exp(src);
+          List.iter(["a", "b", "T", "Tree", "Unrelated"], ~f=name =>
+            check(
+              list(string),
+              "type " ++ name ++ " above " ++ src,
+              [],
+              changed_below(name, exp),
+            )
+          );
+        },
       )
     ),
     /* Checked again, as a step does, an elaborated term has the names statics
@@ -505,6 +509,26 @@ let tests = (
           ],
         );
       },
+    ),
+    /* The signature's T is Int, but it is not put into the proposition: this
+       comes with the new prover (2950). */
+    test_case(
+      "KNOWN: a proof_of below a signature's type does not have the type's definition",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "a false error",
+        ["ExpectationMismatch"],
+        parse_exp(
+          "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
+        )
+        /* [statics] fails on the T that is left. */
+        |> statics_unchecked
+        |> Test_Statics_Prelude.errors
+        |> List.concat_map(~f=snd)
+        |> List.map(~f=Mark.Variants.to_name),
+      )
     ),
     /* The outer `x` is of the outer `a`, and the inner `a` is another. */
     test_case(

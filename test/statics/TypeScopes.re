@@ -17,6 +17,8 @@ type scope = {
   with_t: list(string),
   /* The names of values and modules. */
   values: list(string),
+  /* The parameters of the functions around. */
+  params: list(string),
   /* The binders of the `typfun`s around. */
   binders: list(TPat.t),
 };
@@ -25,6 +27,7 @@ let nothing_declared = {
   types: [],
   with_t: [],
   values: [],
+  params: [],
   binders: [],
 };
 
@@ -79,7 +82,17 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
   let annotated = (x, t) => G.Pat.asc(G.Pat.var(x), t);
   let hole = () => G.Exp.empty_hole();
   let rec exp = (scope, fuel): t(Exp.t) => {
-    let leaf = map(t => G.Exp.asc(hole(), t), typ(scope, 1));
+    let leaf = {
+      let* e =
+        oneof([
+          return(hole()),
+          List.is_empty(scope.params)
+            ? return(hole())
+            : map(x => G.Exp.var(x), oneof_list(scope.params)),
+        ]);
+      let+ t = typ(scope, 1);
+      G.Exp.asc(e, t);
+    };
     let sub = scope => exp(scope, fuel / 2);
     let rest = scope => exp(scope, fuel - 1);
     fuel <= 0
@@ -128,15 +141,17 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
                   ),
                 );
               let x = List.hd_exn(TPat.tyvars_of(tp)) |> TyVar.written;
+              let* param = oneof_list(["y", "z"]);
               let within = {
                 ...declare(scope, x),
+                params: [param, ...scope.params],
                 binders: [tp, ...scope.binders],
               };
               let* t = typ(within, 1);
               let+ e = rest(within);
               G.Exp.typ_fun(
                 tp,
-                G.Exp.fn(annotated("z", t), e, None, None),
+                G.Exp.fn(annotated(param, t), e, None, None),
                 None,
               );
             },
