@@ -90,8 +90,6 @@ let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 let settings_of = (m: History.Model.t) => m.current.globals.settings;
 let settings_update =
   Settings.Update.update(~mode=Scratch, ~tutorial_reference_available=false);
-let sidebar_shown = (m: History.Model.t) =>
-  SidebarModel.Settings.current(~mode=Scratch, settings_of(m).sidebar).show;
 let check_highlight =
   check(
     testable(
@@ -274,6 +272,120 @@ let import_json =
     log: "",
   };
   data |> Export.yojson_of_all |> Yojson.Safe.to_string;
+};
+
+/* What undo leaves alone, and the rest. An action on the first kind of setting
+   takes no undo step and keeps redo, and the setting stays as it is through
+   undo and redo of an edit. One on the second kind is an undo step. */
+let settings_law = {
+  let id = Haz3lcore.Id.mk();
+  let left_alone: list(Settings.Update.t) = [
+    Sidebar(ToggleShow),
+    Sidebar(SwitchPanel(Problems)),
+    Sidebar(Problems(ToggleCollapsed("", Syntax))),
+    Sidebar(Problems(ToggleEditorCollapsed("x"))),
+    Sidebar(Problems(ToggleFlat)),
+    Sidebar(Problems(ToggleExpanded(id))),
+    Sidebar(ToggleDebugRaw),
+    Sidebar(ToggleDebugExpanded("x")),
+    Sidebar(ToggleWorkerEncoding(Marshal)),
+    Sidebar(ToggleSettingsFolded("x")),
+    ShowLogPanel,
+    ShowDebugPanel,
+    Benchmark,
+    ExplainThis(ToggleShowFeedback),
+    ExplainThis(SetHighlight(Toggle)),
+    CapUndoStack,
+    AutoprobeMode,
+    SetAutoprobe(All),
+    SampleStickyInPlace,
+    Evaluation(ShowSettings),
+  ];
+  /* These take no undo step either, but undo takes them back: the first with
+     the Shortcuts config slide it comes from, and the second with the proof
+     step it is sent along with. */
+  let taken_back: list(Settings.Update.t) = [
+    SetShortcutOverrides([("Undo", None)]),
+    Evaluation(ForceShowRecord),
+  ];
+  let undo_steps: list(Settings.Update.t) = [
+    Captions,
+    SecondaryIcons,
+    Statics,
+    Dynamics,
+    ProbeAll,
+    AutoReindent,
+    FormatShortcut(Breaks),
+    SelectionChunkiness,
+    Assist,
+    Elaborate,
+    ContextInspector,
+    InstructorMode,
+    DisplayWarnings,
+    FlipAnimations,
+    CompletionDisplay(Hidden),
+    ToggleLineNumbers,
+    ToggleRelativeLineNumbers,
+    ShowRowLines,
+    ShowIncrementalDeco,
+    SimpleIndication,
+    Evaluation(ShowRecord),
+    Evaluation(EnableProof),
+    Evaluation(ShowCaseClauses),
+    Evaluation(ShowFnBodies),
+    Evaluation(ShowAscriptionSteps),
+    Evaluation(ShowAscriptions),
+    Evaluation(ShowCaseSteps),
+    Evaluation(ShowFixpoints),
+    Evaluation(ShowLookups),
+    Evaluation(ShowFilters),
+    Evaluation(ShowHiddenSteps),
+    Evaluation(ProjectTables),
+  ];
+  let check_state = (action, step, ~settings, ~text, ~undo, ~redo, m) => {
+    let what = Settings.Update.show(action) ++ ", " ++ step;
+    check(
+      string,
+      what,
+      Settings.Store.serialize(settings_of(settings)),
+      Settings.Store.serialize(settings_of(m)),
+    );
+    check(string, what ++ ": program", text_of(text), text_of(m));
+    check(int, what ++ ": undo steps", undo, undo_len(m));
+    check(int, what ++ ": redo steps", redo, redo_len(m));
+  };
+  test_case(
+    "a setting is either an undo step or left alone by undo and redo",
+    `Quick,
+    () => {
+      let blank = mk_model();
+      let edited = apply(blank, insert("1"));
+      let no_step = (~kept, action) => {
+        let state = check_state(action);
+        let now = apply(edited, set(action));
+        let undone = apply(now, undo);
+        let settings = kept ? now : edited;
+        state("undo", ~settings, ~text=blank, ~undo=0, ~redo=1, undone);
+        let again = apply(undone, set(action));
+        let settings = kept ? again : now;
+        apply(again, redo)
+        |> state("redo", ~settings, ~text=edited, ~undo=1, ~redo=0);
+      };
+      List.iter(left_alone, ~f=no_step(~kept=true));
+      List.iter(taken_back, ~f=no_step(~kept=false));
+      List.iter(
+        undo_steps,
+        ~f=action => {
+          let state = check_state(action, ~text=edited);
+          let now = apply(edited, set(action));
+          let undone = apply(now, undo);
+          state("undo", ~settings=edited, ~undo=1, ~redo=1, undone);
+          apply(undone, redo)
+          |> state("redo", ~settings=now, ~undo=2, ~redo=0);
+        },
+      );
+    },
+  );
 };
 
 let title_case = (label, spec, rename, toggle_editing) =>
@@ -1043,6 +1155,7 @@ let tests = (
         ),
       Editors(Exercises(TheoremExercise(Instructor(EditingTitle)))),
     ),
+    settings_law,
     test_case(
       "ExplainThis hover leaves undo and redo untouched",
       `Quick,
@@ -1062,171 +1175,6 @@ let tests = (
         check(int, "hover pushed no undo entry", 0, undo_len(m4));
         let m5 = apply(m4, redo);
         check(string, "redo still works after hover", t1, text_of(m5));
-      },
-    ),
-    test_case(
-      "panel toggles and settings applied on the user's behalf are not undoable",
-      `Quick,
-      () => {
-        let m0 = mk_model();
-        let m1 = apply(m0, insert("1"));
-        let m2 = apply(m1, undo);
-        let m3 =
-          List.fold(
-            ~init=m2,
-            ~f=apply,
-            [
-              /* what Page.update schedules on entering a Probes lesson */
-              set(ApplyAutoprobe(All)),
-              set(SetShortcutOverrides([("Undo", None)])),
-              set(Sidebar(ToggleShow)),
-              set(ShowDebugPanel),
-            ],
-          );
-        check(
-          bool,
-          "the settings did change",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m3.current.globals.settings.autoprobe_mode,
-            All,
-          ),
-        );
-        check(int, "no undo entry pushed", 0, undo_len(m3));
-        check(int, "redo stack preserved", 1, redo_len(m3));
-      },
-    ),
-    test_case(
-      "deliberate settings toggles and edits are still undoable",
-      `Quick,
-      () => {
-        let m0 = mk_model();
-        let m1 = apply(m0, set(Statics));
-        check(int, "Statics toggle pushed an undo entry", 1, undo_len(m1));
-        let m2 = apply(m1, undo);
-        check(
-          bool,
-          "undo restores the Statics setting",
-          m0.current.globals.settings.core.statics,
-          m2.current.globals.settings.core.statics,
-        );
-        let m3 = apply(apply(m2, hover), insert("1"));
-        check(int, "an edit after hover still pushes", 1, undo_len(m3));
-        check(int, "and still clears redo", 0, redo_len(m3));
-      },
-    ),
-    test_case(
-      "auto-probe toolbar toggle and Cmd+P are not undoable and survive undo/redo",
-      `Quick,
-      () => {
-        let m0 = mk_model();
-        let t0 = text_of(m0);
-        let m1 = apply(m0, insert("1"));
-        let t1 = text_of(m1);
-        let m2 = apply(m1, set(SetAutoprobe(All)));
-        check(
-          bool,
-          "toolbar toggle set auto-probe to All",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m2.current.globals.settings.autoprobe_mode,
-            All,
-          ),
-        );
-        check(
-          int,
-          "toolbar toggle did not push an undo entry",
-          1,
-          undo_len(m2),
-        );
-        let m3 = apply(m2, undo);
-        check(
-          string,
-          "undo reverts the code edit, not the toolbar toggle",
-          t0,
-          text_of(m3),
-        );
-        check(
-          bool,
-          "undo leaves auto-probe mode at All",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m3.current.globals.settings.autoprobe_mode,
-            All,
-          ),
-        );
-        check(int, "undo stack is empty", 0, undo_len(m3));
-        check(int, "redo stack holds the edit", 1, redo_len(m3));
-        /* Cmd+P (AutoprobeMode) is also non-undoable and preserves redo */
-        let m4 = apply(m3, set(AutoprobeMode));
-        check(
-          bool,
-          "Cmd+P toggled auto-probe to Off",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m4.current.globals.settings.autoprobe_mode,
-            Off,
-          ),
-        );
-        check(int, "Cmd+P did not push an undo entry", 0, undo_len(m4));
-        check(int, "Cmd+P preserved the redo stack", 1, redo_len(m4));
-        let m5 = apply(m4, redo);
-        check(string, "redo restores the code edit", t1, text_of(m5));
-        check(
-          bool,
-          "redo keeps auto-probe Off as toggled while undone",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m5.current.globals.settings.autoprobe_mode,
-            Off,
-          ),
-        );
-      },
-    ),
-    test_case(
-      "ApplyAutoprobe after an edit survives undo and redo",
-      `Quick,
-      () => {
-        /* Entering a Probes lesson dispatches ApplyAutoprobe(All). Undoing
-           an edit made before lesson entry must undo the edit without
-           rolling autoprobe_mode back to Off. */
-        let m0 = mk_model();
-        let t0 = text_of(m0);
-        let m1 = apply(m0, insert("1"));
-        let t1 = text_of(m1);
-        let m2 = apply(m1, set(ApplyAutoprobe(All)));
-        check(
-          bool,
-          "ApplyAutoprobe enabled auto-probe",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m2.current.globals.settings.autoprobe_mode,
-            All,
-          ),
-        );
-        check(int, "ApplyAutoprobe pushed no undo entry", 1, undo_len(m2));
-        let m3 = apply(m2, undo);
-        check(string, "undo reverts the edit", t0, text_of(m3));
-        check(
-          bool,
-          "undo leaves autoprobe_mode unchanged",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m3.current.globals.settings.autoprobe_mode,
-            All,
-          ),
-        );
-        let m4 = apply(apply(m3, set(ApplyAutoprobe(Off))), redo);
-        check(string, "redo restores the edit", t1, text_of(m4));
-        check(
-          bool,
-          "redo keeps autoprobe_mode changed while undone",
-          true,
-          Haz3lcore.AutoProbe.equal(
-            m4.current.globals.settings.autoprobe_mode,
-            Off,
-          ),
-        );
       },
     ),
     test_case(
@@ -1273,92 +1221,6 @@ let tests = (
           Probes.check_settings("redo", auto(redone), All, Many, Hybrid);
           check(int, "defaults add no history", 1, undo_len(redone));
         });
-      },
-    ),
-    test_case(
-      "hover is not an edit and is not logged",
-      `Quick,
-      () => {
-        let updated =
-          settings_update(
-            ~action=ExplainThis(SetHighlight(Hover(Haz3lcore.Id.mk()))),
-            ~settings=Settings.Model.init,
-          );
-        check(bool, "not historic", false, updated.historic);
-        check(
-          bool,
-          "not an edit (no autosave/recompute)",
-          false,
-          updated.is_edit,
-        );
-        check(bool, "not logged", false, updated.logged);
-        let sidebar =
-          settings_update(
-            ~action=Sidebar(ToggleShow),
-            ~settings=Settings.Model.init,
-          );
-        check(bool, "sidebar toggle not historic", false, sidebar.historic);
-        check(bool, "sidebar toggle still autosaved", true, sidebar.is_edit);
-      },
-    ),
-    test_case(
-      "undo and redo keep panel state changed after the edit",
-      `Quick,
-      () => {
-        let m0 = mk_model();
-        let sidebar0 = sidebar_shown(m0);
-        let m1 = apply(m0, insert("1"));
-        let m2 =
-          apply(apply(m1, set(Sidebar(ToggleShow))), set(ShowDebugPanel));
-        let m3 = apply(m2, undo);
-        check(
-          bool,
-          "undo did not roll the sidebar back",
-          !sidebar0,
-          sidebar_shown(m3),
-        );
-        check(
-          bool,
-          "undo did not roll the debug panel back",
-          true,
-          m3.current.globals.settings.show_debug_panel,
-        );
-        let m4 = apply(apply(m3, set(ShowDebugPanel)), redo);
-        check(
-          bool,
-          "redo kept the debug panel as toggled while undone",
-          false,
-          m4.current.globals.settings.show_debug_panel,
-        );
-      },
-    ),
-    test_case(
-      "undo and redo keep stepper settings popover state",
-      `Quick,
-      () => {
-        let m0 = mk_model();
-        let m1 = apply(m0, insert("1"));
-        let m2 = apply(m1, set(Evaluation(ShowSettings)));
-        check(
-          bool,
-          "stepper settings popover opened",
-          true,
-          m2.current.globals.settings.core.evaluation.show_settings,
-        );
-        let m3 = apply(m2, undo);
-        check(
-          bool,
-          "undo kept the stepper settings popover open",
-          true,
-          m3.current.globals.settings.core.evaluation.show_settings,
-        );
-        let m4 = apply(apply(m3, set(Evaluation(ShowSettings))), redo);
-        check(
-          bool,
-          "redo kept the stepper settings popover closed",
-          false,
-          m4.current.globals.settings.core.evaluation.show_settings,
-        );
       },
     ),
     test_case(
@@ -1646,20 +1508,6 @@ let tests = (
         ignore(flags(set(SampleStickyInPlace)));
         check(bool, "sticky not historic", false, k.historic);
         check(bool, "sticky is an edit", true, k.is_edit);
-        List.iter(
-          ~f=
-            ((label, action)) => {
-              let u = flags(set(action));
-              check(bool, label ++ " not historic", false, u.historic);
-              check(bool, label ++ " autosaved", true, u.is_edit);
-              check(bool, label ++ " logged", true, u.logged);
-            },
-          [
-            ("SetAutoprobe", Settings.Update.SetAutoprobe(All)),
-            ("AutoprobeMode", AutoprobeMode),
-            ("ApplyAutoprobe", ApplyAutoprobe(All)),
-          ],
-        );
       },
     ),
     test_case(
@@ -1694,37 +1542,6 @@ let tests = (
             ~settings=first.model,
           );
         check(bool, "a change is an edit", true, changed.is_edit);
-      },
-    ),
-    test_case(
-      "sidebar sub-actions are all non-undoable",
-      `Quick,
-      () => {
-        let id = Haz3lcore.Id.mk();
-        List.iter(
-          ~f=
-            action => {
-              let u =
-                settings_update(
-                  ~action=Sidebar(action),
-                  ~settings=Settings.Model.init,
-                );
-              check(bool, "not historic", false, u.historic);
-              check(bool, "autosaved", true, u.is_edit);
-            },
-          [
-            SidebarModel.Settings.ToggleShow,
-            SwitchPanel(Probes),
-            Problems(ToggleCollapsed("", Syntax)),
-            Problems(ToggleEditorCollapsed("x")),
-            Problems(ToggleFlat),
-            Problems(ToggleExpanded(id)),
-            ToggleDebugRaw,
-            ToggleDebugExpanded("x"),
-            ToggleWorkerEncoding(WorkerServer.Marshal),
-            ToggleSettingsFolded("x"),
-          ],
-        );
       },
     ),
     test_case(

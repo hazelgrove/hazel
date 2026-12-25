@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -26,6 +26,7 @@ module Model = {
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@equal phys_equal]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
@@ -166,61 +167,34 @@ module Model = {
     | All => settings
     };
 
-  /* Fields written only by non-undoable actions (see Update.kind_of):
-     panel, navigation, and view state (including autoprobe_mode), and all
-     agent settings (Page's SetAgentGlobals is never historic). Undo and
-     redo restore a whole-page snapshot, so without this a panel or view
-     setting toggled after an edit would be rolled back when the edit is
-     undone. Returns `settings` itself when nothing differs, so History's
-     physical-equality checks still hold. shortcut_overrides is not here:
-     it is derived from the Shortcuts config slide (which is undoable), so
-     undo/redo must restore it with the slide. */
+  /* `settings`, from the undo history, with the live value of each field that
+     undo leaves alone: panel, navigation and view state, and all agent
+     settings. This is also what makes an action an undo step or not
+     (Update.is_undo_step), so listing a field here is all it takes.
+     shortcut_overrides is not here: it is derived from the Shortcuts config
+     slide, so undo and redo must restore it with the slide. Returns `settings`
+     itself when nothing differs. */
   let keep_non_undoable = (~from: t, settings: t): t => {
     let from = without_hover(from);
-    let same = (eq, a, b) => phys_equal(a, b) || eq(a, b);
-    let show_settings_same =
-      Bool.equal(
-        from.core.evaluation.show_settings,
-        settings.core.evaluation.show_settings,
-      );
-    same(SidebarModel.Settings.equal, from.sidebar, settings.sidebar)
-    && same(
-         ExplainThisModel.Settings.equal,
-         from.explainThis,
-         settings.explainThis,
-       )
-    && Bool.equal(from.show_log_panel, settings.show_log_panel)
-    && Bool.equal(from.show_debug_panel, settings.show_debug_panel)
-    && Bool.equal(from.benchmark, settings.benchmark)
-    && Bool.equal(from.cap_undo_stack, settings.cap_undo_stack)
-    && Haz3lcore.AutoProbe.equal(
-         from.autoprobe_mode,
-         settings.autoprobe_mode,
-       )
-    && phys_equal(from.agent_globals, settings.agent_globals)
-    && show_settings_same
-      ? settings
-      : {
-        ...settings,
-        core:
-          show_settings_same
-            ? settings.core
-            : {
-              ...settings.core,
-              evaluation: {
-                ...settings.core.evaluation,
-                show_settings: from.core.evaluation.show_settings,
-              },
-            },
-        sidebar: from.sidebar,
-        explainThis: from.explainThis,
-        show_log_panel: from.show_log_panel,
-        show_debug_panel: from.show_debug_panel,
-        benchmark: from.benchmark,
-        cap_undo_stack: from.cap_undo_stack,
-        autoprobe_mode: from.autoprobe_mode,
-        agent_globals: from.agent_globals,
-      };
+    let kept = {
+      ...settings,
+      core: {
+        ...settings.core,
+        evaluation: {
+          ...settings.core.evaluation,
+          show_settings: from.core.evaluation.show_settings,
+        },
+      },
+      sidebar: from.sidebar,
+      explainThis: from.explainThis,
+      show_log_panel: from.show_log_panel,
+      show_debug_panel: from.show_debug_panel,
+      benchmark: from.benchmark,
+      cap_undo_stack: from.cap_undo_stack,
+      autoprobe_mode: from.autoprobe_mode,
+      agent_globals: from.agent_globals,
+    };
+    equal(kept, settings) ? settings : kept;
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -294,116 +268,44 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
-  /* How a settings change interacts with undo, autosave and the action log.
-     History.re pushes a snapshot of the whole page for every historic
-     update and clears the redo stack, so anything that fires without a
-     deliberate settings change (hover, lesson entry, re-evaluation) must
-     not be historic, or it buries real edits and wipes redo. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type kind =
-    /* A deliberate settings toggle: undoable, autosaved, logged. */
-    | Undoable
-    /* Panel/navigation state or a setting applied on the user's behalf:
-       not undoable, but still autosaved (is_edit is what schedules the
-       settings save) and logged. */
-    | NotUndoable
-    /* Transient UI state with no lasting effect: not undoable, not
-       autosaved (and so no statics recompute), not logged. */
-    | Transient;
-
   let equal_shortcut_overrides =
     List.equal(((a, x), (b, y)) =>
       String.equal(a, b) && Option.equal(String.equal, x, y)
     );
 
-  /* Exhaustive on purpose: a new action has to choose its kind. Takes the
-     current settings only so a no-op re-send can be Transient. */
-  let kind_of = (~settings: Model.t, action: t): kind =>
-    switch (action) {
-    /* Re-sent after every evaluation of the Shortcuts config slide, so a
-       re-send of the current overrides is Transient (no recompute, autosave
-       or log entry). */
-    | SetShortcutOverrides(overrides)
-        when equal_shortcut_overrides(overrides, settings.shortcut_overrides) =>
-      Transient
-    | Captions
-    | SecondaryIcons
-    | Statics
-    | Dynamics
-    | ProbeAll
-    | AutoReindent
-    | FormatShortcut(_)
-    | SelectionChunkiness
-    | Assist
-    | Elaborate
-    | ContextInspector
-    | InstructorMode
-    | DisplayWarnings
-    | FlipAnimations
-    | CompletionDisplay(_)
-    | ToggleLineNumbers
-    | ToggleRelativeLineNumbers
-    | ShowRowLines
-    | ShowIncrementalDeco
-    | SimpleIndication
-    | Evaluation(ShowRecord)
-    | Evaluation(EnableProof)
-    | Evaluation(ShowCaseClauses)
-    | Evaluation(ShowFnBodies)
-    | Evaluation(ShowAscriptionSteps)
-    | Evaluation(ShowAscriptions)
-    | Evaluation(ShowCaseSteps)
-    | Evaluation(ShowFixpoints)
-    | Evaluation(ShowLookups)
-    | Evaluation(ShowFilters)
-    | Evaluation(ShowHiddenSteps)
-    | Evaluation(ProjectTables) => Undoable
-    /* Toggles the stepper's own settings popover. */
-    | Evaluation(ShowSettings)
-    /* Dispatched alongside a proof-step button (MissingStep.re), not chosen
-       by the user. */
-    | Evaluation(ForceShowRecord)
-    /* Panel visibility and navigation, not program state. Listed per
-       constructor so a new sidebar action has to be classified here. */
-    | Sidebar(ToggleShow)
-    | Sidebar(SwitchPanel(_))
-    | Sidebar(Problems(ToggleCollapsed(_, _)))
-    | Sidebar(Problems(ToggleEditorCollapsed(_)))
-    | Sidebar(Problems(ToggleFlat))
-    | Sidebar(Problems(ToggleExpanded(_)))
-    | Sidebar(ToggleDebugRaw)
-    | Sidebar(ToggleDebugExpanded(_))
-    | Sidebar(ToggleWorkerEncoding(_))
-    | Sidebar(ToggleSettingsFolded(_))
-    | ShowLogPanel
-    | ShowDebugPanel
-    | Benchmark
-    | ExplainThis(ToggleShowFeedback | SetHighlight(Toggle))
-    /* Toggling the undo cap should not itself occupy an undo slot. */
-    | CapUndoStack
-    /* Auto-probe is a view setting, not a code edit: Cmd+P (AutoprobeMode),
-       the probe toolbar Off/All toggle (SetAutoprobe), and automatic updates
-       on entering/leaving a Probes lesson (Page.update, via TutorialSlideInit)
-       or Clear All (SampleFocusBar) are all non-undoable, and autoprobe_mode
-       is preserved across undo/redo in Model.keep_non_undoable. */
-    | AutoprobeMode
-    | SetAutoprobe(_)
-    | ApplyAutoprobe(_)
-    /* Re-sent after every evaluation of the Shortcuts config slide. */
-    | SetShortcutOverrides(_)
-    /* '/' sticky-dropdown mode: a ProbeProj ref, not a Settings field.
-       Still an edit so the probe views re-render. */
-    | SampleStickyInPlace => NotUndoable
-    /* Mouse enter/leave over an ExplainThis span. */
-    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) => Transient
-    };
+  /* Whether undo would take back any of the change. An undo step that takes
+     nothing back would still bury the last edit and clear redo. */
+  let is_undo_step = (~before: Model.t, after: Model.t): bool =>
+    !
+      Model.equal(
+        Model.keep_non_undoable(~from=after, before),
+        Model.without_hover(after),
+      );
 
   let return_for =
-      (~before: Model.t, action: t, settings: Model.t): Updated.t(Model.t) =>
-    switch (kind_of(~settings=before, action)) {
-    | Undoable => Updated.return(~scroll=Never, settings)
-    | NotUndoable => Updated.return(~scroll=Never, ~historic=false, settings)
-    | Transient => Updated.return_quiet(settings)
+      (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
+    switch (action) {
+    /* The mouse passes over an ExplainThis span: nothing to save or log. */
+    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
+      Updated.return_quiet(after)
+    /* Sent after every evaluation of the Shortcuts config slide, so the edit
+       to the slide is the undo step, and there may be nothing new. */
+    | SetShortcutOverrides(_) =>
+      phys_equal(before, after)
+        ? Updated.return_quiet(after)
+        : Updated.return(~scroll=Never, ~historic=false, after)
+    /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
+    | Evaluation(ForceShowRecord) =>
+      Updated.return(~scroll=Never, ~historic=false, after)
+    /* The actions above are sent by the program and not chosen by the user.
+       Any other, also one added later, is an undo step exactly if undo would
+       take back something of it. */
+    | _ =>
+      Updated.return(
+        ~scroll=Never,
+        ~historic=is_undo_step(~before, after),
+        after,
+      )
     };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

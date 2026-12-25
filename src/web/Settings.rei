@@ -35,8 +35,9 @@ module Model: {
   let completion_display: t => CompletionDisplay.t;
   /* The settings with no span hovered. */
   let without_hover: t => t;
-  /* `settings` with `from`'s value for each field that only non-undoable
-     actions write; `settings` itself when none differs. */
+  /* `settings`, from the undo history, with `from`'s value for each field that
+     undo leaves alone; `settings` itself when none differs. An action that
+     changes only such fields takes no undo step. */
   let keep_non_undoable: (~from: t, t) => t;
   /* Whether `panel` can be shown at all right now, given the settings and
      whether there is a tutorial reference. */
