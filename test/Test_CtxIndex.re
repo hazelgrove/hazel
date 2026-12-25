@@ -437,9 +437,10 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
     );
 
 let random_ctxs =
-  QCheck.Test.make(
-    ~name="lookups in a ctx made in any way are scans of its entries",
+  QuickAndSlow.law(
+    ~quick=100,
     ~count=1000,
+    "lookups in a ctx made in any way are scans of its entries",
     QCheck.make(
       ~print=
         ((_, steps)) => String.concat(~sep="; ", List.map(steps, ~f=fst)),
@@ -574,8 +575,8 @@ let sample = ctxs => {
 
 let tests = (
   "Ctx.Index",
-  [
-    QCheck_alcotest.to_alcotest(random_ctxs),
+  random_ctxs
+  @ [
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
         "probes",

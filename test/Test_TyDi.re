@@ -105,6 +105,26 @@ let shadowed_alias_tests = {
       ~then_="let (xy¦ : Int) = 1 in (f(xyz), g(xyw))",
       ["xyw"],
     ),
+    /* Its own type names no alias, but the expected one does. */
+    test_case(
+      "A livelit",
+      `Quick,
+      () => {
+        let offered = f => {
+          let (_, ci) =
+            typed_with_ci(
+              "type T = Bool in let f = fun (b : T) -> b in type T = Int in let g = fun (b : T) -> b in "
+              ++ f
+              ++ "(xy¦)",
+            );
+          TyDiCtx.suggest_variable(Option.value_exn(ci))
+          |> List.map(~f=(s: TyDiSuggestion.t) => s.content)
+          |> List.filter(~f=String.is_prefix(~prefix="^"));
+        };
+        check(list(string), "for a Bool", [], offered("f"));
+        check(list(string), "for an Int", ["^slider"], offered("g"));
+      },
+    ),
   ];
 };
 

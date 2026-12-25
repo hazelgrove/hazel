@@ -70,6 +70,41 @@ let tree = "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b)) in 1";
    names for two of its types. */
 let exporting = "module M = { type F(a) = + N + C(a); type I = F(Int); type P(a, b) = (a, b); type D = P(Int, _); type L(a) = + Nil + Cons(a, L(a)); type LI = L(Int) } in type T = M.I in type U = M.L in 1";
 
+/* What the context panel shows for the type of each of [names], at the use of
+   [at] in [code]. */
+let types_at =
+    (code: string, ~at: string, names: list(string)): list(string) => {
+  let is_use = (info: Info.t) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Var(x), _ }, _ }) => String.equal(x, at)
+    /* Every other info is of something that is no variable's use. */
+    | _ => false
+    };
+  let ctx =
+    Id.Map.fold(
+      statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
+      is_use(data) ? Some(Info.ctx_of(data)) : found
+    )
+    |> Option.value_or_thunk(~default=() => failf("no use of %s", at));
+  let shown =
+    switch (
+      Web.ContextInspector.ctx_view(~globals, ctx) |> H.unsafe_convert_exn
+    ) {
+    | Element({ children, _ }) =>
+      List.map(children, ~f=row =>
+        text(row)
+        |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+        |> String.strip
+      )
+    | Text(_)
+    | Widget => fail("the context panel is an element")
+    };
+  List.map(names, ~f=name =>
+    List.find(shown, ~f=String.is_prefix(~prefix=name))
+    |> Option.value(~default="no row " ++ name)
+  );
+};
+
 let tests = (
   "ContextInspector",
   [
@@ -226,6 +261,46 @@ let tests = (
                 "RecF",
               ),
             ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a type variable whose name means another one here is tagged",
+      `Quick,
+      () => {
+        let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
+        check(
+          list(string),
+          "one that an implicit poly binds",
+          ["x:a", "y:b'", "z:b"],
+          types_at(
+            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            ~at="z",
+            ["x:", "y:", "z:"],
+          ),
+        );
+        check(
+          bool,
+          "one that a written typfun binds",
+          true,
+          types_at(
+            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> "
+            ++ inner,
+            ~at="z",
+            ["y:"],
+          )
+          |> List.for_all(~f=String.is_prefix(~prefix="y:b~")),
+        );
+        check(
+          list(string),
+          "but not an alias's parameter",
+          ["type R(b)=+ C(b)", "y:b'"],
+          types_at(
+            "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
+            ++ inner,
+            ~at="z",
+            ["type R", "y:"],
           ),
         );
       },

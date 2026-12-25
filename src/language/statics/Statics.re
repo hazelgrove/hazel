@@ -527,8 +527,8 @@ and uexp_to_info_map =
   | Some((wrapped, chain)) =>
     /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
        whose body is [uexp]. The user's term stands for the wrapper, so its
-       info reports the wrapper's types; the rest (marks, context, its own
-       elaboration) stays the body's. */
+       info reports the wrapper's types and the context they are read in; the
+       rest (marks, context, its own elaboration) stays the body's. */
     let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
     /* A mismatch is the body's, and marked there: the wrapper, which
        nothing shows, keeps none. One that the body does not have is shown on
@@ -547,6 +547,7 @@ and uexp_to_info_map =
     | Some(inner) =>
       let shown: Info.exp = {
         ...inner,
+        typ_ctx: info.typ_ctx,
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
@@ -583,6 +584,17 @@ and uexp_to_info_map_core =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  /* A type found where something else was expected of UEXP need not be the one
+     here: a function's variables take theirs from what is expected of it. */
+  let beside =
+    switch (Map.lookup_exp(Exp.rep_id(uexp), beside.types)) {
+    | Some(found) when !Typ.equal(found.ana, ana) => {
+        ...beside,
+        types: Map.empty,
+      }
+    | Some(_)
+    | None => beside
+    };
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let add =
@@ -673,6 +685,7 @@ and uexp_to_info_map_core =
       message,
       warnings,
       ctx,
+      typ_ctx: ctx,
       co_ctx,
       probe_targets,
       ancestors,
@@ -750,8 +763,9 @@ and uexp_to_info_map_core =
        ana |- e1 == C(e2)
 
      So their types are found first, by a pass for the types alone. Its infos do
-     for all that stands side by side inside them too, so that there is one such
-     pass however deep they nest; what it has no info of gets a pass of its own.
+     for all that stands side by side inside them too, so that nesting alone adds
+     no pass. What it has no info of gets a pass of its own, and so does what is
+     in an expression of which something else is expected now than in that pass.
      The type they have together is the same without this, so a pass for the
      types alone leaves it out. */
   let side_by_side =
