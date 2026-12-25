@@ -11,7 +11,7 @@ module G = IdTagged.FreshGrammar.Exp;
 let table = (rows: int): Exp.t =>
   G.list_lit(
     List.init(rows, ~f=n =>
-      G.parens(G.tuple([G.tup_label(G.label("x"), G.int(n))]))
+      G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
   );
 
@@ -661,6 +661,28 @@ let tests = (
         );
         ignore(of_values([first]));
         kept("another", false, table(4));
+        let record = (~lexeme=?, ()) =>
+          G.tuple_entries([
+            G.labeled(
+              ~label_ann={
+                ...IdTagged.IdTag.fresh(),
+                lexeme,
+              },
+              "x",
+              G.int(1),
+            ),
+          ]);
+        let plain = record();
+        ignore(of_values([plain]));
+        let kept_plain = value =>
+          phys_equal(plain, List.hd_exn(of_values([value])));
+        check(bool, "a record", true, kept_plain(record()));
+        check(
+          bool,
+          "one whose label is written another way",
+          false,
+          kept_plain(record(~lexeme="`x`", ())),
+        );
         /* two cells take turns to draw the probe, and are evaluated anew */
         let cells = () =>
           List.map([3, 4], ~f=rows => of_values([table(rows)]));
@@ -1011,6 +1033,54 @@ let tests = (
         down("Shift");
         shows("typing in a text field", false);
       })
+    ),
+    test_case(
+      "drawer shows no _= in finished tuple values and keeps it when unfinished",
+      `Quick,
+      () => {
+        let eval_value = src => {
+          let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+          let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+          fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+        };
+        let drawer_text = value => {
+          let info = probe([value]);
+          let model = update(info, SetDrawerMode(true), plain);
+          drawer(info, model)
+          |> H.select_first_exn(~selector=".value")
+          |> H.inner_text;
+        };
+        check(
+          string,
+          "finished tuple value in drawer",
+          "(a = 1, 2)",
+          drawer_text(eval_value("let p : (a=Int, Int) = (1, _=2) in p")),
+        );
+        check(
+          string,
+          "extended tuple value in drawer",
+          "(name = \"Alice\", age = 30, \"Engineer\")",
+          drawer_text(
+            eval_value(
+              {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "tuple with hole in drawer drops _=",
+          "(1, ?)",
+          drawer_text(eval_value("(1, _=?)")),
+        );
+        check(
+          string,
+          "tuple with label hole in drawer keeps _=",
+          "(? = 1, _ = 2)",
+          drawer_text(eval_value("(?=1, _=2)")),
+        );
+      },
     ),
   ],
 );
