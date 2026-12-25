@@ -719,18 +719,26 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
 };
 
 /* The operator a form is, when it is one single-token tile around its
-   operands. A hole made of such a form records the operator as its lexeme,
-   whatever the operands' sorts, so the hole prints the operator back
-   (`x !!! y`, `? !!! rec`, a stranded `:: x`): in an expression, a
-   pattern, a type or a type pattern, and among a module's or a
-   signature's items (item_op). A derivation's holes don't keep it. The
-   elaborator reads the lexeme as a stuck application, so juxtaposition
-   must not carry one: grout, whose pseudo-token is " ", has none (see
-   op_lexeme). */
+   operands, or several of one operator between them (`x, y, z`). A hole made
+   of such a form records the operator as its lexeme, whatever the operands'
+   sorts, so the hole prints the operator back (`x !!! y`, `? !!! rec`, a
+   stranded `:: x`): in an expression, a pattern, a type or a type pattern, and
+   among a module's or a signature's items (item_op). A derivation's holes
+   don't keep it. The elaborator reads the lexeme as a stuck application, so
+   juxtaposition must not carry one: grout, whose pseudo-token is " ", has none
+   (see op_lexeme). */
 let lone_op: unsorted => option(Token.t) =
   fun
-  | Bin(_, ([(_, (F(f), []))], []), _)
   | Pre(([(_, (F(f), []))], []), _) => op_lexeme(f)
+  | Bin(_, ([(_, (F(f), [])), ...tiles], _), _)
+      when
+        List.for_all(tiles, ~f=((_, tile)) =>
+          switch (tile) {
+          | (F(f'), []) => Poly.equal(f, f')
+          | _ => false
+          }
+        ) =>
+    op_lexeme(f)
   | Op(_)
   | Pre(_)
   | Post(_)
@@ -770,7 +778,7 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
    items is not one: splitting writes it back. */
 let item_op = (tm: unsorted): option(Token.t) =>
   switch (tm) {
-  | Bin(_, ([(_, (F(f), []))], []), _) when is_semi_form(f) => None
+  | Bin(_, ([(_, (F(f), [])), ..._], _), _) when is_semi_form(f) => None
   | Op(_)
   | Pre(_)
   | Post(_)
