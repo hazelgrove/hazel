@@ -48,7 +48,7 @@ module Update = {
      before the first font measurement, or before a zoom, holds stale
      metrics. The culling range belongs to the live editor, so it is kept only
      when the restored state shows the same editor; otherwise it is reset to
-     None for Main.seed_visible_rows to re-measure, as Page.update_model does
+     None for Page.View.follow_rows to re-measure, as Page.update_model does
      on a slide or mode switch.
 
      The assistant's state is always the present one: an entry holds none (see
