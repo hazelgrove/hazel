@@ -137,30 +137,11 @@ let derived = (~salt: string, ids: list(Id.t), term: 'a): IdTagged.t('a) =>
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. A
    wrapped expression shares its ids with the item (a stray child's gets
-   one derived from it), so two parses of the same pieces agree */
+   one derived from it), so the member keeps its outline row across
+   parses */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) =>
-    kids
-    |> List.map(
-         ~f=
-           fun
-           | Grammar.Mod(m) => flatten_mod(m)
-           | Grammar.Exp(e) => [Mod.of_exp(e)]
-           | (
-               Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
-               Any(_)
-             ) as other => [
-               Mod.of_exp(
-                 derived(
-                   ~salt="mod-other",
-                   [Any.rep_id(other)],
-                   MultiHole([other]): Exp.term,
-                 ),
-               ),
-             ],
-       )
-    |> List.concat
+  | MultiHole(kids) => List.concat_map(~f=mod_items_of_any, kids)
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -168,6 +149,21 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
+  }
+/* the module items of a term parsed where a module was expected */
+and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
+  switch (a) {
+  | Grammar.Mod(m) => flatten_mod(m)
+  | Grammar.Exp(e) => [Mod.of_exp(e)]
+  | (Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Any(_)) as other => [
+      Mod.of_exp(
+        derived(
+          ~salt="mod-other",
+          [Any.rep_id(other)],
+          MultiHole([other]): Exp.term,
+        ),
+      ),
+    ]
   };
 
 /* Flatten a signature term into a list of signature items.
@@ -324,7 +320,10 @@ let has_concave_grout =
 let skel_of = (~sort: Sort.t, seg: Segment.t): Skel.t =>
   switch (level_of(seg)) {
   | Some({ l_skel: Some(skel), l_arr, _ })
-      when sort != Mod && sort != Sig || !has_concave_grout(l_arr) => skel
+      when
+        !Sort.equal(sort, Sort.Mod)
+        && !Sort.equal(sort, Sort.Sig)
+        || !has_concave_grout(l_arr) => skel
   | Some(_)
   | None => Segment.skel(~sort, seg)
   };
@@ -511,7 +510,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
    defined operator stranded at a foreign sort (a Compound) counts too. */
 let op_lexeme = (f: Form.t): option(Token.t) =>
   switch (Form.label_of(f)) {
-  | [t] when t != " " => Some(t)
+  | [t] when !String.equal(t, " ") => Some(t)
   | _ => None
   };
 
@@ -537,7 +536,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       | [] => false
       | cands =>
         List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
+          ~f=((_, m): (Form.t, Mold.t)) => Sort.equal(m.out, Sort.Exp),
           cands,
         )
         && List.for_all(
@@ -642,7 +641,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
   | Any =>
     let sort = sort_of(skel, seg);
-    if (sort == Any) {
+    if (Sort.equal(sort, Sort.Any)) {
       Exp(exp(unsorted(Exp, skel, seg)));
     } else {
       go_s(sort, skel, seg);
@@ -2126,6 +2125,46 @@ let go =
     go_impl(~masks=Id.Map.empty),
   );
 
+/* a Mod-rooted editor's Module wrapper: statics/elab reuse and DefStatics'
+   per-document slot key on its id, so it is derived from the first item's
+   (stable per document, distinct across documents). Every empty Mod-rooted
+   document shares the one fixed id: harmless while CompositionGo is the
+   only Mod-rooted editor */
+let empty_mod_wrap_id: Id.t = Id.mk();
+let wrap_module = (items: list(Mod.t)): Exp.t => {
+  let id =
+    switch (items) {
+    | [first, ..._] => Id.derive(~salt="module-root", Mod.rep_id(first))
+    | [] => empty_mod_wrap_id
+    };
+  IdTagged.fast_copy(id, Exp.fresh(Module(items)));
+};
+
+/* monolithic parse of a Mod-rooted segment, which [go] would misparse at
+   Exp: the parity reference and go_incr's fallback */
+let go_mod_root_impl =
+    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) =>
+  fresh(
+    ~masks,
+    seg,
+    () => {
+      /* parsed at Mod directly (go_s(Mod, …) always returns a Mod), so
+         there is no non-module root to drop; flatten_mod wraps any
+         stray child as an item */
+      let items =
+        flatten_mod(mod_(unsorted(Mod, skel_of(~sort=Mod, seg), seg)));
+      consolidate_adopted();
+      let term = wrap_module(items);
+      {
+        term,
+        term_data: term_data^,
+        terms: TermMap.set_all(term.annotation.ids, Exp(term), map^),
+        projectors: projectors^,
+        projector_list: projector_list^,
+      };
+    },
+  );
+
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
    * This means that the term is complete, modulo non-empty holes and sort errors.
@@ -2205,22 +2244,36 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* the segment semantics sees, with its provenance masks: completed per
+   item, so complete items keep their pieces */
+let semantic_segment =
+    (~root: Sort.t, seg: Segment.t)
+    : (Segment.t, Id.Map.t(IdTagged.IdTag.incomplete_mask)) => {
+  let result = CanonicalCompletion.complete_items(~sort=root, seg);
+  (
+    result.completed_seg,
+    CanonicalCompletion.masks_of_records(result.shard_records),
+  );
+};
+
 /* The semantic term depends on the caret-free source alone, so it is
-   memoized on that segment: a caret move or a selection changes the zipper
-   but not its source, and reuses the parse. (Tutorial mode restitches its
-   program on every calculate, caret moves included.) A hit returns the
-   earlier result as is, so ids minted during completion (grout) are stable
-   across caret moves rather than fresh on each call. */
+   memoized on that segment (and the sort it completes at): a caret move or
+   a selection changes the zipper but not its source, and reuses the parse.
+   (Tutorial mode restitches its program on every calculate, caret moves
+   included.) A hit returns the earlier result as is, so ids minted during
+   completion (grout) are stable across caret moves rather than fresh on
+   each call. A Mod root completes and reads as a member list. */
 let of_semantic_source =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=16,
-    (seg: Segment.t) => {
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+    ((seg: Segment.t, sort: Sort.t)) => {
+      let result = CanonicalCompletion.complete_segment_deep(~sort, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       (
-        go_impl(~masks, result.completed_seg),
+        Sort.equal(sort, Mod)
+          ? go_mod_root_impl(~masks, result.completed_seg)
+          : go_impl(~masks, result.completed_seg),
         {
           source: seg,
           completed: result.completed_seg,
@@ -2232,10 +2285,10 @@ let of_semantic_source =
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
+   * old caret-sensitive missing-shard dump. A Mod root completes and
+   * reads as a member list; every other root at Exp. */
+  let sort = Sort.equal(root, Mod) ? Sort.Mod : Sort.Exp;
+  of_semantic_source((semantic_source(z), sort));
 };
 
 /* Keyed on the (zipper, root) pair. Memoizing the curried function on the
@@ -2243,9 +2296,7 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
    completion and MakeTerm (Tutorial's stitch does, on every calculate).
    Results are whole-program terms and maps, hence the small bound. This
    outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
+   caret-move win comes from of_semantic_source. */
 let from_zip_for_sem_with_completion = {
   let memo =
     Core.Memo.general(

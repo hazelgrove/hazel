@@ -44,6 +44,8 @@ let (suite, exit_with_test_status) =
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_Menhir.concave_marker_group,
+      Test_MegaCorpus.tests,
+      Test_ItemSpans.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
@@ -141,7 +143,9 @@ let (suite, exit_with_test_status) =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
+    @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
+    @ [Test_CompletionItems.tests]
+    @ [Test_ModuleCompletion.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();

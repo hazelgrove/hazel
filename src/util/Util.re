@@ -41,6 +41,7 @@ module API = API;
 module OpenRouter = OpenRouter;
 module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
+module Swept = Swept;
 
 // Used by [@deriving yojson]
 include Ppx_yojson_conv_lib.Yojson_conv.Primitives;

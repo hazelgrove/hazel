@@ -18,7 +18,11 @@
 
 (rule
  (alias runtest)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js
+  (glob_files programs/*.hz)
+  (glob_files %{project_root}/hazel-programs/mega/*.hz))
  (action
   (setenv
    IDB_STUB
@@ -30,7 +34,11 @@
 
 (rule
  (alias test-quick)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js
+  (glob_files programs/*.hz)
+  (glob_files %{project_root}/hazel-programs/mega/*.hz))
  (action
   (setenv
    IDB_STUB

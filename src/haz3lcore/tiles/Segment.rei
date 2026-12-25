@@ -60,6 +60,15 @@ let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
+/* the same pieces, by pointer */
+let ptr_eq: (t, t) => bool;
+/* a tile ending in an item's `in` */
+let is_in_tile: Piece.t => bool;
+/* the segment's items: slices ending at its top-level `in`s and `;`s */
+let top_items: t => list(t);
+/* the new segment with the old one's pieces where they are equal, and the
+   ids of the rest */
+let restore_identity_dirty: (t, t) => (t, Util.Id.Set.t);
 let map_deep: (t => t, Piece.segment) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
@@ -101,4 +110,3 @@ module SecondaryCollection: {
   /* [levels] receives every level read on the way */
   let collect: (~levels: levels, t) => secondary_map;
 };
-let ptr_eq: (t, t) => bool;
