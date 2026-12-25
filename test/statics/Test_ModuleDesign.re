@@ -713,6 +713,7 @@ let names_left_out = {
    written makes a module of its own, which is not the one it was made of, and what
    it leaves out is gone by every name. */
 let second_names_left_out = {
+  let wide = "type W = { let h : Int; let x : Int } in\nlet w : W = { let h = 1; let x = 2 } in\n";
   let m = "module M = { type T = (Int, Int); let h = 1; let x : T = (1, 2) } in\n";
   let s = "{ type T = (Int, Int); let x : T }";
   let not_bool = (at, ty) =>
@@ -781,6 +782,28 @@ let second_names_left_out = {
       Errors([
         "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }; to leave out its other members, write the signature at the module, e.g. (m : S)",
       ]),
+    ),
+    (
+      "in a module, for one with a wider signature",
+      wide
+      ++ "module M : { module J : { let x : Int }; let y : Int } =\n"
+      ++ "{ module I : W = w; module J = I; let y = I.h } in\n"
+      ++ "module K = M.J in\n(M.y, K.h)",
+      no_h("h"),
+    ),
+    (
+      "in a module, for one with a wider signature, as the program runs",
+      wide
+      ++ "module M : { module J : { let x : Int }; let y : Int } =\n"
+      ++ "{ module I : W = w; module J = I; let y = I.h } in\nM",
+      Runs("{ module J = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "for a module inside, whose type keeps its name",
+      "module M = { module P = { type T = Bool; let x : T = true; let h = 1 } } in\n"
+      ++ "module N : { module P : { type T = Bool; let x : T } } = M in\n"
+      ++ "module K = N in\n(K.P.x : Int)",
+      Errors(["K.P.x: Expecting type Int but got inconsistent type K.P.T"]),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
@@ -1156,6 +1179,8 @@ let beside_left_out =
         "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
         "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
         "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
+        "module M = { module P = { let h = 1; let x = 2; ? }$ } in module N : { module P : { let x : Int; ? } } = M in module K = N.P in K.h",
+        "module M : { module J : { let x : Int; ? } } = { module I = { let h = 1; let x = 2; ? }$; module J = I } in module K = M in K.J.h",
         "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
         "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
         "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
