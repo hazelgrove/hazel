@@ -1899,14 +1899,14 @@ module RuntimeSafeElaboration = {
     );
 
   let tests =
-    no_alias_in_any_elaboration
-    @ alias_tests
-    @ [
+    [
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
       unimplemented_builtin(~kind="a constant", "pi"),
-    ];
+    ]
+    @ no_alias_in_any_elaboration
+    @ alias_tests;
 };
 
 let tests = [
