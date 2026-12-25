@@ -45,8 +45,10 @@ type edit =
 let gen: QCheck.Gen.t(edit);
 let show: edit => string;
 
-/* If there is no place for the edit, one of a type or another number, and if
-   there is none for that either, the program as it is */
+/* If there is no place for an edit of a type, a label or a number in a
+   derivation term, one of another type or number. If there is none for that
+   either, or for any other edit, the program as it is: then a run differs from
+   the one before at most in its probes. */
 let apply: (edit, Exp.t) => Exp.t;
 
 /* Which probes a run has: on every expression and pattern, on a few, often a
