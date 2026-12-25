@@ -131,9 +131,11 @@ let cross_sort_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
    wrapped expression shares its ids with the item (a stray child's gets
    one derived from it), so the member keeps its outline row across
    parses */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
+let rec flatten_mod =
+        (~split=_ => true, m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) => List.concat_map(~f=mod_items_of_any, kids)
+  | MultiHole(kids) =>
+    split(m) ? List.concat_map(~f=mod_items_of_any(~split), kids) : [m]
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -144,9 +146,9 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | Invalid(_) => [m]
   }
 /* the module items of a term parsed where a module was expected */
-and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
+and mod_items_of_any = (~split, a: TermBase.Any.t): list(TermBase.Mod.t) =>
   switch (a) {
-  | Grammar.Mod(m) => flatten_mod(m)
+  | Grammar.Mod(m) => flatten_mod(~split, m)
   | Grammar.Exp(e) => [Mod.of_exp(e)]
   | (
       Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
@@ -2602,6 +2604,22 @@ module Incr = {
     go([], ps);
   };
 
+  /* A broken item is itself a MultiHole. Until the enclosing level is
+     composed we need that actual term, including its entry in the term
+     map. Split only on separators, as in [compose_members]. The final
+     module conversion can then flatten and wrap all other children. */
+  let is_sep = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => Tile.is_semi(t) && Sort.equal(t.sort, Sort.Mod)
+    | Grout({ shape: Concave, _ }) => true
+    | _ => false
+    };
+  let at_separator = (m: Mod.t) =>
+    Option.exists(
+      TermData.root_piece(Mod.rep_id(m), term_data^),
+      ~f=is_sep,
+    );
+
   /* a mod-item slice ending in `;` is nonconvex: the appended grout
      parses to a trailing EmptyHole item, dropped here. One opening with its
      separator, a missing `;`'s grout (a member line cut leaves it before
@@ -2626,6 +2644,7 @@ module Incr = {
         fresh(~masks, ~hooks, ~skel, ps, () =>
           Some(
             flatten_mod(
+              ~split=at_separator,
               mod_(unsorted(Mod, skel_of(~sort=Mod, level_of(ps)), ps)),
             ),
           )
@@ -3003,12 +3022,6 @@ module Incr = {
       : (Any.t, TermMap.t) => {
     let items = List.concat_map(~f=((_, e)) => e.f_mods, kids);
     let ends = List.concat_map(~f=((_, e)) => e.f_seps, kids);
-    let is_sep = (p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => Tile.is_semi(t) && Sort.equal(t.sort, Sort.Mod)
-      | Grout({ shape: Concave, _ }) => true
-      | _ => false
-      };
     let rec tree = (sk: Skel.t): seps =>
       switch (sk) {
       | Bin(l, root, r)

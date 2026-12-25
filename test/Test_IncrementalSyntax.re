@@ -184,9 +184,17 @@ let continuation = () => {
   check(int, "a joint parse, no fallback", before, MakeTerm.Incr.fell_back^);
 };
 
+let broken_member = () => {
+  let root = Sort.Mod;
+  let src = "let a 1";
+  let seg = CorpusUtil.typed_zipper(~root, src) |> Zipper.unselect_and_zip;
+  ignore(check_program(~root, src, seg));
+};
+
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("a broken member keeps its own term", `Quick, broken_member),
     test_case("a cut in a left operand", `Quick, continuation),
     test_case("projectors in different members", `Quick, member_projectors),
     test_case(
