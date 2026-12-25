@@ -383,6 +383,12 @@ let rec sides = (piece: Any.t): sides =>
     | Theorem(_)
     | ModuleExp(_) => prefix(Precedence.let_)
 
+    /* A negative literal is written with its minus and read as a negation,
+       so it groups as one: `(-5)(x)`, `-5:Int`, `- (-5)`. */
+    | Atom(Int(n)) when Bigint.(n < zero) => prefix(Precedence.neg)
+    | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
+    | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
+
     // Indivisible, or already surrounded
     | Atom(_)
     | Var(_)
@@ -408,7 +414,7 @@ let rec sides = (piece: Any.t): sides =>
     }
   | Pat(p) =>
     switch (p.term) {
-    /* A negative literal is written with its minus and read as a negation. */
+    /* as in an expression: `fun (-5)(x) -> 1` */
     | Atom(Int(n)) when Bigint.(n < zero) => prefix(Precedence.neg)
     | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
     | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
@@ -3955,10 +3961,32 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Not, id, [])] @ e);
-  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), e) =>
+  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), operand) =>
     let id = exp |> Exp.rep_id;
-    let+ e = go(e);
-    wrap(exp, [mk_form(UnaryMinus, id, [])] @ e);
+    let+ e = go(operand);
+    /* A negated literal is written as a negative literal prints, `-5`:
+       the reader takes either text as the negation, so a negative result
+       reads back to something that prints the same. Not before a literal
+       that is itself negative, whose `-` would join this one (`--5` is
+       one unknown operator before a `5`). */
+    let is_literal =
+      switch (operand.term) {
+      | Atom(Int(n)) => Bigint.(n >= zero)
+      | Atom(Float(f)) => !Float.ieee_negative(f)
+      | Atom(Nat(_)) => true
+      | Atom(SInt(n)) => n >= 0
+      | Atom(Bool(_) | String(_)) => false
+      /* Only numeric atoms have a signed spelling. Any other expression,
+         including a future prefix form, may start with an operator that
+         would merge with the minus, so keep the normal separator. */
+      | _ => false
+      };
+    wrap(
+      exp,
+      is_literal
+        ? list_append([mk_form(UnaryMinus, id, [])], e)
+        : [mk_form(UnaryMinus, id, [])] @ e,
+    );
   /* TODO: this isn't actually correct because we could the builtin
      could have been overriden in this scope; worth fixing when we fix
      closures. */
