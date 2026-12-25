@@ -129,6 +129,19 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
          ~f=
            fun
            | Grammar.Mod(m) => flatten_mod(m)
+           /* as as_mod_exp has it for an item between semicolons */
+           | Grammar.Exp({ term: EmptyHole, annotation }) => [
+               {
+                 term: EmptyHole,
+                 annotation,
+               },
+             ]
+           | Grammar.Exp({ term: Invalid(s), annotation }) => [
+               {
+                 term: Invalid(s),
+                 annotation,
+               },
+             ]
            | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
            | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
        )
