@@ -5,7 +5,11 @@ open Language;
 let parse_exp = (src: string): Exp.t =>
   switch (Haz3lcore.FastParse.of_text(~root=Exp, src)) {
   | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
-  | None => Alcotest.fail("the program does not parse: " ++ src)
+  | None =>
+    switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+    | Some(e) => e
+    | None => Alcotest.fail("the program does not parse: " ++ src)
+    }
   };
 
 /* The type of the use of `it` in [source], and the ctx there */
@@ -537,6 +541,21 @@ let shown_tests = [
     "The argument of a name that discards it, a type of a module by its second name",
     "type Tag(a) = Int in module A = { type T = Bool } in let (a : ?, it) = (module B = A in let p : ({ let x : Int }, Tag(B.T)) = ({ let x = 1 }, 1) in p) in it",
     "Tag(A.T)",
+  ),
+  shows(
+    "A second-name path inside proof_of leaving its scope",
+    "module A = { type T = Int; let x : T = 1 } in let it = (module B = A in let p : proof_of type U = B.T in 1 == 1 end = ? in p) in it",
+    "proof_of type U = A.T in 1 == 1 end",
+  ),
+  shows(
+    "A local module path inside proof_of leaving its scope",
+    "let it = (module B = { type T = Int; let x : T = 1 } in let p : proof_of type U = B.T in 1 == 1 end = ? in p) in module B = { type T = Bool } in it",
+    "proof_of type U = Int in 1 == 1 end",
+  ),
+  shows(
+    "A module bound inside proof_of is kept when an outer binding of its name ends",
+    "module A = { type T = Int } in let it = (module B = A in let p : proof_of module B = { type T = Bool } in type U = B.T in 1 == 1 end = ? in p) in it",
+    "proof_of module B = { type T = Bool } in type U = B.T in 1 == 1 end",
   ),
 ];
 

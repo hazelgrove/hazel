@@ -4662,13 +4662,16 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   };
 
 /* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
-   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
-   every scope: for a type that has none, as most do, this saves comparing the
-   contexts, which showed in the scaling check. */
+   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`, or
+   possibly inside a `ProofOf` expression (which [TypWalk.parts] does not
+   descend into). leave_scope runs at the end of every scope: for a type that
+   has none, as most do, this saves comparing the contexts, which showed in the
+   scaling check. */
 let has_projection: t => bool =
   somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
-    | ProdProjection(_) => true
+    | ProdProjection(_)
+    | ProofOf(_) => true
     /* No other form is one. */
     | _ => false
     }
@@ -4690,54 +4693,96 @@ let leave_scope =
              | ConstructorEntry(_)
              | LivelitEntry(_) => None,
          );
-    let escapes = path =>
-      Option.exists(long_path_root(path), ~f=root =>
-        List.mem(escaping, root, ~equal=TyVar.equal)
-        && !List.mem(keep, root, ~equal=TyVar.equal)
-      );
-    let visits = TypWalk.visits();
-    let rec go = ty =>
-      map_term(
-        ~f_typ=
-          (continue, ty) =>
-            TypWalk.visit(
-              visits,
-              ty,
-              () => {
-                let ty = map_names(~f=go, ty);
-                switch (term_of(ty)) {
-                | ProdProjection(_) when escapes(ty) =>
-                  let canonical = canonical_path(inner, ty);
-                  escapes(canonical)
-                    ? go(path_definition(inner, ty)) : canonical;
-                | ProdProjection(_)
-                | Unknown(_)
-                | Atom(_)
-                | DrvQuoteTy(_)
-                | Var(_)
-                | List(_)
-                | Arrow(_)
-                | Sum(_)
-                | Prod(_)
-                | Deferral
-                | Label(_)
-                | Parens(_)
-                | Projector(_)
-                | Rec(_)
-                | Poly(_)
-                | TypAbs(_)
-                | TypParamAp(_)
-                | TypTuple(_)
-                | ProofOf(_)
-                | ProdExtension(_)
-                | Sig(_)
-                | TypeMember(_) => continue(ty)
-                };
-              },
-            ),
-        ty,
-      );
-    go(ty);
+    let rec go = (keep, ty) => {
+      let escapes = path =>
+        Option.exists(long_path_root(path), ~f=root =>
+          List.mem(escaping, root, ~equal=TyVar.equal)
+          && !List.mem(keep, root, ~equal=TyVar.equal)
+        );
+      let visits = TypWalk.visits();
+      let rec walk = ty =>
+        map_term(
+          ~f_typ=
+            (continue, ty) =>
+              TypWalk.visit(
+                visits,
+                ty,
+                () => {
+                  let ty = map_names(~f=walk, ty);
+                  switch (term_of(ty)) {
+                  | ProdProjection(_) when escapes(ty) =>
+                    let canonical = canonical_path(inner, ty);
+                    escapes(canonical)
+                      ? walk(path_definition(inner, ty)) : canonical;
+                  | ProofOf(e) =>
+                    let f_typ = (bound: Ctx.t, ty) =>
+                      switch (bound.entries) {
+                      | [] => walk(ty)
+                      | entries =>
+                        let keep =
+                          List.fold(entries, ~init=keep, ~f=(keep, entry) =>
+                            switch (entry) {
+                            | Ctx.VarEntry({ name, _ })
+                            | TVarEntry({ name, _ }) => [name, ...keep]
+                            | ConstructorEntry(_)
+                            | LivelitEntry(_) => keep
+                            }
+                          );
+                        go(keep, ty);
+                      };
+                    let (_, rewrap) = unwrap(ty);
+                    ProofOf(
+                      map_types_in_exp(
+                        {
+                          f_typ,
+                          f_binder: (bound, tp) => keep_written(bound, tp),
+                          f_decl: (bound, tp, def) => {
+                            let (head, params) = head_and_params(tp);
+                            let bound_head =
+                              keep_written(bound, TPat.unwrap_parens(head));
+                            let bound_def =
+                              List.fold(
+                                params,
+                                ~init=bound_head,
+                                ~f=keep_written,
+                              );
+                            (bound_head, tp, f_typ(bound_def, def));
+                          },
+                        },
+                        Ctx.empty,
+                        e,
+                      ),
+                    )
+                    |> rewrap;
+                  | ProdProjection(_)
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Var(_)
+                  | List(_)
+                  | Arrow(_)
+                  | Sum(_)
+                  | Prod(_)
+                  | Deferral
+                  | Label(_)
+                  | Parens(_)
+                  | Projector(_)
+                  | Rec(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdExtension(_)
+                  | Sig(_)
+                  | TypeMember(_) => continue(ty)
+                  };
+                },
+              ),
+          ty,
+        );
+      walk(ty);
+    };
+    go(keep, ty);
   };
 
 let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
