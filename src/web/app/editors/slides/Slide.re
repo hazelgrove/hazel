@@ -1,0 +1,131 @@
+open Haz3lcore;
+open Util;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type code = {
+  editor: CellEditor.Model.t,
+  agent: Agent.Model.t,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type kind =
+  | Code(code)
+  | Drv(DerivationExerciseMode.Model.t);
+
+/* Lazy hydration: boot builds a full editor (parse + statics cache +
+   agent state) for the CURRENT slide only; every other slide is a
+   blank placeholder with [dormant] set, swapped for the real slide on
+   first switch (SlideStore.hydrate_current). SlideStore.save_slide refuses
+   to write a dormant placeholder over the stored slide. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = {
+  name: string,
+  kind,
+  dormant: bool,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type code_persistent = {
+  editor: option(CellEditor.Model.persistent),
+  agent: Agent.Persistent.t,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type kind_persistent =
+  | CodePersist(code_persistent)
+  | DrvPersist(DerivationExerciseMode.Model.persistent);
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type persistent = {
+  name: string,
+  kind: kind_persistent,
+};
+
+let persist = (s: t): persistent => {
+  switch (s.kind) {
+  | Code({ editor, agent }) =>
+    let current_zipper = editor.editor.editor.state.zipper;
+    let current_segment = Zipper.zip(current_zipper);
+    let original = Init.find_documentation_slide(s.name);
+    /* Originals are text-backed (committed .hz) and mint fresh ids on
+       every parse, so id-sensitive segment equality can never match;
+       compare by the text projection instead — FastParse loads the
+       text verbatim, so an unedited slide prints byte-identically
+       modulo the stored final newline (the writer's artifact, which
+       the print never carries). */
+    let unchanged =
+      switch (original) {
+      | None => false
+      | Some(pce) =>
+        String.equal(
+          MarkerParse.seg_to_text(
+            ~refractors=current_zipper.refractors.manuals,
+            current_segment,
+          ),
+          Util.StringUtil.strip_final_newline(
+            pce.editor.zipper.backup_text,
+          ),
+        )
+      };
+    let editor_persist =
+      if (unchanged) {
+        None;
+      } else {
+        Some(CellEditor.Model.persist(editor));
+      };
+    {
+      name: s.name,
+      kind:
+        CodePersist({
+          editor: editor_persist,
+          agent: Agent.Persistent.persist(agent),
+        }),
+    };
+  | Drv(m) => {
+      name: s.name,
+      kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
+    }
+  };
+};
+
+let mk_code = (~name, ~editor, ()): t => {
+  name,
+  kind:
+    Code({
+      editor,
+      agent: Agent.Utils.init(),
+    }),
+  dormant: false,
+};
+
+let blank_code = (name: string): t =>
+  mk_code(
+    ~name,
+    ~editor=CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
+    (),
+  );
+
+let dormant_code = (name: string): t => {
+  ...blank_code(name),
+  dormant: true,
+};
+
+let mk_drv = (~settings, name: string, spec: DerivationExercise.spec): t => {
+  name,
+  kind:
+    Drv(
+      DerivationExerciseMode.Model.of_spec(
+        ~settings,
+        ~instructor_mode=false,
+        spec,
+      ),
+    ),
+  dormant: false,
+};
+
+let blank_drv = (~settings, name: string): t =>
+  mk_drv(
+    ~settings,
+    name,
+    DerivationExercise.blank_spec(~title=name, ~module_name=name),
+  );
