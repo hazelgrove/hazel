@@ -270,6 +270,16 @@ let tests = (
     same("a label after a comma", ~min_segment_size=1, "a = 1 , b = 2 , c "),
     same("no label after an operator", ~min_segment_size=1, "1 + a = 2 , b "),
     same("no label after a minus sign", ~min_segment_size=1, "- a\n= "),
+    same(
+      "no label after a minus sign before a refractor on =",
+      ~min_segment_size=1,
+      "- a ^^probe( = ) ",
+    ),
+    same(
+      "no label after a minus sign on a refractor before =",
+      ~min_segment_size=1,
+      "- ^^probe( a ) = 1 ",
+    ),
     same("no label after an operand", ~min_segment_size=1, "a b = 1 "),
     same("a label after a dot", ~min_segment_size=1, "a . b = 1 + c . d "),
     Alcotest.test_case("a long sum of names is cut", `Quick, () =>

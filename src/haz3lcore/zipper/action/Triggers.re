@@ -124,6 +124,11 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
 let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
   Tile.arity(nt) == 1 && is_invoke_tok(Tile.token(nt, 0));
 
+/* A `^^probe` or the like, which goes when what it is applied to is complete:
+   see expand_projector. */
+let is_refractor_invoke: Tile.t => bool =
+  is_invoke_tile(is_refractor_trigger);
+
 /* Put `seg` in place of the last pieces left of the caret, of which `l` is what
  * stays. */
 let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
@@ -144,7 +149,7 @@ let expand_projector = (z: t): option(t) => {
         Some([Piece.mk_grout(Convex)])
       | _ => None
       };
-    if (is_invoke_tile(is_refractor_trigger, nt)) {
+    if (is_refractor_invoke(nt)) {
       let (kind, model) =
         Option.value_or_thunk(
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
