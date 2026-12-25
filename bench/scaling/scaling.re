@@ -279,12 +279,18 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     ...EditorWork.settings,
     probe_all: family.probed,
   };
-  let eval_info = (cached: CachedStatics.t) =>
+  /* As for a program: what is dynamic (a result, a step) gets no probes. */
+  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+  let eval_info = (cached: CachedStatics.t) => {
+    if (family.probed && Id.Map.is_empty(cached.targets)) {
+      failwith("scaling: nothing is probed in " ++ family.name);
+    };
     EvalInfo.of_info_map(
       ~probe_all=family.probed,
       ~targets=cached.targets,
       cached.info_map,
     );
+  };
   let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
     snd(
       Evaluator.evaluate(
@@ -306,7 +312,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
     count(() => {
-      let cached = EditorWork.statics(~settings, zipper);
+      let cached = statics_of(zipper);
       (cached, eval_info(cached));
     });
   let (state, eval) = count(() => evaluate(info, cached));
@@ -327,7 +333,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let (edited, edit) =
     count(() => {
       let model = update(~settings, Insert("1"), cached, model);
-      let statics = EditorWork.statics(~settings, model.state.zipper);
+      let statics = statics_of(model.state.zipper);
       ignore(calculate(~settings, ~is_edited=true, statics, model));
       statics;
     });
