@@ -604,6 +604,10 @@ let wrong_in = (z: ZipperBase.t, target: Piece.t): option(string) => {
           && same(Old.restore(seg, old_out), restored),
         ),
         (
+          "the segment itself from restore when nothing changed",
+          has_shared_ids || !same(seg, old_out) || phys_equal(seg, restored),
+        ),
+        (
           "objects kept by restore",
           /* It finds a piece by its id, which the parts of a tile that the
              selection cuts have in common. */
