@@ -12,7 +12,7 @@ module Model = {
     | RewritesOpen({
         editor: CodeEditable.Model.t,
         cached_exp: Calc.saved(Exp.t),
-        cached_result: option(bool),
+        cached_result: option(RewriteChecker.result),
       })
     | NoneOpen;
 
@@ -56,7 +56,7 @@ module Update = {
   type t =
     | ToggleAxioms
     | ProposeRewrite
-    | UpdateResult(bool)
+    | UpdateResult(RewriteChecker.result)
     | RewriteEditorAction(CodeEditable.Update.t)
     | AxiomBoxAction(AxiomsBox.Update.t);
 
@@ -636,7 +636,7 @@ module View = {
                       ]
                       @ {
                         switch (cached_result) {
-                        | Some(true) => [
+                        | Some(Valid) => [
                             Node.text("Valid"),
                             Widgets.button(
                               ~clss=["proof-button"],
@@ -656,10 +656,8 @@ module View = {
                               )
                             ),
                           ]
-                        | Some(false) => [
-                            Node.text(
-                              "Algebra can't show that these are equal",
-                            ),
+                        | Some(Refused(reason)) => [
+                            Node.text(RewriteChecker.refusal_message(reason)),
                           ]
                         | None => [
                             Widgets.button(

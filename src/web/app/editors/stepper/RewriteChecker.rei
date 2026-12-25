@@ -1,5 +1,20 @@
 open Language;
 
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type refusal =
+  | UnknownType
+  | Float
+  | HasHole
+  | TooLarge
+  | NotEqual;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type result =
+  | Valid
+  | Refused(refusal);
+
+let refusal_message: refusal => string;
+
 /* Whether an algebra step may replace `from_`, a part of `goal`, by `to_`.
    `ctx` is the context of the goal, whose variables stand for values.
 
@@ -15,4 +30,4 @@ open Language;
    - an operand whose type is not known: `x + 0` fails on a string `x`;
    - an operand with a hole in it, as two holes can be filled differently. */
 let check_rewrite:
-  (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t) => bool;
+  (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t) => result;

@@ -2,6 +2,27 @@ open Util;
 open Language;
 open OptUtil.Syntax;
 
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type refusal =
+  | UnknownType
+  | Float
+  | HasHole
+  | TooLarge
+  | NotEqual;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type result =
+  | Valid
+  | Refused(refusal);
+
+let refusal_message =
+  fun
+  | UnknownType => "An operand has no known type (add a type annotation, e.g. : Int)"
+  | Float => "Algebra does not support Float (floating-point arithmetic rounds)"
+  | HasHole => "Algebra cannot rewrite expressions with holes"
+  | TooLarge => "Expression is too large for algebra to expand"
+  | NotEqual => "Algebra can't show that these are equal";
+
 let has_hole = (e: Exp.t): bool => {
   let found = ref(false);
   let _ =
@@ -191,65 +212,85 @@ let read_side =
       ~number: Exp.t => int,
       e: Exp.t,
     )
-    : option(side) => {
+    : Stdlib.result(side, refusal) => {
+  let (let*) = (r, f) => Result.bind(r, ~f);
+  let (let+) = (r, f) => Result.map(r, ~f);
   let partial = ref(Int.Set.empty);
-  let is_number = (e: Exp.t): bool =>
-    typ_of(info_map, e)
-    |> Option.exists(~f=ty =>
-         switch (Typ.term_of(ty)) {
-         | Atom(cls') => Atom.equal_cls(cls, cls')
-         /* Whatever the form, it is not the type asked for. */
-         | _ => false
-         }
-       );
-  let opaque = (e: Exp.t): option(Polynomial.t) =>
+  let check_number = (e: Exp.t): Stdlib.result(unit, refusal) =>
+    switch (Exp.term_of(Exp.strip_wrappers(e))) {
+    | EmptyHole
+    | MultiHole(_)
+    | Invalid(_) => Error(HasHole)
+    /* Any other form is checked by its type below. */
+    | _ =>
+      switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+      | None => Error(NotEqual)
+      | Some(info) =>
+        if (!Typ.is_consistent(info.ctx, info.syn_ty, info.ana)) {
+          switch (Typ.term_of(Typ.normalize(info.ctx, info.syn_ty))) {
+          | Atom(Float) => Error(Float)
+          /* Any other mismatch is not a valid operand of the requested class. */
+          | _ => Error(NotEqual)
+          };
+        } else {
+          switch (Typ.term_of(Typ.normalize(info.ctx, info.elab_syn_ty))) {
+          | Atom(cls') when Atom.equal_cls(cls, cls') => Ok()
+          | Atom(Float) => Error(Float)
+          | Unknown(_) => Error(UnknownType)
+          /* Whatever the form, it is not the type asked for. */
+          | _ => Error(NotEqual)
+          };
+        }
+      }
+    };
+  let is_number = (e: Exp.t): bool => Result.is_ok(check_number(e));
+  let opaque = (e: Exp.t): Stdlib.result(Polynomial.t, refusal) =>
     if (has_hole(e)) {
-      None;
+      Error(HasHole);
     } else {
       let n = number(strip_idle_ascriptions(info_map, e));
       partial := Set.add(partial^, n);
-      Some(Polynomial.unknown(n));
+      Ok(Polynomial.unknown(n));
     };
-  let rec read = (e: Exp.t): option(Polynomial.t) =>
-    if (!is_number(e)) {
-      None;
-    } else {
-      switch (Exp.term_of(e)) {
-      | Atom(Int(n) | Nat(n)) => Some(Polynomial.const(n))
-      | Atom(SInt(n)) => Some(Polynomial.const(Bigint.of_int(n)))
-      | Var(x) when is_value(e, x) => Some(Polynomial.unknown(number(e)))
-      | Parens(e)
-      | Projector(_, e) => read(e)
-      | Asc(e, _) when is_number(e) => read(e)
-      | UnOp(Int(Minus) | SInt(Minus), e) =>
-        let+ p = read(e);
-        Polynomial.neg(p);
-      | BinOp(Int(Plus) | SInt(Plus) | Nat(Plus), a, b) =>
-        let* p = read(a);
-        let+ q = read(b);
-        Polynomial.add(p, q);
-      | BinOp(Int(Minus) | SInt(Minus), a, b) =>
-        let* p = read(a);
-        let+ q = read(b);
-        Polynomial.sub(p, q);
-      | BinOp(Int(Times) | SInt(Times) | Nat(Times), a, b) =>
-        let* p = read(a);
-        let* q = read(b);
-        Polynomial.mul(p, q);
-      | BinOp(Int(Power) | SInt(Power) | Nat(Power), a, b) =>
-        let* p = read(a);
-        let* q = read(b);
-        switch (Polynomial.to_const(q)) {
-        | Some(n) when Bigint.(n >= zero) => Polynomial.pow(p, n)
-        /* Not a polynomial, or always a failure. */
-        | Some(_)
-        | None => opaque(e)
-        };
-      /* Sound for any form, also one added later: an opaque operand is equal
-         only to itself, and may have no value. */
-      | _ => opaque(e)
+  let rec read = (e: Exp.t): Stdlib.result(Polynomial.t, refusal) => {
+    let* () = check_number(e);
+    switch (Exp.term_of(e)) {
+    | Atom(Int(n) | Nat(n)) => Ok(Polynomial.const(n))
+    | Atom(SInt(n)) => Ok(Polynomial.const(Bigint.of_int(n)))
+    | Var(x) when is_value(e, x) => Ok(Polynomial.unknown(number(e)))
+    | Parens(e)
+    | Projector(_, e) => read(e)
+    | Asc(e, _) when is_number(e) => read(e)
+    | UnOp(Int(Minus) | SInt(Minus), e) =>
+      let+ p = read(e);
+      Polynomial.neg(p);
+    | BinOp(Int(Plus) | SInt(Plus) | Nat(Plus), a, b) =>
+      let* p = read(a);
+      let+ q = read(b);
+      Polynomial.add(p, q);
+    | BinOp(Int(Minus) | SInt(Minus), a, b) =>
+      let* p = read(a);
+      let+ q = read(b);
+      Polynomial.sub(p, q);
+    | BinOp(Int(Times) | SInt(Times) | Nat(Times), a, b) =>
+      let* p = read(a);
+      let* q = read(b);
+      Result.of_option(Polynomial.mul(p, q), ~error=TooLarge);
+    | BinOp(Int(Power) | SInt(Power) | Nat(Power), a, b) =>
+      let* p = read(a);
+      let* q = read(b);
+      switch (Polynomial.to_const(q)) {
+      | Some(n) when Bigint.(n >= zero) =>
+        Result.of_option(Polynomial.pow(p, n), ~error=TooLarge)
+      /* Not a polynomial, or always a failure. */
+      | Some(_)
+      | None => opaque(e)
       };
+    /* Sound for any form, also one added later: an opaque operand is equal
+       only to itself, and may have no value. */
+    | _ => opaque(e)
     };
+  };
   let+ polynomial = read(e);
   {
     polynomial,
@@ -258,13 +299,13 @@ let read_side =
 };
 
 let check_rewrite =
-    (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t): bool => {
+    (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t): result => {
   let statics = (ctx, e) => Statics.mk(CoreSettings.on, ctx, e) |> fst;
   let goal_ctx = SemanticCtx.get_ctx(ctx);
-  let accepted = {
-    /* The scope `from_` is in, where `to_` will be too. */
-    let* scope =
-      Statics.Map.ctx_of(Exp.rep_id(from_), statics(goal_ctx, goal));
+  /* The scope `from_` is in, where `to_` will be too. */
+  switch (Statics.Map.ctx_of(Exp.rep_id(from_), statics(goal_ctx, goal))) {
+  | None => Refused(NotEqual)
+  | Some(scope) =>
     /* A variable bound inside the goal, by a `fun` say, need not stand for a
        value: evaluation goes on past an argument that failed. */
     let is_value = (info_map, e, x) => {
@@ -277,20 +318,49 @@ let check_rewrite =
       && Option.equal(Id.equal, binder_here, binder(goal_ctx));
     };
     let number = numbering();
-    let read = (cls, e) => {
-      /* The body of a function unrolled twice has the same ids twice. */
-      let e = Exp.replace_all_ids(e);
-      let info_map = statics(scope, e);
-      read_side(~info_map, ~cls, ~is_value=is_value(info_map), ~number, e);
+    /* The body of a function unrolled twice has the same ids twice. */
+    let from_ = Exp.replace_all_ids(from_);
+    let to_ = Exp.replace_all_ids(to_);
+    let from_info = statics(scope, from_);
+    let to_info = statics(scope, to_);
+    let number_cls = (info_map, e) =>
+      switch (typ_of(info_map, e)) {
+      | Some(ty) =>
+        switch (Typ.term_of(ty)) {
+        | Atom((Int | SInt | Nat) as cls) => Some(cls)
+        /* Other types are not supported polynomial rings. */
+        | _ => None
+        }
+      | None => None
+      };
+    let cls =
+      switch (number_cls(from_info, from_), number_cls(to_info, to_)) {
+      | (Some(cls), _)
+      | (None, Some(cls)) => cls
+      | (None, None) => Atom.Int
+      };
+    switch (
+      read_side(
+        ~info_map=from_info,
+        ~cls,
+        ~is_value=is_value(from_info),
+        ~number,
+        from_,
+      ),
+      read_side(
+        ~info_map=to_info,
+        ~cls,
+        ~is_value=is_value(to_info),
+        ~number,
+        to_,
+      ),
+    ) {
+    | (Ok(from_), Ok(to_)) =>
+      Polynomial.equal(from_.polynomial, to_.polynomial)
+      && Set.equal(from_.partial, to_.partial)
+        ? Valid : Refused(NotEqual)
+    | (Error(reason), _)
+    | (Ok(_), Error(reason)) => Refused(reason)
     };
-    List.find_map([Int, SInt, Nat]: list(Atom.cls), ~f=cls =>
-      Option.both(read(cls, from_), read(cls, to_))
-    );
-  };
-  switch (accepted) {
-  | Some((from_, to_)) =>
-    Polynomial.equal(from_.polynomial, to_.polynomial)
-    && Set.equal(from_.partial, to_.partial)
-  | None => false
   };
 };

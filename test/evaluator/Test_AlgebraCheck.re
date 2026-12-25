@@ -57,7 +57,8 @@ let sides = (goal: Exp.t): (Exp.t, Exp.t) =>
 
 /* Whether the left side of the theorem `binders lhs == rhs` may be replaced
    by the right side, as typed in by hand. */
-let accepts = (~defs="", ~binders, ~eq="==", lhs, rhs): bool => {
+let check_sides =
+    (~defs="", ~binders, ~eq="==", lhs, rhs): Web.RewriteChecker.result => {
   let { ctx, goal } =
     theorem_of(
       Printf.sprintf(
@@ -76,6 +77,12 @@ let accepts = (~defs="", ~binders, ~eq="==", lhs, rhs): bool => {
     ~to_=typed_in(ctx, rhs),
   );
 };
+
+let accepts = (~defs="", ~binders, ~eq="==", lhs, rhs): bool =>
+  switch (check_sides(~defs, ~binders, ~eq, lhs, rhs)) {
+  | Valid => true
+  | Refused(_) => false
+  };
 
 let ints = "forall a : Int -> forall b : Int -> forall i : Int -> ";
 
@@ -296,7 +303,12 @@ let check_arith = (ctx, (lhs, rhs)) => {
     typed_in(ctx, Arith.show(rhs)),
   );
   let goal = Exp.fresh(BinOp(Poly(Equals), from_, to_));
-  (Web.RewriteChecker.check_rewrite(~ctx, ~goal, ~from_, ~to_), from_, to_);
+  let is_accepted =
+    switch (Web.RewriteChecker.check_rewrite(~ctx, ~goal, ~from_, ~to_)) {
+    | Valid => true
+    | Refused(_) => false
+    };
+  (is_accepted, from_, to_);
 };
 
 type outcome =
@@ -537,6 +549,50 @@ let tests = (
       "a polynomial too large to multiply out is refused",
       false,
       [("(a + b + i + 1) ** 900", "(1 + a + b + i) ** 900")],
+    ),
+    test_case(
+      "refusals report their reason",
+      `Quick,
+      () => {
+        let result_typ =
+          testable(
+            Fmt.of_to_string(Web.RewriteChecker.show_result),
+            Web.RewriteChecker.equal_result,
+          );
+        let check_reason = (~defs=?, ~binders=ints, ~eq=?, lhs, rhs, expected) =>
+          check(
+            result_typ,
+            lhs ++ " to " ++ rhs,
+            expected,
+            check_sides(~defs?, ~binders, ~eq?, lhs, rhs),
+          );
+        check_reason(
+          ~binders="forall n -> ",
+          "n + 0",
+          "n",
+          Refused(UnknownType),
+        );
+        check_reason(
+          ~binders="forall x : Float -> ",
+          ~eq="==.",
+          "x +. 0.0",
+          "x",
+          Refused(Float),
+        );
+        check_reason(
+          ~defs="let f = fun x : Int -> 10 / x in",
+          "a + f(?)",
+          "f(?) + a",
+          Refused(HasHole),
+        );
+        check_reason("a + 0", "?", Refused(HasHole));
+        check_reason(
+          "(a + b + i + 1) ** 900",
+          "(1 + a + b + i) ** 900",
+          Refused(TooLarge),
+        );
+        check_reason("a + a", "3 * a", Refused(NotEqual));
+      },
     ),
     step_case(
       "an algebra step replaces one side by the other",
