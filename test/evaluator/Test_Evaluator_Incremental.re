@@ -1828,6 +1828,30 @@ non_negative(5)|},
   );
 };
 
+/* A function that calls itself through a cast partial application: each call
+ * runs in a frame of its own, and none is given another's result. */
+let test_recursion_through_cast_partial_application = () => {
+  let exp =
+    parse_exp(
+      "let f : (Int, Int) -> Int = fun (a, n) -> if n < 1 then a else (let g : Int -> Int = f(a + n, _) in g(n - 1) * 2 + g(0)) in f(10, 3) + f(20, 2)",
+    );
+  let (_, _, prev) = eval_incr(exp);
+  List.iter(
+    [(10, 11), (3, 4), (20, 21), (2, 5)],
+    ~f=((from, to_)) => {
+      let edited = replace_int_lit(~from, ~to_, exp);
+      let (expected, _, _) = eval_incr(edited);
+      let (result, _, _) = eval_incr(~prev, edited);
+      check(
+        dhexp_typ,
+        Printf.sprintf("%d becomes %d", from, to_),
+        expected,
+        result,
+      );
+    },
+  );
+};
+
 /* So is a constructor that is bound to a name, at type arguments or not. */
 let test_cast_constructor_reuse = () =>
   List.iter(
@@ -2611,6 +2635,11 @@ let tests = (
       "Calling an annotated partial application does not re-evaluate it",
       `Quick,
       test_annotated_partial_application_no_reeval,
+    ),
+    test_case(
+      "Recursion through a cast partial application",
+      `Quick,
+      test_recursion_through_cast_partial_application,
     ),
     test_case(
       "What uses a constructor bound to a name is reused",
