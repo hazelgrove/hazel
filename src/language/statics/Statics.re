@@ -3108,8 +3108,7 @@ and uexp_to_info_map =
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
          the expansion's inner tuple, once on the Module expression). */
-      let lowered =
-        ModuleHelpers.lower(~ana, ~module_exp_id=Exp.rep_id(uexp), items);
+      let lowered = ModuleHelpers.lower(~ana, items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
@@ -3132,9 +3131,9 @@ and uexp_to_info_map =
         );
       /* In the program this id is that of the tuple which closes the module
          (module_elab). So the Info there also has the names that the tuple
-         reads, the members. And a probe on the module samples there what the
-         module reads from around it: that counts for the items too, which
-         the tuple is inside of. */
+         reads, the members. And a probe on the module samples there, with
+         what the module reads from around it: both count for the items too,
+         which the tuple is inside of. */
       let members =
         lowered.value_exports
         |> List.map(~f=({ name, pat }: ModuleHelpers.value_export) =>
@@ -3145,13 +3144,12 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
-      let with_names = (names, ids, m) =>
-        in_program(~co_ctx=own => CoCtx.union([own, names]), ids, m);
       let m =
         m
-        |> with_names(members, ids)
-        |> with_names(
-             expanded_info.co_ctx,
+        |> in_program(~co_ctx=free => CoCtx.union([free, members]), ids)
+        |> in_program(
+             ~co_ctx=own => CoCtx.union([own, expanded_info.co_ctx]),
+             ~more_probe_targets=info.probe_targets,
              List.map(items, ~f=IdTagged.rep_id),
            );
       (info, elab, m);
