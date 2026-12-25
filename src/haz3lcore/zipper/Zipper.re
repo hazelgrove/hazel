@@ -325,10 +325,11 @@ let refresh_ids = (z: t): t => {
     );
   {
     ...unzip(~direction=Left, seg),
-    refractors: {
-      ...Refractor.init,
-      manuals,
-    },
+    refractors:
+      Refractor.for_serialization({
+        ...z.refractors,
+        manuals,
+      }),
   };
 };
 
