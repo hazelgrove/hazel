@@ -143,10 +143,10 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
       Repeat,
       Prod([Labeled(_, { term: Label(label), _ }, t), ..._] as fields),
     ) =>
-    with_term(Prod(fields @ [labeled(label, Typ.fresh(t.term))]))
+    with_term(Prod(fields @ [labeled(label, Exp.replace_all_ids_typ(t))]))
   | (Repeat, Sum([Variant(name, _, t), ..._] as variants)) =>
     let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
-    let t = Option.map(t, ~f=(t: Typ.t) => Typ.fresh(t.term));
+    let t = Option.map(t, ~f=Exp.replace_all_ids_typ(_));
     with_term(Sum(variants @ [Variant(name, ann, t)]));
   /* The other types have no parts to change so. */
   | (Drop_labels | Rename_labels | Reverse | Repeat, _) => None
@@ -229,12 +229,12 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
     | ProdProjection({ term: Var(m), _ }, label) =>
-      List.find_map(types^, ~f=(((m', name), { term, _ }: Typ.t)) =>
+      List.find_map(types^, ~f=(((m', name), meant)) =>
         String.equal(TyVar.written(m), m')
         && Option.equal(String.equal, Label.name(label), Some(name))
           ? Some({
               ...t,
-              term,
+              term: Exp.replace_all_ids_typ(meant).term,
             })
           : None
       )

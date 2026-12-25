@@ -45,12 +45,54 @@ let is_type_of_outer_module = () => {
   List.is_empty(Statics.Map.error_ids(info_map));
 };
 
+/* Two types with one id would have one entry in the statics. */
+let test_edited_ids = () =>
+  List.iter(
+    [
+      (
+        "module M = { type T = (Int, [Int]) } in ((1, [2]) : M.T)",
+        ProgramEdits.Spell_out(0),
+      ),
+      ("(1 : (a=[Int]))", ProgramEdits.Type(0, Repeat, Any_type)),
+      (
+        "type S = + A([Int]) + B in 1",
+        ProgramEdits.Type(0, Repeat, Any_type),
+      ),
+    ],
+    ~f=((src, edit)) => {
+      let exp = AtOnce.exp(src);
+      let edited = ProgramEdits.apply(edit, exp);
+      let ids = ref([]);
+      let note = (continue, t: Typ.t) => {
+        ids := [Typ.rep_id(t), ...ids^];
+        continue(t);
+      };
+      ignore(Exp.map_term(~f_typ=note, edited));
+      let what = src ++ ", " ++ ProgramEdits.show(edit);
+      Alcotest.(check(bool))(
+        what ++ ": is edited",
+        true,
+        !Exp.fast_equal_with_annotations(exp, edited),
+      );
+      Alcotest.(check(bool))(
+        what ++ ": has an id twice",
+        false,
+        List.contains_dup(ids^, ~compare=Id.compare),
+      );
+    },
+  );
+
 let tests = (
   "Programs",
   [
     Test_Evaluator_Prelude.known_fault(
       "the type of a module, expected where another module has its name",
       is_type_of_outer_module,
+    ),
+    Alcotest.test_case(
+      "What an edit writes has ids of its own",
+      `Quick,
+      test_edited_ids,
     ),
     ...promise_law,
   ],
