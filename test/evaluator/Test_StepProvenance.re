@@ -9,29 +9,24 @@ open Transition;
  * fast_copy) and thereby CONTINUE an observation span (the delegation
  * law in Evaluator.eval_3_record_probe_sample). */
 
-let is_proper = (k: step_kind): bool =>
-  switch (provenance_of_kind(k)) {
-  | Proper => true
-  | Administrative(_) => false
-  };
+let provenance =
+  testable(pp_provenance, (a: provenance, b) => Poly.equal(a, b));
 
-let may_delegate = (k: step_kind): bool =>
-  switch (provenance_of_kind(k)) {
-  | Administrative({ may_delegate }) => may_delegate
-  | Proper => false
-  };
+let are = (expected, kinds, ()) =>
+  List.iter(kinds, ~f=k =>
+    check(provenance, show_step_kind(k), expected, provenance_of_kind(k))
+  );
 
 let tests = (
   "StepProvenance",
   [
-    test_case("Real computation steps are Proper", `Quick, () => {
-      List.iter(
-        ~f=
-          k =>
-            check(bool, show_step_kind(k) ++ " proper", true, is_proper(k)),
+    test_case(
+      "Real computation steps are Proper",
+      `Quick,
+      are(
+        Proper,
         [
           FunAp,
-          DeferredAp,
           TypFunAp,
           BuiltinAp("string_length"),
           LetBind("x"),
@@ -42,26 +37,13 @@ let tests = (
           VarLookup,
           FixUnwrap,
         ],
-      )
-    }),
+      ),
+    ),
     test_case(
-      "Bookkeeping steps are Administrative and non-delegating", `Quick, () => {
-      List.iter(
-        ~f=
-          k => {
-            check(
-              bool,
-              show_step_kind(k) ++ " administrative",
-              false,
-              is_proper(k),
-            );
-            check(
-              bool,
-              show_step_kind(k) ++ " non-delegating",
-              false,
-              may_delegate(k),
-            );
-          },
+      "Bookkeeping steps are Administrative and evaluate nothing again",
+      `Quick,
+      are(
+        Administrative(Nothing),
         [
           WrapClosure,
           FixClosure,
@@ -71,46 +53,19 @@ let tests = (
           RemoveParens,
           RemoveExplicitNonlabel,
         ],
-      )
-    }),
+      ),
+    ),
+    /* Any other rule that starts rebuilding redexes under preserved ids must
+     * either join these two classes or stop preserving ids. */
     test_case(
-      "Cast/ascription steps are the delegating class",
+      "An ascription rebuilds its redex",
       `Quick,
-      () => {
-        List.iter(
-          ~f=
-            k =>
-              check(
-                bool,
-                show_step_kind(k) ++ " may delegate",
-                true,
-                may_delegate(k),
-              ),
-          [Ascription, AscriptionAp],
-        );
-        /* The delegating class is exactly the ascription family: any rule
-         * that starts rebuilding redexes under preserved ids outside it
-         * must either join the class or stop preserving ids. */
-        check(
-          bool,
-          "no delegating kinds outside the ascription family",
-          false,
-          List.exists(
-            ~f=may_delegate,
-            [
-              FunAp,
-              DeferredAp,
-              WrapClosure,
-              FixClosure,
-              FixUnwrap,
-              CompleteClosure,
-              RemoveParens,
-              CaseApply,
-              VarLookup,
-            ],
-          ),
-        );
-      },
+      are(Administrative(Redex), [Ascription]),
+    ),
+    test_case(
+      "A call completed or cast rebuilds its redex, with its operands",
+      `Quick,
+      are(Administrative(Redex_and_operands), [DeferredAp, AscriptionAp]),
     ),
   ],
 );

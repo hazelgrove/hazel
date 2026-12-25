@@ -27,7 +27,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   let probe_ids = probe_ids^;
   let (info_map, elab) = Statics.mk(~probe_ids, CoreSettings.on, ctx, term);
   let eval_info =
-    EvalInfo.of_info_map(~probe_all=false, ~targets=Id.Map.empty, info_map);
+    EvalInfo.of_info_map(
+      ~probe_all=false,
+      ~targets=Id.Map.empty,
+      ~pinned=None,
+      info_map,
+    );
   let found = ref([]);
   let differs = (id, e: Exp.t, what) =>
     found :=
@@ -40,17 +45,13 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         ),
         ...found^,
       ];
-  let ids_of = (targets: EvalInfo.probe_targets) => {
+  let ids_of = ({ own: { probe_ids }, _ }: EvalInfo.probing) => {
     let ids = ref(Id.Set.empty);
     let note = ((id, _)) => {
       ids := Id.Set.add(ids^, id);
       Sexplib.Sexp.Atom("");
     };
-    switch (targets) {
-    | ProbeAll({ probe_ids })
-    | ProbeTargets({ probe_ids }) =>
-      ignore(MerkleSet.sexp_of_t(note, probe_ids))
-    };
+    ignore(MerkleSet.sexp_of_t(note, probe_ids));
     ids^;
   };
   /* The probes inside the expression being walked, so far */
@@ -95,7 +96,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         : with_captures;
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
-    | Some({ program_term, co_ctx, probe_targets }) =>
+    | Some({ program_term, co_ctx, probing }) =>
       if (!Exp.fast_equal_with_annotations(program_term, e)) {
         differs(
           id,
@@ -118,7 +119,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
           "Names not in the co_ctx: " ++ String.concat(~sep=", ", missing),
         );
       };
-      let ids = ids_of(probe_targets);
+      let ids = ids_of(probing);
       let missing =
         List.filter(Id.Set.to_list(probes), ~f=id => !Id.Set.mem(ids, id));
       if (!List.is_empty(missing)) {

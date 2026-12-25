@@ -64,7 +64,6 @@ module Settings: {
 };
 type probe_ctx = {
   id: Language.Id.t,
-  ap_id: option(Language.Id.t),
   statics: Language.Statics.Info.t,
   settings: Settings.settings,
   dynamics: Language.Dynamics.Info.t,
@@ -108,16 +107,11 @@ module DrawerHeight: {
   let compute: ProjectorBase.info => int;
 };
 let cursor_clss:
-  (
-    ~settings: Settings.settings,
-    ~ap_id: option(Util.Id.t),
-    Language.Dynamics.Info.t,
-    Language.Sample.t
-  ) =>
+  (~settings: Settings.settings, Language.Shown.t, Language.Sample.t) =>
   list(string);
 module Debug: {
   let stack: Language.CallStack.t => string;
-  let str: (~ap_id: option(Language.Id.t), Language.Sample.t) => string;
+  let str: Language.Sample.t => string;
 };
 /* The variable each argument of the indicated call is, if it is one */
 let get_arg_var_info: Language.Statics.Info.t => list(option(string));
@@ -127,9 +121,9 @@ let get_arg_var_info: Language.Statics.Info.t => list(option(string));
 let call_arg_row:
   (~var_info: option(string), Language.TupleEntry.t(Language.Exp.t)) =>
   (option(string), Language.Exp.t);
-/* The pin on the call that produced the sample, if any did. */
-let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
-let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
+/* What P does with a sample: pin the call that it is the result of, on the line
+   of a call, or else the call that produced it, or unpin it. */
+let pin: Language.Sample.t => option(ProjectorBase.external_action);
 module ValueState: {
   let mousedown:
     ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
@@ -142,6 +136,9 @@ module ResizeCursor: {
 };
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
+/* Where an arrow goes, 1 for left and -1 for right: to the next sample on the
+   line, or from ⊖ to the one that a click goes to. */
+let arrow_target: (Language.Shown.line, int) => option(Language.Sample.t);
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,
@@ -149,7 +146,6 @@ type offside_data = {
   num_total: int,
   num_shown: int,
   groups: list(list(Language.Sample.t)),
-  is_cursor_aligned: bool,
   empty_status: option(Language.Sample.Selection.empty_status),
 };
 /* What is kept for a value goes by its identity, and an evaluation makes all

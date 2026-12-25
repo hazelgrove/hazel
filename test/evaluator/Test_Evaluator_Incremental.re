@@ -247,7 +247,8 @@ let test_streams_what_is_reused = () => {
 let eval_with_targets =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, ~term, ~targets, ()) => {
   let (info_map, elab) = statics_and_elab(term);
-  let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+  let eval_info =
+    EvalInfo.of_info_map(~probe_all=false, ~targets, ~pinned=None, info_map);
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -836,7 +837,12 @@ let test_probe_replay_on_reuse = () => {
   let exp = parse_exp(src);
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
-    EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
+    EvalInfo.of_info_map(
+      ~probe_all=false,
+      ~targets=Id.Map.empty,
+      ~pinned=None,
+      info_map,
+    );
   /* First run: no probes targeted. */
   let (_, state1) =
     Evaluator.evaluate(
@@ -2765,7 +2771,12 @@ let test_same_samples_of_functions = () => {
     let (exp, elab, info_map, targets) = parse_with_probes(src);
     let samples = (elab, info_map) => {
       let eval_info =
-        EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets,
+          ~pinned=None,
+          info_map,
+        );
       let (_, state) =
         Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
       EvaluatorState.get_probes(state);
@@ -2859,8 +2870,8 @@ let h = fun z -> [(p=z)] in
 (r.p, h(r.p).p, r.q)|},
     );
   let all = {
+    ...no_probes,
     all: true,
-    own: [],
   };
   check_samples(
     ~probes_before=all,
@@ -2875,10 +2886,11 @@ let h = fun z -> [(p=z)] in
 let test_own_probe_gets_bindings_with_all_probes = () => {
   let exp = parse_exp("let x = 1 in let y = x + 2 in y");
   let probes_before = {
+    ...no_probes,
     all: true,
-    own: [],
   };
   let probes_after = {
+    ...no_probes,
     all: true,
     own: [Exp.rep_id(nth_top_level_rhs(1, exp))],
   };
@@ -2898,7 +2910,7 @@ let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in (u, r.p, r.q)|},
     replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)", exp);
   let probed = Id.Map.keys(targets);
   let probes = {
-    all: false,
+    ...no_probes,
     own: probed,
   };
   let prepare = (exp: Exp.t) => {
@@ -2980,8 +2992,8 @@ let test_reuses_with_all_probes = () => {
       let prepare = exp => {
         let (info_map, elab) = statics_and_elab(exp);
         let all = {
+          ...no_probes,
           all: true,
-          own: [],
         };
         (elab, eval_info_with_probes(all, exp, info_map));
       };
@@ -3103,7 +3115,7 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     let exp = parse_exp(src);
     let probe_id = first_id(pred, exp);
     let probes = {
-      all: false,
+      ...no_probes,
       own: [probe_id],
     };
     check_samples(
@@ -3142,7 +3154,7 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
 module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
     );
   let probes = {
-    all: false,
+    ...no_probes,
     own: [
       first_id(
         fun
@@ -3174,7 +3186,7 @@ module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
       rec_exp,
     );
   let probes = {
-    all: false,
+    ...no_probes,
     own: [fun_id],
   };
   let prepare = e => {
@@ -3355,7 +3367,12 @@ let check_added_probe = (src, ()) => {
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
     let eval_info =
-      EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+      EvalInfo.of_info_map(
+        ~probe_all=false,
+        ~targets,
+        ~pinned=None,
+        info_map,
+      );
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());

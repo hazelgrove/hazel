@@ -22,6 +22,10 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
   };
 };
 
+/* The term at the caret, as probes see it */
+let indicated = (~info_map: Statics.Map.t, z: Zipper.t): option(Id.t) =>
+  Indicated.index(z) |> Option.map(~f=id => entry_to_value(id, info_map));
+
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
@@ -118,7 +122,18 @@ let probe_status =
       );
     all_statics ? Statics(target_ids) : Manual(target_ids);
   } else if (List.exists(
-               ~f=id => Id.Map.mem(refractors.multis.ids, id),
+               ~f=
+                 id =>
+                   Id.Map.mem(refractors.multis.ids, id)
+                   /* Auto Probe's own anchor is not the user's to remove
+                      (it would come back at once, the focus gone): it counts
+                      as the line it is */
+                   && !
+                        List.mem(
+                          refractors.autoprobe_target,
+                          id,
+                          ~equal=Id.equal,
+                        ),
                target_ids,
              )) {
     Multi;

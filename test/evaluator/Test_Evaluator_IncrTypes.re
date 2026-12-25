@@ -3,11 +3,12 @@ open Haz3lcore;
 
 /* Incremental evaluation against evaluation from scratch after each of a few
    edits in a row, with the cache going through all the runs, and with any
-   probes in the first run and in the others. An edit is of a type (a type
+   probes in the first run and in the others. A call that was made can be
+   pinned before any run. An edit is of a type (a type
    argument, an annotation, an ascription or an alias, also only from the name of
    a module's type to what that stands for), of a label, of a number,
    or of the definitions: one is renamed, added, deleted or swapped with the
-   next. What it does not touch keeps its ids, as when a person edits. The
+   next; or a pinned call is typed again. What it does not touch keeps its ids, as when a person edits. The
    programs are generated as text, well typed, small, and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
@@ -218,6 +219,18 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
           ? Int.to_string(QCheck.Gen.int_range(0, 9, st))
           : pick(quotable, st);
       Printf.sprintf("of_alfa_exp %s + %s end", operand(), operand());
+    | List(t) when percent(20, st) =>
+      /* a call that the library makes */
+      let t1 = gen_ty(0, st);
+      let x = fresh(scope, t1);
+      let body = exp(~scope=bind(scope, x, t1), t);
+      Printf.sprintf(
+        "map([%s, %s], fun %s -> %s)",
+        exp(t1),
+        exp(t1),
+        x,
+        body,
+      );
     | List(t) => percent(70, st) ? "[" ++ exp(t) ++ "]" : "[]"
     | Pair(t1, t2) => Printf.sprintf("(%s, %s)", exp(t1), exp(t2))
     | Arrow(t1, t2) =>
@@ -1208,6 +1221,23 @@ let apply_at_another_type = (~index: int, exp: Exp.t): option(Exp.t) => {
   );
 };
 
+/* One of the applications that lead to the pinned call is deleted and typed
+   again unchanged, which makes it another one. */
+let retype_pinned =
+    (~index: int, ~pinned: option(list(Id.t)), exp: Exp.t): option(Exp.t) =>
+  switch (pinned) {
+  | None
+  | Some([]) => None
+  | Some(call) =>
+    let id = List.nth_exn(call, index mod List.length(call));
+    change_one(
+      ~index=0,
+      (e: Exp.t) =>
+        Id.equal(Exp.rep_id(e), id) ? Some(Exp.fresh(e.term)) : None,
+      exp,
+    );
+  };
+
 /* Where a probe of its own is: anywhere, or at a module or an ascription of a
    module's type, if there is one. There it captures more than the expression
    reads. */
@@ -1236,7 +1266,8 @@ let gen_probing = (st): probing => {
 };
 
 let probes_of =
-    (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
+    (~pinned, exp: Exp.t, { all, own }: probing)
+    : Test_Evaluator_Prelude.probes => {
   let ids = ref([]);
   let at_modules = ref([]);
   let _ =
@@ -1271,8 +1302,28 @@ let probes_of =
         | (Anywhere, _) => nth(ids^, n)
         }
       ),
+    pinned,
   };
 };
+
+/* What becomes of the pin before a run. It stays over an edit, also over one
+   that takes its call away. */
+type pin =
+  | Keep
+  /* the call with this number, modulo how many there are */
+  | Pin(int)
+  | Unpin;
+
+let pinned_after = (~pinned, exp: Exp.t, pin: pin): option(list(Id.t)) =>
+  switch (pin) {
+  | Keep => pinned
+  | Unpin => None
+  | Pin(n) =>
+    switch (Test_Evaluator_Prelude.calls_made(~step_limit=10_000, exp)) {
+    | [] => None
+    | calls => List.nth(calls, n mod List.length(calls))
+    }
+  };
 
 type edit =
   | Type(int, change, place)
@@ -1286,11 +1337,12 @@ type edit =
   | Add(int, bool)
   | Delete(int)
   | Swap(int)
-  | Apply(int);
+  | Apply(int)
+  | Retype(int);
 
 /* An edit that does not apply leaves the program as it is, which is a run too:
    nothing changed, and all is in the cache. */
-let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
+let apply_edit = (~pinned, edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
   | Spell_out(index) =>
@@ -1307,6 +1359,8 @@ let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
     swap_definitions(~index, exp) |> Option.value(~default=exp)
   | Apply(index) =>
     apply_at_another_type(~index, exp) |> Option.value(~default=exp)
+  | Retype(index) =>
+    retype_pinned(~index, ~pinned, exp) |> Option.value(~default=exp)
   };
 
 let show_edit =
@@ -1347,7 +1401,15 @@ let show_edit =
   | Delete(index) => Printf.sprintf("definition %d deleted", index)
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
-  | Apply(index) => Printf.sprintf("application %d at another type", index);
+  | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Retype(index) =>
+    Printf.sprintf("call %d to the pinned one typed again", index);
+
+let show_pin =
+  fun
+  | Keep => ""
+  | Pin(n) => Printf.sprintf(" and call %d pinned", n)
+  | Unpin => " and nothing pinned";
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
@@ -1361,9 +1423,11 @@ let show_probing = ({ all, own }: probing): string =>
        ),
      );
 
-let gen_edit = (st): edit => {
+let gen_edit = (~retype: bool, st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
-  if (percent(50, st)) {
+  if (retype && percent(40, st)) {
+    Retype(index);
+  } else if (percent(50, st)) {
     switch (QCheck.Gen.int_range(0, 5, st)) {
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
@@ -1417,56 +1481,161 @@ let testable_as_shown =
       exp,
   );
 
+type case = {
+  src: string,
+  /* the first run's */
+  before: probing,
+  pin,
+  /* what comes before each run after it */
+  steps: list((edit, pin)),
+  after: probing,
+};
+
+/* A third of the cases have pins. In half of those nothing is probed after the
+   first run, and only there a call is typed again: a result kept from before
+   has its samples in the call as it was, by its id then. That is a limit of the
+   cache, which compares programs without their ids. */
+let gen_case = (st): case => {
+  let src = gen_program(st);
+  let pins = percent(33, st);
+  let unprobed = pins && percent(50, st);
+  let index = QCheck.Gen.int_range(0, 999);
+  let step = _ => {
+    let edit = gen_edit(~retype=unprobed, st);
+    let pin =
+      if (!pins || percent(60, st)) {
+        Keep;
+      } else {
+        percent(60, st) ? Pin(index(st)) : Unpin;
+      };
+    (edit, pin);
+  };
+  let before = gen_probing(st);
+  {
+    src,
+    before,
+    pin: pins && percent(70, st) ? Pin(index(st)) : Keep,
+    steps: List.init(pick([1, 1, 2, 4], st), ~f=step),
+    after:
+      if (unprobed) {
+        {
+          all: false,
+          own: [],
+        };
+      } else {
+        percent(60, st) ? before : gen_probing(st);
+      },
+  };
+};
+
+let show_case = ({ src, before, pin, steps, after }: case): string =>
+  Printf.sprintf(
+    "%s\nwith %s%s; then %s, with %s",
+    src,
+    show_probing(before),
+    show_pin(pin),
+    List.map(steps, ~f=((edit, pin)) => show_edit(edit) ++ show_pin(pin))
+    |> String.concat(~sep=", then "),
+    show_probing(after),
+  );
+
+let runs_of =
+    ({ src, before, pin, steps, after }: case)
+    : list((Test_Evaluator_Prelude.probes, Exp.t)) => {
+  let exp = parse(src);
+  let pinned = pinned_after(~pinned=None, exp, pin);
+  [
+    (probes_of(~pinned, exp, before), exp),
+    ...List.folding_map(
+         steps,
+         ~init=(exp, pinned),
+         ~f=((exp, pinned), (edit, pin)) => {
+           let exp = apply_edit(~pinned, edit, exp);
+           let pinned = pinned_after(~pinned, exp, pin);
+           ((exp, pinned), (probes_of(~pinned, exp, after), exp));
+         },
+       ),
+  ];
+};
+
+let holds = (case: case): unit =>
+  Test_Evaluator_Properties.check_incremental_runs(
+    ~step_limit=100_000,
+    ~testable=testable_as_shown,
+    ~msg="Incremental eval and fresh eval agree",
+    ~require_comparison=true,
+    ~may_diverge=true,
+    runs_of(case),
+  );
+
 let edit_law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
     "Incremental eval agrees with fresh eval after each of a few edits",
     QCheck.make(
-      ~print=
-        ((src, edits, (before, after))) =>
-          Printf.sprintf(
-            "%s\nwith %s; %s, then %s",
-            src,
-            String.concat(~sep=", then ", List.map(edits, ~f=show_edit)),
-            show_probing(before),
-            show_probing(after),
+      ~print=show_case,
+      ~shrink=
+        case =>
+          QCheck.Iter.map(
+            steps =>
+              {
+                ...case,
+                steps,
+              },
+            QCheck.Shrink.list(case.steps),
           ),
-      ~shrink=QCheck.Shrink.(triple(nil, list, nil)),
-      QCheck.Gen.triple(
-        gen_program,
-        st => List.init(pick([1, 1, 2, 4], st), ~f=_ => gen_edit(st)),
-        st => {
-          let before = gen_probing(st);
-          (before, percent(60, st) ? before : gen_probing(st));
-        },
-      ),
+      gen_case,
     ),
-    ((src, edits, (before, after))) => {
-      let exp = parse(src);
-      let edited =
-        List.folding_map(
-          edits,
-          ~init=exp,
-          ~f=(exp, edit) => {
-            let edited = apply_edit(edit, exp);
-            (edited, edited);
-          },
-        );
-      Test_Evaluator_Properties.check_incremental_runs(
-        ~step_limit=100_000,
-        ~testable=testable_as_shown,
-        ~msg="Incremental eval and fresh eval agree",
-        ~require_comparison=true,
-        ~may_diverge=true,
-        [
-          (probes_of(exp, before), exp),
-          ...List.map(edited, ~f=exp => (probes_of(exp, after), exp)),
-        ],
-      );
+    case => {
+      holds(case);
       true;
     },
   );
+
+/* Too few of the law's quick cases have a pin. Here each call of a program is
+   pinned, unpinned, and typed again at each place that leads to it. One of
+   them is beneath a call that a library function makes. */
+let test_pins = () => {
+  let src = "let d = fun x -> x * 2 in\nlet r = map([1, 3], fun n -> 1 + d(n)) in\n(r, d(4))";
+  let check = (~all, ~pin=Keep, step) => {
+    let probing = {
+      all,
+      own: [],
+    };
+    holds({
+      src,
+      before: probing,
+      pin,
+      steps: [step],
+      after: probing,
+    });
+  };
+  /* there is no such type in the program */
+  let no_edit = Spell_out(0);
+  let calls =
+    Test_Evaluator_Prelude.calls_made(~step_limit=10_000, parse(src));
+  List.iteri(
+    calls,
+    ~f=(n, call) => {
+      List.iter(
+        [false, true],
+        ~f=all => {
+          check(~all, (no_edit, Pin(n)));
+          check(~all, ~pin=Pin(n), (no_edit, Unpin));
+        },
+      );
+      List.iteri(call, ~f=(place, _) =>
+        check(~all=false, ~pin=Pin(n), (Retype(place), Keep))
+      );
+    },
+  );
+  Alcotest.(check(bool))(
+    "a call beneath another",
+    true,
+    List.exists(calls, ~f=call => List.length(call) > 1),
+  );
+};
 
 /* Where the program has another term at an id than what the user wrote there:
    the tuple that closes a module, and a fixpoint. */
@@ -1494,7 +1663,7 @@ let test_other_term_at_id = () =>
       };
       ignore(Exp.map_term(~f_exp, exp));
       let probes: Test_Evaluator_Prelude.probes = {
-        all: false,
+        ...Test_Evaluator_Prelude.no_probes,
         own: own^,
       };
       Test_Evaluator_Properties.check_incremental_against_fresh(
@@ -1527,7 +1696,7 @@ let test_module_probe_captures = () => {
   };
   ignore(Exp.map_term(~f_exp, exp));
   let probes: Test_Evaluator_Prelude.probes = {
-    all: false,
+    ...Test_Evaluator_Prelude.no_probes,
     own: own^,
   };
   let (info_map, elab) =
@@ -1551,6 +1720,11 @@ let tests = (
   "Evaluator.IncrTypes",
   edit_law
   @ [
+    Alcotest.test_case(
+      "Reused results have the pin of a run from scratch",
+      `Quick,
+      test_pins,
+    ),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,

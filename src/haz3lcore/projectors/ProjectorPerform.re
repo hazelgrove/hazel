@@ -498,15 +498,13 @@ let go =
         | None => ()
         };
         let z = Option.value(~default=z, Move.jump_to_tile(z, id));
-        /* pending_probe_cursor so sample focus follows the newly focused probe
-           (a click's later Capture overrides with the specific sample) */
+        /* The user's request that the sample focus follow. After a click on a
+           sample, which is a Capture as well as this, it has: the next pass,
+           which has the samples, then drops this. */
         let z =
-          Zipper.update_refractors(z, r =>
-            {
-              ...r,
-              pending_probe_cursor: Some([id]),
-            }
-          );
+          ProjectorCore.Kind.equal(kind, Probe)
+            ? SampleFocusPerform.set_pending_probe(~kind=Explicit, [id], z)
+            : z;
         Ok(z);
       | Some(Right) =>
         let (module P) = ProjectorInit.to_module(kind);
