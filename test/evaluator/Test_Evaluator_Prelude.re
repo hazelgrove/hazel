@@ -94,10 +94,22 @@ let no_probes = {
   own: [],
 };
 
-/* The eval info of `term` with these probes, as the editor makes it */
+let probe_ids = (probes: probes): Id.Map.t(unit) =>
+  Id.Map.of_list(List.map(probes.own, ~f=id => (id, ())));
+
+/* Statics and elaboration of a term with these probes */
+let statics_with_probes = (probes: probes, term: Exp.t): (Statics.Map.t, Exp.t) =>
+  Statics.mk(
+    ~probe_ids=probe_ids(probes),
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Int)),
+    term,
+  );
+
+/* The eval info of `term` with these probes, as the editor makes it, from
+   statics_with_probes */
 let eval_info_with_probes =
-    (probes: probes, term: Exp.t, info_map: Statics.Map.t, elab: Exp.t)
-    : EvalInfo.t => {
+    (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
       ~settings={
@@ -106,9 +118,9 @@ let eval_info_with_probes =
       },
       ~term,
       ~info_map,
-      ~probe_ids=Id.Map.of_list(List.map(probes.own, ~f=id => (id, ()))),
+      ~probe_ids=probe_ids(probes),
     );
-  EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
 /* Checks that two runs of `term` have the same samples: at each probe, the

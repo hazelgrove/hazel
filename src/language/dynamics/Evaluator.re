@@ -450,7 +450,7 @@ let rec evaluate =
             incr_eval:
               IncrEval.copy_descendant_entries(
                 ~root_id=expr_id,
-                ~root=entry.prev_program_term,
+                ~root=entry.prev_elab_term,
                 ~prev,
                 state^.incr_eval,
               ),
@@ -472,17 +472,17 @@ let rec evaluate =
         switch (EvalInfo.find_opt(expr_id, eval_info)) {
         | None => Trampoline.return(final_value)
         | Some({
-            program_term: prev_program_term,
-            names,
+            elab_term: prev_elab_term,
+            co_ctx,
             probe_targets: prev_probe_targets,
             _,
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
-            prev_program_term,
+            prev_elab_term,
             prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
-                IncrEval.restrict_to_vars(reuse_map, names),
+                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
               ),
             prev_probe_targets,
             value:

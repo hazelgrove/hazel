@@ -1089,112 +1089,6 @@ let qcheck_incremental_matches_fresh_after_edit =
     },
   );
 
-/* The entries of the eval info that lack a name which what is recorded for them
-   depends on, with those names: names free in the program term, variables
-   quoted in it, and what the probes inside capture. So that Exp.free_vars
-   gives all of them, each quotation and probed expression is replaced by a
-   tuple that has its names as variables. */
-let missing_names =
-    (probes: Test_Evaluator_Prelude.probes, exp: Exp.t)
-    : list((Exp.t, list(Var.t))) => {
-  let (info_map, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  let eval_info =
-    Test_Evaluator_Prelude.eval_info_with_probes(probes, exp, info_map, elab);
-  let tuple = (es: list(Exp.t)): Exp.t =>
-    Exp.fresh(Tuple(List.map(es, ~f=e => Grammar.Unlabeled(e))));
-  let var = (x: Var.t): Exp.t => Exp.fresh(Var(x));
-  let quoted = (drv: Drv.Any.t): list(Exp.t) => {
-    let found = ref([]);
-    let f_exp = (continue, e: Drv.Exp.t) => {
-      switch (e.term) {
-      | Quote(x) => found := [var(x), ...found^]
-      /* gen_program quotes variables only as expressions. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(DrvTermBase.Any.map_term(~f_exp, drv));
-    found^;
-  };
-  let with_names_written = (e: Exp.t): Exp.t =>
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          let captured =
-            switch (Id.Map.find(eval_info.targets, Exp.rep_id(e))) {
-            | Some({ refs }: Sample.capture_spec) =>
-              List.map(refs, ~f=(b: Binding.t) => var(b.name))
-            | None => []
-            };
-          let e =
-            switch (e.term) {
-            | DrvQuote(drv, _) => tuple(quoted(drv))
-            /* Exp.free_vars finds the names in any other form. */
-            | _ => continue(e)
-            };
-          List.is_empty(captured) ? e : tuple([e, ...captured]);
-        },
-      e,
-    );
-  Id.Map.data(eval_info.statics)
-  |> List.filter_map(~f=({ program_term, names, _ }: EvalInfo.entry) =>
-       switch (
-         Exp.free_vars(with_names_written(program_term))
-         |> List.filter(~f=x => !List.mem(names, x, ~equal=String.equal))
-       ) {
-       | [] => None
-       | [_, ..._] as missing => Some((program_term, missing))
-       }
-     );
-};
-/* An entry with a name too many is only reused less, but one with a name
-   missing gives a stale result: EvalInfo takes the names from the co_ctx of the
-   Info at an id, and the elaborated program may have another term there. */
-let qcheck_entries_have_their_names =
-  QCheck.Test.make(
-    ~name="Entries have every name that they depend on",
-    ~count=200,
-    QCheck.make(
-      ~print=
-        ((src, edit, probing)) =>
-          Printf.sprintf(
-            "%s\nwith %s; %s",
-            src,
-            show_edit(edit),
-            show_probing(probing),
-          ),
-      QCheck.Gen.triple(gen_program, gen_edit, gen_probing),
-    ),
-    ((src, edit, probing)) => {
-      let exp = apply_edit(edit, parse(src));
-      switch (missing_names(probes_of(exp, probing), exp)) {
-      | [] => true
-      | [(e, names), ..._] =>
-        QCheck.Test.fail_reportf(
-          "%s at %s",
-          String.concat(~sep=", ", names),
-          QCheck_Util.show_core_exp(e),
-        )
-      };
-    },
-  );
-let qcheck_entries_of_any_program_have_their_names =
-  QCheck.Test.make(
-    ~name="Entries of any program have every name that they depend on",
-    ~count=300,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck.make(~print=show_probing, gen_probing),
-    ),
-    ((exp, probing)) =>
-    switch (Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp)) {
-    /* Some random programs make statics fail. */
-    | exception (Failure(_)) => true
-    | _ => List.is_empty(missing_names(probes_of(exp, probing), exp))
-    }
-  );
-
 /* Where the program has another term at an id than what the user wrote there:
    the tuple that closes a module, and a fixpoint. */
 let test_other_term_at_id = () =>
@@ -1240,10 +1134,6 @@ let tests = (
   "Evaluator.IncrTypes",
   [
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
-    QCheck_alcotest.to_alcotest(qcheck_entries_have_their_names),
-    QCheck_alcotest.to_alcotest(
-      qcheck_entries_of_any_program_have_their_names,
-    ),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,

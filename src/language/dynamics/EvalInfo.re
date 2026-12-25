@@ -1,25 +1,24 @@
 open Util;
 
-/* The probe targets inside an expression of the program, itself included,
-   each with what a sample there captures: what a reused result has samples
-   of. With every probe on (settings.probe_all) these are nearly all its ids. */
+/* Witness for incremental-eval cache invalidation when probing changes.
+ * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets = MerkleSet.t((Id.t, Sample.capture_spec));
+type probe_targets =
+  | ProbeAll(SubexpProbeTargets.t)
+  | ProbeTargets(SubexpProbeTargets.t);
 
-let equal_probe_targets: (probe_targets, probe_targets) => bool = MerkleSet.equal;
+let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
+  switch (a, b) {
+  | (ProbeAll(a), ProbeAll(b))
+  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
+  | (ProbeAll(_), ProbeTargets(_))
+  | (ProbeTargets(_), ProbeAll(_)) => false
+  };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  /* The expression of the elaborated program at the id: the one evaluated
-     there. Info's elab_term is another thing: what the rule for the
-     expression made of it, before the ones around it label it, name it or
-     put something else at its id. */
-  program_term: Exp.t,
-  /* The names that what is recorded for program_term depends on: those it
-     reads, and those that the probes inside capture. Probes take theirs from
-     the co_ctx of what the user wrote, which has names that program_term
-     does not: a module used only for a type of it, say. */
-  names: list(Var.t),
+  elab_term: Exp.t,
+  co_ctx: CoCtx.t,
   probe_targets,
 };
 
@@ -54,59 +53,12 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* The probe targets inside each expression of `program`, by its id, from the
-   ids that `program` has. Not from the statics of what the user wrote, which
-   also has what elaboration leaves out. Terms are compared without their ids,
-   so this is what tells that another expression is probed. None at an id that
-   expressions with different targets share. */
-let probe_targets_in =
-    (~targets: Sample.targets, program: Exp.t)
-    : Id.Map.t(option(probe_targets)) => {
-  let found = ref(Id.Map.empty);
-  /* The targets found so far in the term being walked. */
-  let inside = ref(MerkleSet.empty);
-  let walk = (id, continue, t) => {
-    let outside = inside^;
-    inside := MerkleSet.empty;
-    let t = continue(t);
-    switch (Id.Map.find(targets, id)) {
-    | Some(spec) =>
-      inside := MerkleSet.union(MerkleSet.singleton((id, spec)), inside^)
-    | None => ()
-    };
-    let here = inside^;
-    inside := MerkleSet.union(outside, here);
-    (here, t);
-  };
-  let f_exp = (continue, e: Exp.t) => {
-    let id = Exp.rep_id(e);
-    let (here, e) = walk(id, continue, e);
-    let data =
-      switch (Id.Map.find(found^, id)) {
-      | None => Some(here)
-      | Some(Some(other)) when equal_probe_targets(other, here) =>
-        Some(other)
-      | Some(Some(_) | None) => None
-      };
-    found := Id.Map.set(found^, ~key=id, ~data);
-    e;
-  };
-  let f_pat = (continue, p: Pat.t) =>
-    snd(walk(Pat.rep_id(p), continue, p));
-  ignore(Exp.map_term(~f_exp, ~f_pat, program));
-  found^;
-};
-
-/* What statics says of this expression of the program. For a cast that statics
-   put around one, as it does around a partial application, that is what it
-   says of the expression. Such a cast has an id of its own; without an entry
-   there, what is bound to it would count as new in each run. */
-let rec info_of = (info_map: StaticsBase.Map.t, d: Exp.t): option(Info.exp) =>
-  switch (StaticsBase.Map.lookup_exp(Exp.rep_id(d), info_map)) {
-  | Some(_) as info => info
-  | None =>
+/* Whether `d` is the term with this id, but for casts around it */
+let rec is_cast_of = (id: Id.t, d: Exp.t): bool =>
+  Id.equal(Exp.rep_id(d), id)
+  || (
     switch (d.term) {
-    | Asc(d, _) => info_of(info_map, d)
+    | Asc(d, _) => is_cast_of(id, d)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -150,57 +102,51 @@ let rec info_of = (info_map: StaticsBase.Map.t, d: Exp.t): option(Info.exp) =>
     | Match(_)
     | TupleExtension(_)
     | Module(_)
-    | ModuleExp(_) => None
+    | ModuleExp(_) => false
     }
-  };
+  );
+
+/* A term's entry is found by the id of its elaboration too, which is what the
+   program runs there. That is an id of its own where statics puts a cast
+   around the term, as it does around a partial application. Else what is bound
+   to it would count as new in each run.
+
+   Only the term that the cast is around has its entry there: the elaboration of
+   `type T = Int in e` is that of `e`, whose entry is another. */
+let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
+  Id.Map.fold(
+    statics,
+    ~init=statics,
+    ~f=(~key, ~data as entry, statics) => {
+      let id = Exp.rep_id(entry.elab_term);
+      Id.Map.mem(statics, id) || !is_cast_of(key, entry.elab_term)
+        ? statics : Id.Map.set(statics, ~key=id, ~data=entry);
+    },
+  );
 
 let of_info_map =
-    (~targets: Sample.targets, ~program: Exp.t, info_map: StaticsBase.Map.t)
+    (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  /* None at an id that two different expressions share: no one term is
-     evaluated there. */
-  let terms: ref(Id.Map.t(option((Exp.t, list(Var.t))))) =
-    ref(Id.Map.empty);
-  let f_exp = (continue, program_term: Exp.t) => {
-    switch (info_of(info_map, program_term)) {
-    | None => ()
-    | Some({ co_ctx, _ }) =>
-      let data =
-        switch (Id.Map.find(terms^, Exp.rep_id(program_term))) {
-        | None =>
-          Some((program_term, List.map(VarMap.to_list(co_ctx), ~f=fst)))
-        | Some(Some((other, _)) as term)
-            when Exp.fast_equal_with_annotations(other, program_term) => term
-        | Some(Some(_) | None) => None
-        };
-      terms := Id.Map.set(terms^, ~key=Exp.rep_id(program_term), ~data);
-    };
-    continue(program_term);
-  };
-  /* Not the expressions in types, which are not evaluated. */
-  ignore(Exp.map_term(~f_exp, ~f_typ=(_, t) => t, program));
-  /* [PERF] Mostly there are no probes, and so no second walk. */
-  let probe_targets_at =
-    if (Id.Map.is_empty(targets)) {
-      _ => Some(MerkleSet.empty);
-    } else {
-      let found = probe_targets_in(~targets, program);
-      id => Option.join(Id.Map.find(found, id));
-    };
-  {
-    statics:
-      Id.Map.filter_mapi(terms^, ~f=(~key as id, ~data as term) =>
-        Option.map2(
-          term,
-          probe_targets_at(id),
-          ~f=((program_term, names), probe_targets) =>
-          {
-            program_term,
-            names,
-            probe_targets,
-          }
-        )
-      ),
-    targets,
-  };
+  statics:
+    Id.Map.filter_map(info_map, ~f=info =>
+      switch (info) {
+      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+        Some({
+          elab_term,
+          co_ctx,
+          probe_targets: probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+        })
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => None
+      }
+    )
+    |> with_elab_ids,
+  targets,
 };

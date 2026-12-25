@@ -181,7 +181,7 @@ let eval_incr_with =
   let eval_info =
     Language.EvalInfo.of_info_map(
       ~targets=Id.Map.empty,
-      ~program=elab,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -360,7 +360,7 @@ let eval_incr_probes =
   let eval_info =
     Language.EvalInfo.of_info_map(
       ~targets=Id.Map.empty,
-      ~program=elab,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =

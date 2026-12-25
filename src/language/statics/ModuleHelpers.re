@@ -369,14 +369,18 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+/* The tuple that closes the module has the module's id, also in the elaborated
+   program (module_elab): so what is around it counts a probe of the module. */
+let lower =
+    (~ana: option(Typ.t)=?, ~module_exp_id: Id.t, items: list(Mod.t))
+    : lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
   {
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
+        ~init=IdTagged.fast_copy(module_exp_id, labeled_tuple_exp(value_exports)),
         items,
       ),
     value_exports,

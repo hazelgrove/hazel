@@ -300,7 +300,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let cached = EditorWork.statics(zipper);
       (
         cached,
-        StandaloneProgram.eval_info(cached.info_map, cached.elaborated),
+        StandaloneProgram.eval_info(cached.info_map),
       );
     });
   let (_, eval) =

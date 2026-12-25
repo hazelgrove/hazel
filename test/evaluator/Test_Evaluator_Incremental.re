@@ -116,7 +116,7 @@ let reuse_plan =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : EvaluatorState.incr_eval => {
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map, elab);
+  let eval_info = eval_info_of_statics(info_map);
   ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -173,7 +173,7 @@ let test_streaming_plan_reuses_root_without_descending = () => {
   let exp = parse_exp(src);
   let (_, _, prev) = eval_incr(exp);
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map, elab);
+  let eval_info = eval_info_of_statics(info_map);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let root_id = Exp.rep_id(elab);
@@ -197,7 +197,7 @@ let test_streaming_plan_omits_misses_and_keeps_children = () => {
   let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
   let (_, _, prev) = eval_incr(exp1);
   let (info_map, elab) = statics_and_elab(exp2);
-  let eval_info = eval_info_of_statics(info_map, elab);
+  let eval_info = eval_info_of_statics(info_map);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let root_id = Exp.rep_id(elab);
@@ -220,7 +220,7 @@ let test_materialize_stream_state_marks_reused_entries = () => {
   let exp = parse_exp(src);
   let (_, _, prev) = eval_incr(exp);
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map, elab);
+  let eval_info = eval_info_of_statics(info_map);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let state =
@@ -246,7 +246,7 @@ let test_materialize_stream_state_marks_reused_entries = () => {
 let eval_with_targets =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, ~term, ~targets, ()) => {
   let (info_map, elab) = statics_and_elab(term);
-  let eval_info = EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+  let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -835,7 +835,7 @@ let test_probe_replay_on_reuse = () => {
   let exp = parse_exp(src);
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
-    EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map);
+    EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
   /* First run: no probes targeted. */
   let (_, state1) =
     Evaluator.evaluate(
@@ -915,7 +915,7 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  *   derive frozen ids by walking the reuse plan rather than visited output.
  *
  *   The fix is to derive a "frozen set" from the ACK reuse plan by walking
- *   each entry's `prev_program_term` and unioning all rep_ids encountered.
+ *   each entry's `prev_elab_term` and unioning all rep_ids encountered.
  *   That set is what the UI should paint as frozen. This test pins down
  *   the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
@@ -976,7 +976,7 @@ let c = {
   /* The "frozen set" is what the UI should paint as frozen. The reuse
    * plan can contain an ancestor that short-circuits evaluation; frozen ids
    * expand that to the elab-descendant closure by walking cached
-   * prev_program_term (in `incr.entries`) and union all rep_ids. */
+   * prev_elab_term (in `incr.entries`) and union all rep_ids. */
   let frozen = frozen_ids_for(~prev=incr1, exp2);
   let missing =
     List.filter(
@@ -1468,7 +1468,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   /* Sanity: on run 2, `(1+2)+3` is unchanged from run 1, so it should be
    * reused — short-circuiting the descent. That means `1+2` itself is
    * NOT directly visited on run 2 (its parent's reuse subsumed it), but
-   * its prev_program_term is covered by `frozen_ids`. */
+   * its prev_elab_term is covered by `frozen_ids`. */
   check(
     bool,
     "Run 2: `1 + 2` is in frozen_ids (subsumed by a reused ancestor)",
@@ -1816,25 +1816,27 @@ let test_cast_has_the_entry_of_its_term = () => {
     parse_exp(
       "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
     );
-  let (_, eval_info) = StandaloneProgram.prepare(exp);
-  let casts =
-    Id.Map.data(eval_info.statics)
-    |> List.filter(~f=(entry: EvalInfo.entry) =>
-         switch (Exp.term_of(entry.program_term)) {
-         | Asc(_) => List.mem(entry.names, "f", ~equal=String.equal)
-         /* only casts are asked about */
-         | _ => false
-         }
-       );
-  check(bool, "there is a cast", false, List.is_empty(casts));
-  List.iter(casts, ~f=entry =>
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
+  let cast = ref(None);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Asc({ term: DeferredAp(_), _ }, _) => cast := Some(Exp.rep_id(e))
+    /* only the cast around the application is asked about */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, elab));
+  switch (Option.bind(cast^, ~f=id => EvalInfo.find_opt(id, eval_info))) {
+  | None => fail("no entry for a cast around the application")
+  | Some(entry) =>
     check(
       list(string),
       "the variables of the partial application",
       ["f"],
-      entry.names,
+      List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
     )
-  );
+  };
 };
 
 /* Regression test: builtins must participate in reuse.
@@ -2536,8 +2538,8 @@ let label_edits = [
 /* `edited` with the cache of `exp` has the samples that it has from scratch. */
 let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) => {
   let run = (~prev=IncrEval.empty, probes, exp) => {
-    let (info_map, elab) = statics_and_elab(exp);
-    let eval_info = eval_info_with_probes(probes, exp, info_map, elab);
+    let (info_map, elab) = statics_with_probes(probes, exp);
+    let eval_info = eval_info_with_probes(probes, exp, info_map);
     snd(Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab));
   };
   let prev = run(probes_before, exp).incr_eval;
@@ -2556,7 +2558,7 @@ let test_same_samples_of_functions = () => {
   let same_after_edit = (~from, src) => {
     let (exp, elab, info_map, targets) = parse_with_probes(src);
     let samples = (elab, info_map) => {
-      let eval_info = EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+      let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
       let (_, state) =
         Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
       EvaluatorState.get_probes(state);
@@ -2693,8 +2695,8 @@ let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in (u, r.p, r.q)|},
     own: probed,
   };
   let prepare = (exp: Exp.t) => {
-    let (info_map, elab) = statics_and_elab(exp);
-    (elab, eval_info_with_probes(probes, exp, info_map, elab));
+    let (info_map, elab) = statics_with_probes(probes, exp);
+    (elab, eval_info_with_probes(probes, exp, info_map));
   };
   let probed_in_program = (exp: Exp.t) =>
     List.map(probed, ~f=id =>
@@ -2774,7 +2776,7 @@ let test_reuses_with_all_probes = () => {
           all: true,
           own: [],
         };
-        (elab, eval_info_with_probes(all, exp, info_map, elab));
+        (elab, eval_info_with_probes(all, exp, info_map));
       };
       let (elab, eval_info) = prepare(exp);
       let (_, state) =
@@ -2944,8 +2946,8 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     own: [fun_id],
   };
   let prepare = e => {
-    let (im, el) = statics_and_elab(e);
-    (el, eval_info_with_probes(probes, e, im, el));
+    let (im, el) = statics_with_probes(probes, e);
+    (el, eval_info_with_probes(probes, e, im));
   };
   let (el1, ei1) = prepare(rec_exp);
   let (_, st1) =
@@ -3093,7 +3095,7 @@ let check_added_probe = (src, ()) => {
         term,
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
-    let eval_info = EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+    let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());

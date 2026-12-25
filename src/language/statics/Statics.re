@@ -86,10 +86,20 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* The Info of an expression with another co_ctx, where the elaborated program
-   has another term at its id. EvalInfo takes from there what that term reads:
-   too many names cost reuse, a missing one gives a stale result. */
-let with_co_ctx = (ids: list(Id.t), f: CoCtx.t => CoCtx.t, m: Map.t): Map.t =>
+/* Changes what the Infos at these ids say of the term that the elaborated
+   program has there. The incremental cache compares that term, and what its
+   names stand for (EvalInfo). So a rule that puts another term at the id of an
+   expression, once that has its Info, must say so here: else an edit of the
+   difference gives a stale result. A name too many only costs reuse. */
+let in_program =
+    (
+      ~elab_term=?,
+      ~co_ctx=Fn.id,
+      ~more_probe_targets=SubexpProbeTargets.empty,
+      ids: list(Id.t),
+      m: Map.t,
+    )
+    : Map.t =>
   List.fold(ids, ~init=m, ~f=(m, id) =>
     switch (Map.lookup_exp(id, m)) {
     | Some(info) =>
@@ -97,7 +107,13 @@ let with_co_ctx = (ids: list(Id.t), f: CoCtx.t => CoCtx.t, m: Map.t): Map.t =>
         [id],
         InfoExp({
           ...info,
-          co_ctx: f(info.co_ctx),
+          elab_term: Option.value(elab_term, ~default=info.elab_term),
+          co_ctx: co_ctx(info.co_ctx),
+          probe_targets:
+            SubexpProbeTargets.union_all([
+              more_probe_targets,
+              info.probe_targets,
+            ]),
         }),
         m,
       )
@@ -505,6 +521,7 @@ and uexp_to_info_map =
         ~is_in_filter,
         ~only_type,
         ~ancestors=ancestors_inclusive,
+        ~probe_ids,
         original_expression,
         m,
       );
@@ -558,6 +575,13 @@ and uexp_to_info_map =
 
     let m = add_info(IdTagged.ids(lifted), InfoExp(info), m);
     let m = add_info(Exp.info_ids(uexp), InfoExp(inner_for_source), m);
+    let m =
+      in_program(
+        ~elab_term=elab,
+        ~more_probe_targets=info.probe_targets,
+        Exp.info_ids(uexp),
+        m,
+      );
     (info, elab, m);
   };
 
@@ -666,7 +690,7 @@ and uexp_to_info_map =
               any_to_info_map(
                 ~only_type,
                 ~ctx,
-                ~ancestors=ancestors_inclusive,
+                ~ancestors=ancestors_inclusive, ~probe_ids,
                 any,
                 m,
               );
@@ -2582,6 +2606,7 @@ and uexp_to_info_map =
       let (elab_term, m) =
         if (!requires_fixf) {
           let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
+          let m = in_program(~elab_term=def_elab, [Exp.rep_id(def_elab)], m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
@@ -2604,7 +2629,13 @@ and uexp_to_info_map =
             );
           /* The fixpoint binds the names that the function there uses
              recursively. */
-          let m = with_co_ctx([fun_id], CoCtx.mk(ctx, p_ana.ctx), m);
+          let m = in_program(
+              ~elab_term=fixf,
+              ~co_ctx=CoCtx.mk(ctx, p_ana.ctx),
+              ~more_probe_targets=p_ana.probe_targets,
+              [fun_id],
+              m,
+            );
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
         };
       add(
@@ -3073,7 +3104,7 @@ and uexp_to_info_map =
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
          the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, items);
+      let lowered = ModuleHelpers.lower(~ana, ~module_exp_id=Exp.rep_id(uexp), items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
@@ -3107,7 +3138,7 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
-      (info, elab, with_co_ctx(ids, _ => co_ctx, m));
+      (info, elab, in_program(~co_ctx=_ => co_ctx, ids, m));
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */

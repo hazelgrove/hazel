@@ -561,7 +561,6 @@ let plainness = (src: string): verdict => {
           },
           exp,
           map,
-          elab,
         ),
       ~env=Builtins.env_init,
       elab,

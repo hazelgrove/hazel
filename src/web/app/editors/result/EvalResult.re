@@ -287,7 +287,7 @@ module Update = {
       lazy(
         EvalInfo.of_info_map(
           ~targets=Calc.get_value(targets),
-          ~program=statics.elaborated,
+          ~probe_all=Calc.get_value(settings).probe_all,
           statics.info_map,
         )
       );
