@@ -336,6 +336,10 @@ let postfix = (p): sides =>
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
+/* How often a type was searched for what its end leaves open (before_type), for
+   the test that a chain of arrows prints in linear time. */
+let types_searched = ref(0);
+
 /* Use Precedence.re to work out where your construct goes here. Read off terms
    that have their parens already: whatever is left bare inside one binds at
    least as tightly as its own operator, except in a hole. */
@@ -491,7 +495,10 @@ let rec sides = (piece: Any.t): sides =>
 and before_type = (operator: Precedence.t, t: Typ.t): sides =>
   fun
   | Left => Some(operator)
-  | Right => looser(Some(operator), sides(Typ(t), Right))
+  | Right => {
+      incr(types_searched);
+      looser(Some(operator), sides(Typ(t), Right));
+    }
 
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
@@ -1883,12 +1890,19 @@ and parenthesize_typ =
     )
     |> rewrap
   | Arrow(t1, t2) =>
+    let t2 = parenthesize_typ(t2);
     Arrow(
       left_operand(t1),
-      parenthesize_typ(t2)
-      |> paren_typ_assoc_at(~is_last=true, Precedence.type_arrow),
+      switch (t2.term) {
+      /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
+         `B -> C` ends as it does, and has no other operator open. To ask each
+         arrow of a chain would go through all that follow it. */
+      | Arrow(_) => t2
+      /* any other type is asked itself */
+      | _ => paren_typ_assoc_at(~is_last=true, Precedence.type_arrow, t2)
+      },
     )
-    |> rewrap
+    |> rewrap;
   | TypAbs(tp, t) =>
     TypAbs(
       tp,
