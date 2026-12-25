@@ -340,11 +340,13 @@ let tests = (
           "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
           "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
           "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
-          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
           /* A term of another sort, a value that is no term, and no value. */
           "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
           "let $x = 3 in of_alfa_exp $x + 1 end",
           "of_alfa_exp $x + 1 end",
+          /* The variable that has no definition is what is not found. */
+          "let $x = $u in of_alfa_exp $x + 1 end",
         ],
         ~f=src => {
           let elaborated = elaborate(parse_exp(src));

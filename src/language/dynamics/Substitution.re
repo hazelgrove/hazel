@@ -165,109 +165,25 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
 /* The derivation terms that `drv` quotes by name, put in place of the names,
  * for the evaluator (in Transition) and the stepper alike. A name that the
  * environment does not have stays: for the stepper it can still be bound
- * further out. */
+ * further out. So does one that stands for a variable, under the name of that:
+ * a renamed binder, or a variable without a definition, which then is what is
+ * not found. */
 and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
-  let quoted =
-      (
-        type term,
-        x: Var.t,
-        ~quote: Var.t => term,
-        ~hole: DrvTermBase.type_hole => term,
-        ~term_of: Drv.Any.t => option(term),
-      )
-      : term =>
-    switch (Environment.lookup(env, x)) {
-    | None => quote(x)
-    | Some({ term: Var(y), _ }) => quote(y)
-    | Some({ term: DrvQuote(drv, _), _ }) =>
-      Option.value(term_of(drv), ~default=hole(AbbrNotDrvTerm))
-    | Some(_) => hole(AbbrNotDrvTerm)
+  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
+    switch (d.term) {
+    | DrvQuote(drv, _) => Term(drv)
+    | Var(y) => Name(y)
+    /* The evaluator has one around a variable without a definition. */
+    | Closure(_, d) => unquoted(d)
+    /* Only what is final comes here, as the stepper does not offer to bind a
+       quoted name before that (EvaluatorStep.binds_quoted). So any other form
+       is no derivation term and does not become one. */
+    | _ => NoTerm(AbbrNotDrvTerm)
     };
-  Drv.Any.map_term(
-    ~f_exp=
-      (cont, e) =>
-        switch (e.term) {
-        | Quote(x) => {
-            ...e,
-            term:
-              quoted(
-                x,
-                ~quote=(x): Drv.Exp.term => Quote(x),
-                ~hole=(h): Drv.Exp.term => Hole(h),
-                ~term_of=
-                  fun
-                  | Exp({ term, _ }) => Some(term)
-                  | Pat(_)
-                  | Typ(_)
-                  | TPat(_) => None,
-              ),
-          }
-        /* No other form is a name that is quoted. */
-        | _ => cont(e)
-        },
-    ~f_pat=
-      (cont, p) =>
-        switch (p.term) {
-        | Quote(x) => {
-            ...p,
-            term:
-              quoted(
-                x,
-                ~quote=(x): Drv.Pat.term => Quote(x),
-                ~hole=(h): Drv.Pat.term => Hole(h),
-                ~term_of=
-                  fun
-                  | Pat({ term, _ }) => Some(term)
-                  | Exp(_)
-                  | Typ(_)
-                  | TPat(_) => None,
-              ),
-          }
-        /* No other form is a name that is quoted. */
-        | _ => cont(p)
-        },
-    ~f_typ=
-      (cont, t) =>
-        switch (t.term) {
-        | Quote(x) => {
-            ...t,
-            term:
-              quoted(
-                x,
-                ~quote=(x): Drv.Typ.term => Quote(x),
-                ~hole=(h): Drv.Typ.term => Hole(h),
-                ~term_of=
-                  fun
-                  | Typ({ term, _ }) => Some(term)
-                  | Exp(_)
-                  | Pat(_)
-                  | TPat(_) => None,
-              ),
-          }
-        /* No other form is a name that is quoted. */
-        | _ => cont(t)
-        },
-    ~f_tpat=
-      (cont, tp) =>
-        switch (tp.term) {
-        | Quote(x) => {
-            ...tp,
-            term:
-              quoted(
-                x,
-                ~quote=(x): Drv.TPat.term => Quote(x),
-                ~hole=(h): Drv.TPat.term => Hole(h),
-                ~term_of=
-                  fun
-                  | TPat({ term, _ }) => Some(term)
-                  | Exp(_)
-                  | Pat(_)
-                  | Typ(_) => None,
-              ),
-          }
-        /* No other form is a name that is quoted. */
-        | _ => cont(tp)
-        },
+  Drv.Any.map_quoted(
+    x =>
+      Environment.lookup(env, x)
+      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=unquoted),
     drv,
   );
 }
