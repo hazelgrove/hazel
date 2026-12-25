@@ -563,6 +563,54 @@ let programs = [
          n,
        )
   ),
+  at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "EvalInfo on a program with ProofOf in a shared type DAG",
+    n => {
+      let src =
+        "type R0 = (proof_of true end, proof_of true end) in "
+        ++ chain(n, (i, before) =>
+             Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+           )
+        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+      let exp =
+        switch (Haz3lcore.Parser.to_term(~root=Exp, src)) {
+        | Some(e) => e
+        | None => fail("parse failure: " ++ src)
+        };
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      check(
+        int,
+        "static errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info_map)),
+      );
+      ignore(
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map),
+      );
+      ignore(Substitution.in_exp(Environment.empty, elab));
+    },
+  ),
+  at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "EvalInfo on a program with an ill-kinded type in a shared type DAG",
+    n => {
+      let src =
+        "type R0 = (Option, Option) in "
+        ++ chain(n, (i, before) =>
+             Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+           )
+        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map),
+      );
+      ignore(Substitution.in_exp(Environment.empty, elab));
+    },
+  ),
 ];
 
 let tests = (
