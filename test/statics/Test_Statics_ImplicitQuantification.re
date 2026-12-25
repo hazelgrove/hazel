@@ -2418,6 +2418,22 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+    test_case(
+      "a lowercase name of a module is a type variable where a type goes",
+      `Quick,
+      () => {
+        let f = "let m = { type T = Int } in let f : m -> m = fun x -> x in ";
+        no_errors(f ++ "(f@<Int>(1), f@<Bool>(true))");
+        check(
+          string,
+          f,
+          "(Int, Bool)",
+          typ_of(f ++ "(f@<Int>(1), f@<Bool>(true))"),
+        );
+        /* a capitalized one is not, and is an error */
+        has_error("module M = { type T = Int } in let f : M -> M = ? in f");
+      },
+    ),
     test_case("a type member's definition quantifies nothing", `Quick, () =>
       List.iter(
         ~f=

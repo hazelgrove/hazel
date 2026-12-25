@@ -37,6 +37,9 @@ type sig_item_closed =
 type sig_item_scope = {
   written: Sig.t,
   closed: sig_item_closed,
+  /* The member as [ctx] reads it: the members before it are bound there by
+     name, where the closed item says where they are. */
+  member: option(Sig.member),
   ctx: Ctx.t,
 };
 
@@ -208,6 +211,13 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           {
             written,
             closed,
+            member:
+              switch (closed) {
+              | Item(_) => Sig.member_of_item(read)
+              | Duplicate(_)
+              | NotAName
+              | BaseType => None
+              },
             ctx,
           },
         );
@@ -221,6 +231,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
             {
               written,
               closed: BaseType,
+              member: None,
               ctx,
             },
           )
@@ -250,6 +261,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
                       term: SigType(TPat.rename(label, decl.binder), typ),
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
+              member:
+                Option.is_some(declares)
+                  ? Some(TypeManifest(TyVar.written(label), decl.typ))
+                  : None,
               /* A type's name is in scope in its own definition. */
               ctx: ctx_after,
             },

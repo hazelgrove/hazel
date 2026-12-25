@@ -752,17 +752,19 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         ~actual,
       ),
     )
-  /* Here the name means no variable: view_type would prime it, to tell it from
-     the one that a `typfun` calls otherwise or leaves out. */
-  | TypFreeTypeVariable(name) => [
+  | TypFreeTypeVariable(name)
+      when ImplicitQuantification.is_left_out(ctx, name) => [
       view_typ_name(~globals, name),
-      ...ImplicitQuantification.is_left_out(ctx, name)
-           ? [
-             text("not found; write the type function that binds it, e.g. "),
-             code("typfun " ++ name ++ " -> ..."),
-           ]
-           : [text("not found")],
+      text("not found; write the type function that binds it, e.g. "),
+      code("typfun " ++ name ++ " -> ..."),
     ]
+  | TypFreeTypeVariable(name) =>
+    switch (Haz3lcore.ErrorPrint.free_type_parts(~ctx, name)) {
+    | Some(parts) => parts_view(~view_type, parts)
+    /* Here the name means no variable: view_type would prime it, to tell it
+       from the one that a `typfun` calls otherwise or leaves out. */
+    | None => [view_typ_name(~globals, name), text("not found")]
+    }
   /* [called] is the variable that the name means here, and no outer one. */
   | TypVariableCalled({ name, called }) => [
       view_typ_name(~globals, name),
@@ -1559,9 +1561,10 @@ let mod_view =
         | None => text(Cls.show(cls))
         }
       };
-    switch (ty) {
-    | None => div_ok([subject])
-    | Some(ty) =>
+    switch (user_term.term, ty) {
+    | (EmptyHole, _) => div_ok([text("Fillable by any module item")])
+    | (_, None) => div_ok([subject])
+    | (_, Some(ty)) =>
       /* A type item gives its definition, the others their type. */
       let sep =
         switch (user_term.term) {
@@ -1712,6 +1715,15 @@ let tpat_view =
 let label_info_view =
     (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
+  let listed = (~as_part, sort, name, of_) =>
+    parts_view(
+      Haz3lcore.ErrorPrint.[
+        Text(sort),
+        as_part(name),
+        Text(of_),
+        ...some_of(~as_part, dot_labels),
+      ],
+    );
   let is_member =
     List.mem(
       [Cls.Exp(ModuleMember), Typ(ModuleMember), Typ(ModuleRef)],
@@ -1729,23 +1741,23 @@ let label_info_view =
         ]),
       ])
     | (Label(name), _) when is_member =>
-      div_ok([
-        span([
-          text(Cls.show(cls) ++ " "),
-          member_view(name),
-          text(" of a module with members: "),
-          name_list_view(member_view, dot_labels),
-        ]),
-      ])
+      div_ok(
+        listed(
+          ~as_part=m => Member(m),
+          Cls.show(cls) ++ " ",
+          name,
+          " of a module with members: ",
+        ),
+      )
     | (Label(name), _) =>
-      div_ok([
-        span([
-          text("Label "),
-          label_view(name),
-          text(" of a tuple with labels: "),
-          label_list_view(dot_labels),
-        ]),
-      ])
+      div_ok(
+        listed(
+          ~as_part=l => Label(l),
+          "Label ",
+          name,
+          " of a tuple with labels: ",
+        ),
+      )
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
     | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
@@ -1848,7 +1860,13 @@ let sig_view =
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
     | Some(TypeManifest(name, ty)) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
-    | None => div_ok([text(cls |> Cls.show)])
+    | None =>
+      switch (cls) {
+      | Sig(EmptyHole) => div_ok([text("Fillable by any signature item")])
+      | Sig(Invalid) =>
+        div_ok([text("A signature item begins with let, type or module")])
+      | _ => div_ok([text(cls |> Cls.show)])
+      }
     }
   | Some(SigDuplicateMember(member)) =>
     let (kind, name) =
@@ -1862,9 +1880,7 @@ let sig_view =
       text(" is declared more than once in this signature"),
     ]);
   | Some(SigLetNotAName) =>
-    div_err([
-      text("Not a member name: a signature declares members one at a time"),
-    ])
+    div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
   | Some(
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -1918,9 +1934,16 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
-let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
+let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
-  | None => div_ok([text(Cls.show(cls))])
+  | None =>
+    switch (user_term.term) {
+    | Var(name) => div_ok([code(name), text("names a module")])
+    | EmptyHole => div_ok([text("Fillable by any module name")])
+    | Invalid(_)
+    | MultiHole(_)
+    | Asc(_) => div_ok([text(Cls.show(cls))])
+    }
   /* Not marks statics puts on a module's name. */
   | Some(
       BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
@@ -2013,7 +2036,8 @@ let view_of_info =
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
+  | InfoMPat({ cls, user_term, marks, _ }) =>
+    wrapper(mpat_view(cls, user_term, marks))
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))

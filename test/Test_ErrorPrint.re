@@ -179,6 +179,21 @@ let hint_case = (name, code, expected) =>
 
 let not_a_literal = term => error_on(term, "Expected a string literal");
 
+/* `module M = { ... }` of 12 items, each [item] with its number for `%d`. */
+let many = (item: string): string =>
+  "module M = { "
+  ++ String.concat(
+       ~sep="; ",
+       List.init(12, ~f=i =>
+         String.substr_replace_all(
+           item,
+           ~pattern="%d",
+           ~with_=Int.to_string(i + 1),
+         )
+       ),
+     )
+  ++ " }";
+
 let hint_tests = (
   "ErrorPrint.HintedTest",
   [
@@ -266,6 +281,36 @@ let hint_tests = (
           ),
         ),
       )
+    ),
+    hint_case(
+      "a module where a type goes",
+      "module M = { type T = Int } in let y : M = ? in y",
+      [error_on("M", "M is a module, not a type; its types are M.T")],
+    ),
+    hint_case(
+      "a module of many types where a type goes",
+      many("type T%d = Int") ++ " in let y : M = ? in y",
+      [
+        error_on(
+          "M",
+          "M is a module, not a type; its types are M.T1, M.T2, M.T3, M.T4, M.T5 and 7 more",
+        ),
+      ],
+    ),
+    hint_case(
+      "a member that a module of many has not",
+      many("let v%d = 1") ++ " in M.v",
+      [
+        error_on(
+          "v",
+          "Module has no member v; its members are v1, v2, v3, v4, v5 and 7 more",
+        ),
+      ],
+    ),
+    hint_case(
+      "a second name of a module where a type goes",
+      "module M : { type T = Int } = { type T = Int; type U = T } in module N = M in let y : N = ? in y",
+      [error_on("N", "N is a module, not a type; its types are N.T")],
     ),
     hint_case(
       "errors inside the hint show",

@@ -2645,6 +2645,16 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
+  | Let(p, e1, e2) when Option.is_some(MPat.of_pat(p)) =>
+    /* The `module` definition it was before elaboration, as among a module's
+       items (Mod.module_item_as_written): as a `let`, the name would read as a
+       constructor. */
+    let mp = Option.value_exn(MPat.of_pat(p));
+    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
+    go({
+      ...exp,
+      term: ModuleExp(mp, e1, e2),
+    });
   | Let(p, e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;

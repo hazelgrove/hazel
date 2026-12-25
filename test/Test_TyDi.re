@@ -616,6 +616,21 @@ let type_tests = (
       ~expect=Some("ring"),
     ),
     tydi_test(
+      ~name="Signature item: type",
+      ~code="module M : { ty¦ } = ? in M",
+      ~expect=Some("pe "),
+    ),
+    tydi_test(
+      ~name="Signature item: let",
+      ~code="module M : { type T = Int; le¦ } = ? in M",
+      ~expect=Some("t "),
+    ),
+    tydi_test(
+      ~name="Signature item: module",
+      ~code="module M : { mod¦ } = ? in M",
+      ~expect=Some("ule "),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label prefix match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.My¦",
       ~expect=Some("Type"),
@@ -629,6 +644,24 @@ let type_tests = (
       ~name="Qualified type: value members are not type members",
       ~code="module M = { type T = Int; let xylo = 1 } in let y : M.xy¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: through a second name of the module",
+      ~code=
+        "module Mod = { type MyType = Int } in module N = Mod in let x : N.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="Qualified type: one that the signature leaves out",
+      ~code=
+        "module Mod : { type T = Int } = { type T = Int; type MyType = Int } in let x : Mod.My¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: one of a sub-module",
+      ~code=
+        "module P = { module Mod = { type MyType = Int } } in let x : P.Mod.My¦",
+      ~expect=Some("Type"),
     ),
     tydi_test(
       ~name="Qualified type: dot label no match",
@@ -765,6 +798,18 @@ let suppression_tests = (
       ~name="Dot position suppresses general suggestions",
       ~code="let m : (x=Int) = (x=1) in let ab = 1 in m.a¦",
       ~expect=None /* "ab" from context is suppressed */
+    ),
+    tydi_test(
+      ~name="Dot position: a member that the signature leaves out",
+      ~code=
+        "module M : { let x : Int } = { let abc = 1; let x = abc } in M.a¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Dot position: a member beside those left out, by a second name",
+      ~code=
+        "module M : { let abc : Int } = { let abd = 1; let abc = 2 } in module N = M in N.ab¦",
+      ~expect=Some("c"),
     ),
     /* A label is offered only the tuple's labels, so a prefix none of them
        extends gets no suggestion */

@@ -761,9 +761,9 @@ y:(M.P.T) => TypAnnPat colorings=[M.P.T,y]
     "sig-module",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-P => (no group doc)
+P => SigModuleDecl colorings=[]
 P => VarPat colorings=[]
-P:{ type T = Int } => (no group doc)
+P:{ type T = Int } => SigModuleDecl colorings=[]
 T => VarTPat colorings=[]
 let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
 let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]

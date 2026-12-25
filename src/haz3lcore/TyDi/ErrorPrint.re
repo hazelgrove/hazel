@@ -136,6 +136,24 @@ let codes = (names: list(Var.t)): list(part) =>
     ~sep=Text(", "),
   );
 
+/* What there is instead of a name that is not found. The first few of many: the
+   inspector shows a message on one line. */
+let most_listed = 5;
+let some_of =
+    (~sep=[Text(", ")], ~as_part: string => part, names: list(string))
+    : list(part) => {
+  let (listed, others) = List.split_n(names, most_listed);
+  List.concat_mapi(listed, ~f=(i, name) =>
+    (i == 0 ? [] : sep) @ [as_part(name)]
+  )
+  @ (
+    switch (List.length(others)) {
+    | 0 => []
+    | n => [Text(sprintf(" and %d more", n))]
+    }
+  );
+};
+
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
     (what: string, { name, members }: Mark.member_not_found): list(part) =>
@@ -145,10 +163,7 @@ let member_not_found_parts =
     | [] => []
     | [_, ..._] => [
         Text("; its " ++ what ++ "s are "),
-        ...List.intersperse(
-             List.map(~f=m => Member(m), members),
-             ~sep=Text(", "),
-           ),
+        ...some_of(~as_part=m => Member(m), members),
       ]
     }
   );
@@ -194,6 +209,35 @@ let free_path_root_parts = (name: Var.t): list(part) => [
   Code(name),
   Text(" is not bound"),
 ];
+
+/* A name nothing binds as a type: a module's says so, and which types it
+   has. */
+let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
+  Ctx.lookup_var(ctx, name)
+  |> Option.bind(~f=(entry: Ctx.var_entry) => Typ.head_sig(ctx, entry.typ))
+  |> Option.map(~f=s => {
+       let types =
+         Sig.items(s)
+         |> Sig.members
+         |> List.filter_map(~f=(member: Sig.member) =>
+              switch (member) {
+              | TypeManifest(t, _) => Some(name ++ "." ++ t)
+              | Val(_) => None
+              }
+            );
+       [Code(name), Text(" is a module, not a type")]
+       @ (
+         switch (types) {
+         | [] => []
+         | [_, ..._] => [
+             Text("; its types are "),
+             ...some_of(~as_part=t => Code(t), types),
+           ]
+         }
+       );
+     });
+
+let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type";
 
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),
@@ -529,7 +573,11 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
       name,
       name,
     )
-  | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypFreeTypeVariable(name) =>
+    switch (free_type_parts(~ctx, name)) {
+    | Some(parts) => string_of_parts(~ctx, parts)
+    | None => prn("Type variable %s is not bound", name)
+    }
   | TypVariableCalled({ name, called }) =>
     prn("Type variable %s is called %s in this definition", name, called)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
@@ -625,7 +673,7 @@ let sig_mark_string: Mark.t => string =
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }
-  | SigLetNotAName => "Not a member name: a signature declares members one at a time"
+  | SigLetNotAName => sig_let_not_a_name
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)

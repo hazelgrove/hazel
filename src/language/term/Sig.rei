@@ -48,6 +48,9 @@ let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* `module m : ty` — a sub-module member, that the binder with [id] declares
    if given. */
 let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
+/* The id of the name that declares a value member, `Id.invalid` where nothing
+   in the program does. */
+let value_name_id: (list(t), string) => option(Id.t);
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed

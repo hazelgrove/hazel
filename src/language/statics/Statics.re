@@ -6260,12 +6260,7 @@ and resolved_utyp_to_info_map =
                   scope.ctx,
                   scope.written,
                   marks(scope.closed),
-                  switch (scope.closed) {
-                  | Item(item) => Sig.member_of_item(item)
-                  | Duplicate(_)
-                  | NotAName
-                  | BaseType => None
-                  },
+                  scope.member,
                 ),
             scopes,
           ),

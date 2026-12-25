@@ -137,7 +137,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  member: option(Sig.member) /* the member the item declares, closed */
+  member: option(Sig.member) /* the member the item declares, as [ctx] names its types */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
