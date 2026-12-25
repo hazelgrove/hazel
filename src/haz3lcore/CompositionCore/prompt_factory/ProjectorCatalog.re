@@ -131,7 +131,9 @@ let blurb_for_composition_prompt: list(string) = {
 let blurb_for_compaction: list(string) = [
   "**Projectors**: **Folds** display as `⋱` (collapsed defs; expand/collapse in the full prompt).",
   "**Refractors** overlay bindings: **probes** show runtime values (`≡` in context); **statics** add a type overlay in the GUI.",
-  "**Livelits** are alternate UIs for literals (checkbox, slider/sliderf, text, card, csv, table, livelit, plus fold in the menu).",
+  "**Livelits** are alternate UIs for literals and structured values; the menu kinds are ("
+  ++ menu_kind_names_text
+  ++ ").",
   "**Agent tools**: `place_syntax_projector` / `remove_syntax_projector` / `toggle_syntax_projector` (see full prompt).",
   "Full detail lives in Filbert’s live system prompt **Projectors and the agent view** section (this excerpt may be truncated).",
 ];
