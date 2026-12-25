@@ -156,6 +156,23 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+/* The result with every cast in it run as far as it goes. A branch of an if
+   that is never decided is not evaluated, so one form may have a cast there
+   that the other has already run. */
+let with_casts_run = (result: Evaluator.limited_result) =>
+  switch (result) {
+  | LimitedCompleted((d, state)) =>
+    Evaluator.LimitedCompleted((
+      Exp.map_term(
+        ~f_exp=
+          (continue, d) => Ascriptions.transition_multiple(continue(d)),
+        d,
+      ),
+      state,
+    ))
+  | StepLimitExceeded => StepLimitExceeded
+  };
+
 type pattern_equivalence = {
   ascription: Exp.t,
   let_form: Exp.t,
@@ -210,8 +227,8 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
   {
     ascription,
     let_form,
-    ascription_result,
-    let_result,
+    ascription_result: with_casts_run(ascription_result),
+    let_result: with_casts_run(let_result),
   };
 };
 
@@ -257,36 +274,6 @@ let check_pattern_equivalence =
   };
 };
 
-/* Whether `typ`, unrolled, is a tuple with a single, labeled element (which
-   `(i=Int, i=Int)` is too, once its duplicate label is dropped). A let's
-   definition can be lifted into such a tuple where an ascription's body is
-   not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
-let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
-  switch (MatchedTyp.head(Ctx.empty, typ).term) {
-  | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
-  | Prod([])
-  | Prod([_, _, ..._])
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
-};
-
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -296,9 +283,7 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      if (!is_singleton_labeled_tuple(typ)) {
-        check_pattern_equivalence(~require_comparison=false, e, typ);
-      };
+      check_pattern_equivalence(~require_comparison=false, e, typ);
       true;
     },
   );
@@ -317,70 +302,191 @@ let pattern_equivalence_free_variable_test =
     )
   );
 
-let pattern_equivalence_filter_test =
-  test_case(
-    "Pattern equivalence skips only singleton labeled tuples after normalization",
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar.Typ;
-      let field = name => tup_label(label(name), int());
-      let skips = (msg, expected, typ) =>
-        check(Alcotest.bool, msg, expected, is_singleton_labeled_tuple(typ));
-      skips(
-        "duplicate labels collapse",
-        true,
-        prod([field("i"), field("i")]),
-      );
-      skips(
-        "distinct labels remain",
-        false,
-        prod([field("i"), field("j")]),
-      );
-      skips("unlabeled singleton", false, prod([int()]));
-      skips("ordinary type", false, int());
-    },
-  );
-
-/* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
-   the let form gives `(i=1)` and `(i=y)`. */
+/* A let's definition and an ascription's body are lifted alike into a tuple
+   type of one labeled entry, or, where it is a recursive type, are not. */
 let pattern_equivalence_singleton_label_test =
   test_case(
-    "Known Bug: Pattern equivalence at a singleton labeled tuple type",
+    "Pattern equivalence at a singleton labeled tuple type",
     `Quick,
     () => {
       open IdTagged.FreshGrammar;
-      let labeled = Typ.(prod([tup_label(label("i"), int())]));
-      let agree = ((e, typ)) => {
-        check(
-          bool,
-          "the property skips this type",
-          true,
-          is_singleton_labeled_tuple(typ),
-        );
-        let { ascription_result, let_result, _ } =
-          evaluate_pattern_equivalence(parse_exp(e), typ);
-        switch (ascription_result, let_result) {
-        | (
-            LimitedCompleted((ascription_value, _)),
-            LimitedCompleted((let_value, _)),
-          ) =>
-          Equality.ignoring_ascriptions.exp(ascription_value, let_value)
-        | (StepLimitExceeded, StepLimitExceeded)
-        | (StepLimitExceeded, LimitedCompleted(_))
-        | (LimitedCompleted(_), StepLimitExceeded) =>
-          fail("a form exceeded the step limit")
-        };
-      };
-      if (List.exists(
-            [("1", Typ.rec_(TPat.var("t"), labeled)), ("y", labeled)],
-            ~f=agree,
-          )) {
-        fail(
-          "the two forms now agree here: make this an ordinary test, and narrow or drop is_singleton_labeled_tuple",
-        );
-      } else {
-        skip();
-      };
+      let field = Typ.labeled("i", Typ.int());
+      let labeled = Typ.prod_entries([field]);
+      List.iter(
+        [
+          ("1", labeled),
+          ("1", Typ.prod_entries([field, field])),
+          ("1", Typ.rec_(TPat.var("t"), labeled)),
+          ("(1 : ?)", labeled),
+          ("((i=1) : ?)", labeled),
+          ("y", labeled),
+          ("?", labeled),
+        ],
+        ~f=((e, typ)) =>
+        check_pattern_equivalence(
+          ~require_comparison=true,
+          parse_exp(e),
+          typ,
+        )
+      );
+    },
+  );
+
+/* 2782/F114: the let put a definition without parentheses in the order of its
+   type before statics did, which then took the other of two entries with one
+   label for the one that is not a repeat. */
+let pattern_equivalence_repeated_label_test =
+  test_case("Pattern equivalence with a label twice", `Quick, () =>
+    IdTagged.FreshGrammar.(
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("(), y=[], y=[1], ()"),
+        Typ.prod_entries([
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Typ.labeled("y", Typ.prod([])),
+        ]),
+      )
+    )
+  );
+
+/* #3405: at a projection that has no field, recursive or not, both forms give
+   the fix's body in the tuple that the fix's binder says it is. The let used to
+   leave it out, with the cast around it. */
+let pattern_equivalence_projection_test =
+  test_case(
+    "Pattern equivalence at a projection without a known field", `Quick, () => {
+    IdTagged.FreshGrammar.(
+      List.iter(
+        [
+          Label.empty_hole(),
+          Label.invalid("()"),
+          Label.explicit_non_label(),
+          Label.label("x"),
+        ],
+        ~f=label => {
+          let projection = Typ.prod_projection(Typ.prod([]), label);
+          List.iter(
+            [projection, Typ.rec_(TPat.var("x"), projection)], ~f=typ =>
+            check_pattern_equivalence(
+              ~require_comparison=true,
+              parse_exp("fix (x=_) -> []"),
+              typ,
+            )
+          );
+        },
+      )
+    )
+  });
+
+/* A type to write in a program, and two values of it. `aliases` declares the
+   aliases that `typ` and the values use, innermost first. */
+type aliased = {
+  aliases: string,
+  typ: string,
+  value: string,
+  other: string,
+};
+
+/* `path` keeps the names of the aliases and constructors apart. */
+let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
+  open QCheck.Gen;
+  let part = i => gen_aliased(~path=path ++ Int.to_string(i), depth - 1);
+  let int =
+    map(
+      n =>
+        {
+          aliases: "",
+          typ: "Int",
+          value: Int.to_string(n),
+          other: Int.to_string(n + 1),
+        },
+      int_range(0, 9),
+    );
+  let string =
+    return({
+      aliases: "",
+      typ: "String",
+      value: {|"a"|},
+      other: {|"b"|},
+    });
+  if (depth == 0) {
+    oneof([int, string]);
+  } else {
+    let named = t => {
+      ...t,
+      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
+      typ: "T" ++ path,
+    };
+    let list =
+      map(
+        t =>
+          {
+            ...t,
+            typ: "[" ++ t.typ ++ "]",
+            value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
+            other: "[" ++ t.other ++ "]",
+          },
+        part(0),
+      );
+    let pair =
+      map2(
+        (t, u) =>
+          {
+            aliases: t.aliases ++ u.aliases,
+            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
+            other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
+          },
+        part(0),
+        part(1),
+      );
+    /* Always named, since that is what puts its constructors in scope. */
+    let sum =
+      map(
+        t =>
+          named({
+            ...t,
+            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            value: "B" ++ path ++ "(" ++ t.value ++ ")",
+            other: "A" ++ path,
+          }),
+        part(0),
+      );
+    oneof([sum, map(named, part(0)), map(named, list), pair]);
+  };
+};
+
+/* A branch of unknown type is cast to the type the branches meet at, which
+   the program may know by an alias. The cast must do what it does under the
+   type the alias stands for, which for a value of that type is nothing: the
+   evaluator has no context to look an alias up in, so one left in a cast
+   leaves the value stuck behind it. */
+let qcheck_cast_to_alias_test =
+  QCheck.Test.make(
+    ~name="A branch cast to a type alias gives the branch's value",
+    ~count=60,
+    QCheck.make(
+      ~print=
+        ({ aliases, typ, value, other }) =>
+          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
+      gen_aliased(~path="", 3),
+    ),
+    ({ aliases, typ, value, other }) => {
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        value,
+        aliases
+        ++ "let known : "
+        ++ typ
+        ++ " = "
+        ++ other
+        ++ " in\nlet unknown : ? = "
+        ++ value
+        ++ " in\nif true then unknown else known",
+      );
+      true;
     },
   );
 
@@ -717,6 +823,22 @@ let incremental_literal_edit_stuck_result_test =
     )
   );
 
+/* The two results are the same, but a comparison of literals that takes NaN
+   as unequal to itself, as IEEE equality does, reports a disagreement. */
+let incremental_literal_edit_nan_test =
+  test_case(
+    "Incremental eval agrees with fresh eval beside a NaN after a literal edit",
+    `Quick,
+    () =>
+    check_incremental_against_fresh_after_edit(
+      ~literal_index=0,
+      ~testable=testable_core_exp,
+      ~msg="Incremental eval and fresh eval agree",
+      ~require_comparison=true,
+      parse_exp("(0, nan)"),
+    )
+  );
+
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
     fail("Yielding evaluation did not complete");
@@ -1005,11 +1127,17 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_cast_to_alias_test,
+    ),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_projection_test,
+    pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
+    incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {

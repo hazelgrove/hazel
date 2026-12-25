@@ -10,15 +10,22 @@ open Poly;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module =
-  List.find(
-    ~f=Stdlib.Sys.file_exists,
-    [
-      "hazel-programs/docs/livelits/graph-editor.hz",
-      "../hazel-programs/docs/livelits/graph-editor.hz",
-    ],
-  )
-  |> Option.map(~f=In_channel.read_all);
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -473,7 +480,41 @@ let tests = (
       "module with members",
       "let m = {\n  let a = 1;\n\n  let b = fun x, y -> x + y\n} in m",
     ),
+    verbatim(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    semantic(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    test_case("\xc2\xbf as a module binder lands as Grout", `Quick, () =>
+      check(
+        option(string),
+        "printed",
+        Some("module \xc2\xbf = 1 in 2"),
+        FastParse.of_text(~root=Exp, "module \xc2\xbf = 1 in 2")
+        |> Option.map(
+             ~f=Printer.of_segment(~holes="\xc2\xbf", ~refractors=[]),
+           ),
+      )
+    ),
     verbatim("hole", "let x = ? in x"),
+    test_case(
+      "float spellings match by the float they spell",
+      `Quick,
+      () => {
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
+      },
+    ),
     test_case(
       "? lands as explicit tile, \xc2\xbf as Grout",
       `Quick,
@@ -594,14 +635,25 @@ let tests = (
       "at a Mod root the typing parser still splits after a member's `;`",
       `Quick,
       () => {
-        let split_after = txt =>
-          Parser.is_split_point(
-            ~root=Mod,
-            " ",
-            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
-          );
-        check(bool, "after `;`", true, split_after("let a = 1; "));
-        check(bool, "in a definition", false, split_after("let a = 1 + "));
+        let settled = txt =>
+          Parser.to_zipper(~root=Mod, txt)
+          |> Option.value_exn
+          |> Parser.split_settled(~root=Mod)
+          |> Option.map(~f=((seg, _)) =>
+               Printer.of_segment(~holes="?", ~refractors=[], seg)
+             );
+        check(
+          option(string),
+          "after `;`",
+          Some("let a = 1;"),
+          settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "in a definition",
+          None,
+          settled("let a = 1 + "),
+        );
       },
     ),
     delims_typed_in(
@@ -1000,19 +1052,12 @@ let tests = (
         FastParse.of_text(~root=Mod, "let x = 1") != None,
       )
     }),
-    test_case("graph module chunk: verbatim + fast", `Quick, () => {
-      switch (graph_module) {
-      | None => () /* corpus unreachable (sandboxed) */
-      | Some(src) =>
-        /* the module chunk (the realistic agent insert), without the
-           ^^livelit uses that trail it */
-        let start =
-          Str.search_forward(Str.regexp_string("let ^graph"), src, 0);
-        let stop =
-          Str.search_forward(Str.regexp_string("} in"), src, start) + 4;
-        let src = String.sub(src, ~pos=start, ~len=stop - start) ++ " ?";
+    test_case(
+      "graph module chunk: verbatim + fast",
+      `Quick,
+      () => {
         let t0 = Stdlib.Sys.time();
-        switch (FastParse.of_text(~root=Exp, src)) {
+        switch (FastParse.of_text(~root=Exp, graph_module)) {
         | None => fail("fast path rejected the graph program")
         | Some(seg) =>
           let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
@@ -1020,12 +1065,12 @@ let tests = (
           check(
             testable(Fmt.string, String.equal),
             "graph module chunk verbatim",
-            src,
+            graph_module,
             print_seg(seg),
           );
           check(bool, "under 250ms", true, ms < 250.);
         };
-      }
-    }),
+      },
+    ),
   ],
 );

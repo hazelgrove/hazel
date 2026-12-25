@@ -1,5 +1,9 @@
 let seg_settings: (~inline: bool) => ExpToSegment.Settings.t;
 let utility: ProjectorBase.utility;
+/* The pinned span's step interval, when a sample resolves it. */
+let pinned_interval:
+  (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
+  option((int, int));
 let mk_info:
   (
     Piece.projector,

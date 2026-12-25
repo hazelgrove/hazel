@@ -9,7 +9,7 @@ type t = {
   shards: (list(int), list(int)),
   children: (list(Segment.t), list(Segment.t)),
 };
-let label: t => Label.t;
+let label: t => FormLabel.t;
 let nibs: t => (Nib.t, Nib.t);
 let zip: (Segment.t, t) => Tile.t;
 /* The ancestor again, from its zipped tile after a remold of that tile. Drops

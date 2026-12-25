@@ -1,0 +1,366 @@
+open Language;
+open Poly;
+
+/* Laws of `Coverage.check` on random matches over small types, whose values
+   can be listed. An arm can hold, at any depth, a pattern of another type, as
+   one ascribed `?` does. Each law asks a matcher written here, so coverage is
+   not its own judge. */
+
+module C = Coverage.Constraint;
+
+[@deriving show({ with_path: false })]
+type ty =
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | String
+  | Sum(list((string, option(ty))))
+  | List(ty)
+  | Tuple(list((label, ty)))
+and label =
+  | Named(string)
+  | NoLabel
+  | NotKnown;
+
+let void = Sum([]);
+
+let rec to_typ = (ty: ty): Typ.t => {
+  IdTagged.FreshGrammar.Typ.(
+    switch (ty) {
+    | Bool => bool()
+    | Int => int()
+    | SInt => sint()
+    | Nat => nat()
+    | String => string()
+    | Sum(variants) =>
+      sum(
+        List.map(variants, ~f=((ctr, arg)) =>
+          ConstructorMap.Variant(
+            ctr,
+            ConstructorMap.empty_variant_ann,
+            Option.map(arg, ~f=to_typ),
+          )
+        ),
+      )
+    | List(ty) => list(to_typ(ty))
+    | Tuple(entries) =>
+      prod_entries(
+        List.map(entries, ~f=((label, ty)) =>
+          switch (label) {
+          | Named(name) => labeled(name, to_typ(ty))
+          | NoLabel => Grammar.Unlabeled(to_typ(ty))
+          | NotKnown =>
+            labeled'(IdTagged.FreshGrammar.Label.empty_hole(), to_typ(ty))
+          }
+        ),
+      )
+    }
+  );
+};
+
+let rec has_void = (ty: ty): bool =>
+  switch (ty) {
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | String => false
+  | Sum([]) => true
+  | Sum(variants) =>
+    List.exists(variants, ~f=((_, arg)) => Option.exists(arg, ~f=has_void))
+  | List(ty) => has_void(ty)
+  | Tuple(entries) => List.exists(entries, ~f=((_, ty)) => has_void(ty))
+  };
+
+let big = n => C.BigInt(Bigint.of_int(n));
+
+let product = (choices: list(list('a))): list(list('a)) =>
+  List.fold_right(choices, ~init=[[]], ~f=(heads, tails) =>
+    List.concat_map(heads, ~f=head =>
+      List.map(tails, ~f=tail => [head, ...tail])
+    )
+  );
+
+/* The values of [ty], as constraints without `Truth` or `Hole`. Of an infinite
+   type, enough of them that each example made from the patterns of [gen_pat]
+   stands for one. */
+let rec values = (ty: ty): list(C.t) =>
+  switch (ty) {
+  | Bool => [C.true_, C.false_]
+  | Int => List.map([(-1), 0, 1, 2, 3], ~f=big)
+  | SInt => List.map([(-1), 0, 1, 2, 3], ~f=n => C.SInt(n))
+  | Nat => List.map([0, 1, 2, 3], ~f=big)
+  | String => List.map(["", "*", "**"], ~f=s => C.String(s))
+  | Sum(variants) =>
+    List.concat_map(variants, ~f=((ctr, arg)) =>
+      switch (arg) {
+      | None => [C.Ap(ctr, None)]
+      | Some(ty) => List.map(values(ty), ~f=v => C.Ap(ctr, Some(v)))
+      }
+    )
+  | List(ty) =>
+    let elts = values(ty);
+    List.concat_map([0, 1, 2, 3], ~f=n =>
+      product(List.init(n, ~f=_ => elts))
+      |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
+    );
+  | Tuple(entries) =>
+    product(List.map(entries, ~f=((_, ty)) => values(ty)))
+    |> List.map(~f=vs => C.Tuple(vs))
+  };
+
+let rec matches = (p: C.t, v: C.t): bool =>
+  switch (p, v) {
+  | (Truth | Hole(_), _) => true
+  | (BigInt(m), BigInt(n)) => Bigint.equal(m, n)
+  | (SInt(m), SInt(n)) => m == n
+  | (Float(x), Float(y)) => Util.FloatUtil.same(x, y)
+  | (String(s), String(t)) => s == t
+  | (Ap(c, None), Ap(d, None)) => c == d
+  | (Ap(c, Some(p)), Ap(d, Some(v))) => c == d && matches(p, v)
+  | (Tuple(ps), Tuple(vs)) =>
+    List.length(ps) == List.length(vs)
+    && List.for_all2_exn(ps, vs, ~f=matches)
+  /* Whatever a value is, a pattern of another form does not match it. */
+  | (BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) | Tuple(_), _) =>
+    false
+  };
+
+/* An example, as the constraint its pattern stands for */
+let rec of_example = (p: Pat.t): C.t =>
+  switch (p.term) {
+  | Wild => Truth
+  | Atom(Int(n) | Nat(n)) => BigInt(n)
+  | Atom(SInt(n)) => SInt(n)
+  | Atom(Float(x)) => Float(x)
+  | Atom(String(s)) => String(s)
+  | Atom(Bool(b)) => b ? C.true_ : C.false_
+  | Constructor(c, _) => Ap(c, None)
+  | Ap({ term: Constructor(c, _), _ }, arg) =>
+    Ap(c, Some(of_example(arg)))
+  | Tuple(ps) =>
+    Tuple(List.map(ps, ~f=p => of_example(TupleEntry.value(p))))
+  | Cons(hd, tl) => C.cons(of_example(hd), of_example(tl))
+  | ListLit(ps) =>
+    List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
+      C.cons(of_example(p), tl)
+    )
+  | Ap(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Var(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
+  };
+
+/* Whether each tuple in an example has the labels known of its type, and no
+   others */
+let rec has_labels_of = (ty: ty, p: Pat.t): bool =>
+  switch (ty, p.term) {
+  | (Tuple(entries), Tuple(ps)) =>
+    List.length(entries) == List.length(ps)
+    && List.for_all2_exn(
+         entries,
+         ps,
+         ~f=((label, ty), p) => {
+           let label_agrees =
+             switch (label, p) {
+             | (Named(name), Labeled(_)) =>
+               TupleEntry.known_label_name(p) == Some(name)
+             | (NoLabel | NotKnown, Unlabeled(_)) => true
+             | (Named(_), Unlabeled(_))
+             | (NoLabel | NotKnown, Labeled(_)) => false
+             };
+           label_agrees && has_labels_of(ty, TupleEntry.value(p));
+         },
+       )
+  | (List(ty), Cons(hd, tl)) =>
+    has_labels_of(ty, hd) && has_labels_of(List(ty), tl)
+  | (Sum(variants), Ap({ term: Constructor(ctr, _), _ }, arg)) =>
+    switch (List.Assoc.find(variants, ctr, ~equal=String.equal)) {
+    | Some(Some(ty)) => has_labels_of(ty, arg)
+    | Some(None)
+    | None => false
+    }
+  /* No other pattern has a tuple in it: the types and forms are `ty`'s and
+     `of_example`'s, which fails at any other form. */
+  | _ => true
+  };
+
+let small_types: list(ty) = [
+  Bool,
+  Int,
+  SInt,
+  Nat,
+  String,
+  void,
+  Sum([("A", None), ("B", None), ("C", None)]),
+  Sum([("A", Some(Bool)), ("B", None)]),
+  Tuple([(Named("c"), Bool), (NotKnown, Bool)]),
+  List(Bool),
+];
+
+let gen_type: QCheck.Gen.t(ty) =
+  QCheck.Gen.(
+    oneof_weighted([
+      (1, oneof_list(small_types)),
+      (
+        4,
+        map(
+          entries =>
+            Tuple(
+              List.mapi(entries, ~f=(i, (label, ty)) =>
+                (
+                  switch (label) {
+                  /* no tuple has a label twice */
+                  | Named(name) => Named(name ++ string_of_int(i))
+                  | NoLabel
+                  | NotKnown => label
+                  },
+                  ty,
+                )
+              ),
+            ),
+          list_size(
+            int_range(2, 3),
+            pair(
+              oneof_list([Named("l"), NoLabel, NotKnown]),
+              oneof_list(small_types),
+            ),
+          ),
+        ),
+      ),
+    ])
+  );
+
+let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
+  QCheck.Gen.(
+    oneof_weighted([
+      (3, return(C.Truth)),
+      (1, oneof_list(small_types) >>= gen_own_pat),
+      (6, gen_own_pat(ty)),
+    ])
+  )
+/* A pattern with a constructor of [ty], if it has any */
+and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
+  open QCheck.Gen;
+  let tuple = tys =>
+    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
+  switch (ty) {
+  | Bool => oneof_list([C.true_, C.false_])
+  | Int => map(big, int_range(-1, 1))
+  | SInt => map(n => C.SInt(n), int_range(-1, 1))
+  | Nat => map(big, int_range(0, 1))
+  | String => map(s => C.String(s), oneof_list(["", "*"]))
+  | Sum([]) => return(C.Truth)
+  | Sum(variants) =>
+    oneof_list(variants)
+    >>= (
+      ((ctr, arg)) =>
+        switch (arg) {
+        | None => return(C.Ap(ctr, None))
+        | Some(ty) => map(p => C.Ap(ctr, Some(p)), gen_pat(ty))
+        }
+    )
+  | List(ty) =>
+    /* at most two elements long, as `values` has lists of three */
+    let tail = oneof_list([C.nil, C.Truth]);
+    let cons = tail => map2(C.cons, gen_pat(ty), tail);
+    oneof([return(C.nil), cons(tail), cons(cons(tail))]);
+  | Tuple(entries) => tuple(List.map(entries, ~f=snd))
+  };
+};
+
+let arb_match: QCheck.arbitrary((ty, list(C.t))) =
+  QCheck.make(
+    ~print=
+      ((ty, arms)) =>
+        show_ty(ty)
+        ++ "\n"
+        ++ String.concat(~sep="\n", List.map(arms, ~f=C.show)),
+    ~shrink=
+      ((ty, arms)) =>
+        QCheck.Iter.map(arms => (ty, arms), QCheck.Shrink.list(arms)),
+    QCheck.Gen.(
+      gen_type
+      >>= (
+        ty =>
+          map(arms => (ty, arms), list_size(int_range(1, 6), gen_pat(ty)))
+      )
+    ),
+  );
+
+let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
+
+let covered = (arms: list(C.t), v: C.t): bool =>
+  List.exists(arms, ~f=matches(_, v));
+
+let law = (name, holds) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(~name, ~count=3000, arb_match, holds),
+  );
+
+let tests = (
+  "Pattern Coverage Laws",
+  [
+    law("A match called complete has an arm for every value", ((ty, arms)) =>
+      switch (check((ty, arms)).exhaustiveness) {
+      | Exhaustive => List.for_all(values(ty), ~f=covered(arms))
+      | Inexhaustive(_) => true
+      }
+    ),
+    /* An example with `_` can also stand for values that have an arm, as
+       `(_, false)` does for the arms `(true, _)` and `(_, true)`. A type with
+       an empty part is left out: a match can be told it lacks a case there
+       that has no values. */
+    law(
+      "A missing-case example stands for a value without an arm",
+      ((ty, arms)) =>
+      switch (check((ty, arms)).exhaustiveness) {
+      | Exhaustive => true
+      | Inexhaustive(Pat(example)) =>
+        let example = of_example(example);
+        has_void(ty)
+        || List.exists(values(ty), ~f=v =>
+             matches(example, v) && !covered(arms, v)
+           );
+      | Inexhaustive(_) => false
+      }
+    ),
+    law(
+      "A missing-case example has the labels known of its type", ((ty, arms)) =>
+      switch (check((ty, arms)).exhaustiveness) {
+      | Exhaustive => true
+      | Inexhaustive(Pat(example)) => has_labels_of(ty, example)
+      | Inexhaustive(_) => false
+      }
+    ),
+    law(
+      "Every value of an arm marked redundant has an earlier arm",
+      ((ty, arms)) =>
+      List.for_all(
+        check((ty, arms)).redundant_rows,
+        ~f=idx => {
+          let earlier = List.take(arms, idx);
+          let arm = List.nth_exn(arms, idx);
+          List.for_all(values(ty), ~f=v =>
+            !matches(arm, v) || covered(earlier, v)
+          );
+        },
+      )
+    ),
+    law(
+      "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
+      let redundant_rows = check((ty, arms)).redundant_rows;
+      List.for_alli(arms, ~f=(idx, arm) =>
+        !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        || List.mem(redundant_rows, idx, ~equal=Int.equal)
+      );
+    }),
+  ],
+);

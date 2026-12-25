@@ -85,6 +85,7 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   };
 };
 
+
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   let ancestors = Ancestors.remold(root, ancestors);
   {
