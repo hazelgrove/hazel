@@ -284,7 +284,7 @@ type shown_var = {
      variable with a site, `~` and the start of the site's id, as much of
      it as tells apart the sites of that name in the types shown together;
      otherwise primes, one more for each such binding of the name in the
-     type. */
+     type, and as many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the

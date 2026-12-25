@@ -268,8 +268,8 @@ let tests = (
           inspect_exp(~show_implicit_quantifiers=false, ~message, list_info);
         check(
           list(string),
-          "not dimmed",
-          [],
+          "shows dimmed implicit quantifier",
+          ["poly a ->"],
           implicit_quantifier_texts(node),
         );
         check(
@@ -485,6 +485,23 @@ let tests = (
               "let f : [?] -> Int = fun x -> 1 in let y = [1] in f(y)",
               ": [ Int ] consistent with expected type [ ? ]",
             ),
+            /* A name that means another binding there is tagged, by primes that
+               make no name that is there. */
+            (
+              "id",
+              "let id : a -> a = fun x -> x in type a = Int in id",
+              ": a' -> a'",
+            ),
+            (
+              "g",
+              "let f(x : a) : Int = let g = f in g@<a>(x) in 1",
+              ": a' -> Int",
+            ),
+            (
+              "p",
+              "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
+              ": (b'', b')",
+            ),
             /* The holes of `? -> ?` are drawn, and have no text. */
             (
               "n",
@@ -572,26 +589,9 @@ let g : b -> a -> ? = f in g|},
         );
         check(
           list(string),
-          "not dimmed in an error either",
-          [],
+          "inconsistent with the expected type, where it is the reason",
+          ["poly a ->"],
           texts("id", {|let id : a -> a = fun x -> x in id(1)|}),
-        );
-        check(
-          bool,
-          "but there, as it is the reason",
-          true,
-          String.is_substring(
-            H.inner_text(
-              inspect_exp(
-                ~show_implicit_quantifiers=false,
-                find_exp_info(
-                  {|let id : a -> a = fun x -> x in id(1)|},
-                  ~f=is_var("id"),
-                ),
-              ),
-            ),
-            ~substring="poly a -> a -> a",
-          ),
         );
         /* The context panel, of `id` where the program names it */
         let panel = src => {
