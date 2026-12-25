@@ -46,7 +46,8 @@ type select =
   | All
   | PointToPoint((Point.t, Point.t))
   | Resize(move)
-  | Smart(int)
+  /* A number of clicks, with the mouse on this side of the caret */
+  | Smart(int, Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -55,7 +56,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 

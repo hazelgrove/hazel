@@ -1,6 +1,7 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
- * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics. */
+ * probes on entries moved to their values, collision cleanup, dead-pin drop,
+ * ephemeral regeneration, and sample-focus resolution/alignment against the
+ * latest dynamics. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -231,8 +232,8 @@ let align_to_indicated_probe =
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
  * auto_focus. Checked against eval RESULTS, not statics: pinned stacks contain
- * builtin/worker-minted ids absent from UI statics, and samples+pins both come
- * from the worker (process-consistent). Skipped on empty dynamics. */
+ * library (builtin) frame ids absent from UI statics, and samples+pins both
+ * come from the worker. Skipped on empty dynamics. */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   SampleFocusPerform.update_pinned_call(z, p =>
     switch (p) {
@@ -265,6 +266,7 @@ let editor_effects =
     )
     : Zipper.t =>
   z
+  |> ProbePerform.move_probes_to_values(~info_map)
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)

@@ -66,6 +66,7 @@ let mk_ctx = (~locals, ~parents): ProbeProj.probe_ctx => {
     rich_model: None,
     auto_rich_on: false,
     auto_unbounded: false,
+    editor_active: true,
     p_info: info,
   };
 };
@@ -76,16 +77,20 @@ let rich_view = (ctx: ProbeProj.probe_ctx) =>
   ProbeProj.rich_sample_view(
     ctx,
     view_seg,
-    ctx.local,
     List.hd_exn(ctx.dynamics.samples),
     Virtual_dom.Vdom.Node.div([Virtual_dom.Vdom.Node.text("table")]),
   )
   |> H.unsafe_convert_exn;
 
-let with_open_dropdown = (did, f) => {
-  let saved = ProbeProj.Settings.open_dropdown^;
-  ProbeProj.Settings.open_dropdown := did;
-  Exn.protect(~finally=() => ProbeProj.Settings.open_dropdown := saved, ~f);
+let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
+
+let menu_of = (ctx: ProbeProj.probe_ctx) =>
+  ProbeProj.sample_menu(ctx.id, List.hd_exn(ctx.dynamics.samples));
+
+let with_menu_closed = (ctx: ProbeProj.probe_ctx, f) => {
+  let menu = menu_of(ctx);
+  run(Util.OpenMenu.close(menu));
+  Exn.protect(~finally=() => run(Util.OpenMenu.close(menu)), ~f);
 };
 
 let fake_target =
@@ -122,93 +127,128 @@ let pointerdown = (~button, ~alt=false, ~ctrl=false, node) =>
 
 let right_click = (~ctrl=false, node) => pointerdown(~button=2, ~ctrl, node);
 
-let toggles_dropdown = (ctx: ProbeProj.probe_ctx, locals) => {
-  let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
-  List.exists(locals^, ~f=a =>
-    Poly.equal(a, ProbeProj.ToggleDropdown(did, AtPointer(30., 20.)))
-  );
-};
-
 let tests = (
   "ProbeDrawerMenu",
   [
     test_case(
-      "Right-click on a rich drawer opens its sample's menu", `Quick, () =>
-      with_open_dropdown(
-        None,
-        () => {
-          let locals = ref([]);
-          let parents = ref([]);
-          let ctx = mk_ctx(~locals, ~parents);
-          right_click(rich_view(ctx));
-          check(
-            bool,
-            "toggles this sample's dropdown",
-            true,
-            toggles_dropdown(ctx, locals),
-          );
-          check(
-            bool,
-            "focuses the probe",
-            true,
-            List.exists(parents^, ~f=a =>
-              Poly.equal(a, ProjectorBase.FocusById(ctx.id))
-            ),
-          );
-        },
-      )
-    ),
-    test_case("Alt + left-click on a rich drawer opens the menu", `Quick, () =>
-      with_open_dropdown(
-        None,
-        () => {
-          let locals = ref([]);
-          let parents = ref([]);
-          let ctx = mk_ctx(~locals, ~parents);
-          pointerdown(~button=0, ~alt=true, rich_view(ctx));
-          check(
-            bool,
-            "toggles this sample's dropdown",
-            true,
-            toggles_dropdown(ctx, locals),
-          );
-        },
-      )
+      "Right-click on a rich drawer opens its sample's menu",
+      `Quick,
+      () => {
+        let locals = ref([]);
+        let parents = ref([]);
+        let ctx = mk_ctx(~locals, ~parents);
+        let menu = menu_of(ctx);
+        with_menu_closed(
+          ctx,
+          () => {
+            right_click(rich_view(ctx));
+            check(
+              bool,
+              "opens this sample's menu",
+              true,
+              Util.OpenMenu.is_open(menu),
+            );
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "records the pointer anchor",
+              Some((30., 20.)),
+              Util.OpenMenu.anchor(menu),
+            );
+            check(
+              bool,
+              "focuses the probe",
+              true,
+              List.exists(parents^, ~f=a =>
+                Poly.equal(a, ProjectorBase.FocusById(ctx.id))
+              ),
+            );
+          },
+        );
+      },
     ),
     test_case(
-      "A plain left-click is left to the rich view's own handlers", `Quick, () =>
-      with_open_dropdown(
-        None,
-        () => {
-          let locals = ref([]);
-          let parents = ref([]);
-          let ctx = mk_ctx(~locals, ~parents);
-          pointerdown(~button=0, rich_view(ctx));
-          check(
-            int,
-            "no actions",
-            0,
-            List.length(locals^) + List.length(parents^),
-          );
-        },
-      )
+      "Alt + left-click on a rich drawer opens the menu",
+      `Quick,
+      () => {
+        let locals = ref([]);
+        let parents = ref([]);
+        let ctx = mk_ctx(~locals, ~parents);
+        let menu = menu_of(ctx);
+        with_menu_closed(
+          ctx,
+          () => {
+            pointerdown(~button=0, ~alt=true, rich_view(ctx));
+            check(
+              bool,
+              "opens this sample's menu",
+              true,
+              Util.OpenMenu.is_open(menu),
+            );
+            check(
+              option(pair(float(0.01), float(0.01))),
+              "records the pointer anchor",
+              Some((30., 20.)),
+              Util.OpenMenu.anchor(menu),
+            );
+          },
+        );
+      },
     ),
-    test_case("Ctrl + right-click leaves the native menu alone", `Quick, () =>
-      with_open_dropdown(
-        None,
-        () => {
-          let locals = ref([]);
-          let parents = ref([]);
-          let ctx = mk_ctx(~locals, ~parents);
-          right_click(~ctrl=true, rich_view(ctx));
-          check(
-            int,
-            "no actions",
-            0,
-            List.length(locals^) + List.length(parents^),
-          );
-        },
-      )
+    test_case(
+      "A plain left-click is left to the rich view's own handlers",
+      `Quick,
+      () => {
+        let locals = ref([]);
+        let parents = ref([]);
+        let ctx = mk_ctx(~locals, ~parents);
+        let menu = menu_of(ctx);
+        with_menu_closed(
+          ctx,
+          () => {
+            pointerdown(~button=0, rich_view(ctx));
+            check(
+              bool,
+              "menu stays closed",
+              false,
+              Util.OpenMenu.is_open(menu),
+            );
+            check(
+              int,
+              "no actions",
+              0,
+              List.length(locals^) + List.length(parents^),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Ctrl + right-click leaves the native menu alone",
+      `Quick,
+      () => {
+        let locals = ref([]);
+        let parents = ref([]);
+        let ctx = mk_ctx(~locals, ~parents);
+        let menu = menu_of(ctx);
+        with_menu_closed(
+          ctx,
+          () => {
+            right_click(~ctrl=true, rich_view(ctx));
+            check(
+              bool,
+              "menu stays closed",
+              false,
+              Util.OpenMenu.is_open(menu),
+            );
+            check(
+              int,
+              "no actions",
+              0,
+              List.length(locals^) + List.length(parents^),
+            );
+          },
+        );
+      },
     ),
     test_case(
       "The open menu floats at the pointer and offers Hide",
@@ -217,23 +257,17 @@ let tests = (
         let locals = ref([]);
         let parents = ref([]);
         let ctx = mk_ctx(~locals, ~parents);
-        let init_model =
-          ProbeProj.M.init(Exp(List.hd_exn(ctx.dynamics.samples).value))
-          |> Option.value_exn;
-        with_open_dropdown(
-          None,
+        let menu = menu_of(ctx);
+        with_menu_closed(
+          ctx,
           () => {
             right_click(rich_view(ctx));
-            let m =
-              List.fold_left(List.rev(locals^), ~init=init_model, ~f=(m, a) =>
-                ProbeProj.M.update(m, ctx.p_info, a)
-              );
-            let menu =
+            let menu_node =
               H.select_first_exn(
                 rich_view(ctx),
                 ~selector=".sample-context-menu.dropdown-active",
               );
-            let html = H.to_string_html(menu);
+            let html = H.to_string_html(menu_node);
             let has = s => String.is_substring(html, ~substring=s);
             check(bool, "floats", true, has("floating-fixed"));
             check(
@@ -250,6 +284,12 @@ let tests = (
             );
             check(
               bool,
+              "flips when out of room",
+              true,
+              has("data-float-flip=\"true\""),
+            );
+            check(
+              bool,
               "at the pointer (x)",
               true,
               has("data-float-local-left=\"30\""),
@@ -261,17 +301,12 @@ let tests = (
               has("data-float-local-top=\"20\""),
             );
             check(bool, "offers Hide table", true, has("Hide table"));
-            locals := [];
             right_click(rich_view(ctx));
-            let _ =
-              List.fold_left(List.rev(locals^), ~init=m, ~f=(m, a) =>
-                ProbeProj.M.update(m, ctx.p_info, a)
-              );
             check(
               bool,
               "second right-click closes the menu",
-              true,
-              Option.is_none(ProbeProj.Settings.open_dropdown^),
+              false,
+              Util.OpenMenu.is_open(menu),
             );
           },
         );
@@ -283,24 +318,46 @@ let tests = (
       () => {
         let locals = ref([]);
         let parents = ref([]);
+        let menu_open_at_toggle = ref(None);
         let ctx = mk_ctx(~locals, ~parents);
-        let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
-        with_open_dropdown(Some((did, ProbeProj.AtPointer(30., 20.))), () =>
-          pointerdown(
-            ~button=0,
-            H.select_first_exn(
-              rich_view(ctx),
-              ~selector=".sample-context-menu .rich-probe-action",
+        let menu = menu_of(ctx);
+        let ctx = {
+          ...ctx,
+          local: a =>
+            Ui_effect.of_sync_fun(
+              () => {
+                menu_open_at_toggle := Some(Util.OpenMenu.is_open(menu));
+                locals := [a, ...locals^];
+              },
+              (),
             ),
-          )
-        );
-        check(
-          bool,
-          "SetDropdown(None), then ToggleRenderer",
-          true,
-          switch (List.rev(locals^)) {
-          | [SetDropdown(None), ToggleRenderer(_)] => true
-          | _ => false
+        };
+        with_menu_closed(
+          ctx,
+          () => {
+            run(Util.OpenMenu.toggle(~anchor=(30., 20.), menu));
+            pointerdown(
+              ~button=0,
+              H.select_first_exn(
+                rich_view(ctx),
+                ~selector=".sample-context-menu .rich-probe-action",
+              ),
+            );
+            check(
+              option(bool),
+              "menu closed before ToggleRenderer ran",
+              Some(false),
+              menu_open_at_toggle^,
+            );
+            check(
+              bool,
+              "dispatched ToggleRenderer",
+              true,
+              switch (List.rev(locals^)) {
+              | [ToggleRenderer(_)] => true
+              | _ => false
+              },
+            );
           },
         );
       },
