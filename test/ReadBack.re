@@ -343,12 +343,13 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
   | [_, ...rest] => paren_after_hole_piece(rest)
   };
 
-/* Whether a module has an item that is a hole of one piece which is not an
-   expression. The reader splits a hole that holds items into its items, so
+/* Whether a module has an item that is a hole without an expression in it. The reader splits a hole that holds items into its items, so
    that they still bind (MakeTerm.flatten_mod), and a piece of another sort
    left between them (the type `SInt` of `{ let x = 9 : w SInt }`) becomes
-   an item of its own. Alone after a `;` its print reads back as an
-   expression, so no text reads back as that item.
+   an item of its own, as `Void ... ()` does in `{ type t = w Void ... () }`.
+   Alone after a `;` its print reads back as an expression, so no text reads
+   back as that item. In a signature it is a labeled entry (`x !!! = ()` in
+   `{ a x !!! = () }`), whose `=` after a `;` is no entry's.
    TODO: check that these read back, not only that they don't crash. */
 let has_split_piece = (e: Exp.t): bool => {
   let found = ref(false);
@@ -357,8 +358,22 @@ let has_split_piece = (e: Exp.t): bool => {
       ~f_mod=
         (continue, item: Mod.t) => {
           switch (item.term) {
-          | ModExp({ term: MultiHole([Exp(_)]), _ }) => ()
-          | ModExp({ term: MultiHole([_]), _ }) => found := true
+          | ModExp({ term: MultiHole([_, ..._] as pieces), _ })
+              when
+                !
+                  List.exists(pieces, ~f=piece =>
+                    Option.is_some(Any.is_exp(piece))
+                  ) =>
+            found := true
+          | _ => ()
+          };
+          continue(item);
+        },
+      ~f_sig=
+        (continue, item: Sig.t) => {
+          switch (item.term) {
+          | MultiHole([Exp({ term: Tuple([Labeled(_)]), _ })]) =>
+            found := true
           | _ => ()
           };
           continue(item);
@@ -529,7 +544,10 @@ let print_reads_back =
         String.equal(text, text')
         && same_term
         || QCheck.Test.fail_reportf(
-             "%s%s as %s",
+             "%s%s%s as %s",
+             Option.value_map(typed, ~default="", ~f=typed =>
+               "Typed " ++ typed ++ "\n"
+             ),
              same_term ? "Reprinted " : "Read back as another term: ",
              text,
              text',

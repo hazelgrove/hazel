@@ -618,6 +618,8 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
     )
     && List.exists(pieces, ~f=piece =>
          switch (piece) {
+         /* an operand not yet typed (`1 : !!! Int`), of any sort */
+         | Exp({ term: EmptyHole, _ }) => false
          | Exp(_)
          | Pat(_) => true
          | Typ(t) => go(t)

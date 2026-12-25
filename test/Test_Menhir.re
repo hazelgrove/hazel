@@ -382,7 +382,7 @@ let qcheck_menhir_maketerm_equivalent_test =
       switch (menhir_reads_print(core_exp, serialized)) {
       | None => true
       | Some(by_menhir) =>
-        same_reading(make_term_parse(serialized), by_menhir)
+        same_reading(make_term_read(serialized), by_menhir)
         || QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
       };
     },

@@ -431,6 +431,8 @@ let invalid_input_tests = (
             "1 : !!! (poly\ny -> Int)",
             "fun x : Int !!! Bool -> x",
             "case x | A !!! B => 1 end",
+            "forall _ : !!! () -> x",
+            "let x : !!! () = 1 in 1",
           ],
           ~f=text =>
           check(
