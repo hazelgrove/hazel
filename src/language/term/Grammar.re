@@ -120,6 +120,17 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
+  | TypAbs(tpat_t('a), typ_t('a))
+  | TypParamAp(typ_t('a), typ_t('a))
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
+  | TypTuple(list(typ_t('a)))
+  /* A `_` for an argument to be supplied later, only ever as a slot of a
+     `TypParamAp`'s argument: `T(String, _)` (TypDeferral). A `_` anywhere
+     else is no type, and is a hole. */
+  | Deferral
   | Sum(ConstructorMap.ordered(typ_t('a)))
   | Prod(list(tuple_entry('a, typ_t('a))))
   /* the type of a backtick label value */
@@ -138,6 +149,10 @@ and tpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
+  | Param(tpat_t('a), list(tpat_t('a)))
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
+  | Tuple(list(tpat_t('a)))
+  | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -378,6 +393,12 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | List(t) => List(map_typ_annotation(f, t))
       | Arrow(t1, t2) =>
         Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypAbs(tp, t) =>
+        TypAbs(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | TypParamAp(t1, t2) =>
+        TypParamAp(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypTuple(ts) =>
+        TypTuple(List.map(~f=x => map_typ_annotation(f, x), ts))
       | Parens(t) => Parens(map_typ_annotation(f, t))
       | Projector(data, t) => Projector(data, map_typ_annotation(f, t))
       | Rec(tp, t) =>
@@ -390,6 +411,7 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
           List.map(~f=map_tuple_entry_annotation(f, map_typ_annotation), l),
         )
       | Label(l) => Label(l)
+      | Deferral => Deferral
       | Sum(m) =>
         Sum(ConstructorMap.map_preserving(map_typ_annotation(f), m))
       | ProdProjection(t, l) =>
@@ -413,6 +435,13 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | Var(s) => Var(s)
+      | Param(head, params) =>
+        Param(
+          map_tpat_annotation(f, head),
+          List.map(~f=x => map_tpat_annotation(f, x), params),
+        )
+      | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
+      | Parens(tp) => Parens(map_tpat_annotation(f, tp))
       },
     annotation: new_annotation,
   };
@@ -996,6 +1025,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Arrow(t1, t2),
       annotation: default_annotation(ann),
     };
+    let typ_abs = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
+      term: TypAbs(tp, t),
+      annotation: default_annotation(ann),
+    };
+    let typ_param_ap = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
+      term: TypParamAp(t1, t2),
+      annotation: default_annotation(ann),
+    };
+    let typ_tuple = (~ann=?, ts): typ_t(DefaultAnnotation.t) => {
+      term: TypTuple(ts),
+      annotation: default_annotation(ann),
+    };
     let sum = (~ann=?, m): typ_t(DefaultAnnotation.t) => {
       term: Sum(m),
       annotation: default_annotation(ann),
@@ -1036,6 +1077,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let label = (~ann=?, l): typ_t(DefaultAnnotation.t) => {
       term: Label(l),
+      annotation: default_annotation(ann),
+    };
+    let deferral = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
+      term: Deferral,
       annotation: default_annotation(ann),
     };
     let parens = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
@@ -1079,6 +1124,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let var = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
       term: Var(TyVar.of_written(s)),
+      annotation: default_annotation(ann),
+    };
+    let param = (~ann=?, head, params): tpat_t(DefaultAnnotation.t) => {
+      term: Param(head, params),
+      annotation: default_annotation(ann),
+    };
+    let tuple = (~ann=?, tps): tpat_t(DefaultAnnotation.t) => {
+      term: Tuple(tps),
+      annotation: default_annotation(ann),
+    };
+    let parens = (~ann=?, tp): tpat_t(DefaultAnnotation.t) => {
+      term: Parens(tp),
       annotation: default_annotation(ann),
     };
   };
