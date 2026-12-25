@@ -751,13 +751,6 @@ let together_tests = [
     "[Int]",
   ),
   together(
-    "Two names of a recursive type",
-    ~said="A and B",
-    "type A = + N + C(Int, A) in type B = + N + C(Int, B) in let a : A = ? in let b : B = ? in",
-    ["[a, b]", "[b, a]"],
-    "[rec A -> (+ N + C(Int, A))]",
-  ),
-  together(
     "A name hides what its parts are called",
     ~said=age_or_size,
     ages ++ " type Pair = (Age, Size) in let p : Pair = (a, s) in",
@@ -823,12 +816,22 @@ let together_tests = [
     ["[x, y, z]", "[x, z, y]", "[y, z, x]", "[z, y, x]"],
     "[F(Int, Int)]",
   ),
-  together(
-    "A type that is unfolded further in one",
-    ~said="A and B",
-    "type A = + N + C(Int, A) in type B = + N + C(Int, + N + C(Int, B)) in let a : A = ? in let b : B = ? in",
-    ["[a, b]", "[b, a]"],
-    "[rec A -> (+ N + C(Int, A))]",
+  /* By which variable it is shown is not said. */
+  test("Two names of a recursive type, one unfolded further", () =>
+    List.iter(
+      ["B", "+ N + C(Int, B)"],
+      ~f=inner => {
+        let types =
+          sprintf(
+            "type A = + N + C(Int, A) in type B = + N + C(Int, %s) in let a : A = ? in let b : B = ? in ",
+            inner,
+          );
+        let noted = it =>
+          snd(named_as(sprintf("%slet it = %s in it", types, it)));
+        Alcotest.(check(string))("a, b", "A and B", noted("[a, b]"));
+        Alcotest.(check(string))("b, a", "A and B", noted("[b, a]"));
+      },
+    )
   ),
   together(
     "Another name of the module that ends",

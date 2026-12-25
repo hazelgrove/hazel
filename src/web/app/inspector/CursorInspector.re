@@ -415,16 +415,11 @@ let common_ok_view =
   let view_type = view_type(~globals, ~ctx);
   /* Why [ty], shown before this, goes by no name. */
   let names_disagree = ty =>
-    switch (Naming.disagreement(ctx, ty)) {
-    | None => []
-    | Some((x, y)) => [
-        text("; "),
-        view_type(x),
-        text("and"),
-        view_type(y),
-        text("are two names for this type"),
-      ]
-    };
+    Naming.disagreement(ctx, ty)
+    |> Option.value_map(~default=[], ~f=((x, y)) =>
+         [text("; "), view_type(x), text("and"), view_type(y)]
+         @ [text("are two names for this type")]
+       );
   (
     switch (cls, ok) {
     | (Exp(MultiHole) | Pat(MultiHole), _) => [
