@@ -39,10 +39,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -153,8 +153,8 @@ let copy_descendant_entries =
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
+ * so expand via prev_program_term rather than using only the map keys. Used by
+ * the pending-eval worklist (to drop settled ids) and by the frozen debug tint
  * (to paint a reuse prediction). */
 let visible_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
@@ -166,7 +166,9 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     let _ = TermBase.Exp.map_term(~f_exp, root);
     ();
   };
-  Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
+  Id.Map.iter(incr.entries, ~f=entry =>
+    collect_subtree(entry.prev_program_term)
+  );
   acc^;
 };
 
@@ -359,9 +361,12 @@ let reuse_check =
       (),
     );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.program_term);
-  let* () = Option.some_if(elab_same, ());
+  let same_program_term =
+    Exp.fast_equal_with_annotations(
+      entry.prev_program_term,
+      info.program_term,
+    );
+  let* () = Option.some_if(same_program_term, ());
 
   let* () =
     Option.some_if(
