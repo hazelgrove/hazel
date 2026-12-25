@@ -92,6 +92,8 @@ let presses: list(press) = {
 type taken = {
   /* the browser was kept from it */
   prevented: bool,
+  /* the elements around the place, and the document, do not hear it */
+  stopped: bool,
   /* something was done */
   did: bool,
 };
@@ -102,6 +104,9 @@ type place = {
   takes: Key.sys => list(string),
   /* the keys it takes only at times */
   may_take: Key.sys => list(string),
+  /* the keys it leaves to the page and to the command palette, which hear only
+     what the place does not stop */
+  passes_on: Key.sys => list(string),
   /* whether it also takes what types a character */
   types: bool,
   press: Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => unit,
@@ -109,6 +114,7 @@ type place = {
 
 let did = ref(false);
 let prevented = ref(false);
+let stopped = ref(false);
 let act = _ => Effect.of_sync_fun(() => did := true, ());
 
 let key_of = Key.mk(KeyDown);
@@ -116,10 +122,14 @@ let if_some = (action: option('a)): unit =>
   if (Option.is_some(action)) {
     did := true;
     prevented := true;
+    stopped := true;
   };
 
 let both = (keys, _: Key.sys) => keys;
 let none = both([]);
+
+let undo_keys = ["meta+z", "meta+shift+z"];
+let page_and_palette_keys = both(undo_keys @ ["meta+p", "meta+k"]);
 
 let with_mods = (mods, keys) => List.map(keys, ~f=key => mods ++ key);
 let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
@@ -219,6 +229,7 @@ let editor_place = (place, view): place => {
   place,
   takes: editor_keys,
   may_take: editor_may,
+  passes_on: page_and_palette_keys,
   types: true,
   press: fire(H.unsafe_convert_exn(view)),
 };
@@ -252,6 +263,7 @@ let probe_place = (~drawer_mode_active: bool): place => {
         @ with_mods("meta+", ["c", "e", "Enter"] @ arrows),
       ),
     may_take: none,
+    passes_on: page_and_palette_keys,
     types: false,
     press:
       fire_at(
@@ -291,6 +303,8 @@ let text_place = (~caret: int): place => {
       both(
         arrows @ ["Backspace", "Delete", "shift+Backspace", "shift+Delete"],
       ),
+    /* it keeps the browser's own undo from the text, and the page undoes */
+    passes_on: both(undo_keys),
     types: false,
     press: evt =>
       FakePage.with_props(FakePage.document(), [("activeElement", text)], () =>
@@ -310,6 +324,7 @@ let menu_place = (~sub: bool): place => {
     place: "an open menu" ++ (sub ? ", in a submenu" : ""),
     takes: both(["ArrowUp", "ArrowDown", "Enter", "Escape"]),
     may_take: both(["ArrowLeft", "ArrowRight"]),
+    passes_on: page_and_palette_keys,
     types: false,
     press: evt =>
       if_some(
@@ -326,8 +341,9 @@ let menu_place = (~sub: bool): place => {
 
 let page_place: place = {
   place: "the page",
-  takes: both(["shift+F7", "meta+z", "meta+shift+z", "meta+p"]),
+  takes: both(["shift+F7", "meta+p"] @ undo_keys),
   may_take: none,
+  passes_on: both(["meta+k"]),
   types: false,
   press: evt => if_some(Web.Page.View.page_action(key_of(evt))),
 };
@@ -339,6 +355,7 @@ let stack_bar_place = (): place => {
     place: "the call stack bar",
     takes: both(["ArrowLeft", "ArrowRight"]),
     may_take: both(["Enter"]),
+    passes_on: page_and_palette_keys,
     types: false,
     press:
       fire(
@@ -408,7 +425,10 @@ let event_of = (p: press): Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
     ("ctrlKey", bool(p.ctrl)),
     ("altKey", bool(p.alt)),
     ("metaKey", bool(p.os)),
-    ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+    (
+      "stopPropagation",
+      Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+    ),
     (
       "preventDefault",
       Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
@@ -419,9 +439,11 @@ let event_of = (p: press): Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
 let take = (place: place, p: press): taken => {
   did := false;
   prevented := false;
+  stopped := false;
   place.press(event_of(p));
   {
     prevented: prevented^,
+    stopped: stopped^,
     did: did^,
   };
 };
@@ -460,8 +482,9 @@ type named =
   | AtTimes
   | Not;
 
-/* Which presses, anywhere, are at odds with whether a binding names them */
-let check_all = (what: string, ok: (named, taken) => bool): unit =>
+/* Which presses, anywhere, are at odds with what the place says of them */
+let check_all =
+    (what: string, ok: (~passed_on: bool, named, taken) => bool): unit =>
   on_page(() =>
     places()
     |> List.concat_map(~f=place =>
@@ -472,6 +495,7 @@ let check_all = (what: string, ok: (named, taken) => bool): unit =>
              let set = names => Set.of_list((module String), names);
              let takes = set(place.takes(sys));
              let may_take = set(place.may_take(sys));
+             let passes_on = set(place.passes_on(sys));
              List.filter_map(
                presses,
                ~f=p => {
@@ -483,7 +507,9 @@ let check_all = (what: string, ok: (named, taken) => bool): unit =>
                    Set.mem(may_take, name(p))
                      ? AtTimes
                      : types || Set.mem(takes, name(p)) ? Always : Not;
-                 !Poly.equal(p.sys, sys) || ok(named, take(place, p))
+                 let passed_on = Set.mem(passes_on, name(p));
+                 !Poly.equal(p.sys, sys)
+                 || ok(~passed_on, named, take(place, p))
                    ? None : Some(place.place ++ ": " ++ show(p));
                },
              );
@@ -494,7 +520,9 @@ let check_all = (what: string, ok: (named, taken) => bool): unit =>
   );
 
 let only_what_is_named = () =>
-  check_all("taken, but named by no binding", (named, { prevented, did }) =>
+  check_all(
+    "taken, but named by no binding",
+    (~passed_on as _, named, { prevented, did, stopped: _ }) =>
     switch (named) {
     | Always
     | AtTimes => true
@@ -503,12 +531,21 @@ let only_what_is_named = () =>
   );
 
 let all_that_is_named = () =>
-  check_all("named by a binding, but not taken", (named, { prevented, did }) =>
+  check_all(
+    "named by a binding, but not taken",
+    (~passed_on as _, named, { prevented, did, stopped: _ }) =>
     switch (named) {
     | Always => prevented || did
     | AtTimes
     | Not => true
     }
+  );
+
+let what_is_passed_on = () =>
+  check_all(
+    "left to the page or the palette, but stopped",
+    (~passed_on, _, { stopped, prevented: _, did: _ }) =>
+    !(passed_on && stopped)
   );
 
 /* What browsers do with Ctrl or Cmd that a page has no business with: Inspect
@@ -550,6 +587,11 @@ let tests = (
       "each place takes what it names, also with Caps Lock",
       `Quick,
       all_that_is_named,
+    ),
+    test_case(
+      "undo, redo, auto-probe and the palette are heard around each place",
+      `Quick,
+      what_is_passed_on,
     ),
     test_case(
       "the browser's own keys are named nowhere",
