@@ -381,7 +381,7 @@ let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
 let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
+  if (String.is_prefix(t, ~prefix=">")) {
     /* This case is necessary due to the ambiguity between operators
      * beginning with `>` and `>` as closing delimiter for type ap;.
      * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
