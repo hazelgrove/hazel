@@ -2849,7 +2849,20 @@ let test_quoted_variables_are_free = () => {
     list(string),
     "the variables of all four sorts",
     ["$exp", "$pat", "$tpat", "$typ"],
-    Exp.free_vars(Exp.fresh(DrvQuote(quoted, Exp))),
+    {
+      let quote = Exp.fresh(DrvQuote(quoted, Exp));
+      let (info_map, _) = statics_and_elab(quote);
+      let co_ctx =
+        Option.value_map(
+          Statics.Map.lookup_exp(Exp.rep_id(quote), info_map),
+          ~default=CoCtx.empty,
+          ~f=Info.exp_co_ctx,
+        );
+      List.sort(
+        ~compare=String.compare,
+        List.map(Util.VarMap.to_list(co_ctx), ~f=fst),
+      );
+    },
   );
 };
 

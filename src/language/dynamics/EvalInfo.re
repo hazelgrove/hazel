@@ -97,15 +97,16 @@ let probe_targets_in =
   found^;
 };
 
-/* Whether statics has info on this expression of the program, or it is a cast
-   that statics put around one, as it does around a partial application. Such a
-   cast has an id of its own; without an entry there, what is bound to it would
-   count as new in each run. */
-let rec is_known = (info_map: StaticsBase.Map.t, d: Exp.t): bool =>
-  Option.is_some(StaticsBase.Map.lookup_exp(Exp.rep_id(d), info_map))
-  || (
+/* What statics says of this expression of the program. For a cast that statics
+   put around one, as it does around a partial application, that is what it
+   says of the expression. Such a cast has an id of its own; without an entry
+   there, what is bound to it would count as new in each run. */
+let rec info_of = (info_map: StaticsBase.Map.t, d: Exp.t): option(Info.exp) =>
+  switch (StaticsBase.Map.lookup_exp(Exp.rep_id(d), info_map)) {
+  | Some(_) as info => info
+  | None =>
     switch (d.term) {
-    | Asc(d, _) => is_known(info_map, d)
+    | Asc(d, _) => info_of(info_map, d)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -149,39 +150,35 @@ let rec is_known = (info_map: StaticsBase.Map.t, d: Exp.t): bool =>
     | Match(_)
     | TupleExtension(_)
     | Module(_)
-    | ModuleExp(_) => false
+    | ModuleExp(_) => None
     }
-  );
+  };
 
 let of_info_map =
     (~targets: Sample.targets, ~program: Exp.t, info_map: StaticsBase.Map.t)
     : t => {
   /* None at an id that two different expressions share: no one term is
      evaluated there. */
-  let terms: ref(Id.Map.t(option((Exp.t, String.Set.t)))) =
+  let terms: ref(Id.Map.t(option((Exp.t, list(Var.t))))) =
     ref(Id.Map.empty);
-  let captured = (e: Exp.t): list(Var.t) =>
-    switch (Id.Map.find(targets, Exp.rep_id(e))) {
-    | Some({ refs }) => List.map(refs, ~f=(b: Binding.t) => b.name)
-    | None => []
+  let f_exp = (continue, program_term: Exp.t) => {
+    switch (info_of(info_map, program_term)) {
+    | None => ()
+    | Some({ co_ctx, _ }) =>
+      let data =
+        switch (Id.Map.find(terms^, Exp.rep_id(program_term))) {
+        | None =>
+          Some((program_term, List.map(VarMap.to_list(co_ctx), ~f=fst)))
+        | Some(Some((other, _)) as term)
+            when Exp.fast_equal_with_annotations(other, program_term) => term
+        | Some(Some(_) | None) => None
+        };
+      terms := Id.Map.set(terms^, ~key=Exp.rep_id(program_term), ~data);
     };
-  Exp.iter_with_free_vars(
-    ~also_reads=captured,
-    program,
-    ~f=(program_term, names) => {
-      let id = Exp.rep_id(program_term);
-      if (is_known(info_map, program_term)) {
-        let data =
-          switch (Id.Map.find(terms^, id)) {
-          | None => Some((program_term, names))
-          | Some(Some((other, _)) as term)
-              when Exp.fast_equal_with_annotations(other, program_term) => term
-          | Some(Some(_) | None) => None
-          };
-        terms := Id.Map.set(terms^, ~key=id, ~data);
-      };
-    },
-  );
+    continue(program_term);
+  };
+  /* Not the expressions in types, which are not evaluated. */
+  ignore(Exp.map_term(~f_exp, ~f_typ=(_, t) => t, program));
   /* [PERF] Mostly there are no probes, and so no second walk. */
   let probe_targets_at =
     if (Id.Map.is_empty(targets)) {
@@ -199,7 +196,7 @@ let of_info_map =
           ~f=((program_term, names), probe_targets) =>
           {
             program_term,
-            names: Set.to_list(names),
+            names,
             probe_targets,
           }
         )
