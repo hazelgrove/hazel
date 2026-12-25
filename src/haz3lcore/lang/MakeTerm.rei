@@ -22,7 +22,6 @@ type t = {
   projector_list: list(Language.Id.t),
 };
 let ids: unsorted => list(Language.Id.t);
-let map: ref(TermMap.t);
 /* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
    where that is the same. For tests. */
 let skel_of:
