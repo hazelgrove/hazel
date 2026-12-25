@@ -100,3 +100,8 @@ let written_apart: t => t;
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+/* [note] of the tag of each node in the expression, of any sort, a label among
+   them, and of the `=` of each labeled entry: all that
+   Grammar.map_exp_annotation goes through, but those of a type object once, in
+   however many places it is. And of each constructor of a sum type. */
+let each_tag: (IdTagged.IdTag.t => unit, t) => unit;

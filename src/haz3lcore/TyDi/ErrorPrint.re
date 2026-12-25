@@ -33,6 +33,7 @@ module Print = {
   let term = (term: Any.t): string =>
     term
     |> ImplicitQuantification.strip_any
+    |> Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty))
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
