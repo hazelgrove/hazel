@@ -646,8 +646,8 @@ let rec go =
       z,
     )
     |> return(Cant_select)
-  | Select(Smart(n)) =>
-    Select.smart(syntax.term_data, statics.info_map, n, z)
+  | Select(Smart(clicks, side)) =>
+    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (

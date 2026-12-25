@@ -15,5 +15,7 @@ let ci_of:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
 let presented_ci:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
+let entry_value:
+  (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
 let ci_for_completion:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);

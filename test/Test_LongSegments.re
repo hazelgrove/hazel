@@ -81,6 +81,7 @@ let tests = (
             repeat(() =>
               [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
             )
+            |> List.take(_, n)
           ),
           lazy([
             Piece.mk_tile(
