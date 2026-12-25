@@ -758,7 +758,14 @@ module Written = {
   /* Forms that end with a delimiter, and those that go on with an operand. */
   let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
-    | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
+    | Pat => [|
+        (["(", ")"], [Pat]),
+        (["A (", ")"], [Pat]),
+        /* A rule outside of a `case`. It is in parentheses, as is what comes
+           after its `=>`: a hole keeps one operator, and with a rule for one
+           of its pieces, `_ | _ => x, y, z` has two commas. */
+        (["( _ |", "=> (", ") )"], [Pat, Pat]),
+      |]
     | Typ => [|
         (["(", ")"], [Typ]),
         (["[", "]"], [Typ]),
@@ -804,8 +811,7 @@ module Written = {
   };
   let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
-    /* a rule outside of a `case` */
-    | Pat => [|(["-"], []), (["_ |", "=>"], [Pat])|]
+    | Pat => [|(["-"], [])|]
     | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
     /* as above */
     | _ => [|
@@ -1077,9 +1083,10 @@ let rec has_marked_hole = (seg: Segment.t): bool =>
    `Int : 2.5` make it a type. Such a print only has to be one that MakeTerm can
    read. */
 let printed_programs =
-  QCheck.Test.make(
-    ~name="a program reads back as itself",
+  QuickAndSlow.law(
+    ~quick=8,
     ~count=150,
+    "a program reads back as itself",
     Written.arb,
     program => {
       let zip = z =>
@@ -1186,10 +1193,7 @@ let tests = [
   typed_regressions,
   replay_regressions,
   retyped_regressions,
-  (
-    "Round-Trip: Printed Programs",
-    [stray_operators, QCheck_alcotest.to_alcotest(printed_programs)],
-  ),
+  ("Round-Trip: Printed Programs", [stray_operators, ...printed_programs]),
   (
     "Round-Trip: Fuzz",
     [
