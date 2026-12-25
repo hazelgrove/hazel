@@ -323,8 +323,10 @@
          once as a table. The HUD's flag is the frame-rate HUD's: ?hud in the
          address turns it on for that page and ?hud=off off; with neither, it
          is on when the frame-rate HUD is showing at the first frame (its
-         #fps-hud box, which the Flags slide's `hud` switch brings up). -->
-    <script>
+         #fps-hud box, which the Flags slide's `hud` switch brings up).
+         test/Test_LoadTimeline.re runs this script, with the browser check's,
+         against a stubbed page. -->
+    <script id="load-timeline-script">
       (function () {
         var T = (window.hazelLoadTimeline = {
           phases: [{ name: "downloading", start: 0, ms: null }],
