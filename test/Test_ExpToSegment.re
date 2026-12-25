@@ -304,6 +304,38 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Malformed signature items parenthesize their pieces",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let e =
+          Exp.asc(
+            Exp.int(1),
+            Language.Typ.fresh(
+              Sig([
+                Sig.multi_hole([
+                  Exp(
+                    Exp.bin_op(
+                      Int(Times),
+                      Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
+                      Exp.int(3),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          );
+        let printed =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              e,
+            ),
+          );
+        check(string, "preserves grouping", "1:{ (1 + 2) * 3 }", printed);
+      },
+    ),
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
