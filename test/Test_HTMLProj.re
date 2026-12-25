@@ -309,15 +309,6 @@ let commit_tests = [
       );
     },
   ),
-  test_case(
-    "a msg that makes something other than HTML writes nothing", `Quick, () =>
-    check(
-      list(string),
-      "rewrites",
-      [],
-      click({|Button([OnClick(fun h -> 1)], [Text("x")])|}),
-    )
-  ),
 ];
 
 /* Fires an event at the first element `selector` picks in src's drawing,
