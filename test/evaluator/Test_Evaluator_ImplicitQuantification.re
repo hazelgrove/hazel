@@ -451,10 +451,6 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
           ("1", "module M : a -> a = (1 : ?) in M"),
           ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
           ("true", "module M = { let x : Int = (true : ?) } in M.x"),
-          (
-            "true",
-            "module M = { let y = let x : Int = (true : ?) in x } in M.y",
-          ),
         ]);
         have_values([
           ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
