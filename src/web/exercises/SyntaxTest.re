@@ -15,392 +15,289 @@ type syntax_result = {
 };
 
 /*
-  Helper function used in the function find_fn which takes the
-  pattern (upat) and the definition (def) of a let expression and
-  collects functions in def that are bound to variable name in
-  upat. Example: for the expression "let (a,b) = (fun x -> x+1, 41) in"
-  if name="a", then l=[fun x -> x+1]
+  The functions that a let gives to a name: those in the definition at the
+  places of the name in the pattern. Example: for the expression
+  "let (a,b) = (fun x -> x+1, 41) in" and name="a", [fun x -> x+1].
  */
-let rec find_in_let =
-        (name: string, upat: Pat.t, def: Exp.t, l: list(Exp.t)): list(Exp.t) => {
-  switch (upat.term, def.term) {
-  | (Parens(up), Parens(ue))
-  | (Projector(_, up), Projector(_, ue)) => find_in_let(name, up, ue, l)
-  | (Parens(up), _)
-  | (Projector(_, up), _) => find_in_let(name, up, def, l)
-  | (_, Parens(ue))
-  | (_, Projector(_, ue)) => find_in_let(name, upat, ue, l)
-  | (Asc(up, _), _) => find_in_let(name, up, def, l)
-  | (Var(x), Fun(_)) => String.equal(x, name) ? [def, ...l] : l
+let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
+  switch (upat.term, Exp.strip_wrappers(def).term) {
+  | (Parens(up) | Projector(_, up) | Asc(up, _), _) =>
+    find_in_let(name, up, def)
+  | (Var(x), _) => String.equal(x, name) && Exp.is_fun(def) ? [def] : []
   | (
       Tuple([Labeled(_, { term: Label(lp), _ }, up)]),
       Tuple([Labeled(_, { term: Label(le), _ }, ue)]),
     )
       when String.equal(lp, le) =>
-    find_in_let(name, up, ue, l)
+    find_in_let(name, up, ue)
   /* Statics lifts a definition without a one-entry tuple pattern's label into
      that tuple, so all of the definition goes to the entry. */
   | (Tuple([Labeled(_, { term: Label(_), _ }, up)]), _) =>
-    find_in_let(name, up, def, l)
-  | (Tuple(pl), Tuple(ul)) =>
-    if (List.length(pl) != List.length(ul)) {
-      l;
-    } else {
-      /* Pair the entries as statics does: by label, the rest in order. */
-      let ul =
-        TupleEntry.arrange(
-          ~place=TupleEntry.term_claim,
-          ~entry=TupleEntry.term_claim,
-          pl,
-          ul,
-        );
-      List.fold2_exn(pl, ul, ~init=l, ~f=(acc, up, ue) =>
-        find_in_let(name, TupleEntry.value(up), TupleEntry.value(ue), acc)
-      );
-    }
-  | (Var(_), _)
-  | (Tuple(_), _)
+    find_in_let(name, up, def)
+  | (Tuple(pl), Tuple(ul)) when List.length(pl) == List.length(ul) =>
+    /* Pair the entries as statics does: by label, the rest in order. */
+    TupleEntry.arrange(
+      ~place=TupleEntry.term_claim,
+      ~entry=TupleEntry.term_claim,
+      pl,
+      ul,
+    )
+    |> List.map2_exn(pl, ~f=(up, ue) =>
+         find_in_let(name, TupleEntry.value(up), TupleEntry.value(ue))
+       )
+    |> List.concat
   | (
-      EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
+      Tuple(_) | EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) |
+      LabelLit(_) |
       ListLit(_) |
       Constructor(_) |
-      Cons(_, _) |
-      Ap(_, _),
+      Cons(_) |
+      Ap(_),
       _,
-    ) => l
+    ) =>
+    []
   };
+
+/*
+ The patterns and definitions of the lets anywhere in uexp that bind the name
+ and are function-shaped, written with `fun` where they use the sugar for
+ functions. In any other let, the name in the definition is an outer one. (So
+ it is for statics also where the let's type is not a function's, as in
+ `let f : Int = fun x -> f(x)`, which counts as recursive here.)
+ */
+let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
+  let found = ref([]);
+  let add = (up, def) => {
+    let (up, def) = SugaredLet.desugar(up, def);
+    if (List.mem(Pat.bound_vars(up), name, ~equal=String.equal)
+        && Option.is_some(Exp.get_num_of_defined_functions(up, def))) {
+      found := [(up, def), ...found^];
+    };
+  };
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Let(up, def, _) => add(up, def)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Parens(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => ()
+    };
+    continue(e);
+  };
+  let f_mod = (continue, item: Mod.t) => {
+    switch (item.term) {
+    | ModLet(up, def) => add(up, def)
+    | ModuleMod(_)
+    | ModExp(_)
+    | ModType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => ()
+    };
+    continue(item);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_mod, uexp));
+  found^;
 };
 
 /*
- Find any function expressions in uexp that are bound to variable name
+ Whether the name is free in uexp. Statics knows what each form binds. Its
+ answers are kept for equal terms, so what is asked about here keeps its ids.
  */
-let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
-  switch (uexp.term) {
-  | Let(up, def, body) =>
-    l |> find_in_let(name, up, def) |> find_fn(name, body)
-  | Theorem(up, def, body) =>
-    l |> find_in_let(name, up, def) |> find_fn(name, body)
-  | ListLit(ul) =>
-    List.fold(ul, ~init=l, ~f=(acc, u1) => {find_fn(name, u1, acc)})
-  | Tuple(entries) =>
-    let ul = List.map(~f=TupleEntry.value, entries);
-    List.fold(ul, ~init=l, ~f=(acc, u1) => {find_fn(name, u1, acc)});
-  | TypFun(_, body, _)
-  | FixF(_, body, _)
-  | Fun(_, body, _, _) => l |> find_fn(name, body)
-  | Forall(_, body) => l |> find_fn(name, body)
-  | TypAp(u1, _)
-  | Dot(u1, _)
-  | Parens(u1)
-  | Projector(_, u1)
-  | Asc(u1, _)
-  | UnOp(_, u1)
-  | TyAlias(_, _, u1)
-  | Use(_, u1)
-  | Test(u1)
-  | ProofObject(u1)
-  | HintedTest(u1, _)
-  | Closure(_, u1)
-  | Filter(_, u1) => l |> find_fn(name, u1)
-  | Ap(_, u1, u2)
-  | Seq(u1, u2)
-  | Cons(u1, u2)
-  | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
-  | BinOp(_, u1, u2) => l |> find_fn(name, u1) |> find_fn(name, u2)
-  | If(u1, u2, u3) =>
-    l |> find_fn(name, u1) |> find_fn(name, u2) |> find_fn(name, u3)
-  | DeferredAp(fn, args) =>
-    l
-    |> find_fn(name, fn)
-    |> List.fold(args, ~init=_, ~f=(l, u) =>
-         find_fn(name, TupleEntry.value(u), l)
-       )
-  | Match(u1, ul) =>
-    List.fold_left(
-      ~f=(acc, (_, ue)) => {find_fn(name, ue, acc)},
-      ~init=l |> find_fn(name, u1),
-      ul,
-    )
-  | Module(items) =>
-    List.fold_left(
-      ~f=
-        (acc, item: Mod.t) =>
-          switch (item.term) {
-          | ModLet(p, def) => acc |> find_in_let(name, p, def)
-          | ModuleMod(_, def)
-          | ModExp(def) => acc |> find_fn(name, def)
-          | ModType(_, _)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => acc
-          },
-      ~init=l,
-      items,
-    )
-  | ModuleExp(_, def, body) =>
-    l |> find_fn(name, def) |> find_fn(name, body)
+let var_mention = (name: string, uexp: Exp.t): bool => {
+  let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, uexp);
+  Statics.Map.lookup_exp(Exp.rep_id(uexp), info_map)
+  |> Option.exists(~f=(info: Info.exp) =>
+       CoCtx.has_any(info.co_ctx, [name])
+     );
+};
+
+let is_var = (name: string, uexp: Exp.t): bool =>
+  switch (Exp.strip_wrappers(uexp).term) {
+  | Var(x) => String.equal(x, name)
+  /* only the variable is asked for */
+  | _ => false
+  };
+
+let hole = (uexp: Exp.t): Exp.t => {
+  ...uexp,
+  term: EmptyHole,
+};
+
+/*
+ Finds whether variable name is applied on another expression, i.e.
+ Ap(Var(name), u) occurs in uexp: where the name is free, or as a recursive
+ call. It does if the name is still mentioned once its other uses are holes.
+ */
+let var_applied = (name: string, uexp: Exp.t): bool => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    /* The argument need not be searched: the name is free there only if it is
+       free here. */
+    | Ap(_, fn, _)
+    | TypAp(fn, _)
+    | DeferredAp(fn, _) when is_var(name, fn) => e
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Parens(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => is_var(name, e) ? hole(e) : continue(e)
+    };
+  let definitions = List.map(~f=snd, find_lets(name, uexp));
+  List.exists([uexp, ...definitions], ~f=e =>
+    var_mention(name, Exp.map_term(~f_exp, e))
+  );
+};
+
+/*
+ The recursive functions in uexp that are bound to the name
+ */
+let find_recursive = (name: string, uexp: Exp.t): list(Exp.t) =>
+  find_lets(name, uexp)
+  |> List.concat_map(~f=((up, def)) => find_in_let(name, up, def))
+  |> List.filter(~f=var_mention(name));
+
+/*
+ Check whether some function bound to variable name is recursive. Others may
+ not be: a helper can have the same name.
+ */
+let is_recursive = (name: string, uexp: Exp.t): bool =>
+  !List.is_empty(find_recursive(name, uexp));
+
+/*
+ The expression with a hole for each use of the name in tail position
+ */
+let rec without_tail_uses = (name: string, uexp: Exp.t): Exp.t => {
+  let go = without_tail_uses(name);
+  let (term, rewrap) = Exp.unwrap(uexp);
+  switch (term) {
+  | Var(_) => is_var(name, uexp) ? hole(uexp) : uexp
+  | Fun(p, body, t, n) => Fun(p, go(body), t, n) |> rewrap
+  | TypFun(tp, body, n) => TypFun(tp, go(body), n) |> rewrap
+  | FixF(p, body, env) => FixF(p, go(body), env) |> rewrap
+  | Forall(p, body) => Forall(p, go(body)) |> rewrap
+  | Let(p, def, body) => Let(p, def, go(body)) |> rewrap
+  | Theorem(p, thm, body) => Theorem(p, thm, go(body)) |> rewrap
+  | ModuleExp(mp, def, body) => ModuleExp(mp, def, go(body)) |> rewrap
+  | TyAlias(tp, ty, body) => TyAlias(tp, ty, go(body)) |> rewrap
+  | Use(ty, body) => Use(ty, go(body)) |> rewrap
+  | Filter(f, body) => Filter(f, go(body)) |> rewrap
+  | Closure(env, body) => Closure(env, go(body)) |> rewrap
+  | Parens(e) => Parens(go(e)) |> rewrap
+  | Projector(pr, e) => Projector(pr, go(e)) |> rewrap
+  | Asc(e, ty) => Asc(go(e), ty) |> rewrap
+  | TypAp(fn, ty) => TypAp(go(fn), ty) |> rewrap
+  | Ap(dir, fn, arg) => Ap(dir, go(fn), arg) |> rewrap
+  | DeferredAp(fn, args) => DeferredAp(go(fn), args) |> rewrap
+  | Seq(e1, e2) => Seq(e1, go(e2)) |> rewrap
+  | If(cond, e1, e2) => If(cond, go(e1), go(e2)) |> rewrap
+  | Match(scrut, rules) =>
+    Match(scrut, List.map(rules, ~f=((p, e)) => (p, go(e)))) |> rewrap
+  /* Nothing in these is in tail position. */
   | EmptyHole
-  | Deferral(_)
   | Invalid(_)
   | MultiHole(_)
   | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
   | Atom(_)
   | LabelLit(_)
   | DrvQuote(_)
-  | LivelitName(_)
   | Constructor(_)
-  | Undefined
+  | LivelitName(_)
   | BuiltinFun(_)
-  | Var(_) => l
-  };
-};
-
-/*
- Finds whether variable name is ever mentioned in upat.
- */
-let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
-  switch (upat.term) {
-  | Var(x) => String.equal(x, name)
-  | EmptyHole
-  | Wild
-  | Invalid(_)
-  | MultiHole(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Constructor(_) => false
-  | Cons(up1, up2) =>
-    var_mention_upat(name, up1) || var_mention_upat(name, up2)
-  | ListLit(l) => List.exists(l, ~f=var_mention_upat(name))
-  | Tuple(l) =>
-    List.exists(l, ~f=entry =>
-      var_mention_upat(name, TupleEntry.value(entry))
-    )
-  | Parens(up)
-  | Projector(_, up) => var_mention_upat(name, up)
-  | Ap(up1, up2) =>
-    var_mention_upat(name, up1) || var_mention_upat(name, up2)
-  | Asc(up, _) => var_mention_upat(name, up)
-  };
-};
-
-let rec var_mention_mpat = (name: string, mp: MPat.t): bool => {
-  switch (mp.term) {
-  | Var(x) => String.equal(x, name)
-  | Asc(inner, _) => var_mention_mpat(name, inner)
-  | EmptyHole
-  | Invalid(_)
-  | MultiHole(_) => false
-  };
-};
-
-/*
- Finds whether variable name is ever mentioned in uexp.
- */
-let rec var_mention = (name: string, uexp: Exp.t): bool => {
-  switch (uexp.term) {
-  | Var(x) => String.equal(x, name)
-  | EmptyHole
-  | Invalid(_)
-  | MultiHole(_)
-  | Atom(_)
-  | LabelLit(_)
-  | DrvQuote(_)
-  | Constructor(_)
-  | Undefined
-  | LivelitName(_)
-  | Deferral(_) => false
-  | Module(items) =>
-    List.exists(
-      ~f=
-        (item: Mod.t) =>
-          switch (item.term) {
-          | ModLet(_, def)
-          | ModuleMod(_, def)
-          | ModExp(def) => var_mention(name, def)
-          | ModType(_, _)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => false
-          },
-      items,
-    )
-  | ModuleExp(mp, def, body) =>
-    var_mention(name, def)
-    || (var_mention_mpat(name, mp) ? false : var_mention(name, body))
-  | Fun(args, body, _, _) =>
-    var_mention_upat(name, args) ? false : var_mention(name, body)
-  | ListLit(l) => List.exists(l, ~f=var_mention(name))
-  | Tuple(entries) =>
-    List.exists(entries, ~f=entry =>
-      var_mention(name, TupleEntry.value(entry))
-    )
-  | Let(p, def, body) =>
-    (var_mention_upat(name, p) ? false : var_mention(name, body))
-    || var_mention(name, def)
-  | Theorem(p, thm, body) =>
-    (var_mention_upat(name, p) ? false : var_mention(name, body))
-    || var_mention(name, thm)
-  | ProofObject(e) => var_mention(name, e)
-  | TypFun(_, u, _)
-  | TypAp(u, _)
-  | Test(u)
-  | HintedTest(u, _)
-  | Dot(u, _)
-  | Parens(u)
-  | Projector(_, u)
-  | UnOp(_, u)
-  | TyAlias(_, _, u)
-  | Use(_, u)
-  | Filter(_, u) => var_mention(name, u)
-  | DynamicErrorHole(u, _) => var_mention(name, u)
-  | FixF(args, body, _) =>
-    var_mention_upat(name, args) ? false : var_mention(name, body)
-  | Forall(args, body) =>
-    var_mention_upat(name, args) ? false : var_mention(name, body)
-  | Closure(_, u) => var_mention(name, u)
-  | BuiltinFun(_) => false
-  | Asc(d, _) => var_mention(name, d)
-  | Ap(_, u1, u2)
-  | Seq(u1, u2)
-  | Cons(u1, u2)
-  | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
-  | BinOp(_, u1, u2) => var_mention(name, u1) || var_mention(name, u2)
-  | DeferredAp(u1, us) =>
-    var_mention(name, u1)
-    || List.exists(~f=u => var_mention(name, TupleEntry.value(u)), us)
-  | If(u1, u2, u3) =>
-    var_mention(name, u1) || var_mention(name, u2) || var_mention(name, u3)
-  | Match(g, l) =>
-    var_mention(name, g)
-    || List.fold_left(
-         ~f=
-           (acc, pe) => {
-             let (p, e) = pe;
-             var_mention_upat(name, p) ? false : acc || var_mention(name, e);
-           },
-         ~init=false,
-         l,
-       )
-  };
-};
-
-/*
- Finds whether variable name is applied on another expresssion.
- i.e. Ap(Var(name), u) occurs anywhere in the uexp.
- */
-let rec var_applied = (name: string, uexp: Exp.t): bool => {
-  switch (uexp.term) {
-  | Var(_)
-  | EmptyHole
-  | Invalid(_)
-  | MultiHole(_)
-  | Atom(_)
-  | LabelLit(_)
-  | DrvQuote(_)
-  | Constructor(_)
-  | Undefined
-  | LivelitName(_)
-  | Deferral(_) => false
-  | Module(items) =>
-    List.exists(
-      ~f=
-        (item: Mod.t) =>
-          switch (item.term) {
-          | ModLet(_, def)
-          | ModuleMod(_, def)
-          | ModExp(def) => var_applied(name, def)
-          | ModType(_, _)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => false
-          },
-      items,
-    )
-  | ModuleExp(mp, def, body) =>
-    var_applied(name, def)
-    || (var_mention_mpat(name, mp) ? false : var_applied(name, body))
-  | Fun(args, body, _, _)
-  | FixF(args, body, _) =>
-    var_mention_upat(name, args) ? false : var_applied(name, body)
-  | Forall(args, body) =>
-    var_mention_upat(name, args) ? false : var_applied(name, body)
-  | ListLit(l) => List.exists(l, ~f=var_applied(name))
-  | Tuple(entries) =>
-    List.exists(entries, ~f=entry =>
-      var_applied(name, TupleEntry.value(entry))
-    )
-  | Let(p, def, body) =>
-    (var_mention_upat(name, p) ? false : var_applied(name, body))
-    || var_applied(name, def)
-  | Theorem(p, thm, body) =>
-    (var_mention_upat(name, p) ? false : var_applied(name, body))
-    || var_applied(name, thm)
-  | ProofObject(e) => var_applied(name, e)
-  | TypFun(_, u, _)
-  | Test(u)
-  | HintedTest(u, _)
-  | Dot(u, _)
-  | Parens(u)
-  | Projector(_, u)
-  | UnOp(_, u)
-  | TyAlias(_, _, u)
-  | Use(_, u)
-  | Filter(_, u) => var_applied(name, u)
-  | TypAp(u, _) =>
-    switch (u.term) {
-    | Var(x) => String.equal(x, name)
-    | _ => var_applied(name, u)
-    }
-  | DynamicErrorHole(_) => false
-  // This case shouldn't come up!
-  | Closure(_) => false
-  | BuiltinFun(_) => false
-  | Asc(d, _) => var_applied(name, d)
-  | Ap(_, u1, u2) =>
-    switch (u1.term) {
-    | Var(x) => String.equal(x, name) ? true : var_applied(name, u2)
-    | _ => var_applied(name, u1) || var_applied(name, u2)
-    }
-  | DeferredAp(u1, us) =>
-    switch (u1.term) {
-    | Var(x) =>
-      String.equal(x, name)
-        ? true
-        : List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)
-    | _ => List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)
-    }
-  | Cons(u1, u2)
-  | Seq(u1, u2)
-  | ListConcat(u1, u2)
-  | TupleExtension(u1, u2)
-  | BinOp(_, u1, u2) => var_applied(name, u1) || var_applied(name, u2)
-  | If(u1, u2, u3) =>
-    var_applied(name, u1) || var_applied(name, u2) || var_applied(name, u3)
-  | Match(g, l) =>
-    var_applied(name, g)
-    || List.fold_left(
-         ~f=
-           (acc, pe) => {
-             let (p, e) = pe;
-             var_mention_upat(name, p) ? false : acc || var_applied(name, e);
-           },
-         ~init=false,
-         l,
-       )
-  };
-};
-
-/*
- Check whether all functions bound to variable name are recursive.
- */
-let is_recursive = (name: string, uexp: Exp.t): bool => {
-  let fn_bodies = [] |> find_fn(name, uexp);
-  if (List.is_empty(fn_bodies)) {
-    false;
-  } else {
-    List.for_all(fn_bodies, ~f=var_mention(name));
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Test(_)
+  | HintedTest(_)
+  | ProofObject(_)
+  | Module(_) => uexp
   };
 };
 
@@ -409,112 +306,16 @@ let is_recursive = (name: string, uexp: Exp.t): bool => {
  a tail position in uexp. Note that if the variable is not
  mentioned anywhere in the expression, the function returns true.
  */
-let rec tail_check = (name: string, uexp: Exp.t): bool => {
-  switch (uexp.term) {
-  | EmptyHole
-  | Deferral(_)
-  | Invalid(_)
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Atom(_)
-  | LabelLit(_)
-  | DrvQuote(_)
-  | Constructor(_)
-  | Undefined
-  | Var(_)
-  | LivelitName(_)
-  | BuiltinFun(_) => true
-  | Module(items) =>
-    /* Module items are not in tail position; check that none mention the variable */
-    !
-      List.exists(
-        ~f=
-          (item: Mod.t) =>
-            switch (item.term) {
-            | ModLet(_, def)
-            | ModuleMod(_, def)
-            | ModExp(def) => var_mention(name, def)
-            | ModType(_, _)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => false
-            },
-        items,
-      )
-  | ModuleExp(mp, def, body) =>
-    var_mention_mpat(name, mp) || var_mention(name, def)
-      ? false : tail_check(name, body)
-  | FixF(args, body, _)
-  | Fun(args, body, _, _) =>
-    var_mention_upat(name, args) ? false : tail_check(name, body)
-  | Forall(args, body) =>
-    var_mention_upat(name, args) ? false : tail_check(name, body)
-  | Let(p, def, body) =>
-    var_mention_upat(name, p) || var_mention(name, def)
-      ? false : tail_check(name, body)
-  | Theorem(p, thm, body) =>
-    var_mention_upat(name, p) || var_mention(name, thm)
-      ? false : tail_check(name, body)
-  | ProofObject(_) => false
-  | ListLit(l) =>
-    //If l has no recursive calls then true
-    !List.exists(l, ~f=var_mention(name))
-  | Tuple(entries) =>
-    //If l has no recursive calls then true
-    !
-      List.exists(entries, ~f=entry =>
-        var_mention(name, TupleEntry.value(entry))
-      )
-  | Test(_) => false
-  | HintedTest(_) => false
-  | TyAlias(_, _, u)
-  | Use(_, u)
-  | Asc(u, _)
-  | Filter(_, u)
-  | Closure(_, u)
-  | TypFun(_, u, _)
-  | TypAp(u, _)
-  | Parens(u)
-  | Projector(_, u) => tail_check(name, u)
-  | Dot(u, _)
-  | UnOp(_, u) => !var_mention(name, u)
-  | Ap(_, u1, u2) => var_mention(name, u2) ? false : tail_check(name, u1)
-  | DeferredAp(fn, args) =>
-    tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
-  | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
-  | Cons(u1, u2)
-  | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
-  | BinOp(_, u1, u2) => !(var_mention(name, u1) || var_mention(name, u2))
-  | If(u1, u2, u3) =>
-    var_mention(name, u1)
-      ? false : tail_check(name, u2) && tail_check(name, u3)
-  | Match(g, l) =>
-    var_mention(name, g)
-      ? false
-      : List.fold_left(
-          ~f=
-            (acc, (p, e)) => {
-              var_mention_upat(name, p) ? false : acc && tail_check(name, e)
-            },
-          ~init=true,
-          l,
-        )
-  };
-};
+let tail_check = (name: string, uexp: Exp.t): bool =>
+  !var_mention(name, without_tail_uses(name, uexp));
 
 /*
- Check whether all functions bound to variable name are tail recursive.
+ Check whether some function bound to variable name is recursive, and all that
+ are recursive are tail recursive.
  */
 let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
-  let fn_bodies = [] |> find_fn(name, uexp);
-  if (List.is_empty(fn_bodies)) {
-    false;
-  } else {
-    List.for_all(fn_bodies, ~f=ue =>
-      var_mention(name, ue) && tail_check(name, ue)
-    );
-  };
+  let fns = find_recursive(name, uexp);
+  !List.is_empty(fns) && List.for_all(fns, ~f=tail_check(name));
 };
 
 let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {

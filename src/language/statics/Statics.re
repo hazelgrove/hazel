@@ -788,7 +788,8 @@ and uexp_to_info_map =
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        /* A livelit's name is not a use of a variable of that name. */
+        ~co_ctx=CoCtx.empty,
         m,
       );
     | ListLit(es) =>
@@ -2205,15 +2206,7 @@ and uexp_to_info_map =
         | _ => None
         };
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
-      /* Some(n) when the definition is function-shaped: n functions for
-         the n variables the pattern binds. Only then can it be recursive. */
-      let fn_vars =
-        switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-        | (Some(num_vars), Some(num_fns))
-            when num_vars != 0 && num_vars == num_fns =>
-          Some(num_vars)
-        | _ => None
-        };
+      let fn_vars = Exp.get_num_of_defined_functions(p, def);
       let fn_shaped = Option.is_some(fn_vars);
       let is_recursive = (ctx, syn: Typ.t) =>
         switch (fn_vars) {
