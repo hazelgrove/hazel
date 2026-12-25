@@ -171,9 +171,11 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 480 nodes on 2026-12-25: a walk over a term skips the types in it that
-     hold no expression (#2891).
-     767 the same day, without that: the evaluator notes what it reuses as it goes,
+  /* 249 nodes on 2026-12-25: each two expressions and types are compared once
+     in an evaluation, and annotations with them, without a walk of their own.
+     480 the same day, without that: a walk over a term skips the types in it
+     that hold no expression (#2891).
+     767 the same day, without either: the evaluator notes what it reuses as it goes,
      so the program is no longer walked once before that to find it.
      1,322 the same day: a variable's type is compared in full at every
      read, as comparing no longer replaces the new type by the old one.
@@ -194,15 +196,14 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=528,
+    ~budget=273,
     rerun,
   );
 };
 
 /* The type of an annotated variable is part of what is compared to reuse an
-   expression that reads it, in full each time. 1,211 nodes on 2026-12-25, as a
-   walk over a term skips the types in it that hold no expression (#2891);
-   19,529 without that. */
+   expression that reads it. An evaluation compares it once: 153 nodes on
+   2026-12-25, and 19,529 when each read compared it. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -224,7 +225,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=1_332,
+    ~budget=168,
     rerun,
   );
 };

@@ -403,12 +403,13 @@ is the first slice of
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
 programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
-family's largest size and counts the work of six stages: `parse` (text to
+family's largest size and counts the work of seven stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
-`eval` (cold), and `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state. A family whose
-programs the fast parser cannot read may count only statics (`statics_only`),
-and one that grows a value rather than its text only `eval` (`eval_only`).
+`eval` (cold), `edit`, a digit typed into the middle of a program that is
+already open, through `Editor.Update` with the previous state, and `re-eval`, the
+evaluation after that edit with the cache of the first. A family whose programs
+the fast parser cannot read may count only statics (`statics_only`), and one that
+grows a value rather than its text only `eval` (`eval_only`).
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
@@ -456,7 +457,8 @@ improvement and keeps it.
 
 1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
    the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit; and `largest`, a power of two.
+   through, after which the edit types a digit; `largest`, a power of two; and
+   `probed`, whether to evaluate with everything probed.
    If `bench/` or a test already has a generator for it, use that one.
 2. Vary one thing. A program that gets both longer and deeper does not say which
    of the two costs too much.

@@ -266,7 +266,7 @@ let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   let t1 = now();
   switch (result) {
   | EvaluationCompleted((exp, state)) => (
-      (exp, state.tests),
+      (exp, TestResults.mk_results(state.tests).test_map),
       t1 -. t0,
       state.incr_eval,
     )
@@ -317,7 +317,13 @@ let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
 
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
-let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
+let same_tests =
+    (
+      ids,
+      other_ids,
+      tests: list(TestMap.report),
+      other_tests: list(TestMap.report),
+    ) => {
   let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
     a.status == b.status && a.hint == b.hint && same_exp(a.exp, b.exp);
   List.equal(

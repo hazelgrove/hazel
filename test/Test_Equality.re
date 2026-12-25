@@ -1101,6 +1101,112 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
+      },
+    ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations, by the comparison that
+           remembers. A type alias is gone from its elaboration; these forms
+           keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        let same = (a, b) =>
+          Equality.syntactic_with_annotations_remembering().exp(
+            elaborated(a),
+            elaborated(b),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(bool, b ++ " twice", true, same(b, b));
+              check(bool, b ++ " vs " ++ c, false, same(b, c));
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (rec A B -> Int) -> 1",
+              "fun x : (rec A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "A malformed rule compares its pieces, not only their count",
+      `Quick,
+      () => {
+        /* The parser builds no malformed rule, so make one directly. */
+        let rule = n => Rul.rul_hole([Grammar.Exp(Exp.int(n))]);
+        check(
+          bool,
+          "the same piece",
+          true,
+          Equality.syntactic.rul(rule(1), rule(1)),
+        );
+        check(
+          bool,
+          "another piece",
+          false,
+          Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
     test_case("Two parses of one derivation quote are equal", `Quick, () =>
       List.iter(
         [

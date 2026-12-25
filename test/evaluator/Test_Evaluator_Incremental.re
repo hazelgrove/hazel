@@ -117,6 +117,174 @@ let eval_info_of_statics = StandaloneProgram.eval_info;
 let has_reuse = (incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(incr.reused);
 
+/* add_stream merges from the smaller side, but the side must not show: either
+   way the stream's entry is the one kept. The number is the state of the
+   entry, saying which cache it came from. */
+let test_add_stream_keeps_the_streams_entry = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let cache = (state: int, ids): IncrEval.t(int) =>
+    List.fold_left(ids, ~init=IncrEval.empty, ~f=(cache, id) =>
+      IncrEval.add_entry(
+        id,
+        IncrEval.{
+          prev_program_term: parse_exp("1"),
+          prev_ascribed: None,
+          prev_reuse_map: empty_reuse_map,
+          prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
+          value: parse_exp("1"),
+          state,
+        },
+        cache,
+      )
+    );
+  let states = (~stream, incr) => {
+    let merged = IncrEval.add_stream(stream, incr);
+    List.map(ids, ~f=id =>
+      Option.map(Id.Map.find(merged.entries, id), ~f=entry => entry.state)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(option(int)),
+    "into a larger cache",
+    [Some(1), Some(0), Some(0), Some(0), Some(0)],
+    states(~stream=cache(1, shared), cache(0, ids)),
+  );
+  check(
+    list(option(int)),
+    "into a smaller cache",
+    [Some(1), Some(1), Some(1), Some(1), Some(1)],
+    states(~stream=cache(1, ids), cache(0, shared)),
+  );
+};
+
+/* The same for append and the probes: newest sample first, and shifted onto
+   the base's timeline, whichever state holds more of them. A sample is told
+   by its first step. */
+let test_append_keeps_the_order_of_samples = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
+    ...EvaluatorState.empty,
+    step_count,
+    probes:
+      List.fold_left(ids, ~init=Sample.Map.empty, ~f=(probes, id) =>
+        Sample.Map.extend(
+          id,
+          Sample.mk(
+            ~step_start=step,
+            ~step_end=step,
+            id,
+            parse_exp("1"),
+            Environment.empty,
+            CallStack.empty,
+            Sample.empty_capture_spec,
+          ),
+          probes,
+        )
+      ),
+  };
+  let steps = (base, ext) => {
+    let probes = EvaluatorState.append(base, ext).probes;
+    List.map(ids, ~f=id =>
+      Id.Map.find(probes, id)
+      |> Option.value(~default=[])
+      |> List.map(~f=(s: Sample.t) => s.step_start)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(list(int)),
+    "to a larger state",
+    [[12, 1], [1], [1], [1], [1]],
+    steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state",
+    [[12, 1], [12], [12], [12], [12]],
+    steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state, on the same timeline",
+    [[2, 1], [2], [2], [2], [2]],
+    steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
+  );
+};
+
+/* The tests of append(first, last) are those of `first`, then those of `last`,
+   where a test in both moves to the end and keeps its earlier reports before
+   the later ones: what adding the reports of `last` one by one gives, the
+   definition checked here. The two sizes vary so that each side is at times
+   the larger one. A report is told by its hint. */
+let qcheck_append_keeps_the_order_of_tests = {
+  let ids = Array.init(8, ~f=_ => Id.mk());
+  let exp = parse_exp("1");
+  let extend_all = (reports, tests: TestMap.t): TestMap.t =>
+    List.fold_left(reports, ~init=tests, ~f=(tests, (test, hint)) =>
+      TestMap.extend(
+        (
+          ids[test],
+          TestMap.{
+            exp,
+            status: Pass,
+            hint: Some(Int.to_string(hint)),
+          },
+        ),
+        tests,
+      )
+    );
+  /* By the rule itself, over a list. */
+  let model = reports =>
+    List.fold_left(
+      reports,
+      ~init=[],
+      ~f=(tests, (test, hint)) => {
+        let earlier =
+          List.Assoc.find(tests, test, ~equal=Int.equal)
+          |> Option.value(~default=[]);
+        List.Assoc.remove(tests, test, ~equal=Int.equal)
+        @ [(test, earlier @ [Some(Int.to_string(hint))])];
+      },
+    );
+  let shown = (tests: TestMap.t) =>
+    List.map(TestMap.to_list(tests), ~f=((id, reports)) =>
+      (id, List.map(reports, ~f=(r: TestMap.instance_report) => r.hint))
+    );
+  let runs = QCheck.(list_small(pair(int_bound(7), nat_small)));
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "append gives the tests that adding them one by one gives",
+    QCheck.triple(runs, runs, runs),
+    ((a, b, c)) => {
+      let tests = extend_all(_, TestMap.empty);
+      let expected =
+        List.map(model(a @ b @ c), ~f=((test, hints)) =>
+          (ids[test], hints)
+        );
+      let same = tests =>
+        List.equal(
+          Tuple2.equal(
+            ~eq1=Id.equal,
+            ~eq2=List.equal(Option.equal(String.equal)),
+          ),
+          expected,
+          shown(tests),
+        )
+        && TestMap.count(tests) == List.length(expected);
+      same(tests(a @ b @ c))
+      && same(
+           TestMap.append(TestMap.append(tests(a), tests(b)), tests(c)),
+         )
+      && same(
+           TestMap.append(tests(a), TestMap.append(tests(b), tests(c))),
+         )
+      && same(TestMap.t_of_sexp(TestMap.sexp_of_t(tests(a @ b @ c))));
+    },
+  );
+};
+
 let directly_reused = (id: Id.t, incr: EvaluatorState.incr_eval): bool =>
   Id.Map.mem(incr.reused, id);
 
@@ -1744,19 +1912,31 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     bool,
     "Constructor payload provenance differs from direct binding",
     false,
-    IncrEval.equal_reuse_map(some, direct),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      some,
+      direct,
+    ),
   );
   check(
     bool,
     "Tuple element provenance differs from list element provenance",
     false,
-    IncrEval.equal_reuse_map(tuple, list),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      tuple,
+      list,
+    ),
   );
   check(
     bool,
     "Tuple element provenance differs from cons-head provenance",
     false,
-    IncrEval.equal_reuse_map(tuple, cons),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      tuple,
+      cons,
+    ),
   );
   let labeled = label =>
     provenance(
@@ -1768,7 +1948,11 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     bool,
     "An unknown label's provenance differs from an explicit `_`'s",
     false,
-    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      labeled(EmptyHole),
+      labeled(ExplicitNonlabel),
+    ),
   );
   /* A stuck value shows the type it is ascribed as it is written, so types of
      one meaning are told apart, as they are in a term. */
@@ -1790,6 +1974,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
       msg,
       same,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         ascribed(List.map(entries1, ~f=entry)),
         ascribed(List.map(entries2, ~f=entry)),
       ),
@@ -2165,6 +2350,126 @@ let lexeme_edit_test =
     },
   );
 
+/* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
+let test_malformed_type_pattern_edit = () => {
+  let exp = parse_exp("let f = typfun a b -> 1 in f");
+  let edited =
+    Exp.map_term(
+      ~f_tpat=
+        (continue, t: TPat.t) =>
+          switch (t.term) {
+          | Var(x) when TyVar.equal(x, TyVar.of_written("b")) => {
+              ...t,
+              term: Var(TyVar.of_written("c")),
+            }
+          | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => continue(t)
+          },
+      exp,
+    );
+  let (before, _, incr) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (reused, _, _) = eval_incr(~prev=incr, edited);
+  /* As text: the comparison of terms is what is tested. */
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(string, "the result has the new name", show(fresh), show(reused));
+};
+
+/* A comparison that remembers answers what syntactic_with_annotations does,
+   whatever it was asked before. The programs are versions of one, so that
+   expressions in them share ids, as they do in the cache and the edited program:
+   copied, with an expression replaced or in parentheses, and with only the
+   spelling of an expression or a type changed. One memory compares every two
+   versions, and in them every two expressions and types with the same id,
+   outermost first, as the reuse check asks. */
+let qcheck_remembering_equality_agrees = {
+  let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
+    let (exps, typs) = (ref([]), ref([]));
+    let note = (found, continue, t) => {
+      found := [t, ...found^];
+      continue(t);
+    };
+    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    (List.rev(exps^), List.rev(typs^));
+  };
+  let nth = (n, f) => {
+    let seen = ref(-1);
+    (continue, t) => {
+      incr(seen);
+      seen^ == n ? f(t) : continue(t);
+    };
+  };
+  let respell = (t: IdTagged.t(_)) => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      lexeme: Some("respelled"),
+    },
+  };
+  let paren = (e: Exp.t) => Exp.fresh(Parens(e));
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    "Remembering comparisons does not change an answer",
+    QCheck.(
+      triple(
+        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+        nat_small,
+        nat_small,
+      )
+    ),
+    ((e, i, j)) => {
+      let (exps, typs) = terms(e);
+      let size = List.length(exps);
+      let (i, j, k) = (
+        i % size,
+        j % size,
+        i % Int.max(1, List.length(typs)),
+      );
+      let versions =
+        List.map(
+          ~f=terms,
+          [
+            e,
+            Exp.map_term(e),
+            Exp.map_term(~f_exp=nth(i, _ => Exp.fresh(EmptyHole)), e),
+            Exp.map_term(~f_exp=nth(i, respell), e),
+            Exp.map_term(~f_exp=nth(j, respell), e),
+            Exp.map_term(~f_typ=nth(k, respell), e),
+            Exp.map_term(~f_exp=nth(i, paren), e),
+            Exp.map_term(~f_exp=nth(j, paren), e),
+          ],
+        );
+      let same = Equality.syntactic_with_annotations_remembering();
+      let plain = Equality.syntactic_with_annotations;
+      let agree = (same, plain, xs, ys) =>
+        List.for_all(xs, ~f=x =>
+          List.for_all(ys, ~f=y =>
+            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+            || Bool.equal(same(x, y), plain(x, y))
+          )
+        );
+      List.for_all(
+        List.cartesian_product(versions, versions),
+        ~f=(((exps, typs), (exps', typs'))) =>
+        agree(same.exp, plain.exp, exps, exps')
+        && agree(same.typ, plain.typ, typs, typs')
+      );
+    },
+  );
+};
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -2490,6 +2795,33 @@ let test_pattern_annotation_edit = () => {
   );
 };
 
+/* A sum type is shown with its entries in the order in which they are written,
+ * and with those that repeat a constructor. */
+let test_sum_annotation_edit = () => {
+  let exp = parse_exp("let x : A + B = ? in x");
+  let reversed =
+    TermBase.Exp.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term: Sum(List.rev(entries)),
+            }
+          /* There is only the one sum. */
+          | _ => continue(t)
+          },
+      exp,
+    );
+  check_edit(~expected="? : (B + A)", exp, reversed);
+  let exp = parse_exp("let x : A + A(Int) = ? in x");
+  check_edit(
+    ~expected="? : (A + A(String))",
+    exp,
+    replace_annotation(~from="Int", ~to_="String", exp),
+  );
+};
+
 /* `x` bound by each of these patterns to the same definition is a different
  * value, so what reads it is not reused when one becomes another. */
 let test_provenance_tells_patterns_apart = () => {
@@ -2526,7 +2858,11 @@ let test_provenance_tells_patterns_apart = () => {
         bool,
         p ++ " and " ++ q,
         i == j,
-        IncrEval.equal_reuse_map(provenance(p), provenance(q)),
+        IncrEval.equal_reuse_map(
+          ~same_typ=Equality.syntactic_with_annotations.typ,
+          provenance(p),
+          provenance(q),
+        ),
       )
     )
   );
@@ -3532,6 +3868,11 @@ let tests = (
       test_quoted_variables_are_free,
     ),
     lexeme_edit_test,
+    test_case(
+      "Editing a piece of a malformed type pattern re-evaluates it",
+      `Quick,
+      test_malformed_type_pattern_edit,
+    ),
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
     float_literal_edit_test(~from=-0.0, ~to_=0.0),
@@ -3644,6 +3985,21 @@ let tests = (
       "Module c inner ids land in frozen set after edit in module a",
       `Quick,
       test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a,
+    ),
+    test_case(
+      "add_stream keeps the stream's entry, whichever cache is larger",
+      `Quick,
+      test_add_stream_keeps_the_streams_entry,
+    ),
+    test_case(
+      "append keeps the order of samples, whichever state is larger",
+      `Quick,
+      test_append_keeps_the_order_of_samples,
+    ),
+    test_case(
+      "Editing the entries of a sum type re-evaluates what shows it",
+      `Quick,
+      test_sum_annotation_edit,
     ),
     test_case(
       "Populates entries on fresh run",
@@ -3953,5 +4309,7 @@ let tests = (
           check_edit(~expected, exp, replace_annotation(~from, ~to_, exp));
         },
       )
-    ),
+    )
+  @ qcheck_append_keeps_the_order_of_tests
+  @ qcheck_remembering_equality_agrees,
 );

@@ -11,6 +11,9 @@ type t = {
   edit_after: int => string,
   /* The largest size measured, a power of two and at least 4. */
   largest: int,
+  /* Whether to evaluate with a probe on every expression and pattern, as the
+     setting "probe all" does. */
+  probed: bool,
 };
 
 let repeat = (n: int, f: int => string): string =>
@@ -155,6 +158,10 @@ let nested_called =
         );
   go(0);
 };
+
+/* test 1000 > 0 end; test 1001 > 0 end; ... 7 */
+let test_chain = (n: int): string =>
+  repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
@@ -341,6 +348,7 @@ let all: list(t) = [
     edit_after: middle_lit,
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 8,
+    probed: false,
   },
   {
     name: "nested proof types",
@@ -348,114 +356,149 @@ let all: list(t) = [
     edit_after: middle_lit,
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 4,
+    probed: false,
   },
   {
     name: "sum type",
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
   },
   {
     name: "values of a sum type",
     text: sum_type_values,
     edit_after: n => lit(2 * n),
     largest: 16,
+    probed: false,
   },
   {
     name: "rules with holes",
     text: rules_with_holes,
     edit_after: n => lit(3 * n / 2),
     largest: 32,
+    probed: false,
   },
   {
     name: "growing list",
     text: growing_list,
     edit_after: _ => "n - 1",
     largest: 64,
+    probed: false,
   },
   {
     name: "growing tree",
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
+    probed: false,
   },
   {
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
+    probed: false,
+  },
+  {
+    /* Only its evaluation differs from that of "let chain". */
+
+    name: "probed let chain",
+    text: EditorWork.let_chain,
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    probed: true,
+  },
+  {
+    name: "test chain",
+    text: test_chain,
+    edit_after: middle_lit,
+    largest: 64,
+    probed: false,
   },
   {
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "module chain",
     text: module_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "nested lets",
     text: nested_lets,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
   },
   {
     name: "nested functions",
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+    probed: false,
   },
   {
     name: "nested parens",
     text: nested_parens,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
   },
   {
     name: "list",
     text: EditorWork.items("[", "]"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    probed: false,
   },
   {
     name: "tuple",
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    probed: false,
   },
   {
     name: "labeled tuple",
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    probed: false,
   },
   {
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested shadowed",
     text: nested_shadowed,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested ascribed",
     text: nested_ascribed,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested proof types with types",
@@ -463,6 +506,7 @@ let all: list(t) = [
     edit_after: middle_lit,
     /* Its slow parse (see `statics_only`) leaves no time for more. */
     largest: 4,
+    probed: false,
   },
   {
     name: "nested type holes",
@@ -470,47 +514,55 @@ let all: list(t) = [
     edit_after: middle_lit,
     /* Its slow parse (see `statics_only`) leaves no time for more. */
     largest: 4,
+    probed: false,
   },
   {
     name: "nested labeled result",
     text: nested_labeled_result,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested labeled parameter",
     text: nested_labeled_parameter,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested annotated functions",
     text: nested_annotated_functions,
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),
     largest: 32,
+    probed: false,
   },
   {
     name: "nested annotated lets",
     text: nested_annotated_lets,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "nested labeled arguments",
     text: nested_labeled_arguments,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "nested labeled definition",
     text: nested_labeled_definition,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
   {
     name: "nested signatures",
     text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
   },
 ];

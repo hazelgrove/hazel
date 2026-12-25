@@ -102,6 +102,10 @@ type settings = {
   /* A list literal's element type, which only an elaborated or evaluated
      list carries. */
   ignore_list_types: bool,
+  /* What a sum type means: a map from constructors, whose entries have no
+     order, and of several for one constructor only the first counts. Without
+     this, all the entries as they are written. */
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // an entry `_ = e` ≈ the entry `e`
   /* Compare a type application with deferred slots (`T(String, _)`) as
@@ -123,8 +127,39 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
-let equality =
+/* The comparisons made so far, and their answers: for each term, those with it
+   on the left. PhysMemo keeps them under the term itself, not its id, and an
+   answer counts only for the very two terms compared. Terms do not change, so
+   it stays right. It must also be the same wherever the two occur, which is so
+   with `syntactic_settings`, the only ones used with a memory: with
+   alpha-equivalence it would depend on the binders around them. */
+type answers('a) = PhysMemo.t('a, ref(list(('a, bool))));
+
+type memory = {
+  exps: answers(Exp.t),
+  typs: answers(Typ.t),
+};
+
+let answers_for = (answers: answers('a), a: 'a): ref(list(('a, bool))) =>
+  PhysMemo.find_or_add(answers, a, ~compute=() => ref([]));
+
+let recall = (answers: ref(list(('a, bool))), b: 'a): option(bool) =>
+  List.find_map(answers^, ~f=((b', answer)) =>
+    phys_equal(b', b) ? Some(answer) : None
+  );
+
+let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
+  answers := [(b, answer), ...answers^];
+  answer;
+};
+
+/* With `memory`, each two expressions or types are compared once, and
+   annotations are compared as well (IdTagged.annotation_entry), each at its
+   term, so that one answer is for all there is to compare. That sees what
+   `with_annotations` sees if the settings pass over no term. */
+let equality_with =
     (
+      memory: option(memory),
       {
         type_alpha,
         exp_alpha,
@@ -135,6 +170,7 @@ let equality =
         ignore_function_types,
         ignore_constructor_types,
         ignore_list_types,
+        sums_as_maps,
         ignore_function_names,
         ignore_explicit_unlabelling,
         expand_deferred_type_args,
@@ -183,6 +219,14 @@ let equality =
     } else {
       compare();
     };
+  let same_annotation: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (a, b) =>
+    Option.is_none(memory)
+    || IdTagged.(
+         IdTag.equal_annotation_entry(
+           IdTag.annotation_entry_of(a.annotation),
+           IdTag.annotation_entry_of(b.annotation),
+         )
+       );
 
   let rec exp =
           (
@@ -190,7 +234,34 @@ let equality =
             alphas_typ: Alphas.t(TyVar.t),
             e1: Exp.t,
             e2: Exp.t,
-          ) => {
+          )
+          : bool =>
+    switch (memory) {
+    | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
+    | Some({ exps, _ }) =>
+      phys_equal(e1, e2)
+      || {
+        let answers = answers_for(exps, e1);
+        switch (recall(answers, e2)) {
+        | Some(answer) => answer
+        | None =>
+          note(
+            answers,
+            e2,
+            same_annotation(e1, e2)
+            && exp_forms(alphas_exp, alphas_typ, e1, e2),
+          )
+        };
+      }
+    }
+  and exp_forms =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      )
+      : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -590,6 +661,7 @@ let equality =
       | None => None
       };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    | _ when !same_annotation(m1, m2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -644,6 +716,7 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+    | _ when !same_annotation(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -759,18 +832,36 @@ let equality =
         t2: Typ.t,
       )
       : bool =>
-    if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
-      let table = TypWalk.table_for([t1, t2], equal_to);
-      let equal_to_t1 =
-        Option.value(ObjectTable.find(table, t1), ~default=[]);
-      List.exists(equal_to_t1, ~f=phys_equal(t2))
-      || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
-      && {
-        ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
-        true;
-      };
-    } else {
-      typ_within(equal_to, alphas_exp, alphas_typ, t1, t2);
+    switch (memory) {
+    | None =>
+      if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
+        let table = TypWalk.table_for([t1, t2], equal_to);
+        let equal_to_t1 =
+          Option.value(ObjectTable.find(table, t1), ~default=[]);
+        List.exists(equal_to_t1, ~f=phys_equal(t2))
+        || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
+        && {
+          ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
+          true;
+        };
+      } else {
+        typ_within(equal_to, alphas_exp, alphas_typ, t1, t2);
+      }
+    | Some({ typs, _ }) =>
+      phys_equal(t1, t2)
+      || {
+        let answers = answers_for(typs, t1);
+        switch (recall(answers, t2)) {
+        | Some(answer) => answer
+        | None =>
+          note(
+            answers,
+            t2,
+            same_annotation(t1, t2)
+            && typ_within(equal_to, alphas_exp, alphas_typ, t1, t2),
+          )
+        };
+      }
     }
   and typ_within = (equal_to, alphas_exp, alphas_typ, t1, t2) => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
@@ -899,9 +990,11 @@ let equality =
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
+      let equal_entries =
+        sums_as_maps ? ConstructorMap.equal : ConstructorMap.equal_ordered;
       equal_objects(alphas_typ, t1, t2, () =>
-        ConstructorMap.equal(typ', variants1, variants2)
-      )
+        equal_entries(typ', variants1, variants2)
+      );
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
@@ -951,6 +1044,7 @@ let equality =
     let any' = any(alphas_exp, alphas_typ);
     let binds_nothing = equal => equal ? Some(alphas_typ) : None;
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
+    | _ when !same_annotation(s1, s2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -990,6 +1084,7 @@ let equality =
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | _ when !same_annotation(mp1, mp2) => None
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -1061,6 +1156,7 @@ let equality =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
+    | _ when !same_annotation(l1, l2) => false
     | (
         EmptyHole | Invalid(_) | MultiHole(_),
         EmptyHole | Invalid(_) | MultiHole(_),
@@ -1099,6 +1195,7 @@ let equality =
       : option(Alphas.t(TyVar.t)) => {
     let tpat' = tpat(~type_alpha);
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when !same_annotation(tp1, tp2) => None
     | (Parens(t1), _) when ignore_parens => tpat'(t1, tp2)
     | (_, Parens(t2)) when ignore_parens => tpat'(tp1, t2)
     | (Parens(t1), Parens(t2)) => tpat'(t1, t2)
@@ -1137,7 +1234,7 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(Alphas.empty, Alphas.empty), xs1, xs2) =>
       Some(Alphas.empty)
     | (MultiHole(_), _) => None
     };
@@ -1153,6 +1250,7 @@ let equality =
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | _ when !same_annotation(r1, r2) => false
     | (Rules(e1, rls1), Rules(e2, rls2))
         when List.length(rls1) == List.length(rls2) =>
       exp'(e1, e2)
@@ -1174,7 +1272,7 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
       true
     | (MultiHole(_), _) => false
     };
@@ -1251,6 +1349,9 @@ let equality =
   };
 };
 
+let equality = (settings: settings): equality =>
+  equality_with(None, settings);
+
 // Useful defaults
 
 let syntactic_settings = {
@@ -1263,6 +1364,7 @@ let syntactic_settings = {
   ignore_function_types: false,
   ignore_constructor_types: false,
   ignore_list_types: false,
+  sums_as_maps: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   expand_deferred_type_args: false,
@@ -1288,6 +1390,7 @@ let semantic_settings = {
   ignore_function_types: false,
   ignore_constructor_types: false,
   ignore_list_types: true,
+  sums_as_maps: true,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   expand_deferred_type_args: true,
@@ -1410,4 +1513,12 @@ let with_annotations = (eq: equality): equality => {
 };
 
 let syntactic_with_annotations = with_annotations(syntactic);
+let syntactic_with_annotations_remembering = (): equality =>
+  equality_with(
+    Some({
+      exps: PhysMemo.create(),
+      typs: PhysMemo.create(),
+    }),
+    syntactic_settings,
+  );
 let semantic_with_annotations = with_annotations(semantic);

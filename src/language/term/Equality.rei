@@ -36,6 +36,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_list_types: bool,
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   /* Compare a type application with deferred slots (`T(String, _)`) as
@@ -60,4 +61,8 @@ let ignoring_ascriptions: equality;
 let annotation_trace: Any.t => IdTagged.annotation_trace;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
+/* The same, but each two expressions or types are compared only once, also as
+   parts of others. Make one for each batch of comparisons that overlap: it
+   holds on to its answers. */
+let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;
