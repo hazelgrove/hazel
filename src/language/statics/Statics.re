@@ -191,12 +191,17 @@ and drv_to_info_map =
           ),
           ...quoted^,
         ];
-      switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
-          when DrvSort.equal(sort, s) =>
+      /* Its type can be named by an alias. */
+      let typ =
+        Ctx.lookup_var(ctx, x)
+        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) =>
+             Typ.weak_head_normalize(ctx, typ)
+           );
+      switch (typ) {
+      | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
-      | Some({ typ, _ }) =>
+      | Some({ term: Unknown(_), _ }) => m |> add(info)
+      | Some(typ) =>
         m
         |> add({
              ...info,
@@ -214,7 +219,7 @@ and drv_to_info_map =
     switch (drv) {
     | Exp(exp) =>
       switch (exp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole) |> add
       | Var(_) => m |> add
       | Quote(x) => m |> add_quote(x)
       | Parens(e) => m |> go(Exp(e), ~sort) |> add
@@ -271,7 +276,7 @@ and drv_to_info_map =
       }
     | Pat(pat) =>
       switch (pat.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(p) => m |> go_pat(p) |> add
@@ -282,7 +287,7 @@ and drv_to_info_map =
       }
     | Typ(ty) =>
       switch (ty.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(t) => m |> go_typ(t) |> add
@@ -297,12 +302,27 @@ and drv_to_info_map =
       }
     | TPat(tp) =>
       switch (tp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       }
     };
   }
+  /* What is quoted in the parts of a malformed term is read too. */
+  and go_hole = (hole: DrvTermBase.type_hole, m) =>
+    switch (hole) {
+    | MultiHole(parts) =>
+      List.fold_left(
+        ~f=(m, part) => m |> go(part, ~sort=Drv.Any.sort(part)),
+        ~init=m,
+        parts,
+      )
+    | AbbrNotVar
+    | AbbrNotFound
+    | AbbrNotDrvTerm
+    | Invalid(_)
+    | EmptyHole => m
+    }
   and go_ctx = ctx => go(Exp(ctx), ~sort=Ctx)
   and go_prop = prop => go(Exp(prop), ~sort=Prop)
   and go_exp = exp => go(Exp(exp), ~sort=Exp)

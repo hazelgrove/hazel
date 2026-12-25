@@ -345,6 +345,8 @@ let tests = (
           "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
           "let $x = 3 in of_alfa_exp $x + 1 end",
           "of_alfa_exp $x + 1 end",
+          /* In a term that is malformed, the parts are read too. */
+          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
           /* The variable that has no definition is what is not found. */
           "let $x = $u in of_alfa_exp $x + 1 end",
         ],
