@@ -74,10 +74,15 @@ let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);
-/* The variable, such as a module's, that a capitalized name stands for, though
-   it is written as a constructor is: the name's newest binding, if that is a
-   variable's. None if it is a constructor's, or if nothing binds the name. */
-let shadowing_var: (t, string) => option(var_entry);
+/* What a name stands for in an expression: its newest binding. Variables and
+   constructors are one namespace there, as a module's name is written as a
+   constructor's is, so a later binding of either kind shadows an earlier one
+   of the other. In a pattern a capitalized name is always a constructor
+   (`lookup_ctr`), and types have a namespace of their own. */
+type value =
+  | Variable(var_entry)
+  | Constructor(var_entry);
+let lookup_value: (t, string) => option(value);
 let lookup_ctr: (t, string) => option(var_entry);
 /* Every constructor entry named NAME, innermost first, for callers that
    disambiguate same-named constructors by the analysis type. */

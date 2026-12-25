@@ -23,8 +23,11 @@ let custom_statics_of_head =
     (ctx: Ctx.t, fn: Exp.t): option(Ctx.custom_statics) =>
   switch (Exp.strip_wrappers(fn).term) {
   | Var(v) =>
-    Ctx.lookup_var(ctx, v)
-    |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
+    switch (Ctx.lookup_value(ctx, v)) {
+    | Some(Variable({ custom_statics, _ })) => custom_statics
+    | Some(Constructor(_))
+    | None => None
+    }
   | BuiltinFun(name) =>
     Ctx.lookup_var(Builtins.ctx_init(None), name)
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
@@ -1386,9 +1389,11 @@ and uexp_to_info_map_core =
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
-        switch (Ctx.lookup_var(ctx, name)) {
+        switch (Ctx.lookup_value(ctx, name)) {
+        | Some(Variable({ typ, _ })) => (typ, [])
+        /* A name written as a variable is no constructor's. */
+        | Some(Constructor(_))
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
-        | Some(var) => (var.typ, [])
         };
       add(
         ~elab_term=Var(name) |> rewrap,
@@ -2083,48 +2088,44 @@ and uexp_to_info_map_core =
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
-      let shadowing_var =
+      /* Where elaboration has recorded a type, the constructor is known. */
+      let stands_for =
         switch (ty) {
-        | None => Ctx.shadowing_var(ctx, ctr)
-        | Some(_) => None
+        | Some(Some(_)) => None
+        | Some(None)
+        | None => Ctx.lookup_value(ctx, ctr)
         };
-      switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({ name, _ })) =>
-        /* If not a known constructor, try looking up as a variable.
-           This supports capitalized module names like M.x where M is
-           parsed as Constructor but is actually a variable binding. */
-        switch (Ctx.lookup_var(ctx, name)) {
-        | Some({ typ, _ }) =>
-          let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-          let (info, elab_term, m) =
-            add(
-              ~elab_term=Var(name) |> rewrap,
-              ~elab_syn_ty=typ,
-              ~marks=[],
-              ~co_ctx,
-              m,
-            );
-          let m =
-            add_info(
-              ids,
-              Info.InfoExp({
-                ...info,
-                cls: Exp(Var),
-              }),
-              m,
-            );
-          (info, elab_term, m);
-        | None =>
-          let elab_term = Constructor(ctr, Some(None)) |> rewrap;
+      switch (marks_res, stands_for) {
+      /* A module, whose name is written as a constructor's is */
+      | (_, Some(Variable({ name, typ, _ }))) =>
+        let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
+        let (info, elab_term, m) =
           add(
-            ~elab_term,
-            ~elab_syn_ty=syn_res,
-            ~marks=marks_res,
-            ~co_ctx=CoCtx.empty,
+            ~elab_term=Var(name) |> rewrap,
+            ~elab_syn_ty=typ,
+            ~marks=[],
+            ~co_ctx,
             m,
           );
-        }
+        let m =
+          add_info(
+            ids,
+            Info.InfoExp({
+              ...info,
+              cls: Exp(Var),
+            }),
+            m,
+          );
+        (info, elab_term, m);
+      | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
+        let elab_term = Constructor(ctr, Some(None)) |> rewrap;
+        add(
+          ~elab_term,
+          ~elab_syn_ty=syn_res,
+          ~marks=marks_res,
+          ~co_ctx=CoCtx.empty,
+          m,
+        );
       | _ =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:

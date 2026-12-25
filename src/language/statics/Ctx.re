@@ -60,6 +60,10 @@ module TyVarKey = {
 };
 module TyVarMap = Map.Make_tree(TyVarKey);
 
+type value =
+  | Variable(var_entry)
+  | Constructor(var_entry);
+
 /* What a name is bound to as a term: a variable, constructors, or both. */
 type named = {
   var: option(var_entry),
@@ -354,25 +358,26 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
     }
   );
 
-let shadowing_var = (ctx: t, name: string): option(var_entry) =>
+let lookup_value = (ctx: t, name: string): option(value) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(Some(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(None)
+      | VarEntry(v) when String.equal(v.name, name) => Some(Variable(v))
+      | ConstructorEntry(c) when String.equal(c.name, name) =>
+        Some(Constructor(c))
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~older=names =>
     switch (Maps.StringMap.find(names.terms, name)) {
-    | Some({ var, ctr_is_newest: false, _ }) => Some(var)
-    | Some({ ctr_is_newest: true, _ })
+    | Some({ ctrs: [c, ..._], ctr_is_newest: true, _ }) =>
+      Some(Constructor(c))
+    | Some({ var, _ }) => Option.map(var, ~f=v => Variable(v))
     | None => None
     }
-  )
-  |> Option.join;
+  );
 
 /* All constructor entries with a given name, innermost first.
    Multiple sum types in scope can declare a constructor of the same

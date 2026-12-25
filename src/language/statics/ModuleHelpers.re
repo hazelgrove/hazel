@@ -417,10 +417,14 @@ and definition_type_exports =
   | Module(items) =>
     collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
   | Var(name) => exports_of(name)
-  /* A capitalized name is a module only where a variable has it; a
+  /* A capitalized name is a module only where it stands for a variable; a
      constructor may share its name with a type. */
-  | Constructor(name, _) when Option.is_some(Ctx.lookup_var(ctx, name)) =>
-    exports_of(name)
+  | Constructor(name, _) =>
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable(_)) => exports_of(name)
+    | Some(Constructor(_))
+    | None => None
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -430,7 +434,6 @@ and definition_type_exports =
   | Atom(_)
   | DrvQuote(_)
   | ListLit(_)
-  | Constructor(_)
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
