@@ -257,8 +257,8 @@ let refines = (name, ~ana, ~syn, expected) =>
 
 /* As `refines`, with the types as written. This shows the order of a sum's
    constructors, which type equality ignores. */
-let refines_written = (name, ~ana, ~syn, expected) =>
-  test_case(name, `Quick, () =>
+let refines_written = (~speed_level=`Quick, name, ~ana, ~syn, expected) =>
+  test_case(name, speed_level, () =>
     check(
       string,
       "refined",
@@ -1963,6 +1963,7 @@ let tests = (
       "poly a -> (a, ?)",
     ),
     refines_written(
+      ~speed_level=`Slow,
       "Refinement ends where a type function calls itself at a growing argument",
       ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
       ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",

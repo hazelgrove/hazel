@@ -1511,28 +1511,39 @@ module RuntimeSafeElaboration = {
             },
       );
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
-    QuickAndSlow.law(
-      ~quick=100,
-      ~count=500,
-      "No type in an elaborated term names an alias",
-      QCheck_Util.arb_exp_full(),
-      e => {
-        let program =
-          E.ty_alias(
-            TP.var("Number"),
-            T.int(),
-            E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
-          );
-        switch (unresolved_type_names(dhexp_of_uexp(program))) {
-        | [] => true
-        | names =>
-          QCheck.Test.fail_reportf(
-            "names %s",
-            String.concat(~sep=", ", names),
-          )
-        };
-      },
-    );
+    let names_none = e => {
+      let program =
+        E.ty_alias(
+          TP.var("Number"),
+          T.int(),
+          E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
+        );
+      switch (unresolved_type_names(dhexp_of_uexp(program))) {
+      | [] => true
+      | names =>
+        QCheck.Test.fail_reportf("names %s", String.concat(~sep=", ", names))
+      };
+    };
+    let law = (~speed_level, ~count, name, programs) =>
+      QCheck_alcotest.to_alcotest(
+        ~speed_level,
+        QCheck.Test.make(~name, ~count, programs, names_none),
+      );
+    /* The generator of every form takes a second to build. */
+    [
+      law(
+        ~speed_level=`Quick,
+        ~count=50,
+        "No type in an elaborated term names an alias",
+        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+      ),
+      law(
+        ~speed_level=`Slow,
+        ~count=500,
+        "No type in an elaborated term names an alias, of every form",
+        QCheck_Util.arb_exp_full(),
+      ),
+    ];
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
