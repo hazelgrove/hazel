@@ -214,33 +214,85 @@ module Law = {
        );
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens (IdTag.hole_parens_id) do
+     not lose their derived id and turn into concave grout on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | e => e
           },
       ~f_pat=
         (continue, p) =>
           switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | p => p
           },
       ~f_typ=
         (continue, t) =>
           switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | t => t
           },
       read(show(e)),
     );
 
+  /* Equality takes the entries of a sum for a set, and passes over a second one
+     of the same name. In a print each counts, and where it stands. So here each
+     is named by its place. */
+  let with_entries_in_place = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term:
+                Sum(
+                  List.mapi(entries, ~f=(i, entry) =>
+                    switch (entry) {
+                    | ConstructorMap.Variant(name, ann, payload) =>
+                      ConstructorMap.Variant(
+                        Printf.sprintf("%s in place %d", name, i),
+                        ann,
+                        payload,
+                      )
+                    | BadEntry(t) =>
+                      Variant(
+                        Printf.sprintf("in place %d", i),
+                        ConstructorMap.empty_variant_ann,
+                        Some(t),
+                      )
+                    }
+                  ),
+                ),
+            }
+          /* only a sum has entries that Equality reorders */
+          | _ => t
+          };
+        },
+      e,
+    );
+
   /* Syntactically equal, but for the parentheses, and with the same holes. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(a, b)
+    overlooking_parens.exp(
+      with_entries_in_place(a),
+      with_entries_in_place(b),
+    )
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -1326,6 +1378,17 @@ let tests = (
           typed(poly(a, poly(a', Typ.arrow(var(a), entry)))),
           "1 : poly a -> poly a1 -> a -> (+ a1)",
         );
+      },
+    ),
+    test_case(
+      "The law reads each entry of a sum, also a second one of a name",
+      `Quick,
+      () => {
+        let one = read("1 : (A + A(((A) + a)))");
+        let other = read("1 : (A + A((A + a)))");
+        check(bool, "the prints", false, Law.same_read_back(one, other));
+        check(bool, "equal", false, Printed.equal.exp(one, other));
+        check(bool, "itself", true, Law.same_read_back(one, one));
       },
     ),
     print_reads_back_test,

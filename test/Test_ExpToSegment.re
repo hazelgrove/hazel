@@ -183,6 +183,219 @@ let tests = (
         ],
       )
     ),
+    /* Text → term → text (parenthesized as for display) → the same term. */
+    test_case("A type in a hole follows the type before it", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let parse = (s): Language.Exp.t =>
+              Option.value_exn(Parser.to_term(s, ~root=Exp));
+            let printed = print_seg(exp_to_segment(parse(text)));
+            let same =
+              Language.Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                }).
+                  exp
+              );
+            check(
+              bool,
+              text ++ " as " ++ printed,
+              true,
+              same(parse(text), parse(printed)),
+            );
+          },
+        [
+          "fun x : Int  y -> 1",
+          "x:[Bool]  [1, 2]",
+          "x:a b() + 1",
+          "x:a b(c) + 1",
+          "x:a [b] + 1",
+          "x:a b.c + 1",
+          "x:a b(c).d",
+        ],
+      )
+    ),
+    /* A prefix form is an operand as it stands. In parens it would be the
+       argument of the piece before it. */
+    test_case(
+      "Pieces of a hole take the parentheses they need only", `Quick, () =>
+      List.iter(
+        ~f=
+          ((text, expected)) => {
+            let parse = (s): Language.Exp.t =>
+              Option.value_exn(Parser.to_term(s, ~root=Exp));
+            let printed = print_seg(exp_to_segment(parse(text)));
+            check(string, text, expected, printed);
+            check(
+              bool,
+              "reads back: " ++ printed,
+              true,
+              Language.Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                }).
+                  exp
+              )(
+                parse(text),
+                parse(printed),
+              ),
+            );
+          },
+        [
+          ("1 fun y -> 1", "1  fun y -> 1"),
+          ("x a fun y -> 1", "x  a  fun y -> 1"),
+          ("x a let y = 1 in y", "x  a  let y = 1 in y"),
+          ("x a if y then 1 else 2", "x  a  if y then 1 else 2"),
+          ("x a 1 + 2", "x  a  1 + 2"),
+          ("(fun y -> 1) a", "(fun y -> 1)  a"),
+          /* No parentheses: an entry of a tuple type that is a hole may still
+             have a label, and one in parentheses has none */
+          ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
+          ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
+          ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
+          ("f(x) @@@ 3", "f(x) @@@ 3"),
+          ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
+        ],
+      )
+    ),
+    test_case(
+      "A stray `_` in an argument makes no partial application",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let stray = deferral(OutsideAp);
+        List.iter(
+          ~f=
+            ((expected, arg)) => {
+              let e = ap(Forward, var("f"), arg);
+              let segment =
+                ExpToSegment.exp_to_segment(
+                  ~settings=ExpToSegment.Settings.editable(~inline=true),
+                  e,
+                );
+              check(
+                Alcotest.string,
+                expected,
+                expected,
+                Printer.of_segment(~holes="?", ~refractors=[], segment),
+              );
+              check(
+                Alcotest.bool,
+                expected ++ " reads back as itself",
+                true,
+                Test_Printed.Law.same_reading(e, MakeTerm.go(segment).term),
+              );
+            },
+          [("f((_))", stray), ("f((_, 1))", tuple([stray, int(1)]))],
+        );
+      },
+    ),
+    /* Every kind of expression and pattern as a piece of a hole: the next
+       piece does not end up in a type this one ends in, and what follows a
+       type is not read as one. */
+    test_case(
+      "Whatever piece a hole has, the next one stays a piece",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let parse = (text): Exp.t =>
+          Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let same = (term, text) =>
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+            }).
+              exp
+          )(
+            term,
+            parse(text),
+          );
+        let differs = (term): option(string) => {
+          let printed = print_seg(exp_to_segment(term));
+          same(term, printed) ? None : Some(printed);
+        };
+        let typed = parse("x : A");
+        let one = Exp.int(1);
+        let pieces =
+          List.map(
+            ~f=parse,
+            [
+              "fun x -> y : A",
+              "typfun t -> y : A",
+              "fix x -> y : A",
+              "forall x -> y : A",
+              "let x = 1 in y : A",
+              "theorem x = 1 in y : A",
+              "type t = A in y : A",
+              "use A in y : A",
+              "eval x in y : A",
+              "module M = 1 in y : A",
+              "if x then 1 else y : A",
+              "1 + y : A",
+              "1 :: y : A",
+              "x @ y : A",
+              "x ... y : A",
+              "x |> y : A",
+              "?",
+              "undefined",
+              "^o^",
+              "[1]",
+              "C",
+              "`a b`",
+              "^lit",
+              "proof_object 1 end",
+              "x.a",
+              "f(1)",
+              "f@<A>",
+              "f(_, 1)",
+              "test 1 end",
+              "hint 1 test 2 end",
+              "case 1 | x => 2 end",
+              "{ let x = 1 }",
+            ],
+          );
+        let pats =
+          List.map(
+            ~f=
+              text =>
+                switch (parse("fun (" ++ text ++ ") -> 1").term) {
+                | Fun({ term: Parens(p), _ }, _, _, _) => p
+                /* the text above is a function with a pattern in parentheses */
+                | _ => Alcotest.fail(text)
+                },
+            ["x : A", "x :: y : A", "x, y : A", "`a b`", "[x]", "C(x)", "_"],
+          );
+        /* No text has these after another piece: the minus would subtract, and
+           parentheses would be an argument. */
+        let only_first = List.map(~f=parse, ["1; y : A", "- y : A"]);
+        check(
+          list(string),
+          "prints that read back as something else",
+          [],
+          List.filter_map(
+            ~f=differs,
+            List.map(only_first @ pieces, ~f=e =>
+              Exp.(multi_hole([Exp(e), Exp(one)]))
+            )
+            @ List.map(pieces, ~f=e =>
+                Exp.(multi_hole([Exp(typed), Exp(e)]))
+              )
+            @ List.map(pats, ~f=p =>
+                Exp.fn(
+                  Pat.multi_hole([Pat(p), Pat(Pat.var("z"))]),
+                  one,
+                  None,
+                  None,
+                )
+              ),
+          ),
+        );
+      },
+    ),
     test_case("A sum has a space on both sides of each plus", `Quick, () =>
       List.iter(
         ~f=
@@ -249,6 +462,12 @@ let tests = (
         check_item(
           Mod.module_mod(MPat.var("M"), binding),
           "{ module M = (let x = 1 in x); 3 }",
+        );
+        /* A hole's right-hand sequence operand is parenthesized at
+           concave-grout precedence (#3094), keeping `;` inside the item. */
+        check_item(
+          Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
+          "{ 4  (1; 2); 3 }",
         );
       },
     ),
@@ -502,7 +721,7 @@ let tests = (
         check(
           string,
           "projection",
-          "x. (1 + 2) * 3",
+          "x. ((1 + 2) * 3)",
           print_seg(
             exp_to_segment(
               IdTagged.FreshGrammar.Exp.(dot(var("x"), label)),
@@ -562,7 +781,7 @@ let tests = (
             "f((1 + 2) * 3=4, _)",
             "((1 + 2) * 3=x, y)",
             "((1 + 2) * 3=Int, Int)",
-            "(a=Int, Int). (1 + 2) * 3",
+            "(a=Int, Int). ((1 + 2) * 3)",
           ],
           [
             print_seg(
@@ -1562,6 +1781,10 @@ in f(42)|},
     roundtrip_test({|Sum type: single constructor|}, {|type T = +A in T|}),
     roundtrip_test({|Sum type: two constructors|}, {|type T = +A + B in T|}),
     roundtrip_test({|Sum type: with args|}, {|type T = +A(Int) + B in T|}),
+    roundtrip_text_test(
+      {|Sum type: a grouped operand is not a constructor argument|},
+      {|type T = + A !!! (Int) in 1|},
+    ),
     roundtrip_ids_test(
       {|Sum type: ctor-ap ids stable|},
       {|type T = +A(Int) + B in T|},
@@ -1709,6 +1932,9 @@ end|}),
       {|Module: function item|},
       {|{ fun (x, y) -> x; fun x : Int -> x }|},
     ),
+    /* The kept parens are the postfix ones the source has. */
+    roundtrip_test({|Type hole: applied name|}, {|1 : A(Int)|}),
+    roundtrip_test({|Type alias: applied name|}, {|type T = A(Int) in 1|}),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
     /* Text only: the editor molds the `M` inside the parentheses at MPat,
@@ -1820,6 +2046,8 @@ end|}),
 let roundtrip_defensive_paren_tests = (
   "Round-Trip: Defensive Parenthesization Forms",
   [
+    roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
+    roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
     roundtrip_test({|Rec type after ascription|}, {|1 : rec t -> t|}),
@@ -2311,6 +2539,12 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
     roundtrip_incomplete_test({|Unclosed parens|}, {|(1, 2|}),
+    /* A sum absorbs the postfix parens, so its payload must keep their
+       mask to avoid printing a closing delimiter the user never typed. */
+    roundtrip_incomplete_test(
+      {|Sum constructor missing its closing paren|},
+      {|type T = + A(Int|},
+    ),
     roundtrip_incomplete_test({|Case missing end|}, {|case x | A => 1 |}),
     roundtrip_incomplete_test(
       {|Nested incomplete lets|},
@@ -3041,6 +3275,34 @@ let operator_hole_operand_tests = {
       lexeme: Some(op),
     },
   };
+  let evar = x => Exp.fresh(Var(x));
+  let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
+  let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
+  let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
+  /* An expression where a label should be */
+  let no_label = e => IdTagged.FreshGrammar.Label.multi_hole([Exp(e)]);
+  let typ_hole = (xs: list(Any.t)) =>
+    Typ.fresh(Unknown(Hole(MultiHole(xs))));
+  /* The annotations of a hole that is an application, and of its `(…)` */
+  let stranded_ap = mk => {
+    let id = Id.mk();
+    IdTagged.IdTag.(mk_internal([id]), mk_internal([hole_parens_id(id)]))
+    |> mk;
+  };
+  let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
+    stranded_ap(((ann, parens)) =>
+      {
+        ...
+          hole([
+            Exp(head),
+            Exp({
+              ...Exp.fresh(Parens(arg)),
+              annotation: parens,
+            }),
+          ]),
+        annotation: ann,
+      }
+    );
   let prints_with_hole_as =
       (~settings=exp_to_segment_settings, name, expected, exp) =>
     test_case(
@@ -3075,7 +3337,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "right-hand operand",
-        "3 ⧖(fun x -> x)",
+        "3 ⧖fun x -> x",
         hole([Exp(int(3)), Exp(fun_x)]),
       ),
       /* Structural mode emits only the parens in the term */
@@ -3093,7 +3355,7 @@ let operator_hole_operand_tests = {
          at concave grout's: here `*` binds tighter than `::` */
       prints_with_hole_as(
         "defined infix op lexeme",
-        "fun ((x:: xs) * y) -> ()",
+        "fun (x:: xs) * y -> ()",
         Exp.fresh(
           Fun(
             Pat.fresh(
@@ -3122,7 +3384,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "stranded prefix op lexeme",
-        "fun (-(x:: xs)) -> ()",
+        "fun -(x:: xs) -> ()",
         Exp.fresh(
           Fun(
             Pat.fresh(
@@ -3137,7 +3399,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "nested pattern hole operand",
-        "fun ((x ⧖y) ⧖z) -> ()",
+        "fun (x ⧖y) ⧖z -> ()",
         {
           let pat_hole = (xs: list(Any.t)) => Pat.fresh(MultiHole(xs));
           Exp.fresh(
@@ -3184,7 +3446,7 @@ let operator_hole_operand_tests = {
          `Int -> (Int @@@ Bool)` */
       prints_with_hole_as(
         "unknown infix op lexeme in a type",
-        "():((Int -> Int) @@@ Bool)",
+        "():(Int -> Int) @@@ Bool",
         Exp.fresh(
           Asc(
             unit,
@@ -3203,6 +3465,155 @@ let operator_hole_operand_tests = {
               ),
             )
             |> with_op_lexeme("@@@"),
+          ),
+        ),
+      ),
+      /* On the left of the hole its first piece leaves an application open,
+         which binds looser than `->` and `.` here */
+      prints_with_hole_as(
+        "application first in a hole",
+        "x -> (f(y) -> z)",
+        arrow(evar("x"), arrow(f_y, evar("z"))),
+      ),
+      prints_with_hole_as(
+        "application first in a projected hole",
+        "a. (f(y) -> z)",
+        Exp.fresh(Dot(evar("a"), no_label(arrow(f_y, evar("z"))))),
+      ),
+      /* A stranded `(…)` is an application: a type's binds tighter than a
+         term's */
+      prints_with_hole_as(
+        "stranded application of an arrow",
+        "1:(a -> b)(c)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            stranded_ap(ann =>
+              {
+                ...
+                  typ_hole([
+                    Typ(Typ.fresh(Arrow(tvar("a"), tvar("b")))),
+                    Typ({
+                      ...Typ.fresh(Parens(tvar("c"))),
+                      annotation: snd(ann),
+                    }),
+                  ]),
+                annotation: fst(ann),
+              }
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "stranded application of a sum",
+        "(1 + 2)(3)",
+        exp_ap(Exp.fresh(BinOp(Int(Plus), int(1), int(2))), int(3)),
+      ),
+      prints_with_hole_as(
+        "stranded application, projected",
+        "a. (1(2))",
+        Exp.fresh(Dot(evar("a"), no_label(exp_ap(int(1), int(2))))),
+      ),
+      prints_with_hole_as(
+        "forms where a label should be",
+        "(a + b=1, (let x = 1 in x)=2)",
+        IdTagged.FreshGrammar.(
+          Exp.tuple_entries([
+            Exp.labeled'(
+              no_label(Exp.bin_op(Int(Plus), evar("a"), evar("b"))),
+              Exp.int(1),
+            ),
+            Exp.labeled'(
+              no_label(Exp.let_(Pat.var("x"), Exp.int(1), Exp.var("x"))),
+              Exp.int(2),
+            ),
+          ])
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a type",
+        "1:(Int ⧖a + b)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Atom(Int))),
+              Typ({
+                ...
+                  Typ.fresh(
+                    Sum([BadEntry(tvar("a")), BadEntry(tvar("b"))]),
+                  ),
+                annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
+              }),
+            ]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "type binder's pieces",
+        "typfun (a + b) * c -> 1",
+        {
+          let hole = (op, l: TPat.t, r: TPat.t) =>
+            TPat.fresh(MultiHole([TPat(l), TPat(r)]))
+            |> with_op_lexeme(op);
+          let var = x => TPat.fresh(Var(TyVar.of_written(x)));
+          Exp.fresh(
+            TypFun(
+              hole("*", hole("+", var("a"), var("b")), var("c")),
+              int(1),
+              None,
+            ),
+          );
+        },
+      ),
+      /* Each level is looked at once: twice, these would take hours */
+      prints_with_hole_as(
+        "holes nested on the right",
+        String.concat(List.init(50, ~f=_ => "a -> ")) ++ "x",
+        Fn.apply_n_times(~n=50, arrow(evar("a")), evar("x")),
+      ),
+      test_case(
+        "many holes nested on the right print in linear time",
+        `Quick,
+        () => {
+          let deep =
+            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
+          let start = Stdlib.Sys.time();
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              deep,
+            );
+          /* a tenth of a second, where quadratic time is 40 */
+          check(
+            bool,
+            "seconds",
+            true,
+            Float.(Stdlib.Sys.time() -. start < 10.),
+          );
+        },
+      ),
+      prints_with_hole_as(
+        "holes nested on the left",
+        String.make(49, '(')
+        ++ "x"
+        ++ String.concat(List.init(49, ~f=_ => " -> a)"))
+        ++ " -> a",
+        Fn.apply_n_times(~n=50, l => arrow(l, evar("a")), evar("x")),
+      ),
+      prints_with_hole_as(
+        "holes nested alone",
+        "fun x -> ()",
+        Exp.fresh(
+          Fun(
+            Fn.apply_n_times(
+              ~n=50,
+              p => Pat.fresh(MultiHole([Pat(p)])),
+              var("x"),
+            ),
+            unit,
+            None,
+            None,
           ),
         ),
       ),
