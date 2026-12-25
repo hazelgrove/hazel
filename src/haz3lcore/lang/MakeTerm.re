@@ -186,6 +186,21 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> Option.all;
   Aba.mk(ps, clauses);
 };
+
+/* A run of rules after what they match on, `e | p => e1 | ...` */
+let rules_of = (tm: unsorted): option(Rul.term) =>
+  switch (tm) {
+  | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
+    is_rules(tiles)
+    |> Option.map(~f=((ps, clauses)): Rul.term =>
+         Rules(scrut, List.zip_exn(ps, clauses @ [last_clause]))
+       )
+  | Bin(_)
+  | Op(_)
+  | Pre(_)
+  | Post(_) => None
+  };
+
 let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
   open OptUtil.Syntax;
   let+ ps =
@@ -725,10 +740,28 @@ let lone_op: unsorted => option(Token.t) =
    read: it also records the form's operator, when it is one, as the
    pending lexeme (set_lexeme), which the hole's node then takes; so call
    it once, where the hole is made. */
-let hole_kids = (tm: unsorted): list(Any.t) => {
-  Option.iter(~f=set_lexeme, lone_op(tm));
-  kids_of_unsorted(tm);
-};
+let hole_kids = (tm: unsorted): list(Any.t) =>
+  switch (rules_of(tm)) {
+  /* Rules outside of a `case`, as those in the pattern of
+     `case 1 | _ | _ => m => 1 end`, stay together, so that the hole prints
+     their `|` and `=>` back. The whitespace is the hole's (see hosted_exp). */
+  | Some(rules) =>
+    let ids = ids(tm);
+    [
+      Rul({
+        term: rules,
+        annotation:
+          IdTagged.IdTag.mk(
+            ~incomplete=get_incomplete(ids),
+            ids,
+            IdTagged.IdTag.empty_secondary,
+          ),
+      }),
+    ];
+  | None =>
+    Option.iter(~f=set_lexeme, lone_op(tm));
+    kids_of_unsorted(tm);
+  };
 
 /* The operator a hole among a module's or a signature's items is made of.
    Such a hole stays one item, so that its print writes the operator back;
@@ -2177,8 +2210,8 @@ and label_term: unsorted => TermBase.Label.term = {
 
 and rul = (unsorted): Rul.t => {
   let e = exp(unsorted);
-  let mk_rules = (scrut: Exp.t, rules, ids): Rul.t => {
-    term: Rules(scrut, rules),
+  let mk = (term: Rul.term, ids): Rul.t => {
+    term,
     annotation:
       IdTagged.IdTag.mk(
         ~incomplete=get_incomplete(ids),
@@ -2186,22 +2219,9 @@ and rul = (unsorted): Rul.t => {
         get_secondary(ids),
       ),
   };
-  switch (e) {
-  | { term: MultiHole(_), _ } =>
-    switch (unsorted) {
-    | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
-      switch (is_rules(tiles)) {
-      | Some((ps, leading_clauses)) =>
-        mk_rules(
-          scrut,
-          List.zip_exn(ps, leading_clauses @ [last_clause]),
-          ids(unsorted),
-        )
-      | None => mk_rules(e, [], [Id.invalid])
-      }
-    | _ => mk_rules(e, [], [Id.invalid])
-    }
-  | _ => mk_rules(e, [], [Id.invalid])
+  switch (e.term, rules_of(unsorted)) {
+  | (MultiHole(_), Some(rules)) => mk(rules, ids(unsorted))
+  | _ => mk(Rules(e, []), [Id.invalid])
   };
 }
 

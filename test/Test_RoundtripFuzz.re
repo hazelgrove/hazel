@@ -310,6 +310,10 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case(
+      "rules in the pattern of a rule",
+      "case 1 | _ | _ => m => 1 end",
+    ),
   ],
 );
 
@@ -719,9 +723,8 @@ module Written = {
        )
     |> String.concat(~sep=" ");
 
-  /* Left out: `|` and `=>` as a pair in a pattern, which make a rule whose
-     tokens the term does not keep, and `.` and `...`, whose left operand
-     Menhir needs parentheses around, which after a hole read as a call. */
+  /* Left out: `.` and `...`, whose left operand Menhir needs parentheses
+     around, which after a hole read as a call. */
   let operators = [|
     "-",
     "+",
@@ -801,7 +804,8 @@ module Written = {
   };
   let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
-    | Pat => [|(["-"], [])|]
+    /* a rule outside of a `case` */
+    | Pat => [|(["-"], []), (["_ |", "=>"], [Pat])|]
     | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
     /* as above */
     | _ => [|
