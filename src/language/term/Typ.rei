@@ -527,6 +527,10 @@ let normal_form: (~forms: normal_forms, Ctx.t, t) => t;
    function when it has parameters). Nothing outside signatures changes, so
    use this instead of normalize to keep Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
+/* The field that a `let` item of a signature declares, and that a `module` item
+   does: its name, and its type if one is written. */
+let sig_let_field: Pat.t => option((Var.t, option(t)));
+let sig_module_field: TermBase.MPat.t => option((Var.t, option(t)));
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
