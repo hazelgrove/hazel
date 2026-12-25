@@ -221,6 +221,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
         | _ => ()
         }
       )
+    /* Only a module that is defined has a name to read its types by. */
     | _ => ()
     };
     continue(e);
@@ -259,6 +260,7 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
             ...e,
             term: NumLit(ten),
           })
+        /* Only numbers are edited here, whatever forms there are. */
         | _ => None
         };
       let in_exp = (e: Exp.t): option(Exp.t) =>
@@ -268,6 +270,7 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
             ...e,
             term: Atom(Int(ten)),
           })
+        /* Only numbers are edited here, whatever forms there are. */
         | _ => None
         };
       let f_exp = (continue, e: Exp.t): Exp.t =>
@@ -278,6 +281,7 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
             ...e,
             term: DrvQuote(Drv.Any.map_term(~f_exp, drv), sort),
           };
+        /* Every other form is made of expressions, which are visited. */
         | _ => change_if(is_here, in_exp, continue, e)
         };
       Exp.map_term(~f_exp, exp);
@@ -355,6 +359,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
              ...e,
              term: Quote(to_),
            }
+         /* Only this name changes, whatever forms there are. */
          | _ => continue(e)
          };
        let f_label = (continue, l: Label.t): Label.t =>
@@ -363,6 +368,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
              ...l,
              term: Label(to_),
            }
+         /* Only this name changes, whatever forms there are. */
          | _ => continue(l)
          };
        let f_exp = (continue, e: Exp.t): Exp.t =>
@@ -375,6 +381,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
              ...e,
              term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
            }
+         /* Only this name changes, whatever forms there are. */
          | _ => continue(e)
          };
        Exp.map_term(~f_pat, ~f_exp, ~f_label, exp);
@@ -397,7 +404,8 @@ let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
   | ModuleExp(p, def, body) =>
     followed_by(body => ModuleExp(p, def, body), body)
   | Seq(test, body) => followed_by(body => Seq(test, body), body)
-  /* The generated programs have no other definitions. */
+  /* An edit that misses a form of definition only draws less: the program
+     stays as it is there. */
   | _ => None
   };
 };
@@ -436,6 +444,7 @@ let change_items =
       ...e,
       term: Module(change(items)),
     })
+  /* Only a module has items. */
   | _ => None
   };
 
@@ -523,6 +532,8 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
         edit_type(index, change, place, exp),
         switch (change, place) {
         | (Write(_), Any_type) => None
+        /* Any change can be without a place, but there is a type to replace if
+           there is one at all. */
         | _ => Some(Type(index, Write("?"), Any_type))
         },
       )

@@ -98,6 +98,7 @@ let has_arrow =
   mentions(
     fun
     | Arrow(_) => true
+    /* No other type is a function itself, and `mentions` looks inside. */
     | _ => false,
   );
 
@@ -539,6 +540,7 @@ and gen_intro = (scope, t, fuel, st): string => {
              | ("_" | "?", _) => false
              | (_, Labeled([(own, _)])) =>
                scope.options.own_label || String.(own != label)
+             /* Only a value with a single field can be taken for the field. */
              | _ => true
              }
            ) =>
@@ -629,6 +631,7 @@ and gen_for = (scope, t, ~annotation, fuel, st): string =>
     let field = ((label, t)) =>
       (percent(30, st) ? label ++ "=" : "") ++ gen_exp(scope, t, fuel, st);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
+  /* An expression that is written in full fits any type. */
   | _ => gen_exp(scope, t, fuel, st)
   }
 
@@ -932,6 +935,7 @@ and gen_module_definition = (scope, fuel, st) => {
   let member =
     switch (t) {
     | Labeled([("a", _)]) when !scope.options.own_label => "m"
+    /* Only the single field of a value can have the member's name. */
     | _ => "a"
     };
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
@@ -1137,6 +1141,8 @@ let gen = (options: options, st): string => {
         String.concat(~sep=" + ", constructors),
       );
     | Numeral => "type R = + M + N(R)"
+    /* `sums` has only the types that a program declares, so any other is a
+       mistake here. */
     | _ => failwith("not a sum: " ++ show(t))
     };
   let (scope, aliases) =
