@@ -43,3 +43,10 @@ let update:
     list(effect)
   ) =>
   (CallStack.t, t);
+let update_reuse_map_after_effects:
+  (
+    ~rhs_reused: Util.Id.t => bool,
+    ~reuse_map: IncrEval.reuse_map,
+    list(effect)
+  ) =>
+  IncrEval.reuse_map;

@@ -47,9 +47,14 @@ let discarded_argument_test =
           ),
         );
       let work = uses => {
+        let src = "type T0(a) = a in " ++ large ++ uses;
+        let exp = parse_exp(src);
         let before = TypWalk.work^;
-        no_errors(uses, "type T0(a) = a in " ++ large ++ uses);
-        TypWalk.work^ - before;
+        /* Not Test_Statics_Prelude.statics, which also checks the entries. */
+        ignore(StandaloneProgram.statics_and_elab(exp));
+        let work = TypWalk.work^ - before;
+        no_errors(uses, src);
+        work;
       };
       List.iter(
         [
