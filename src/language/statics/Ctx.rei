@@ -56,6 +56,7 @@ let extend_alias:
 let index_tail: list(entry) => unit;
 /* Whether lookups in CTX reach the indexed tail (for tests). */
 let ends_in_indexed_tail: t => bool;
+let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind

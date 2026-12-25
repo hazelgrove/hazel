@@ -351,8 +351,8 @@ and uexp_to_info_map =
   | Some((wrapped, chain)) =>
     /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
        whose body is [uexp]. The user's term stands for the wrapper, so its
-       info reports the wrapper's types; the rest (marks, context, its own
-       elaboration) stays the body's. */
+       info reports the wrapper's types and the context they are read in; the
+       rest (marks, context, its own elaboration) stays the body's. */
     let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
     /* A mismatch is the body's, and marked there: the wrapper, which
        nothing shows, keeps none. One that the body does not have is shown on
@@ -371,6 +371,7 @@ and uexp_to_info_map =
     | Some(inner) =>
       let shown: Info.exp = {
         ...inner,
+        typ_ctx: info.typ_ctx,
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
@@ -495,6 +496,7 @@ and uexp_to_info_map_core =
       message,
       warnings,
       ctx,
+      typ_ctx: ctx,
       co_ctx,
       probe_targets,
       ancestors,
