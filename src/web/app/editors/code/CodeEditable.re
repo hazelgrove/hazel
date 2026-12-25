@@ -1288,7 +1288,6 @@ module View = {
             | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
-          @ (display_line_numbers ? ["has-line-numbers"] : [])
           @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
