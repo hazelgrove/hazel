@@ -5064,6 +5064,17 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
+    /* Where entries are taken from this type, it is asked what it is, however
+       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
+       type may have them, or has its error where it is written. */
+    let has_entries = (message: Typ.t => Message.ok_typ) => {
+      let found = shape(m, utyp);
+      switch (Typ.tuple_type(found)) {
+      | Entries(_)
+      | MayBeTuple => ok(message(found))
+      | NoTuple => err(TypWantProduct(found))
+      };
+    };
     switch (expects, utyp.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
@@ -5076,12 +5087,13 @@ and resolved_utyp_to_info_map_once =
         | Some(ty') =>
           switch (kind_marks_for_expected_type(~expects, typ_kind)) {
           | [] =>
-            ok(
+            let entry =
               Message.WHNormalizedTo({
                 unnormalized: utyp,
                 whnormalized: ty',
-              }),
-            )
+              });
+            TypExpectation.equal(expects, ProductExpected)
+              ? has_entries(_ => entry) : ok(entry);
           | [mark, ..._] => err(mark)
           }
         | None =>
@@ -5160,11 +5172,7 @@ and resolved_utyp_to_info_map_once =
           ),
         )
       }
-    | (ProductExpected, _) =>
-      switch (shape(m, utyp)) {
-      | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
-      | ty_n => err(TypWantProduct(ty_n))
-      }
+    | (ProductExpected, _) => has_entries(ty => Message.Type(ty))
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
