@@ -694,7 +694,10 @@ let tests = (
       let pasted =
         perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
       check(string, "text paste", expected, printed(pasted));
-      Parser.set_segment_cache(Some(Printer.copied_segment(~shown=false, z)), text);
+      Parser.set_segment_cache(
+        Some(Printer.copied_segment(~shown=false, z)),
+        text,
+      );
       let pasted = perform(target, [Paste(text)]);
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));

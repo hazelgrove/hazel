@@ -655,6 +655,75 @@ let cuts = [
   ),
 ];
 
+/* Whether [cut] is [whole] down to each `…`, which stands for a type made of
+   parts, and not for the arguments of an application together: `P(…, …)`. Goes
+   no further through [whole] than [cut] does. */
+let rec is_whole_down_to_cuts = (cut: Typ.t, whole: Typ.t): bool =>
+  switch (Typ.term_of(cut)) {
+  | Var(name) when TyVar.equal(name, Typ.cut_mark) =>
+    switch (Typ.term_of(whole)) {
+    | TypTuple(_) => false
+    /* Any other form is a type. */
+    | _ => !List.is_empty(TypWalk.parts(whole))
+    }
+  /* Any other form is that of the whole. */
+  | _ =>
+    let hole = t(Unknown(Internal));
+    let form = TypWalk.map_parts(_ => hole);
+    Typ.equal_with_annotations(form(cut), form(whole))
+    && (
+      switch (
+        List.for_all2(
+          TypWalk.parts(cut),
+          TypWalk.parts(whole),
+          ~f=is_whole_down_to_cuts,
+        )
+      ) {
+      | Ok(agree) => agree
+      | Unequal_lengths => false
+      }
+    );
+  };
+
+/* Of a few dozen objects, that written out can be a billion parts. */
+let is_short = (ty: Typ.t): bool => {
+  let written = ref(0);
+  let rec go = ty => {
+    incr(written);
+    written^ <= 1000 && List.for_all(TypWalk.parts(ty), ~f=go);
+  };
+  go(ty);
+};
+
+let cut_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A type shown is the type down to each `…`, short, cut once, and no different from itself",
+    QCheck_Util.arb_shared_typ(~steps=30),
+    steps => {
+      let ty = QCheck_Util.shared_typ(steps);
+      let cut = Typ.cut_to_show(ty);
+      let holds = (what, held) =>
+        held || QCheck.Test.fail_report("not " ++ what);
+      /* Only of what is known to be short. */
+      let differing = () =>
+        TypToSegment.typ_to_segment_with_diff_ids(
+          ~settings=inline,
+          ~against=QCheck_Util.shared_typ(steps),
+          ty,
+        )
+        |> snd;
+      holds("short", is_short(cut))
+      && holds("the type", is_whole_down_to_cuts(cut, ty))
+      && holds(
+           "the same when cut again",
+           Typ.equal_with_annotations(cut, Typ.cut_to_show(cut)),
+         )
+      && holds("equal to itself", Id.Set.is_empty(differing()));
+    },
+  );
+
 let programs =
   lazy(
     List.find_exn(
@@ -1189,5 +1258,5 @@ let messages =
 
 let tests = (
   "NestedTypes",
-  deep @ [orders] @ growth @ cuts @ walks @ copied @ [messages],
+  deep @ [orders] @ growth @ cuts @ cut_law @ walks @ copied @ [messages],
 );

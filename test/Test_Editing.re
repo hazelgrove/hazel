@@ -347,7 +347,8 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, ~shown=false, z());
+      let actual =
+        Printer.selected_text(~holes=convex_char, ~shown=false, z());
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );

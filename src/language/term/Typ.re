@@ -2107,7 +2107,8 @@ let shown_levels = (ty: t): option(int) => {
     let rec levels = (n, written, level: list(t)) => {
       let written = written + List.length(level);
       written > max_shown
-        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=shown_parts));
+        ? n - 1
+        : levels(n + 1, written, List.concat_map(level, ~f=shown_parts));
     };
     /* At least the form of the type itself. */
     Some(max(1, levels(0, 0, [ty])));
