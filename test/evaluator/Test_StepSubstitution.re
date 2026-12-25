@@ -318,8 +318,8 @@ let tests = (
         "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, \"hi\"))",
       )
       |> check_step(
-           ~kind=TypFunAp(["b1", "b"]),
-           ~justification="apply type function, substituting b1, b",
+           ~kind=TypFunAp(["b", "b1"]),
+           ~justification="apply type function, substituting b, b1",
            ~hover_vars=[],
          )
     ),

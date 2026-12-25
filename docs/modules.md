@@ -193,7 +193,7 @@ The statics has a fallback: if a capitalized name isn't a known constructor, it 
 
 ### Type declarations in signatures are not checked against the module
 
-A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). The module itself is not checked to declare `T`, or to declare it as `Int`:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to declare `T`, or to declare it as `Int`, and `m.T` is the module's own:
 
 ```
 -- No error, though the module declares no T:

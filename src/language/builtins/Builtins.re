@@ -41,6 +41,46 @@ let ctx_entries =
       BuiltinsColorScheme.type_aliases,
     );
 
+/* A builtin type is named by the builtin site, and the builtins' types mention
+   each other by those names, so nothing a program binds under a builtin's
+   written name captures them. */
+let ctx_entries = {
+  let named =
+    List.map(
+      ~f=
+        fun
+        | Ctx.TVarEntry(e) =>
+          Ctx.TVarEntry({
+            ...e,
+            name: TyVar.at(TyVar.written(e.name), Builtin),
+          })
+        | (VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_)) as entry => entry,
+      ctx_entries,
+    );
+  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
+  List.map(
+    ~f=
+      fun
+      | Ctx.TVarEntry({ kind: Singleton(ty), _ } as e) =>
+        Ctx.TVarEntry({
+          ...e,
+          kind: Singleton(resolve(ty)),
+        })
+      | VarEntry(e) =>
+        VarEntry({
+          ...e,
+          typ: resolve(e.typ),
+        })
+      | ConstructorEntry(e) =>
+        ConstructorEntry({
+          ...e,
+          typ: resolve(e.typ),
+        })
+      | (TVarEntry({ kind: Abstract | Called(_), _ }) | LivelitEntry(_)) as entry => entry,
+    named,
+  );
+};
+
 /* Made once: every statics ctx extends it, and shares the names of its entries. */
 let builtins_ctx = Ctx.of_entries(ctx_entries);
 

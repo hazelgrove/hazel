@@ -183,6 +183,13 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
+    /* A proof type holds an expression, and the type names in it are resolved
+       (Typ.resolve_vars_in_exp) at every level it is nested in. */
+    hold(2., Statics, ["nested proof types"]),
+    /* A type hole holds an expression too. This fits as 1.45, on the limit, not
+       because the largest got dearer (406k blocks, 396k before) but because the
+       smallest got cheaper (74k, 94k before). */
+    hold(2., Statics, ["nested type holes"]),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
