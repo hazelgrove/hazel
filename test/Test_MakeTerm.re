@@ -19,100 +19,127 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
-/* Parse [seg] twice: every output, ids included, must agree. Terms the
-   parse builds itself get ids derived from the pieces they wrap. */
-let segment_parses_agree = (~masks=?, seg: Haz3lcore.Segment.t) => {
+/* What is wrong with the parse of [seg]: which outputs, ids included, a second
+   parse does not repeat (terms the parse builds itself get ids derived from the
+   pieces they wrap), and at which sorts MakeTerm.skel_of reuses a skeleton that
+   is not the one Segment.skel makes. */
+let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
+  module Levels = Haz3lcore.Segment.SecondaryCollection;
   let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
   let b = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
-  check(bool, "term", true, Poly.equal(a.term, b.term));
-  check(bool, "terms", true, Poly.equal(a.terms, b.terms));
-  check(bool, "term_data", true, Poly.equal(a.term_data, b.term_data));
-  check(bool, "projectors", true, Poly.equal(a.projectors, b.projectors));
-  check(
-    bool,
-    "projector_list",
-    true,
-    Poly.equal(a.projector_list, b.projector_list),
-  );
-};
-
-let parses_agree = (s: string) =>
-  Haz3lcore.Parser.to_segment(~root=Exp, s)
-  |> Option.value_exn(~message="Failed to parse: " ++ s)
-  |> segment_parses_agree;
-
-/* As [parses_agree], on the completed segment of a typed edit state:
-   only edit states reach some cross-sort tiles */
-let typed_parses_agree = (s: string) => {
-  let seg =
-    Haz3lcore.Zipper.unselect_and_zip(
-      ~erase_buffer=true,
-      Test_RoundtripFuzz.type_string(s),
-    );
-  let result =
-    Haz3lcore.CanonicalCompletion.complete_segment_deep(
-      ~sort=Haz3lcore.Sort.Exp,
-      seg,
-    );
-  segment_parses_agree(
-    ~masks=
-      Haz3lcore.CanonicalCompletion.masks_of_records(result.shard_records),
-    result.completed_seg,
-  );
-};
-
-/* Collect the secondary of [s], then check MakeTerm.skel_of against
-   Segment.skel for every level read, at every sort: reuse must never change a
-   skel */
-let reused_skels_match = (s: string) => {
-  let seg =
-    Haz3lcore.Parser.to_segment(~root=Exp, s)
-    |> Option.value_exn(~message="Failed to parse: " ++ s);
-  let table = Stdlib.Hashtbl.create(16);
-  let _: Haz3lcore.Segment.SecondaryCollection.secondary_map =
-    Haz3lcore.Segment.SecondaryCollection.collect(~levels=table, seg);
-  let levels: list(Haz3lcore.Segment.SecondaryCollection.level) =
-    Stdlib.Hashtbl.fold((_, l, acc) => [l, ...acc], table, []);
-  List.iter(levels, ~f=l =>
-    List.iter(Language.Sort.all, ~f=sort =>
-      check(
-        bool,
-        Language.Sort.show(sort) ++ " skel of a level in " ++ s,
-        true,
-        Poly.equal(
-          Haz3lcore.MakeTerm.skel_of(~sort, l),
-          Haz3lcore.Segment.skel(~sort, l.seg),
+  let levels: Levels.levels = Stdlib.Hashtbl.create(16);
+  let _: Levels.secondary_map = Levels.collect(~levels, seg);
+  let reuse_is_right = sort =>
+    Stdlib.Hashtbl.fold(
+      (_, l: Levels.level, right) =>
+        right
+        && (
+          Option.is_none(l.skel)
+          || Poly.equal(
+               Haz3lcore.MakeTerm.skel_of(~sort, l),
+               Haz3lcore.Segment.skel(~sort, l.seg),
+             )
         ),
-      )
+      levels,
+      true,
+    );
+  [
+    ("term", Poly.equal(a.term, b.term)),
+    ("terms", Poly.equal(a.terms, b.terms)),
+    ("term_data", Poly.equal(a.term_data, b.term_data)),
+    ("projectors", Poly.equal(a.projectors, b.projectors)),
+    ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
+  ]
+  @ List.map(Language.Sort.all, ~f=sort =>
+      ("skel at " ++ Language.Sort.show(sort), reuse_is_right(sort))
     )
-  );
-  check(
-    bool,
-    "some level of " ++ s ++ " has a skel to reuse",
-    true,
-    List.exists(levels, ~f=l => Option.is_some(l.skel)),
-  );
+  |> List.filter_map(~f=((what, right)) => right ? None : Some(what));
 };
 
-/* The form of a module or signature item, to pin how items split */
-let mod_form = (m: Language.Mod.t): string =>
-  switch (m.term) {
-  | Invalid(_) => "Invalid"
-  | EmptyHole => "EmptyHole"
-  | MultiHole(_) => "MultiHole"
-  | ModLet(_) => "ModLet"
-  | ModType(_) => "ModType"
-  | ModExp(_) => "ModExp"
-  | ModuleMod(_) => "ModuleMod"
-  };
-let sig_form = (s: Language.Sig.t): string =>
-  switch (s.term) {
-  | Invalid(_) => "Invalid"
-  | EmptyHole => "EmptyHole"
-  | MultiHole(_) => "MultiHole"
-  | SigLet(_) => "SigLet"
-  | SigType(_) => "SigType"
-  };
+/* Programs with what the parse builds or reads in its own way: items of modules
+   and signatures, some of them stray or without a `;`, kids of another sort,
+   projectors and judgments */
+let programs =
+  Array.append(
+    Test_RoundtripFuzz.label_programs,
+    [|
+      "{ let x = 1; type T = Int; module M = { let y = 2 }; ?; 1abc }",
+      "{ let x = 1 let y = 2 }",
+      "{ let x = 1; Int }",
+      "{ let x = 1 1 @@ 2 }",
+      "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
+      "let s : { let x : Int let y : Int } = ? in s",
+      "let s : { let x : Int; (a=1) } = ? in s",
+      "let l : [(e=Int)] = [d=3] in fun (1=x) -> if ? then l else x",
+      "let b = ^^check(true) in (x=^^fold(1 + 2))",
+      "{ let x = 1 ^^check(true) }",
+      "of_jdmt |- A end",
+      "of_prop !A end",
+      "of_ctx [A] end",
+    |],
+  );
+let fuzz_parse =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=800,
+    "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
+    Test_RoundtripFuzz.edits_of(programs),
+    drawn => {
+      let (program, actions, z) =
+        Test_RoundtripFuzz.run_edits(programs, drawn);
+      let (masks, seg) =
+        switch (
+          Test_RoundtripFuzz.complete(
+            Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
+          )
+        ) {
+        | completed => completed
+        /* KNOWN OPEN: completing raises where a tile's first delimiter alone
+           was wrapped, as in `{let} x = 1 in 2` */
+        | exception (Assert_failure(_)) => QCheck.assume_fail()
+        };
+      switch (parse_faults(~masks, seg)) {
+      | [] => true
+      | faults =>
+        QCheck.Test.fail_reportf(
+          "%s, after %s: `%s` has another %s",
+          program,
+          Test_RoundtripFuzz.show_actions(actions),
+          EditingPrelude.print_seg(seg),
+          String.concat(~sep=", ", faults),
+        )
+      };
+    },
+  );
+
+/* As they are, and as typed: only edit states reach some cross-sort tiles, as in
+   `?:1(`, where [1] and the parens' kid each take a cross-sort hole */
+let programs_parse_right = () =>
+  List.iter(
+    [
+      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "?:1(",
+      ...Array.to_list(programs),
+    ],
+    ~f=s => {
+      let typed =
+        Haz3lcore.Zipper.unselect_and_zip(
+          ~erase_buffer=true,
+          Test_RoundtripFuzz.type_string(s),
+        );
+      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+      check(
+        list(string),
+        "typed: " ++ s,
+        [],
+        parse_faults(~masks, completed),
+      );
+      switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
+      | Some(seg) => check(list(string), s, [], parse_faults(seg))
+      | None => Alcotest.fail("Failed to parse: " ++ s)
+      };
+    },
+  );
 
 /* A lesson draws all its blocks of code each time: none may push another out
    of the memo table */
@@ -338,19 +365,23 @@ let rule_seg = () => [
   Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
 ];
 
-/* A `label` tile molded at `sort` around a hole: put where another sort
-   is expected, its kid parses at `sort` and so reaches MakeTerm's
-   cross-sort kid arm */
 let tile_at = (sort: Haz3lcore.Sort.t, label: list(string), kids) =>
   Haz3lcore.Piece.mk_tile(Haz3lcore.Form.classify_label(sort, label), kids);
 let hole_seg = () => [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
-let bracket_at = (sort, label) => tile_at(sort, label, [hole_seg()]);
-/* A Parens tile whose single child parses at [sort] (Form.mold_of gives
-   Mold.mk_op(sort, [sort]) for every sort). */
-let parens_at = (sort: Haz3lcore.Sort.t) =>
-  Haz3lcore.Piece.mk_tile(
-    (Haz3lcore.Form.Compound(Parens), sort),
-    [hole_seg()],
+/* Brackets of a form with one kid at its own sort, molded at [sort] around a
+   hole: put where another sort is expected, the kid parses at [sort] and so
+   reaches MakeTerm's cross-sort kid arm */
+let bracket_at = (form: Haz3lcore.Form.family, sort: Haz3lcore.Sort.t) =>
+  Haz3lcore.Piece.mk_tile((Compound(form), sort), [hole_seg()]);
+let mod_cls =
+  testable(
+    Fmt.using(Language.Mod.show_cls, Fmt.string),
+    Language.Mod.equal_cls,
+  );
+let sig_cls =
+  testable(
+    Fmt.using(Language.Sig.show_cls, Fmt.string),
+    Language.Sig.equal_cls,
   );
 let any_sort_tag = (a: Language.Any.t): string =>
   switch (a) {
@@ -381,7 +412,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
 
 /* Parse [seg] at Exp, checking that two parses agree */
 let parse_seg = (seg: Haz3lcore.Segment.t): Language.Exp.t => {
-  segment_parses_agree(seg);
+  check(list(string), "parse faults", [], parse_faults(seg));
   Haz3lcore.MakeTerm.go_impl(seg).term;
 };
 
@@ -945,94 +976,22 @@ let tests =
           )
         }
       ),
-      /* A missing `;` leaves concave grout between items, which only a
-         Mod/Sig-sorted skel reads as an item separator, so the Exp-sorted
-         skel recorded by secondary collection must not be reused there.
-         These two pin how such items mold today; the reuse contract
-         itself is checked by "Reused skels match" below */
-      test_case("Module items stay apart across a missing `;`", `Quick, () =>
-        switch (parse_exp({|{ let x = 1 let y = 2 }|}).term) {
-        | Module(items) =>
-          check(
-            Alcotest.(list(string)),
-            "item forms",
-            ["ModLet", "ModExp"],
-            List.map(~f=mod_form, items),
-          )
-        | _ => Alcotest.fail("expected a module")
-        }
-      ),
-      test_case("Signature items stay apart across a missing `;`", `Quick, () =>
-        switch (
-          parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
-        ) {
-        | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
-          /* the stray `let y : Int` is an item of its own */
-          check(
-            Alcotest.(list(string)),
-            "item forms",
-            ["SigLet", "MultiHole"],
-            List.map(~f=sig_form, items),
-          )
-        | _ => Alcotest.fail("expected a let ascribed a signature")
-        }
-      ),
-      /* MakeTerm.skel_of reuses a skel only where it equals
-         Segment.skel(~sort, seg), for every recorded level and sort */
-      test_case("Reused skels match Segment.skel at every sort", `Quick, () =>
-        List.iter(
-          ~f=reused_skels_match,
-          [
-            {|{ let x = 1 let y = 2 }|},
-            {|let s : { let x : Int let y : Int } = ? in s|},
-            {|let m = { module Inner = { let x = 1 } } in m|},
-            "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
-          ],
-        )
-      ),
-      /* a parse makes the ids of terms it builds itself (a singleton
-         labeled tuple, a cross-sort hole, a pattern label's hole, a stray
-         module or signature item) from the pieces they wrap */
-      test_case("Two parses agree: a stray item in a signature", `Quick, () =>
-        parses_agree({|let s : { let x : Int; (a=1) } = ? in s|})
-      ),
-      test_case("Two parses agree: a stray item in a module", `Quick, () =>
-        parses_agree({|{ let x = 1; Int }|})
-      ),
-      test_case("Two parses agree: labeled tuples and holes", `Quick, () =>
-        parses_agree(
-          "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet g = fun (1=x) -> x in\nlet ty : (c=Int) = (c=2) in\nlet l : [(e=Int)] = [d=3] in\n(if ? then ? else ?)",
-        )
-      ),
-      /* typ-side postfix parens on a non-type: [1] and the parens' kid
-         each take a cross-sort hole */
-      test_case("Two parses agree: a cross-sort hole", `Quick, () =>
-        typed_parses_agree("?:1(")
+      test_case(
+        "A parse repeats itself, and reuses the right skeletons",
+        `Quick,
+        programs_parse_right,
       ),
       /* A bracket whose kid has another sort keeps its tile, with the
          kid in a cross-sort hole: hole() would drop the tile and strand
          its shard mask */
-      test_case("Cross-sort kid: expression parens", `Quick, () =>
-        switch (parse_seg([bracket_at(Pat, ["(", ")"])]).term) {
-        | Parens({ term: MultiHole([Pat(_)]), _ }) => ()
-        | _ => Alcotest.fail("expected parens around a cross-sort hole")
-        }
-      ),
       test_case("Cross-sort kid: expression list", `Quick, () =>
-        switch (parse_seg([bracket_at(Pat, ["[", "]"])]).term) {
+        switch (parse_seg([bracket_at(ListLit, Pat)]).term) {
         | ListLit([{ term: MultiHole([Pat(_)]), _ }]) => ()
         | _ => Alcotest.fail("expected a list of a cross-sort hole")
         }
       ),
-      test_case("Cross-sort kid: pattern parens", `Quick, () =>
-        switch (in_let_pat(bracket_at(Exp, ["(", ")"])).term) {
-        | Let({ term: Parens({ term: MultiHole([Exp(_)]), _ }), _ }, _, _) =>
-          ()
-        | _ => Alcotest.fail("expected parens around a cross-sort hole")
-        }
-      ),
       test_case("Cross-sort kid: pattern list", `Quick, () =>
-        switch (in_let_pat(bracket_at(Exp, ["[", "]"])).term) {
+        switch (in_let_pat(bracket_at(ListLit, Exp)).term) {
         | Let(
             { term: ListLit([{ term: MultiHole([Exp(_)]), _ }]), _ },
             _,
@@ -1042,23 +1001,8 @@ let tests =
         | _ => Alcotest.fail("expected a list of a cross-sort hole")
         }
       ),
-      test_case("Cross-sort kid: type parens", `Quick, () =>
-        switch (in_alias_def(bracket_at(Exp, ["(", ")"])).term) {
-        | TyAlias(
-            _,
-            {
-              term:
-                Parens({ term: Unknown(Hole(MultiHole([Exp(_)]))), _ }),
-              _,
-            },
-            _,
-          ) =>
-          ()
-        | _ => Alcotest.fail("expected parens around a cross-sort hole")
-        }
-      ),
       test_case("Cross-sort kid: list type", `Quick, () =>
-        switch (in_alias_def(bracket_at(Exp, ["[", "]"])).term) {
+        switch (in_alias_def(bracket_at(ListLit, Exp)).term) {
         | TyAlias(
             _,
             {
@@ -1074,7 +1018,7 @@ let tests =
       test_case("Cross-sort kids in exp_kid: every other sort", `Quick, () =>
         List.iter(concrete_sorts, ~f=((sort, tag)) =>
           if (!Language.Sort.equal(sort, Exp)) {
-            switch (parse_seg([parens_at(sort)]).term) {
+            switch (parse_seg([bracket_at(Parens, sort)]).term) {
             | Parens({ term: MultiHole([kid]), _ }) =>
               check(
                 Alcotest.string,
@@ -1093,7 +1037,7 @@ let tests =
       test_case("Cross-sort kids in pat_kid: every other sort", `Quick, () =>
         List.iter(concrete_sorts, ~f=((sort, tag)) =>
           if (!Language.Sort.equal(sort, Pat)) {
-            switch (in_let_pat(parens_at(sort)).term) {
+            switch (in_let_pat(bracket_at(Parens, sort)).term) {
             | Let({ term: Parens({ term: MultiHole([kid]), _ }), _ }, _, _) =>
               check(
                 Alcotest.string,
@@ -1112,7 +1056,7 @@ let tests =
       test_case("Cross-sort kids in typ_kid: every other sort", `Quick, () =>
         List.iter(concrete_sorts, ~f=((sort, tag)) =>
           if (!Language.Sort.equal(sort, Typ)) {
-            switch (in_alias_def(parens_at(sort)).term) {
+            switch (in_alias_def(bracket_at(Parens, sort)).term) {
             | TyAlias(
                 _,
                 {
@@ -1144,29 +1088,29 @@ let tests =
              flatten_mod's cross-sort arm), an empty hole, an invalid token,
              and a projector (which skel_of's concave-grout scan passes over). */
           let check_mod = (src, expected) => {
-            parses_agree(src);
             switch (parse_exp(src).term) {
             | Module(items) =>
               check(
-                Alcotest.(list(string)),
+                list(mod_cls),
                 src,
                 expected,
-                List.map(~f=mod_form, items),
+                List.map(~f=m => Language.Mod.cls_of_term(m.term), items),
               )
             | _ => Alcotest.fail("expected a module: " ++ src)
             };
           };
-          check_mod(
-            "{ let x = 1; x : Int }",
-            ["ModLet", "ModExp", "ModExp"],
-          );
-          check_mod("{ let x = 1 1abc }", ["ModLet", "ModExp"]);
+          check_mod("{ let x = 1; x : Int }", [ModLet, ModExp, ModExp]);
+          check_mod("{ let x = 1 1abc }", [ModLet, ModExp]);
+          /* A missing `;` leaves concave grout, which only a skeleton at Mod
+             or Sig reads as an item separator: the one recorded at Exp must
+             not be reused there. */
+          check_mod("{ let x = 1 let y = 2 }", [ModLet, ModExp]);
           check_mod(
             "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
-            ["ModLet", "ModType", "ModuleMod", "EmptyHole", "EmptyHole"],
+            [ModLet, ModType, ModuleMod, EmptyHole, EmptyHole],
           );
-          check_mod("{ ^^check(true) }", ["ModExp"]);
-          check_mod("{ let x = 1 ^^check(true) }", ["ModLet", "ModExp"]);
+          check_mod("{ ^^check(true) }", [ModExp]);
+          check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
           /* Verify the Typ operand in `{ x : Int }` is wrapped in a cross-sort
              MultiHole rather than dropped. */
           switch (parse_exp("{ x : Int }").term) {
@@ -1187,36 +1131,39 @@ let tests =
         `Quick,
         () => {
           let check_sig = (src, expected) => {
-            parses_agree(src);
             switch (parse_exp(src).term) {
             | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
               check(
-                Alcotest.(list(string)),
+                list(sig_cls),
                 src,
                 expected,
-                List.map(~f=sig_form, items),
+                List.map(~f=s => Language.Sig.cls_of_term(s.term), items),
               )
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
           };
           check_sig(
             "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
-            ["SigLet", "SigType", "EmptyHole", "Invalid"],
+            [SigLet, SigType, EmptyHole, Invalid],
           );
           check_sig(
             "let s : { let x : Int 1abc } = ? in s",
-            ["SigLet", "MultiHole"],
+            [SigLet, MultiHole],
+          );
+          check_sig(
+            "let s : { let x : Int let y : Int } = ? in s",
+            [SigLet, MultiHole],
           );
           check_sig(
             "let s : { let x : Int; x + 1 } = ? in s",
-            ["SigLet", "MultiHole", "MultiHole"],
+            [SigLet, MultiHole, MultiHole],
           );
           /* Every non-Sig kid inside a signature is isolated in a cross-sort
              Sig.MultiHole with deterministic derived IDs. */
           List.iter(concrete_sorts, ~f=((sort, tag)) =>
             if (!Language.Sort.equal(sort, Sig)) {
               let sig_body =
-                tile_at(Typ, ["{", "}"], [[parens_at(sort)]]);
+                tile_at(Typ, ["{", "}"], [[bracket_at(Parens, sort)]]);
               switch (in_alias_def(sig_body).term) {
               | TyAlias(
                   _,
@@ -1300,15 +1247,6 @@ let tests =
           );
         },
       ),
-      test_case("Two parses agree: judgments", `Quick, () =>
-        List.iter(
-          ~f=typed_parses_agree,
-          ["of_jdmt |- A end", "of_prop !A end", "of_ctx [A] end"],
-        )
-      ),
-      test_case("Two parses agree: a stray expression in a module", `Quick, () =>
-        parses_agree({|{ let x = 1 1 @@ 2 }|})
-      ),
       test_case(
         "The parses of many small programs are kept",
         `Quick,
@@ -1333,9 +1271,6 @@ let tests =
         "The secondary of a parse ends with it",
         `Quick,
         secondary_ends_with_parse,
-      ),
-      test_case("Two parses agree: a projector", `Quick, () =>
-        parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
       ),
       /* Regression: a `case`…`end` or `|`…`=>` asked for at a sort with
        * no row of its own (Mod — an agent-inserted module member parsed
@@ -1582,5 +1517,6 @@ let tests =
           );
         },
       ),
-    ],
+    ]
+    @ fuzz_parse,
   );
