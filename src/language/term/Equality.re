@@ -120,54 +120,39 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
-/* A comparison made, and its answer, under the first expression's id. The id
-   only finds it: it answers for those two expressions themselves (phys_equal)
-   and for no others. So an id that occurs twice in a program, or a comparison
-   made of an older version of an expression, costs a comparison, and cannot
-   give a wrong answer. */
-type answers = Hashtbl.t(Id.t, (Exp.t, Exp.t, bool));
+/* The comparisons made so far, and their answers: for each term, those with it
+   on the left. PhysMemo keeps them under the term itself, not its id, and an
+   answer counts only for the very two terms compared. Terms do not change, so
+   it stays right. It must also be the same wherever the two occur, which is so
+   with `syntactic_settings`, the only ones used with a memory: with
+   alpha-equivalence it would depend on the binders around them. */
+type answers('a) = PhysMemo.t('a, ref(list(('a, bool))));
 
-/* Whether the answer for two expressions is the same wherever they occur.
-   Not with alpha-equivalence, where it depends on the binders around them, nor
-   with a setting that asks something outside of the expressions. */
-let is_context_free =
-    (
-      {
-        type_alpha,
-        exp_alpha,
-        use_expr_wildcards,
-        free_var_handler,
-        env1,
-        env2,
-        /* These decide by the two expressions alone. */
-        ignore_parens: _,
-        ignore_projectors: _,
-        ignore_ascriptions: _,
-        ignore_dynamic_errors: _,
-        ignore_function_types: _,
-        ignore_constructor_types: _,
-        sums_as_maps: _,
-        ignore_function_names: _,
-        ignore_explicit_unlabelling: _,
-        closures_by_id: _,
-        ignore_filters: _,
-        ignore_unknown_provenance: _,
-        ignore_fixpoints: _,
-      }: settings,
-    )
-    : bool =>
-  !type_alpha
-  && !exp_alpha
-  && Option.is_none(use_expr_wildcards)
-  && Option.is_none(free_var_handler)
-  && Option.is_none(env1)
-  && Option.is_none(env2);
+type memory = {
+  exps: answers(Exp.t),
+  typs: answers(Typ.t),
+};
 
-/* Given `answers`, each pair of expressions met on the way is looked up there
-   first, and its answer kept there. Only for settings that are context free. */
-let equality_keeping =
+let answers_for = (answers: answers('a), a: 'a): ref(list(('a, bool))) =>
+  PhysMemo.find_or_add(answers, a, ~compute=() => ref([]));
+
+let recall = (answers: ref(list(('a, bool))), b: 'a): option(bool) =>
+  List.find_map(answers^, ~f=((b', answer)) =>
+    phys_equal(b', b) ? Some(answer) : None
+  );
+
+let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
+  answers := [(b, answer), ...answers^];
+  answer;
+};
+
+/* With `memory`, each two expressions or types are compared once, and
+   annotations are compared as well (IdTagged.annotation_entry), each at its
+   term, so that one answer is for all there is to compare. That sees what
+   `with_annotations` sees if the settings pass over no term. */
+let equality_with =
     (
-      answers: option(answers),
+      memory: option(memory),
       {
         type_alpha,
         exp_alpha,
@@ -188,17 +173,23 @@ let equality_keeping =
         free_var_handler,
         env1,
         env2,
-      } as settings: settings,
+      }: settings,
     )
     : equality => {
-  if (Option.is_some(answers) && !is_context_free(settings)) {
-    failwith("Equality: these settings have no answers to keep");
-  };
   if (!closures_by_id) {
     failwith("full closure equality has not been implemented yet");
   } else {
     ();
   };
+
+  let same_annotation: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (a, b) =>
+    Option.is_none(memory)
+    || IdTagged.(
+         IdTag.equal_annotation_entry(
+           annotation_entry_of(a),
+           annotation_entry_of(b),
+         )
+       );
 
   let rec exp =
           (
@@ -208,18 +199,23 @@ let equality_keeping =
             e2: Exp.t,
           )
           : bool =>
-    switch (answers) {
+    switch (memory) {
     | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
-    | Some(answers) =>
-      let id = IdTagged.rep_id(e1);
-      switch (Hashtbl.find(answers, id)) {
-      | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
-      | Some(_)
-      | None =>
-        let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
-        Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
-        answer;
-      };
+    | Some({ exps, _ }) =>
+      phys_equal(e1, e2)
+      || {
+        let answers = answers_for(exps, e1);
+        switch (recall(answers, e2)) {
+        | Some(answer) => answer
+        | None =>
+          note(
+            answers,
+            e2,
+            same_annotation(e1, e2)
+            && exp_forms(alphas_exp, alphas_typ, e1, e2),
+          )
+        };
+      }
     }
   and exp_forms =
       (
@@ -568,6 +564,7 @@ let equality_keeping =
     let mpat' = (mp1, mp2) =>
       Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    | _ when !same_annotation(m1, m2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -614,6 +611,7 @@ let equality_keeping =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+    | _ when !same_annotation(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -718,6 +716,32 @@ let equality_keeping =
     };
   }
   and typ =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      )
+      : bool =>
+    switch (memory) {
+    | None => typ_forms(alphas_exp, alphas_typ, t1, t2)
+    | Some({ typs, _ }) =>
+      phys_equal(t1, t2)
+      || {
+        let answers = answers_for(typs, t1);
+        switch (recall(answers, t2)) {
+        | Some(answer) => answer
+        | None =>
+          note(
+            answers,
+            t2,
+            same_annotation(t1, t2)
+            && typ_forms(alphas_exp, alphas_typ, t1, t2),
+          )
+        };
+      }
+    }
+  and typ_forms =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -837,6 +861,7 @@ let equality_keeping =
     let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
+    | _ when !same_annotation(s1, s2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -864,6 +889,7 @@ let equality_keeping =
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | _ when !same_annotation(mp1, mp2) => None
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -935,6 +961,7 @@ let equality_keeping =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
+    | _ when !same_annotation(l1, l2) => false
     | (
         EmptyHole | Invalid(_) | MultiHole(_),
         EmptyHole | Invalid(_) | MultiHole(_),
@@ -957,6 +984,7 @@ let equality_keeping =
   }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when !same_annotation(tp1, tp2) => None
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when TyVar.equal(x, y) =>
@@ -994,6 +1022,7 @@ let equality_keeping =
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | _ when !same_annotation(r1, r2) => false
     | (Rules(e1, rls1), Rules(e2, rls2))
         when List.length(rls1) == List.length(rls2) =>
       exp'(e1, e2)
@@ -1089,7 +1118,7 @@ let equality_keeping =
 };
 
 let equality = (settings: settings): equality =>
-  equality_keeping(None, settings);
+  equality_with(None, settings);
 
 // Useful defaults
 
@@ -1147,27 +1176,23 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-type visit = {
-  visit:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
-
-};
-
-/* Visits every IdTagged node of any term sort, in order. ~f_exp, if given, is
-   for the expressions. */
-let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
+/* In-order trace of the display-significant annotation fields (lexemes and
+   shard-provenance masks) across every IdTagged node of any term sort.
+   Paired with structural equality (which guarantees aligned structure),
+   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
+   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
+   for every sort. */
+let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+  let acc = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
   let f_any = (continue, a: Any.t) =>
     switch (a) {
     | Drv(d) =>
       let _ =
-        DrvTermBase.Any.map_term(
-          ~f_exp=visit,
-          ~f_pat=visit,
-          ~f_typ=visit,
-          ~f_tpat=visit,
-          d,
-        );
+        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
       a;
     | Exp(_)
     | Pat(_)
@@ -1182,139 +1207,19 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
     };
   let _ =
     TermBase.Any.map_term(
-      ~f_exp=Option.value(f_exp, ~default=visit),
-      ~f_pat=visit,
-      ~f_typ=visit,
-      ~f_tpat=visit,
-      ~f_rul=visit,
-      ~f_mod=visit,
-      ~f_sig=visit,
-      ~f_mpat=visit,
-      ~f_label=visit,
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_label=f,
       ~f_any,
       any,
     );
-  ();
-};
-
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
-   Paired with structural equality (which guarantees aligned structure),
-   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
-   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
-   for every sort. */
-let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
-  let acc = ref([]);
-  let visit = (continue, t) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
-    continue(t);
-  };
-  visit_annotated({ visit: visit }, any);
   acc^;
-};
-
-/* Annotation traces for comparing many expressions that lie in one another. The
-   trace of an expression has that of each expression inside it as a part, so
-   one walk gives them all. */
-module TraceParts = {
-  type trace = array(IdTagged.annotation_entry);
-  type part = {
-    /* filled in when the walk is over */
-    trace: ref(trace),
-    start: int,
-    length: int,
-  };
-
-  /* The parts found so far, found again as `answers` are. */
-  type table = Hashtbl.t(Id.t, (Exp.t, part));
-
-  let walk = (parts: table, e: Exp.t): part => {
-    let trace = ref([||]);
-    let entries = ref([]);
-    let length = ref(0);
-    let visit = (continue, t) => {
-      entries := [IdTagged.annotation_entry_of(t), ...entries^];
-      incr(length);
-      continue(t);
-    };
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      let start = length^;
-      let result = visit(continue, e);
-      let part = {
-        trace,
-        start,
-        length: length^ - start,
-      };
-      Hashtbl.set(parts, ~key=IdTagged.rep_id(e), ~data=(e, part));
-      result;
-    };
-    visit_annotated(~f_exp, { visit: visit }, Exp(e));
-    trace := Array.of_list_rev(entries^);
-    {
-      trace,
-      start: 0,
-      length: length^,
-    };
-  };
-
-  let of_exp = (parts: table, e: Exp.t): part =>
-    switch (Hashtbl.find(parts, IdTagged.rep_id(e))) {
-    | Some((e', part)) when phys_equal(e', e) => part
-    | Some(_)
-    | None => walk(parts, e)
-    };
-
-  /* That entries `from` to `until` (not included) of `left` equal those of
-     `right`, which are `offset` further on. */
-  type agreement = {
-    left: ref(trace),
-    right: ref(trace),
-    offset: int,
-    from: int,
-    until: int,
-  };
-
-  /* Compares two parts, given the agreement last found: parts of parts
-     compared before are not gone through again. */
-  let equal = (known: ref(option(agreement)), a: part, b: part): bool => {
-    let offset = b.start - a.start;
-    let stop = a.start + a.length;
-    let rec agree_until = i =>
-      i < stop
-      && IdTagged.IdTag.equal_annotation_entry(
-           a.trace^[i],
-           b.trace^[i + offset],
-         )
-        ? agree_until(i + 1) : i;
-    a.length == b.length
-    && {
-      let (from, start) =
-        switch (known^) {
-        | Some({ left, right, offset: known_offset, from, until })
-            when
-              phys_equal(left, a.trace)
-              && phys_equal(right, b.trace)
-              && known_offset == offset
-              && from <= a.start
-              && a.start <= until => (
-            from,
-            until,
-          )
-        | Some(_)
-        | None => (a.start, a.start)
-        };
-      let until = agree_until(start);
-      known :=
-        Some({
-          left: a.trace,
-          right: b.trace,
-          offset,
-          from,
-          until,
-        });
-      until >= stop;
-    };
-  };
 };
 
 /* Lift any Equality.equality record so every sort also compares
@@ -1344,21 +1249,13 @@ let with_annotations = (eq: equality): equality => {
   };
 };
 
-/* The same for expressions, by a function that keeps what it finds: comparing
-   two expressions, and then parts of them with one another, compares each part
-   once. It holds on to all it has compared, so make one for each batch of
-   comparisons that overlap. The settings must be context free. */
-let exp_with_annotations_remembering =
-    (settings: settings): ((Exp.t, Exp.t) => bool) => {
-  let table = () => Hashtbl.create((module Id.Key));
-  let eq = equality_keeping(Some(table()), settings).exp;
-  /* One for each side, as an expression and its older version share ids. */
-  let (left, right) = (table(), table());
-  let known = ref(None);
-  (a, b) =>
-    eq(a, b)
-    && TraceParts.(equal(known, of_exp(left, a), of_exp(right, b)));
-};
-
 let syntactic_with_annotations = with_annotations(syntactic);
+let syntactic_with_annotations_remembering = (): equality =>
+  equality_with(
+    Some({
+      exps: PhysMemo.create(),
+      typs: PhysMemo.create(),
+    }),
+    syntactic_settings,
+  );
 let semantic_with_annotations = with_annotations(semantic);

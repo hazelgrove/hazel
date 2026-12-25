@@ -176,10 +176,7 @@ let known: list(exception_) = {
     /* The ascription t : T compares the sum type with itself, pairing its
        constructors by search (ConstructorMap.venn_regions). */
     hold(2., Eval, ["sum type"]),
-    /* The reuse check compares the program's elaboration with the one before,
-       where every constructor carries the whole sum type. Each two of those are
-       compared by the same search (ConstructorMap.equal), so n of n^2. */
-    hold(3., Reeval, ["sum type"]),
+    hold(2., Reeval, ["sum type"]),
   ]);
 };
 

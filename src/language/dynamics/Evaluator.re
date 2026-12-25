@@ -94,8 +94,9 @@ let continues_delegation =
 
 let rec evaluate =
         // Constants
+        /* What this evaluation has compared so far (IncrEval.reuse_check) */
         (
-          ~same_program_term: IncrEval.same_program_term,
+          ~same: Equality.equality,
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
           ~track_reuse: bool,
           /* The entries this evaluation has reused so far. */
@@ -127,14 +128,7 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(
-      ~same_program_term,
-      ~prev,
-      ~track_reuse,
-      ~reused,
-      ~eval_info,
-      ~outbox,
-    );
+    evaluate(~same, ~prev, ~track_reuse, ~reused, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -439,7 +433,7 @@ let rec evaluate =
     } else {
       switch (
         IncrEval.reuse_check(
-          ~same_program_term,
+          ~same,
           ~prev,
           ~reuse_map,
           ~eval_info,
@@ -607,7 +601,7 @@ let prepare_evaluation =
   let reused = ref(Id.Map.empty);
   let result =
     evaluate(
-      ~same_program_term=IncrEval.same_program_term(),
+      ~same=Equality.syntactic_with_annotations_remembering(),
       ~prev,
       ~track_reuse,
       ~eval_info,

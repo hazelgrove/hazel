@@ -1023,8 +1023,7 @@ let tests = (
             ),
           );
         let same = (a, b) =>
-          Language.Exp.fast_equal_with_annotations_remembering(
-            (),
+          Equality.syntactic_with_annotations_remembering().exp(
             elaborated(a),
             elaborated(b),
           );

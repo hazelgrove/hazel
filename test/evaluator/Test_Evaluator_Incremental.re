@@ -264,7 +264,10 @@ let qcheck_append_keeps_the_order_of_tests = {
         );
       let same = tests =>
         List.equal(
-          Tuple2.equal(~eq1=Id.equal, ~eq2=List.equal(Option.equal(String.equal))),
+          Tuple2.equal(
+            ~eq1=Id.equal,
+            ~eq2=List.equal(Option.equal(String.equal)),
+          ),
           expected,
           shown(tests),
         )
@@ -1845,19 +1848,31 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     bool,
     "Constructor payload provenance differs from direct binding",
     false,
-    IncrEval.equal_reuse_map(some, direct),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      some,
+      direct,
+    ),
   );
   check(
     bool,
     "Tuple element provenance differs from list element provenance",
     false,
-    IncrEval.equal_reuse_map(tuple, list),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      tuple,
+      list,
+    ),
   );
   check(
     bool,
     "Tuple element provenance differs from cons-head provenance",
     false,
-    IncrEval.equal_reuse_map(tuple, cons),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      tuple,
+      cons,
+    ),
   );
   let labeled = label =>
     provenance(
@@ -1869,7 +1884,11 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     bool,
     "An unknown label's provenance differs from an explicit `_`'s",
     false,
-    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      labeled(EmptyHole),
+      labeled(ExplicitNonlabel),
+    ),
   );
   /* A stuck value shows the type it is ascribed as it is written, so types of
      one meaning are told apart, as they are in a term. */
@@ -1891,6 +1910,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
       msg,
       same,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         ascribed(List.map(entries1, ~f=entry)),
         ascribed(List.map(entries2, ~f=entry)),
       ),
@@ -2185,87 +2205,84 @@ let test_malformed_type_pattern_edit = () => {
   check(string, "the result has the new name", show(fresh), show(reused));
 };
 
-/* fast_equal_with_annotations_remembering answers what
-   fast_equal_with_annotations does, whatever it was asked before. The programs
-   are versions of one, so that expressions in them share ids, as they do in the
-   cache and the edited program: with a literal changed, with only its spelling
-   changed, and with parentheses moved, which neither function minds but which
-   puts the parts of a program at different places. In some, ids repeat. Each
-   function compares every two versions, and in them every two expressions with
-   the same id, outermost first, as the reuse check asks. */
+/* A comparison that remembers answers what syntactic_with_annotations does,
+   whatever it was asked before. The programs are versions of one, so that
+   expressions in them share ids, as they do in the cache and the edited program:
+   copied, with an expression replaced or in parentheses, and with only the
+   spelling of an expression or a type changed. One memory compares every two
+   versions, and in them every two expressions and types with the same id,
+   outermost first, as the reuse check asks. */
 let qcheck_remembering_equality_agrees = {
-  let expressions = (e: Exp.t): list(Exp.t) => {
-    let found = ref([]);
-    let f_exp = (continue, e: Exp.t) => {
-      found := [e, ...found^];
-      continue(e);
+  let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
+    let (exps, typs) = (ref([]), ref([]));
+    let note = (found, continue, t) => {
+      found := [t, ...found^];
+      continue(t);
     };
-    let _ = Exp.map_term(~f_exp, e);
-    List.rev(found^);
+    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    (List.rev(exps^), List.rev(typs^));
   };
-  let nth = (n, f, e) => {
+  let nth = (n, f) => {
     let seen = ref(-1);
-    let f_exp = (continue, e: Exp.t) => {
+    (continue, t) => {
       incr(seen);
-      seen^ == n ? f(e) : continue(e);
+      seen^ == n ? f(t) : continue(t);
     };
-    Exp.map_term(~f_exp, e);
   };
-  let respell = (e: Exp.t): Exp.t => {
-    ...e,
+  let respell = (t: IdTagged.t(_)) => {
+    ...t,
     annotation: {
-      ...e.annotation,
+      ...t.annotation,
       lexeme: Some("respelled"),
     },
   };
   let paren = (e: Exp.t) => Exp.fresh(Parens(e));
-  let with_few_ids = (ids, e) => {
-    let next = ref(0);
-    let f_exp = (continue, e: Exp.t) => {
-      incr(next);
-      continue({
-        ...e,
-        annotation: {
-          ...e.annotation,
-          ids: [ids[next^ % Array.length(ids)]],
-        },
-      });
-    };
-    Exp.map_term(~f_exp, e);
-  };
   QCheck.Test.make(
     ~name="Remembering comparisons does not change an answer",
     ~count=200,
     QCheck.(
-      quad(
+      triple(
         QCheck_Util.arb_exp(~minimal_idents=true, 20),
         nat_small,
         nat_small,
-        bool,
       )
     ),
-    ((e, i, j, repeat_ids)) => {
-      let e =
-        repeat_ids ? with_few_ids(Array.init(3, ~f=_ => Id.mk()), e) : e;
-      let size = List.length(expressions(e));
-      let (i, j) = (i % size, j % size);
-      let versions = [
-        e,
-        Exp.map_term(e),
-        nth(i, _ => Exp.fresh(EmptyHole), e),
-        nth(i, respell, e),
-        nth(j, respell, e),
-        nth(i, paren, e),
-        nth(j, paren, e),
-      ];
-      let same = Exp.fast_equal_with_annotations_remembering();
-      List.for_all(List.cartesian_product(versions, versions), ~f=((a, b)) =>
-        List.for_all(expressions(a), ~f=a =>
-          List.for_all(expressions(b), ~f=b =>
-            !Id.equal(Exp.rep_id(a), Exp.rep_id(b))
-            || Bool.equal(same(a, b), Exp.fast_equal_with_annotations(a, b))
+    ((e, i, j)) => {
+      let (exps, typs) = terms(e);
+      let size = List.length(exps);
+      let (i, j, k) = (
+        i % size,
+        j % size,
+        i % Int.max(1, List.length(typs)),
+      );
+      let versions =
+        List.map(
+          ~f=terms,
+          [
+            e,
+            Exp.map_term(e),
+            Exp.map_term(~f_exp=nth(i, _ => Exp.fresh(EmptyHole)), e),
+            Exp.map_term(~f_exp=nth(i, respell), e),
+            Exp.map_term(~f_exp=nth(j, respell), e),
+            Exp.map_term(~f_typ=nth(k, respell), e),
+            Exp.map_term(~f_exp=nth(i, paren), e),
+            Exp.map_term(~f_exp=nth(j, paren), e),
+          ],
+        );
+      let same = Equality.syntactic_with_annotations_remembering();
+      let plain = Equality.syntactic_with_annotations;
+      let agree = (same, plain, xs, ys) =>
+        List.for_all(xs, ~f=x =>
+          List.for_all(ys, ~f=y =>
+            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+            || Bool.equal(same(x, y), plain(x, y))
           )
-        )
+        );
+      List.for_all(
+        List.cartesian_product(versions, versions),
+        ~f=(((exps, typs), (exps', typs'))) =>
+        agree(same.exp, plain.exp, exps, exps')
+        && agree(same.typ, plain.typ, typs, typs')
       );
     },
   );
@@ -2644,7 +2661,11 @@ let test_provenance_tells_patterns_apart = () => {
         bool,
         p ++ " and " ++ q,
         i == j,
-        IncrEval.equal_reuse_map(provenance(p), provenance(q)),
+        IncrEval.equal_reuse_map(
+          ~same_typ=Equality.syntactic_with_annotations.typ,
+          provenance(p),
+          provenance(q),
+        ),
       )
     )
   );
