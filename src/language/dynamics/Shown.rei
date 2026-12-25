@@ -54,5 +54,6 @@ let of_run: (Sample.Focus.t, Util.Id.Map.t(list(Sample.t))) => t;
 let line: (Util.Id.t, t) => option(line);
 let has_focus: (Util.Id.t, t) => bool;
 
-/* How many frames of the samples' stacks have been gone through, for tests. */
+/* How many frames of the samples' stacks and calls of the paths to the focus
+   and the pin have been gone through, for tests. */
 let work: ref(int);

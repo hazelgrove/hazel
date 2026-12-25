@@ -397,13 +397,20 @@ in
     "Deep recursion: the outermost call is chosen, by one pass over the samples",
     `Quick,
     () => {
-      /* At the top level, and at the end of the path. */
+      /* At the top level, and at the end of the path, pinned or not. */
       let worked = (code, ~picks) => {
         let all = get_probes_map(code);
         let innermost = deepest(List.concat(Id.Map.data(all)));
         let before = Shown.work^;
-        List.iter([[], innermost.call_stack], ~f=stack =>
-          ignore(Shown.of_run(mk_focus(stack), all))
+        let pinned = CallStack.ids_of_stack(innermost.call_stack);
+        List.iter(
+          [
+            mk_focus([]),
+            mk_focus(innermost.call_stack),
+            mk_focus(~pinned, innermost.call_stack),
+          ],
+          ~f=focus =>
+          ignore(Shown.of_run(focus, all))
         );
         let depths =
           Id.Map.to_alist(all)

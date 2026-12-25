@@ -148,7 +148,8 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
 
 /* The calls of a path that ran, from the top level in. */
 let calls_on = (run: run, path: list(Id.t)): list(call) => {
-  let rec follow_in = (c, outer_first, ran) =>
+  let rec follow_in = (c, outer_first, ran) => {
+    incr(work);
     switch (outer_first) {
     | [id, ...rest] =>
       switch (Hashtbl.find(run.callees, (c.uid, id))) {
@@ -157,6 +158,7 @@ let calls_on = (run: run, path: list(Id.t)): list(call) => {
       }
     | [] => List.rev(ran)
     };
+  };
   follow_in(run.top, List.rev(path), [run.top]);
 };
 
