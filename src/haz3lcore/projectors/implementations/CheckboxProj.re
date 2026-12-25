@@ -65,24 +65,20 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, status, _ }: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.input(
-        ~attrs=
-          [Attr.create("type", "checkbox"), checked(get(info))]
-          @ (
-            status.read_only
-              ? [Attr.disabled]
-              : [
-                /* The box never toggles itself: it shows what the program
-                 * says, also if the edit is dropped. The browser sends
-                 * `click` for the mouse and for Space. */
-                Attr.on_click(evt => {
-                  evt##preventDefault;
-                  parent(SetSyntax(toggle(info)));
-                }),
-              ]
-          ),
+        ~attrs=[
+          Attr.create("type", "checkbox"),
+          checked(get(info)),
+          /* The box never toggles itself: it shows what the program says, also
+           * if the edit is dropped. The browser sends `click` for the mouse
+           * and for Space. */
+          Attr.on_click(evt => {
+            evt##preventDefault;
+            parent(SetSyntax(toggle(info)));
+          }),
+        ],
         (),
       ),
     );

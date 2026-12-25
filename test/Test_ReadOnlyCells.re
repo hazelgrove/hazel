@@ -558,7 +558,15 @@ module Probes = {
       ),
     );
 
-  let view = (~mode, ~locked=false, ~did: list(string) => unit, cell): H.t =>
+  let view =
+      (
+        ~mode,
+        ~locked=false,
+        ~selected=true,
+        ~did: list(string) => unit,
+        cell,
+      )
+      : H.t =>
     CellEditor.View.view(
       ~globals=Globals.Model.init(~settings, ()),
       ~signal=_ => Ui_effect.Ignore,
@@ -572,7 +580,7 @@ module Probes = {
           };
           Ui_effect.Ignore;
         },
-      ~selected=Some(MainEditor),
+      ~selected=selected ? Some(MainEditor) : None,
       ~mode,
       ~locked,
       cell,
@@ -1019,78 +1027,12 @@ module Probes = {
     );
   };
 
-  /* Native HTML input projectors (checkbox, slider, textarea) must not remain
-     editable in a read-only cell: otherwise users can visually uncheck, drag,
-     or type into them while parent silently drops the updates, leaving the
-     rendered code diverged from the program. */
-  let native_input_projectors_are_read_only = () => {
-    let inputs_cell =
-      eval_cell(
-        "let a = ^^check(true) in let b = ^^slider(50) in let c = ^^text(\"hello\") in 1",
-      );
-    ProjectorView.ViewCache.clear();
-    let ed = view(~mode=Editable, ~did=ignore, inputs_cell);
-    ProjectorView.ViewCache.clear();
-    let ro = view(~mode=ReadOnly, ~did=ignore, inputs_cell);
-    let check_input = (name, ~event, ~selector, ~ro_selector) => {
-      let ed_el = H.select_first_exn(ed, ~selector);
-      let ro_el = H.select_first_exn(ro, ~selector);
-      check(
-        bool,
-        name ++ ": editable handles " ++ event,
-        true,
-        handles(ed_el, event),
-      );
-      check(
-        int,
-        name ++ ": editable is not disabled/readonly",
-        0,
-        List.length(H.select(ed, ~selector=ro_selector)),
-      );
-      check(
-        bool,
-        name ++ ": read-only omits " ++ event,
-        false,
-        handles(ro_el, event),
-      );
-      check(
-        int,
-        name ++ ": read-only is disabled/readonly",
-        1,
-        List.length(H.select(ro, ~selector=ro_selector)),
-      );
-    };
-    check_input(
-      "checkbox",
-      ~event="onclick",
-      ~selector="input[type=checkbox]",
-      ~ro_selector="input[type=checkbox][disabled]",
-    );
-    check_input(
-      "slider",
-      ~event="oninput",
-      ~selector="input[type=range]",
-      ~ro_selector="input[type=range][disabled]",
-    );
-    check_input(
-      "textarea",
-      ~event="oninput",
-      ~selector="textarea.text-projector-input",
-      ~ro_selector="textarea.text-projector-input[readonly]",
-    );
-  };
-
   let tests = [
     test_case("the caret passes a projector", `Quick, passes_projector),
     test_case(
       "an open context menu renders no backdrop inside the editor",
       `Quick,
       context_menu_has_no_backdrop,
-    ),
-    test_case(
-      "native input projectors are disabled or readonly in a read-only cell",
-      `Quick,
-      native_input_projectors_are_read_only,
     ),
     test_case(
       "a read-only cell's probes take nothing",
@@ -1188,6 +1130,399 @@ module CursorInfo = {
         );
       },
     ),
+  ];
+};
+
+/* In a cell that takes no edits, no projector can be used to edit, or shows
+   anything but the program. */
+module Projectors = {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Kind = ProjectorCore.Kind;
+
+  /* A projector of each kind, and a model of it as an instructor may have left
+     it: open, or in the middle of something. */
+  let program = (kind: Kind.t): (string, option(string)) =>
+    switch (kind) {
+    | Fold => (
+        "^^fold(1 + 2)",
+        Some("((text x)(expanded true)(always_render false))"),
+      )
+    | Probe => ("^^probe(1 + 2)", None)
+    | Statics => ("^^statics(1 + 2)", None)
+    | Checkbox => ("^^check(true)", None)
+    | Slider => ("^^slider(50)", None)
+    | SliderF => ("^^sliderf(0.5)", None)
+    | Card => ("^^card((Spades, Jack))", Some("((mode(Choose 0)))"))
+    | TextArea => ("^^text(\"hello\")", None)
+    | Table => ("^^table([(a=1, b=2), (a=3, b=4)])", None)
+    | Csv => (
+        "^^csv([])",
+        Some("(FileLoaded(filename a.csv)(content a)(with_headers true))"),
+      )
+    | Keybinding => (
+        "^^keybinding(Unbound)",
+        Some("((committed Unbound)(pending())(isRecording true))"),
+      )
+    | Color => (
+        "^^color(Rgb(10, 20, 30))",
+        Some("((open_ true)(preview())(dragging false))"),
+      )
+    | Livelit => ("^^livelit(^slider(50))", None)
+    };
+
+  type who =
+    | Takes(CellEditor.Update.mode)
+    | Locked;
+
+  type case = {
+    /* the program's projectors, each as it starts or as it was left */
+    projectors: list((Kind.t, bool)),
+    who,
+    selected: bool,
+    actions: list(Action.t),
+  };
+
+  let gen_action: QCheck.Gen.t(Action.t) = {
+    open QCheck.Gen;
+    let side = oneof_list([Util.Direction.Left, Right]);
+    let chunk = oneof_list([Action.ByChar, ByToken, BySmart]);
+    let kind = oneof_list(Kind.all);
+    let idx = 0 -- 3;
+    let segment =
+      oneof_list(["1", "false", "\"x\"", "[]"])
+      |> map(text => Parser.to_segment(text, ~root=Exp) |> Option.value_exn);
+    let step: t(Action.move) =
+      oneof([
+        oneof_list([Action.Start, End]),
+        map((d): Action.move => Line(d), side),
+        map2((d, c): Action.move => Local(d, c), side, chunk),
+        map(
+          col =>
+            Action.Point(
+              {
+                row: 0,
+                col,
+              },
+              None,
+            ),
+          0 -- 60,
+        ),
+      ]);
+    let goal: t(Action.goal) =
+      oneof([
+        return(Action.BindingSiteOfIndicatedVar),
+        map(d => Action.NextProblem(d), side),
+        map(d => Action.Hole(d), side),
+      ]);
+    let project: t(Action.project) =
+      oneof([
+        map(k => Action.SetIndicated(Specific(k)), kind),
+        oneof_list([Action.RemoveIndicated, NewlineInString]),
+        map3((i, k, s) => Action.SetSyntax(i, k, s), idx, kind, segment),
+        map2(
+          (i, k) => Action.SetModel(i, k, "((expanded true))", None),
+          idx,
+          kind,
+        ),
+        map2((i, k) => Action.ResetModel(i, k, "()"), idx, kind),
+        map(i => Action.JoinTextLines(i, 1, 1, Left), idx),
+      ]);
+    oneof_weighted([
+      (4, map(m => Action.Move(m), step)),
+      (2, map(g => Action.Move(Goal(g)), goal)),
+      (2, map(m => Action.Select(Resize(m)), step)),
+      (
+        2,
+        oneof_list([
+          Action.Select(All),
+          Select(Term(Current)),
+          Unselect(None),
+          Copy,
+        ]),
+      ),
+      (
+        3,
+        map(s => Action.Insert(s), oneof_list(["x", "1", " ", "(", "\""])),
+      ),
+      (2, map2((d, c): Action.t => Destruct(Local(d, c)), side, chunk)),
+      (
+        3,
+        oneof_list([
+          Action.Cut,
+          Paste("2"),
+          Reparse,
+          Put_down,
+          Introduce,
+          ApplyCompletion(All),
+          Format(Pretty),
+          AdjustIndent(Right, Always),
+          ToggleLineComment,
+          Probe(ToggleManual),
+          Probe(ToggleStatics),
+          Probe(RemoveAll),
+        ]),
+      ),
+      (4, map(p => Action.Project(p), project)),
+    ]);
+  };
+
+  let gen_case: QCheck.Gen.t(case) = {
+    open QCheck.Gen;
+    let* projectors = list_size(1 -- 3, pair(oneof_list(Kind.all), bool));
+    let* who = oneof_list([Takes(ReadOnly), Takes(ProveOnly), Locked]);
+    let* selected = bool;
+    let+ actions = list_size(0 -- 6, gen_action);
+    {
+      projectors,
+      who,
+      selected,
+      actions,
+    };
+  };
+
+  let source = projectors =>
+    List.map(projectors, ~f=((kind, _)) => fst(program(kind)))
+    |> String.concat(~sep=",\n")
+    |> Printf.sprintf("(0,\n%s)");
+
+  let show = ({ projectors, who, selected, actions }: case): string =>
+    String.concat(
+      ~sep="\n",
+      [
+        source(projectors),
+        "left open: "
+        ++ String.concat(
+             ~sep=", ",
+             List.filter_map(projectors, ~f=((kind, left)) =>
+               left ? Some(Kind.name(kind)) : None
+             ),
+           ),
+        switch (who) {
+        | Takes(Editable) => "editable"
+        | Takes(ReadOnly) => "read-only"
+        | Takes(ProveOnly) => "prove-only"
+        | Locked => "locked"
+        },
+        selected ? "selected" : "not selected",
+        ...List.map(~f=Action.show, actions),
+      ],
+    );
+
+  let shrink = (case: case) =>
+    QCheck.Iter.append(
+      QCheck.Iter.map(
+        projectors =>
+          {
+            ...case,
+            projectors,
+          },
+        QCheck.Iter.filter(
+          projectors => !List.is_empty(projectors),
+          QCheck.Shrink.list(case.projectors),
+        ),
+      ),
+      QCheck.Iter.map(
+        actions =>
+          {
+            ...case,
+            actions,
+          },
+        QCheck.Shrink.list(case.actions),
+      ),
+    );
+
+  let update = (~mode, action, cell) =>
+    switch (
+      CellEditor.Update.update(
+        ~settings,
+        ~mode,
+        MainEditor(Perform(action)),
+        cell,
+      )
+    ) {
+    /* as when there is nothing to select or to go to */
+    | exception (Action.Failure.Exception(_)) => cell
+    | updated => updated.model
+    };
+
+  /* The projectors by kind, each with the index that actions have for it. */
+  let indexed = (cell: CellEditor.Model.t): list((Kind.t, (int, string))) => {
+    let { state, syntax, _ }: Editor.t = cell.editor.editor;
+    List.mapi(syntax.projector_list, ~f=(i, id) =>
+      Util.Id.Map.find(syntax.projectors, id)
+      |> Option.map(~f=(p: Piece.projector) => (p.kind, (i, p.model)))
+    )
+    |> List.filter_opt
+    |> List.append(
+         List.mapi(state.zipper.refractors.manuals, ~f=(i, (_, entry)) =>
+           (entry.kind, (i, entry.model))
+         ),
+       );
+  };
+
+  let cell_of = (projectors): CellEditor.Model.t => {
+    let cell = Probes.eval_cell(source(projectors));
+    List.fold(projectors, ~init=cell, ~f=(cell, (kind, left)) =>
+      switch (program(kind)) {
+      | (_, Some(model)) when left =>
+        List.filter(indexed(cell), ~f=((k, _)) => Kind.equal(k, kind))
+        |> List.fold(~init=cell, ~f=(cell, (_, (i, _))) =>
+             update(
+               ~mode=Editable,
+               Project(SetModel(i, kind, model, None)),
+               cell,
+             )
+           )
+      | _ => cell
+      }
+    );
+  };
+
+  /* What the program and its projectors say. */
+  let content = (cell: CellEditor.Model.t) => (
+    Editor.Model.to_string(cell.editor.editor),
+    indexed(cell),
+  );
+
+  /* The elements that a press or a key can reach: those of the projectors,
+     less what is inert. */
+  let reachable = (node: H.t): list(H.element) => {
+    let rec go = (~inside, node: H.t) =>
+      switch (node) {
+      | Text(_)
+      | Widget => []
+      | Element({ attributes, _ })
+          when List.Assoc.mem(attributes, "inert", ~equal=String.equal) =>
+        []
+      | Element({ children, _ } as e) =>
+        let inside' = inside || H.has_class(~cls="projector", node);
+        (inside ? [e] : [])
+        @ List.concat_map(children, ~f=go(~inside=inside'));
+      };
+    go(~inside=false, node);
+  };
+
+  /* A form control that the browser changes by itself. */
+  let moves_by_itself = (e: H.element): bool =>
+    List.mem(
+      ["input", "textarea", "select", "button"],
+      e.tag_name,
+      ~equal=String.equal,
+    )
+    && !
+         List.exists(e.attributes, ~f=((name, _)) =>
+           String.equal(name, "disabled") || String.equal(name, "readonly")
+         );
+
+  let view = (~who, ~selected, ~did, cell): H.t => {
+    ProjectorView.ViewCache.clear();
+    let (mode, locked) =
+      switch (who) {
+      | Takes(mode) => (mode, false)
+      | Locked => (CellEditor.Update.ReadOnly, true)
+      };
+    Probes.view(~mode, ~locked, ~selected, ~did, cell);
+  };
+
+  /* A double click on every element, which is what folds and types take, and
+     what a projector of no other kind may take here. */
+  let double_click = (e: H.element) => {
+    let node = H.Element(e);
+    if (Probes.handles(node, "ondblclick")) {
+      let (event_name, extra_fields) = Probes.event("ondblclick");
+      H.trigger(node, ~event_name, ~extra_fields);
+    };
+  };
+
+  let holds = ({ projectors, who, selected, actions }: case): bool => {
+    let start = cell_of(projectors);
+    let cell =
+      switch (who) {
+      | Locked => start
+      | Takes(mode) =>
+        List.fold(actions, ~init=start, ~f=(cell, action) =>
+          update(~mode, action, cell)
+        )
+      };
+    if (!Poly.equal(content(start), content(cell))) {
+      QCheck.Test.fail_report("an action changed the cell");
+    };
+    let done_ = ref([]);
+    let drawn =
+      view(~who, ~selected, ~did=what => done_ := what @ done_^, cell);
+    List.iter(projectors, ~f=((kind, _)) =>
+      if (List.is_empty(
+            H.select(drawn, ~selector=".projector." ++ Kind.name(kind)),
+          )) {
+        QCheck.Test.fail_reportf("no %s is drawn", Kind.name(kind));
+      }
+    );
+    let reached = reachable(drawn);
+    switch (List.find(reached, ~f=moves_by_itself)) {
+    | Some(e) => QCheck.Test.fail_reportf("a live <%s>", e.tag_name)
+    | None => ()
+    };
+    List.iter(reached, ~f=double_click);
+    switch (done_^) {
+    | [] => true
+    | [what, ..._] => QCheck.Test.fail_reportf("the view asks for %s", what)
+    };
+  };
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1500,
+      "no projector edits a cell that takes no edits",
+      QCheck.make(~print=show, ~shrink, gen_case),
+      holds,
+    );
+
+  /* What the law looks at is there where the cell can be edited; and text is
+     still there to be selected where it cannot. */
+  let controls = () => {
+    let drawn = (~who, kind) =>
+      reachable(
+        view(~who, ~selected=true, ~did=ignore, cell_of([(kind, false)])),
+      );
+    let live = (e: H.element) =>
+      moves_by_itself(e) || !List.is_empty(e.handlers);
+    List.iter(Kind.all, ~f=kind =>
+      if (ProjectorView.inert_when_read_only(kind)) {
+        check(
+          bool,
+          Kind.name(kind) ++ " has a control",
+          true,
+          List.exists(drawn(~who=Takes(Editable), kind), ~f=live),
+        );
+        check(
+          int,
+          Kind.name(kind) ++ " is out of reach in a read-only cell",
+          0,
+          List.length(drawn(~who=Takes(ReadOnly), kind)),
+        );
+      }
+    );
+    let has = (kind, cls) =>
+      check(
+        bool,
+        cls ++ " can be reached in a read-only cell",
+        true,
+        List.exists(drawn(~who=Takes(ReadOnly), kind), ~f=e =>
+          H.has_class(~cls, Element(e))
+        ),
+      );
+    has(TextArea, "text-projector-input");
+    has(Table, "column-label");
+  };
+
+  let tests = [
+    test_case(
+      "controls are there to use, and text to select",
+      `Quick,
+      controls,
+    ),
+    ...law,
   ];
 };
 
@@ -1361,5 +1696,6 @@ let tests = (
     ),
   ]
   @ Probes.tests
-  @ CursorInfo.tests,
+  @ CursorInfo.tests
+  @ Projectors.tests,
 );

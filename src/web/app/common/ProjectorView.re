@@ -287,6 +287,33 @@ let projector_clss =
     }
   );
 
+/* Whether a cell that takes no edits makes the view of this kind of projector
+ * inert: the browser leaves it out of presses, keys, focus and text selection,
+ * and a press reaches the cell's code under it, which selects and copies the
+ * projector like any other code. Every new kind has to answer.
+ * Those that are not made inert have something to read that needs the browser:
+ * text to select, a sample to copy, a fold to open. What they ask of the
+ * program is dropped in mk_view, so a control of theirs that moves by itself
+ * has to look at `status.read_only`. */
+let inert_when_read_only = (kind: ProjectorCore.Kind.t): bool =>
+  switch (kind) {
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Csv
+  | Keybinding
+  | Color => true
+  /* For now: a livelit may well have something to use without an edit, which
+   * needs a design of its own (#3516). */
+  | Livelit => true
+  | Fold
+  | Probe
+  | Statics
+  | TextArea
+  | Table => false
+  };
+
 /* Keyed by projector id: under culling a scroll step adds/removes probes at
  * the edges; unkeyed, the vdom differ matches positionally and repatches onto
  * a different probe, jumping keyboard focus off the user's probe. */
@@ -323,6 +350,8 @@ let view_wrapper =
         }
       ),
       DecUtil.abs_style(measurement, ~font_metrics),
+      status.read_only && inert_when_read_only(kind)
+        ? Attr.create("inert", "") : Attr.empty,
     ],
     views,
   );
