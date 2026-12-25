@@ -182,10 +182,11 @@ let label_tests = [
     ~expect="(1, a=2):(a=Int, Int)",
     "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : ?)",
   ),
-  /* An explicit _ is no missing label (2782/F76) */
+  /* An explicit _ is no missing label (2782/F76); the finished value drops _=
+     and stays unlabeled, so the cast still sticks. */
   cast_case(
     "a value's explicit _ against a label stays stuck",
-    ~expect="(_=1, b=2):(a=Int, b=Int)",
+    ~expect="(1, b=2):(a=Int, b=Int)",
     "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
   ),
   cast_case(

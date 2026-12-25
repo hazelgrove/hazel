@@ -2364,6 +2364,60 @@ let colour_tests = [
     },
   ),
   test_case(
+    "a whole label has backticks only if it needs them",
+    `Quick,
+    () => {
+      let shown = (budget, src) => {
+        let (exp, width) =
+          Abbreviate.abbreviate_exp(~available=budget, parse(src));
+        (render_exp(exp), width);
+      };
+      check(
+        pair(string, int),
+        "not needed",
+        ("(a=1)", 3),
+        shown(3, "`a`=1"),
+      );
+      check(string, "needed", "(`a b`=1)", fst(shown(40, "`a b`=1")));
+      check(string, "after a dot", "x.a", fst(shown(40, "x.`a`")));
+    },
+  ),
+  test_case(
+    "a label is as wide as it is reported, with its backticks",
+    `Quick,
+    () => {
+      let widths = src =>
+        List.map(
+          List.range(3, 16),
+          ~f=budget => {
+            let (exp, width) =
+              Abbreviate.abbreviate_exp(~available=budget, parse(src));
+            /* The parentheses of a tuple of one entry are not counted. */
+            let shown =
+              render_exp(exp)
+              |> String.chop_prefix_if_exists(~prefix="(")
+              |> String.chop_suffix_if_exists(~suffix=")");
+            check(
+              int,
+              Printf.sprintf("%s at %d: %s", src, budget, shown),
+              Util.Unicode.Width.columns_of_string(shown),
+              width,
+            );
+            check(bool, "fits", true, width <= budget);
+            shown;
+          },
+        );
+      let of_entry = widths("`a b`=1");
+      check(string, "at 5", "a …=1", List.nth_exn(of_entry, 2));
+      check(string, "at 7", "`a b`=1", List.nth_exn(of_entry, 4));
+      let of_literal = widths("`abc`");
+      check(string, "literal at 4", "ab…", List.nth_exn(of_literal, 1));
+      check(string, "literal at 5", "`abc`", List.nth_exn(of_literal, 2));
+      let _: list(string) = widths("`let`=1");
+      ();
+    },
+  ),
+  test_case(
     "a cut label is still a label, and has no backticks",
     `Quick,
     () => {

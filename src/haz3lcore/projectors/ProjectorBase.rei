@@ -13,6 +13,7 @@ type external_action =
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   typ_to_seg: (~inline: bool, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
     (
