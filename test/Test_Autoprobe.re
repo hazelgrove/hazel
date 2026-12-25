@@ -397,9 +397,16 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+    (
+      ~probe_all=true,
+      ~autoprobe_mode=?,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
+    ~autoprobe_mode?,
     ~is_edited,
     ~statics_mode,
     ~queue_worker=None,
@@ -433,14 +440,17 @@ let check_targets = (name, expected, actual) =>
     Id.Map.equal(Sample.equal_capture_spec, expected, actual),
   );
 
-let perform_cell = (~probe_all=true, a: Action.t, cell) =>
+let update_cell = (~probe_all, command, cell) =>
   Web.CellEditor.Update.update(
     ~settings=probe_all_settings(probe_all),
     ~mode=Editable,
-    MainEditor(Perform(a)),
+    MainEditor(command),
     cell,
   ).
     model;
+
+let perform_cell = (~probe_all=true, a: Action.t, cell) =>
+  update_cell(~probe_all, Perform(a), cell);
 
 /* INPUT analyzed, then KEYS typed before the pause that statics waits for */
 let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
@@ -514,14 +524,7 @@ let menu_text = (cell: Web.CellEditor.Model.t): string => {
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      ~mode=Editable,
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = update_cell(~probe_all, ContextMenu(Toggle));
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
@@ -544,7 +547,164 @@ let menu_on_new_term = (~probe_all, ()) => {
   );
 };
 
+/* Run the same command on the same edit, with the pause on just one side.
+   Compare before the next calculate: it could cover up a missed refresh. */
+let edited = source => {
+  let (text, after) = Test_Editing.split_one_caret(source);
+  let col = List.length(Token.to_list(text)) - after;
+  cell_of("¦")
+  |> calculate_cell(~probe_all=false, ~is_edited=true)
+  |> perform_cell(~probe_all=false, Paste(text))
+  |> calculate_cell(~probe_all=false, ~is_edited=true, ~statics_mode=Defer)
+  |> perform_cell(~probe_all=false, Test_Editing.move_point(~col, ()));
+};
+
+let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
+  let paused =
+    calculate_cell(
+      ~probe_all=false,
+      ~is_edited=false,
+      ~statics_mode=Force,
+      cell,
+    );
+  check(bool, "still waiting", true, cell.editor.statics.outdated);
+  List.iter(
+    commands,
+    ~f=(command: Web.CodeEditable.Update.t) => {
+      let name = Web.CodeEditable.Update.show(command);
+      let run = (cell: Web.CellEditor.Model.t) => {
+        let result = update_cell(~probe_all=false, command, cell);
+        let z = result.editor.editor.state.zipper;
+        let menu =
+          Web.CodeEditable.Model.context_menu_is_open(result.editor)
+            ? menu_text(result) : "";
+        (
+          Printer.of_zipper(z),
+          Zipper.Caret.point(CachedSyntax.init(z).measured, z),
+          Printer.selected_text(z),
+          z.refractors,
+          TyDi.get_unparsed_buffer(z),
+          menu,
+          result.editor.statics.outdated,
+        );
+      };
+      let expected = run(paused);
+      let actual =
+        switch (run(cell)) {
+        | x => x
+        | exception (Action.Failure.Exception(err)) =>
+          fail(
+            name ++ " failed before the pause: " ++ Action.Failure.show(err),
+          )
+        };
+      check(bool, name, true, actual == expected);
+    },
+  );
+};
+
+let probes_before_pause = () => {
+  let body = edited("let f = fun x -> x ¦* 10 in f(1)");
+  compare_actions(
+    body,
+    [
+      Perform(Probe(ToggleManual)),
+      Perform(Probe(ToggleAuto)),
+      Perform(Probe(ToggleStatics)),
+      Perform(Select(Term(Current))),
+      Perform(Select(Smart(2, Right))),
+      ContextMenu(Toggle),
+    ],
+  );
+  let call = edited("let f(x) = x + 1 in f(1)¦");
+  let id =
+    Option.value_exn(Indicated.index(call.editor.editor.state.zipper));
+  let frame: CallStack.frame = {
+    id,
+    name: Some("f"),
+    fn_def_id: None,
+  };
+  compare_actions(
+    call,
+    [Perform(Probe(Pin([id]))), Perform(Probe(StepInto([], frame)))],
+  );
+};
+
+let commands_before_pause = () => {
+  compare_actions(
+    edited("let x = 1 in x¦"),
+    [
+      Perform(Move(Goal(BindingSiteOfIndicatedVar))),
+      ContextMenu(Open),
+      DebugConsole("F9"),
+    ],
+  );
+  compare_actions(
+    edited("¦1 + missing"),
+    [Perform(Move(Goal(NextProblem(Right)))), TAB],
+  );
+  compare_actions(
+    edited("let x : String = ¦? in x"),
+    [Perform(Introduce)],
+  );
+  compare_actions(
+    edited("let abcd = 1 in abc¦"),
+    [Perform(Buffer(Set(TyDi)))],
+  );
+  compare_actions(
+    edited("1 + 2¦")
+    |> perform_cell(~probe_all=false, Buffer(Set(LLM("3")))),
+    [Perform(Buffer(Accept))],
+  );
+  compare_actions(
+    edited("1 ¦+ 2"),
+    [Perform(Project(SetIndicated(Specific(Fold))))],
+  );
+};
+
+/* Unlike the per-term ToggleAuto, the global switch acts at calculate. */
+let auto_before_pause = () => {
+  open Web;
+  let (_, cell) = typed_and_waiting(~probe_all=false, "1¦", ["+", "2"]);
+  let page = OneLessonPage.first();
+  let updated =
+    Page.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Globals(Set(SetAutoprobe(Caret))),
+      page,
+    );
+  let calculate = statics_mode =>
+    calculate_cell(
+      ~probe_all=false,
+      ~autoprobe_mode=updated.model.globals.settings.autoprobe_mode,
+      ~is_edited=updated.is_edit,
+      ~statics_mode,
+      cell,
+    )
+    |> targets_of;
+  let mode =
+    CodeWithStatics.StaticsDebounce.consume(
+      ~is_edited=updated.is_edit, ~schedule_refresh=() =>
+      ()
+    );
+  let expected = calculate(Force);
+  check(bool, "the line has a probe", false, Id.Map.is_empty(expected));
+  check_targets("Auto Probe sees the new lines", expected, calculate(mode));
+};
+
 let pause_tests = [
+  test_case("global Auto Probe before the pause", `Quick, auto_before_pause),
+  test_case(
+    "probes before and after the pause agree",
+    `Quick,
+    probes_before_pause,
+  ),
+  test_case(
+    "commands before and after the pause agree",
+    `Quick,
+    commands_before_pause,
+  ),
   test_case(
     "a probe on a term typed before the pause",
     `Quick,

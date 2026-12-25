@@ -98,19 +98,6 @@ module Update = {
     };
   };
 
-  /* The actions that ask statics what the term at the caret, or a probed one,
-   * is. Typing asks too, and makes do with what it has: it is what statics
-   * waits for. */
-  let reads_term_info = (action: Action.t): bool =>
-    switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
-    | Introduce
-    | Select(Term(Current) | Smart(_))
-    | Move(Goal(BindingSiteOfIndicatedVar))
-    | Buffer(Set(TyDi)) => true
-    | _ => false
-    };
-
   let with_current_statics = (model: Model.t): Model.t => {
     ...model,
     statics:
@@ -121,7 +108,7 @@ module Update = {
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
-        reads_term_info(action) ? with_current_statics(model) : model;
+        Action.needs_statics(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -205,6 +192,7 @@ module Update = {
 
       perform(action, model);
     | DebugConsole(key) =>
+      let model = with_current_statics(model);
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
@@ -214,7 +202,12 @@ module Update = {
         | Open => true
         /* the right click */
         | Toggle => !Model.context_menu_is_open(model)
-        | _ => false
+        | Close
+        | Up
+        | Down
+        | EnterSubmenu(_)
+        | BackSubmenu
+        | SetSelected(_) => false
         };
       let model = opens ? with_current_statics(model) : model;
       let new_state =
