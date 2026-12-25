@@ -304,6 +304,16 @@ let shown_tests = [
     "module M : { type T = Int; let id : (a, T) -> a } = { type T = Int; let id = fun (x, y) -> x } in let it = M.id in it",
     "(a, M.T) -> a",
   ),
+  shows_hidden(
+    "As written by the module's second name",
+    "module M : { type T = Int; let id : (a, T) -> a } = { type T = Int; let id = fun (x, y) -> x } in let n = M in let it : n.T -> Int = fun x -> n.id((1, x)) in it",
+    "n.T -> Int",
+  ),
+  shows_hidden(
+    "By the second name where the first one cannot be read",
+    "module M : { type T = Int; let id : (a, T) -> a } = { type T = Int; let id = fun (x, y) -> x } in let n = M in module M = { let z = 1 } in let it = n.id in it",
+    "(a, n.T) -> a",
+  ),
   shows(
     "Equal types by the names each was written with",
     "type Age = Int in type Size = Int in let it : (Age, Size, Int) = ? in it",
@@ -554,9 +564,24 @@ let shown_tests = [
     Alcotest.(check(string))("result", "Int", shown(ctx, ty));
   }),
   shows(
+    "A recursive type leaving a second-name scope keeps its canonical name",
+    "module A = { type T = + L + N(Int, T); let x : T = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
+    "A.T",
+  ),
+  shows(
+    "A parameterized recursive type leaving a second-name scope keeps its canonical name and argument",
+    "module A = { type T = Bool; type Tree(a) = + L + N(a, Tree(a)); let x : Tree(T) = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
+    "A.Tree(A.T)",
+  ),
+  shows(
     "The argument of a name that discards it, out of the scope of its module",
     "type Tag(a) = Int in let (a : ?, it) = (module M = { type T = Bool } in let p : ({ let x : Int }, Tag(M.T)) = ({ let x = 1 }, 1) in p) in it",
     "Tag(Bool)",
+  ),
+  shows(
+    "The argument of a name that discards it, a type of a module by its second name",
+    "type Tag(a) = Int in module A = { type T = Bool } in let (a : ?, it) = (module B = A in let p : ({ let x : Int }, Tag(B.T)) = ({ let x = 1 }, 1) in p) in it",
+    "Tag(A.T)",
   ),
 ];
 
@@ -627,6 +652,8 @@ let below = (n, rs) => QCheck.Gen.int_bound(n - 1, rs);
 type names = {
   types: list(string),
   families: list(string),
+  /* Each with the types `T`, `U`, the family `F` and a value `x` of them. */
+  modules: list(string),
 };
 let without = (x, xs) =>
   List.filter(xs, ~f=y =>
@@ -634,10 +661,22 @@ let without = (x, xs) =>
   );
 /* [x], bound anew, as whatever [names] adds; what it was is no more to be
    named by it. */
-let bind = (x, ~types=[], ~families=[], names) => {
+let bind = (x, ~types=[], ~families=[], ~modules=[], names) => {
   types: types @ without(x, names.types),
   families: families @ without(x, names.families),
+  modules: modules @ without(x, names.modules),
 };
+let bind_module = m =>
+  bind(
+    m,
+    ~types=[m ++ ".T", m ++ ".U"],
+    ~families=[m ++ ".F"],
+    ~modules=[m],
+  );
+
+/* Each `poly` of a program binds a name of its own: a type of a family's
+   definition can come to stand in another, whose variable it would hide. */
+let binders = ref(0);
 
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
@@ -652,8 +691,8 @@ let rec gen_type = (~fuel, names, rs): string => {
   | 8 => sprintf("(%s, %s)", sub(names), sub(names))
   | 9 => sprintf("(%s -> %s)", sub(names), sub(names))
   | 10 =>
-    /* Named by how deep it is, as another around it would hide it. */
-    let a = sprintf("a%d", fuel);
+    incr(binders);
+    let a = sprintf("a%d", binders^);
     sprintf("(poly %s -> %s)", a, sub(bind(a, ~types=[a], names)));
   | 11 =>
     let x = pick(["T", "U"], rs);
@@ -665,11 +704,12 @@ let rec gen_type = (~fuel, names, rs): string => {
 };
 
 /* A binding, and the names after it. A type's own name is not used in its
-   definition, where it would mean the type itself. [abstract]: also a variable
-   that stands for no type. */
+   definition, where it would mean the type itself. A module can be bound to
+   another's name, by `module` or by `let`. [abstract]: also a variable that
+   stands for no type. */
 let gen_binding = (~abstract, names, rs): (string, names) =>
-  switch (below(abstract ? 4 : 3, rs)) {
-  | 3 =>
+  switch (below(abstract ? 5 : 4, rs)) {
+  | 4 =>
     let x = pick(["T", "U"], rs);
     (sprintf("typfun %s -> ", x), bind(x, ~types=[x], names));
   | 0 =>
@@ -684,6 +724,25 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
     (
       sprintf("type %s(b) = %s in ", f, gen_type(~fuel=2, inside, rs)),
       bind(f, ~families=[f], names),
+    );
+  | 2 when !List.is_empty(names.modules) =>
+    let (keyword, x) =
+      pick([("module", "M"), ("module", "N"), ("let", "m")], rs);
+    let other = pick(names.modules, rs);
+    /* With its signature written there, what the other has besides is left out,
+       and it is a module of its own. */
+    let signature =
+      below(2, rs) == 0
+        ? ""
+        : sprintf(
+            " : { type T = %s.T; type U = %s.U; type F(b) = %s.F(b); let x : (T, U, F(T)) }",
+            other,
+            other,
+            other,
+          );
+    (
+      sprintf("%s %s%s = %s in ", keyword, x, signature, other),
+      bind_module(x, names),
     );
   | _ =>
     let m = pick(["M", "N"], rs);
@@ -700,15 +759,33 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
         ),
         rs,
       );
+    /* What a signature leaves out has names of its own for what is kept. */
+    let (signature, first, t', x') =
+      below(2, rs) == 0
+        ? ("", "", t, "(T, U, F(T))")
+        : (
+          sprintf(
+            " : { type T = %s; type U = %s; type F(b) = %s; let x : (T, U, F(T)) }",
+            t,
+            u,
+            f,
+          ),
+          sprintf("type Gone = %s; module Lost = { type T = Gone }; ", t),
+          pick(["Gone", "Lost.T"], rs),
+          pick(["(Gone, U, F(Lost.T))", "(Lost.T, U, F(Gone))"], rs),
+        );
     (
       sprintf(
-        "module %s = { type T = %s; type U = %s; type F(b) = %s } in ",
+        "module %s%s = { %stype T = %s; type U = %s; type F(b) = %s; let x : %s = ? } in ",
         m,
-        t,
+        signature,
+        first,
+        t',
         u,
         f,
+        x',
       ),
-      bind(m, ~types=[m ++ ".T", m ++ ".U"], ~families=[m ++ ".F"], names),
+      bind_module(m, names),
     );
   };
 
@@ -735,9 +812,11 @@ let gen_bindings = (~abstract=false, n, names, rs) =>
 let no_names = {
   types: [],
   families: [],
+  modules: [],
 };
 
 let gen_program = rs => {
+  binders := 0;
   let bindings = (n, names) => gen_bindings(n, names, rs);
   let (before, names) = bindings(1 + below(5, rs), no_names);
   {
@@ -873,13 +952,21 @@ let laws = [
 
 /* ==================== Messages ==================== */
 
-/* Values at types, more bindings over them, and then an error of each kind
-   whose message shows types. */
+/* Values at types, one from a block with names of its own, more bindings over
+   them, and then an error of each kind whose message shows types. */
 let gen_errors = (rs): string => {
+  binders := 0;
   let bindings = gen_bindings(~abstract=true);
   let (before, names) = bindings(1 + below(4, rs), no_names, rs);
   let ty = names => gen_type(~fuel=2, names, rs);
+  let (inside, names_inside) = gen_bindings(below(3, rs), names, rs);
   let (a, b) = (ty(names), ty(names));
+  let v =
+    switch (names_inside.modules) {
+    | [_, ..._] as modules when below(2, rs) == 0 =>
+      sprintf("(%s%s.x)", inside, pick(modules, rs))
+    | _ => sprintf("(%s(? : (%s)))", inside, ty(names_inside))
+    };
   let (after, names) = bindings(below(4, rs), names, rs);
   let member = names => {
     let t = ty(bind("T", names));
@@ -887,7 +974,7 @@ let gen_errors = (rs): string => {
     sprintf("{ type T = %s; type R = %s }", t, r);
   };
   before
-  ++ sprintf("let v : (%s) = ? in let f : (%s) -> (%s) = ? in ", a, a, b)
+  ++ sprintf("let v = %s in let f : (%s) -> (%s) = ? in ", v, a, b)
   ++ after
   ++ String.concat(
        ~sep=", ",

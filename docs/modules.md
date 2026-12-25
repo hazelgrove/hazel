@@ -113,6 +113,17 @@ what it stands for, so a type never names what is not in scope. A name is shown
 only where it can be read as the type: beside `type T = Bool`,
 `{ let x : T; type T = Int }` is shown as `{ let x : Bool; type T = Int }`.
 
+### Second names
+
+`module N = M` and `let n = M` make no new module but a second name for `M`:
+`N.T` and `M.T` are one type. So do a path (`module N = M.P`), parentheses, the end
+of a block, the parts of a tuple, and the pattern of a `case`. A type that leaves the
+scope of `N` is shown by a name of the module that is still there, `M.T`.
+
+An annotation makes a module of its own, as does a signature around the binding that
+declares it, and so does what computes one: a call, an `if`, a `case`, an element of
+a list.
+
 ## Running
 
 A module runs item by item and stays a module: `{ let x = 1 + 1 }` becomes
@@ -172,9 +183,6 @@ change the result.
 
 - **Hidden types.** `type T;` in a signature is an item that is not finished: `T` is
   unknown, not hidden.
-- **Second names.** After `module N = M`, `N.T` and `M.T` are one type because both
-  definitions are visible, not because `N` is known to be `M`. Hidden types will need
-  that.
 - `open` and `include` (issues #2260, #2261).
 
 ## For developers
@@ -195,4 +203,6 @@ one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `Modul
 and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
 module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 `Ascriptions.re`; which modules go through `?` is decided in `StaticsBase.at_unknown`.
-What a type is called where it is shown is `Naming.called_here`.
+What a type is called where it is shown is `Naming.called_here`. Which module a
+variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
+`stands_for`), and `Typ.canonical_path` reads a path through it.

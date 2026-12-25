@@ -28,6 +28,11 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path: `A` after
+     `module B = A`, `P.I` after `let b = P.I`. None for a module of its own,
+     and for a value that is no module. Written by the module's first name
+     (Typ.canonical_path), which is bound where this one is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -650,6 +655,7 @@ let add_ctrs_with_params =
                   id: ctr_id,
                   typ: quantify_params(List.concat(param_groups), typ),
                   custom_statics: None,
+                  stands_for: None,
                 }),
               );
             }
@@ -657,6 +663,42 @@ let add_ctrs_with_params =
         ctrs,
       )
       @ ctx.entries,
+  };
+};
+
+let note_modules = (notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
+  let rec go = (notes, entries) =>
+    switch (notes, entries) {
+    | ([], _)
+    | (_, []) => entries
+    | ([_, ..._], [VarEntry(entry), ...rest]) =>
+      switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
+      | Some(module_) => [
+          VarEntry({
+            ...entry,
+            stands_for: Some(module_),
+          }),
+          ...go(
+               List.Assoc.remove(notes, entry.name, ~equal=TyVar.equal),
+               rest,
+             ),
+        ]
+      | None => [VarEntry(entry), ...go(notes, rest)]
+      }
+    | (
+        [_, ..._],
+        [
+          (ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_)) as entry,
+          ...rest,
+        ],
+      ) => [
+        entry,
+        ...go(notes, rest),
+      ]
+    };
+  {
+    ...ctx,
+    entries: go(notes, ctx.entries),
   };
 };
 

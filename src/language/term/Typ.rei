@@ -421,6 +421,10 @@ let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
+/* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
+   `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
+   module are one path then. */
+let canonical_path: (Ctx.t, t) => t;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
@@ -678,10 +682,11 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values and type aliases bound: each type path rooted
-   at one of those (`m` in `m.T`) is replaced by what it denotes in [inner], or
-   by `?` where it denotes nothing there, so no type names a value outside its
-   scope. An alias by itself stays, for the caller to substitute. Those in
-   [keep] may stay named. */
+   at one of those (`m` in `m.T`) is replaced by the path of the module it is
+   another name for, if that is in scope in [outer], or else by what it denotes
+   in [inner], `?` where it denotes nothing there, so no type names a value
+   outside its scope. An alias by itself stays, for the caller to substitute.
+   Those in [keep] may stay named. */
 let leave_scope:
   (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 

@@ -48,6 +48,7 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
+      stands_for: None,
     })
   | Fn({ name, arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
@@ -55,6 +56,7 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
+      stands_for: None,
     })
   | HazelFn({ name, arg, ret, _ }) =>
     Ctx.VarEntry({
@@ -62,6 +64,7 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics: None,
+      stands_for: None,
     });
 
 let form_of_builtin:
