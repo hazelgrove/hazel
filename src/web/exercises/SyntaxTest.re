@@ -60,8 +60,10 @@ let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
 
 /*
  The patterns and definitions of the lets anywhere in uexp that bind the name
- and can be recursive, written with `fun` where they use the sugar for
- functions. In any other let, the name in the definition is an outer one.
+ and are function-shaped, written with `fun` where they use the sugar for
+ functions. In any other let, the name in the definition is an outer one. (So
+ it is for statics also where the let's type is not a function's, as in
+ `let f : Int = fun x -> f(x)`, which counts as recursive here.)
  */
 let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   let found = ref([]);
