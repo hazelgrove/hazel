@@ -43,7 +43,69 @@ type decl = {
 type item =
   | Alias(decl)
   | Module(string, list(decl))
-  | Annotation(ty);
+  /* `let x : … = ? in` */
+  | Annotation(ty)
+  /* `let y : … = x in` */
+  | Use(ty);
+
+/* The types a type is made of, each with whether a proper type must stand there,
+   whatever is around, and with the type that has another in its place. */
+let parts = (t: ty): list((bool, ty, ty => ty)) => {
+  let entries = (ts, make) =>
+    List.mapi(ts, ~f=(i, (_, t)) =>
+      (
+        true,
+        t,
+        t' =>
+          make(
+            List.mapi(ts, ~f=(j, (l, t)) => (l, Int.equal(i, j) ? t' : t)),
+          ),
+      )
+    );
+  switch (t) {
+  | Int
+  | Var(_) => []
+  | List(t) => [(true, t, (t => List(t)))]
+  | Arrow(t1, t2) => [
+      (true, t1, (t1 => Arrow(t1, t2))),
+      (true, t2, (t2 => Arrow(t1, t2))),
+    ]
+  | Tuple(t1, t2) => [
+      (true, t1, (t1 => Tuple(t1, t2))),
+      (true, t2, (t2 => Tuple(t1, t2))),
+    ]
+  | Record(ts) => entries(ts, ts => Record(ts))
+  | Sum(ts) =>
+    entries(List.map(ts, ~f=t => ((), t)), ts => Sum(List.map(ts, ~f=snd)))
+  | Parens(t) => [(false, t, (t => Parens(t)))]
+  | Poly(xs, t) => [(true, t, (t => Poly(xs, t)))]
+  | Abs(xs, t) => [(false, t, (t => Abs(xs, t)))]
+  | Rec(x, t) => [(false, t, (t => Rec(x, t)))]
+  | Ap(fn, slots) => [
+      (false, fn, (fn => Ap(fn, slots))),
+      ...List.filter_mapi(slots, ~f=(i, slot) =>
+           Option.map(slot, ~f=t =>
+             (
+               true,
+               t,
+               (
+                 t' =>
+                   Ap(
+                     fn,
+                     List.mapi(slots, ~f=(j, slot) =>
+                       Int.equal(i, j) ? Some(t') : slot
+                     ),
+                   )
+               ),
+             )
+           )
+         ),
+    ]
+  | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
+  /* What a module exports is no type of its own. */
+  | Entry(_) => []
+  };
+};
 
 module Print = {
   let commas = String.concat(~sep=", ");
@@ -93,7 +155,8 @@ module Print = {
       ++ " = { "
       ++ String.concat(~sep="; ", List.map(ds, ~f=decl))
       ++ " } in"
-    | Annotation(t) => "let x : " ++ typ(t) ++ " = ? in";
+    | Annotation(t) => "let x : " ++ typ(t) ++ " = ? in"
+    | Use(t) => "let y : " ++ typ(t) ++ " = x in";
 
   let program = items =>
     String.concat(~sep="\n", List.map(items, ~f=item) @ ["0"]);
@@ -281,24 +344,24 @@ module Gen = {
       let d = loop(name(~pool, ~fresh="N", env, rs), rs);
       (d, bind(d.name, d.kind, env));
     } else {
-    let result = kind(rs);
-    let params = params(int_bound(2, rs), rs);
-    let kind = TypKind.arrows(proper(params), result);
-    let name = name(~pool, ~fresh="N", env, rs);
-    let inside =
-      List.fold(params, ~init=bind_own(name, kind, env), ~f=(env, x) =>
-        bind(x, Type, env)
+      let result = kind(rs);
+      let params = params(int_bound(2, rs), rs);
+      let kind = TypKind.arrows(proper(params), result);
+      let name = name(~pool, ~fresh="N", env, rs);
+      let inside =
+        List.fold(params, ~init=bind_own(name, kind, env), ~f=(env, x) =>
+          bind(x, Type, env)
+        );
+      let def = typ(inside, result, 2 + int_bound(6, rs), rs);
+      (
+        {
+          name,
+          params,
+          def,
+          kind,
+        },
+        bind(name, kind, env),
       );
-    let def = typ(inside, result, 2 + int_bound(6, rs), rs);
-    (
-      {
-        name,
-        params,
-        def,
-        kind,
-      },
-      bind(name, kind, env),
-    );
     };
 
   let item = (env, rs): (item, env) =>
@@ -359,63 +422,33 @@ module Gen = {
 module Shrink = {
   open QCheck.Iter;
 
-  let rec typ = (t: ty): QCheck.Iter.t(ty) =>
-    switch (t) {
-    | Int
-    | Var(_) => empty
-    | List(t) => return(Int) <+> (typ(t) >|= (t => List(t)))
-    | Arrow(t1, t2) =>
-      return(Int)
-      <+> (part(t1) >|= (t1 => Arrow(t1, t2)))
-      <+> (part(t2) >|= (t2 => Arrow(t1, t2)))
-    | Tuple(t1, t2) =>
-      return(Int)
-      <+> (part(t1) >|= (t1 => Tuple(t1, t2)))
-      <+> (part(t2) >|= (t2 => Tuple(t1, t2)))
-    | Record(ts) =>
-      return(Int)
-      <+> (
-        QCheck.Shrink.list_elems(
-          ((l, t)) => part(t) >|= (t => (l, t)),
-          ts,
-        )
-        >|= (ts => Record(ts))
-      )
-    | Sum(ts) =>
-      return(Int)
-      <+> (QCheck.Shrink.list_elems(part, ts) >|= (ts => Sum(ts)))
-    | Parens(t) => return(t) <+> (typ(t) >|= (t => Parens(t)))
-    | Poly(xs, t) => return(Int) <+> (part(t) >|= (t => Poly(xs, t)))
-    | Abs(xs, t) => typ(t) >|= (t => Abs(xs, t))
-    | Rec(x, t) => typ(t) >|= (t => Rec(x, t))
-    | Ap(t, slots) =>
-      typ(t)
-      >|= (t => Ap(t, slots))
-      <+> (
-        QCheck.Shrink.list_elems(QCheck.Shrink.option(part), slots)
-        |> filter(slots' =>
-             List.for_all2_exn(slots, slots', ~f=(a, b) =>
-               Bool.equal(Option.is_some(a), Option.is_some(b))
-             )
-           )
-        >|= (slots => Ap(t, slots))
-      )
-    | Entry(t, l) =>
+  let rec typ = (t: ty): QCheck.Iter.t(ty) => {
+    let simpler =
       switch (t) {
-      | Record(ts) =>
-        QCheck.Shrink.list_elems(
-          ((l, t)) => part(t) >|= (t => (l, t)),
-          ts,
-        )
-        >|= (ts => Entry(Record(ts), l))
-      /* What a module exports is no type of its own. */
-      | _ => empty
-      }
-    }
+      | Int
+      | Var(_)
+      /* These can have any kind. */
+      | Abs(_)
+      | Rec(_)
+      | Ap(_)
+      | Entry(_) => empty
+      | Parens(t) => return(t)
+      | List(_)
+      | Arrow(_)
+      | Tuple(_)
+      | Record(_)
+      | Sum(_)
+      | Poly(_) => return(Int)
+      };
+    List.fold(parts(t), ~init=simpler, ~f=(simpler, (is_proper, t, put)) =>
+      simpler <+> ((is_proper ? proper(t) : typ(t)) >|= put)
+    );
+  }
   /* One in a place for a proper type. */
-  and part = t =>
+  and proper = t =>
     switch (t) {
     | Int => empty
+    /* Any other can be `Int` there. */
     | _ => return(Int) <+> typ(t)
     };
 
@@ -432,7 +465,8 @@ module Shrink = {
     | Alias(d) => decl(d) >|= (d => Alias(d))
     | Module(m, ds) =>
       QCheck.Shrink.list_elems(decl, ds) >|= (ds => Module(m, ds))
-    | Annotation(t) => part(t) >|= (t => Annotation(t));
+    | Annotation(t) => proper(t) >|= (t => Annotation(t))
+    | Use(t) => proper(t) >|= (t => Use(t));
 
   let program = items =>
     (
@@ -518,7 +552,8 @@ let qcheck_well_kinded =
           switch (item) {
           | Alias(d) => [(d.name, d.kind)]
           | Module(_, ds) => List.map(ds, ~f=d => (d.name, d.kind))
-          | Annotation(_) => []
+          | Annotation(_)
+          | Use(_) => []
           }
         )
         |> show_kinds;
@@ -527,6 +562,120 @@ let qcheck_well_kinded =
       || QCheck.Test.fail_reportf("made for %s, found %s", made, found);
     },
   );
+
+/* [t] with one thing in it that breaks a kind, each way there is: an argument too
+   many or too few, a type applied that is none, and a type function where a
+   type is expected. */
+let rec broken = (~is_proper, t: ty): list(ty) => {
+  let here =
+    switch (t) {
+    | Ap(fn, slots) => [
+        Ap(fn, slots @ [Some(Int)]),
+        ...List.length(slots) > 1
+             ? [Ap(fn, List.drop_last_exn(slots))] : [],
+      ]
+    /* No other form takes a number of types. */
+    | _ => []
+    };
+  let of_proper = is_proper ? [Ap(t, [Some(Int)]), Abs(["z"], t)] : [];
+  of_proper
+  @ here
+  @ List.concat_map(parts(t), ~f=((is_proper, t, put)) =>
+      List.map(broken(~is_proper, t), ~f=put)
+    );
+};
+let broken_item = (item: item): list(item) => {
+  let decl = d =>
+    List.map(broken(~is_proper=false, d.def), ~f=def =>
+      {
+        ...d,
+        def,
+      }
+    );
+  switch (item) {
+  | Alias(d) => List.map(decl(d), ~f=d => Alias(d))
+  | Module(m, ds) =>
+    List.concat_mapi(ds, ~f=(i, d) =>
+      List.map(decl(d), ~f=d' =>
+        Module(m, List.mapi(ds, ~f=(j, d) => Int.equal(i, j) ? d' : d))
+      )
+    )
+  | Annotation(t) =>
+    List.map(broken(~is_proper=true, t), ~f=t => Annotation(t))
+  | Use(_) => []
+  };
+};
+let broken_program = (items: list(item)): list(list(item)) =>
+  List.concat_mapi(items, ~f=(i, item) =>
+    List.map(broken_item(item), ~f=item' =>
+      List.mapi(items, ~f=(j, item) => Int.equal(i, j) ? item' : item)
+    )
+  );
+
+/* What is annotated is used at the type once more, as it was before that was
+   broken, so a broken type that did not become `?` would not fit. The number
+   says which of the ways to break the program is taken. */
+let qcheck_one_mark = {
+  let with_uses =
+    List.concat_map(~f=item =>
+      switch (item) {
+      | Annotation(t) => [item, Use(t)]
+      | Alias(_)
+      | Module(_)
+      | Use(_) => [item]
+      }
+    );
+  let break_ = ((items, n)) => {
+    let items = with_uses(items);
+    let ways = broken_program(items);
+    (items, List.nth(ways, n % max(1, List.length(ways))));
+  };
+  let kind_marks = [
+    "TypKindMismatch",
+    "TypParamApplyArityMismatch",
+    "TypParamApplyNonArrowKind",
+  ];
+  QCheck.Test.make(
+    ~name="One kind error gives one mark, and leaves the others as they are",
+    ~count=500,
+    QCheck.make(
+      QCheck.Gen.(pair(Gen.program(~wild=false), int_bound(10_000))),
+      ~print=
+        case => {
+          let (items, broken) = break_(case);
+          Print.program(Option.value(broken, ~default=items));
+        },
+      ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
+    ),
+    case => {
+      let (items, broken) = break_(case);
+      QCheck.assume(Option.is_some(broken));
+      /* A type in parentheses gives them its own marks, to show there too. */
+      let errors = items =>
+        List.filter(
+          Test_Statics_AlphaRenaming.errors(parse(items)), ~f=error =>
+          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        );
+      let (of_kinds, others) =
+        List.partition_tf(errors(Option.value_exn(broken)), ~f=error =>
+          List.exists(kind_marks, ~f=name =>
+            String.is_suffix(error, ~suffix=": " ++ name)
+          )
+        );
+      let before = errors(items);
+      let show = String.concat(~sep="; ");
+      if (List.length(of_kinds) != 1) {
+        QCheck.Test.fail_reportf("kind errors: %s", show(of_kinds));
+      };
+      List.equal(String.equal, others, before)
+      || QCheck.Test.fail_reportf(
+           "other errors: %s, and before: %s",
+           show(others),
+           show(before),
+         );
+    },
+  );
+};
 
 /* Whether there is a `?` in [ty]. None is generated, so what has one had an
    ill-kinded part. */
@@ -621,5 +770,6 @@ let tests = (
   [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_well_kinded),
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_recorded),
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_one_mark),
   ],
 );
