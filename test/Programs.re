@@ -5,11 +5,13 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
+  size: int,
 };
 let running = {
   shadows: false,
   stuck: false,
   quotations: true,
+  size: 5,
 };
 
 type ty =
@@ -215,23 +217,23 @@ let defining = (scope: scope, names: list(string), t: ty): scope =>
 let pick = QCheck.Gen.oneof_list;
 let percent = (p, st) => QCheck.Gen.int_range(1, 100, st) <= p;
 
-/* A name for a variable of type `t`: a new one or, with `shadows`, sometimes
-   one that is in scope. A derivation term can quote only a variable whose name
-   starts with $. */
+/* The variables in `scope` that a derivation term can quote, whose names start
+   with $, or the others */
+let variables = (scope: scope, ~quotable: bool): list((string, ty)) =>
+  List.filter(vars(scope), ~f=((x, _)) =>
+    String.is_prefix(x, ~prefix=quotable ? "$x" : "x")
+    && !String.exists(x, ~f=c => Char.equal(c, '.') || Char.equal(c, '('))
+  );
+
+/* A name for a variable of type `t`: a new one or, with `shadows`, half of the
+   times one that is in scope */
 let name = (scope: scope, t: ty, st): string => {
-  let prefix = Poly.equal(t, Quoted) ? "$x" : "x";
-  let taken =
-    scope.options.shadows
-      ? List.filter_map(vars(scope), ~f=((x, _)) =>
-          String.is_prefix(x, ~prefix)
-          && String.for_all(x, ~f=c =>
-               Char.is_alphanum(c) || Char.equal(c, '$')
-             )
-            ? Some(x) : None
-        )
-      : [];
-  List.is_empty(taken) || percent(50, st)
-    ? prefix ++ Int.to_string(scope.count) : pick(taken, st);
+  let quotable = Poly.equal(t, Quoted);
+  switch (variables(scope, ~quotable)) {
+  | [_, ..._] as taken when scope.options.shadows && percent(50, st) =>
+    fst(pick(taken, st))
+  | _ => (quotable ? "$x" : "x") ++ Int.to_string(scope.count)
+  };
 };
 
 let rec gen_ty = (scope, depth, st): ty =>
@@ -386,11 +388,7 @@ and gen_intro = (scope, t, depth, st): string => {
   | Bool => pick(["true", "false"], st)
   | Param => "?"
   | Quoted =>
-    let quotable =
-      List.filter_map(vars(scope), ~f=((x, t)) =>
-        Poly.equal(t, Quoted) && String.is_prefix(x, ~prefix="$")
-          ? Some(x) : None
-      );
+    let quotable = List.map(variables(scope, ~quotable=true), ~f=fst);
     let operand = () =>
       List.is_empty(quotable) || percent(20, st)
         ? digit(st) : pick(quotable, st);
@@ -514,7 +512,7 @@ and gen_definition = (scope: scope, depth, st): (scope, list(string)) => {
     gen_projected_definition(scope, st);
   } else if (percent(10, st)) {
     (scope, [gen_thrown_away(scope, st)]);
-  } else if (percent(25, st)) {
+  } else if (percent(40, st)) {
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
     gen_tuple_definition(scope, depth, st);
@@ -602,7 +600,18 @@ and gen_recursive_definition = (scope, st) => {
   let f2 = f1 ++ "g";
   let n = f1 ++ "n";
   let call = (f, argument, t) => (f ++ "(" ++ argument ++ ")", t);
-  let t1 = gen_ty(scope, 1, st);
+  /* A variable from outside that the first function reads where it ends. With
+     `shadows` it has another value around the call before. */
+  let read =
+    switch (variables(hide([f1, f2, n], scope), ~quotable=false)) {
+    | [_, ..._] as outer when percent(60, st) => Some(pick(outer, st))
+    | _ => None
+    };
+  let t1 =
+    switch (read) {
+    | Some((_, t)) => t
+    | None => gen_ty(scope, 1, st)
+    };
   let t2 = percent(50, st) ? t1 : gen_ty(scope, 1, st);
   let smaller = n ++ " - 1";
   let is_single = percent(50, st);
@@ -619,8 +628,23 @@ and gen_recursive_definition = (scope, st) => {
     );
   let gen_function = (calls, t) => {
     let inside = add_vars(bind(around, n, Int), calls);
-    let base = gen_exp(around, t, 1, st);
-    let step = gen_exp(inside, t, 2, st);
+    let base =
+      switch (read) {
+      | Some((x, t1)) when Poly.equal(t, t1) && percent(80, st) => x
+      | _ => gen_exp(around, t, 1, st)
+      };
+    let step =
+      switch (read) {
+      | Some((x, t1)) when scope.options.shadows && percent(80, st) =>
+        let definition = gen_intro(defining(inside, [x], t1), t1, 1, st);
+        let body =
+          switch (List.filter(calls, ~f=((_, t')) => Poly.equal(t, t'))) {
+          | [_, ..._] as calls when percent(70, st) => fst(pick(calls, st))
+          | _ => gen_exp(bind(inside, x, t1), t, 1, st)
+          };
+        Printf.sprintf("(let %s = %s in\n%s)", x, definition, body);
+      | _ => gen_exp(inside, t, 2, st)
+      };
     Printf.sprintf(
       "fun %s -> if (%s < 1) || (%s > 2) then %s else %s",
       n,
@@ -850,9 +874,10 @@ let gen = (options: options, st): string => {
     List.fold(aliases, ~init=scope, ~f=(scope, (name, t)) =>
       add_alias(scope, name, t)
     );
-  let (scope, definitions) = gen_definitions(scope, 5, 3, st);
+  let depth = min(options.size, 3);
+  let (scope, definitions) = gen_definitions(scope, options.size, depth, st);
   let shown = [
-    gen_exp(scope, gen_ty(scope, 1, st), 3, st),
+    gen_exp(scope, gen_ty(scope, 1, st), depth, st),
     ...List.map(vars(scope), ~f=fst),
   ];
   List.map(sums, ~f=declare_sum)

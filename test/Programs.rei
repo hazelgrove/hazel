@@ -27,8 +27,11 @@ type options = {
   stuck: bool,
   /* derivation terms */
   quotations: bool,
+  /* how many definitions there are at most at the top, and under 3 how deep
+     expressions are */
+  size: int,
 };
-/* Without shadowing and stuck parts */
+/* Without shadowing and stuck parts, of size 5 */
 let running: options;
 
 /* The text, over several lines. Parser.to_term does not know the derivation

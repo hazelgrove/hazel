@@ -53,99 +53,6 @@ let testable_core_exp =
     Equality.semantic.exp,
   );
 
-/* Check that the evaluator and the stepper are consistent on `uexp`. The step
-   limit and known issues that raise are skipped — or, with
-   `require_comparison`, failed, so a fixed counterexample that stops reaching
-   the comparison says so instead of passing. */
-let check_evaluator_stepper_consistent =
-    (
-      ~step_limit: int,
-      ~testable: testable(Exp.t),
-      ~msg: string,
-      ~require_comparison: bool,
-      uexp: Exp.t,
-    )
-    : unit =>
-  switch (
-    {
-      let (_, elab) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-      elab;
-    }
-  ) {
-  | elaborated_exp =>
-    switch (
-      Evaluator.evaluate_and_limit(
-        ~env=Builtins.env_init,
-        ~step_limit,
-        elaborated_exp,
-      ),
-      full_small_step_reduction(~step_limit, elaborated_exp),
-    ) {
-    | (LimitedCompleted((bigstep_exp, _)), LimitedCompleted(smallstep_exp)) =>
-      check(testable, msg, fst(smallstep_exp), bigstep_exp)
-    | (_, StepLimitExceeded)
-    | (StepLimitExceeded, _) =>
-      if (require_comparison) {
-        failf(
-          "reduction did not terminate within %d steps, so nothing was compared; re-minimize the counterexample",
-          step_limit,
-        );
-      }
-    | exception e =>
-      if (require_comparison) {
-        failf(
-          "evaluation raised %s, so nothing was compared; re-minimize the counterexample",
-          Exn.to_string(e),
-        );
-      } else {
-        print_endline("Skipping evaluation failure: " ++ Exn.to_string(e));
-      }
-    }
-  | exception e =>
-    if (require_comparison) {
-      failf(
-        "statics/elaborate raised %s, so nothing was compared; re-minimize the counterexample",
-        Exn.to_string(e),
-      );
-    } else {
-      print_endline(
-        "Skipping statics/elaborate failure: " ++ Exn.to_string(e),
-      );
-    }
-  };
-
-/* Disabled: fails on any seed that draws a duplicate binder — known bug
-   https://github.com/hazelgrove/hazel/issues/2128 (dup #2372). The test below
-   pins that counterexample and goes red once it is fixed. */
-let qcheck_stepper_confluence_disabled =
-  test_case(
-    "Evaluator and stepper are consistent (disabled, #2128)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(
-        QCheck_alcotest.to_alcotest(
-          QCheck.Test.make(
-            ~name="Evaluator and stepper are consistent",
-            ~count=1000,
-            QCheck_Util.arb_exp(~minimal_idents=true, 10),
-            uexp => {
-              check_evaluator_stepper_consistent(
-                ~step_limit=100,
-                ~testable=testable_core_exp,
-                ~msg="Small step reduction and big step reduction are equal",
-                ~require_comparison=false,
-                uexp,
-              );
-              true;
-            },
-          ),
-        ),
-      );
-    }
-  });
-
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
    ascription does (`():T:T` against `():T`), and substituting its binder can
@@ -154,6 +61,61 @@ let testable_ignoring_ascriptions =
   testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
     Equality.ignoring_ascriptions.exp,
+  );
+
+/* Check that the evaluator and the stepper are consistent on `uexp`, if the
+   evaluator needs at most `max_steps`: the stepper takes about a thousand times
+   as long for each. Says whether they were compared. */
+let check_evaluator_stepper_consistent =
+    (~max_steps: int, ~msg: string, uexp: Exp.t): bool => {
+  let elab = elaborate(uexp);
+  /* It counts its bounces, many for each step. */
+  let step_limit = 100 * max_steps;
+  switch (
+    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab)
+  ) {
+  | LimitedCompleted((expected, { step_count, _ }))
+      when step_count <= max_steps =>
+    /* The two do not count alike, but neither takes many times as many. */
+    let step_limit = 10 * max_steps;
+    switch (full_small_step_reduction(~step_limit, elab)) {
+    | LimitedCompleted((received, _)) =>
+      check(testable_ignoring_ascriptions, msg, expected, received)
+    | StepLimitExceeded =>
+      failf("%s: the stepper took over %d steps", msg, step_limit)
+    };
+    true;
+  | LimitedCompleted(_)
+  | StepLimitExceeded => false
+  };
+};
+
+/* The evaluator keeps what variables stand for in environments, the stepper
+   puts it in their place: they agree only if every part of a program sees the
+   variables that it was written among. About one program in 200 shows it where a
+   recursive call sees those of its caller (#3182), so only the many cases find
+   that. Without derivation terms: see the known difference below. */
+let stepper_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=600,
+    "Evaluator and stepper are consistent",
+    Programs.arb({
+      shadows: true,
+      stuck: false,
+      quotations: false,
+      size: 2,
+    }),
+    exp => {
+      ignore(
+        check_evaluator_stepper_consistent(
+          ~max_steps=300,
+          ~msg="Small step reduction and big step reduction are equal",
+          exp,
+        ),
+      );
+      true;
+    },
   );
 
 /* The result with every cast in it run as far as it goes. A branch of an if
@@ -1182,7 +1144,6 @@ let tests = (
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
@@ -1205,5 +1166,6 @@ let tests = (
       }
     }),
   ]
+  @ stepper_law
   @ incremental_recursive_lets_tests,
 );
