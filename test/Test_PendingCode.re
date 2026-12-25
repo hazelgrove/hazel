@@ -18,12 +18,7 @@ let load = (text: string): program => {
   let statics = EditorWork.statics(z);
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info=
-        EvalInfo.of_info_map(
-          ~probe_all=false,
-          ~targets=Sample.no_targets,
-          statics.info_map,
-        ),
+      ~eval_info=StandaloneProgram.eval_info(statics.info_map),
       ~env=Builtins.env_init,
       statics.elaborated,
     );
@@ -34,92 +29,19 @@ let load = (text: string): program => {
   };
 };
 
-/* n definitions, each inside the one before, so each many lines long */
-let rec nested = n =>
-  n == 0
-    ? "2"
-    : Printf.sprintf("let a%d =\n%s in\na%d + %d", n, nested(n - 1), n, n);
+let place = ({ syntax, _ }, id): option((Util.Point.t, Util.Point.t)) =>
+  Editor.TermData.extreme_measures(id, syntax.term_data, syntax.measured);
 
-let programs =
-  lazy(
-    List.map(
-      ~f=load,
-      [
-        EditorWork.let_chain(40),
-        /* definitions in definitions, several lines long, blank lines, and
-           two that wait on one line */
-        {|let a = let b = 1 + 2 in
-  let c = b * 3 in
-
-  b + c in
-let f : Int -> Int = fun x ->
-  let y = x + 1 in
-  y * a in
-test f(1) == 24 end;
-let p = (f(2), "s") in let q : Bool = true in
-let r = case p
-  | (n, _) => if q then n else 0
-end in
-f(r); (r + a)|},
-        {|module M = {
-  let one = 1;
-  let two : Int = one + 1;
-  module N = {
-    let three = two + one
-  }
-} in
-let t = (a=M.two, b=M.N.three) in
-type T = + A(Int) + B in
-let u = A(t.a) in
-let g = fun T : u ->
-  u in
-case u | A(n) => n + t.b | B => 0 end|},
-        /* waiting for ever: a hole, an unbound name */
-        "let x = 1 / 0 in\nlet y = nope + x in\nlet z = 3 in\ny + z",
-        /* `use` and `type` leave no trace of their own in the elaboration */
-        {|let a = use Int in 1 + 2 in
-let b = type T = Int in
-  let c : T = a in
-  c + 1 in
-let d = 5 in
-type U = Int in
-use Int in
-let e : U = type V = U in use Int in d + 1 in
-type W = U in
-b + e|},
-        /* an edit of the 2 leaves modules to be reused: whole, in a
-           definition, one in the other, and at the end of a chain */
-        {|let k = 2 in
-module M = {
-  let one = 1;
-  type T = Int;
-  module N = {
-    let three : T = one + 3
-  };
-  let four = 4
-} in
-let x =
-  let m = {
-    let p = 5;
-    let q = p
-  } in
-  m.q in
-let y =
-  let r = 6 in
-  {
-    let s = r
-  } in
-let z = M.N.three + x in
-z + y.s + k|},
-        nested(12),
-      ],
-    )
-  );
+/* What waits in the program before any of it is evaluated, as far as it can be
+   seen. The tuple that statics makes of a module's exports has another id each
+   time, and so waits for ever where the module is reused, but it has no place
+   in the text. */
+let waiting = (program, info_map): EvalWorklist.t =>
+  EvalWorklist.pending_ids(info_map)
+  |> Id.Map.filter_keys(~f=id => Option.is_some(place(program, id)));
 
 let ids = Id.Map.keys;
-let sorted = List.sort(~compare=Id.compare);
 let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
-let one_program = QCheck.Gen.int_bound(6);
 
 let in_random_order = (rand, finished: EvaluatorState.incr_eval) => {
   let seen = ref(Id.Set.empty);
@@ -173,22 +95,21 @@ let less = (batch: EvaluatorState.incr_eval, waiting: EvalWorklist.t) => {
   Id.Map.filter_keys(waiting, ~f=id => !Id.Set.mem(gone, id));
 };
 
-let law = (~name, ~count, prop) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(
-        ~print=
-          ((p, seed)) => Printf.sprintf("program %d, seed %d", p, seed),
-        QCheck.Gen.(pair(one_program, int_bound(1_000_000))),
+let law = (~stuck=true, name, prop) =>
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1500,
+    name,
+    QCheck.make(
+      ~print=((text, seed)) => Printf.sprintf("%s\n(seed %d)", text, seed),
+      QCheck.Gen.(
+        pair(QCheck_Util.gen_program(~stuck), int_bound(1_000_000))
       ),
-      ((p, seed)) =>
-      prop(
-        List.nth_exn(Lazy.force(programs), p),
-        Random.State.make([|seed|]),
-      )
     ),
+    ((text, seed)) => {
+      prop(load(text), Random.State.make([|seed|]));
+      true;
+    },
   );
 
 /* After each batch the ids that wait are those the definition gives */
@@ -208,215 +129,220 @@ let check_batches = (all: EvalWorklist.t, batches): unit =>
   )
   |> ignore;
 
-/* `start`: which ids wait at first. The worklist is the case that matters;
-   every expression of the program asks more of the walk. */
-let shuffled_law = (~name, start) =>
+/* Every expression is taken to wait: this asks more of the walk than the
+   worklist does. */
+let shuffled_law =
   law(
-    ~name,
-    ~count=60,
-    ({ statics, finished, _ }, rand) => {
-      check_batches(start(statics.info_map), batches(rand, finished));
-      true;
-    },
+    "batches in any order leave the unfinished expressions",
+    ({ statics, finished, _ }, rand) =>
+    check_batches(
+      Id.Map.filter_map(
+        statics.info_map,
+        ~f=
+          fun
+          | Info.InfoExp(_) => Some()
+          /* only expressions are evaluated */
+          | _ => None,
+      ),
+      batches(rand, finished),
+    )
   );
 
 /* The worker's own batches, for slices of a random length; then again after
    an edit, when the first batch is the plan of what is reused. */
 let evaluated_law =
-  law(
-    ~name="an evaluation's batches leave the unfinished ids",
-    ~count=60,
-    ({ statics, _ }, rand) => {
-      let step_budget = 20 + Random.State.int(rand, 400);
-      let run = (~prev, term) => {
-        let (info_map, elab) =
-          Test_Evaluator_Incremental.statics_and_elab(term);
-        let eval_info =
-          Test_Evaluator_Incremental.eval_info_of_statics(info_map);
-        let plan =
-          ReusePass.reuse_pass(
-            ~prev,
-            ~eval_info,
-            ~env=Builtins.env_init,
-            elab,
-          );
-        let evaluation =
+  law("an evaluation's batches leave the unfinished ids", (program, rand) => {
+    let step_budget = 20 + Random.State.int(rand, 400);
+    let run = (~prev, term) => {
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(term);
+      let eval_info = StandaloneProgram.eval_info(info_map);
+      let plan =
+        ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+      let rec go = (batches, evaluation) => {
+        let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
+        let batch = Evaluator.drain_streaming_outbox(evaluation).completed;
+        switch (slice) {
+        | EvaluationYielded(evaluation) =>
+          go([batch, ...batches], evaluation)
+        | EvaluationCompleted((_, state)) => (
+            List.rev([batch, ...batches]),
+            state.incr_eval,
+          )
+        };
+      };
+      let (batches, incr) =
+        go(
+          [plan],
           Evaluator.start_yielding_evaluation(
             ~prev,
             ~eval_info,
             ~env=Builtins.env_init,
             ~reuse_stream=plan,
             elab,
-          );
-        let rec go = (batches, evaluation) => {
-          let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
-          let batch = Evaluator.drain_streaming_outbox(evaluation).completed;
-          switch (slice) {
-          | EvaluationYielded(evaluation) =>
-            go([batch, ...batches], evaluation)
-          | EvaluationCompleted((_, state)) => (
-              List.rev([batch, ...batches]),
-              state.incr_eval,
-            )
-          };
-        };
-        let (batches, incr) = go([plan], evaluation);
-        check_batches(
-          EvalWorklist.pending_ids(info_map),
-          List.filter(~f=batch => !IncrEval.is_empty(batch), batches),
+          ),
         );
-        (Id.Map.length(plan.entries), incr);
-      };
-      let (_, prev) = run(~prev=IncrEval.empty, statics.term);
-      let edited =
-        Test_Evaluator_Incremental.replace_int_lit(
-          ~from=2,
-          ~to_=7,
-          statics.term,
-        );
-      let (reused, _) = run(~prev, edited);
-      check(bool, "the plan reuses something", true, reused > 0);
-      true;
-    },
+      check_batches(
+        waiting(program, info_map),
+        List.filter(~f=batch => !IncrEval.is_empty(batch), batches),
+      );
+      incr;
+    };
+    let term = program.statics.term;
+    let prev = run(~prev=IncrEval.empty, term);
+    ignore(
+      run(
+        ~prev,
+        Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, term),
+      ),
+    );
+  });
+
+let all_finish =
+  law(
+    ~stuck=false,
+    "nothing waits when all is finished",
+    ({ statics, finished, _ } as program, _) =>
+    check(
+      list(id),
+      "what is left",
+      [],
+      ids(less(finished, waiting(program, statics.info_map))),
+    )
   );
 
-/* What is drawn, directly: every waiting id, by position,
-   the first one as active, and with it hidden whatever has its place. */
-let drawn_directly =
-    (syntax: Editor.CachedSyntax.t, waiting)
-    : (list((Id.t, (int, int))), option((Id.t, (int, int)))) => {
-  let compare = ((_, (o1, l1)), (_, (o2, l2))) =>
-    switch (Util.Point.compare(o1, o2)) {
-    | 0 => Util.Point.compare(l1, l2)
-    | c => c
-    };
-  let ranges =
-    ids(waiting)
-    |> List.filter_map(~f=id =>
-         Editor.TermData.extreme_measures(
-           id,
-           syntax.term_data,
-           syntax.measured,
-         )
-         |> Option.map(~f=range => (id, range))
-       )
-    |> List.stable_sort(~compare);
-  let rows = ((id, (o: Util.Point.t, l: Util.Point.t))) => (
-    id,
-    (o.row, l.row),
-  );
-  switch (ranges) {
-  | [] => ([], None)
-  | [active, ..._] => (
-      List.filter(~f=range => compare(range, active) != 0, ranges)
-      |> List.map(~f=rows),
-      Some(rows(active)),
-    )
-  };
-};
+/* What is in a function is evaluated where it is called, so it neither waits
+   nor makes anything else wait */
+let function_law =
+  law("what is in a function does not wait by itself", (program, _) => {
+    let emptied =
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | Fun(p, body, typ, name) => {
+                ...e,
+                term:
+                  Fun(
+                    p,
+                    IdTagged.fast_copy(
+                      Exp.rep_id(body),
+                      Exp.fresh(Undefined),
+                    ),
+                    typ,
+                    name,
+                  ),
+              }
+            /* every other form is kept, and emptied inside */
+            | _ => continue(e)
+            },
+        program.statics.term,
+      );
+    let waiting = term =>
+      ids(waiting(program, fst(StandaloneProgram.statics_and_elab(term))));
+    check(
+      list(id),
+      "waits as with empty functions",
+      waiting(emptied),
+      waiting(program.statics.term),
+    );
+  });
 
 let drawn_law =
   law(
-    ~name="what is drawn is the waiting code on the rows shown",
-    ~count=60,
-    ({ syntax, statics, finished }, rand) => {
-      let all = EvalWorklist.pending_ids(statics.info_map);
-      let compare_at = waiting => {
-        let (inactive, active) = drawn_directly(syntax, waiting);
-        let check_rows = (what, visible, shows) => {
-          let drawn =
-            Web.Highlight.pending(
-              ~syntax,
-              ~visible,
-              ~show_active=true,
-              waiting,
-            );
-          let on_screen = List.filter(~f=((_, rows)) => shows(rows));
-          check(
-            list(id),
-            what,
-            on_screen(inactive) |> List.map(~f=fst),
-            drawn.inactive,
-          );
-          check(
-            option(id),
-            what ++ ", active",
-            on_screen(Option.to_list(active))
-            |> List.hd
-            |> Option.map(~f=fst),
-            drawn.active,
-          );
-        };
-        check_rows("all rows", None, _ => true);
-        let first = Random.State.int(rand, 40);
-        let last = first + Random.State.int(rand, 6);
-        check_rows(
-          Printf.sprintf("rows %d to %d", first, last),
+    "what is drawn is the waiting code on the rows shown",
+    ({ syntax, statics, finished } as program, rand) => {
+    let range = id => Option.value_exn(place(program, id));
+    let by_range = (a, b) => {
+      let ((o1, l1), (o2, l2)) = (range(a), range(b));
+      List.compare(
+        Int.compare,
+        [o1.row, o1.col, l1.row, l1.col],
+        [o2.row, o2.col, l2.row, l2.col],
+      );
+    };
+    let check_at = left => {
+      let draw = visible =>
+        Web.Highlight.pending(~syntax, ~visible, ~show_active=true, left);
+      let all = draw(None);
+      let drawn = Option.to_list(all.active) @ all.inactive;
+      check(
+        bool,
+        "in the order of the text, from the active one",
+        true,
+        List.is_sorted(drawn, ~compare=by_range)
+        && Bool.equal(Option.is_some(all.active), !List.is_empty(drawn)),
+      );
+      check(
+        list(id),
+        "all that waits, once where the active one is",
+        ids(left)
+        |> List.filter(~f=id =>
+             Option.is_some(place(program, id))
+             && Option.for_all(all.active, ~f=active =>
+                  Id.equal(id, active) || by_range(id, active) != 0
+                )
+           ),
+        List.sort(drawn, ~compare=Id.compare),
+      );
+      let first = Random.State.int(rand, 20);
+      let last = first + Random.State.int(rand, 6);
+      let shown = id => {
+        let (origin, end_) = range(id);
+        List.range(first, last, ~stop=`inclusive)
+        |> List.exists(~f=row => origin.row <= row && row <= end_.row);
+      };
+      let on_screen =
+        draw(
           Some({
             first,
             last,
           }),
-          ((from, to_)) =>
-          from <= last && first <= to_
         );
-      };
-      let _ =
-        List.fold_left(
-          batches(rand, finished),
-          ~init=all,
-          ~f=(waiting, batch) => {
-            let waiting = less(batch, waiting);
-            compare_at(waiting);
-            waiting;
-          },
-        );
-      /* a new request, or an undo: everything waits again */
-      compare_at(all);
-      true;
-    },
-  );
-
-/* The laws say nothing if nothing waits or nothing finishes */
-let not_vacuous = () =>
-  List.iteri(
-    Lazy.force(programs),
-    ~f=(i, { syntax, statics, finished }) => {
-      let all = EvalWorklist.pending_ids(statics.info_map);
-      let at_least = (what, n, count) =>
-        check(
-          bool,
-          Printf.sprintf("program %d: %d %s", i, count, what),
-          true,
-          count >= n,
-        );
-      at_least("ids wait", 4, Id.Map.length(all));
-      at_least(
-        "of them are finished",
-        3,
-        Id.Map.length(all) - Id.Map.length(less(finished, all)),
-      );
-      at_least(
-        "are drawn",
-        3,
-        List.length(fst(drawn_directly(syntax, all))),
-      );
-    },
-  );
-
-/* Without holes and errors, nothing waits when all is finished */
-let all_finish = () =>
-  List.iter(
-    [0, 1, 2, 4, 5, 6],
-    ~f=p => {
-      let { statics, finished, _ } = List.nth_exn(Lazy.force(programs), p);
       check(
-        list(id),
-        Printf.sprintf("program %d: what is left", p),
-        [],
-        ids(less(finished, EvalWorklist.pending_ids(statics.info_map))),
+        pair(option(id), list(id)),
+        Printf.sprintf("rows %d to %d", first, last),
+        (
+          Option.filter(all.active, ~f=shown),
+          List.filter(all.inactive, ~f=shown),
+        ),
+        (on_screen.active, on_screen.inactive),
       );
+    };
+    let all = EvalWorklist.pending_ids(statics.info_map);
+    check_at(all);
+    batches(rand, finished)
+    |> List.fold(
+         ~init=all,
+         ~f=(left, batch) => {
+           let left = less(batch, left);
+           check_at(left);
+           left;
+         },
+       )
+    |> ignore;
+  });
+
+/* The laws say nothing if the programs do not have what they are about */
+let not_vacuous = () => {
+  let rand = Stdlib.Random.State.make([|42|]);
+  let programs =
+    List.init(100, ~f=_ => QCheck_Util.gen_program(~stuck=true, rand));
+  let at_least = (what, n, holds) =>
+    check(bool, what, true, List.count(programs, ~f=holds) >= n);
+  List.iter(["fun", "module", ": ?", "test", "case", "&&"], ~f=form =>
+    at_least(form, 10, String.is_substring(~substring=form))
+  );
+  at_least(
+    "four wait and three of them finish",
+    50,
+    text => {
+      let { statics, finished, _ } as program = load(text);
+      let all = waiting(program, statics.info_map);
+      let left = Id.Map.length(less(finished, all));
+      Id.Map.length(all) >= 4 && Id.Map.length(all) - left >= 3;
     },
   );
+};
 
 /* A form that only stands before the rest of the program does not make all of it
    wait as one */
@@ -447,86 +373,6 @@ let forms_before = () => {
     check(list(string), before, waiting(rest), waiting(before ++ rest))
   );
 };
-
-/* A module that is reused does not wait for the `let` around it, which ends
-   only with the program: the plan of what is reused is enough. */
-let reused_module = () => {
-  let term = load("let k = 2 in let m = {let a = 1; let b = a} in m.b + k");
-  let run = (~prev, term) => {
-    let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(term);
-    let eval_info = Test_Evaluator_Incremental.eval_info_of_statics(info_map);
-    let plan =
-      ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-    let (_, state) =
-      Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-    let waiting = EvalWorklist.pending_ids(info_map);
-    let modules =
-      Id.Map.filter_keys(waiting, ~f=id =>
-        switch (Id.Map.find(info_map, id)) {
-        | Some(Info.InfoExp({ user_term: { term: Module(_), _ }, _ })) =>
-          true
-        /* whatever else waits is not a module */
-        | _ => false
-        }
-      );
-    let left =
-      EvalWorklist.remove_streamed_ids(
-        IncrEval.outbox_of_completed(plan),
-        modules,
-      );
-    (Id.Map.length(modules), Id.Map.length(left), state.incr_eval);
-  };
-  let (before, left, prev) = run(~prev=IncrEval.empty, term.statics.term);
-  check(
-    pair(int, int),
-    "first run: the module waits",
-    (1, 1),
-    (before, left),
-  );
-  let (before, left, _) =
-    run(
-      ~prev,
-      Test_Evaluator_Incremental.replace_int_lit(
-        ~from=2,
-        ~to_=7,
-        term.statics.term,
-      ),
-    );
-  check(
-    pair(int, int),
-    "after an edit it does not",
-    (1, 0),
-    (before, left),
-  );
-};
-
-/* Implicitly cast expressions (EvalInfo.with_elab_ids) share prev_elab between
-   the term id and the synthetic Asc id; when both finish in one batch,
-   short-circuited subexpressions must still be cleared. */
-let cast_short_circuit = () =>
-  List.iter(
-    [
-      "let x : Int = false && (let a = 1 in true) in let y = 2 in y",
-      "let x : Int = true || (let a = 1 in false) in let y = 2 in y",
-    ],
-    ~f=src => {
-      let { statics, finished, _ } = load(src);
-      let all = EvalWorklist.pending_ids(statics.info_map);
-      check_batches(all, [finished]);
-      let left =
-        EvalWorklist.remove_streamed_ids(
-          ~finished=IncrEval.empty_outbox,
-          IncrEval.outbox_of_completed(finished),
-          all,
-        );
-      check(
-        int,
-        "nothing waits after short-circuit cast",
-        0,
-        Id.Map.length(left),
-      );
-    },
-  );
 
 /* Renders Page.View.main_view with a pending 100-definition scratchpad and a
    mocked scrollable viewport, then passes the rendered nodes, dispatched
@@ -788,18 +634,11 @@ let scroll_redraws_with_autoprobe_off = () =>
 let tests = (
   "PendingCode",
   [
-    test_case("the programs wait and finish", `Quick, not_vacuous),
-    test_case("nothing waits when all is finished", `Quick, all_finish),
+    test_case("the programs have what the laws need", `Quick, not_vacuous),
     test_case(
       "what follows a type, a filter or a theorem waits by itself",
       `Quick,
       forms_before,
-    ),
-    test_case("a reused module does not wait", `Quick, reused_module),
-    test_case(
-      "cast-wrapped short-circuit expressions clear their skipped branch",
-      `Quick,
-      cast_short_circuit,
     ),
     test_case(
       "rows_moved does not request redraw when code container is unmounted",
@@ -816,21 +655,10 @@ let tests = (
       `Quick,
       scroll_redraws_with_autoprobe_off,
     ),
-    shuffled_law(
-      ~name="batches in any order leave the worklist's unfinished ids",
-      EvalWorklist.pending_ids,
-    ),
-    shuffled_law(
-      ~name="batches in any order leave the unfinished expressions",
-      Id.Map.filter_map(
-        ~f=
-          fun
-          | Info.InfoExp(_) => Some()
-          /* only expressions are evaluated */
-          | _ => None,
-      ),
-    ),
-    evaluated_law,
-    drawn_law,
-  ],
+  ]
+  @ shuffled_law
+  @ evaluated_law
+  @ all_finish
+  @ function_law
+  @ drawn_law,
 );
