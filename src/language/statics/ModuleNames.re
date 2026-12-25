@@ -5,9 +5,6 @@ type named =
   | Module(Typ.t)
   | Parts(list(named));
 
-let is_module = (ctx: Ctx.t, ty: Typ.t): bool =>
-  Option.is_some(Typ.head_sig(ctx, ty));
-
 /* The entries of a tuple in the order statics matched them with the fields of
    the type expected, as it noted. */
 let as_matched =
@@ -47,13 +44,13 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   /* A capitalized variable is parsed as a constructor. */
   | (Var(x) | Constructor(x, _), Some({ ctx, _ })) =>
     switch (Ctx.newest_var_or_ctr(ctx, x)) {
-    | Some(`Var({ name, typ, _ })) when is_module(ctx, typ) =>
+    | Some(`Var({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
       Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
     | Some(`Var(_) | `Ctr(_))
     | None => Nothing
     }
   | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))
-      when is_module(ctx, elab_syn_ty) =>
+      when Typ.is_module(ctx, elab_syn_ty) =>
     switch (named_by(m, left)) {
     | Module(path) => Module(Typ.project(path, [label]))
     | Parts(_)
@@ -212,7 +209,7 @@ let note =
     List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
       switch (Ctx.lookup_var_named(scope, x)) {
       /* What does not fit where it is bound is no module there. */
-      | Some({ typ, _ }) when !is_module(scope, typ) => (own, notes)
+      | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);
