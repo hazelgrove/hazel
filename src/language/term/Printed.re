@@ -107,6 +107,12 @@ let form = (any: Any.t): Any.t => {
           term: Parens(t),
           annotation: without_token(annotation),
         })
+      | (TPat({ term: Parens(_), annotation }), TPat(tp))
+          when is_postfix(annotation) =>
+        TPat({
+          term: Parens(tp),
+          annotation: without_token(annotation),
+        })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
       | _ => formed
       }
@@ -333,8 +339,17 @@ let form = (any: Any.t): Any.t => {
   let rec tpat = (continue, tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(x) => tpat(continue, x)
-    | EmptyHole
-    | MultiHole(_) => continue(tp)
+    | EmptyHole => continue(tp)
+    | MultiHole(written) =>
+      let formed = continue(tp);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(tp.annotation, written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Invalid(_)
     | Var(_)
     | Param(_)
