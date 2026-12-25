@@ -306,7 +306,12 @@ module Decompose = {
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
       | Step(s)
-          when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+          when
+            (
+              Poly.equal(s.kind, CompleteFilter)
+              || Poly.equal(s.kind, RemoveExplicitNonlabel)
+            )
+            && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
         Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
