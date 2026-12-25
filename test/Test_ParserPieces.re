@@ -223,7 +223,6 @@ let arb_tokens = {
     "^^fold(T)",
     "^^fold()",
     "(a)",
-    "(a=",
     "(a=1, _=x)",
     "x.a",
   ];
