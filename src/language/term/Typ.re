@@ -524,32 +524,6 @@ let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
 let parts = TypWalk.parts;
-
-/* What is under any Parens and Projector layers. */
-let rec past_parens = (ty: t): t =>
-  switch (term_of(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => past_parens(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Deferral
-  | ProofOf(_)
-  | Sig(_)
-  | Var(_)
-  | List(_)
-  | ProdProjection(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | ProdExtension(_)
-  | Arrow(_)
-  | TypTuple(_)
-  | Prod(_)
-  | Sum(_) => ty
-  };
 let somewhere = TypWalk.somewhere;
 let free_vars = TypWalk.free_vars;
 
@@ -2083,11 +2057,11 @@ let shown_levels = (ty: t): option(int) => {
     List.concat_map(
       TypWalk.parts(ty),
       ~f=child => {
-        let child = past_parens(child);
+        let child = strip_wrappers(child);
         is_arg_bundle(child) ? parts(child) : [child];
       },
     );
-  let ty = past_parens(ty);
+  let ty = strip_wrappers(ty);
   let is_within = limit => {
     let written = ref(0);
     let rec go = ty => {
@@ -2129,7 +2103,7 @@ let cut_mark = TyVar.of_written("…");
 
 /* [ty] with [cut_mark] for what is made of parts below that many levels. */
 let rec cut_below = (levels: int, ty: t): t => {
-  let bare = past_parens(ty);
+  let bare = strip_wrappers(ty);
   if (is_arg_bundle(bare)) {
     TypWalk.map_parts(cut_below(levels), ty);
   } else if (List.is_empty(parts(bare))) {
@@ -6031,7 +6005,7 @@ let rec diff =
   /* Whether [ty] can stand for a type made of parts: a compound type, an
      abstract type variable, an unknown, or an alias that expands to one. */
   let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
-    let ty = past_parens(ty);
+    let ty = strip_wrappers(ty);
     switch (term_of(ty)) {
     | Unknown(_) => true
     | Var(name) =>
