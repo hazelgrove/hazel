@@ -3798,8 +3798,25 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, [mk_form(Parens, id, [e])]);
   | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
+    /* A list that is shown as a table already is not made one again, but a
+       table in it is. */
+    let unprojected = (seg: Segment.t): Segment.t =>
+      switch (kind, e.term) {
+      | (Table, ListLit(_)) =>
+        List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Projector({ kind: Table, syntax, _ }) => syntax
+          | Projector(_)
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_) => p
+          }
+        )
+      /* Only a list becomes a table where it is printed (project_table_if). */
+      | _ => seg
+      };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = Segment.parenthesize(unprojected(inner_seg));
     wrap(
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],

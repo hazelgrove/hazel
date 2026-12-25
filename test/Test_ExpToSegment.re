@@ -2905,6 +2905,31 @@ let roundtrip_projector_tests = (
     roundtrip_test({|Fold: inner spaced|}, {|^^fold( 1 + 2 )|}),
     roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) -> x+y|}),
     roundtrip_test({|Fold in type|}, {|type T = ^^fold((Int, String)) in 1|}),
+    test_case("A table is made a table once", `Quick, () =>
+      List.iter(
+        [
+          ("^^table([(a=1), (a=2)])", "^^table([(a=1), (a=2)])"),
+          (
+            "^^table([(a=[(b=1)]), (a=[(b=2)])])",
+            "^^table([(a=^^table([(b=1)])), (a=^^table([(b=2)]))])",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          string,
+          src,
+          expected,
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              project_tables: true,
+            },
+            Option.value_exn(Parser.to_term(src, ~root=Exp)),
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]),
+        )
+      )
+    ),
   ],
 );
 
