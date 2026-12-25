@@ -182,7 +182,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -552,6 +552,17 @@ let agree = [
       "type t = A(?=Int) + B in 1",
       "x : (a=Int)",
       "fun x : (a=Int) -> x",
+    ],
+  ),
+  (
+    "a minus before a number in a pattern, which is part of the literal",
+    [
+      "fun -5 -> 1",
+      "fun -5 : Int -> 1",
+      "fun a= -5 -> 1",
+      "let (a= -5, -1.5) = 1 in 2",
+      "case 1 | -1 :: x => 1 | A(a= -2) => 2 end",
+      "fun (-5)(x) -> 1",
     ],
   ),
   (
