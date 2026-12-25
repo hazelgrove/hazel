@@ -46,69 +46,85 @@ type step =
   /* the crash screen, during which Cmd is released, left by this action */
   | CrashScreen(Page.Update.t);
 
-let gen_step: QCheck.Gen.t(step) = {
+/* Before each step that may replace the page's state, the page reports
+   something, so that the state replaced and the new one differ in it. */
+let gen_steps: QCheck.Gen.t(list(step)) = {
   open QCheck.Gen;
   let globals = (a: Globals.Update.t): step => Act(Globals(a));
-  let gen_autoprobe = oneof_list([Haz3lcore.AutoProbe.Off, All]);
-  oneof_weighted([
-    (3, return(globals(ActiveEditor(Insert("1"))))),
-    (4, return(globals(Undo))),
-    (3, return(globals(Redo))),
-    (
-      2,
-      map(
-        size =>
-          globals(
-            SetFontMetrics({
-              row_height: size *. 2.,
-              col_width: size,
+  let gen_report =
+    oneof_weighted([
+      (
+        1,
+        map(
+          size =>
+            globals(
+              SetFontMetrics({
+                row_height: size *. 2.,
+                col_width: size,
+              }),
+            ),
+          oneof_list([9., 12.]),
+        ),
+      ),
+      (1, map(down => globals(SetMetaDown(down)), bool)),
+      (
+        1,
+        map(
+          filter => globals(SetSettingsFilter(filter)),
+          oneof_list(["", "probe"]),
+        ),
+      ),
+      (
+        3,
+        map(
+          (first): step =>
+            Scroll({
+              first,
+              last: first + 40,
             }),
-          ),
-        oneof_list([9., 12.]),
+          int_range(0, 50),
+        ),
       ),
-    ),
-    (2, map(down => globals(SetMetaDown(down)), bool)),
-    (
-      2,
-      map(
-        filter => globals(SetSettingsFilter(filter)),
-        oneof_list(["", "probe"]),
+    ]);
+  let gen_autoprobe =
+    oneof_weighted([
+      (3, return(Haz3lcore.AutoProbe.All)),
+      (1, return(Haz3lcore.AutoProbe.Off)),
+    ]);
+  let gen_other =
+    oneof_weighted([
+      (2, return(globals(ActiveEditor(Insert("1"))))),
+      (6, return(globals(Undo))),
+      (3, return(globals(Redo))),
+      (2, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
+      (
+        4,
+        map(
+          (mode): step => Act(Editors(SwitchMode(mode))),
+          oneof_list([EditorMode.Scratch, Documentation, Tutorial]),
+        ),
       ),
-    ),
-    (3, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
-    (
-      4,
-      map(
-        (first): step =>
-          Scroll({
-            first,
-            last: first + 40,
-          }),
-        int_range(0, 50),
+      (2, map(mode => Import(mode), gen_autoprobe)),
+      (1, return(ImportLog)),
+      (2, return(Draw)),
+      (
+        2,
+        map(
+          (leave: Globals.Update.t) => CrashScreen(Globals(leave)),
+          oneof_list([
+            Globals.Update.ClearException,
+            Globals.Update.RestoreLastKnownGood,
+          ]),
+        ),
       ),
+    ]);
+  map(
+    List.concat,
+    list_size(
+      int_range(1, 20),
+      map2((report, other) => [report, other], gen_report, gen_other),
     ),
-    (
-      2,
-      map(
-        (mode): step => Act(Editors(SwitchMode(mode))),
-        oneof_list([EditorMode.Scratch, Tutorial]),
-      ),
-    ),
-    (1, return(Act(Editors(Scratch(AddSlide))))),
-    (1, map(mode => Import(mode), gen_autoprobe)),
-    (1, return(ImportLog)),
-    (2, return(Draw)),
-    (
-      2,
-      map(
-        (leave: Globals.Update.t) => CrashScreen(Globals(leave)),
-        oneof_list([
-          Globals.Update.ClearException,
-          Globals.Update.RestoreLastKnownGood,
-        ]),
-      ),
-    ),
-  ]);
+  );
 };
 
 let export = (mode: Haz3lcore.AutoProbe.t): string => {
@@ -156,7 +172,7 @@ let start =
   lazy({
     let _: list(string) =
       List.map([Haz3lcore.AutoProbe.Off, All], ~f=export_of);
-    wrap(Page.Store.load());
+    wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
   });
 
 let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
@@ -236,13 +252,13 @@ let expected =
 
 let live_state_outlives_the_page =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=30,
     ~count=300,
     "the live page's state is what the page last reported, whatever replaces the rest",
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      QCheck.Gen.(list_size(int_range(1, 20), gen_step)),
+      gen_steps,
     ),
     steps => {
       let start = Lazy.force(start);
