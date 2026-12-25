@@ -63,8 +63,9 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     inside := List.fold(Id.Set.to_list(here), ~init=outside, ~f=Id.Set.add);
     (here, result);
   };
-  /* Whether the walk is at what evaluation runs. The expressions in a type, a
-     pattern or a malformed label are not run. */
+  /* Whether the walk is at what evaluation runs. The expressions in a pattern
+     or a malformed label are not run. Nor are those in a type: the walk leaves
+     types out, whose parts can be shared so often that it would not end. */
   let run = ref(true);
   let not_run = (continue, t) => {
     let outside = run^;
@@ -141,7 +142,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     | _ => snd(within(Pat.rep_id(p), () => not_run(continue, p)))
     };
   ignore(
-    Exp.map_term(~f_exp, ~f_pat, ~f_typ=not_run, ~f_label=not_run, elab),
+    Exp.map_term(~f_exp, ~f_pat, ~f_typ=(_, _) => Typ.temp(Unknown(Internal)), ~f_label=not_run, elab),
   );
   List.rev(found^);
 };
