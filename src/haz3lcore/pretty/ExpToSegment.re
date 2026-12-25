@@ -5179,19 +5179,37 @@ let rec strip_synthesized_shards =
      operand, if it takes one there, or else another piece of the hole that
      the form is in. Either starts the next line, or it would be read before
      that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
-     `then`. */
+     `then`. A line that would go on with the form for all that is kept from it
+     by a blank one: `+ 2`, a `(2)`, which an operand before it would be applied
+     to, or the `i` of a missing `in`. */
   let after_missing_end =
       (
         acc: Segment.t,
+        ~form: Tile.t,
         ~takes_operand: bool,
         ~has_prefix: bool,
         rest: Segment.t,
       ) => {
     let (space, next) = List.split_while(rest, ~f=Piece.is_secondary);
-    let on_next_line = (
-      [Piece.Secondary(mk_newline(Id.mk())), ...acc],
-      next,
-    );
+    let goes_on = (next: Segment.t): bool =>
+      CanonicalCompletion.continuation_line([form], next)
+      || (
+        switch (next) {
+        | [Tile(t), ..._] =>
+          List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
+            !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
+          )
+        | [Grout(_) | Secondary(_) | Projector(_), ..._]
+        | [] => false
+        }
+      );
+    let on_next_line = (next: Segment.t) => {
+      let newlines =
+        List.init(goes_on(next) ? 2 : 1, ~f=_ =>
+          Piece.Secondary(mk_newline(Id.mk()))
+        );
+      (newlines @ acc, next);
+    };
     switch (next) {
     | [p, ...rest] when takes_operand && is_implied_hole(p) =>
       is_exact
@@ -5199,6 +5217,7 @@ let rec strip_synthesized_shards =
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (_, []) => (acc, [])
+          | (_, rest) when goes_on(rest) => on_next_line(rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -5211,7 +5230,7 @@ let rec strip_synthesized_shards =
     /* the user's own whitespace, or that after a delimiter's prefix */
     | _ when is_exact || has_prefix => (acc, rest)
     | [] => (acc, [])
-    | [_, ..._] when takes_operand => on_next_line
+    | [_, ..._] when takes_operand => on_next_line(next)
     | [Grout({ shape: Concave, _ }) as g, ...rest] => (
         /* the hole ends the line: before the operand, it would indent it */
         [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
@@ -5339,13 +5358,12 @@ let rec strip_synthesized_shards =
           | [_]
           | [] => []
           };
-        let kept =
-          Piece.Tile({
-            ...t,
-            shards: orig,
-            children: kept_slots(orig),
-          });
-        let emitted = join([before, [kept], after]);
+        let kept_tile = {
+          ...t,
+          shards: orig,
+          children: kept_slots(orig),
+        };
+        let emitted = join([before, [Piece.Tile(kept_tile)], after]);
         let acc =
           is_exact || first == 0
             ? List.rev_append(emitted, acc)
@@ -5355,6 +5373,7 @@ let rec strip_synthesized_shards =
             ? (acc, rest)
             : after_missing_end(
                 acc,
+                ~form=kept_tile,
                 ~takes_operand=
                   switch (snd(Tile.shapes(t))) {
                   | Concave(_) => true
