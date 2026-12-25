@@ -80,7 +80,7 @@ let of_segment =
    first row moves to the clipboard's frame, where that row starts at
    column 0, so its continuation rows keep their place relative to `#`.
    [shown]: the zipper holds a result, not a program (see CutTypes). */
-let copied_segment = (~shown=false, z: Zipper.t): Segment.t => {
+let copied_segment = (~shown, z: Zipper.t): Segment.t => {
   let content = z.selection.content;
   let content = shown ? CutTypes.to_copy(content) : content;
   Id.Map.is_empty(Indentation.comment_columns(content))
@@ -91,8 +91,9 @@ let copied_segment = (~shown=false, z: Zipper.t): Segment.t => {
       );
 };
 
-let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {
-  let printed = copied_segment(z);
+let selected_text =
+    (~holes=" ", ~refractors=[], ~shown, z: Zipper.t): string => {
+  let printed = copied_segment(~shown, z);
   let full = of_segment(~holes, ~refractors, printed);
   Zipper.trim_selected_text(~printed, z, full);
 };
