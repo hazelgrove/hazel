@@ -285,6 +285,7 @@ module View = {
               }),
         ~overlays=overlays(model.editor.editor),
         ~lines,
+        ~gutter=true,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
         ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),

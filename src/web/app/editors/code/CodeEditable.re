@@ -673,6 +673,9 @@ module View = {
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
+        /* keep a cell's space at the left of the code while no line numbers are
+           there. Off for an editor inside something else (cell.css) */
+        ~gutter: bool=false,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
@@ -1257,7 +1260,8 @@ module View = {
             | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
-          @ (display_line_numbers ? ["has-line-numbers"] : []),
+          @ (display_line_numbers ? ["has-line-numbers"] : [])
+          @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),

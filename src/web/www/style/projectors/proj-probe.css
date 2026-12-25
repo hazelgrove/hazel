@@ -759,8 +759,6 @@ body.sample-resizing * {
    * so min-width is the outer width (padding included) */
   min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
-  margin-left: -1em;
-  padding-left: 1em;
   padding-right: 1em;
   /* The probed term's hooked underline dips about a pixel below its line, so
    * the stripe starts one pixel lower: a transparent top border keeps the
@@ -964,10 +962,10 @@ body.sample-resizing * {
   color: var(--text-error);
 }
 
-/* line-numbers zero .code-editor padding-left, so keep the stripe at col 0 */
-.has-line-numbers .below-wrapper {
-  margin-left: 0;
-  padding-left: 0;
+/* The stripe reaches back over the editor's gutter (cell.css) */
+.code-editor.with-gutter .below-wrapper {
+  margin-left: -1em;
+  padding-left: 1em;
 }
 
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so

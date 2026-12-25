@@ -102,6 +102,8 @@ module View = {
   let view = (~edit_mode) =>
     CodeEditable.View.view(
       ~read_only=true,
+      /* results and stepper lines sit in a column with the cell's code */
+      ~gutter=true,
       ~edit_mode=wrap_edit_mode(edit_mode),
     );
 };
