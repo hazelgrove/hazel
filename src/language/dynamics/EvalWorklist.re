@@ -28,23 +28,38 @@ let is_erased = (exp: Exp.t) =>
   | _ => false
   };
 
-let is_inside_function = (info_map: StaticsBase.Map.t, info: Info.t) =>
-  Info.ancestors_of(info)
-  |> List.exists(~f=ancestor_id =>
-       switch (Id.Map.find(info_map, ancestor_id)) {
-       | Some(Info.InfoExp({ user_term, _ })) =>
-         switch (Exp.term_of(user_term)) {
-         | Fun(_)
-         | TypFun(_) => true
-         | _ => false
-         }
-       | _ => false
-       }
-     );
+/* Whether one of these ancestors, given from the innermost out, is a function.
+ * The answer for each is kept in `known`: asked for every expression, this would
+ * otherwise cost a chain of definitions the square of its length. */
+let rec is_inside_function =
+        (~known, info_map: StaticsBase.Map.t, ancestors: Info.ancestors): bool =>
+  switch (ancestors) {
+  | [] => false
+  | [id, ...outer] =>
+    switch (Hashtbl.find(known, id)) {
+    | Some(inside) => inside
+    | None =>
+      let is_function =
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Info.InfoExp({ user_term, _ })) =>
+          switch (Exp.term_of(user_term)) {
+          | Fun(_)
+          | TypFun(_) => true
+          | _ => false
+          }
+        | _ => false
+        };
+      let inside = is_function || is_inside_function(~known, info_map, outer);
+      Hashtbl.set(known, ~key=id, ~data=inside);
+      inside;
+    }
+  };
 
-let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
+let is_top_level_leaf =
+    (~known, info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   switch (info) {
-  | Info.InfoExp({ user_term, _ }) when !is_inside_function(info_map, info) =>
+  | Info.InfoExp({ user_term, ancestors, _ })
+      when !is_inside_function(~known, info_map, ancestors) =>
     switch (Info.parent_id_of(info)) {
     | None => !is_chain(user_term)
     | Some(parent_id) =>
@@ -70,10 +85,12 @@ let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   | _ => false
   };
 
-let pending_ids = (info_map: StaticsBase.Map.t): t =>
+let pending_ids = (info_map: StaticsBase.Map.t): t => {
+  let known = Hashtbl.create((module Id));
   Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
-    is_top_level_leaf(info_map, id, info) ? Some() : None
+    is_top_level_leaf(~known, info_map, id, info) ? Some() : None
   );
+};
 
 let remove_streamed_ids =
     (
