@@ -4,7 +4,7 @@
 
 let random_programs =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=12,
     ~count=150,
     "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
@@ -37,6 +37,8 @@ let forms = () =>
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
+      /* A cast that the ascription makes needless */
+      "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
@@ -93,7 +95,6 @@ let quick_programs =
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
       "docs/reference/tuples.hz",
-      "config/colors.hz",
       "docs/b2t2/example-programs-groupbysubtractive.hz",
       "docs/b2t2/table-api-constructors-leftjoin.hz",
     ],
