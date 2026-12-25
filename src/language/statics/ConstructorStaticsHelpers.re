@@ -381,6 +381,18 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let typ_if_unsaid =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Typ.t) =>
+  switch (
+    lookup_ctr_for_ana(ctx, name, ana),
+    instantiation_args_for(ctx, name, ana),
+  ) {
+  | (Some({ typ, _ }), [_, ..._] as args)
+      when List.for_all(args, ~f=Typ.is_unknown) =>
+    Some(typ)
+  | (Some(_) | None, _) => None
+  };
+
 let exp_typ =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) => {
