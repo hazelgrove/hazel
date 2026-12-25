@@ -80,7 +80,8 @@ module Selection: {
     Cursor.cursor(Editors.Update.t);
 };
 module View: {
-  /* The keys that the page handles itself, wherever the focus is */
+  /* The keys that the page handles itself, unless what has the focus stops
+     them: Shift+F7 in an editor prints something there */
   let page_action: Util.Key.t => option(Update.t);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
