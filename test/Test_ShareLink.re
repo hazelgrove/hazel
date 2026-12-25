@@ -36,7 +36,7 @@ let visit = (~name, text): unit =>
          text,
        },
      )
-  |> ScratchMode.Persist.save_current(prefix);
+  |> ScratchMode.Persist.save_current(~autosave=false, prefix);
 
 /* What a later load without the link finds: each scratchpad, and the name of
    the open one. */
@@ -125,6 +125,7 @@ let opening = [
   case("a derivation of the same name is kept", () => {
     let drv = ScratchMode.Scratchpad.blank_drv(~settings, "Demo");
     ScratchMode.Persist.save_current(
+      ~autosave=false,
       prefix,
       {
         current: 0,
