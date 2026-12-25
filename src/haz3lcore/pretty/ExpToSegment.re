@@ -2066,8 +2066,8 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Always paren the type: Menhir reads a labeled type
-     (`a=T`) only in parens. One that has them already keeps them. */
+  /* Paren the type unless it is one name or has its own delimiters: Menhir
+     reads a labeled type (`a=T`) only in parens. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -2084,7 +2084,13 @@ and parenthesize_mpat =
         inner,
       ),
       switch (t.term) {
-      | Parens(_) => t
+      | Parens(_)
+      | Atom(_)
+      | Var(_)
+      | List(_)
+      | Sig(_)
+      | Prod([])
+      | Unknown(Hole(EmptyHole)) => t
       /* any other type gets parens */
       | _ => paren_typ_at(~parenthesization, Precedence.max, t)
       },
