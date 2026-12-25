@@ -113,7 +113,6 @@ type step_kind =
   | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -188,7 +187,6 @@ let provenance_of_kind: step_kind => provenance =
   | RemoveParens
   | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
-  | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
 /* The names of a step's bindings, which pattern matching returns in source
@@ -535,7 +533,7 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr: Ap(dir, d1, d2) |> rewrap,
             side_effects: [],
-            kind: Ascription,
+            kind: AscriptionAp,
             is_value: false,
           })
         | None => Indet
@@ -668,9 +666,7 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let env' =
         switch (Pat.is_var(dp)) {
-        | Some(v) => [
-            (v, FixF(Var(v) |> Pat.fresh, d1, fix_env) |> rewrap),
-          ]
+        | Some(v) => [(v, FixF(dp, d1, fix_env) |> rewrap)]
         | None =>
           // If the pattern is not a single variable, we need to unpack the results of inner evaulations
           List.map(
@@ -744,29 +740,94 @@ module Transition = (EV: EV_MODE) => {
     | TypAp(d, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
-      let-unbox typfun = (TypFun, d');
-      switch (typfun) {
-      | TypFun(utpat, tfbody, name) =>
-        /* Rule ITTLam */
+      let instantiate = (tpat, body) => {
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        DHExp.ty_subst_many(args, binders, body);
+      };
+      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. A
+           constructor names no type variable that the program shows. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
         Step({
           expr:
-            DHExp.assign_name_if_none(
-              /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
-              Option.map(
-                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
-                name,
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp([]),
+          is_value: true,
+        });
+      /* Under a cast that failed, and one more. */
+      | (Some((d'', tpat, body)), _) =>
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            generated(
+              Asc(
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
+                Typ.subst_many(args, binders, body),
               ),
             ),
           side_effects: [],
-          kind:
-            TypFunAp(
-              TPat.tyvar_of_utpat(utpat)
-              |> Option.map(~f=TyVar.written)
-              |> Option.to_list,
-            ),
+          kind: AscriptionAp,
           is_value: false,
-        })
+        });
+      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
+        /* A polymorphic constructor is specialized in place, keeping the
+           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
+           constructors preserve their identity through specialization. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            Constructor(
+              name,
+              Some(Some(Typ.subst_many(args, binders, body))),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: TypFunAp([]),
+          is_value: true,
+        });
+      /* Only a polymorphic constructor is specialized in place; anything else
+         must be a type function, which the unboxing below checks. */
+      | (None, _) =>
+        let-unbox typfun = (TypFun, d');
+        switch (typfun) {
+        | TypFun(utpat, tfbody, name) =>
+          /* Rule ITTLam. */
+          let printed_utpat =
+            switch (mode) {
+            | `Environment => utpat
+            | `Substitution =>
+              switch (
+                Exp.written_apart(TypFun(utpat, tfbody, name) |> Exp.temp).
+                  term
+              ) {
+              | TypFun(utpat', _, _) => utpat'
+              /* Exp.written_apart preserves the root TypFun form. */
+              | _ => utpat
+              }
+            };
+          Step({
+            expr:
+              DHExp.assign_name_if_none(
+                instantiate(utpat, tfbody),
+                Option.map(
+                  ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
+                  name,
+                ),
+              ),
+            side_effects: [],
+            kind:
+              TypFunAp(
+                List.map(~f=TyVar.written, TPat.tyvars_of(printed_utpat)),
+              ),
+            is_value: false,
+          });
+        };
       };
     | DeferredAp(d1, ds) =>
       let. _ =
@@ -789,29 +850,122 @@ module Transition = (EV: EV_MODE) => {
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
       let.show_labels _ = (dir, d1', d2');
-      switch (d1'.term) {
-      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
+      let apply_deferred =
+          (~wrap_expr=Fun.id, ~kind: step_kind=DeferredAp, d3, d4s, arg) =>
+        /* Where the arguments go is not known before the label is. */
+        if (List.exists(d4s, ~f=TupleEntry.label_unknown)) {
+          Indet;
+        } else {
+          let d4s = Exp.number_deferrals(d4s);
+          let n_left =
+            List.count(d4s, ~f=entry =>
+              Exp.is_deferral(TupleEntry.value(entry))
+            );
+          let is_alone =
+            List.exists(d4s, ~f=entry =>
+              switch (entry) {
+              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
+              | Labeled(_) => false
+              }
+            );
+          /* Statics has cast the rest to its type (partial_application): a
+             tuple, unless it is one argument without a label. */
+          let-unboxed rest =
+            is_alone
+              ? Unboxing.Matches([Grammar.Unlabeled(arg)])
+              : Unboxing.unbox(TupleEntriesN(n_left), arg);
+          let args =
+            List.map(d4s, ~f=entry =>
+              switch (Exp.deferral_number(TupleEntry.value(entry)), entry) {
+              | (None, _) => entry
+              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
+              | (Some(n), Labeled(_)) =>
+                TupleEntry.map(
+                  _ => TupleEntry.value(List.nth_exn(rest, n)),
+                  entry,
+                )
+              }
+            );
+          Step({
+            expr:
+              wrap_expr(
+                ap(
+                  Forward,
+                  d3,
+                  /* A single argument is a tuple only if something is written
+                     for its label, as in f(_=1). */
+                  switch (args) {
+                  | [Unlabeled(d)] => d
+                  | [Labeled(_)]
+                  | []
+                  | [_, _, ..._] => tuple_entries(args)
+                  },
+                ),
+              ),
+            /* record a call frame (carries fn_def_id) so a probe on a
+               partial-app call still gets args/step-into/jump-to-def */
+            side_effects: [
+              RecordStackFrame(
+                get_fn_name_from_expr(d3),
+                Some(arg),
+                get_fn_def_id_from_expr(d3),
+              ),
+            ],
+            kind,
+            is_value: false,
+          });
+        };
+      let ascription_ap_step = (d1'', t1, t2) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
-        })
-      | _ =>
+        });
+      switch (Ascriptions.cast_function(d1')) {
+      | Some(({ term: DeferredAp(d3, d4s), _ } as d1'', t1, t2))
+          when Poly.equal(mode, `Environment) =>
+        /* Avoid re-evaluating the already-evaluated DeferredAp and its
+           captured arguments by casting the already-final argument and
+           applying the deferral directly. */
+        let d2'' = Ascriptions.transition_multiple(generated(Asc(d2', t1)));
+        switch (
+          apply_deferred(
+            ~wrap_expr=inner => generated(Asc(inner, t2)),
+            ~kind=AscriptionAp,
+            d3,
+            d4s,
+            d2'',
+          )
+        ) {
+        | Step(_) as step => step
+        | Constructor
+        | Value
+        | Indet => ascription_ap_step(d1'', t1, t2)
+        };
+      | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
+      | None =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        | Constructor(_) => Constructor
+        /* One that takes no argument is no function. */
+        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
@@ -896,61 +1050,7 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
-        /* Where the arguments go is not known before the label is. */
-        | DeferredAp(_, d4s)
-            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
-          Indet
-        | DeferredAp(d3, d4s) =>
-          let d4s = Exp.number_deferrals(d4s);
-          let n_left =
-            List.count(d4s, ~f=arg =>
-              Exp.is_deferral(TupleEntry.value(arg))
-            );
-          let is_alone =
-            List.exists(d4s, ~f=arg =>
-              switch (arg) {
-              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
-              | Labeled(_) => false
-              }
-            );
-          /* Statics has cast the rest to its type (partial_application): a
-             tuple, unless it is one argument without a label. */
-          let-unboxed rest =
-            is_alone
-              ? Unboxing.Matches([Grammar.Unlabeled(d2')])
-              : Unboxing.unbox(TupleEntriesN(n_left), d2');
-          let args =
-            List.map(d4s, ~f=arg =>
-              switch (Exp.deferral_number(TupleEntry.value(arg)), arg) {
-              | (None, _) => arg
-              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
-              | (Some(n), Labeled(_)) =>
-                TupleEntry.map(
-                  _ => TupleEntry.value(List.nth_exn(rest, n)),
-                  arg,
-                )
-              }
-            );
-          Step({
-            expr:
-              ap(
-                Forward,
-                d3,
-                /* A single argument is a tuple only if something is written
-                   for its label, as in f(_=1). */
-                switch (args) {
-                | [Unlabeled(d)] => d
-                | [Labeled(_)]
-                | []
-                | [_, _, ..._] => tuple_entries(args)
-                },
-              ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
-            kind: DeferredAp,
-            is_value: false,
-          });
+        | DeferredAp(d3, d4s) => apply_deferred(d3, d4s, d2')
         };
       };
     | Deferral(_) =>
@@ -1445,7 +1545,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints
@@ -1488,7 +1587,6 @@ let substituted_vars: step_kind => list(string) =
   | FixClosure
   | UpdateTest
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(_)
@@ -1547,7 +1645,6 @@ let stepper_justification: step_kind => string =
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => "ascription transition"
   | FixClosure => "fixpoint closure"
