@@ -10,7 +10,7 @@ let checks_in_seconds = (~well_typed=true, name, program: unit => Exp.t) =>
     () => {
       let exp = program();
       let t0 = Stdlib.Sys.time();
-      let s = statics(exp);
+      let s = statics_only(exp);
       let dt = Stdlib.Sys.time() -. t0;
       Alcotest.check(
         Alcotest.bool,

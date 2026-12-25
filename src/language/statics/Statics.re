@@ -388,12 +388,12 @@ and uexp_to_info_map =
        it: an item of a module that binds another number of types than its
        signature's line. */
     let m =
-      add_info(
+      Map.replace_exp(
         IdTagged.ids(wrapped),
-        InfoExp({
+        {
           ...info,
           marks: [],
-        }),
+        },
         m,
       );
     switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
@@ -408,10 +408,14 @@ and uexp_to_info_map =
         message: info.message,
       };
       let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
+      /* What is around this has the wrapper in it, with the names and the
+         probes that the wrapper has. */
       (
         {
           ...shown,
           elab_term: elab,
+          co_ctx: info.co_ctx,
+          probe_targets: info.probe_targets,
         },
         elab,
         m,
