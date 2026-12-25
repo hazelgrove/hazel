@@ -747,6 +747,19 @@ let persist = (state: state, ~spec: spec) => {
   };
 };
 
+/* What a student's export holds of saved work: the cells a student can edit,
+   and all else as the exercise has it. */
+let students_part = (saved: persistent_state, ~spec: spec): persistent_state => {
+  let editor = Editor.Model.mk(~root=Exp);
+  {
+    ...persist({ eds: map(spec, editor, editor) }, ~spec),
+    editors:
+      List.filter(saved.editors, ~f=((pos, _)) =>
+        is_editable(pos, ~instructor_mode=false)
+      ),
+  };
+};
+
 let unpersist =
     (
       {

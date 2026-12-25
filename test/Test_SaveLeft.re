@@ -96,13 +96,15 @@ let leaving_saves =
     check(bool, "the edit is stored", true, marked(exported(part)));
   });
 
+let exercise_after = i =>
+  exercise((i + 1) % List.length(ExerciseSettings.exercises));
+
 let leaving_an_exercise = kind => {
   let i = index_of_kind(kind);
-  let next = (i + 1) % List.length(ExerciseSettings.exercises);
   leaving_saves(
     ~mode=Exercises,
     ~enter=[exercise(i), answer(kind)],
-    ~leave=exercise(next),
+    ~leave=exercise_after(i),
     all =>
     all.exercise
   );
@@ -189,32 +191,41 @@ let export_saves_the_page =
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
+let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
+  switch (m.current.editors) {
+  | Scratch(m) => m
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("not in Scratch")
+  };
+
+let conversation = (m: History.Model.t): Agent.Model.t => {
+  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+  switch (List.nth_exn(scratchpads, current).kind) {
+  | Code({ agent, _ }) => agent
+  | Drv(_) => fail("a derivation slide has no conversation")
+  };
+};
+
+/* The mark, added to the conversation on screen */
+let say = (m: History.Model.t): History.Model.t => {
+  let chat_id = conversation(m).chat_system.current;
+  run(
+    m,
+    Editors(
+      Scratch(
+        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
+      ),
+    ),
+  );
+};
+
 /* Hiding the tab journals the page, but what is read back later (by an export,
    or on returning to a mode) is the store. */
 let hidden_tab_then_export =
   with_clean_store(() => {
-    let m = open_in(Scratch);
-    let chat_id =
-      switch (m.current.editors) {
-      | Scratch({ scratchpads, current }) =>
-        switch (List.nth_exn(scratchpads, current).kind) {
-        | Code({ agent, _ }) => agent.chat_system.current
-        | Drv(_) => fail("a derivation slide has no conversation")
-        }
-      | Documentation(_)
-      | Tutorial(_)
-      | Exercises(_)
-      | Config(_) => fail("not in Scratch")
-      };
-    let m =
-      run(
-        m,
-        Editors(
-          Scratch(
-            AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
-          ),
-        ),
-      );
+    let m = say(open_in(Scratch));
     HazelDB.kv_journal(() => Page.Store.save(m.current));
     Page.Store.save(m.current);
     check(
@@ -264,53 +275,82 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
-let code_exercise_stored = () =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code))
+let stored_exercise = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
   |> Option.value(~default="");
 
+/* An edit to each part of an exercise that only an instructor can edit. */
+let instructor_edits = () => {
+  let in_code = (pos): list(Page.Update.t) => [
+    MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
+    paste,
+  ];
+  let in_derivation = (pos): list(Page.Update.t) => [
+    MakeActive(Exercises(Derivation(InCell(pos, MainEditor)))),
+    paste,
+  ];
+  let goal =
+    switch (
+      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
+    ) {
+    | Derivation(spec) =>
+      DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
+    | Code(_)
+    | Theorem(_) => fail("not a derivation exercise")
+    };
+  let code = (a): list(Page.Update.t) => [
+    Editors(Exercises(Exercise(Instructor(a)))),
+  ];
+  let derivation = (a): list(Page.Update.t) => [
+    Editors(Exercises(Derivation(Instructor(a)))),
+  ];
+  [
+    ("prelude", `Code, in_code(Prelude)),
+    ("solution", `Code, in_code(CorrectImpl)),
+    ("hidden tests", `Code, in_code(HiddenTests)),
+    ("mutant", `Code, in_code(HiddenBugs(0))),
+    ("title", `Code, code(UpdateTitle(mark))),
+    ("prompt", `Code, code(UpdatePrompt(mark))),
+    ("derivation's prelude", `Derivation, in_derivation(Prelude)),
+    ("derivation's goal", `Derivation, in_derivation(goal)),
+    ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
+  ];
+};
+
 /* Passing through an exercise with instructor mode off keeps the instructor's
    edits to it, which a student's export does not hold. */
 let instructor_edits_survive_student_mode =
-  with_clean_store(() => {
-    let i = index_of_kind(`Code);
-    let cells: list(CodeExercise.pos) = [Prelude, CorrectImpl, HiddenTests];
+  with_clean_store(() =>
     List.iter(
-      cells,
-      ~f=pos => {
+      instructor_edits(),
+      ~f=((name, kind, edit)) => {
         HazelDB.kv_clear();
+        let i = index_of_kind(kind);
+        let pass_through = [exercise(i), exercise_after(i)];
+        let check = (what, expected, text) =>
+          check(bool, name ++ " " ++ what, expected, marked(text));
         let m =
           run_all(
             open_in(Exercises) |> instructor_mode(true),
-            [
-              exercise(i),
-              MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
-              paste,
-              exercise(i + 1),
-            ],
+            [exercise(i)] @ edit @ pass_through,
           );
         let _: History.Model.t =
-          run_all(
-            m |> instructor_mode(false),
-            [exercise(i), exercise(i + 1)],
-          );
-        check(bool, "stored", true, marked(code_exercise_stored()));
-        let exported_to_student =
-          ExercisesMode.Store.export(
-            ~settings=Language.CoreSettings.on,
-            ~instructor_mode=false,
-          );
-        check(bool, "not exported", false, marked(exported_to_student));
+          run_all(m |> instructor_mode(false), pass_through);
+        check("stored", true, stored_exercise(kind));
+        let export =
+          ExercisesMode.Store.export(~settings=Language.CoreSettings.on);
+        check("not in a student's", false, export(~instructor_mode=false));
+        check("in an instructor's", true, export(~instructor_mode=true));
         /* and after a reload, instructor mode shows it */
         let m = History.Model.load() |> instructor_mode(true);
-        let _: History.Model.t =
-          run_all(m, [exercise(i), exercise(i + 1)]);
-        check(bool, "still stored", true, marked(code_exercise_stored()));
+        let _: History.Model.t = run_all(m, pass_through);
+        check("still stored", true, stored_exercise(kind));
       },
-    );
-  });
+    )
+  );
 
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
