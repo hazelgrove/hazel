@@ -119,43 +119,44 @@ let pad_variant_ann =
 
 let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
-~f_typ=(cont, ty) => {
-    let current_ids = ty.annotation.ids;
-    let needed_ids = necessary_ids(ty);
-    let ids =
-      current_ids
-      @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
-          Id.mk()
-        );
-    let term: Typ.term =
-      switch (ty.term) {
-      | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
-      /* Only a sum has variants. */
-      | term => term
-      };
-    cont({
-      term,
-      annotation: {
-        ...ty.annotation,
-        ids,
+    ~f_typ=
+      (cont, ty) => {
+        let current_ids = ty.annotation.ids;
+        let needed_ids = necessary_ids(ty);
+        let ids =
+          current_ids
+          @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+              Id.mk()
+            );
+        let term: Typ.term =
+          switch (ty.term) {
+          | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
+          /* Only a sum has variants. */
+          | term => term
+          };
+        cont({
+          term,
+          annotation: {
+            ...ty.annotation,
+            ids,
+          },
+        });
       },
-    });
-  },
-      ~f_tpat=
-        (cont, tp) => {
-          let current_ids = tp.annotation.ids;
-          let needed_ids = necessary_tpat_ids(tp);
-          cont({
-            ...tp,
-            annotation: {
-              ...tp.annotation,
-              ids:
-                current_ids
-                @ List.init(
-                    max(0, needed_ids - List.length(current_ids)), ~f=_ =>
-                    Id.mk()
-                  ),
-            },
-          });
-        },
+    ~f_tpat=
+      (cont, tp) => {
+        let current_ids = tp.annotation.ids;
+        let needed_ids = necessary_tpat_ids(tp);
+        cont({
+          ...tp,
+          annotation: {
+            ...tp.annotation,
+            ids:
+              current_ids
+              @ List.init(
+                  max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+                  Id.mk()
+                ),
+          },
+        });
+      },
   );

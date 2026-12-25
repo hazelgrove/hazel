@@ -3433,9 +3433,7 @@ let hole_pieces =
     first
     @ List.concat(
         List.map2_exn(
-          PadIds.pad_ids(List.length(rest), ann.ids),
-          rest,
-          ~f=(id, seg) =>
+          PadIds.pad_ids(List.length(rest), ann.ids), rest, ~f=(id, seg) =>
           [op_tile(id, sort, op)] @ seg
         ),
       )
@@ -3446,8 +3444,7 @@ let hole_pieces =
       mk_form(~secondary, ~sort, Parens, rep_id, [x]),
     ]
   | (None, _)
-  | (Some(_), []) =>
-    join_hole_pieces(~secondary, ann.ids, pieces, segs)
+  | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };
 
