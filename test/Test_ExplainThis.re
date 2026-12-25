@@ -1034,6 +1034,18 @@ let labeled_entry_docs = () => {
     singleton_ap(~indicate=_ => None),
   );
 };
+let expand_arrow_fits_one_column = () => {
+  let font_metrics: Web.FontMetrics.t = {
+    row_height: 20.,
+    col_width: 9.,
+  };
+  Alcotest.(check(string))(
+    "arrow base is exactly one column wide",
+    "position: absolute; top: 20.000000px; border-left-width: 4.500000px; border-right-width: 4.500000px; border-top-width: 4.500000px;",
+    ET.expand_arrow_style(font_metrics),
+  );
+};
+
 /* An explanation spells a float as the editor does, so a small one isn't
    rounded to another float. */
 let float_spelling = () =>
@@ -1082,6 +1094,11 @@ let tests = (
       "A tuple pattern's or product type's = explains its labeled entry",
       `Quick,
       labeled_pat_and_typ_docs,
+    ),
+    Alcotest.test_case(
+      "expand arrow fits one column",
+      `Quick,
+      expand_arrow_fits_one_column,
     ),
     Alcotest.test_case("explanations spell floats in full", `Quick, () =>
       float_spelling()
