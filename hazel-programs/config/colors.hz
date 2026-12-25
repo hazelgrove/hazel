@@ -272,7 +272,7 @@ let light =
       `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
       `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
-      `string` = ^^color(Oklch(78., 0.18, 81.38)),
+      `string` = ^^color(Oklch(74., 0.18, 72.)),
       `error-1` = ^^color(Oklch(85., 0.1, 30.)),
       `error-2` = ^^color(Oklch(60., 0.3, 30.)),
       `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -405,7 +405,7 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
-      # the other schemes' hue, darker: theirs is too faint on white #
+      # the dark schemes' hue, darker: theirs is too faint on white #
       `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
