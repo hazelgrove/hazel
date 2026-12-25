@@ -318,6 +318,72 @@ let tests = (
       },
     ),
     test_case(
+      "a heading is drawn and counted as code writes its label",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            "let t = [(total=1, `unit price`=2, `let`=3)] in t",
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility,
+        };
+        let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
+        /* what is drawn as a label */
+        let drawn = ref([]);
+        let _ =
+          TableProj.M.view({
+            model,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                sort,
+                seg,
+              ) => {
+              if (Language.Sort.equal(sort, Label)) {
+                drawn := drawn^ @ [ProjectorInfo.utility.seg_to_string(seg)];
+              };
+              Virtual_dom.Vdom.Node.none;
+            },
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          });
+        let headings = ["total", "`unit price`", "`let`"];
+        check(list(string), "drawn", headings, drawn^);
+        /* Each column is as wide as its heading here, and has 3 of padding;
+           the frame has 4 */
+        let columns =
+          List.fold(headings, ~init=0, ~f=(n, h) =>
+            n + String.length(h) + 3
+          );
+        check(
+          int,
+          "reserved width",
+          columns + 4,
+          TableProj.M.placeholder(model, info).horizontal,
+        );
+      },
+    ),
+    test_case(
       "a column is as wide as its widest cell is when printed",
       `Quick,
       () => {
@@ -335,6 +401,7 @@ let tests = (
           "[A, Foo(1), Bar((1, 2))]",
           "[-1, -22]",
           "[(a=1, b=2), (a=1, b=22)]",
+          "[(averylongname=1, b=2), (a=1, b=22)]",
           "[1.5, 2., -10.25]",
           "[true, false]",
         ];
