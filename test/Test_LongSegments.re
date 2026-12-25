@@ -109,6 +109,41 @@ let tests = (
         },
       ),
     ),
+    safe("reassemble many incomplete tiles linearly", () => {
+      /* Many incomplete tiles (such as module members below an open form):
+         an O(n^2) reassemble stalls here; linear reassemble finishes in ms. */
+      let count = 2000;
+      let (form, sort) = Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+      let split_lets =
+        List.concat(
+          List.init(
+            count,
+            ~f=_ => {
+              let id = Id.mk();
+              let shards = Tile.split_shards(id, form, sort, [0, 1]);
+              [
+                Piece.Tile(List.nth_exn(shards, 0)),
+                tile(["a"]),
+                Piece.Tile(List.nth_exn(shards, 1)),
+                tile([";"]),
+              ];
+            },
+          ),
+        );
+      let t0 = Stdlib.Sys.time();
+      let reassembled = Segment.reassemble(split_lets);
+      let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+      Alcotest.(check(int))(
+        "pieces reassembled",
+        count * 2,
+        List.length(reassembled),
+      );
+      Alcotest.(check(bool))(
+        "linear reassemble under 2s",
+        true,
+        Float.(ms < 2000.),
+      );
+    }),
     safe(
       "siblings",
       on_each(

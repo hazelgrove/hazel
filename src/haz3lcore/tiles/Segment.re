@@ -1140,28 +1140,66 @@ let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
 let rec reassemble = (seg: t): t => {
-  /* [done_]: the segments before [seg], last one first */
-  let rec go = (done_: list(t), seg: t): t => {
-    let finish = () => List.concat(List.rev([seg, ...done_]));
-    switch (incomplete_tiles(seg)) {
-    | [] => List.is_empty(done_) ? seg : finish()
-    | [t, ..._] =>
-      switch (Aba.trim(split_by_matching(t.id, seg))) {
-      | None => finish()
-      | Some((seg_l, match, seg_r)) =>
-        let t = Tile.reassemble(match);
-        let children = List.map(~f=reassemble, t.children);
-        let children = inner_regrout(children);
-        let p =
-          Tile.to_piece({
-            ...t,
-            children,
-          });
-        go([[p], seg_l, ...done_], seg_r);
-      }
+  /* Record the last index of each incomplete tile id in one linear pass.
+     When none exist, the segment is already reassembled. */
+  let rec last_positions = (i, acc, seg) =>
+    switch (seg) {
+    | [] => acc
+    | [Piece.Tile(t), ...tl] when !Tile.is_complete(t) =>
+      last_positions(i + 1, Id.Map.set(acc, ~key=t.id, ~data=i), tl)
+    | [_, ...tl] => last_positions(i + 1, acc, tl)
     };
+  let last_pos = last_positions(0, Id.Map.empty, seg);
+  if (Id.Map.is_empty(last_pos)) {
+    seg;
+  } else {
+    /* Collect all pieces from [i + 1] through [end_i] inclusive, splitting
+       on [id] into an Aba of matching tiles and the gaps between them. */
+    let rec collect = (id, end_i, j, tiles_rev, segs_rev, cur_rev, seg) =>
+      switch (seg) {
+      | [] =>
+        failwith("Segment.reassemble: expected matching tile at last index")
+      | [Piece.Tile(t), ...tl] when t.id == id =>
+        let tiles_rev = [t, ...tiles_rev];
+        let segs_rev = [List.rev(cur_rev), ...segs_rev];
+        if (j >= end_i) {
+          (Aba.mk(List.rev(tiles_rev), List.rev(segs_rev)), tl);
+        } else {
+          collect(id, end_i, j + 1, tiles_rev, segs_rev, [], tl);
+        };
+      | [p, ...tl] =>
+        collect(id, end_i, j + 1, tiles_rev, segs_rev, [p, ...cur_rev], tl)
+      };
+    let rec go = (acc, i, seg) =>
+      switch (seg) {
+      | [] => List.rev(acc)
+      | [Piece.Tile(t) as p, ...tl] when !Tile.is_complete(t) =>
+        let end_i = Id.Map.find_exn(last_pos, t.id);
+        if (end_i == i) {
+          let p =
+            List.is_empty(t.children)
+              ? p
+              : Piece.Tile({
+                  ...t,
+                  children:
+                    List.map(~f=reassemble, t.children) |> inner_regrout,
+                });
+          go([p, ...acc], i + 1, tl);
+        } else {
+          let (match, rest) = collect(t.id, end_i, i + 1, [t], [], [], tl);
+          let t = Tile.reassemble(match);
+          let children = List.map(~f=reassemble, t.children) |> inner_regrout;
+          let p =
+            Piece.Tile({
+              ...t,
+              children,
+            });
+          go([p, ...acc], end_i + 1, rest);
+        };
+      | [p, ...tl] => go([p, ...acc], i + 1, tl)
+      };
+    go([], 0, seg);
   };
-  go([], seg);
 };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
