@@ -145,10 +145,9 @@ let rec find_hz = (dir: string): list(string) =>
   };
 
 /* Random windows of the corpus with a few characters deleted: the broken
-   text the load fallback actually sees. The load must match typing even
-   next to a stray comment delimiter, where whole-token insertion could
-   differ (about 1 in 12 windows). Skips when the corpus is out of reach
-   (sandboxed dune runtest). */
+   text the load fallback actually sees. The load must match typing on
+   them. Windows with a quote are skipped. Skips when the corpus is out of
+   reach (sandboxed dune runtest). */
 let corpus_windows_load_as_typed = () => {
   let files =
     ["hazel-programs", "../hazel-programs"]
