@@ -375,8 +375,12 @@ module Persist = {
       if (!unchanged && !(autosave && busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
         /* A journaled save is not in the store: the page may only have been
-           hidden, and what it holds then still has to be saved. */
-        if (! HazelDB.journaling^) {
+           hidden. Whatever it holds then has to be saved, also what was in the
+           store before, or a reload would bring the journaled one back. */
+        if (HazelDB.journaling^) {
+          Hashtbl.remove(last_saved_agent, agent_key_str);
+          Hashtbl.remove(last_agent_save_ts, agent_key_str);
+        } else {
           Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
           Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
         };
