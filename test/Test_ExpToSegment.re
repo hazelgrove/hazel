@@ -3691,6 +3691,10 @@ let operator_hole_operand_tests = {
           "fun x : (Int -> (fun y -> y)) -> x",
           "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
         ),
+        (
+          "fix x : (Int -> (fun y -> y)) -> 1",
+          "fix (x:Int -> fun y -> y) -> (1:Int -> fun y -> y):Int -> fun y -> y",
+        ),
       ],
       ~f=((text, expected)) =>
       prints_with_hole_as(
