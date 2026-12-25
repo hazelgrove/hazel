@@ -236,6 +236,46 @@ let should_hide_eval_obj =
     };
   };
 
+/* Whether the step at `d` puts something in place of a name that a derivation
+   term quotes. What is quoted has to be such a term by then: another expression
+   in its place would be an error for good, also one that still has steps. */
+let binds_quoted = (d: DHExp.t): bool => {
+  let quotes = (p, body) => {
+    let quoted = ref([]);
+    let f_exp = (continue, e: DHExp.t) => {
+      switch (e.term) {
+      | DrvQuote(drv, _) =>
+        quoted := DrvTermBase.Any.quoted_names(drv) @ quoted^
+      /* No other form quotes a name. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, body));
+    let has = (names, x) => List.mem(names, x, ~equal=String.equal);
+    switch (List.filter(Pat.bound_vars(p), ~f=has(quoted^))) {
+    | [] => false
+    | names => List.exists(names, ~f=has(Exp.free_vars(body)))
+    };
+  };
+  let rec is_quoting_function = (f: DHExp.t) =>
+    switch (DHExp.term_of(f)) {
+    | Fun(p, body, _, _) => quotes(p, body)
+    | Parens(f)
+    | Closure(_, f) => is_quoting_function(f)
+    /* No other form is applied by putting the argument in a body. */
+    | _ => false
+    };
+  switch (DHExp.term_of(d)) {
+  | Let(p, _, body) => quotes(p, body)
+  | Match(_, rules) =>
+    List.exists(rules, ~f=((p, body)) => quotes(p, body))
+  | Ap(_, f, _) => is_quoting_function(f)
+  /* A theorem binds a proof, and no other step binds a name of the user's. */
+  | _ => false
+  };
+};
+
 module Decompose = {
   module Result = {
     type t =
@@ -309,6 +349,7 @@ module Decompose = {
       | Constructor => r
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
+      | Step(_) when !List.is_empty(rq_steps) && binds_quoted(undo) => r
       | Step(s) =>
         let is_early = !List.is_empty(rq_steps);
         Result.Step([

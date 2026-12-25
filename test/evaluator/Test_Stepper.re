@@ -359,5 +359,56 @@ let tests = (
         },
       )
     ),
+    /* Otherwise the unfinished definition is no derivation term, for good. */
+    test_case(
+      "What is quoted is bound only once it has a value",
+      `Quick,
+      () => {
+        let rec go = (choose, fuel, exp) =>
+          switch (fuel > 0 ? single_step(~choose, exp) : None) {
+          | Some(exp) => go(choose, fuel - 1, exp)
+          | None => exp
+          };
+        List.iter(
+          [
+            (
+              "let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end in of_alfa_exp $x + 1 end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "(fun $x -> of_alfa_exp $x + 1 end)(if true then of_alfa_exp 2 end else of_alfa_exp 3 end)",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "let f = fun $x -> of_alfa_exp $x + 1 end in f(f(of_alfa_exp 2 end))",
+              "of_alfa_exp 2 + 1 + 1 end",
+            ),
+            (
+              "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            /* What does not quote it can be bound before. */
+            ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
+          ],
+          ~f=((src, expected)) => {
+            let elaborated = elaborate(parse_exp(src));
+            check(
+              dhexp_typ,
+              src,
+              parse_exp(expected),
+              evaluate(elaborated),
+            );
+            List.iter([List.hd, List.last], ~f=choose =>
+              check(
+                dhexp_typ,
+                src,
+                parse_exp(expected),
+                go(choose, 100, elaborated),
+              )
+            );
+          },
+        );
+      },
+    ),
   ],
 );
