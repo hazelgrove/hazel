@@ -166,7 +166,8 @@ module M: Projector = {
     switch (html_of(info)) {
     | None => View.mk(Node.none)
     | Some(html) =>
-      let refuse = why => local(Refused("The msg wrote nothing: " ++ why));
+      let refuse = why =>
+        local(Refused("The handler put nothing in the program: " ++ why));
       let inject = msg =>
         switch (commit(msg, html)) {
         | Ok(new_html) =>
