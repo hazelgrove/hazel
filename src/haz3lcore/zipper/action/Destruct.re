@@ -238,7 +238,6 @@ let destroy_line_selection = (z: t, ~root): t =>
  * by token, stopping at a multiline comment that ends on this row, then
  * delete that comment's part of the row, keeping its closing delimiter. */
 let delete_to_line_start = (z: t, ~root): option(t) => {
-  let z = Move.unselect_at_focus(z);
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
@@ -276,9 +275,8 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
 
 let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
-  Grout.suppressed_space := None;
   /* a projector is taken away by backspace right after it, not by deleting
-     what is selected or what comes next */
+     what comes next */
   let right_after_left_neighbor =
     switch (chunk) {
     | ByChar
@@ -287,13 +285,9 @@ let go_local =
     | ByToken => true
     };
   let stripped =
-    d == Left && Selection.is_empty(z.selection) && right_after_left_neighbor
-      ? Triggers.destruct(z) : None;
+    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
-  /* a selection is what gets deleted, whatever the chunk */
-  | None when !Selection.is_empty(z.selection) =>
-    destruct_with_cleanup(d, z, ~root)
   | None =>
     switch (chunk) {
     /* BySmart is only meaningful for selection; destruct treats it as ByChar */
@@ -338,9 +332,15 @@ let go_local =
   };
 };
 
-let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
+let go = (destruct: Action.destruct, z: t, ~root): option(t) => {
+  Grout.suppressed_space := None;
   switch (destruct) {
+  /* a selection is what gets deleted, by every key */
+  | Local(d, _)
+  | Line(d) when !Selection.is_empty(z.selection) =>
+    destruct_with_cleanup(d, z, ~root)
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };
+};

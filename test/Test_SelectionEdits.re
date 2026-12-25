@@ -2,8 +2,8 @@ open Haz3lcore;
 
 /* What holds after any edits, with projectors and selections among them:
    - a caret inside a token lies inside one that is there;
-   - deleting a selection gives the same text in either direction and by any
-     chunk, as it deletes exactly the selection;
+   - deleting a selection gives the same text by every key, as it deletes
+     exactly the selection;
    - only backspace right after a projector takes it away.
 
    Known faults that this leaves out:
@@ -44,11 +44,12 @@ let caret_fault = (z: Zipper.t): option(string) =>
    direction. */
 let text = z => Test_RoundtripFuzz.print_g(Zipper.unselect_and_zip(z));
 
-/* With something selected, Cut and every deletion delete just that. */
 let deletions = [
   Action.Cut,
   ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
 ];
+/* With something selected, Cut and every deletion delete just that. */
+let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
 let unselecting: list(Action.t) = [
   Unselect,
   Project(SetIndicated(Specific(Fold))),
@@ -60,12 +61,15 @@ let faults = (z: Zipper.t): list(string) => {
   let next = List.map(~f=a => (a, Test_RoundtripFuzz.apply(z, a)));
   let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
   let caret_faults =
-    List.filter_map(next(unselecting @ deletions), ~f=((a, z)) =>
+    List.filter_map(
+      next(unselecting @ (selected ? selection_deletions : deletions)),
+      ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
   let selection_faults =
     if (selected) {
-      let texts = List.map(next(deletions), ~f=((a, z)) => (a, text(z)));
+      let texts =
+        List.map(next(selection_deletions), ~f=((a, z)) => (a, text(z)));
       let (_, expected) = List.hd_exn(texts);
       List.filter(texts, ~f=((_, t)) => !String.equal(t, expected))
       |> List.map(~f=((a, t)) =>
@@ -78,7 +82,7 @@ let faults = (z: Zipper.t): list(string) => {
      token is left out, see above. */
   let keeps_projector: list(Action.t) =
     if (selected) {
-      deletions;
+      selection_deletions;
     } else {
       Option.is_some(inner_caret(z))
         ? [
