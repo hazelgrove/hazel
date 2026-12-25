@@ -105,7 +105,8 @@ let known: list(exception_) = {
   List.concat([
     /* Evaluator.eval_5_state_merge adds the cache entries of each expression
        to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it. */
+       again at every level it is nested, and a let's body is nested in it, as
+       an if's else is. */
     hold(
       2.,
       Eval,
@@ -117,6 +118,7 @@ let known: list(exception_) = {
         "nested parens",
         "nested annotated lets",
         "nested labeled arguments",
+        "else ifs to a constructor",
       ],
     ),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,

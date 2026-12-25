@@ -152,3 +152,8 @@ let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:
   (~inferred_label: option(string), Info.pat, Map.t) => (Info.pat, Map.t);
+/* What [ty] says of the value of each of these entries of a tuple, which come
+   with the labels inferred for them: `?` where it is no tuple of this size, or
+   has another label there. */
+let types_at_entries:
+  (Ctx.t, Typ.t, list((option(string), TupleEntry.t('e)))) => list(Typ.t);
