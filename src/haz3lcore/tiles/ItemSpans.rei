@@ -14,8 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   The rest (levels from [top] down, [Read], [separators]) is for the parse and
-   the layout by items, which are to come; until then only tests read it. */
+   The rest (levels from [top] down, [Read], [separators]) is what the parse and
+   the layout by items call, the next part of this work (#2937); until then only
+   tests read it. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -38,17 +39,11 @@ type span = {
      item is its slice's */
   lo: int,
   hi: int,
-  /* the item without edge whitespace or its `;`: what a cell holds */
+  /* the item without edge whitespace or its `;` */
   core: (int, int),
-  /* its place by line, (lo, term, hi): from its first line's start, with
-     that line's indentation and the comment lines directly above it,
-     through the last linebreak after its terminator and what shares that
-     line (from its first piece of content when it shares its first line).
-     [term]: its terminator's end (its `in` or `;`, or the hole the parser
-     leaves after a module's last `;`), else its content's */
-  slot: (int, int, int),
-  /* the slot's [lo, hi) when it is whole lines; None when it shares a
-     line */
+  /* its lines [lo, hi), None when it shares one: from its first line's
+     start, with that line's indentation and the comment lines directly above
+     it, through the last linebreak after its end and what shares that line */
   lines: option((int, int)),
   /* the indentation of the line its core starts on */
   base_col: int,
@@ -94,9 +89,6 @@ type level = {
   /* the level starts / ends a line */
   bol: bool,
   eol: bool,
-  /* where pieces[0] sits in the segment holding the level: 0 but for a
-     let chain or a member's body run, which lie in their member level */
-  offset: int,
 };
 
 /* the ids of a member level's separators */
@@ -110,11 +102,8 @@ let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
-/* the span's pieces [lo, hi) */
-let slice: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
-let slices: level => list(Segment.t);
 /* a lone module literal item: its member slices, the item with a new
    member list in their place, and the level of the members' first line,
    the item starting at [line] */

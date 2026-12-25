@@ -1755,28 +1755,20 @@ let top_items = (seg: t): list(t) => {
 /* restore piece identity after a whole-segment rebuild: a rebuilt piece
    equal to [old]'s same-id piece becomes that old object. remold/regrout
    re-mint every piece, which would make pointer-keyed incremental layers
-   O(program). also returns the unrestored (new or changed) ids: the
-   dirty set for sparse regrout */
-let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
+   O(program) */
+let restore_identity = (old: t, neu: t): t =>
   if (phys_equal(old, neu)) {
-    (neu, Id.Set.empty);
+    neu;
   } else {
     let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
     List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
-    let dirty = ref(Id.Set.empty);
-    let restored =
-      List.map(
-        ~f=
-          p =>
-            switch (Hashtbl.find(tbl, Piece.id(p))) {
-            | Some(o) when phys_equal(o, p) || Poly.equal(o, p) => o
-            | _ =>
-              dirty := Id.Set.add(dirty^, Piece.id(p));
-              p;
-            },
-        neu,
-      );
-    (restored, dirty^);
+    List.map(neu, ~f=p =>
+      switch (Hashtbl.find(tbl, Piece.id(p))) {
+      | Some(o) when Poly.equal(o, p) => o
+      | Some(_)
+      | None => p
+      }
+    );
   };
 
 /* Secondary collection for outer secondary model.

@@ -69,9 +69,8 @@ let is_in_tile: Piece.t => bool;
 /* the sort at which a program with that root sort is read */
 let root_sort: Sort.t => Sort.t;
 let top_items: t => list(t);
-/* the new segment with the old one's pieces where they are equal, and the
-   ids of the rest */
-let restore_identity_dirty: (t, t) => (t, Util.Id.Set.t);
+/* the new segment with the old one's pieces where they are equal */
+let restore_identity: (t, t) => t;
 /* whether the second, the first remolded, has the same tiles */
 let same_tiles: (t, t) => bool;
 let map_deep: (t => t, Piece.segment) => t;

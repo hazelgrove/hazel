@@ -40,17 +40,11 @@ type span = {
      item is its slice's */
   lo: int,
   hi: int,
-  /* the item without edge whitespace or its `;`: what a cell holds */
+  /* the item without edge whitespace or its `;` */
   core: (int, int),
-  /* its place by line, (lo, term, hi): from its first line's start, with
-     that line's indentation and the comment lines directly above it,
-     through the last linebreak after its terminator and what shares that
-     line (from its first piece of content when it shares its first line).
-     [term]: its terminator's end (its `in` or `;`, or the hole the parser
-     leaves after a module's last `;`), else its content's */
-  slot: (int, int, int),
-  /* the slot's [lo, hi) when it is whole lines; None when it shares a
-     line */
+  /* its lines [lo, hi), None when it shares one: from its first line's
+     start, with that line's indentation and the comment lines directly above
+     it, through the last linebreak after its end and what shares that line */
   lines: option((int, int)),
   /* the indentation of the line its core starts on */
   base_col: int,
@@ -96,9 +90,6 @@ type level = {
   /* the level starts / ends a line */
   bol: bool,
   eol: bool,
-  /* where pieces[0] sits in the segment holding the level: 0 but for a
-     let chain or a member's body run, which lie in their member level */
-  offset: int,
 };
 
 let is_ws = (p: Piece.t): bool =>
@@ -578,7 +569,6 @@ let build =
       ~bol: bool,
       ~eol: bool,
       ~indent: option(int),
-      ~offset: int,
       seg: Segment.t,
     )
     : level => {
@@ -593,9 +583,9 @@ let build =
       i < r.r_stop && Piece.is_secondary(arr[i]) ? go(i + 1) : i;
     go(r.r_start);
   };
-  /* trailing comments are trivia of the item before; so, at a Mod level,
-     is the hole the parser leaves after a last `;`, which then ends that
-     member's terminator */
+  /* trailing comments are trivia of the item before; so, at a Mod level, is
+     the hole the parser leaves after a last `;`, which then ends that
+     member */
   let hole_only = (r: raw) => {
     let rec go = (i, found) =>
       i >= r.r_stop
@@ -618,7 +608,6 @@ let build =
       (n - 1, None);
     } else if (Sort.equal(sort, Sort.Mod)) {
       switch (hole_only(raws[n - 1])) {
-      | Some(_) when n == 1 => (0, None)
       | Some(g) => (n - 1, Some(g))
       | None => (n, None)
       };
@@ -666,8 +655,7 @@ let build =
           | (Def | Use, None, None)
           | (Stmt | Tail, _, None) => Piece.id(arr[f])
           };
-        /* the slot's start: its first line's, with the comment lines
-           directly above */
+        /* its first line's start, with the comment lines directly above */
         let rec back_spaces = i =>
           i > floor^ && Piece.is_space(arr[i - 1]) ? back_spaces(i - 1) : i;
         let i = back_spaces(f);
@@ -683,10 +671,11 @@ let build =
             seen && line_start(j) ? attach(j) : lo;
           };
         let lo = line_start(i) ? attach(i) : f;
-        let term =
+        let end_ =
           switch (hole) {
           | Some(g) when last => g + 1
-          | _ =>
+          | Some(_)
+          | None =>
             let rec back = i =>
               i > f && Piece.is_secondary(arr[i - 1]) ? back(i - 1) : i;
             back(r.r_stop);
@@ -696,7 +685,7 @@ let build =
         let rec same_line = i =>
           i < len && (Piece.is_space(arr[i]) || is_comment(arr[i]))
             ? same_line(i + 1) : i;
-        let s = same_line(term);
+        let s = same_line(end_);
         let hi =
           if (s < len && Piece.is_linebreak(arr[s])) {
             let rec through = (i, at) =>
@@ -729,7 +718,6 @@ let build =
           lo: k == 0 ? 0 : raws[k - 1].r_cut,
           hi: last ? len : r.r_cut,
           core: (c0, c1),
-          slot: (lo, term, hi),
           lines,
           base_col,
           body,
@@ -753,7 +741,6 @@ let build =
     line,
     bol,
     eol,
-    offset,
   };
 };
 
@@ -772,7 +759,6 @@ let built = ref(0);
 let memo =
     (
       key: key,
-      ~offset=0,
       ~indent: option(int),
       ~line: option(int),
       ~bol: bool,
@@ -785,7 +771,6 @@ let memo =
   | Some(lv)
       when
         Segment.ptr_eq(lv.seg, seg)
-        && lv.offset == offset
         && Option.for_all(indent, ~f=n => lv.indent == n)
         && Option.equal(Int.equal, lv.line, line)
         && Bool.equal(lv.bol, bol)
@@ -815,16 +800,7 @@ let top = (~ends=Written, ~root: Sort.t, seg: Segment.t): level => {
     ~eol=true,
     seg,
     () =>
-    build(
-      ~ends,
-      ~sort,
-      ~owner=Top,
-      ~bol=true,
-      ~eol=true,
-      ~indent=None,
-      ~offset=0,
-      seg,
-    )
+    build(~ends, ~sort, ~owner=Top, ~bol=true, ~eol=true, ~indent=None, seg)
   );
 };
 
@@ -921,7 +897,6 @@ let members = (lv: level, k: int): option(level) =>
             ~bol=false,
             ~eol=false,
             ~indent=Some(indent),
-            ~offset=0,
             seg,
           )
         ),
@@ -945,15 +920,7 @@ let chain = (lv: level, k: int): option(level) => {
     let seg = Array.to_list(Array.sub(arr, ~pos=c0, ~len=c1 - c0));
     let line = Some(MemberLines.level_at(~line=lv.line, arr, c0));
     Some(
-      memo(
-        KChain(lv.ends, sp.anchor),
-        ~offset=c0,
-        ~indent,
-        ~line,
-        ~bol,
-        ~eol,
-        seg,
-        () =>
+      memo(KChain(lv.ends, sp.anchor), ~indent, ~line, ~bol, ~eol, seg, () =>
         build(
           ~ends=lv.ends,
           ~line,
@@ -962,7 +929,6 @@ let chain = (lv: level, k: int): option(level) => {
           ~bol,
           ~eol,
           ~indent,
-          ~offset=c0,
           seg,
         )
       ),
@@ -1005,7 +971,6 @@ let module_item =
       ~bol=true,
       ~eol=true,
       ~indent=None,
-      ~offset=0,
       item,
     );
   switch (lv.spans) {
@@ -1021,7 +986,6 @@ let module_item =
                 ~bol=false,
                 ~eol=false,
                 ~indent=Some(0),
-                ~offset=0,
                 List.hd_exn(brace.children),
               );
             let put = (seg: Segment.t): Segment.t => {
@@ -1056,7 +1020,6 @@ let chain_item =
       ~bol=true,
       ~eol=true,
       ~indent=None,
-      ~offset=0,
       item,
     );
   switch (lv.spans) {
@@ -1071,7 +1034,6 @@ let chain_item =
         ~bol=false,
         ~eol=false,
         ~indent=Some(0),
-        ~offset=c0,
         sub(c0, c1),
       );
     let (pre, post) = (sub(0, c0), sub(c1, Array.length(lv.pieces)));

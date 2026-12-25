@@ -3023,7 +3023,7 @@ let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
       let r =
         switch (last, remolded(~sort, item)) {
         | (Some((_, Some(old))), Some(neu)) =>
-          Some(fst(Segment.restore_identity_dirty(old, neu)))
+          Some(Segment.restore_identity(old, neu))
         | (_, r) => r
         };
       Swept.replace(remold_cache, key, (item, r));
