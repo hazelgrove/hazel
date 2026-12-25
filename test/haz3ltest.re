@@ -152,7 +152,11 @@ let suites =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
+    @ [
+      Test_SettingsPanel.tests,
+      Test_SidebarDefaults.tests,
+      Test_LineNumbers.tests,
+    ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [
