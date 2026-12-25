@@ -31,7 +31,7 @@ type select =
   | All
   | PointToPoint((Util.Point.t, Util.Point.t))
   | Resize(move)
-  | Smart(int)
+  | Smart(int, Util.Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -39,7 +39,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Util.Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int)
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

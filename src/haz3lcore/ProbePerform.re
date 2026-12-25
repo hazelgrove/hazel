@@ -103,6 +103,29 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
+/* A saved program can have a probe on a labeled entry: put it on the value. */
+let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  List.fold_left(
+    ~f=
+      (z, (id, entry)) => {
+        let value_id = ProbeTargets.entry_to_value(id, info_map);
+        Id.equal(id, value_id)
+          ? z
+          : Zipper.update_manuals(
+              manuals =>
+                List.Assoc.add(
+                  List.Assoc.remove(manuals, id, ~equal=Id.equal),
+                  value_id,
+                  entry,
+                  ~equal=Id.equal,
+                ),
+              z,
+            );
+      },
+    ~init=z,
+    z.refractors.manuals,
+  );
+
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
   let row_to_probes =
@@ -611,11 +634,13 @@ let step_into_call_stack =
   /* Schedule focus back to the main editor after render */
   FocusEffect.schedule_editor();
 
-  Move.jump_to_id_indicated(z, jump_target);
+  Move.jump_to_tile(z, jump_target);
 };
 
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  Info.is_typable_term(
+    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
+  );
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
@@ -684,6 +709,21 @@ let remove_statics_at =
   );
 };
 
+/* The term a toggle acts on: the selected one, and else the indicated one.
+   No position indicates the + of n+m, so it has to be selected. */
+let toggle_target =
+    (~syntax: CachedSyntax.t, z: Zipper.t): option((Id.t, Zipper.t)) =>
+  switch (z.selection.content) {
+  | [] => Indicated.index(z) |> Option.map(~f=id => (id, z))
+  | [_, ..._] as selected =>
+    TermData.get_root_id_using_ranges(
+      selected,
+      syntax.term_data,
+      syntax.measured,
+    )
+    |> Option.map(~f=id => (id, Zipper.unselect(z)))
+  };
+
 let go =
     (
       ~statics as { info_map, _ }: CachedStatics.t,
@@ -694,25 +734,9 @@ let go =
     : Zipper.t =>
   switch (a) {
   | ToggleManual =>
-    switch (z.selection.content) {
-    | [] =>
-      switch (Indicated.index(z)) {
-      | None => z
-      | Some(id) => toggle_probe(~syntax, id, ~info_map, z)
-      }
-    | _ =>
-      switch (
-        TermData.get_root_id_using_ranges(
-          z.selection.content,
-          syntax.term_data,
-          syntax.measured,
-        )
-      ) {
-      | Some(id) =>
-        let z = Zipper.unselect(z);
-        toggle_probe(~syntax, id, ~info_map, z);
-      | None => z
-      }
+    switch (toggle_target(~syntax, z)) {
+    | Some((id, z)) => toggle_probe(~syntax, id, ~info_map, z)
+    | None => z
     }
   | ToggleAuto =>
     switch (Indicated.index(z)) {
@@ -720,8 +744,8 @@ let go =
     | None => z
     }
   | ToggleStatics =>
-    switch (Indicated.index(z)) {
-    | Some(id) => toggle_statics(~syntax, id, info_map, z)
+    switch (toggle_target(~syntax, z)) {
+    | Some((id, z)) => toggle_statics(~syntax, id, info_map, z)
     | None => z
     }
   | StepInto(call_stack, frame) =>
@@ -740,7 +764,7 @@ let go =
       };
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
-    SampleFocusPerform.toggle_pin_call(z, call_stack, None);
+    SampleFocusPerform.toggle_pin_call(z, call_stack);
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
