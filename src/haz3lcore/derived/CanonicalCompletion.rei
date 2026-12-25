@@ -36,6 +36,9 @@ type opener_action =
 let partition_segment:
   (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
   list((Segment.t, list(Tile.t)));
+/* Whether a line that starts with the segment goes on with the partition before
+   it, whose unfinished tiles these are, whatever its indentation. */
+let continuation_line: (list(Tile.t), Segment.t) => bool;
 type trailing_site =
   | TrailWitness(int)
   | TrailJunction(int);
