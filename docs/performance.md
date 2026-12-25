@@ -274,7 +274,8 @@ and not compared.
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
-harnesses may then differ in what they measure). If that does not build
+harnesses may then differ in what they measure, and an older base harness
+without `static_errors` leaves the guard above off). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
 Only the first of these two turns the check red.
