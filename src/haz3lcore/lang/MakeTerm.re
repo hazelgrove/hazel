@@ -384,6 +384,13 @@ let hosted_exp = (e: Exp.t): Any.t =>
  * forms, but this targeted fix avoids that complexity. */
 let adopted_ids: ref(list(Id.t)) = ref([]);
 
+/* A tuple owns its entries' `=` tiles, as it owns its commas */
+let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
+  let eq_ids = TupleEntry.eq_ids(entries);
+  map := TermMap.set_all(eq_ids, tuple, map^);
+  adopted_ids := eq_ids @ adopted_ids^;
+};
+
 /* Strip a projector from a segment and log it in the map */
 let log_projector = (pr: Base.projector): unit => {
   projectors := Id.Map.set(projectors^, ~key=pr.id, ~data=pr);
@@ -424,25 +431,38 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
          unwrap the TypTuple back to a `Prod` so the payload is a regular
          tuple type, with its labeled entries. A payload defers nothing, so
          a `_` in it is an invalid type again. */
-      let u =
-        TypDeferral.map_slots(u, ~f=slot =>
-          if (TypDeferral.is_deferral(slot)) {
-            let slot: Typ.t = {
-              ...slot,
-              term: Unknown(Hole(Invalid(Token.wild))),
-            };
-            map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-            slot;
-          } else {
-            slot;
-          }
-        );
+      let rec undefer_slot = (slot: Typ.t): Typ.t =>
+        switch (slot.term) {
+        | Deferral =>
+          let slot: Typ.t = {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        | Projector(pr, inner) =>
+          let inner = undefer_slot(inner);
+          let slot: Typ.t = {
+            ...slot,
+            term: Projector(pr, inner),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+        | _ => slot
+        };
+      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
       let payload: Typ.t =
         switch (TypDeferral.group(u)) {
-        | Some(ts) => {
-            term: Prod(List.map(~f=Typ.entry_of_arg, ts)),
+        | Some(ts) =>
+          let entries = List.map(~f=Typ.entry_of_arg, ts);
+          let payload: Typ.t = {
+            term: Prod(entries),
             annotation: u.annotation,
-          }
+          };
+          map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
+          own_eq_tiles(entries, Typ(payload));
+          payload;
         | None => u
         };
       Variant(
@@ -493,10 +513,31 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
    parentheses, which are kept. Any other tpat is returned unchanged. */
 /* A tpat `MultiHole` is a comma list only if its root tile is a comma:
    a concave grout (`a ⧖ b`, or juxtaposed `a b` in the editor) gives a
-   `MultiHole` of the same shape, which must stay a hole. */
+   `MultiHole` of the same shape, which must stay a hole. A projector on
+   a `TPat` has no term node of its own (`ProjWrap`), so its id stands in
+   for the folded segment and we unwrap it to inspect the inner root. */
+let rec is_comma_piece = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(_) => Piece.is_comma(p)
+  | Projector({ syntax, _ }) =>
+    let seg = Piece.unparenthesize(syntax);
+    switch (Segment.skel(seg)) {
+    | Bin(_, root, _)
+    | Op(root) =>
+      switch (List.nth(seg, Aba.first_a(root))) {
+      | Some(inner) => is_comma_piece(inner)
+      | None => false
+      }
+    | Pre(_)
+    | Post(_) => false
+    };
+  | Grout(_)
+  | Secondary(_) => false
+  };
+
 let is_comma_tpat_list = (tp: TPat.t): bool =>
   switch (TermData.root_piece(IdTagged.rep_id(tp), term_data^)) {
-  | Some(p) => Piece.is_comma(p)
+  | Some(p) => is_comma_piece(p)
   | None => false
   };
 
@@ -616,13 +657,6 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
-/* A tuple owns its entries' `=` tiles, as it owns its commas */
-let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
-  let eq_ids = TupleEntry.eq_ids(entries);
-  map := TermMap.set_all(eq_ids, tuple, map^);
-  adopted_ids := eq_ids @ adopted_ids^;
-};
-
 /* What the comma case made a labeled entry is a singleton tuple again where
    the commas make no tuple: an element of a list literal, as in [l=32, 1],
    or an argument of a type application, as in T(a=Int, b) */
@@ -658,30 +692,40 @@ let typ_args = (arg: Typ.t): Typ.t =>
         ~tuple=(entries): Typ.term => Prod(entries),
         ~any=ty => Typ(ty),
       );
-    {
+    let args: Typ.t = {
       term: TypTuple(List.map(~f=arg_of_entry, entries)),
       annotation: arg.annotation,
     };
+    map := TermMap.set_all(IdTagged.ids(args), Typ(args), map^);
+    args;
   | None => arg
   };
 
 /* The argument of `T(…)`, with each slot written `_` deferred. A `_` is read
    before what it stands in, as the invalid type it is anywhere else. */
-let typ_param_args = (arg: Typ.t): Typ.t =>
-  typ_args(arg)
-  |> TypDeferral.map_slots(~f=slot =>
-       switch (slot.term) {
-       | Unknown(Hole(Invalid(t))) when Token.is_wild(t) =>
-         let slot: Typ.t = {
-           ...slot,
-           term: Deferral,
-         };
-         map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-         slot;
-       /* Only a `_` by itself is deferred: see TypDeferral.is_deferral. */
-       | _ => slot
-       }
-     );
+let typ_param_args = (arg: Typ.t): Typ.t => {
+  let rec defer_slot = (slot: Typ.t): Typ.t =>
+    switch (slot.term) {
+    | Unknown(Hole(Invalid(t))) when Token.is_wild(t) =>
+      let slot: Typ.t = {
+        ...slot,
+        term: Deferral,
+      };
+      map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+      slot;
+    | Projector(pr, inner) =>
+      let inner = defer_slot(inner);
+      let slot: Typ.t = {
+        ...slot,
+        term: Projector(pr, inner),
+      };
+      map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+      slot;
+    /* Only a `_` by itself (possibly folded) is deferred: see TypDeferral.is_deferral. */
+    | _ => slot
+    };
+  typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
+};
 
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {

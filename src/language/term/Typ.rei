@@ -378,6 +378,14 @@ let beta: (t, t) => option(t);
    family's application stay as they are. */
 let apply_written_abs: t => t;
 
+/* What a type application is of, under all its arguments, and these, the first
+   given first: `T` and `[(a, b), c]` for `T(a, b)(c)`, with argument groups
+   whole. A type that is no application is its own head. Parentheses and folds
+   around a callee are looked through. */
+let head_and_args: t => (t, list(t));
+/* The head alone. */
+let callee: t => t;
+
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 
@@ -408,6 +416,8 @@ let equal_with_annotations: (t, t) => bool;
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
+
+let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 
 /* The type of a tuple of the first product extended with one of the second.
    None if it is not known: an open entry (is_open_entry) may have a label of
@@ -560,6 +570,12 @@ let is_syn_plus: t => bool;
 let is_arrow_like: t => bool;
 
 let pretty_print_tvar: TPat.t => string;
+
+/* A type statics worked out, ready to be shown to a reader. It tells an
+   entry that takes no label, `(?)`, from one that may still get one, `?`; no
+   reader can, so here both are `?`. Only for showing: read back, `((?), Int)`
+   would be `(?, Int)`. */
+let as_shown: t => t;
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */

@@ -1683,14 +1683,14 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];

@@ -118,20 +118,42 @@ module Map = {
      enclosing `ProdProjection`'s carrier — so we need the map to
      walk to it. Other forms route through the pure
      `Info.get_binding_site`. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+  let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (Info.get_binding_site(info)) {
     | Some(_) as b => b
     | None => label_binding_site(m, info)
     };
 
+  /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
+     of its label: at the label, the caret indicates the projection. */
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (info) {
+    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+      Option.bind(
+        lookup(Label.rep_id(label), m),
+        ~f=own_binding_site_of(m),
+      )
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => own_binding_site_of(m, info)
+    };
+
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
-     itself. Deduplication is handled by accumulating into an `Id.Set`. */
+     itself. Of a projected type only the label is one, not the projection.
+     Deduplication is handled by accumulating into an `Id.Set`. */
   let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
     Id.Map.fold(
       m,
       ~init=Id.Set.singleton(binding_id),
       ~f=(~key as id, ~data as info, acc) =>
-      switch (binding_site_of(m, info)) {
+      switch (own_binding_site_of(m, info)) {
       | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
       | _ => acc
       }
@@ -205,6 +227,14 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(InfoTyp(info)) => Some(info)
     | _ => None
+    };
+
+  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
+    switch (lookup_typ(Typ.rep_id(ty), m)) {
+    | Some({ user_term, typ_kind, _ }) when phys_equal(user_term, ty) =>
+      Some(typ_kind)
+    | Some(_)
+    | None => None
     };
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
@@ -1041,6 +1071,8 @@ let rec ascribe_argument =
     let (term, rewrap) = Exp.unwrap(d);
     let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
     switch (term, entries(t), entries(ty_in)) {
+    | (Parens(inner), _, _) =>
+      Parens(ascribe_argument(ctx, inner, t, ty_in)) |> rewrap
     | (Tuple(es), Entries(ts), Entries(tys))
         when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
       let tys =
@@ -1169,16 +1201,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
 let fold_patterns_with_modes =
     (
       ~analyze:
-         (
-           ~ctx: Ctx.t,
-           ~ana: Typ.t,
-           ~duplicate_bindings: list(string),
-           Pat.t,
-           Map.t
-         ) =>
-         (Info.pat, Pat.t, Map.t),
+         (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
       ~ctx: Ctx.t,
-      ~duplicate_bindings=[],
       ps: list(Pat.t),
       modes,
       m,
@@ -1186,7 +1210,7 @@ let fold_patterns_with_modes =
   List.fold2_exn(
     ~f=
       ((ctx, tys, cons, m, infos, elabs), p, ana) =>
-        analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
+        analyze(~ctx, ~ana, p, m)
         |> (
           ((info, elab, m)) => (
             info.ctx,

@@ -91,7 +91,7 @@ not free of JS dependencies.
   `FastParse` is a linear-time path for large inserts that goes through
   `menhirParser`.
 - **`lang/`**: from segments to terms. `Form` lists every syntactic form,
-  `Precedence` the operator precedences, and `MakeTerm` builds `Exp.t` (and the
+  `Precedence` (from the language library) the operator precedences, and `MakeTerm` builds `Exp.t` (and the
   other sorts) from a segment, assigning tile ids to term ids.
 - **`derived/`**: values computed from the zipper and cached between frames.
   `CachedStatics` runs `MakeTerm` and `Statics.mk` and stores the term,

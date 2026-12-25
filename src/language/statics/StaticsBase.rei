@@ -23,6 +23,11 @@ module Map: {
   let lookup_exp: (Id.t, t) => option(Info.exp);
   let lookup_pat: (Id.t, t) => option(Info.pat);
   let lookup_typ: (Id.t, t) => option(Info.typ);
+
+  /* The kind recorded of this very type, not of another with its id: a type
+     made from a written one, by reducing it or renaming in it, can keep its
+     ids. */
+  let kind_of: (t, Typ.t) => option(TypKind.t);
   let ty_of: (Id.t, t) => option(Typ.t);
   let ctx_of: (Id.t, t) => option(Ctx.t);
   let ancestors_of: (Id.t, t) => list(Id.t);
@@ -76,16 +81,8 @@ let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
     ~analyze:
-      (
-        ~ctx: Ctx.t,
-        ~ana: Typ.t,
-        ~duplicate_bindings: list(string),
-        Pat.t,
-        Map.t
-      ) =>
-      (Info.pat, Pat.t, Map.t),
+      (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
     ~ctx: Ctx.t,
-    ~duplicate_bindings: list(string)=?,
     list(Pat.t),
     list(Typ.t),
     Map.t

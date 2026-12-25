@@ -18,6 +18,8 @@ let upat_to_info_map:
     ~ctx: Ctx.t,
     ~co_ctx: CoCtx.t,
     ~ancestors: Info.ancestors,
+    /* The variables the whole pattern binds more than once. Not given for a
+       whole pattern, only for a part of one. */
     ~duplicate_bindings: list(Var.t)=?,
     ~ana: Typ.t=?,
     ~under_ascription: bool=?,

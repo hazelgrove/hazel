@@ -892,6 +892,14 @@ let open_program = (entries): Gen.t(open_program) => {
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
+      Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p1, body),
+      Printf.sprintf(
+        "let x : %s = fix (%s : %s) -> $ in %s",
+        ty,
+        p1,
+        ty2,
+        body,
+      ),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
       Printf.sprintf(
         "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",

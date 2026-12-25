@@ -1730,22 +1730,38 @@ let written_apart_by =
         );
       /* Walks a node where [binders] bind, [free] giving the variables
          free in it. A binder prints as written unless a variable free in
-         the node already prints so, which it would capture; then as
-         apart. */
+         the node already prints so, which it would capture, or a distinct
+         sibling binder in [binders] shares its written name; then as apart. */
       let within = (binders: list(TPat.t), free, walk) => {
         let outside = scoped^;
-        List.iter(List.concat_map(binders, ~f=flatten_tpat), ~f=tp =>
-          Option.iter(
-            TPat.tyvar_of_utpat(tp),
-            ~f=x => {
-              let written = TyVar.written(x);
-              let captures =
-                List.exists(Lazy.force(free), ~f=y =>
-                  String.equal(printed(y), written)
-                );
-              scoped := [(x, captures ? apart(x) : written), ...scoped^];
-            },
-          )
+        let bound_here =
+          List.filter_map(
+            List.concat_map(binders, ~f=flatten_tpat),
+            ~f=TPat.tyvar_of_utpat,
+          );
+        let taken = ref([]);
+        List.iter(
+          bound_here,
+          ~f=x => {
+            let written = TyVar.written(x);
+            let clashes_sibling =
+              Option.is_none(TyVar.as_written(x))
+              && List.exists(bound_here, ~f=y =>
+                   !TyVar.equal(x, y)
+                   && String.equal(TyVar.written(y), written)
+                 )
+              || List.exists(taken^, ~f=((y, name)) =>
+                   !TyVar.equal(x, y) && String.equal(name, written)
+                 );
+            let captures =
+              clashes_sibling
+              || List.exists(Lazy.force(free), ~f=y =>
+                   String.equal(printed(y), written)
+                 );
+            let name = captures ? apart(x) : written;
+            taken := [(x, name), ...taken^];
+            scoped := [(x, name), ...scoped^];
+          },
         );
         let walked = walk();
         scoped := outside;
@@ -2057,27 +2073,16 @@ let show_vars_in =
   ty => show(apply_written_abs(ty));
 };
 
-/* Keep argument groups intact: R(a, b)(c) has two beta steps. */
-type recursive_spine = {
-  head: t,
-  binder: TPat.t,
-  body: t,
-  args: list(t),
-};
-
-let recursive_spine = (ty: t) => {
+/* What a type application is of, under all its arguments, and these, the first
+   given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
+   whole, as each is a beta step of its own. A type that is no application is its
+   own head. Parentheses and folds around a callee are looked through. */
+let head_and_args = (ty: t): (t, list(t)) => {
   let rec go = (ty, args) =>
     switch (term_of(ty)) {
-    /* Deferred slots make a type function, not a family instance. */
-    | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) => None
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
-    | Rec(binder, body) =>
-      Some({
-        head: ty,
-        binder,
-        body,
-        args,
-      })
+    | Parens(ty)
+    | Projector(_, ty) => go(ty, args)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2088,17 +2093,41 @@ let recursive_spine = (ty: t) => {
     | Prod(_)
     | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
+    | Rec(_)
     | Poly(_)
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypAbs(_)
     | TypTuple(_)
-    | Sig(_) => None
+    | Sig(_) => (ty, args)
     };
   go(ty, []);
+};
+let callee = (ty: t): t => fst(head_and_args(ty));
+
+/* A recursive type, or a recursive family at arguments. */
+type recursive_spine = {
+  head: t,
+  binder: TPat.t,
+  body: t,
+  args: list(t),
+};
+
+let recursive_spine = (ty: t): option(recursive_spine) => {
+  let (head, args) = head_and_args(ty);
+  switch (term_of(head)) {
+  /* Deferred slots make a type function, not a family instance. */
+  | Rec(binder, body) when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+    Some({
+      head,
+      binder,
+      body,
+      args,
+    })
+  /* Only a recursive type is one, applied or not. */
+  | _ => None
+  };
 };
 
 let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
@@ -2115,10 +2144,22 @@ let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
       ? Some(Unknown(Internal) |> temp) : None
   };
 
+/* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
+let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
+  TupleEntry.drop_explicit_nonlabel(
+    ~on_drop=
+      ty => Option.is_some(entry_unknown(ty)) ? Parens(ty) |> temp : ty,
+    entries,
+  );
+
 let product_extension =
     (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
   TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
-    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
+    ? None
+    : Some(
+        Prod(TupleEntry.extension(tys1, tys2) |> drop_explicit_nonlabel)
+        |> temp,
+      );
 
 let remove_duplicate_labels =
     (
@@ -2195,32 +2236,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | Ap(_) => None
   };
 };
-
-/* The callee under the applications of a weak head normal form. */
-let rec callee = ty =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, _) => callee(fn)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sig(_) => ty
-  };
 
 /* The normal forms [normalize] has found, by the type object: what a name
    stands for is one object, and so is an argument wherever it was put. Each is
@@ -4134,7 +4149,10 @@ let lists_all = (side: t, met: t): bool =>
    parameter on.
 
    Binding forms (`poly`, `abs`) meet when their bodies do under a shared
-   binder ([shared_binders]).
+   binder ([shared_binders]). An application with deferred slots is an implicit
+   `abs` over them: `Result(String, _)` is met as `abs d -> Result(String, d)`
+   (TypDeferral.expand, which reducing it to its head does), so with one written
+   out, and with another whose slots are at other places.
 
    What the meet is called, if it is one of the two, is found on the way
    ([met]). A pair assumed to be both, and used so, that turns out to be neither
@@ -5757,6 +5775,19 @@ let pretty_print_short = (ty: t): string => {
   };
   is_short(ty) ? pretty_print(ty) : "…";
 };
+
+let as_shown = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      TypWalk.once((continue, ty) => {
+        let ty = continue(ty);
+        switch (term_of(ty)) {
+        | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+        | _ => ty
+        };
+      }),
+    ty,
+  );
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
