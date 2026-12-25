@@ -164,5 +164,58 @@ let tests = (
         shows("type P = abs (a) -> [a] in 1", "type P(a) = [a]");
       },
     ),
+    test_case(
+      "abstract type-level functions show their arrow kind",
+      `Quick,
+      () => {
+        let abstract_entry = (code: string, name: string): Ctx.tvar_entry =>
+          Id.Map.fold(
+            statics(parse_exp(code)),
+            ~init=None,
+            ~f=(~key as _, ~data as info, found) =>
+            switch (found) {
+            | Some(_) => found
+            | None =>
+              List.find_map(Info.ctx_of(info).entries, ~f=entry =>
+                switch (entry) {
+                | TVarEntry({ name: x, kind: Abstract, _ } as entry)
+                    when String.equal(TyVar.written(x), name) =>
+                  Some(entry)
+                | TVarEntry(_)
+                | VarEntry(_)
+                | ConstructorEntry(_)
+                | LivelitEntry(_) => None
+                }
+              )
+            }
+          )
+          |> Option.value_or_thunk(~default=() =>
+               failf("no abstract entry for %s", name)
+             );
+        check(
+          string,
+          "Pair inside its own RHS",
+          "Pair :: (Type, Type) -> Type",
+          render(
+            TVarEntry(
+              abstract_entry("type Pair(a, b) = (a, b) in 1", "Pair"),
+            ),
+          ),
+        );
+        check(
+          string,
+          "RecF inside its own RHS",
+          "RecF :: Type -> Type",
+          render(
+            TVarEntry(
+              abstract_entry(
+                "type RecF = rec R -> abs a -> + Leaf + Node(R(a)) in 1",
+                "RecF",
+              ),
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );

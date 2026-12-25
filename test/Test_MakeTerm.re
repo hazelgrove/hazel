@@ -907,5 +907,214 @@ x",
           );
         },
       ),
+      test_case(
+        "Folded multi-binder TPat parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "let f : poly ^^fold(a, b) -> (a, b) -> (b, a) = typfun ^^fold(a, b) -> fun (x : a, y : b) -> (y, x) in f",
+          );
+          check_no_errors(
+            "type Fn = abs ^^fold(a, b) -> (a, b) in let x : Fn(Int, Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(^^fold(a, b)) = (a, b) in let x : Pair(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "Folded deferred type argument parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(Int, ^^fold(_)) in let x : Partial(Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
+        `Quick,
+        () => {
+          let src = "type T = + C(a = Int, b = Bool) in ?";
+          let z =
+            switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+            | Some(z) => z
+            | None => Alcotest.fail("Failed to parse: " ++ src)
+            };
+          let seg = Haz3lcore.Zipper.zip(z);
+          let measured =
+            Haz3lcore.Measured.of_segment(
+              seg,
+              Haz3lcore.ProjectorCore.Shape.Map.empty,
+              Language.Id.Map.empty,
+            );
+          let Haz3lcore.MakeTerm.{ term, terms, term_data, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let (payload_id, eq_ids) =
+            switch (term.term) {
+            | Language.Grammar.TyAlias(
+                _,
+                {
+                  term:
+                    Language.Grammar.Sum([
+                      Language.ConstructorMap.Variant(
+                        "C",
+                        _,
+                        Some(
+                          { term: Language.Grammar.Prod(entries), _ } as payload,
+                        ),
+                      ),
+                    ]),
+                  _,
+                },
+                _,
+              ) => (
+                Language.Typ.rep_id(payload),
+                Language.TupleEntry.eq_ids(entries),
+              )
+            | _ => Alcotest.fail("Expected sum type with labeled payload")
+            };
+          check(Alcotest.int, "two `=` tiles", 2, List.length(eq_ids));
+          let payload_range =
+            Haz3lcore.TermData.extreme_measures(
+              payload_id,
+              term_data,
+              measured,
+            );
+          List.iter(
+            eq_ids,
+            ~f=eq_id => {
+              let mapped_id =
+                Language.Any.rep_id(Language.Id.Map.find_exn(terms, eq_id));
+              check(
+                Alcotest.bool,
+                "syntax.terms maps `=` to the payload tuple",
+                true,
+                Language.Id.equal(payload_id, mapped_id),
+              );
+              let eq_range =
+                Haz3lcore.TermData.extreme_measures(
+                  eq_id,
+                  term_data,
+                  measured,
+                );
+              check(
+                Alcotest.bool,
+                "TermData range of `=` matches payload tuple range",
+                true,
+                Option.equal(
+                  ((a1, b1), (a2, b2)) =>
+                    Haz3lcore.Measured.Point.equal(a1, a2)
+                    && Haz3lcore.Measured.Point.equal(b1, b2),
+                  payload_range,
+                  eq_range,
+                ),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "type application argument list maps comma tile to TypTuple in TermMap",
+        `Quick,
+        () => {
+          let src = "type Pair(a, b) = (a, b) in let x : Pair(a = Int, b = Bool) = ? in x";
+          let z =
+            switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+            | Some(z) => z
+            | None => Alcotest.fail("Failed to parse: " ++ src)
+            };
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let args_id =
+            switch (term.term) {
+            | Language.Grammar.TyAlias(
+                _,
+                _,
+                {
+                  term:
+                    Language.Grammar.Let(
+                      {
+                        term:
+                          Language.Grammar.Asc(
+                            _,
+                            {
+                              term:
+                                Language.Grammar.TypParamAp(
+                                  _,
+                                  { term: Language.Grammar.TypTuple(_), _ } as args,
+                                ),
+                              _,
+                            },
+                          ),
+                        _,
+                      },
+                      _,
+                      _,
+                    ),
+                  _,
+                },
+              ) =>
+              Language.Typ.rep_id(args)
+            | _ => Alcotest.fail("Expected TypParamAp with TypTuple args")
+            };
+          switch (Language.Id.Map.find_exn(terms, args_id)) {
+          | Language.Grammar.Typ({ term: Language.Grammar.TypTuple(_), _ }) =>
+            ()
+          | other =>
+            Alcotest.fail(
+              "Expected TypTuple in TermMap, got: "
+              ++ Language.Any.show(other),
+            )
+          };
+        },
+      ),
     ],
   );
