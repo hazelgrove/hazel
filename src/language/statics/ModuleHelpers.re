@@ -383,24 +383,16 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
+/* Strip the ascription annotations from the patterns of a module's items. The
+   items' definitions keep theirs: those are the user's. */
 let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
+    Let(strip_module_sig_pats_in_pat(p), def, strip_module_sig_pats(body))
     |> rewrap
   | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
+    Let(strip_module_sig_pats_in_pat(p), def, strip_module_sig_pats(body))
     |> rewrap
   | TyAlias(tpat, typ, body) =>
     TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
@@ -497,6 +489,19 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   expanded_elab
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
+
+/* The items of a module's elaboration, each inside the one before, and the
+   tuple that closes it. */
+let rec module_path = (module_elab: Exp.t): list(Exp.t) => [
+  module_elab,
+  ...switch (module_elab.term) {
+     | Let(_, _, body)
+     | TyAlias(_, _, body)
+     | Parens(body) => module_path(body)
+     /* module_elab goes no further either */
+     | _ => []
+     },
+];
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {

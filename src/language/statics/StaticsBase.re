@@ -43,13 +43,17 @@ module Map = {
       )
     );
 
-  /* The ids of binding sites for for all references in term with `id` */
+  /* The ids of binding sites for for all references in term with `id`. Not of
+     the members that the Info of a module has too, which are not in scope
+     there. */
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ co_ctx, ctx, _ })) =>
       co_ctx
       |> Util.VarMap.to_list
-      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
+      |> List.filter_map(~f=((n, _)) =>
+           Option.map(Ctx.lookup_var(ctx, n), ~f=_ => Ctx.binding_of(ctx, n))
+         )
     | _ => []
     };
 

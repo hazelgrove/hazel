@@ -115,6 +115,7 @@ let replace_all_ids_typ:
   ) =>
   Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
+let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 let get_fn_def_id: t => option(Id.t);
@@ -129,9 +130,3 @@ let written_apart: t => t;
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
-/* Calls a function on every expression in an expression, itself included and
-   last, with the names free in it as `free_vars` has them, and those that
-   `also_reads` gives for the expressions in it, bound by the same binders.
-   Expressions inside types are not among them. */
-let iter_with_free_vars:
-  (~also_reads: t => list(Var.t)=?, ~f: (t, String.Set.t) => unit, t) => unit;

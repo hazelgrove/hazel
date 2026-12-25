@@ -630,6 +630,9 @@ let check_incremental_against_fresh =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
+      /* An edit may make a program that does not end: then neither way may
+         come to a result. */
+      ~may_diverge=false,
       ~probes_before=no_probes,
       ~probes_after=no_probes,
       exp: Exp.t,
@@ -649,16 +652,19 @@ let check_incremental_against_fresh =
           ) =>
       None
     };
-  let try_statics = exp =>
-    try(Some(statics_and_elab(exp))) {
+  let try_statics = (probes, exp) =>
+    try(Some(statics_with_probes(probes, exp))) {
     | _ => None
     };
-  switch (try_statics(exp), try_statics(edited)) {
+  switch (
+    try_statics(probes_before, exp),
+    try_statics(probes_after, edited),
+  ) {
   | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
     let info_slice_orig =
-      eval_info_with_probes(probes_before, exp, info_map_orig, elab_orig);
+      eval_info_with_probes(probes_before, exp, info_map_orig);
     let info_slice_edit =
-      eval_info_with_probes(probes_after, edited, info_map_edit, elab_edit);
+      eval_info_with_probes(probes_after, edited, info_map_edit);
     /* Baseline run (no prev) of the original — its incr_eval becomes
      * the cache handed to the incremental run of the edited exp. */
     switch (try_eval(info_slice_orig, elab_orig)) {
@@ -684,6 +690,8 @@ let check_incremental_against_fresh =
           EvaluatorState.get_probes(state_fresh),
           EvaluatorState.get_probes(state_incr),
         );
+      | (Some(StepLimitExceeded), Some(StepLimitExceeded)) when may_diverge =>
+        ()
       | (None | Some(StepLimitExceeded), _)
       | (_, None | Some(StepLimitExceeded)) =>
         no_comparison(
@@ -943,7 +951,11 @@ let yielding_streaming_outbox_test =
           parse_exp("let x = 1 in let y = x + 2 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1002,7 +1014,11 @@ let yielding_streaming_current_state_test =
           parse_exp("let x = 1 + 2 in let y = x + 3 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1113,7 +1129,11 @@ let yielding_streaming_current_id_invalid_race_test =
           ),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,

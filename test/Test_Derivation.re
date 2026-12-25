@@ -265,14 +265,14 @@ let test_parse_dollar_in_conjunction = () => {
 
 /* Parse a derivation quotation expression (`of_alfa_exp ... end`,
    `of_alfa_pat ... end`, `of_alfa_typ ... end`, `of_alfa_tpat ... end`,
-   `of_prop ... end`, etc.) and extract the underlying `Drv.Any.t`. */
-let parse_drv_any = (code: string): Drv.Any.t =>
+   `of_prop ... end`, etc.): the expression and the `Drv.Any.t` in it. */
+let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => Alcotest.failf("Parser.to_zipper failed for %S", code)
   | Some(z) =>
     let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
     switch (IdTagged.term_of(term)) {
-    | DrvQuote(d, _) => d
+    | DrvQuote(d, _) => (term, d)
     | _ =>
       Alcotest.failf(
         "expected DrvQuote for %S, got %s",
@@ -318,19 +318,27 @@ let test_quoted_vars = () => {
   List.iter(
     cases,
     ~f=((code, expected)) => {
-      let drv = parse_drv_any(code);
+      let (quote, drv) = parse_drv_quote(code);
       check(
         bool,
         code ++ " parses without holes",
         false,
         DrvTerm.Any.contains_hole(drv),
       );
+      let (info, _, _) =
+        Statics.uexp_to_info_map(
+          ~only_type=false,
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          quote,
+          Statics.Map.empty,
+        );
       let sort = List.sort(~compare=String.compare);
       check(
         list(string),
         code,
         sort(expected),
-        sort(DrvTerm.Any.quoted_vars(drv)),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
       );
     },
   );
@@ -1124,7 +1132,7 @@ let test_scratch_drv_refresh_statics = () => {
             eval_info_map:
               EvalInfo.of_info_map(
                 ~targets=goal_cell.editor.statics.targets,
-                ~program=goal_cell.editor.statics.elaborated,
+                ~probe_all=false,
                 goal_cell.editor.statics.info_map,
               ),
             prev: IncrEval.empty,
@@ -1253,7 +1261,7 @@ let tests = (
       test_parse_dollar_in_conjunction,
     ),
     test_case(
-      "DrvTerm.Any.quoted_vars finds quotes in all sorts",
+      "The co_ctx of a quotation has what it quotes, in all sorts",
       `Quick,
       test_quoted_vars,
     ),

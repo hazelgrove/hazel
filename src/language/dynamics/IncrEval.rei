@@ -23,10 +23,10 @@ type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_program_term: Exp.t,
+  prev_elab_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_program_term does not show. */
+     depends on the type, which prev_elab_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -69,7 +69,7 @@ let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
 /* Whether an entry's reuse map, given first, is the one there is now. */
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
-let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
+let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
@@ -83,7 +83,7 @@ let update_maps_after_binding:
    keep to that: elsewhere no entry is recorded or reused, and the reuse map
    is not kept up. And the term that is checked at an id is the one evaluated
    there, with the names that one depends on: EvalInfo takes both from the
-   elaborated program. */
+   Info at the id, where statics keeps to that (Statics.in_program). */
 let reuse_check:
   (
     ~prev: t('state),

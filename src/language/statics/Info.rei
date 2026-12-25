@@ -14,6 +14,7 @@ type label_inference('a) =
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  elab_in_program: option(Exp.t),
   ancestors,
   ctx: Ctx.t,
   ana: Typ.t,

@@ -39,10 +39,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_program_term: Exp.t,
+  prev_elab_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_program_term does not show. */
+     depends on the type, which prev_elab_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -153,7 +153,7 @@ let copy_descendant_entries =
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. Used by
+ * so expand via prev_elab_term rather than using only the map keys. Used by
  * the pending-eval worklist (to drop settled ids) and by the frozen debug tint
  * (to paint a reuse prediction). */
 let visible_ids = (incr: t('state)): list(Id.t) => {
@@ -167,7 +167,7 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     ();
   };
   Id.Map.iter(incr.entries, ~f=entry =>
-    collect_subtree(entry.prev_program_term)
+    collect_subtree(entry.prev_elab_term)
   );
   acc^;
 };
@@ -227,16 +227,16 @@ let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
  * variables that nothing binds, `$e` and `$v` in the pattern of a filter, and
  * names from the co_ctx that a probe captures: `$hole`, or that of a recursive
  * definition at the definition itself. */
-let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
+let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
   List.fold_left(
     ~f=
-      (projected, name) =>
+      (projected, (name, _)) =>
         switch (Maps.StringMap.find(reuse_map, name)) {
         | Some(prov) => Maps.StringMap.set(projected, ~key=name, ~data=prov)
         | None => projected
         },
     ~init=empty_reuse_map,
-    vars,
+    VarMap.to_list(co_ctx),
   );
 
 // For builtins
@@ -356,17 +356,14 @@ let reuse_check =
     Option.some_if(
       equal_reuse_map(
         entry.prev_reuse_map,
-        restrict_to_vars(reuse_map, info.names),
+        restrict_to_co_ctx(reuse_map, info.co_ctx),
       ),
       (),
     );
 
-  let same_program_term =
-    Exp.fast_equal_with_annotations(
-      entry.prev_program_term,
-      info.program_term,
-    );
-  let* () = Option.some_if(same_program_term, ());
+  let same_elab_term =
+    Exp.fast_equal_with_annotations(entry.prev_elab_term, info.elab_term);
+  let* () = Option.some_if(same_elab_term, ());
 
   let* () =
     Option.some_if(
