@@ -13,7 +13,7 @@ let is_ref = (token: string, sort: Sort.t) =>
   !Poly.equal(sort, Pat)
   && !Poly.equal(sort, TPat)
   && !Poly.equal(sort, Label)
-  && !Token.is_keyword(token)
+  && !Token.is_keyword_for_sort(sort, token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);
 
@@ -52,7 +52,8 @@ let of_delim' =
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
       let var_class = is_ref(token, sort) ? ["ref"] : [];
-      let keyword_class = Token.is_keyword(token) ? ["keyword"] : [];
+      let keyword_class =
+        Token.is_keyword_for_sort(sort, token) ? ["keyword"] : [];
       span(
         ~attrs=[
           Attr.classes(

@@ -8,6 +8,7 @@ type t = {
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
+    |> Typ.apply_written_abs
     |> Typ.forget_tokens
     |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(

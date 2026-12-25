@@ -304,8 +304,7 @@ let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg =
-    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
+  let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
   PrettySegment.prettify(~width, seg);
 };
 
@@ -1670,7 +1669,7 @@ let key_handler = (ctx: probe_ctx, ~drawer_mode_active: bool, local, evt) => {
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
+      let seg = ctx.utility.exp_to_seg(~inline=true, sample.value);
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));

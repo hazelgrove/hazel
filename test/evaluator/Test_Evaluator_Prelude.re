@@ -83,6 +83,208 @@ let targets_of_zipper =
   );
 };
 
+/* What is probed in a run: every expression and pattern, or none but those
+   with a probe of their own */
+type probes = {
+  all: bool,
+  own: list(Id.t),
+};
+let no_probes = {
+  all: false,
+  own: [],
+};
+
+/* The eval info of `term` with these probes, as the editor makes it */
+let eval_info_with_probes =
+    (probes: probes, term: Exp.t, info_map: Statics.Map.t, elab: Exp.t)
+    : EvalInfo.t => {
+  let targets =
+    Haz3lcore.CachedStatics.compute_targets(
+      ~settings={
+        ...CoreSettings.on,
+        probe_all: probes.all,
+      },
+      ~term,
+      ~info_map,
+      ~probe_ids=Id.Map.of_list(List.map(probes.own, ~f=id => (id, ()))),
+    );
+  EvalInfo.of_info_map(~targets, ~program=elab, info_map);
+};
+
+/* Checks that two runs of `term` have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order.
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call that `term` does not have: a call that is put into the tuple of
+   one labeled entry gets a new id at each elaboration, and a reused sample
+   has the one of the run before. */
+let check_same_samples =
+    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    : unit => {
+  let ids = ref(Id.Set.empty);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
+          continue(e);
+        },
+      term,
+    );
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids^, c1.id)
+    && !Id.Set.mem(ids^, c2.id);
+  /* The bodies of the closures and fixpoints in `e`, without the environments */
+  let rec shown = (e: Exp.t): Exp.t =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Closure(_, body) => shown(body)
+          | FixF(p, body, Some(_)) =>
+            continue({
+              ...e,
+              term: FixF(p, body, None),
+            })
+          /* Whatever other forms there are, only these two
+             carry an environment. */
+          | _ => continue(e)
+          },
+      e,
+    );
+  /* The environments of the closures and fixpoints in `e`, each with the names
+     that the body reads from it. Those inside a body come before its own. */
+  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
+    let found = ref([]);
+    let rec without_closures = (e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) => {
+            let closure = (env, body: Exp.t): Exp.t => {
+              switch (Exp.free_vars(without_closures(body))) {
+              | [] => ()
+              | names => found := [(env, names), ...found^]
+              };
+              {
+                ...e,
+                term: EmptyHole,
+              };
+            };
+            switch (e.term) {
+            | Closure(env, body) => closure(env, body)
+            | FixF(p, body, Some(env)) =>
+              closure(
+                env,
+                {
+                  ...e,
+                  term: FixF(p, body, None),
+                },
+              )
+            /* As in `shown` */
+            | _ => continue(e)
+            };
+          },
+        e,
+      );
+    ignore(without_closures(e));
+    List.rev(found^);
+  };
+  /* Functions are the same if their bodies are and hold the same values. An
+     environment has all that is in scope, and closures in it have their own:
+     only what a body reads is compared, and a name in two environments once.
+     Without that the time would be exponential in the depth of closures in
+     closures. */
+  let compared = Stdlib.Hashtbl.create(256);
+  /* The names with different values in functions, which `shown` leaves out */
+  let held = ref(String.Set.empty);
+  let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
+    phys_equal(e1, e2)
+    || Equality.semantic.exp(shown(e1), shown(e2))
+    && List.equal(
+         ((env1, names1), (env2, names2)) =>
+           List.equal(String.equal, names1, names2)
+           && List.for_all(names1, ~f=equal_in(env1, env2)),
+         environments(e1),
+         environments(e2),
+       )
+  and equal_in = (env1, env2, name) => {
+    let id =
+      fun
+      | Environment.Empty => None
+      | E({ id, _ }) => Some(id);
+    let key = (id(env1), id(env2), name);
+    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+    | Some(same) => same
+    | None =>
+      let same =
+        Option.equal(
+          equal_exp,
+          Environment.lookup(env1, name),
+          Environment.lookup(env2, name),
+        );
+      Stdlib.Hashtbl.replace(compared, key, same);
+      if (!same) {
+        held := Set.add(held^, name);
+      };
+      same;
+    };
+  };
+  let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
+    switch (v1, v2) {
+    | (Opaque, Opaque) => true
+    | (Val(e1), Val(e2)) => equal_exp(e1, e2)
+    | (Opaque, Val(_))
+    | (Val(_), Opaque) => false
+    };
+  let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
+    Binding.equal(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
+  /* What of two samples is not the same */
+  let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
+    List.filter_map(
+      [
+        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("value", equal_exp(s1.value, s2.value)),
+        ("argument", Option.equal(equal_value, s1.args, s2.args)),
+        ("bindings", List.equal(equal_entry, s1.env, s2.env)),
+      ],
+      ~f=((part, same)) =>
+      same ? None : Some(part)
+    );
+  let show = samples =>
+    List.map(samples, ~f=(s: Sample.t) =>
+      QCheck_Util.show_core_exp(shown(s.value))
+    )
+    |> String.concat(~sep="; ");
+  let samples_at = (map: Sample.Map.t, id) =>
+    Option.value(Id.Map.find(map, id), ~default=[]);
+  List.iter(
+    Id.Map.keys(
+      Id.Map.merge_skewed(expected, received, ~combine=(~key as _, a, _) =>
+        a
+      ),
+    ),
+    ~f=id => {
+      let expected = samples_at(expected, id);
+      let received = samples_at(received, id);
+      let different =
+        switch (List.map2(expected, received, ~f=differences)) {
+        | Ok(differences) => List.concat(differences)
+        | Unequal_lengths => ["number of samples"]
+        };
+      if (!List.is_empty(different)) {
+        Alcotest.failf(
+          "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s\ndifferent in functions: %s",
+          msg,
+          String.concat(~sep=", ", different),
+          show(expected),
+          show(received),
+          String.concat(~sep=", ", Set.to_list(held^)),
+        );
+      };
+    },
+  );
+};
+
 /* Parse code with probes (^^probe syntax), elaborate it, and build targets */
 let parse_with_probes =
     (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {

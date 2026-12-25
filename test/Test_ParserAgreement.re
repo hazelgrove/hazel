@@ -126,7 +126,7 @@ let strays =
       "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
       "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
       "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
-      "let in type module theorem use fun fix forall poly rec typfun if then",
+      "let in type module theorem use fun fix forall poly abs rec typfun if then",
       "else case end test hint eval proof_of proof_object undefined",
     ],
   );
@@ -172,7 +172,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
@@ -203,6 +203,10 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (typ, "case 1 | x :", "=> 1 end"),
     (typ, "x :", ""),
     (typ, "x @<", ">"),
+    (typ_entries, "x @<", ">"),
+    (typ_entries, "type t = A (", ") in 1"),
+    (typ, "type t ( a , b ) =", "in 1"),
+    (typ, "fun x : A (", ") -> 1"),
     (typ, "module M :", "= 1 in 2"),
     (typ, "{ type t =", "}"),
     (typ, "type s = { type t =", "} in 1"),
@@ -317,6 +321,22 @@ let found = [
       "fun ^o^ ⧖ x -> 1",
       "case 1 | ^o^ ⧖ x => 2 end",
     ],
+  ),
+  (
+    "a hole or an invalid token beside a `⧖` in a binder",
+    [
+      "typfun ? ⧖ b -> 1",
+      "typfun b ⧖ ? -> 1",
+      "typfun $_$ ⧖ x -> 1",
+      "typfun ($_$ ⧖ x, y) -> 1",
+      "1 @<poly ? ⧖ y -> Nat>",
+      "type ^o^ ⧖ x = Int in 1",
+      "type t(? ⧖ x) = Int in 1",
+    ],
+  ),
+  (
+    "a hole for the parameters of a type",
+    ["type A ( ) = ? in 9", "typfun A ( ) -> x", "type A() = ? in 9"],
   ),
   (
     "an applied variant after a leading plus",

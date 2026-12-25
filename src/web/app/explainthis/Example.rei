@@ -56,6 +56,9 @@ let ascription_exp: unit => Haz3lcore.Piece.t;
 let deferral: unit => Haz3lcore.Piece.t;
 let typeann: unit => Haz3lcore.Piece.t;
 let mk_typfun: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
+let mk_typabs: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
+let mk_ap_typ: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
+let mk_ap_tpat: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_fun: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_ap_exp_typ: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_fix: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
@@ -80,4 +83,25 @@ let linebreak: unit => Haz3lcore.Piece.piece;
 let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);
 let abbreviate: string => string;
+
+/* [n] placeholder type patterns (`tpat_list`) or types (`typ_list`) named
+   after [name] (`a`, or `a1`, `a2`, … for more than one), separated by
+   commas; returns the segment and the placeholders. */
+let tpat_list:
+  (string, int) => (Haz3lcore.Segment.t, list(Haz3lcore.Piece.t));
+let typ_list:
+  (string, int) => (Haz3lcore.Segment.t, list(Haz3lcore.Piece.t));
+
+/* Colorings pairing placeholders with the terms they stand for, as far
+   as both lists go. */
+let zip_colorings:
+  (list(Haz3lcore.Piece.t), list(Haz3lcore.Id.t)) =>
+  list((Haz3lcore.Id.t, Haz3lcore.Id.t));
+
+/* Links labelled with the names they stand for, `a` and `b`. */
+let named_links: list((string, Haz3lcore.Id.t)) => string;
+
+/* `[*label*](id)` for one item, or `[*label 1*](id1) and
+   [*label 2*](id2)` for several. */
+let links: (string, list(Haz3lcore.Id.t)) => string;
 let literal_text: Language.Any.t => string;

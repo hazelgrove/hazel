@@ -620,7 +620,7 @@ let step_into_call =
   /* Schedule focus back to the main editor after render */
   FocusEffect.schedule_editor();
 
-  Move.jump_to_id_indicated(z, jump_target);
+  Move.jump_to_tile(z, jump_target);
 };
 
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
@@ -693,6 +693,21 @@ let remove_statics_at =
   );
 };
 
+/* The term a toggle acts on: the selected one, and else the indicated one.
+   No position indicates the + of n+m, so it has to be selected. */
+let toggle_target =
+    (~syntax: CachedSyntax.t, z: Zipper.t): option((Id.t, Zipper.t)) =>
+  switch (z.selection.content) {
+  | [] => Indicated.index(z) |> Option.map(~f=id => (id, z))
+  | [_, ..._] as selected =>
+    TermData.get_root_id_using_ranges(
+      selected,
+      syntax.term_data,
+      syntax.measured,
+    )
+    |> Option.map(~f=id => (id, Zipper.unselect(z)))
+  };
+
 let go =
     (
       ~statics as { info_map, _ }: CachedStatics.t,
@@ -705,25 +720,9 @@ let go =
   |> changing_probes(~syntax, ~info_map, z =>
        switch (a) {
        | ToggleManual =>
-         switch (z.selection.content) {
-         | [] =>
-           switch (Indicated.index(z)) {
-           | None => z
-           | Some(id) => toggle_probe(~syntax, id, ~info_map, z)
-           }
-         | _ =>
-           switch (
-             TermData.get_root_id_using_ranges(
-               z.selection.content,
-               syntax.term_data,
-               syntax.measured,
-             )
-           ) {
-           | Some(id) =>
-             let z = Zipper.unselect(z);
-             toggle_probe(~syntax, id, ~info_map, z);
-           | None => z
-           }
+         switch (toggle_target(~syntax, z)) {
+         | Some((id, z)) => toggle_probe(~syntax, id, ~info_map, z)
+         | None => z
          }
        | ToggleAuto =>
          switch (Indicated.index(z)) {
@@ -731,8 +730,8 @@ let go =
          | None => z
          }
        | ToggleStatics =>
-         switch (Indicated.index(z)) {
-         | Some(id) => toggle_statics(id, info_map, z)
+         switch (toggle_target(~syntax, z)) {
+         | Some((id, z)) => toggle_statics(id, info_map, z)
          | None => z
          }
        | StepInto(caller, frame) =>

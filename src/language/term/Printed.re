@@ -107,6 +107,12 @@ let form = (any: Any.t): Any.t => {
           term: Parens(t),
           annotation: without_token(annotation),
         })
+      | (TPat({ term: Parens(_), annotation }), TPat(tp))
+          when is_postfix(annotation) =>
+        TPat({
+          term: Parens(tp),
+          annotation: without_token(annotation),
+        })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
       | _ => formed
       }
@@ -221,6 +227,28 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  /* The payload of a constructor written as the application of a type: its
+     arguments are a tuple, and nothing is deferred. */
+  let payload = (arg: Typ.t): Typ.t => {
+    let arg =
+      TypDeferral.map_slots(arg, ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          }
+          : slot
+      );
+    switch (arg.term) {
+    | TypTuple(args) => {
+        ...arg,
+        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
+      }
+    /* Any other is one argument. */
+    | _ => arg
+    };
+  };
+
   let rec typ = (continue, t: Typ.t): Typ.t => {
     let rewrap = (term: Typ.term): Typ.t => {
       term,
@@ -234,10 +262,18 @@ let form = (any: Any.t): Any.t => {
          applied, and as a bad entry whatever else it is. */
       | BadEntry({ term: Var(name), _ }) =>
         Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
+      | BadEntry({ term: TypParamAp({ term: Var(name), _ }, arg), _ }) =>
+        Variant(
+          TyVar.written(name),
+          ConstructorMap.empty_variant_ann,
+          Some(typ(continue, payload(arg))),
+        )
       | BadEntry(t) =>
         switch (typ(continue, t)) {
-        /* A name in parentheses is something else, so these stay. */
-        | { term: Var(_), _ } as name => BadEntry(rewrap(Parens(name)))
+        /* A name in parentheses, alone or applied, is something else, so these
+           stay. */
+        | { term: Var(_) | TypParamAp({ term: Var(_), _ }, _), _ } as name =>
+          BadEntry(rewrap(Parens(name)))
         /* Whatever else it is, its parentheses tell nothing. */
         | t => BadEntry(t)
         }
@@ -286,6 +322,10 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | List(_)
     | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
     | Label(_)
     | Rec(_)
     | Poly(_)
@@ -296,12 +336,37 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  let rec tpat = (continue, tp: TPat.t): TPat.t =>
+    switch (tp.term) {
+    | Parens(x) => tpat(continue, x)
+    | EmptyHole => continue(tp)
+    | MultiHole(written) =>
+      let formed = continue(tp);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(tp.annotation, written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
+    | Invalid(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_) =>
+      continue({
+        ...tp,
+        annotation: without_token(tp.annotation),
+      })
+    };
+
   any
   |> Any.written_apart
   |> Any.map_term(
        ~f_exp=exp,
        ~f_pat=pat,
        ~f_typ=typ,
+       ~f_tpat=tpat,
        ~f_label=label,
        ~f_eq=without_token,
      );

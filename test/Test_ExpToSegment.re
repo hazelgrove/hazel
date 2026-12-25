@@ -340,6 +340,77 @@ let tests = (
       },
     ),
     test_case(
+      "A stray `_` in an argument makes no partial application",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let stray = deferral(OutsideAp);
+        List.iter(
+          ~f=
+            ((expected, arg)) => {
+              let e = ap(Forward, var("f"), arg);
+              let segment =
+                ExpToSegment.exp_to_segment(
+                  ~settings=ExpToSegment.Settings.editable(~inline=true),
+                  e,
+                );
+              check(
+                Alcotest.string,
+                expected,
+                expected,
+                Printer.of_segment(~holes="?", ~refractors=[], segment),
+              );
+              check(
+                Alcotest.bool,
+                expected ++ " reads back as itself",
+                true,
+                Test_Printed.Law.same_reading(e, MakeTerm.go(segment).term),
+              );
+            },
+          [("f((_))", stray), ("f((_, 1))", tuple([stray, int(1)]))],
+        );
+      },
+    ),
+    test_case(
+      "Module items, and binders in odd places, print whole and bare",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((show_ascriptions, text)) => {
+            let e =
+              MakeTerm.go(
+                Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+              ).
+                term;
+            check(
+              Alcotest.string,
+              text,
+              text,
+              ExpToSegment.exp_to_segment(
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline=true),
+                  show_ascriptions,
+                },
+                e,
+              )
+              |> Printer.of_segment(~holes="?", ~refractors=[]),
+            );
+          },
+        [
+          (true, "1:{ type T = A + B(Int); let x:T }"),
+          (true, "{ type T = A + B(Int); let x = 1 }"),
+          (true, "1:{ let f:Int -> Int; let x:? }"),
+          (true, "module M:S = 1 in M"),
+          (true, "type t(a) + u = Int in 1"),
+          (true, "type t(a, b) + u = Int in 1"),
+          (true, "1:(rec (a, b) -> Int)"),
+          (true, "module M:{ let x:Int } = 1 in M"),
+          (false, "type S = { let x:Int; type T = Bool } in 1"),
+        ],
+      )
+    ),
+    test_case(
       "Malformed signature items parenthesize their pieces",
       `Quick,
       () => {
@@ -1125,9 +1196,10 @@ let tests = (
         let pat_eq = eq();
         let pat =
           IdTagged.fresh(
-            Grammar.Tuple([
-              Labeled(pat_eq, Label.label("a"), Pat.var("x")),
-            ]),
+            Tuple([Labeled(pat_eq, Label.label("a"), Pat.var("x"))]):
+                                                                    Grammar.pat_term(
+                                                                    IdTagged.IdTag.t,
+                                                                    ),
           );
         let typ_eq = eq();
         let typ =
@@ -1409,6 +1481,31 @@ let tests = (
         ),
       )
     }),
+    /* Normalizing writes out what the name in `+ (S) + C` stands for. */
+    test_case(
+      "A sum's entry that is a sum has parentheses",
+      `Quick,
+      () => {
+        let variant = c =>
+          ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, None);
+        IdTagged.FreshGrammar.Typ.(
+          check(
+            Alcotest.string,
+            "a sum in a sum",
+            "+ (+ A + B) + C",
+            print_seg(
+              TypToSegment.typ_to_segment(
+                ~settings=exp_to_segment_settings,
+                sum([
+                  BadEntry(sum([variant("A"), variant("B")])),
+                  variant("C"),
+                ]),
+              ),
+            ),
+          )
+        );
+      },
+    ),
     test_case("Void type round-trips through MakeTerm", `Quick, () => {
       type_equivalent_to_make_term("Void")
     }),
@@ -2025,6 +2122,22 @@ in f(42)|},
       {|Ids stable: let/fun/case|},
       {|let f = fun x -> case x | A => 1 end in f(2)|},
     ),
+    roundtrip_test(
+      {|Sum type: labeled payload|},
+      {|type T = +A(a=Int, b=Bool) + B in T|},
+    ),
+    roundtrip_test(
+      {|Labeled type arguments|},
+      {|let x : Either(a=Int, b=Bool) = L(3) in f@<a=Int, b=Bool>|},
+    ),
+    roundtrip_test(
+      {|Explicitly unlabeled type argument|},
+      {|let x : Either(_=Int, b=Bool) = L(3) in x|},
+    ),
+    roundtrip_ids_test(
+      {|Labeled type arguments: ids stable|},
+      {|let x : Either(a=Int, b=Bool) = L(3) in f@<a=Int, b=Bool>|},
+    ),
     roundtrip_test({|Sum type: spaced|}, {|type T = + A + B in T|}),
     roundtrip_test({|Sum type: compact|}, {|type T = +A+B in T|}),
     /* Bare sums: the parse's id count distinguishes `A + B` from
@@ -2098,6 +2211,12 @@ end|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
     roundtrip_test({|TypFun: spaced|}, {|typfun a  ->  1|}),
     roundtrip_test({|TypFun: compact|}, {|typfun a->1|}),
+    roundtrip_test({|TypFun: compact binder list|}, {|typfun a,b->1|}),
+    roundtrip_test({|TypFun: spaced binder list|}, {|typfun a , b -> 1|}),
+    roundtrip_test(
+      {|TyAlias: compact parameter list|},
+      {|type T(a,b) = a in 1|},
+    ),
     /* TypAp expressions (f @<Int>) */
     roundtrip_test({|TypAp: simple|}, {|f@<Int>|}),
     roundtrip_test({|TypAp: with spaces|}, {|f  @<  Int  >|}),
@@ -3641,8 +3760,10 @@ let renamed_binder_tests = (
                         Ctx.empty,
                         {
                           name: TyVar_Util.renamed("y", 1),
+                          in_term: TyVar.of_written("y"),
                           id: TPat.rep_id(tp),
                           kind: Abstract,
+                          typ_kind: TypKind.Type,
                         },
                       ),
                       ty,
@@ -3659,6 +3780,117 @@ let renamed_binder_tests = (
           "printed",
           print_seg(exp_to_segment(written)),
           print_seg(exp_to_segment(renamed)),
+        );
+      },
+    ),
+    test_case(
+      "type-position keywords (abs, poly, rec) are quoted as labels",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "abs is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "abs"),
+        );
+        check(
+          bool,
+          "poly is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "poly"),
+        );
+        check(
+          bool,
+          "rec is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "rec"),
+        );
+        check(
+          bool,
+          "abs is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "abs"),
+        );
+        check(
+          bool,
+          "poly is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "poly"),
+        );
+        check(
+          bool,
+          "rec is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "rec"),
+        );
+        check(
+          bool,
+          "typfun is an Exp keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Exp, "typfun"),
+        );
+        let exp_tuple =
+          IdTagged.FreshGrammar.Exp.(
+            tuple_entries([
+              labeled("abs", int(1)),
+              labeled("poly", int(2)),
+              labeled("rec", int(3)),
+            ])
+          );
+        check(
+          string,
+          "exp record labels quoted",
+          "(`abs`=1, `poly`=2, `rec`=3)",
+          print_seg(exp_to_segment(exp_tuple)),
+        );
+        let typ_tuple =
+          IdTagged.FreshGrammar.Typ.(
+            prod_entries([
+              labeled("abs", int()),
+              labeled("poly", bool()),
+              labeled("rec", string()),
+            ])
+          );
+        check(
+          string,
+          "typ record labels quoted",
+          "(`abs`=Int, `poly`=Bool, `rec`=String)",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              typ_tuple,
+            ),
+          ),
+        );
+        /* Function application to `abs` has no space before `(`, while
+           parenthesized type-binder lists keep the space after `abs`/`poly`. */
+        let abs_call =
+          IdTagged.FreshGrammar.Exp.(ap(Forward, var("abs"), int(1)));
+        check(
+          string,
+          "abs(1) has no space before (",
+          "abs(1)",
+          print_seg(exp_to_segment(abs_call)),
+        );
+        let abs_parens_binder =
+          IdTagged.FreshGrammar.Typ.(
+            typ_abs(
+              IdTagged.FreshGrammar.TPat.(
+                parens(tuple([var("a"), var("b")]))
+              ),
+              var("a"),
+            )
+          );
+        check(
+          string,
+          "abs (a, b) -> a keeps space before (",
+          "abs (a, b) -> a",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              abs_parens_binder,
+            ),
+          ),
         );
       },
     ),

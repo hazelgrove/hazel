@@ -94,9 +94,9 @@ let free_variables = (f, m) =>
     m,
     ~f=
       fun
-      | Variant(_, _, Some(value)) => f(value)
-      | Variant(_, _, None)
-      | BadEntry(_) => [],
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
   );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
@@ -150,24 +150,35 @@ let meet =
     )
     : option(t('a)) => {
   let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
-  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
-  if (List.length(meet_entries) == List.length(inter)) {
+  /* The constructors are compared before any payload: they decide most
+     mismatches, and to meet the payloads of two recursive types is to
+     unfold them. First, that each has a payload on both sides or on
+     neither; then the entries only one side has. */
+  let* _ = OptUtil.traverse(meet_entry((value, _) => Some(value)), inter);
+  let* unmatched =
     switch (
       has_good_entry(left),
       has_bad_entry(m1),
       has_good_entry(right),
       has_bad_entry(m2),
     ) {
-    | (_, true, _, true) => Some(meet_entries @ left @ right)
-    | (false, true, _, _) => Some(meet_entries @ right)
-    | (_, _, false, true) => Some(meet_entries @ left)
-    | _ when List.is_empty(left) && List.is_empty(right) =>
-      Some(meet_entries)
+    | (_, true, _, true) => Some(left @ right)
+    | (false, true, _, _) => Some(right)
+    | (_, _, false, true) => Some(left)
+    | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  } else {
-    None;
-  };
+  /* Then the payloads, up to the first without a meet. */
+  let+ rev_entries =
+    OptUtil.fold_left_opt(
+      (entries, pair) => {
+        let+ entry = meet_entry(meet, pair);
+        [entry, ...entries];
+      },
+      inter,
+      [],
+    );
+  List.rev_append(rev_entries, unmatched);
 };
 
 let match_synswitch =
@@ -195,9 +206,43 @@ let match_synswitch =
   inter' @ left;
 };
 
+/* The pairs that venn_regions(same_constructor(_)) makes of two maps of the
+   same constructors in the same order, or None for any other two maps. As
+   there, only the first of several variants of one constructor counts. */
+let pairs_in_order =
+    (m1: t('a), m2: t('a)): option(list((variant('a), variant('a)))) => {
+  let rec go = (m1, m2, seen, acc) =>
+    switch (m1, m2) {
+    | ([], []) => Some(List.rev(acc))
+    | (
+        [Variant(ctr1, _, _) as x, ...m1],
+        [Variant(ctr2, _, _) as y, ...m2],
+      ) =>
+      if (!Constructor.equal(ctr1, ctr2)) {
+        None;
+      } else if (Set.mem(seen, ctr1)) {
+        go(m1, m2, seen, acc);
+      } else {
+        go(m1, m2, Set.add(seen, ctr1), [(x, y), ...acc]);
+      }
+    | ([], [_, ..._])
+    | ([_, ..._], [])
+    | ([BadEntry(_), ..._], [Variant(_) | BadEntry(_), ..._])
+    | ([Variant(_), ..._], [BadEntry(_), ..._]) => None
+    };
+  go(m1, m2, String.Set.empty, []);
+};
+
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(eq), m1, m2)) {
-  | (inter, [], []) =>
+  /* [PERF] Mostly the maps compared are two copies of one type. venn_regions
+     looks for each constructor in the whole of the other map. */
+  let (inter, left, right) =
+    switch (pairs_in_order(m1, m2)) {
+    | Some(pairs) => (pairs, [], [])
+    | None => venn_regions(same_constructor(eq), m1, m2)
+    };
+  switch (left, right) {
+  | ([], []) =>
     List.for_all(
       ~f=
         ((x, y)) =>
@@ -213,18 +258,9 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
           },
       inter,
     )
-  | _ => false
+  | ([_, ..._], _)
+  | (_, [_, ..._]) => false
   };
-};
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {

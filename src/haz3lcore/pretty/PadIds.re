@@ -67,7 +67,8 @@ let necessary_ids: Typ.t => int = ty =>
   | Sum([]) => 1
   | Sig([]) => 1
   /* one id per separator */
-  | Prod(tys) => List.length(tys) - 1
+  | Prod(entries) => List.length(entries) - 1
+  | TypTuple(tys) => List.length(tys) - 1
   /* one id per variant; the single-variant form prints from rep_id */
   | Sum(tys) => max(1, List.length(tys))
   /* rep_id for the braces, then one id per `;` between items */
@@ -76,6 +77,19 @@ let necessary_ids: Typ.t => int = ty =>
   | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
   /* every other form prints from rep_id alone */
   | _ => 1
+  };
+
+/* Ids a printed type pattern consumes: one per comma of a binder list,
+   and for `T(a, b)` the application's then one per comma. */
+let necessary_tpat_ids: TPat.t => int = tp =>
+  switch (tp.term) {
+  | Tuple(tps) => List.length(tps) - 1
+  | Param(_, params) => 1 + max(0, List.length(params) - 1)
+  | Var(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => 1
   };
 
 /* Ids a printed variant consumes. */
@@ -104,7 +118,8 @@ let pad_variant_ann =
   };
 
 let pad_typ_ids: Typ.t => Typ.t =
-  Typ.map_term(~f_typ=(cont, ty) => {
+  Typ.map_term(
+~f_typ=(cont, ty) => {
     let current_ids = ty.annotation.ids;
     let needed_ids = necessary_ids(ty);
     let ids =
@@ -125,4 +140,22 @@ let pad_typ_ids: Typ.t => Typ.t =
         ids,
       },
     });
-  });
+  },
+      ~f_tpat=
+        (cont, tp) => {
+          let current_ids = tp.annotation.ids;
+          let needed_ids = necessary_tpat_ids(tp);
+          cont({
+            ...tp,
+            annotation: {
+              ...tp.annotation,
+              ids:
+                current_ids
+                @ List.init(
+                    max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+                    Id.mk()
+                  ),
+            },
+          });
+        },
+  );
