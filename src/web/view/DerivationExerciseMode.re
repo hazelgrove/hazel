@@ -993,6 +993,7 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines=true,
           ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
@@ -1022,6 +1023,7 @@ module View = {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1029,7 +1031,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(~scroll_code=false, pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>

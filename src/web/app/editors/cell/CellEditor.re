@@ -333,7 +333,9 @@ module View = {
         ~mode: Update.mode,
         ~result_kind=?,
         ~locked=false,
-        ~lines=false,
+        /* show line numbers (when the setting is on); opt out for
+           embedded snippets that are not a cell of their own */
+        ~lines=true,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
         /* opt out for cells that are as wide as their code, which then has

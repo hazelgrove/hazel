@@ -252,6 +252,7 @@ let mk_translation_doc =
                     ~caption=None,
                     ~mode=ReadOnly,
                     ~locked=true,
+                    ~lines=false,
                     zipper
                     |> Editor.Model.mk(~root=Exp)
                     |> CellEditor.Model.mk
@@ -469,6 +470,7 @@ let example_view =
                     ~caption=None,
                     ~mode=ReadOnly,
                     ~locked=true,
+                    ~lines=false,
                     {
                       Lazy.force(term)
                       |> Zipper.unzip
