@@ -399,7 +399,11 @@ let tests = [
     "LoadTimeline",
     [
       test_case("phases in order, no ?hud", `Quick, without_hud),
-      test_case("?hud: corner list and table", `Quick, with_hud_shows_the_list),
+      test_case(
+        "?hud: corner list and table",
+        `Quick,
+        with_hud_shows_the_list,
+      ),
       test_case("?hud=off: neither", `Quick, hud_off),
       test_case("browser warning: a phase", `Quick, warning_is_a_phase),
       test_case(
