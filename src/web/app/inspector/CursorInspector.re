@@ -1493,9 +1493,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
   | Some(ci) =>
-    bar_view([
-      inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
-    ])
+    bar_view([inspector_view(~globals, ~entry_value=cursor.entry_value, ci)])
   | None =>
     switch (cursor.inspected) {
     | None => err_view("Whitespace or Comment")
