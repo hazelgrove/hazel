@@ -1,4 +1,4 @@
-module P = Language.Precedence;
+module P = Precedence;
 include (module type of Language.FormId);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion =

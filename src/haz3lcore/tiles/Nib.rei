@@ -2,8 +2,8 @@ module Shape: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Convex
-    | Concave(Language.Precedence.t);
-  let concave: (~p: Language.Precedence.t=?, unit) => t;
+    | Concave(Precedence.t);
+  let concave: (~p: Precedence.t=?, unit) => t;
   let fits: (t, t) => bool;
   let flip: t => t;
   let absolute: (Util.Direction.t, t) => Util.Direction.t;
