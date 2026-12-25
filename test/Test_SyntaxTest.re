@@ -132,6 +132,21 @@ let tests = (
       "let (a=f) = (b=fun x -> f(x)) in f",
       [(IsRecursive("f"), false)],
     ),
+    test_predicates(
+      "A function written with its parameters on the name is recursive",
+      "let f(x) = if x < 1 then 0 else f(x - 1) in f(3)",
+      [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A later case arm that binds the name does not hide a recursive call",
+      "let f = fun x -> case x | 0 => f(1) | f => 0 end in f(3)",
+      [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A function that only wraps a helper of the same name is not recursive",
+      "let f(x) = (let f(y) = if y < 1 then 0 else f(y - 1) in f(x)) in f(3)",
+      [(IsRecursive("f"), false), (IsNotRecursive("f"), true)],
+    ),
     /* The generator has no functions defined together. */
     test_predicates(
       "A function that only another one of its let calls is applied",
