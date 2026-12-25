@@ -30,6 +30,7 @@ src/web/util/CoverageHook.enabled.re
 src/util/Util.re
 src/language/Id.re
 src/haz3lcore/Id.re
+src/haz3lcore/lang/Precedence.re
 src/haz3lcore/lang/Sort.re
 src/haz3lcore/lang/Token.re
 src/haz3lcore/tiles/FormLabel.re
