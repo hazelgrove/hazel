@@ -413,6 +413,22 @@ let qcheck_identical_colours_nothing =
     },
   );
 
+/* A type in a malformed label is part of the type too. */
+let malformed_label_test =
+  test_case("a sum in a malformed label is coloured", `Quick, () =>
+    List.iter(
+      ["Int. (+ B)", "Int. (+ B(Int) + C)"],
+      ~f=text => {
+        let { dynamic_ids, tiles, _ } =
+          dynamic_ids_and_printed(
+            ~static_typ=Typ.fresh(Unknown(Internal)),
+            ~dynamic_typ=typ(text),
+          );
+        check(bool, text, true, Id.Set.is_subset(tiles, ~of_=dynamic_ids));
+      },
+    )
+  );
+
 /* The invariant the whole scheme rests on: a prepared type already carries
    every id printing it consumes, so the printer never mints one. An id
    minted while printing is in the DOM but in no type, so nothing can name
@@ -617,6 +633,7 @@ let tests = [
     "TypToSegment.Ids",
     count_tests
     @ [
+      malformed_label_test,
       QCheck_alcotest.to_alcotest(qcheck_dynamic_ids_are_emitted),
       QCheck_alcotest.to_alcotest(qcheck_fully_dynamic_colours_everything),
       QCheck_alcotest.to_alcotest(qcheck_identical_colours_nothing),
