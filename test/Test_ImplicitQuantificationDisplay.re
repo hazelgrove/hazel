@@ -458,7 +458,8 @@ let g : a -> b -> ? = f in g|},
           let ids =
             List.filter(ctx.entries, ~f=entry =>
               switch (entry) {
-              | VarEntry({ name, _ }) => String.equal(name, "id")
+              | VarEntry({ name, _ }) =>
+                String.equal(TyVar.written(name), "id")
               | TVarEntry(_) => true
               | ConstructorEntry(_)
               | LivelitEntry(_) => false
@@ -466,10 +467,7 @@ let g : a -> b -> ? = f in g|},
             );
           Web.ContextInspector.ctx_view(
             ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
-            {
-              ...ctx,
-              entries: ids,
-            },
+            Ctx.of_entries(ids),
           )
           |> H.unsafe_convert_exn
           |> implicit_quantifier_texts;

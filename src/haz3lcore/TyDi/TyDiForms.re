@@ -128,6 +128,7 @@ module Typ = {
         TypWalk.once((continue, ty) =>
           switch (Typ.term_of(ty)) {
           | Unknown(_) => Typ.temp(Unknown(Internal))
+          /* Any other form is gone through for the unknown types in it. */
           | _ => continue(ty)
           }
         ),

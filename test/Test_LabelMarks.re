@@ -171,13 +171,17 @@ let marked = (name: string, written: string, expected: string) =>
         switch (info) {
         | InfoLabel(label) =>
           let shown =
-            Web.CursorInspector.label_info_view(label)
+            Web.CursorInspector.label_info_view(
+              ~globals=
+                Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+              label,
+            )
             |> H.unsafe_convert_exn
             |> H.inner_text;
           List.iter(label.marks, ~f=mark =>
             switch (mark) {
             | InvalidLabel(_, labels)
-            | LabelNotFound(_, _, labels) =>
+            | LabelNotFound(_, labels) =>
               check(
                 bool,
                 "the inspector shows the expected labels in: " ++ shown,
@@ -291,12 +295,12 @@ let tests = [
       marked(
         "a label a projection does not find",
         "let t = (a=1, b=2) in t.⟦c⟧",
-        "Label not found",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a label a projection from a list does not find",
         "let t = [(a=1, b=2)] in t.⟦c⟧",
-        "Label not found",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a token that is no label in a projection",

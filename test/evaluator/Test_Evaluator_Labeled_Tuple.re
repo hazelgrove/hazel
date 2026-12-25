@@ -485,10 +485,10 @@ let tests = (
       )
     ),
     test_case(
-      "A module lifted into a singleton tuple keeps its labels", `Quick, () =>
+      "A module lifted into a singleton tuple keeps its members", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
+        {|let x : (a={ let y : Int }) = { let y = 1 } in x.a.y|},
       )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {

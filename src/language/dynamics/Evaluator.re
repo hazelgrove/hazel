@@ -2,9 +2,11 @@ open Transition;
 open Trampoline.Syntax;
 
 module EvaluatorEVMode: {
+  /* [Uneval(items)]: evaluated further, and then a module, which [items] go in
+     front of (Transition.ModuleStep), if there are any. */
   type status =
     | Final
-    | Uneval;
+    | Uneval(list(Mod.t));
 
   include
     EV_MODE with
@@ -16,7 +18,7 @@ module EvaluatorEVMode: {
 } = {
   type status =
     | Final
-    | Uneval;
+    | Uneval(list(Mod.t));
 
   type inner_result = Trampoline.t(DHExp.t);
   /* The step kind rides the result (None for non-step finals) so eval_2
@@ -52,10 +54,12 @@ module EvaluatorEVMode: {
   let (let.) = (t1, s) => {
     let.trampoline (x, c) = t1;
     switch (s(x)) {
-    | Step({ expr, side_effects, kind, is_value: true }) =>
+    | Step({ expr, side_effects, kind, is_value: true, _ }) =>
       Trampoline.return((Final, side_effects, Some(kind), expr))
-    | Step({ expr, side_effects, kind, is_value: false }) =>
-      Trampoline.return((Uneval, side_effects, Some(kind), expr))
+    | Step({ expr, side_effects, kind, is_value: false, _ }) =>
+      Trampoline.return((Uneval([]), side_effects, Some(kind), expr))
+    | ModuleStep({ items, rest, side_effects, kind }) =>
+      Trampoline.return((Uneval(items), side_effects, Some(kind), rest))
     | Constructor
     | Value
     | Indet => Trampoline.return((Final, [], None, c))
@@ -266,7 +270,7 @@ let rec evaluate =
 
     switch (is_finished) {
     | Final => Trampoline.return(next)
-    | Uneval =>
+    | Uneval(items) =>
       /* A delegating step re-evaluates this redex's id inside `next`;
        * declare the continuation so the nested eval_3 doesn't open a
        * second span. Populated by the dynamics' own provenance — not
@@ -281,19 +285,26 @@ let rec evaluate =
           ]
         | _ => delegations
         };
-      Trampoline.Next(
-        () =>
-          evaluate(
-            ~reuse_map=body_reuse_map,
-            ~in_closure?,
-            ~call_stack,
-            ~delegations,
-            ~parent_state=state,
-            ~current_top_id,
-            env,
-            next,
-          ),
-      );
+      let next =
+        Trampoline.Next(
+          () =>
+            evaluate(
+              ~reuse_map=body_reuse_map,
+              ~in_closure?,
+              ~call_stack,
+              ~delegations,
+              ~parent_state=state,
+              ~current_top_id,
+              env,
+              next,
+            ),
+        );
+      switch (items) {
+      | [] => next
+      | [_, ..._] =>
+        let.trampoline rest = next;
+        Trampoline.return(DHExp.with_items_in_front(items, rest));
+      };
     };
   };
 

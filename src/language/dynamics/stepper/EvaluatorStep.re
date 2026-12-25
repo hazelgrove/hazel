@@ -8,13 +8,15 @@ module EvalObj = {
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
+    at: option(Id.t),
   };
 
-  let mk = (ctx, env, d_loc, knd) => {
+  let mk = (ctx, env, d_loc, knd, at) => {
     ctx,
     env,
     d_loc,
     knd,
+    at,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
@@ -53,6 +55,8 @@ let rec matches =
   let (act, idx) =
     switch (ctx) {
     | Term({ term: Filter(_, _), _ }) => (pact, pidx)
+    /* No filter picks out a filter form, only what is in it. Every other
+       form takes the newest action whose pattern it matches. */
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -98,6 +102,12 @@ let rec matches =
       | Theorem(dp, d1, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Theorem(dp, d1, ctx) |> rewrap;
+      | ModuleItem(prefix, item, ctx, suffix) =>
+        let+ ctx = matches(env, flt, ctx, exp, act, idx);
+        ModuleItem(prefix, item, ctx, suffix) |> rewrap;
+      | ModuleVal(items, ctx, ds) =>
+        let+ ctx = matches(env, flt, ctx, exp, act, idx);
+        ModuleVal(items, ctx, ds) |> rewrap;
       | Fun(dp, ctx, ty, name) =>
         // TODO: Should this env include the bound variables?
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
@@ -203,6 +213,7 @@ let rec matches =
         ids: [Id.mk()],
       }),
     )
+  /* What was found inside stands, whatever the form. */
   | _ => (ract, ridx, rctx)
   };
 };
@@ -318,7 +329,9 @@ module Decompose = {
             && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+        Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
+      | ModuleStep({ kind, _ }) =>
+        Result.Step([EvalObj.mk(Mark, env, undo, kind, None), ...rq_steps])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -360,6 +373,8 @@ module TakeStep = {
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
       | Step({ expr, _ }) => Some(expr)
+      | ModuleStep({ items, rest, _ }) =>
+        Some(DHExp.with_items_in_front(items, rest))
       | Constructor
       | Value
       | Indet => None
@@ -379,8 +394,7 @@ module TakeStep = {
       ~in_closure?,
       env,
       d,
-    )
-    |> Option.map(~f=DHExp.replace_all_ids);
+    );
 };
 
 let take_step = TakeStep.take_step;
@@ -417,7 +431,8 @@ let get_status = (~settings: CoreSettings.t, exp, env) => {
   };
 };
 
-let get_step_id = (step: step): Id.t => step.d_loc |> DHExp.rep_id;
+let get_step_id = (step: step): Id.t =>
+  Option.value(step.at, ~default=DHExp.rep_id(step.d_loc));
 
 let get_step_kind = (step: step): step_kind => step.knd;
 

@@ -10,12 +10,14 @@ module Map = StaticsBase.Map;
 
 /* What does not fit in a written type: the labels in it that are not
    expected, each with its error, and the smallest part of it that holds
-   everything else that does not fit, with what that part was expected to be.
+   everything else that does not fit, with what that part was expected to be
+   and the context the part is written in, where the binders around it are
+   bound.
    If both are empty, the type's own statics marked all that is wrong: a label
    it repeats, or a malformed one. */
 type misfits = {
   labels: list((Label.t, Mark.t)),
-  part: option((Typ.t, Typ.t)),
+  part: option((Ctx.t, Typ.t, Typ.t)),
 };
 
 /* What in the written type `ann` does not fit `ana`; None if ann fits. Steps
@@ -28,22 +30,20 @@ type misfits = {
    labels. Written-side type variables and aliases, projections, signatures,
    proof types, and forms that differ are taken whole, and so is a projector,
    but for the labels in it. ann is read as the type it stands for in statics,
-   where a signature is a tuple type and an ill-kinded or unbound part, which
-   has a mark of its own, is unknown. With `any_kind`, ann may be a type
+   where an ill-kinded or unbound part, which has a mark of its own, is
+   unknown. With `any_kind`, ann may be a type
    function: the callee or an argument of an application. */
 let rec misfits =
         (~any_kind=false, ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t)
         : option(misfits) => {
-  let ann_ty =
-    Kinding.erase_kind_errors(~any_kind, ctx, ann)
-    |> Typ.unbound_to_unknown(ctx);
+  let ann_ty = TypeDecl.read(~any_kind, ctx, ann);
   switch (Typ.meet(ctx, ann_ty, ana)) {
   | Some(_) => None
   | None =>
     let go = (ann, ana) => misfits(ctx, ~ann, ~ana);
     let whole = (~labels=[], ()) => {
       labels,
-      part: Some((ann, ana)),
+      part: Some((ctx, ann, ana)),
     };
     /* The misfits of the parts within, given what does not fit in each. */
     let all = (~labels=[], parts: list(option(misfits))) => {
@@ -175,7 +175,11 @@ let rec misfits =
       switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
       | TypParamAp(ana_fn, ana_arg)
           when
-            StaticsBase.same_type_function(ctx, ann_fn, ana_fn)
+            StaticsBase.same_type_function(
+              ctx,
+              TypeDecl.read(~any_kind=true, ctx, ann_fn),
+              ana_fn,
+            )
             && !TypDeferral.has_deferral(ann_arg)
             && !TypDeferral.has_deferral(ana_arg) =>
         let go = (ann, ana) => misfits(~any_kind=true, ctx, ~ann, ~ana);
@@ -248,7 +252,7 @@ let rec misfits =
         Option.map(go(inner, ana), ~f=({ labels, part }) =>
           {
             labels,
-            part: Option.map(part, ~f=_ => (ann, ana)),
+            part: Option.map(part, ~f=_ => (ctx, ann, ana)),
           }
         )
       | (List(ann), List(ana)) => go(ann, ana)
@@ -268,7 +272,7 @@ let rec misfits =
       | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
       | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
         under_binders(
-          ~typ_kind=Kinding.kind_of_typ(ctx, ann),
+          ~typ_kind=Kinding.kind_of_typ(ctx, ann_ty),
           (ann_tp, ann_body),
           (ana_tp, ana_body),
         )
@@ -290,6 +294,7 @@ let rec misfits =
           ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
+          TypeMember(_) |
           Sig(_),
           _,
         ) =>
@@ -305,7 +310,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
     |> Option.value(
          ~default={
            labels: [],
-           part: Some((ann, ana)),
+           part: Some((ctx, ann, ana)),
          },
        );
   /* One error per label: a repeated label that is not expected either is
@@ -318,7 +323,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
   | None => (true, m)
   | Some(part) =>
     switch (
-      List.find_map([part, (ann, ana)], ~f=((part, ana)) =>
+      List.find_map([part, (ctx, ann, ana)], ~f=((ctx, part, ana)) =>
         StaticsBase.append_mark_typ(
           m,
           part,
@@ -327,7 +332,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
               ana,
               syn:
                 Typ.strip_wrappers(part)
-                |> Kinding.erase_kind_errors(~any_kind=true, ctx),
+                |> TypeDecl.read(~any_kind=true, ctx),
               written_size:
                 switch (Typ.strip_wrappers(part).term) {
                 | Prod(entries) => Some(List.length(entries))

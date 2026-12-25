@@ -2,6 +2,15 @@
 type status_variant =
   | Unique
   | Duplicate;
+/* What the label of a module path names: a type member, or a sub-module
+   the path continues through (`P` in `M.P.T`). */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type module_member =
+  | TypeMember
+  | SubModule;
+
+let module_member_to_string: module_member => string;
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | TypeExpected

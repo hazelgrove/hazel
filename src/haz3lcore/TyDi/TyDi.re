@@ -43,6 +43,7 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     | Unknown(_) => true
     | _ => false
     }
+  /* Whether nothing is known: any type but ? says something. */
   | _ => false
   };
 

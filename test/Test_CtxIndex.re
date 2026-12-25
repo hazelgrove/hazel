@@ -19,7 +19,8 @@ let scan_var = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -28,7 +29,9 @@ let scan_ctr = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.ConstructorEntry(v)
+          when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -37,7 +40,9 @@ let scan_ctrs = (ctx: Ctx.t, name) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.ConstructorEntry(v)
+          when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       /* Only a constructor entry declares a constructor. */
       | _ => None,
     ctx.entries,
@@ -65,11 +70,11 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
-  | TVarEntry({ name, _ }) => TyVar.written(name);
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | LivelitEntry({ name, _ }) => name;
 
-/* A type variable is looked up by the name it is bound as, which is not the
-   written one but where a module binds it. */
+/* A type variable is looked up by the name it is bound as (a builtin's
+   names the builtin site), and as written, which names none of them. */
 let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
   List.map(written, ~f=TyVar.of_written)
   @ List.filter_map(
@@ -124,8 +129,16 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
             name => {
               incr(checked);
               let x = TyVar.of_written(name);
+              /* A term calls a binder by what it is written as, whatever its
+                 site. A renaming is never written. */
               let called =
-                scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
+                scan_tvar_entry(ctx, v =>
+                  String.equal(TyVar.written(v.in_term), name)
+                  && (
+                    Option.is_some(TyVar.as_written(v.in_term))
+                    || Option.is_some(TyVar.site(v.in_term))
+                  )
+                );
               let ok =
                 Option.equal(
                   TyVar.equal,

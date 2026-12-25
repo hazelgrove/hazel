@@ -32,7 +32,9 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     );
   let type_ = TypKind.Type;
   switch (ty.term) {
-  | Unknown(_) => TypKind.Unknown
+  | Unknown(_)
+  /* Only its signature says what it refers to. */
+  | TypeMember(_) => TypKind.Unknown
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
@@ -46,9 +48,8 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
   | Parens(t)
   | Projector(_, t) => kind_of_typ(ctx, t)
   | ProdProjection(operand, label) =>
-    /* `M.T`: resolve through the module's labeled-tuple exports so
-       a parameterized export reports its full `(Type, …) -> Type`
-       kind. Same path `weak_head_normalize` follows. */
+    /* `M.T` has the kind of what the module's signature says it is, so a
+       parameterized member's is `(Type, …) -> Type`. */
     let resolved =
       Typ.weak_head_normalize(
         ~forms,
@@ -76,6 +77,7 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     | Poly(_)
     | ProofOf(_)
     | Sig(_)
+    | TypeMember(_)
     | TypTuple(_)
     | TypAbs(_)
     | TypParamAp(_)
@@ -153,6 +155,7 @@ let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => ty
     };
   let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
@@ -203,10 +206,10 @@ type judged = {
 
    INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
    no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
-   step. So no part of a type may be passed over here. A signature is replaced
-   by the tuple type it stands for, whose entries are judged as any other's,
-   and a projection or an extension is of types already judged, as its own kind
-   is found by reducing it. */
+   step. So no part of a type may be passed over here. A signature's items are
+   judged where its earlier members are bound, when it is closed
+   (TypeDecl.close); and a projection or an extension is of types already
+   judged, as its own kind is found by reducing it. */
 let rec erase_kind_errors =
         (~any_kind=false, ~own=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
   erase(
@@ -325,7 +328,8 @@ and judge_within = (~judged, ctx, ty) => {
     let judged = under(~own=TPat.tyvars_of(tp), tp);
     (rewrap(Rec(tp, erase(~any_kind=true, ~judged, ctx, body))), kind);
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
-  | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
+  | Sig(Closed(_)) => proper(ty.term)
+  | Sig(Open(_)) => raise(Sig.OpenSignature)
   | ProdProjection(t, label) =>
     let t = go(t);
     reduced([t], ProdProjection(t, label));
@@ -338,6 +342,7 @@ and judge_within = (~judged, ctx, ty) => {
   | Label(_)
   | Deferral
   | Var(_)
+  | TypeMember(_)
   | ProofOf(_) => (ty, kind_of_judged(ctx, ty))
   };
 }

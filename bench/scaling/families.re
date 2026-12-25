@@ -105,6 +105,40 @@ let labeled_tuple = (n: int): string =>
      )
   ++ ")";
 
+/* module M : { type T = Int; let x0 : T; let x1 : T; ... } =
+     { type T = Int; let x0 = 1000; let x1 = 1001; ... } in
+   [M.x0, M.x1, ...]
+   A module of n members, each checked at a type of its signature and used. */
+let module_members = (n: int): string => {
+  let each = (sep, f) => String.concat(sep, List.init(n, f));
+  Printf.sprintf(
+    "module M : { type T = Int; %s } = { type T = Int; %s } in [%s]",
+    each("; ", Printf.sprintf("let x%d : T")),
+    each("; ", i => Printf.sprintf("let x%d = %s", i, lit(i))),
+    each(", ", Printf.sprintf("M.x%d")),
+  );
+};
+
+/* module M0 = { type T = Int; let x : T = 1000 } in
+   module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
+   Each type is a path to the one before. */
+let module_chain = (n: int): string =>
+  repeat(n, i =>
+    i == 0
+      ? Printf.sprintf(
+          "module M0 = { type T = Int; let x : T = %s } in\n",
+          lit(0),
+        )
+      : Printf.sprintf(
+          "module M%d = { type T = M%d.T; let x : T = M%d.x + %s } in\n",
+          i,
+          i - 1,
+          i - 1,
+          lit(i),
+        )
+  )
+  ++ Printf.sprintf("M%d.x", n - 1);
+
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
    text. */
@@ -299,6 +333,18 @@ let all: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+  },
+  {
+    name: "module members",
+    text: module_members,
+    edit_after: middle_lit,
+    largest: 64,
+  },
+  {
+    name: "module chain",
+    text: module_chain,
+    edit_after: middle_lit,
+    largest: 32,
   },
   {
     name: "nested recursive",

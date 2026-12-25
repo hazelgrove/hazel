@@ -269,7 +269,7 @@ let tests = (
             "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
             "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let (x=m) = (x={ type T = Bool; let x = true }) in (true : m.T) == true end = ? in p",
             "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
             "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",

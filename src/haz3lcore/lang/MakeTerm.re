@@ -129,14 +129,16 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
          ~f=
            fun
            | Grammar.Mod(m) => flatten_mod(m)
-           | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
-           | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
+           | Grammar.Exp(e) => [Mod.of_exp(e)]
+           | other => [Mod.of_exp(Exp.fresh(MultiHole([other])))],
        )
     |> List.concat
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
   | ModuleMod(_, _)
+  | ModRenamed(_, _, _)
+  | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
   };
@@ -647,6 +649,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
 let is_ctr_headed: Any.t => bool =
   fun
   | Typ({ term: Var(name), _ }) => Token.is_ctr(TyVar.written(name))
+  /* Only a type variable is a name by itself. */
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -1078,6 +1081,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
           (Module(flatten_mod(body)), ids);
+        /* Any other body is a single item, whatever it is. */
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
@@ -1565,6 +1569,8 @@ and typ = unsorted => {
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
   switch (term) {
   | Prod(entries) => own_eq_tiles(entries, Typ(t))
+  /* The `=`s belong to the entries of a tuple type, and only that has
+     entries. */
   | _ => ()
   };
   t;
@@ -1583,11 +1589,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
       switch (body) {
-      | { term: EmptyHole, _ } => ret(Sig([]))
+      | { term: EmptyHole, _ } => ret(Sig(Open([body])))
       | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
-        (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+        (Sig(Open(flatten_sig(body))), ids);
+      | { term: Invalid(_) | SigLet(_) | SigType(_) | SigModule(_), _ } =>
+        ret(Sig(Open(flatten_sig(body))))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1600,7 +1607,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       ret(
         switch (base_atom, tile) {
         | (_, (F(f), [])) when is_empty_tuple_form(f) => Prod([])
-        | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) => Sig([])
+        | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) =>
+          Sig(Open([]))
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
@@ -1702,6 +1710,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       ret(Sum([parse_sum_term(t)]))
+    /* Tiles that make no form, whichever they are, are kept in a hole. */
     | _ => ret(hole(tm))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
@@ -1728,6 +1737,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
              /* as in exp_term */
              | { term: Prod([Labeled(_, l, v)]), annotation } =>
                Grammar.Labeled(annotation, l, v)
+             /* What is no single labeled entry is the entry itself. */
              | _ => Unlabeled(child)
              }
            );
@@ -2276,6 +2286,7 @@ let for_projection =
         | Typ =>
           switch (typ(unsorted)) {
           | { term: Prod(_), _ } => None
+          /* Only a bare tuple is not well-structured by itself. */
           | _ => Some(Typ(typ(unsorted)))
           }
         | TPat =>

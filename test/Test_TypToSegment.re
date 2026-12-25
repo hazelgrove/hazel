@@ -26,143 +26,89 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* The three places that turn a signature into a labeled tuple type
-   (desugar_sig, normalize and the type printer) agree on what its type
-   members stand for (2955/F16). The names are as written: no
-   resolution has named them apart. */
+/* What each value member of a signature says when it is read on its own: a
+   type member is in scope in its own definition and in the items after it, and
+   each use stands for that definition (2955/F16). */
+let members_read = (src: string): list((string, Typ.t)) => {
+  let ty =
+    switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+    | Asc(_, ty) => ty
+    /* the program is an ascription; any other parse is a failure */
+    | _ => failf("not an ascription: %s", src)
+    };
+  let ty =
+    TypeDecl.close(
+      Ctx.empty,
+      ImplicitQuantification.resolve_written(Ctx.empty, ty),
+    );
+  switch (Typ.as_sig(Ctx.empty, ty)) {
+  | None => failf("not a signature: %s", src)
+  | Some(items) =>
+    Sig.members(ClosedSig.items(items))
+    |> List.filter_map(~f=(m: Sig.member) =>
+         switch (m) {
+         | Val(x, ty) => Some((x, ty))
+         | TypeManifest(_) => None
+         }
+       )
+  };
+};
+
+let testable_typ =
+  testable(Fmt.using(Typ.pretty_print, Fmt.string), Typ.fast_equal);
+
 let signature_tests = [
   test_case(
-    "a signature's type members are replaced by their definitions", `Quick, () =>
+    "a signature's type members stand for their definitions", `Quick, () =>
     List.iter(
       [
-        ("{ type T = Int; let x : T }", "(x=Int)"),
+        ("{ type T = Int; let x : T }", [("x", "Int")]),
+        /* A capitalized name that nothing binds is unknown, and not quantified. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
-          "(x=U, y=Int)",
+          [("x", "?"), ("y", "Int")],
         ),
         (
-          "{ type T = Int; type T = (T, T); let x : T }",
-          "(x=rec T -> (T, T))",
+          "{ type T = Int; type S = (T, T); let x : S }",
+          [("x", "(Int, Int)")],
         ),
-        ("{ let x : T; type T = Int; let y : T }", "(x=T, y=Int)"),
         (
-          "{ type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T }; let w : T }",
-          "(n=(y=Int, z=Bool), w=Int)",
+          "{ let x : T; type T = Int; let y : T }",
+          [("x", "?"), ("y", "Int")],
         ),
-        ("{ type T = ?; let x : T }", "(x=?)"),
-        ("{ type T = Int; let x : poly T -> T }", "(x=poly T -> T)"),
-        ("{ type T = Int; let x }", "(x=?)"),
-        ("{ type T = Int }", "()"),
-        /* wherever in a type the signature is */
-        ("abs a -> { type T = a; let x : T }", "abs a -> (x=a)"),
-        ("rec t -> [{ type T = t; let x : T }]", "rec t -> [(x=t)]"),
-        ("poly a -> a -> { type T = a; let x : T }", "poly a -> a -> (x=a)"),
-        ("(+ A({ type T = Int; let x : T }) + B)", "A((x=Int)) + B"),
+        ("{ type T = Int; let x : poly T -> T }", [("x", "poly T -> T")]),
+        ("{ type T = Int; let x }", [("x", "?")]),
+        ("{ type T = Int }", []),
+        /* a member with parameters is applied, as any type is */
+        (
+          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)) }",
+          [("x", "[Int]"), ("y", "[[Int]]")],
+        ),
+        /* A line quantifies the lowercase names that are free in it, and none
+           that a member before it declares. */
+        ("{ let id : a -> a }", [("id", "poly a -> a -> a")]),
+        ("{ type a = Int; let f : a -> b }", [("f", "poly b -> Int -> b")]),
       ],
-      ~f=((src, expected)) => {
-        let ty =
-          switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
-          | Asc(_, ty) => ty
-          /* the program is an ascription; any other parse is a failure */
-          | _ => failf("not an ascription: %s", src)
-          };
-        check(
-          string,
-          "desugar_sig " ++ src,
-          expected,
-          Typ.pretty_print(Typ.desugar_sig(Ctx.empty, ty)),
-        );
-        check(
-          string,
-          "normalize " ++ src,
-          expected,
-          Typ.pretty_print(Typ.normalize(~expand=_ => false, Ctx.empty, ty)),
-        );
-        let printed = ty =>
-          Printer.of_segment(
-            ~holes="?",
-            TypToSegment.typ_to_segment(~settings, ty),
-          );
-        check(
-          string,
-          "printed " ++ src,
-          printed(Typ.desugar_sig(Ctx.empty, ty)),
-          printed(ty),
-        );
-      },
+      ~f=((src, expected)) =>
+      check(
+        list(pair(string, string)),
+        src,
+        expected,
+        List.map(members_read(src), ~f=((x, ty)) =>
+          (x, Typ.pretty_print(Typ.normalize(Ctx.empty, ty)))
+        ),
+      )
     )
   ),
   test_case(
-    "a signature inside a form that is not written as a type is replaced, too",
-    `Quick,
-    () => {
-      let sig_ = typ("{ type T = Int; let x : T }");
-      let record = Typ.desugar_sig(Ctx.empty, sig_);
-      check(string, "alone", "(x=Int)", Typ.pretty_print(record));
-      let label: Label.t = Label.temp(Label("x"));
-      List.iter(
-        [
-          ("a projection", ty => Typ.fresh(ProdProjection(ty, label))),
-          ("an extension", ty => Typ.fresh(ProdExtension(ty, ty))),
-          ("type arguments", ty => Typ.fresh(TypTuple([ty, ty]))),
-        ],
-        ~f=((name, form: Typ.t => Typ.t)) =>
-        check(
-          bool,
-          name,
-          true,
-          Typ.equal(form(record), Typ.desugar_sig(Ctx.empty, form(sig_))),
-        )
-      );
-    },
-  ),
-  test_case(
-    "a member with parameters is applied, or kept applied, as any type is",
-    `Quick,
-    () => {
-      let sig_ =
-        typ(
-          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)); let f : F }",
-        );
-      let normalized = (~apply) =>
-        Typ.pretty_print(Typ.normalize(~apply, Ctx.empty, sig_));
-      check(
-        string,
-        "applied",
-        "(x=[Int], y=[[Int]], f=abs a -> [a])",
-        normalized(~apply=true),
-      );
-      /* Only the outermost application is kept. */
-      check(
-        string,
-        "kept",
-        "(x=(abs a -> [a])(Int), y=(abs a -> [a])([Int]), f=abs a -> [a])",
-        normalized(~apply=false),
-      );
-    },
-  ),
-  test_case(
-    "a member's definition is not captured by a binder at its use",
-    `Quick,
-    () => {
-      let ty =
-        switch (
-          Test_Statics_Prelude.parse_exp(
-            "? : { type T = a; let x : poly a -> (T, a) }",
-          ).
-            term
-        ) {
-        | Asc(_, ty) => Typ.desugar_sig(Ctx.empty, ty)
-        /* the program is an ascription; any other parse is a failure */
-        | _ => fail("not an ascription")
-        };
-      check(
-        list(string),
-        "free",
-        ["a"],
-        List.map(~f=TyVar.written, Typ.free_vars(ty)),
-      );
-    },
+    "a member's definition is not captured by a binder at its use", `Quick, () =>
+    check(
+      list(testable_typ),
+      "the member, and not the binder",
+      [typ("poly b -> (Int, b)")],
+      members_read("{ type a = Int; type T = a; let x : poly a -> (T, a) }")
+      |> List.map(~f=((_, ty)) => Typ.normalize(Ctx.empty, ty)),
+    )
   ),
 ];
 
@@ -548,6 +494,12 @@ let dynamic_ids_and_printed =
   };
 };
 
+/* A type as statics gives one to be shown: with its signatures closed, which
+   applying a written type function to its arguments relies on. */
+let printable_typ = (~minimal_idents, size) =>
+  QCheck_Util.arb_typ(~minimal_idents, size)
+  |> QCheck.map_same_type(TypeDecl.close(Ctx.empty));
+
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
@@ -556,8 +508,8 @@ let qcheck_dynamic_ids_are_emitted =
     ~name="every dynamic id appears in the printed segment",
     ~count=300,
     QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
+      printable_typ(~minimal_idents=false, 12),
+      printable_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
@@ -572,7 +524,7 @@ let qcheck_fully_dynamic_colours_everything =
   QCheck.Test.make(
     ~name="a wholly runtime-derived type has every tile green",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    printable_typ(~minimal_idents=false, 12),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green. */
@@ -596,7 +548,7 @@ let qcheck_identical_colours_nothing =
   QCheck.Test.make(
     ~name="a type identical to the static one dynamic_ids nothing",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    printable_typ(~minimal_idents=false, 12),
     typ => {
       let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -612,7 +564,7 @@ let qcheck_prepared_ids_are_sufficient =
   QCheck.Test.make(
     ~name="a prepared type carries every id printing it consumes",
     ~count=500,
-    QCheck_Util.arb_typ(~minimal_idents=false, 20),
+    printable_typ(~minimal_idents=false, 20),
     typ =>
     TypToSegment.ids_sufficient(~settings, typ)
   );
@@ -643,22 +595,65 @@ let count_tests =
         check_count(
           "an empty sig prints from rep_id",
           1,
-          Sig([]) |> Typ.temp,
+          Sig(Open([])) |> Typ.temp,
         );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",
           1,
-          Sig([sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item()])) |> Typ.temp,
         );
         check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
-          Sig([sig_item(), sig_item(), sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
         );
       },
     ),
   ];
+/* Normalization strips Parens, so printing restores the ones a type needs,
+   including inside a signature's items. */
+let closed = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+let parens_tests = [
+  test_case(
+    "a signature item's arrow keeps its parentheses",
+    `Quick,
+    () => {
+      let int = Typ.temp(Atom(Int));
+      let arrow = (a, b) => Typ.temp(Arrow(a, b));
+      let f_ty = arrow(arrow(int, int), int);
+      check(
+        string,
+        "printed",
+        "{ let f:(Int -> Int) -> Int }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("f", f_ty))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+  test_case(
+    "a signature item's signature is not parenthesized",
+    `Quick,
+    () => {
+      let inner =
+        closed([Sig.item_of_member(Val("x", Typ.temp(Atom(Int))))]);
+      check(
+        string,
+        "printed",
+        "{ let m:{ let x:Int } }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("m", inner))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+];
+
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
@@ -744,8 +739,8 @@ let applied_tests = [
             implicit_poly(
               typ("{ type F(b) = (b, b); let x : F(a); let y : F(a) }"),
             ),
-            "(x=(a, a), y=(a, a))",
-            "poly a -> (x=(a, a), y=(a, a))",
+            "{ type F(b) = (b, b); let x:F(a); let y:F(a) }",
+            "poly a -> { type F(b) = (b, b); let x:F(a); let y:F(a) }",
           ),
           /* What a type prints as decides what is outermost in it. */
           (
@@ -819,13 +814,21 @@ let shown_var_tests = [
       check(
         list(pair(string, string)),
         "a member",
-        [("X", "X~5b7"), ("X", "X~5b7")],
+        [("T", "T"), ("X", "X~5b7"), ("T", "T"), ("T", "T")],
         shown("{ type T = X; let p : T; let q : T }"),
       );
       check(
         list(pair(string, string)),
         "a member with a parameter",
-        [("X", "X~5b7"), ("X", "X~5b7"), ("X", "X~5b7")],
+        [
+          ("F", "F"),
+          ("a", "a"),
+          ("a", "a"),
+          ("X", "X~5b7"),
+          ("F", "F"),
+          ("X", "X~5b7"),
+          ("F", "F"),
+        ],
         shown("{ type F(a) = (a, X); let p : F(X); let q : F(Int) }"),
       );
     },
@@ -1031,6 +1034,7 @@ let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.Applied", applied_tests),
+  ("TypToSegment.Parens", parens_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

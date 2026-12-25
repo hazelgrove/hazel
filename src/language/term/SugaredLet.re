@@ -18,27 +18,17 @@ open Grammar;
 
        let f = fun (x: Int, y) -> (x + y : Ret)
 
+   and a curried binder, `let f(x: Int)(y: Int) = x + y`, gives one function
+   per argument pattern. The `let` items of a module have the same sugar.
+
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` case
-   recurses on the desugared `Let`. But terms that are not elaborated, such as
+   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` and
+   `ModLet` cases check the desugared binding. But terms that are not elaborated, such as
    the proposition in a `proof_of` type, keep it, so whatever follows the
    binding structure of a `let` has to go through `desugar` (or `binder`) too:
    `f` is bound in the body, and the parameters in the definition. This file
    is below Pat and Exp so that all of them can; FunctionSugar has what statics
-   adds.
-
-   This is structurally analogous to other sugar handlers in the statics
-   pipeline:
-     - `lift_into_singleton` (in Statics.re) which lifts values into
-       singleton labeled tuples,
-     - `ModuleExp(mp, def, body)` (in Statics.re) which expands to
-       `Let(mpat_to_pat(mp), def, body)`,
-     - `Typ.desugar_sig` which expands signature types.
-
-   All of these reuse the id (and formatting secondary) of the surface
-   term for the desugared outer term by going through `Exp.unwrap`, so
-   that statics on the desugared form populates the info map under the
-   user's original ids. */
+   adds. */
 
 /* Match an `Ap` spine headed by `Var(f)`.
 
@@ -58,15 +48,26 @@ let match_inner_binder =
             |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
           : arg;
       go(fn, [arg, ...args]);
-    /* A name annotated with the function's type, as module lowering
-       writes it for a member with a signature. */
+    /* The name may carry an ascription. */
     | Var(_)
     | Asc({ term: Var(_), _ }, _) =>
       switch (args) {
       | [] => None
-      | _ => Some((pat, args))
+      | [_, ..._] => Some((pat, args))
       }
-    | _ => None
+    | Asc(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_) => None
     };
   go(pat, []);
 };
@@ -82,7 +83,20 @@ let detect =
   let (inner_pat, ret_ty) =
     switch (IdTagged.term_of(pat)) {
     | Asc(inner, ret_ty) => (inner, Some(ret_ty))
-    | _ => (pat, None)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_) => (pat, None)
     };
   match_inner_binder(inner_pat)
   |> Option.map(~f=((fn, args)) => (fn, args, ret_ty));

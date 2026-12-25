@@ -55,6 +55,17 @@ let labeled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Prod([TupleEntry.labeled("l", ty), TupleEntry.labeled("m", ty)]))
   );
+/* Signatures, whose items a type goes through apart from its other parts. */
+let signature = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(
+    List.init(n, ~f=Fn.id),
+    ~init=leaf,
+    ~f=(ty, _) => {
+      let member = x =>
+        Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), ty))));
+      t(Sig(Closed(ClosedSig.of_items([member("a"), member("b")]))));
+    },
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -222,7 +233,6 @@ let of_one: list((string, Typ.t => unit)) = [
   ("the form it is displayed in", ty => ignore(Typ.as_displayed(ty))),
   ("a type as shown", ty => ignore(Typ.as_shown(ty))),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
-  ("signatures", ty => ignore(Typ.desugar_sig(ctx, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
@@ -268,9 +278,9 @@ let of_one: list((string, Typ.t => unit)) = [
     "a name that shadows",
     ty =>
       ignore(
-        Typ.extend_alias(
-          Typ.extend_alias(
-            Typ.extend_alias(ctx, x, Id.invalid, int_ty()),
+        Ctx.extend_alias(
+          Ctx.extend_alias(
+            Ctx.extend_alias(ctx, x, Id.invalid, int_ty()),
             TyVar.of_written("y"),
             Id.invalid,
             ty,
@@ -342,6 +352,7 @@ let of_one: list((string, Typ.t => unit)) = [
     ty =>
       ignore(
         DHExp.ty_subst(
+          ~into_closures=false,
           int_ty(),
           binder,
           Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh,
@@ -398,6 +409,16 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
     },
   ),
   (
+    "what of a module goes through ?",
+    (a, b) => {
+      let hole = Exp.fresh(EmptyHole);
+      ignore(StaticsBase.at_unknown(bound, ~ana=b, hole, a));
+      /* With a module at the bottom, and where `?` is one level down. */
+      let in_module = Typ.subst(Typ.any_module, binder, a);
+      ignore(StaticsBase.at_unknown(bound, ~ana=b, hole, in_module));
+    },
+  ),
+  (
     "equality of expressions",
     (a, b) => {
       let exp = ty => Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh;
@@ -415,16 +436,95 @@ let resolved =
         ignore(Typ.resolve_vars(bound, make(n, leaf())))
       )
     )
-  );
+  )
+  @ [
+    at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
+      ignore(
+        Typ.to_member_refs(
+          ~siblings=[(x, TypeRoot("T"))],
+          doubled(n, var()),
+        ),
+      )
+    ),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "resolved_items (map_member_refs), doubled",
+      n => {
+        let leaf =
+          t(
+            TypeMember({
+              up: 0,
+              root: TypeRoot("T"),
+              path: [],
+            }),
+          );
+        let items = [
+          Sig.temp(
+            SigType(TPat.temp(Var(TyVar.of_written("T"))), int_ty()),
+          ),
+          Sig.temp(
+            SigLet(
+              Pat.fresh(Asc(Pat.fresh(Var("v")), doubled(n, leaf))),
+            ),
+          ),
+        ];
+        ignore(Typ.resolved_items(Closed(ClosedSig.of_items(items))));
+      },
+    ),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "leave_scope, doubled",
+      n => {
+        let m = TyVar.of_written("m");
+        let m_sig =
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  Sig.temp(
+                    SigType(
+                      TPat.temp(Var(TyVar.of_written("T"))),
+                      int_ty(),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        let inner =
+          Ctx.extend(
+            Ctx.empty,
+            VarEntry({
+              name: m,
+              id: Id.invalid,
+              typ: m_sig,
+              custom_statics: None,
+            }),
+          );
+        let leaf =
+          t(
+            ProdProjection(
+              t(Var(m)),
+              IdTagged.FreshGrammar.Label.label("T"),
+            ),
+          );
+        ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
+      },
+    ),
+  ];
 
 let shapes = [
   ("doubled", doubled),
   ("labeled", labeled),
+  ("signatures", signature),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
   ("a family", family(doubled)),
   ("a family of functions", family(functions)),
+  ("a family of signatures", family(signature)),
 ];
 let leaves = [
   ("Int", int_ty),
@@ -542,14 +642,43 @@ let programs = [
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
   ),
-  /* Its item is checked against the line, in which each name of the signature
-     is replaced by what it stands for. */
-  program("a program with a signature of types that double", n =>
-    "module M : { type R0 = Int; "
-    ++ chain(~between="; ", n, (i, before) =>
+  /* Its item is checked against the line, whose names stand for what the
+     signature's members before it say. */
+  program("a program with a signature of types that double", n => {
+    let types =
+      "type R0 = Int; "
+      ++ chain(~between="; ", n, (i, before) =>
+           Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+         );
+    Printf.sprintf(
+      "module M : { %slet v : R%d } = { %slet v = ? } in M.v",
+      types,
+      n,
+      types,
+    );
+  }),
+  /* The module is all that is known of `R`, and goes through `?` with it. */
+  program("a program with modules in tuples that go through ?", n =>
+    "type R0 = { let x : Int } in "
+    ++ chain(n, (i, before) =>
          Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
        )
-    ++ Printf.sprintf("let v : R%d } = { let v = ? } in M.v", n)
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in 1",
+         n,
+         n,
+       )
+  ),
+  program("a program with modules in functions that go through ?", n =>
+    "type R0 = { let x : Int } in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type R%d = R%d -> R%d", i, before, before)
+       )
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in 1",
+         n,
+         n,
+       )
   ),
   program("a program that compares", n =>
     pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)

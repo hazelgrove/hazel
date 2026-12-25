@@ -1,15 +1,14 @@
-open Grammar;
-
 /* Function sugar, `let f(x) = e`, for statics: the terms are in SugaredLet, and
    the info map is here. */
 include SugaredLet;
 
-/* After statics has processed the desugared `Let`, the info map is
-   missing entries for ids that only exist in the original binder
-   pattern -- the `Ap(f, args)` wrapper and the optional outer
-   `Asc(..., ret_ty)`. Populate those entries using the info already
-   computed for the function name, since both sub-trees denote the
-   same binder and share type and context with `f_name`.
+/* After statics has processed the binding, the info map is missing
+   entries for ids that only exist in the shorthand's binder pattern --
+   each `Ap` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
+   can rest on) and the optional outer `Asc(..., ret_ty)`. Populate those
+   entries using the info already computed for the function name, since
+   both sub-trees denote the same binder and share type and context with
+   it. A binding written plainly needs nothing.
 
    We also copy the ana type into `ty` so that the cursor inspector
    shows the binder's type directly (e.g. `: Int -> Int`) rather than
@@ -18,10 +17,12 @@ include SugaredLet;
    inspector renders them with the same clean "var-like" shape
    regardless of whether the user wrote a return-type annotation. */
 let add_binder_infos =
-    (m: StaticsBase.Map.t, ~user_pat: Pat.t, ~f_name: Pat.t)
-    : StaticsBase.Map.t => {
-  let f_id = Pat.rep_id(f_name);
-  switch (StaticsBase.Map.lookup_pat(f_id, m)) {
+    (m: StaticsBase.Map.t, ~user_pat: Pat.t): StaticsBase.Map.t => {
+  switch (
+    Option.bind(SugaredLet.detect(user_pat), ~f=((f_name, _, _)) =>
+      StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
+    )
+  ) {
   | None => m
   | Some(f_info) =>
     let binder_info: Info.pat = {
@@ -40,9 +41,7 @@ let add_binder_infos =
         }),
         m,
       );
-    /* Every Ap on the spine is part of the binder: `f(x)(y)` has an
-       inner `f(x)` node the caret can rest on. */
-    let rec add_spine = (pat, m) =>
+    let rec add_spine = (pat: Pat.t, m) =>
       switch (IdTagged.term_of(pat)) {
       | Ap(fn, _) => add_spine(fn, add_for(pat, m))
       | _ => m

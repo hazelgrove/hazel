@@ -22,7 +22,7 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms.
+     TermBase's holds_others.
    - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, as_shown, resolve_vars (once under each binder, as it
@@ -30,13 +30,14 @@
      TyDiForms.normalize_unknowns.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
+     and Typ.equal_up_to_aliases (what was found equal, in
+     the items of a signature too), Typ.match_synswitch
      (what each pair became), and by a table of
      theirs Typ.reduce_within and size_up_to.
+   - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
+     lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - Typ.desugar_sig goes only into parts that have what it changes. Such parts
-     are as written, and small.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
@@ -55,8 +56,9 @@
 
 type t = TermBase.Typ.t;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+/* The types [ty] is made of, those of a signature's items among them. A label
+   is no such part, and neither are the types in a proof's expression, which
+   substitution leaves alone. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
@@ -66,7 +68,10 @@ let map_parts: (t => t, t) => t;
    [holds] once, and not at each use. */
 let somewhere: (t => bool, t) => bool;
 
-/* The free variables of [ty], each once. */
+/* The free variables of [ty], each once: type variables, and the values that root
+   its paths (`m` in `m.T`). A binding is named by its site, so one name never
+   means both. The items of a signature as written scope sequentially; the
+   members of a closed one bind nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 /* What was found of each object, on one way through a type. Nothing is kept
@@ -82,6 +87,10 @@ let visits: unit => visits('a);
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
 let visit: (visits('a), t, unit => 'a) => 'a;
+
+/* The same for a type with another beside it: what each pair gives, found once.
+   Most types are beside few others. */
+let visit_pair: (visits(list((t, 'a))), t, t, unit => 'a) => 'a;
 
 /* For the scope of a binder of these names. What was found of a type without
    them holds inside as outside, and is found once for both. */

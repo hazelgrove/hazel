@@ -22,10 +22,13 @@ let hash: t => int;
 let of_written: string => t;
 
 /* Where a binding is made: at a binder in the program, by its id, or in the
-   builtins. */
+   builtins. A PathRoot is a member of a module that has run, by its item's id:
+   the types of the items after it still have paths that start at it (`P.T`), but
+   it is no variable of their expressions, which have its value. */
 type site =
   | Builtin
-  | Binder(Id.t);
+  | Binder(Id.t)
+  | PathRoot(Id.t);
 
 /* The binding written as [x] at the site: a different variable from any made
    at another. */

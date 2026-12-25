@@ -16,6 +16,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -70,6 +75,9 @@ let cls_of_term: Grammar.exp_term('a) => cls;
    arguments' */
 let info_ids: t => list(Id.t);
 let is_fun: t => bool;
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
+let module_items: t => option(list(Mod.t));
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
@@ -97,3 +105,7 @@ let written_apart: t => t;
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+/* The items of a module as items a program can have: a binder renamed in the
+   running program shows the label it keeps, `let (y=y') = e`, and so does an
+   evaluated binding whose name a later item uses for something else. */
+let module_items_as_written: list(Mod.t) => list(Mod.t);

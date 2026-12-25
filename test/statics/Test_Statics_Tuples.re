@@ -482,9 +482,13 @@ module LetPatternLabels = {
     marks(
       "A dot without a label on what is no tuple",
       "fun (r : Int) -> r.?",
-      ["Expected a tuple"],
+      ["Expected a module or tuple on the left of the dot"],
     ),
-    marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
+    marks(
+      "A dot on rows that are no tuples",
+      "[2].a",
+      ["Expected a module or tuple on the left of the dot"],
+    ),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
       "A dot on a recursive record",
@@ -799,7 +803,7 @@ module OpenEntries = {
     LetPatternLabels.marks(
       "A field is missing where every label is known",
       "(_=1, b=2).a",
-      ["Label not found"],
+      ["Label a not found; the tuple's labels are b"],
     ),
     /* 2782/F77 */
     LetPatternLabels.no_marks(
@@ -1029,22 +1033,12 @@ module ProductProjection = {
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
       {|type T = (a=Int, String) in 1 : T.a |},
-      Some(
-        prod_projection(
-          prod_entries([labeled("a", int()), Unlabeled(string())]),
-          Label.label("a"),
-        ),
-      ),
+      Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
         {|type T = (a=Int, String) in "" : T.a |},
-        Typ.(
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            Label.label("a"),
-          )
-        ),
+        int(),
         FIError.(
           Exp.(
             ty_alias(
@@ -1083,10 +1077,7 @@ module ProductProjection = {
       FIError.(
         annotated_tree_test(
           {|type T = (a=Int, String) in 1 : T.b |},
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            IdTagged.FreshGrammar.Label.label("b"),
-          ),
+          unknown(Internal),
           FIError.Exp.(
             ty_alias(
               TPat.var("T"),

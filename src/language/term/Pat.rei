@@ -39,3 +39,6 @@ let bound_vars: t => list(Var.t);
 /* What a pattern binds, if it is one thing. */
 let only_binding: t => option(Binding.t);
 let get_duplicate_bindings: t => list(Var.t);
+/* Whether a hole occurs in a binding position of the pattern: one a
+   variable could fill. Labels, constructors and annotations are not. */
+let has_hole_binder: t => bool;

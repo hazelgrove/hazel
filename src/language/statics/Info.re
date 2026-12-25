@@ -89,6 +89,7 @@ type pat = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
+  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
@@ -118,6 +119,10 @@ type mod_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
+  co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
+  scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -128,6 +133,8 @@ type sig_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, closed */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -182,7 +189,6 @@ type t =
 let sort_of: t => Sort.t =
   fun
   | InfoDrv(drv) => Drv(DrvInfo.sort_of(drv))
-  | InfoExp({ cls: Mod(_), _ }) => Mod
   | InfoExp(_) => Exp
   | InfoPat(_) => Pat
   | InfoTyp(_) => Typ
@@ -464,11 +470,11 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
+  | InfoLabel({ marks, _ })
   | InfoMPat({ marks, _ })
-  | InfoLabel({ marks, _ }) => marks
+  | InfoMod({ marks, _ })
+  | InfoSig({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
-  | InfoMod(_)
-  | InfoSig(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -561,7 +567,16 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
     Some(kind)
   | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | _ => None
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 
 let typ_is_constructor_expected = t =>
@@ -629,10 +644,34 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
       when typ_is_constructor_expected(typ_info) =>
     None
+  /* A path's root (`N` in `N.T`) names the newest type or value of its
+     name, as statics reads it: a module is a value. */
+  | InfoTyp({
+      user_term: { term: Var(name), _ },
+      expects: ProductExpected,
+      ctx,
+      _,
+    }) =>
+    let* id =
+      switch (Ctx.newest_tvar_or_var(ctx, name)) {
+      | Some(`TVar({ id, _ }))
+      | Some(`Var({ id, _ })) => Some(id)
+      | None => None
+      };
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | _ => None
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 };
 
