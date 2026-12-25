@@ -366,9 +366,12 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
+  | Deferral
   | Label(_) => Precedence.max
   | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
+  | TypParamAp(_) => Precedence.type_sum_ap
+  | TypTuple(_) => Precedence.comma
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
@@ -388,6 +391,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Sum(_) => Precedence.min
   | Rec(_, _) => Precedence.let_
   | Poly(_, _) => Precedence.let_
+  | TypAbs(_, _) => Precedence.let_
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
   | Unknown(Hole(MultiHole(_))) => Precedence.min
@@ -804,6 +808,9 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
+  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
+  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
+    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -921,7 +928,8 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | ModuleExp(_) => exp
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(mp, parenthesize(def), parenthesize(body)) |> rewrap
   };
 }
 and parenthesize_pat =
@@ -1088,7 +1096,8 @@ and parenthesize_typ =
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
-  | DrvQuoteTy(_) => typ
+  | DrvQuoteTy(_)
+  | Deferral => typ
 
   // Other forms
   | Parens(t) =>
@@ -1159,8 +1168,8 @@ and parenthesize_typ =
     |> rewrap
   | ProdExtension(t1, t2) =>
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.plus),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.plus),
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.ap),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.ap),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -1187,19 +1196,72 @@ and parenthesize_typ =
       parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
     )
     |> rewrap
-  | Sum(ts) =>
-    /* A payload is printed as its constructor's argument, in the
-       application's parentheses */
-    Sum(
-      ConstructorMap.map(
-        ts =>
-          ts
-          |> Option.map(~f=parenthesize_typ(~already_paren=true))
-          |> Option.map(~f=paren_typ_at(Precedence.min)),
+  | TypAbs(tp, t) =>
+    TypAbs(
+      tp,
+      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
+    )
+    |> rewrap
+  | TypParamAp(t1, t2) =>
+    /* `T(_)` provides the argument's parens, except that a single tuple
+       argument keeps its own: `T((a, b))`, as `T(a, b)` is a two-argument
+       application. */
+    let tuple_arg = Option.is_some(Typ.tuple_elements(t2));
+    let t2 =
+      parenthesize_typ(~already_paren=true, t2)
+      |> paren_typ_at(Precedence.min);
+    TypParamAp(
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_sum_ap),
+      tuple_arg ? Parens(t2) |> Typ.fresh : t2,
+    )
+    |> rewrap;
+  | TypTuple(ts) =>
+    /* A tuple of one label is written bare, `T(a=Int, b)`: it reads as that
+       tuple without parentheses of its own (MakeTerm.typ_args). */
+    TypTuple(
+      List.map(
+        ~f=
+          t =>
+            switch (Typ.entry_of_arg(t)) {
+            | Labeled(_) => parenthesize_typ(~already_paren=true, t)
+            | Unlabeled(_) =>
+              parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+            },
         ts,
       ),
     )
     |> rewrap
+  | Sum(ts) =>
+    Sum(
+      List.map(
+        ts,
+        ~f=
+          fun
+          /* A payload is printed as its constructor's argument, in the
+             application's parentheses */
+          | ConstructorMap.Variant(c, ann, payload) =>
+            ConstructorMap.Variant(
+              c,
+              ann,
+              Option.map(payload, ~f=t =>
+                parenthesize_typ(~already_paren=true, t)
+                |> paren_typ_at(Precedence.min)
+              ),
+            )
+          /* An entry that is no constructor is an operand of the `+` */
+          | BadEntry(t) =>
+            BadEntry(
+              parenthesize_typ(t) |> paren_typ_at(Precedence.type_plus),
+            ),
+      ),
+    )
+    |> rewrap
+  /* The `?` in place of an ill-kinded type (Typ.ill_kinded) prints as the
+     `?` it is, and not as the type it holds. A stranded prefix op is a
+     multihole of the same shape, which has the op for a lexeme. */
+  | Unknown(Hole(MultiHole([Typ(_)])))
+      when Option.is_none(op_lexeme(typ.annotation)) =>
+    Unknown(Internal) |> rewrap
   | Unknown(Hole(MultiHole(xs))) =>
     Unknown(
       Hole(
@@ -1231,6 +1293,9 @@ and parenthesize_tpat =
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
+  | Param(_)
+  | Tuple(_)
+  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
@@ -1455,7 +1520,8 @@ and parenthesize_entry
   | Unlabeled(v) => Unlabeled(f(v))
   };
 
-let should_add_space = (s1, s2) =>
+/* [left_sort] is the sort of the form that [s1] opens. */
+let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
   switch () {
   | _ when String.is_suffix(s1, ~suffix="(") => false
   | _ when String.is_suffix(s1, ~suffix="[") => false
@@ -1484,7 +1550,7 @@ let should_add_space = (s1, s2) =>
   | _
       when
         Token.is_potential_operand(s1)
-        && !Token.is_keyword(s1)
+        && !Token.is_keyword_for_sort(left_sort, s1)
         && String.is_prefix(s2, ~prefix="(") =>
     false
   | _ when String.is_suffix(s1, ~suffix="…") =>
@@ -1611,7 +1677,12 @@ let mk_form =
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => {
-          let lspace = should_add_space(l, child |> Segment.first_string);
+          let lspace =
+            should_add_space(
+              ~left_sort=sort,
+              l,
+              child |> Segment.first_string,
+            );
           let rspace = should_add_space(child |> Segment.last_string, r);
           (lspace ? [Secondary(mk_space(Id.mk()))] : [])
           @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
@@ -3194,6 +3265,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   switch (typ |> Typ.term_of) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
+  | Deferral =>
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
@@ -3338,6 +3411,34 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t1 = go(t1)
     and+ t2 = go(t2);
     wrap(typ, t1 @ [mk_form(TypeArrow, id, [])] @ t2);
+  | TypAbs(tp, t) =>
+    let id = typ |> Typ.rep_id;
+    let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
+    and+ t = go(t);
+    wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
+  | TypParamAp(t1, t2) =>
+    let id = typ |> Typ.rep_id;
+    let+ t1 = go(t1)
+    and+ t2 = go(t2);
+    wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
+  | TypTuple([]) => wrap(typ, [])
+  | TypTuple([t, ...ts]) =>
+    /* The bare argument list of `T(a, b)`: its parens are the enclosing
+       application's. */
+    let+ t = go(t)
+    and+ ts = ts |> List.map(~f=go) |> all;
+    wrap(
+      typ,
+      t
+      @ List.concat(
+          List.map2_exn(
+            IdTagged.ids(typ) |> PadIds.pad_ids(List.length(ts)),
+            ts,
+            ~f=(id, t) =>
+            [mk_form(Comma, id, [])] @ t
+          ),
+        ),
+    );
   | Sum([]) =>
     wrap(
       typ,
@@ -3505,6 +3606,59 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       tpat,
       text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
     )
+  | Param(head, params) =>
+    let app_id = tpat |> TPat.rep_id;
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ head = tpat_to_pretty(~settings: Settings.t, head)
+    and+ params =
+      params |> List.map(~f=tpat_to_pretty(~settings: Settings.t)) |> all;
+    let params =
+      switch (params) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(
+              /* the first id is the application's (`app_id`) */
+              (
+                switch (IdTagged.ids(tpat)) {
+                | [_, ...comma_ids] => comma_ids
+                | [] => []
+                }
+              )
+              |> PadIds.pad_ids(List.length(rest)),
+              rest,
+              ~f=(comma_id, param) =>
+              [mk_form(Comma, comma_id, [])] @ param
+            ),
+          )
+      };
+    wrap(tpat, head @ [mk_form(Ap, app_id, [params])]);
+  | Tuple(tps) =>
+    /* a binder list `a, b, c` */
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ tps =
+      tps |> List.map(~f=tpat_to_pretty(~settings: Settings.t)) |> all;
+    let seg =
+      switch (tps) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(
+              IdTagged.ids(tpat) |> PadIds.pad_ids(List.length(rest)),
+              rest,
+              ~f=(comma_id, tp) =>
+              [mk_form(Comma, comma_id, [])] @ tp
+            ),
+          )
+      };
+    wrap(tpat, seg);
+  | Parens(inner) =>
+    let id = tpat |> TPat.rep_id;
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ inner = tpat_to_pretty(~settings: Settings.t, inner);
+    wrap(tpat, [mk_form(Parens, id, [inner])]);
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {

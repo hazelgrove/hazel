@@ -4,6 +4,7 @@ let uexp_to_info_map:
     ~ctx: Ctx.t,
     ~ana: Typ.t=?,
     ~is_in_filter: bool=?,
+    ~is_ap_head: bool=?,
     ~only_type: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
@@ -25,6 +26,9 @@ let upat_to_info_map:
     /* Whether this pattern is the head of a constructor application
        pattern, i.e. the `C` of `C(p)`, possibly in parens. */
     ~is_ap_head: bool=?,
+    /* Whether ana says more than is known of the value: a variable then casts
+       it. */
+    ~cast_variables: bool=?,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     ~warn_unused: bool=?,
     /* Whether a list's elements are analyzed again at what they all say of
@@ -45,9 +49,12 @@ let utyp_to_info_map:
   (Info.typ, Map.t);
 let utpat_to_info_map:
   (
+    ~at_alias_head: bool=?,
+    ~alias_kind: TypKind.t=?,
     ~ctx: Ctx.t,
     ~ancestors: Info.ancestors,
     ~warnings: list(Warning.list_item)=?,
+    ~duplicate_binders: list(TyVar.t)=?,
     TPat.t,
     Map.t
   ) =>
