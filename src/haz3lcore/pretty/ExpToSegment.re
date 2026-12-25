@@ -1904,10 +1904,7 @@ and parenthesize_typ =
     )
     |> rewrap;
   | TypAbs(tp, t) =>
-    TypAbs(
-      tp,
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
+    TypAbs(parenthesize_tpat(tp), binder_body(parenthesize_typ(t)))
     |> rewrap
   | TypParamAp(t1, t2) =>
     /* `T(_)` provides the argument's parens, except that a single tuple
@@ -2125,17 +2122,21 @@ and parenthesize_tpat =
       tpat: TPat.t,
     )
     : TPat.t => {
+  let parenthesize_tpat =
+    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let (term, rewrap: TPat.term => TPat.t) = IdTagged.unwrap(tpat);
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
-  | Param(_)
-  | Tuple(_)
-  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
   // Other forms
+  | Param(head, params) =>
+    Param(parenthesize_tpat(head), List.map(~f=parenthesize_tpat, params))
+    |> rewrap
+  | Tuple(tps) => Tuple(List.map(~f=parenthesize_tpat, tps)) |> rewrap
+  | Parens(tp) => Parens(parenthesize_tpat(tp)) |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -4491,6 +4492,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
 }
 and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let (@) = concat_segment(~secondary=settings.secondary);
   switch (tpat |> IdTagged.term_of) {
   | Invalid(t) =>
     wrap(tpat, invalid_to_pretty(tpat |> TPat.rep_id, Sort.TPat, t))
