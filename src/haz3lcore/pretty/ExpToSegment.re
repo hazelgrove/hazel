@@ -1909,39 +1909,77 @@ and parenthesize_typ =
     |> rewrap
   | Sig(items) =>
     Sig(
-      List.map(items, ~f=(item: Sig.t) =>
-        switch (item.term) {
-        /* No delimiter ends the pattern, and grout between signature items
-           separates them, so a pattern at grout level or looser takes
-           parens (`{ let x y }` would read as two items). */
-        | SigLet(p) =>
-          let p =
-            parenthesize_pat(
-              ~parenthesization,
-              ~show_filters,
-              ~show_ascriptions,
-              p,
-            )
-            |> paren_pat_at(~parenthesization, Precedence.concave_grout);
-          {
-            ...item,
-            term: (SigLet(p): Sig.term),
-          };
-        | SigType(tp, t) =>
-          let t = parenthesize_typ(t) |> paren_item_typ(~parenthesization);
-          {
-            ...item,
-            term: (SigType(parenthesize_tpat(tp), t): Sig.term),
-          };
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => item
-        }
+      List.map(
+        items,
+        ~f=
+          parenthesize_sig_item(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
       ),
     )
     |> rewrap
   };
 }
+
+and parenthesize_sig_item =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Sig.t,
+    )
+    : Sig.t =>
+  switch (item.term) {
+  /* No delimiter ends the pattern, and grout between signature items
+     separates them, so a pattern at grout level or looser takes
+     parens (`{ let x y }` would read as two items). */
+  | SigLet(p) =>
+    let p =
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.concave_grout);
+    {
+      ...item,
+      term: (SigLet(p): Sig.term),
+    };
+  | SigType(tp, t) =>
+    let t =
+      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+      |> paren_item_typ(~parenthesization);
+    {
+      ...item,
+      term: (
+        SigType(
+          parenthesize_tpat(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+            tp,
+          ),
+          t,
+        ): Sig.term
+      ),
+    };
+  | MultiHole(xs) =>
+    let xs =
+      List.map(
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+        xs,
+      )
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Sig, item.annotation);
+    {
+      ...item,
+      term: (MultiHole(xs): Sig.term),
+    };
+  | Invalid(_)
+  | EmptyHole => item
+  }
 
 and parenthesize_mpat =
     (
@@ -2159,11 +2197,19 @@ and parenthesize_any =
         mp,
       ),
     )
-  /* Parenthesization for Drv, Sig, and Any is not yet defined.
+  /* Parenthesization for Drv and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Sig(_) => any
+  | Sig(item) =>
+    Sig(
+      parenthesize_sig_item(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        item,
+      ),
+    )
   | Label(l) =>
     Label(
       parenthesize_label(
