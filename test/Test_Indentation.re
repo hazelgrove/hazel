@@ -993,6 +993,20 @@ let reindent_at = (~root, ~name, ~init, ~goal): test_case(_) =>
     )
   );
 
+/* as reindent_at, for a program with something missing: read by the text
+   parser, and shown without its holes */
+let typed_format = (~root, ~name, ~init, ~goal): test_case(_) =>
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      name,
+      goal,
+      CorpusUtil.seg_of(~root, init)
+      |> Indentation.reindent_segment
+      |> Printer.of_segment(~holes="", ~concave_holes=""),
+    )
+  );
+
 /* a module-rooted editor (a module's cell) has its members at the top,
    with no braces to step inside */
 let mod_root_indent = reindent_at(~root=Sort.Mod);
@@ -1154,6 +1168,39 @@ let module_indentation_tests = [
     ~name="Enter after a `{` line member's `->`",
     ~init="module M = {let f = fun x ->¦\n  let g = 2\n};\nM.g",
     ~goal="module M = {let f = fun x ->\n    ¦\n  let g = 2\n};\nM.g",
+  ),
+  /* a missing `;` between members counts as one: the member after it is at
+     member level, not a line of the member above */
+  typed_format(
+    ~root=Sort.Exp,
+    ~name="Format: a member after a missing `;`",
+    ~init="module M = {\nlet f = fun x -> x + 1\nlet g = 2\n} in\nM.g",
+    ~goal="module M = {\n  let f = fun x -> x + 1\n  let g = 2\n} in\nM.g",
+  ),
+  {
+    let program = "module M = {\ntype T = Int;\nlet f = fun x ->\ncase x\n| 1 => 2\n| _ => 3\nend;\ntest M.f(1) == 2 end;\nmodule N = {\nlet a = if true\nthen 1\nelse 2;\nlet b = a\n};\nlet g = 2\n} in\nM.g";
+    let without_semis = String.filter(~f=c => !Char.equal(c, ';'));
+    typed_format(
+      ~root=Sort.Exp,
+      ~name="Format: members of several lines, as with their `;`s",
+      ~init=without_semis(program),
+      ~goal=
+        without_semis(
+          Printer.of_segment(
+            ~holes="",
+            ~concave_holes="",
+            Indentation.reindent_segment(
+              CorpusUtil.seg_of(~root=Exp, program),
+            ),
+          ),
+        ),
+    );
+  },
+  typed_format(
+    ~root=Sort.Mod,
+    ~name="Format: a member after a missing `;` at a Mod root",
+    ~init="let f = fun x ->\nx + 1\nlet g = 2\ntype T = Int",
+    ~goal="let f = fun x ->\n  x + 1\nlet g = 2\ntype T = Int",
   ),
   mod_root_indent(
     ~name="Mod root: members after a multi-line member stay at the top",

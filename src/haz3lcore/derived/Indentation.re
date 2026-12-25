@@ -70,6 +70,34 @@ let compute_context =
 let opens_block = (t: Tile.t): bool =>
   !Tile.is_complete(t) && !Tile.is_case_rule(t) && Tile.l_shard(t) == 0;
 
+/* [seg]'s first tile that opens a block, with all its shards, and what follows
+   it, through [rest], for its last child. A tile that misses middle shards gets
+   fewer children than its arity's. With the tile's id, if there is one: the
+   walk completes each level's open tile as it reaches the level, and leaves
+   [rest] as it is, so it knows which closers aren't typed */
+let complete_first =
+    (~rest as f: Segment.t => Segment.t=Fun.id, seg: Segment.t)
+    : (Segment.t, option(Id.t)) => {
+  let rec go = (acc, seg: Segment.t) =>
+    switch (seg) {
+    | [] => (List.rev(acc), None)
+    | [Tile(t), ...rest] when opens_block(t) => (
+        List.rev([
+          Piece.Tile({
+            ...t,
+            shards: List.init(Tile.arity(t), ~f=i => i),
+            children: t.children @ [f(rest)],
+          }),
+          ...acc,
+        ]),
+        Some(t.id),
+      )
+    | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+      go([p, ...acc], rest)
+    };
+  go([], seg);
+};
+
 /* This does not strictly 'complete' a segment but rather does a
  * rough version of it that suffices for indentation calculation.
  * Tail-recursive in segment length (recursion depth is bounded by
@@ -82,48 +110,10 @@ let opens_block = (t: Tile.t): bool =>
  * body content produces wrong indentation for what should be siblings.
  */
 let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
-  let rec go = (acc, seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => List.rev(acc)
-    | [Tile(t), ...rest] when opens_block(t) =>
-      List.rev([
-        Piece.Tile({
-          ...t,
-          shards: List.range(0, Tile.arity(t)),
-          children: t.children @ [shallow_complete_segment(rest)],
-          /* Note: Potentially wrong number of children */
-        }),
-        ...acc,
-      ])
-    | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
-      go([p, ...acc], rest)
-    };
-  go([], seg);
-};
-
-/* [seg]'s first tile that opens a block, completed as
-   shallow_complete_segment completes it, with the rest of [seg] as is for
-   its last child: the walk completes each level's open tile as it reaches
-   the level, so it knows which closers aren't typed. As there, a tile
-   missing middle shards can get fewer children than its arity's */
-let complete_first = (seg: Segment.t): (Segment.t, option(Id.t)) => {
-  let rec go = (acc, seg: Segment.t) =>
-    switch (seg) {
-    | [] => (List.rev(acc), None)
-    | [Tile(t), ...rest] when opens_block(t) => (
-        List.rev([
-          Piece.Tile({
-            ...t,
-            shards: List.init(Tile.arity(t), ~f=i => i),
-            children: t.children @ [rest],
-          }),
-          ...acc,
-        ]),
-        Some(t.id),
-      )
-    | [p, ...rest] => go([p, ...acc], rest)
-    };
-  go([], seg);
+  let (completed, open_tile) =
+    complete_first(~rest=shallow_complete_segment, seg);
+  ignore(open_tile);
+  completed;
 };
 
 /* [seg] split at its first blank line after an incomplete tile (a line of
@@ -149,7 +139,8 @@ let incomplete_subseg_before_blank_line =
       Some((List.rev([p, ...acc]), rest))
     | ([Tile(t) as p, ...rest], None) when !Tile.is_complete(t) =>
       go(Some(t), [p, ...acc], rest)
-    | ([p, ...rest], _) => go(first, [p, ...acc], rest)
+    | ([(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest], _) =>
+      go(first, [p, ...acc], rest)
     };
   go(None, [], seg);
 };
@@ -244,6 +235,9 @@ let is_incrementor = (p: Piece.t): bool =>
     }
   | _ => false
   };
+
+/* one step of indentation: completion reads members where this puts them */
+let tab = MemberLines.indent_step;
 
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
@@ -350,18 +344,26 @@ and walk =
       List.rev_map2_exn(context, prev_is_lb, ~f=(ctx, lb) => (ctx, lb)),
     );
   let step =
-      ((level: int, map: Id.Map.t(int)), p: Piece.t, ctx, line_level: int) => {
+      (
+        ~missing_semi: bool,
+        (level: int, map: Id.Map.t(int)),
+        p: Piece.t,
+        ctx,
+        line_level: int,
+      ) => {
     let ((prev, next, effective_next), prev_is_lb) = ctx;
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) =>
       let indent =
         switch (prev, next) {
-        | (_, Some(next)) when Piece.is_comma(next) => base + 2
-        | (Some(prev), _) when Piece.is_comma(prev) => base + 2
+        | (_, Some(next)) when Piece.is_comma(next) => base + tab
+        | (Some(prev), _) when Piece.is_comma(prev) => base + tab
         /* module members: reset to member level, one step inside
            the braces (their `;` has no `in` to exempt it); a
            module-rooted editor's top level has no braces */
         | (Some(prev), _) when is_module_semi(prev) =>
+          not_top ? MemberLines.member_level(base) : base
+        | _ when missing_semi =>
           not_top ? MemberLines.member_level(base) : base
         /* Incomplete case rules (just `|`) shouldn't increment.
          * An incomplete `|` is Concave on right, so would match
@@ -373,8 +375,8 @@ and walk =
         /* only the FIRST linebreak after an incrementor takes
            the +2; consecutive linebreaks inherit its level */
         | (Some(prev), _) when is_incrementor(prev) =>
-          prev_is_lb ? level : level + 2
-        | (None, _) when not_top => base + 2
+          prev_is_lb ? level : level + tab
+        | (None, _) when not_top => base + tab
         /* Check effective_next (skipping linebreaks) for case rule */
         | _
             when
@@ -395,10 +397,10 @@ and walk =
         /* Continuation lines in children: with content before and
          * after the linebreak, use child indentation. Only fires
          * after Format (at typing time next is unknown). max, not
-         * base + 2: an incrementor earlier in the child (fun ->)
+         * base + tab: an incrementor earlier in the child (fun ->)
          * may have raised the running level, which sibling lines
          * must inherit. */
-        | (_, Some(_)) when not_top => max(level, base + 2)
+        | (_, Some(_)) when not_top => max(level, base + tab)
         | (_, Some(_)) => level
         };
       switch (target_id) {
@@ -448,17 +450,43 @@ and walk =
       };
     };
   };
+  /* A concave grout between members is a missing `;` (is_member_sep), which
+     leads back to member level as the `;` does. The grout is on either side of
+     the linebreak, [after] it or before ([gap]); in an editor whose root is a
+     module, whose top level is not known to be one here, the member head that
+     follows tells */
+  let missing_semi = (~gap: bool, after: Segment.t) => {
+    let rec go = (gap, ps: Segment.t) =>
+      switch (ps) {
+      | [Grout({ shape: Concave, _ }), ...ps] => go(true, ps)
+      | [Secondary(s), ...ps] when Secondary.is_space(s) => go(gap, ps)
+      | [p, ..._] =>
+        gap
+        && !Piece.is_linebreak(p)
+        && (members || MemberLines.is_member_head(p))
+      | [] => false
+      };
+    go(gap, after);
+  };
   /* the pieces read, each with its context; the spaces between give each
      line's level, as completion reads levels: its indentation, or [line]
      on a first line begun mid-line */
-  let rec read = (acc, line_level, run, ctxs, ps: Segment.t) =>
+  let rec read = (~gap=false, acc, line_level, run, ctxs, ps: Segment.t) =>
     switch (ps, ctxs) {
     | ([p, ...ps], _) when is_non_content(p) =>
       let run = run && Piece.is_space(p);
-      read(acc, run ? line_level + 1 : line_level, run, ctxs, ps);
+      let gap = gap || Piece.is_grout(p);
+      read(~gap, acc, run ? line_level + 1 : line_level, run, ctxs, ps);
     | ([p, ...ps], [ctx, ...ctxs]) =>
       let lb = Piece.is_linebreak(p);
-      read(step(acc, p, ctx, line_level), lb ? 0 : line_level, lb, ctxs, ps);
+      let missing_semi = lb && missing_semi(~gap, ps);
+      read(
+        step(~missing_semi, acc, p, ctx, line_level),
+        lb ? 0 : line_level,
+        lb,
+        ctxs,
+        ps,
+      );
     | ([_, ..._], []) =>
       failwith("Indentation.walk: a content piece without its context")
     | ([], _) => acc
