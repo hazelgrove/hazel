@@ -67,32 +67,42 @@ let rec as_compared = (~in_sample: bool, e: Exp.t): Exp.t => {
    module that gets a label has a sample too many", pinned below: an edit does
    that at about one in 16000 programs. */
 let labeled_modules_sampled = false;
-let samples_except = (elab: Exp.t): Id.Set.t => {
-  let found = ref(Id.Set.empty);
-  let note = (e: Exp.t) =>
-    found := List.fold(IdTagged.ids(e), ~init=found^, ~f=Id.Set.add);
-  let rec is_module = (e: Exp.t) =>
+let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
+  let ids_of = (is_one: Exp.t => bool, e: Exp.t): Id.Set.t => {
+    let found = ref(Id.Set.empty);
+    let f_exp = (continue, e: Exp.t): Exp.t => {
+      if (is_one(e)) {
+        found := List.fold(IdTagged.ids(e), ~init=found^, ~f=Id.Set.add);
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, e));
+    found^;
+  };
+  let is_module = (e: Exp.t) =>
     switch (e.term) {
-    | Module(_) =>
-      note(e);
-      true;
-    | Asc(e, _)
-    | Parens(e) => is_module(e)
+    | Module(_) => true
     /* No other form is a module as it is written. */
     | _ => false
     };
-  let f_exp = (continue, e: Exp.t): Exp.t => {
+  /* A module is elaborated to its definitions, and the entry around it has its
+     id. */
+  let is_labeled_entry = (e: Exp.t) =>
     switch (e.term) {
-    | Tuple([Labeled(_, _, value)]) when is_module(value) => note(e)
+    /* The tuple that closes a module of one member, `(a=a)` */
+    | Tuple([Labeled(_, _, { term: Var(_), _ })]) => false
+    | Tuple([Labeled(_)]) => true
     /* Only the entry of one label is made for a value without it. */
-    | _ => ()
+    | _ => false
     };
-    continue(e);
-  };
-  if (!labeled_modules_sampled) {
-    ignore(Exp.map_term(~f_exp, elab));
-  };
-  found^;
+  labeled_modules_sampled
+    ? Id.Set.empty
+    : {
+      let modules = ids_of(is_module, exp);
+      Id.Set.to_list(ids_of(is_labeled_entry, elab))
+      |> List.filter(~f=Id.Set.mem(modules))
+      |> List.fold(~init=Id.Set.empty, ~f=Id.Set.add);
+    };
 };
 
 let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>

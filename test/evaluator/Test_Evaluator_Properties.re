@@ -597,8 +597,8 @@ let check_incremental_runs =
       /* What of a result is compared, and of the values in a sample */
       ~as_compared: Exp.t => Exp.t=Fn.id,
       ~sample_as_compared: Exp.t => Exp.t=Fn.id,
-      /* The ids of an elaborated program at which no samples are */
-      ~samples_except: Exp.t => Id.Set.t=_ => Id.Set.empty,
+      /* The ids at which no samples are, of a program and its elaboration */
+      ~samples_except: (Exp.t, Exp.t) => Id.Set.t=(_, _) => Id.Set.empty,
       ~msg: string,
       ~require_comparison: bool,
       /* A random program may take very long, and an edit may make one that does
@@ -655,7 +655,7 @@ let check_incremental_runs =
           check(testable, msg, as_compared(e_fresh), as_compared(e_incr));
           check_same_samples(
             ~as_compared=sample_as_compared,
-            ~except=samples_except(elab),
+            ~except=samples_except(exp, elab),
             msg,
             exp,
             EvaluatorState.get_probes(state_fresh),
