@@ -120,7 +120,7 @@ let draw_table: list((string, string, string)) = [
   (
     "a slider draws a range input and its model",
     slider("^^livelit(^pct(25))"),
-    "div(input[type=range,min=0,max=100] '25%')",
+    "div(input[max=100,min=0,type=range]{value=25} '25%')",
   ),
   (
     "a pair draws both parts",
@@ -249,9 +249,9 @@ let error_tests = [
       check(
         string,
         "what it says",
-        "div[title="
+        "div[class=livelit-error,title="
         ++ parameter_k
-        ++ ",class=livelit-error]('"
+        ++ "]('"
         ++ parameter_k
         ++ "')",
         Test_HazelDOM.shape(inline(src)),
@@ -282,9 +282,9 @@ let error_tests = [
       check(
         string,
         "what it says",
-        "div[title="
+        "div[class=livelit-error,title="
         ++ not_written_out
-        ++ ",class=livelit-error]('"
+        ++ "]('"
         ++ not_written_out
         ++ "')",
         Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
