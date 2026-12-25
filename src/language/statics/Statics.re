@@ -86,40 +86,41 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* Changes what the Infos at these ids say of the term that the elaborated
-   program has there. The incremental cache compares that term, and what its
-   names stand for (EvalInfo). So a rule that puts another term at the id of an
-   expression, once that has its Info, must say so here: else an edit of the
-   difference gives a stale result. A name too many only costs reuse. */
+/* Changes what the Info of the expression with this id says of the term that the
+   elaborated program has there. The incremental cache compares that term, and
+   what its names stand for (EvalInfo). So a rule that puts another term at the
+   id of an expression, once that has its Info, must say so here: else an edit
+   of the difference gives a stale result. A name too many only costs reuse.
+
+   An expression with several ids, as a list has, has its Info at each. They
+   stay alike: what goes through the errors tells one from two by that. */
 let in_program =
     (
       ~elab_term=?,
       ~co_ctx=Fn.id,
       ~more_probe_targets=SubexpProbeTargets.empty,
-      ids: list(Id.t),
+      id: Id.t,
       m: Map.t,
     )
     : Map.t =>
-  List.fold(ids, ~init=m, ~f=(m, id) =>
-    switch (Map.lookup_exp(id, m)) {
-    | Some(info) =>
-      add_info(
-        [id],
-        InfoExp({
-          ...info,
-          elab_in_program: Option.first_some(elab_term, info.elab_in_program),
-          co_ctx: co_ctx(info.co_ctx),
-          probe_targets:
-            SubexpProbeTargets.union_all([
-              more_probe_targets,
-              info.probe_targets,
-            ]),
-        }),
-        m,
-      )
-    | None => m
-    }
-  );
+  switch (Map.lookup_exp(id, m)) {
+  | Some(info) =>
+    add_info(
+      [id, ...Exp.info_ids(info.user_term)],
+      InfoExp({
+        ...info,
+        elab_in_program: Option.first_some(elab_term, info.elab_in_program),
+        co_ctx: co_ctx(info.co_ctx),
+        probe_targets:
+          SubexpProbeTargets.union_all([
+            more_probe_targets,
+            info.probe_targets,
+          ]),
+      }),
+      m,
+    )
+  | None => m
+  };
 
 /* The same for expressions of the program that are inside one another,
    outermost first, each at its own id. A cast or a fixpoint without an Info is
@@ -138,7 +139,7 @@ let path_in_program =
       /* in_program does nothing at an id without an Info */
       | _ => (
           None,
-          in_program(~elab_term, ~co_ctx?, ~more_probe_targets?, [id], m),
+          in_program(~elab_term, ~co_ctx?, ~more_probe_targets?, id, m),
         )
       };
     },
@@ -605,7 +606,7 @@ and uexp_to_info_map =
       in_program(
         ~elab_term=elab,
         ~more_probe_targets=info.probe_targets,
-        Exp.info_ids(uexp),
+        Exp.rep_id(uexp),
         m,
       );
     (info, elab, m);
@@ -2666,7 +2667,7 @@ and uexp_to_info_map =
              recursively. */
           let m =
             m
-            |> in_program(~co_ctx=CoCtx.mk(ctx, p_ana.ctx), [fun_id])
+            |> in_program(~co_ctx=CoCtx.mk(ctx, p_ana.ctx), fun_id)
             |> path_in_program(
                  ~more_probe_targets=p_ana.probe_targets,
                  Exp.value_path(fixf),
@@ -3179,7 +3180,10 @@ and uexp_to_info_map =
         |> CoCtx.union;
       let m =
         m
-        |> in_program(~co_ctx=free => CoCtx.union([free, members]), ids)
+        |> in_program(
+             ~co_ctx=free => CoCtx.union([free, members]),
+             Exp.rep_id(uexp),
+           )
         |> path_in_program(
              ~co_ctx=own => CoCtx.union([own, expanded_info.co_ctx]),
              ~more_probe_targets=info.probe_targets,
