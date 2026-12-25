@@ -437,10 +437,11 @@ let with_pending_page = f => {
   let query_selector =
     Js.wrap_callback(_sel => mounted^ ? Js.some(code) : Js.null);
   let dispatched = ref([]);
-  let inject = a => {
-    dispatched := [a, ...dispatched^];
-    Virtual_dom.Vdom.Effect.Ignore;
-  };
+  let inject = a =>
+    Virtual_dom.Vdom.Effect.of_sync_fun(
+      () => dispatched := [a, ...dispatched^],
+      (),
+    );
   let z = EditorWork.zipper_of(EditorWork.let_chain(100));
   let font_metrics =
     Web.FontMetrics.{
@@ -551,6 +552,45 @@ let rows_moved_unmounted = () =>
     );
   });
 
+/* Scrolling #main with default auto-probe Off must still dispatch Redraw when
+   waiting-code highlights were culled to rows_drawn and the viewport moved. */
+let scroll_redraws_with_autoprobe_off = () =>
+  with_pending_page(
+    (~nodes, ~dispatched, ~font_metrics as _, ~scroll_top, ~mounted as _) => {
+    let root =
+      Virtual_dom.Vdom.Node.div(nodes)
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+    let main_node =
+      Virtual_dom_test_helpers.Node_helpers.select_first_exn(
+        root,
+        ~selector="#main",
+      );
+    Virtual_dom_test_helpers.Node_helpers.trigger(
+      main_node,
+      ~event_name="onscroll",
+    );
+    check(
+      int,
+      "no redraw before scrolling past threshold",
+      0,
+      List.length(dispatched^),
+    );
+    scroll_top := 500.;
+    Virtual_dom_test_helpers.Node_helpers.trigger(
+      main_node,
+      ~event_name="onscroll",
+    );
+    check(
+      bool,
+      "dispatches Globals(Redraw) on scroll",
+      true,
+      switch (dispatched^) {
+      | [Web.Page.Update.Globals(Redraw)] => true
+      | _ => false
+      },
+    );
+  });
+
 let tests = (
   "PendingCode",
   [
@@ -564,6 +604,11 @@ let tests = (
       "rows_moved does not request redraw when code container is unmounted",
       `Quick,
       rows_moved_unmounted,
+    ),
+    test_case(
+      "scrolling with auto-probe off dispatches Redraw when waiting rows move",
+      `Quick,
+      scroll_redraws_with_autoprobe_off,
     ),
     shuffled_law(
       ~name="batches in any order leave the worklist's unfinished ids",

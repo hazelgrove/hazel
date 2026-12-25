@@ -1099,15 +1099,20 @@ module View = {
         ~indicated_id,
       );
 
-    /* Cull only in auto-probe mode (hundreds of probe views) and only for
-     * single-code-editor modes. Measured against the editor's own container so
-     * it's correct whether the editor fills #main or sits below prompt cells. */
+    /* Cull projectors in auto-probe mode (hundreds of probe views) and only
+     * for single-code-editor modes; also redraw waiting-code highlights when
+     * scrolled past the rows drawn last. Measured against the editor's own
+     * container so it's correct whether the editor fills #main or sits below
+     * prompt cells. */
     let on_scroll = (_evt: Js.t(Dom_html.event)) => {
       let culling_enabled =
         Editors.Model.supports_viewport_culling(editors)
         && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
+      let redraw_if_moved = () =>
+        rows_moved(~font_metrics=globals.font_metrics)
+          ? inject(Globals(Redraw)) : Effect.Ignore;
       if (!culling_enabled) {
-        Effect.Ignore;
+        redraw_if_moved();
       } else {
         switch (JsUtil.code_viewport_geometry()) {
         | None => Effect.Ignore
@@ -1121,7 +1126,7 @@ module View = {
             );
           Globals.VisibleRows.changed(globals.visible_rows, new_visible)
             ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : Effect.Ignore;
+            : redraw_if_moved();
         };
       };
     };

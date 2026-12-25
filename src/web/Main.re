@@ -295,6 +295,23 @@ let start = default_model => {
         ),
       );
     });
+    /* Redraw waiting-code highlights when window resize reveals new rows
+       (SizeObserver observes #font-specimen, not the viewport height). */
+    ignore(
+      Dom_html.addEventListener(
+        Dom_html.window,
+        Dom_html.Event.make("resize"),
+        Dom_html.handler(_ => {
+          Option.iter(latest_page^, ~f=page =>
+            if (Page.View.rows_moved(~font_metrics=page.globals.font_metrics)) {
+              schedule_action(Page.Update.Globals(Redraw));
+            }
+          );
+          Js._true;
+        }),
+        Js._false,
+      ),
+    );
     // Sync log count from database
     Log.sync_count();
   };
