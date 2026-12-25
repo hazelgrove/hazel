@@ -10,6 +10,10 @@ module Map: {
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
+  /* Where the name INFO refers to is bound: Info.get_binding_site, or for
+     the label of a qualified type access `M.T`, the alias declaration in
+     the module, found through the map. */
+  let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
   let var_highlight_ids: (t, Info.t) => list(Id.t);
   let parent_ci_of: (t, Id.t) => option(Info.t);
@@ -39,20 +43,33 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
-let refined_where_consistent:
-  (~seen: list((Typ.t, Typ.t))=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
+/* Whether two callees of type applications are the same type function, though
+   possibly at other arguments */
+let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
+let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
-let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
+/* Three things that follow from how a node's type (the last) fits what is
+   expected of it (the one before): the type it settles on, its message, and
+   its mark if it does not fit. [met] is the Typ.meet of the two, which statics
+   finds once for all three. A `?` meets every type. */
+let settled_typ: (~met: option(Typ.t), Typ.t, Typ.t) => Typ.t;
+let syn_ana_ok_common:
+  (~met: option(Typ.t), Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
-  (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+  (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
-/* Both expand the type at most once: apply to it, then to each part. */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+/* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
+let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_constructor: Exp.t => Exp.t;
+let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;
@@ -101,6 +118,7 @@ module type ExpressionStatics = {
       ~label_inference: option(Info.label_inference(Info.exp))=?,
       ~inferred_label: option(string)=?,
       ~mark_mismatch: bool=?,
+      ~refined_by_ana: bool=?,
       ~written_size: int=?,
       Map.t
     ) =>

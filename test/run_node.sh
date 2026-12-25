@@ -8,7 +8,9 @@ export QCHECK_SEED="${QCHECK_SEED:-42}"
 # Extra arguments are forwarded to the test runner.
 #
 # When IDB_STUB and TEST_JS env vars are set (by dune), uses those paths.
-# Otherwise resolves paths from _build/default/test/.
+# Otherwise resolves paths from _build/default/test/. Dune's `test/dune`
+# uses `(copy_files idb_stub.js)` so the stub is always mirrored to the
+# build directory alongside the compiled JS.
 #
 # Node.js flags:
 #  --stack-size=8192: increase stack to 8MB for deeply recursive tests
@@ -188,8 +190,9 @@ for ((i = 0; i < SHARDS; i++)); do
   unset "pids[i]"
   codes[i]=$code
   # perf exits with 0 also when a signal killed the tests, which then left no
-  # report.
-  if [ "$code" -eq 0 ] && [ -s "$SHARD_DIR/$i.xml" ]; then
+  # complete report.
+  if [ "$code" -eq 0 ] && [ -f "$SHARD_DIR/$i.xml" ] &&
+    grep -Fq '</testsuites>' "$SHARD_DIR/$i.xml"; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
     echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
   else

@@ -604,7 +604,7 @@ let number_deferrals =
           (e: t) =>
             {
               ...e,
-              term: Grammar.Deferral(InApNth(n)),
+              term: (Deferral(InApNth(n)): term),
             },
           arg,
         ),
@@ -694,25 +694,30 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  /* A type object gets new ids once, wherever it is. */
   (
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=fresh,
-    ),
-    Typ.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=fresh,
-    ),
+    e =>
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=fresh,
+        e,
+      ),
+    ty =>
+      Typ.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=fresh,
+        ty,
+      ),
   );
 };
 
