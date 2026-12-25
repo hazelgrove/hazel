@@ -49,16 +49,6 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
-/* Under their ids, which links go to, and their written names, which decide
-   what is tagged: Typ.bind_apart keeps neither. */
-let bind_shown = (ctx: Language.Ctx.t, tp: Language.TPat.t): Language.Ctx.t =>
-  List.fold_left(Language.TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-    switch (Language.TPat.tyvar_of_utpat(b)) {
-    | Some(name) => Language.Typ.bind_named(ctx, ~name, b, Abstract)
-    | None => ctx
-    }
-  );
-
 let view_typ_shown =
     (
       ~globals: Globals.t,
@@ -73,7 +63,9 @@ let view_typ_shown =
   /* If an outermost implicit `poly` was split off, bind its variables in
      [ctx] so occurrences in [typ] don't link to an outer binder of the
      same written name. */
-  let ctx = Option.fold(implicit_tp, ~init=ctx, ~f=bind_shown);
+  let ctx =
+    Option.value_map(implicit_tp, ~default=[], ~f=Language.TPat.binders_of)
+    |> Language.Typ.bind_binders(ctx);
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,

@@ -18,15 +18,7 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
-let bind_params = (ctx: Ctx.t, params: list(TPat.t)): Ctx.t =>
-  List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-    switch (TPat.tyvar_of_utpat(param)) {
-    | Some(name) when !Ctx.is_base_typ(name) =>
-      Typ.bind_named(ctx, ~name, param, Abstract)
-    | Some(_)
-    | None => ctx
-    }
-  );
+let bind_params = Typ.bind_binders(~skip_base=true);
 
 let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
   bind_params(

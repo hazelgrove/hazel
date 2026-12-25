@@ -96,7 +96,14 @@ let context_entry_view =
           ]),
           div_c("seperator", [text("=")]),
           /* The parameters are shown beside the name, and not in the body. */
-          view_type(~ctx=CodeViewable.bind_shown(ctx, binder), body),
+          view_type(
+            ~ctx=
+              Language.Typ.bind_binders(
+                ctx,
+                Language.TPat.binders_of(binder),
+              ),
+            body,
+          ),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [

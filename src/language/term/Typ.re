@@ -801,6 +801,17 @@ let bind_named = (ctx: Ctx.t, ~name: TyVar.t, ~typ_kind=?, tp, kind): Ctx.t => {
   bind(ctx, ~name, ~in_term, ~typ_kind?, tp, kind);
 };
 
+let bind_binders =
+    (~skip_base=false, ~typ_kind=?, ctx: Ctx.t, binders: list(TPat.t)): Ctx.t =>
+  List.fold(binders, ~init=ctx, ~f=(ctx, tp) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) when !(skip_base && Ctx.is_base_typ(name)) =>
+      bind_named(ctx, ~name, ~typ_kind?, tp, Abstract)
+    | Some(_)
+    | None => ctx
+    }
+  );
+
 let bind_tvar =
     (
       ctx: Ctx.t,
@@ -1282,13 +1293,6 @@ let show_vars_in_displayed =
            }
          )
     );
-  let bind = (ctx, tp: TPat.t) =>
-    List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-      switch (TPat.tyvar_of_utpat(b)) {
-      | Some(name) => bind_named(ctx, ~name, b, Abstract)
-      | None => ctx
-      }
-    );
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -1308,7 +1312,9 @@ let show_vars_in_displayed =
     | ProofOf(_) => []
     | Rec(tp, body)
     | Poly(tp, body)
-    | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
+    | TypAbs(tp, body) =>
+      binders(tp)
+      @ occurrences(bind_binders(ctx, TPat.binders_of(tp)), body)
     | Parens(ty)
     | Projector(_, ty)
     | List(ty)

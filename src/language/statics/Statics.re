@@ -5103,17 +5103,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    let body_ctx =
-      List.fold_left(
-        ~f=
-          (ctx, b: TPat.t) =>
-            switch (TPat.tyvar_of_utpat(b)) {
-            | Some(name) => Typ.bind_named(ctx, ~name, b, Abstract)
-            | None => ctx
-            },
-        ~init=ctx,
-        TPat.binders_of(utpat),
-      );
+    let body_ctx = Typ.bind_binders(ctx, TPat.binders_of(utpat));
     let m =
       resolved_utyp_to_info_map(
         ~only_type,
@@ -5135,17 +5125,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    let body_ctx =
-      List.fold_left(
-        ~f=
-          (ctx, b: TPat.t) =>
-            switch (TPat.tyvar_of_utpat(b)) {
-            | Some(name) => Typ.bind_named(ctx, ~name, b, Abstract)
-            | None => ctx
-            },
-        ~init=ctx,
-        TPat.binders_of(utpat),
-      );
+    let body_ctx = Typ.bind_binders(ctx, TPat.binders_of(utpat));
     let (body_info, m) =
       resolved_utyp_to_info_map(
         ~only_type,

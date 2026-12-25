@@ -18,9 +18,6 @@ let view_segment:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
-/* [ctx] with a type-level binder bound that is shown apart from its body, or
-   not at all, for a view of that body. */
-let bind_shown: (Language.Ctx.t, Language.TPat.t) => Language.Ctx.t;
 /* View a type where [~ctx] is in scope, among the types shown with it
    ([~together]): a type variable whose written name would mean another
    binding there is tagged (Typ.show_vars_in), and one that the program binds
