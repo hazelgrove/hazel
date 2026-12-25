@@ -229,6 +229,7 @@ let calculate = (~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~statics_fresh=true,
     statics,
     Id.Map.empty,
     model,
@@ -324,6 +325,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         col_target: None,
       },
       syntax: syntax_cache,
+      tydi_pending: false,
     };
     let model = calculate(~is_edited=false, cached, model);
     skip_uncounted();
