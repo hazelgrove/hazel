@@ -176,7 +176,8 @@ module Update = {
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    /* The worker has taken the request. */
+    /* The worker has taken the request. It has sent nothing yet, so the
+       dynamics of the last run stay. */
     | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
     | Answer(int, t)
@@ -255,8 +256,6 @@ module Update = {
       {
         ...model,
         result: Calc.NewValue(ProgramResult.evaluating),
-        streaming_outbox: Calc.Calculated(Some(IncrEval.empty_outbox)),
-        streaming_state: Calc.Pending,
       }
       |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
@@ -466,8 +465,8 @@ module Update = {
         | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
         | (ProgramResult.ResultFail(_), _) =>
-          /* Keep dynamics only when the worker had taken this run; if it
-             failed before (e.g. ACK timeout or sync error), saved dynamics
+          /* Keep dynamics only when the worker had sent some of this run; if
+             it failed before (e.g. ACK timeout or sync error), saved dynamics
              still belong to the previous version of the program. */
           Option.is_some(Calc.get_saved(None, model.streaming_outbox))
             ? dynamics |> Calc.get_saved(None) : None

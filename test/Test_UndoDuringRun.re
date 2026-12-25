@@ -721,6 +721,90 @@ let tests = (
         );
       })
     ),
+    /* For the first half a second a run sends nothing (first_stream_ms). The
+       probes and tests of the last one stay until then, or until the result,
+       so that they do not blink at every edit; those of a run that failed
+       without sending any are not left beside the error. */
+    test_case(
+      "Probes and tests stay after an edit until the run sends its own",
+      `Quick,
+      () =>
+      with_page((page, ~run, ~finish) => {
+        let first_stream_ms = 500.;
+        Test_WorkerServer.Loop.now := 0.;
+        let results = () => {
+          let result = cell(page).result;
+          let samples =
+            EvalResult.Model.probe_results(result)
+            |> Option.value_map(~default=[], ~f=Util.Id.Map.data)
+            |> List.concat
+            |> List.map(~f=({ value, _ }: Language.Sample.t) =>
+                 switch (value.term) {
+                 | Atom(Int(n)) => Bigint.to_string(n)
+                 | _ => "another value"
+                 }
+               );
+          let tests =
+            switch (EvalResult.Model.test_results(result)) {
+            | Some({ total: 1, passing: 1, _ }) => "passing"
+            | Some({ total: 1, failing: 1, _ }) => "failing"
+            | Some(_) => "not one test"
+            | None => "blank"
+            };
+          (snd(shown(page)), samples @ [tests]);
+        };
+        let check_results = (msg, expected) =>
+          check(pair(string, list(string)), msg, expected, results());
+        act(
+          page,
+          Globals(
+            ActiveEditor(
+              Paste(
+                "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in let go(n) = test n == 0 end; fib(n) in go(^^probe(0))",
+              ),
+            ),
+          ),
+        );
+        /* before the 0 */
+        for (_ in 1 to 2) {
+          act(page, Globals(ActiveEditor(Move(Local(Left, ByChar)))));
+        };
+        refresh(page);
+        finish();
+        check_results("the first run", ("0", ["0", "passing"]));
+
+        /* a run that has the worker's Ack, and has begun */
+        let edit = () => {
+          type_(page, "1");
+          refresh(page);
+          check_results("asked", ("pending", ["0", "passing"]));
+          run(0);
+          check_results("taken", ("pending", ["0", "passing"]));
+          run(2);
+          check_results("begun", ("pending", ["0", "passing"]));
+        };
+        edit();
+        Test_WorkerServer.Loop.now := first_stream_ms;
+        run(1);
+        check_results("the first stream", ("pending", ["10", "failing"]));
+        finish();
+        check_results("the result", ("55", ["10", "failing"]));
+
+        act(page, undo);
+        refresh(page);
+        finish();
+        check_results("undone", ("0", ["0", "passing"]));
+        edit();
+        switch (WorkerClient.latest_request^) {
+        | None => fail("expected in-flight request")
+        | Some({ request, callbacks, _ }) =>
+          WorkerClient.latest_request := None;
+          callbacks.on_timeout(request.batch);
+        };
+        settle(page);
+        check_results("failed before it sent any", ("failed", ["blank"]));
+      })
+    ),
     /* Restoring a last_known_good snapshot captured while a run was pending
        must cancel the worker so the restored cell re-asks instead of staying
        pending forever. */
