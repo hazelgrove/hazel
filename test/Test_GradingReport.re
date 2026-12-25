@@ -299,6 +299,116 @@ let grading_boxes_have_distinct_ids = () => {
   );
 };
 
+/* Confirming points in Implementation Grading keeps stored hints when no
+   hint inputs are rendered (e.g. evaluation pending or failed), and reads
+   any hint input that is present. */
+let impl_grading_confirm_without_hint_inputs = () => {
+  module Js = Js_of_ocaml.Js;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        instructor_mode: true,
+      },
+      (),
+    );
+  let syntax_report: Web.CodeGrading.SyntaxReport.t = {
+    hinted_results: [],
+    percentage: 0.0,
+  };
+  let report =
+    Web.CodeGrading.ImplGradingReport.mk(
+      ~hints=["first hint", "second hint"],
+      ~test_results=None,
+    );
+  let updated = ref(None);
+  let closed = ref(false);
+  let view =
+    Web.CodeGrading.ImplGradingReport.view(
+      ~globals,
+      ~editing_impl_grd_rep=true,
+      ~signal_jump=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject_set_editing_impl_grd_rep={
+        Virtual_dom.Vdom.Effect.of_sync_fun(() => closed := true, ());
+      },
+      ~inject_update_impl_grd_rep=
+        (points, hints) =>
+          Virtual_dom.Vdom.Effect.of_sync_fun(
+            () => updated := Some((points, hints)),
+            (),
+          ),
+      ~select_textbox=Virtual_dom.Vdom.Effect.Ignore,
+      ~eval_pending=false,
+      ~report,
+      ~syntax_report,
+      ~max_points=10,
+    )
+    |> H.unsafe_convert_exn;
+  let confirm = H.select_first_exn(view, ~selector=".edit-icon > .icon");
+  let points_box =
+    Js.Unsafe.obj([|
+      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+      ("reportValidity", Js.Unsafe.inject(Js.wrap_callback(() => Js._true))),
+      ("value", Js.Unsafe.inject(Js.string("25"))),
+      ("valueAsNumber", Js.Unsafe.inject(Js.number_of_float(25.))),
+    |]);
+  let text_box = (v: string) =>
+    Js.Unsafe.obj([|
+      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+      ("value", Js.Unsafe.inject(Js.string(v))),
+    |]);
+  let with_elems = (elems: list((string, Js.Unsafe.any)), f) =>
+    FakePage.with_props(
+      FakePage.document(),
+      [
+        (
+          "getElementById",
+          Js.Unsafe.inject(
+            Js.wrap_callback(id =>
+              switch (
+                List.Assoc.find(elems, ~equal=String.equal, Js.to_string(id))
+              ) {
+              | Some(el) => el
+              | None => Js.Unsafe.inject(Js.null)
+              }
+            ),
+          ),
+        ),
+      ],
+      f,
+    );
+  /* No hint inputs on the page: keeps stored hints without raising. */
+  with_elems([("impl-grd-point-max-input", points_box)], () =>
+    H.trigger(confirm, ~event_name="onmousedown")
+  );
+  check(bool, "exits edit mode", true, closed^);
+  check(
+    option(pair(int, list(string))),
+    "updates points and keeps stored hints",
+    Some((25, ["first hint", "second hint"])),
+    updated^,
+  );
+  /* Present hint input overrides stored hint; missing one keeps stored. */
+  updated := None;
+  closed := false;
+  with_elems(
+    [
+      ("impl-grd-point-max-input", points_box),
+      ("impl-hint-input-0", text_box("edited hint")),
+    ],
+    () =>
+    H.trigger(confirm, ~event_name="onmousedown")
+  );
+  check(bool, "exits edit mode with hint input", true, closed^);
+  check(
+    option(pair(int, list(string))),
+    "reads present hint input and keeps missing stored hint",
+    Some((25, ["edited hint", "second hint"])),
+    updated^,
+  );
+};
+
 let tests = (
   "GradingReport",
   [
@@ -316,6 +426,11 @@ let tests = (
       "grading boxes have distinct ids",
       `Quick,
       grading_boxes_have_distinct_ids,
+    ),
+    test_case(
+      "confirming impl grading points works with no hint inputs",
+      `Quick,
+      impl_grading_confirm_without_hint_inputs,
     ),
     test_case("max_points_of Code", `Quick, max_points_code),
     test_case("max_points_of Derivation", `Quick, max_points_derivation),

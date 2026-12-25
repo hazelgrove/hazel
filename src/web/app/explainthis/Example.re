@@ -113,3 +113,21 @@ let mk_example = str =>
 
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
+
+/* A number in a form's heading. Its sort is stated, not classified from the
+   text: a shortened number is no valid token. */
+let number = (sort, v) => Piece.mk_tile((Form.Tok(v), sort), []);
+
+/* A literal as it is written in the program, a long one shortened in the
+   middle: how many digits it has tells its size, so both ends are shown.
+   32 characters fit the sidebar at its usual width. */
+let literal_text = (any: Language.Any.t): string => {
+  let s =
+    any
+    |> ExpToSegment.any_to_segment(
+         ~settings=ExpToSegment.Settings.editable(~inline=true),
+       )
+    |> Printer.of_segment(~holes="?", _);
+  String.length(s) <= 32
+    ? s : String.prefix(s, 16) ++ Token.ellipsis ++ String.suffix(s, 15);
+};
