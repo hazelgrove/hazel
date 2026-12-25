@@ -268,7 +268,6 @@ let type_string = (name: string, s: string): Zipper.t =>
      piece-level diff needed to attribute.
    And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
    are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
    - 108: `:? ?(>` loses `(`.
    - 110: `:[|l[` loses `|`.
    - 116: `:1()l` loses `()`.
@@ -386,6 +385,17 @@ let replay_regressions = (
         Move(Local(Left, ByChar)),
         Move(Local(Left, ByChar)),
         Destruct(Local(Left, ByChar)),
+      ],
+    ),
+    actions_case(
+      "prefix witness adjacent to orphan closer",
+      [
+        Insert("t"),
+        Move(Local(Left, ByChar)),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("i"),
+        Insert("f"),
       ],
     ),
   ],

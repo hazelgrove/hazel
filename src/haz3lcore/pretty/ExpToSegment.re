@@ -3797,7 +3797,10 @@ let collect_shard_masks =
 
 let rec strip_synthesized_shards =
         (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), seg: Segment.t)
-        : Segment.t =>
+        : Segment.t => {
+  /* Plain list concatenation throughout: the file-level @ is AutoFormat
+     concat, which would insert heuristic spaces. */
+  let (@) = list_append;
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -3906,6 +3909,7 @@ let rec strip_synthesized_shards =
        | p => [p]
        }
      );
+};
 
 let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
   let masks = collect_shard_masks(any);
