@@ -154,12 +154,11 @@ statics and elaboration before timing starts. Both use
 `Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
 with the same streaming bookkeeping as the eval worker.
 
-- The from-scratch run starts with an empty cache and reuse plan.
-- The incremental run starts with the original program's cache. Its time
-  includes `ReusePass.reuse_pass`, which the harness also times separately.
-  The evaluator receives that plan through `~reuse_stream`, as in
-  `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+- The from-scratch run starts with an empty cache.
+- The incremental run starts with the original program's cache.
+
+The benchmark exercises both paths regardless of the worker's size threshold
+(`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
 `Equality.semantic.exp` (counting a `nan` on both sides at the same place
@@ -186,9 +185,9 @@ sides uses the same programs, requiring a successful measurement and a
 positive median from-scratch time in every round. Over the programs
 measured on both sides the report also shows how often incremental
 evaluation is slower (by more than `TIME_PCT` percent), the median step
-ratio, the median share of time in the pre-pass and the ratio of summed
-times. It lists changes in counts. The job summary adds the full table
-and the programs that crossed into or out of being slower.
+ratio and the ratio of summed times. It lists changes in counts. The job
+summary adds the full table and the programs that crossed into or out of
+being slower.
 
 *Significant:* a program's incremental step count moves by the work
 counts' rule; a program measured on the base is not on the head; the head's
@@ -364,7 +363,7 @@ benchmark as JSON the same way.
   iterate on that one benchmark with `hazel_bench`'s `--filter`.
 - **Incremental steps went up:** the cache reuses less after an edit than
   it did. The table shows the reused nodes next to the steps; compare the
-  program's reuse plan before and after (`ReusePass.reuse_pass`).
+  program's `IncrEval.reused` before and after.
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
 

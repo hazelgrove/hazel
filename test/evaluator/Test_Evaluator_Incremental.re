@@ -24,8 +24,8 @@ open Test_Evaluator_Prelude;
  *   which walks a parsed Exp.t and replaces an Atom(Int(n)) payload
  *   in-place while keeping the surrounding IdTagged annotations untouched.
  *
- *   Tests that claim to exercise reuse / dirtying also check the explicit
- *   reuse plan for the second run, so we can't silently regress into the
+ *   Tests that claim to exercise reuse / dirtying also check what the
+ *   second run notes that it reused, so we can't silently regress into the
  *   "disjoint id spaces" failure mode again. */
 
 /* Statics.mk now returns the info_map AND the elaborated expression
@@ -46,7 +46,7 @@ let eval_incr =
 };
 
 /* The batches of results that the page gets when the worker evaluates `exp` in
- * slices of `step_budget`, the first one being the plan of what is reused;
+ * slices of `step_budget`;
  * and the info map, and all that is finished at the end. */
 let eval_in_batches =
     (~step_budget: int, ~prev: EvaluatorState.incr_eval, exp: Exp.t)
@@ -58,7 +58,6 @@ let eval_in_batches =
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info = StandaloneProgram.eval_info(info_map);
   let env = Builtins.env_init;
-  let reuse_stream = ReusePass.reuse_pass(~prev, ~eval_info, ~env, elab);
   let rec go = (batches, evaluation) => {
     let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
     let batch = Evaluator.drain_streaming_outbox(evaluation).completed;
@@ -72,14 +71,8 @@ let eval_in_batches =
       )
     };
   };
-  Evaluator.start_yielding_evaluation(
-    ~prev,
-    ~eval_info,
-    ~env,
-    ~reuse_stream,
-    elab,
-  )
-  |> go([reuse_stream]);
+  Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab)
+  |> go([]);
 };
 
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
@@ -149,19 +142,13 @@ let test_populates_entries = () => {
 
 let eval_info_of_statics = StandaloneProgram.eval_info;
 
-let reuse_plan =
-    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
-    : EvaluatorState.incr_eval => {
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
-  ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-};
+/* What a run reused, as it notes it: an expression reused as a whole is there,
+ * and not what is inside it (frozen_ids has that too). */
+let has_reuse = (incr: EvaluatorState.incr_eval): bool =>
+  !Id.Map.is_empty(incr.reused);
 
-let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
-  !Id.Map.is_empty(ack_incr.entries);
-
-let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
-  Id.Map.mem(ack_incr.entries, id);
+let directly_reused = (id: Id.t, incr: EvaluatorState.incr_eval): bool =>
+  Id.Map.mem(incr.reused, id);
 
 /* The definition of the nth (from 0) `let` in a chain of top-level lets. */
 let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
@@ -174,17 +161,14 @@ let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
   go(0, exp);
 };
 
+let rerun = (~prev: EvaluatorState.incr_eval, exp): EvaluatorState.incr_eval => {
+  let (_, _, incr) = eval_incr(~prev, exp);
+  incr;
+};
+
 let frozen_ids_for =
     (~prev: EvaluatorState.incr_eval, exp: Exp.t): list(Id.t) =>
-  IncrEval.frozen_ids(~incr=reuse_plan(~prev, exp));
-
-/* Run eval_incr AND compute the reuse plan for the same (~prev, exp) pair in
- * one go, for tests that assert on both the result and the plan. */
-let eval_incr_with_plan = (~prev, exp) => {
-  let plan = reuse_plan(~prev, exp);
-  let (result, state, incr) = eval_incr(~prev, exp);
-  (result, state, incr, plan);
-};
+  IncrEval.frozen_ids(rerun(~prev, exp));
 
 /* Running twice with the SAME Exp.t (so ids are identical): the second run
  * should reuse lots of entries. Without replace_int_lit / id preservation
@@ -195,100 +179,105 @@ let test_reuse_same_program = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in y";
   let exp = parse_exp(src);
   let (r1, _, incr1) = eval_incr(exp);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp);
   check(dhexp_typ, "Reuse preserves the result value", r1, r2);
   check(
     bool,
     "Second run actually reused entries (reused list non-empty)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
-let test_streaming_plan_reuses_root_without_descending = () => {
-  let src = "let x = 1 + 2 in let y = x + 10 in y";
-  let exp = parse_exp(src);
+let test_reuses_root_without_descending = () => {
+  let exp = parse_exp("let x = 1 + 2 in let y = x + 10 in y");
   let (_, _, prev) = eval_incr(exp);
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
-  let stream =
-    ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-  let root_id = Exp.rep_id(elab);
+  let root_id = Exp.rep_id(snd(statics_and_elab(exp)));
   check(
-    bool,
-    "streaming plan records reusable root",
-    true,
-    Id.Map.mem(stream.entries, root_id),
-  );
-  check(
-    int,
-    "streaming plan does not descend under reusable root",
-    1,
-    Id.Map.length(stream.entries),
+    list(testable(Id.pp, Id.equal)),
+    "only the root is noted as reused",
+    [root_id],
+    Id.Map.keys(rerun(~prev, exp).reused),
   );
 };
 
-let test_streaming_plan_omits_misses_and_keeps_children = () => {
-  let src = "let x = 1 + 2 in let y = x + 10 in let z = y + 100 in z";
-  let exp1 = parse_exp(src);
-  let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
-  let (_, _, prev) = eval_incr(exp1);
-  let (info_map, elab) = statics_and_elab(exp2);
-  let eval_info = eval_info_of_statics(info_map);
-  let stream =
-    ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-  let root_id = Exp.rep_id(elab);
-  check(
-    bool,
-    "streaming plan omits root cache miss",
-    false,
-    Id.Map.mem(stream.entries, root_id),
-  );
-  check(
-    bool,
-    "streaming plan still records reusable descendants",
-    true,
-    !Id.Map.is_empty(stream.entries),
-  );
-};
-
-let test_materialize_stream_state_marks_reused_entries = () => {
-  let src = "let x = 1 + 2 in let y = x + 10 in y";
-  let exp = parse_exp(src);
-  let (_, _, prev) = eval_incr(exp);
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
-  let stream =
-    ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-  let state =
-    StreamCollector.collect_stream_state(
-      IncrEval.outbox_of_completed(stream),
-      elab,
+/* The definition of z runs again, since the number in it changed. What comes
+ * after the definition of a and b is reused too, though which value the pattern
+ * takes apart is known only once that has been evaluated, or reused. */
+let test_reuses_after_a_miss = () => {
+  let exp =
+    parse_exp(
+      "let z = 100 in let (a, b) = (fun x -> (x, 2))(1) in let c = a + b in let d = c * 2 in (z, d)",
     );
-  let root_id = Exp.rep_id(elab);
+  let (_, _, prev) = eval_incr(exp);
+  let edited = replace_int_lit(~from=100, ~to_=200, exp);
+  let incr = rerun(~prev, edited);
+  let reused = n =>
+    directly_reused(Exp.rep_id(nth_top_level_rhs(n, edited)), incr);
+  check(
+    list(bool),
+    "which definitions are reused",
+    [false, true, true, true],
+    [reused(0), reused(1), reused(2), reused(3)],
+  );
+};
+
+/* The stream tells the editor what was reused before the evaluation ends, and
+ * all of it by then. */
+let test_streams_what_is_reused = () => {
+  let exp1 =
+    parse_exp("let x = 1 + 2 in let y = x + 10 in let z = y + 100 in z");
+  let (_, _, prev) = eval_incr(exp1);
+  let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
+  let (info_map, elab) = statics_and_elab(exp2);
+  let rec run = (streamed, evaluation) => {
+    let result = Evaluator.run_yielding_slice(~step_budget=1, evaluation);
+    let streamed =
+      IncrEval.merge_outbox(
+        Evaluator.drain_streaming_outbox(evaluation),
+        streamed,
+      );
+    let mid_run = !Id.Map.is_empty(streamed.completed.reused);
+    switch (result) {
+    | EvaluationYielded(evaluation) =>
+      let (mid_run_later, streamed, incr) = run(streamed, evaluation);
+      (mid_run || mid_run_later, streamed, incr);
+    | EvaluationCompleted((_, state)) => (false, streamed, state.incr_eval)
+    };
+  };
+  let (mid_run, streamed, incr) =
+    run(
+      IncrEval.empty_outbox,
+      Evaluator.start_yielding_evaluation(
+        ~prev,
+        ~eval_info=eval_info_of_statics(info_map),
+        ~env=Builtins.env_init,
+        elab,
+      ),
+    );
+  let ids = (entries: EvaluatorState.incr_eval) =>
+    Id.Map.keys(entries.reused);
+  check(bool, "something is reused", true, has_reuse(incr));
+  check(bool, "and streamed before the end", true, mid_run);
+  check(
+    list(testable(Id.pp, Id.equal)),
+    "all that was reused is streamed",
+    ids(incr),
+    ids(streamed.completed),
+  );
+  let collected = StreamCollector.collect_stream_state(streamed, elab);
   check(
     bool,
-    "materialized stream preserves root entry",
+    "each has its entry in what is shown meanwhile",
     true,
-    Id.Map.mem(state.incr_eval.entries, root_id),
-  );
-  check(
-    int,
-    "materialized stream preserves entry count",
-    Id.Map.length(stream.entries),
-    Id.Map.length(state.incr_eval.entries),
+    List.for_all(ids(incr), ~f=Id.Map.mem(collected.incr_eval.entries)),
   );
 };
 
 let eval_with_targets =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, ~term, ~targets, ()) => {
   let (info_map, elab) = statics_and_elab(term);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets,
-      info_map,
-    );
+  let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -372,7 +361,7 @@ let check_probe_samples_survive_edit =
  * outputs (with u=6 and fib(0)=fib(1)=1, fib(u+1)=21, fib(8)=34);
  * whether the in-program `test` passes is irrelevant to the regression.
  * u is small because only evaluation time grows with it: the cache
- * entries, reuse plan and probe samples are the same at u=15. */
+ * entries, what is reused and probe samples are the same at u=15. */
 let test_reused_probe_samples_survive_final_incremental_result = () =>
   check_probe_samples_survive_edit(
     ~src=
@@ -463,7 +452,7 @@ let test_partial_reuse_after_edit = () => {
     !Exp.fast_equal(exp1, exp2),
   );
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(
     dhexp_typ,
     "Edit to z's rhs produces updated result",
@@ -477,7 +466,7 @@ let test_partial_reuse_after_edit = () => {
     bool,
     "Unchanged subtrees reused from prev map",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -502,7 +491,7 @@ let test_dirty_propagates_to_downstream_sum = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=77, ~to_=2, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "First run sum = 5 + 77 = 82", parse_exp("82"), r1);
   check(
     dhexp_typ,
@@ -517,7 +506,7 @@ let test_dirty_propagates_to_downstream_sum = () => {
     bool,
     "Second run reuses at least some entries",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -547,8 +536,8 @@ let test_rhs_edit_after_body_edit_invalidates_body = () => {
   let exp2 = replace_int_lit(~from=88, ~to_=99, exp1);
   let exp3 = replace_int_lit(~from=77, ~to_=2, exp2);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, incr2, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr2, exp3);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
+  let (r3, _, incr3) = eval_incr(~prev=incr2, exp3);
   check(dhexp_typ, "Run 1: 5 + 77 + 88 = 170", parse_exp("170"), r1);
   check(dhexp_typ, "Run 2: 5 + 77 + 99 = 181", parse_exp("181"), r2);
   check(
@@ -564,20 +553,20 @@ let test_rhs_edit_after_body_edit_invalidates_body = () => {
     bool,
     "Run 2 reused some entries (not a from-scratch eval)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
   check(
     bool,
     "Run 3 reused some entries (not a from-scratch eval)",
     true,
-    has_reuse(plan3),
+    has_reuse(incr3),
   );
 };
 
 /* ========================================================================
  * Coverage for more Exp.t forms beyond let + binops. Each test uses
  * replace_int_lit for in-place edits (to preserve ids), checks the final
- * value, and (where reuse should fire) asserts the reuse plan is non-empty
+ * value, and (where reuse should fire) asserts that something was reused
  * so we can't silently degrade into a from-scratch re-evaluation. */
 
 /* Function application: editing inside a function BODY should invalidate
@@ -593,7 +582,7 @@ let test_function_body_edit_invalidates_apps = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=9, ~to_=3, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: 45 + 90 = 135", parse_exp("135"), r1);
   check(
     dhexp_typ,
@@ -606,7 +595,7 @@ let test_function_body_edit_invalidates_apps = () => {
     bool,
     "Second run still reuses some entries (call-site args)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -619,7 +608,7 @@ let test_function_arg_edit_reuses_other_calls = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=7, ~to_=100, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: 14 + 22 = 36", parse_exp("36"), r1);
   check(
     dhexp_typ,
@@ -627,7 +616,7 @@ let test_function_arg_edit_reuses_other_calls = () => {
     parse_exp("222"),
     r2,
   );
-  check(bool, "Second run reuses some entries", true, has_reuse(plan2));
+  check(bool, "Second run reuses some entries", true, has_reuse(incr2));
 };
 
 /* Editing an expression sequenced before a function call should not force
@@ -674,13 +663,13 @@ in
     };
   };
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 2 result is unchanged after 6 -> 4", r1, r2);
   check(
     bool,
     "f(20) is reused after editing only the preceding sequence expression",
     true,
-    directly_reused(f20_id, plan2),
+    directly_reused(f20_id, incr2),
   );
 };
 
@@ -693,7 +682,7 @@ let test_if_untaken_branch_edit_reuses = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=77, ~to_=999, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: taken branch = 42", parse_exp("42"), r1);
   check(
     dhexp_typ,
@@ -705,7 +694,7 @@ let test_if_untaken_branch_edit_reuses = () => {
     bool,
     "Untaken-branch edit leaves reusable entries",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -716,7 +705,7 @@ let test_if_taken_branch_edit_updates = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=42, ~to_=13, exp1);
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(
     dhexp_typ,
     "Run 2 after taken-branch edit: 13 (not stale 42)",
@@ -727,7 +716,7 @@ let test_if_taken_branch_edit_updates = () => {
     bool,
     "Second run still reuses some entries",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -739,7 +728,7 @@ let test_match_untaken_arm_edit_reuses = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=22, ~to_=333, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: matched 0 -> 11", parse_exp("11"), r1);
   check(
     dhexp_typ,
@@ -751,7 +740,7 @@ let test_match_untaken_arm_edit_reuses = () => {
     bool,
     "Untaken-arm edit leaves reusable entries",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -794,7 +783,7 @@ let test_tuple_destructuring_edit_updates = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=20, ~to_=200, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: 10 + 20 + 30 = 60", parse_exp("60"), r1);
   check(
     dhexp_typ,
@@ -802,7 +791,7 @@ let test_tuple_destructuring_edit_updates = () => {
     parse_exp("240"),
     r2,
   );
-  check(bool, "Second run reuses some entries", true, has_reuse(plan2));
+  check(bool, "Second run reuses some entries", true, has_reuse(incr2));
 };
 
 /* List literal: same idea — editing one element shouldn't break the result.
@@ -837,7 +826,7 @@ let test_shadowing_inner_let_edit = () => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=7, ~to_=77, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: 10 + 7 = 17", parse_exp("17"), r1);
   check(
     dhexp_typ,
@@ -845,7 +834,7 @@ let test_shadowing_inner_let_edit = () => {
     parse_exp("87"),
     r2,
   );
-  check(bool, "Shadowing still allows reuse", true, has_reuse(plan2));
+  check(bool, "Shadowing still allows reuse", true, has_reuse(incr2));
 };
 
 /* Function bodies are a DEFERRED boundary: no incremental entries are
@@ -877,11 +866,7 @@ let test_probe_replay_on_reuse = () => {
   let exp = parse_exp(src);
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      info_map,
-    );
+    EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
   /* First run: no probes targeted. */
   let (_, state1) =
     Evaluator.evaluate(
@@ -954,14 +939,14 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  *   ancestors of one another.
  *
  *   When the evaluator hits the OUTERMOST elab Let on run 2 and finds
- *   its cached entry, it short-circuits via `Evaluator.re:158-164` and
- *   marks only that one id as reused (`IncrEval.mark_reused`). The
+ *   its cached entry, it short-circuits and marks only that one id as
+ *   reused (`IncrEval.reused`). The
  *   surface-sibling inner ModLets `let x = fib(b)`, `let y = fib(b)`,
  *   `let z = x + y` are never visited during evaluation, so the UI must
- *   derive frozen ids by walking the reuse plan rather than visited output.
+ *   derive frozen ids by walking what was reused rather than visited output.
  *
- *   The fix is to derive a "frozen set" from the ACK reuse plan by walking
- *   each entry's `prev_elab` and unioning all rep_ids encountered.
+ *   The fix is to derive a "frozen set" from the reused entries by walking
+ *   each entry's `prev_program_term` and unioning all rep_ids encountered.
  *   That set is what the UI should paint as frozen. This test pins down
  *   the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
@@ -1019,10 +1004,10 @@ let c = {
     List.length(c_inner_modlet_ids),
   );
   let (_, _, incr1) = eval_incr(exp1);
-  /* The "frozen set" is what the UI should paint as frozen. The reuse
-   * plan can contain an ancestor that short-circuits evaluation; frozen ids
-   * expand that to the elab-descendant closure by walking cached prev_elab
-   * (in `incr.entries`) and union all rep_ids. */
+  /* The "frozen set" is what the UI should paint as frozen. What was
+   * reused can be an ancestor that short-circuits evaluation; frozen ids
+   * expand that to the elab-descendant closure by walking cached
+   * prev_program_term (in `incr.entries`) and union all rep_ids. */
   let frozen = frozen_ids_for(~prev=incr1, exp2);
   let missing =
     List.filter(
@@ -1056,7 +1041,7 @@ r + knob|};
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
   /* The module elaborates to its items as nested lets, the first item
      outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
@@ -1071,13 +1056,13 @@ r + knob|};
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(first_item_id, plan2),
+    directly_reused(first_item_id, incr2),
   );
   check(
     bool,
     "and so is r, which reads it",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), incr2),
   );
 };
 
@@ -1091,19 +1076,19 @@ s + knob|};
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("63"), r2);
   check(
     bool,
     "the function, unchanged, is reused",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), incr2),
   );
   check(
     bool,
     "and so is its call, which reads it",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), incr2),
   );
 };
 
@@ -1119,19 +1104,30 @@ r + go(0)|};
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("207"), r2);
   check(
     bool,
     "h, which does not read the outer go, is reused",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), incr2),
   );
   check(
     bool,
     "and so is r, which reads h",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(2, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(2, exp2)), incr2),
+  );
+  /* After an edit in the let too, only the function is left to reuse. */
+  let exp3 = replace_int_lit(~from=3, ~to_=4, exp2);
+  let (r3, _, incr3) = eval_incr(~prev=incr1, exp3);
+  check(dhexp_typ, "result after both edits", parse_exp("211"), r3);
+  let inner = nth_top_level_rhs(1, exp3) |> Exp.strip_wrappers;
+  check(
+    bool,
+    "the inner go is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, inner)), incr3),
   );
 };
 
@@ -1301,7 +1297,7 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
  *   between the two variants, so the inner body's cache entry from one
  *   run is keyed by an id that's still present in the other run — exactly
  *   the situation that triggers the bug.
- * - Each test also checks the reuse plan so we can't silently degrade into
+ * - Each test also checks what is reused so we can't silently degrade into
  *   a from-scratch eval and accidentally produce the right answer. */
 
 /* (1) Deleting an inner Let that was shadowing an outer same-named binding.
@@ -1328,7 +1324,7 @@ let test_delete_inner_let_uncovers_outer_binding = () => {
     !Exp.fast_equal(exp_with, exp_without),
   );
   let (r1, _, incr1) = eval_incr(exp_with);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_without);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp_without);
   check(dhexp_typ, "Run 1: inner x=1 wins, x+x = 2", parse_exp("2"), r1);
   check(
     dhexp_typ,
@@ -1340,7 +1336,7 @@ let test_delete_inner_let_uncovers_outer_binding = () => {
     bool,
     "Second run reuses at least some entries (not a from-scratch eval)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -1361,7 +1357,7 @@ let test_add_inner_let_shadows_outer_binding = () => {
   let exp_with = parse_exp(src);
   let exp_without = strip_let_with_int_rhs(~rhs_val=1, exp_with);
   let (r1, _, incr1) = eval_incr(exp_without);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_with);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp_with);
   check(dhexp_typ, "Run 1: only outer x=10, x+x = 20", parse_exp("20"), r1);
   check(
     dhexp_typ,
@@ -1373,7 +1369,7 @@ let test_add_inner_let_shadows_outer_binding = () => {
     bool,
     "Second run reuses at least some entries (not a from-scratch eval)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
 };
 
@@ -1439,14 +1435,14 @@ f(8)|};
     };
   };
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: f(8) = 1", parse_exp("1"), r1);
   check(dhexp_typ, "Run 2: f(8) = 1 (unchanged)", parse_exp("1"), r2);
   check(
     bool,
     "Run 2 reuses something (sanity, not a from-scratch run)",
     true,
-    has_reuse(plan2),
+    has_reuse(incr2),
   );
   /* The actual bug we're pinning: `f(8)` should be reused — it doesn't
    * reference the `_ = 55` binding and `f`'s rhs is unchanged. With the
@@ -1455,7 +1451,7 @@ f(8)|};
     bool,
     "f(8) is reused on run 2 (it doesn't depend on the edited _-binding)",
     true,
-    directly_reused(f8_id, plan2),
+    directly_reused(f8_id, incr2),
   );
 };
 
@@ -1507,14 +1503,14 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   };
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
-  let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr2, exp3);
+  let (r3, _, incr3) = eval_incr(~prev=incr2, exp3);
   check(dhexp_typ, "Run 1: 1+2+3+4 = 10", parse_exp("10"), r1);
   check(dhexp_typ, "Run 2: 1+2+3+5 = 11", parse_exp("11"), r2);
   check(dhexp_typ, "Run 3: 1+2+4+5 = 12", parse_exp("12"), r3);
   /* Sanity: on run 2, `(1+2)+3` is unchanged from run 1, so it should be
    * reused — short-circuiting the descent. That means `1+2` itself is
    * NOT directly visited on run 2 (its parent's reuse subsumed it), but
-   * its prev_elab is covered by `frozen_ids`. */
+   * its prev_program_term is covered by `frozen_ids`. */
   check(
     bool,
     "Run 2: `1 + 2` is in frozen_ids (subsumed by a reused ancestor)",
@@ -1528,7 +1524,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   /* The actual bug: on run 3, `(1+2)+3` becomes `(1+2)+4` so its parent
    * (and the parent's parent) must be recalculated. The evaluator descends
    * past them into `1 + 2`, whose subtree hasn't changed at all — so this
-   * id should land directly in run 3's reuse plan.
+   * id should be reused directly in run 3.
    *
    * Currently fails because run 2's reuse at the `(1+2)+3` level drops
    * `1+2`'s cache entry from the outgoing incr.entries map (only the
@@ -1538,7 +1534,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
     bool,
     "Run 3: `1 + 2` is reused (its subtree is unchanged since run 1)",
     true,
-    directly_reused(plus_1_2_id, plan3),
+    directly_reused(plus_1_2_id, incr3),
   );
 };
 
@@ -1614,7 +1610,7 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
  *
  * On run 2 the body `x + 1` shouldn't reuse the cached value 5 — x's
  * binding is now indeterminate. Concretely the body `x + 1` id should not
- * be in run 2's reuse plan, and the final result should differ from run 1's. */
+ * be reused in run 2, and the final result should differ from run 1's. */
 let test_let_rhs_becomes_hole_invalidates_body = () => {
   let src = "let x = 4 + ? in x + 1";
   let exp_with_hole = parse_exp(src);
@@ -1664,7 +1660,7 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
     };
   };
   let (r1, _, incr1) = eval_incr(exp_without_hole);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_with_hole);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp_with_hole);
   print_endline("DIAG r1 = " ++ Exp.show(r1));
   print_endline("DIAG r2 = " ++ Exp.show(r2));
   check(dhexp_typ, "Run 1: x = 4, x + 1 = 5", parse_exp("5"), r1);
@@ -1678,7 +1674,7 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
     bool,
     "Body `x + 1` is NOT reused on run 2 (its binding became indet)",
     false,
-    directly_reused(body_id, plan2),
+    directly_reused(body_id, incr2),
   );
 };
 
@@ -1741,6 +1737,54 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     false,
     IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
   );
+  /* A stuck value shows the type it is ascribed as it is written, so types of
+     one meaning are told apart, as they are in a term. */
+  let ascribed = entries =>
+    provenance(Pat.fresh(Asc(x(), Typ.fresh(Prod(entries)))));
+  let entry = (label): TupleEntry.t(Typ.t) =>
+    switch (label) {
+    | Some(label) =>
+      Labeled(
+        IdTagged.IdTag.fresh(),
+        IdTagged.fresh(label: Label.term),
+        Typ.fresh(Atom(Int)),
+      )
+    | None => Unlabeled(Typ.fresh(Atom(Int)))
+    };
+  let check_ascribed = (msg, same, entries1, entries2) =>
+    check(
+      bool,
+      msg,
+      same,
+      IncrEval.equal_reuse_map(
+        ascribed(List.map(entries1, ~f=entry)),
+        ascribed(List.map(entries2, ~f=entry)),
+      ),
+    );
+  check_ascribed(
+    "the same type",
+    true,
+    [Some(EmptyHole)],
+    [Some(EmptyHole)],
+  );
+  check_ascribed(
+    "a label hole or no label",
+    false,
+    [Some(EmptyHole)],
+    [None],
+  );
+  check_ascribed(
+    "`_` at the one entry or the other",
+    false,
+    [Some(ExplicitNonlabel), None],
+    [None, Some(ExplicitNonlabel)],
+  );
+  check_ascribed(
+    "a label hole or a malformed label",
+    false,
+    [Some(EmptyHole)],
+    [Some(Invalid("1"))],
+  );
 };
 
 /* Top-level application of a partially-applied (hence cast) function. The
@@ -1754,9 +1798,9 @@ let test_toplevel_cast_reuse = () => {
       "let add = fun (a, b) -> a + b in let g: Int -> Int = add(_, 1) in g(5)",
     );
   let (r1, _, incr1) = eval_incr(exp);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp);
   check(dhexp_typ, "cast call: reuse preserves result", r1, r2);
-  check(bool, "cast call: reuse actually fired", true, has_reuse(plan2));
+  check(bool, "cast call: reuse actually fired", true, has_reuse(incr2));
 };
 
 let test_toplevel_cast_edit = () => {
@@ -1788,23 +1832,79 @@ let test_cast_partial_application_reuse = () => {
     );
   let ap = nth_top_level_rhs(2, exp);
   let (r1, _, incr1) = eval_incr(exp);
-  let (r2, _, _, plan2) =
-    eval_incr_with_plan(
-      ~prev=incr1,
-      replace_int_lit(~from=55, ~to_=77, exp),
-    );
+  let (r2, _, incr2) =
+    eval_incr(~prev=incr1, replace_int_lit(~from=55, ~to_=77, exp));
   check(dhexp_typ, "result unchanged", r1, r2);
   check(
     bool,
     "the call is reused after an unrelated edit",
     true,
-    directly_reused(Exp.rep_id(ap), plan2),
+    directly_reused(Exp.rep_id(ap), incr2),
   );
   let edited = replace_int_lit(~from=3, ~to_=4, exp);
   let (expected, _, _) = eval_incr(edited);
   let (r3, _, _) = eval_incr(~prev=incr1, edited);
   check(dhexp_typ, "an edit of the argument given counts", expected, r3);
 };
+
+/* Statics puts a cast around some expressions, with an id of its own. The entry
+ * there is of the cast as the program has it, so it names what the expression
+ * reads, and not the module of a type alias around it. */
+let test_cast_has_the_entry_of_its_term = () =>
+  List.iter(
+    [
+      (
+        "defined",
+        "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+        ["f"],
+      ),
+      (
+        "not defined",
+        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, 3)",
+        ["f"],
+      ),
+      (
+        "of unknown type, as an argument",
+        "let v : ? = 1 in let f = fun x : (a=Int) -> x in f(v)",
+        ["v"],
+      ),
+      ("of another type than expected", "let v = 1 in v + true", []),
+    ],
+    ~f=((what, src, reads)) => {
+      let (elab, eval_info) = StandaloneProgram.prepare(parse_exp(src));
+      let cast = ref(None);
+      let f_exp = (continue, e: Exp.t) => {
+        switch (e.term) {
+        | Asc({ term: DeferredAp(_) | Var("v") | Atom(Bool(_)), _ }, _) =>
+          cast := Some(e)
+        /* only the cast around these is asked about */
+        | _ => ()
+        };
+        continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, elab));
+      switch (cast^) {
+      | None => failf("%s: no cast in the program", what)
+      | Some(cast) =>
+        switch (EvalInfo.find_opt(Exp.rep_id(cast), eval_info)) {
+        | None => failf("%s: no entry for the cast", what)
+        | Some(entry) =>
+          check(
+            bool,
+            what ++ ": the entry is of the cast",
+            true,
+            Exp.fast_equal_with_annotations(entry.program_term, cast),
+          );
+          check(
+            list(string),
+            what ++ ": what it reads",
+            reads,
+            List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
+          );
+        }
+      };
+    },
+  );
 
 /* Applying a cast partial application (`let g : Int -> Int = f(0, _)`) must
  * not re-evaluate the already-evaluated DeferredAp and its captured arguments
@@ -1907,13 +2007,10 @@ let test_cast_constructor_reuse = () =>
         };
       let call = nth_top_level_rhs(1, body);
       let (r1, _, incr1) = eval_incr(exp);
-      let (r2, _, _, plan2) =
-        eval_incr_with_plan(
-          ~prev=incr1,
-          replace_int_lit(~from=55, ~to_=77, exp),
-        );
+      let (r2, _, incr2) =
+        eval_incr(~prev=incr1, replace_int_lit(~from=55, ~to_=77, exp));
       check(dhexp_typ, "result unchanged", r1, r2);
-      check(bool, src, true, directly_reused(Exp.rep_id(call), plan2));
+      check(bool, src, true, directly_reused(Exp.rep_id(call), incr2));
       let edited = replace_int_lit(~from=10, ~to_=11, exp);
       let (expected, _, _) = eval_incr(edited);
       let (r3, _, _) = eval_incr(~prev=incr1, edited);
@@ -1921,54 +2018,14 @@ let test_cast_constructor_reuse = () =>
     },
   );
 
-/* A type alias has the elaboration of its body, here a cast one. The entry
- * found by the cast's id is the body's, not the alias's, which also uses M.
- * Which of the two comes first depends on their ids, so it is asked of many. */
-let test_cast_has_the_entry_of_its_term = () =>
-  List.iter(
-    List.range(0, 20),
-    ~f=_ => {
-      let exp =
-        parse_exp(
-          "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
-        );
-      let (_, eval_info) = StandaloneProgram.prepare(exp);
-      let vars = (entry: EvalInfo.entry) =>
-        List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst);
-      /* The ids that the elaborations of the application and of the alias
-         have, and they do not */
-      let cast_ids =
-        Id.Map.fold(
-          eval_info.statics,
-          ~init=[],
-          ~f=(~key, ~data as entry: EvalInfo.entry, ids) => {
-            let id = Exp.rep_id(entry.elab_term);
-            Id.equal(id, key)
-            || !List.mem(vars(entry), "f", ~equal=String.equal)
-              ? ids : [id, ...ids];
-          },
-        );
-      check(bool, "there is no cast", false, List.is_empty(cast_ids));
-      List.iter(cast_ids, ~f=id =>
-        check(
-          list(string),
-          "the variables of the partial application",
-          ["f"],
-          vars(Id.Map.find_exn(eval_info.statics, id)),
-        )
-      );
-    },
-  );
-
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
- * builtin's name in its co_ctx. The builtin is bound in `Builtins.env_init`,
+ * builtin's name among those it reads. The builtin is bound in `Builtins.env_init`,
  * never via a let/pattern, so its name has no provenance entry unless the
  * reuse_map is seeded from the environment. Before that seeding,
- * `reuse_map_for_co_ctx` returned None for any co_ctx containing a builtin,
- * so the subexpression could NEVER be reused — and neither could anything
- * downstream of it.
+ * an expression that reads a builtin could NEVER be reused — and neither could
+ * anything downstream of it.
  *
  *   Run 1: n = string_length("hello"), _ = 55, n   -> 5
  *   Run 2: edit the unrelated `_ = 55` literal to 77.
@@ -2008,7 +2065,7 @@ n|};
     };
   };
   let (r1, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(
     dhexp_typ,
     "Run 1: string_length(\"hello\") = 5",
@@ -2017,12 +2074,12 @@ n|};
   );
   check(dhexp_typ, "Run 2: result unchanged = 5", parse_exp("5"), r2);
   /* The bug we're pinning: without seeding the reuse_map from env, the
-   * builtin name in the Ap's co_ctx forces a permanent cache miss here. */
+   * builtin name that the Ap reads forces a permanent cache miss here. */
   check(
     bool,
     "string_length(\"hello\") Ap is reused on run 2",
     true,
-    directly_reused(builtin_ap_id, plan2),
+    directly_reused(builtin_ap_id, incr2),
   );
 };
 
@@ -2133,13 +2190,13 @@ let completion_edit_test =
         bool,
         "unchanged program reuses the root",
         true,
-        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+        directly_reused(root, rerun(~prev=incr1, exp1)),
       );
       check(
         bool,
         "completed program is re-evaluated",
         false,
-        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+        directly_reused(root, rerun(~prev=incr1, exp2)),
       );
     },
   );
@@ -2174,7 +2231,7 @@ let partial_completion_edit_test =
         bool,
         "partially completed program is re-evaluated",
         false,
-        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+        directly_reused(root, rerun(~prev=incr1, exp2)),
       );
     },
   );
@@ -2191,9 +2248,9 @@ let check_reuse_keeps_env = (src: string) => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
   let (_, _, incr1) = eval_incr(exp1);
-  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   let (fresh, _, _) = eval_incr(exp2);
-  check(bool, "second run reused entries", true, has_reuse(plan2));
+  check(bool, "second run reused entries", true, has_reuse(incr2));
   check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
 };
 
@@ -2204,6 +2261,294 @@ let test_reuse_keeps_function_env = () =>
  * `Closure`. */
 let test_reuse_keeps_type_function_env = () =>
   check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
+
+/* What follows the top-level definitions of `exp`, replaced by `line`: the
+ * edit of a program's last line, which leaves its definitions, and their
+ * ids, as they were. */
+let rec replace_last_line = (~line: string, exp: Exp.t): Exp.t =>
+  switch (exp.term) {
+  | Let(p, def, body) => {
+      ...exp,
+      term: Let(p, def, replace_last_line(~line, body)),
+    }
+  /* The last line is whatever is not a definition, in any form there is or
+     will be. */
+  | _ => parse_exp(line)
+  };
+
+/* `edited`, evaluated with the cache of `exp`, gives `expected`, as it does
+ * from scratch. */
+let check_edit = (~expected: string, exp: Exp.t, edited: Exp.t) => {
+  let (_, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(dhexp_typ, "from scratch", parse_exp(expected), fresh);
+  check(dhexp_typ, "incrementally", parse_exp(expected), incremental);
+};
+
+/* The body of a type function depends on the type argument substituted into
+ * it. Kept under its own id, the body for `Int` was served for `String`. */
+let test_type_argument_edit = () => {
+  let exp =
+    parse_exp(
+      "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1) + 1",
+    );
+  let line = {|f@<String>("s") ++ "t"|};
+  check_edit(~expected={|"st"|}, exp, replace_last_line(~line, exp));
+};
+
+/* With two applications in one program, the cache kept the body of the later
+ * one. The edit is in `f`'s definition, so both run again, and the first was
+ * served the body for `String`. */
+let test_two_type_arguments = () => {
+  let exp =
+    parse_exp(
+      {|let f : poly a -> a -> a = (let k = 1 in typfun a -> fun x -> x) in
+(f@<Int>(2), f@<String>("s"))|},
+    );
+  check_edit(
+    ~expected={|(2, "s")|},
+    exp,
+    replace_int_lit(~from=1, ~to_=3, exp),
+  );
+};
+
+/* The body of a type function runs in the environment of its definition. At
+ * the application another `n` is in scope, which the edit leaves alone. */
+let test_type_function_env_edit = () => {
+  let exp =
+    parse_exp(
+      "let n = 1 in let f = typfun a -> n + 10 in let n = 2 in f@<Int> + n",
+    );
+  check_edit(~expected="17", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let typ = (s: string): Typ.t =>
+    switch (parse_exp("? : " ++ s).term) {
+    | Asc(_, t) => t
+    /* An ascription was written, so any other form means that the test's
+       type does not parse. */
+    | _ => failwith("replace_annotation: not a type: " ++ s)
+    };
+  let (from, to_) = (typ(from), typ(to_));
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        Typ.fast_equal(t, from)
+          ? {
+            ...t,
+            term: to_.term,
+          }
+          : continue(t),
+    exp,
+  );
+};
+
+/* A type function applied at another type, and one that reads a variable which
+ * another definition shadows where it is applied */
+let test_type_functions_after_edit = () => {
+  let shadowed =
+    parse_exp(
+      "let x = 1 in let f = typfun a -> x + 2 in let x = 100 in f@<Int>",
+    );
+  check_edit(
+    ~expected="7",
+    shadowed,
+    replace_int_lit(~from=1, ~to_=5, shadowed),
+  );
+  List.iter(
+    [
+      ("let id = typfun a -> fun x : a -> x in id@<Int>(3)", "true"),
+      (
+        "let id = typfun a -> fun x : a -> x in if id@<Int>(3) then 7 else 8",
+        "7",
+      ),
+    ],
+    ~f=((src, expected)) => {
+      let exp = parse_exp(src);
+      let to_true = (continue, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Atom(Int(n)) when Bigint.equal(n, Bigint.of_int(3)) => {
+            ...e,
+            term: Atom(Bool(true)),
+          }
+        /* Only the argument changes, whatever other forms exist. */
+        | _ => continue(e)
+        };
+      check_edit(
+        ~expected,
+        exp,
+        replace_annotation(~from="Int", ~to_="Bool", exp)
+        |> Exp.map_term(~f_exp=to_true),
+      );
+    },
+  );
+};
+
+/* Applying a function through an ascription evaluates the function's value
+ * once more, at the application. It is `h`'s inner function, whose `n` is
+ * the argument of `h`, not the outer `n` in scope at the application. */
+let test_ascribed_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let n = 1 in
+let h : Int -> ? = fun n -> (fun (x, y) -> x + y + n)(_, 10) in
+let g : Int -> Int = h(3) in g(100) + n|},
+    );
+  check_edit(~expected="115", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
+/* The same for a projection from each of a list of labeled tuples. */
+let test_projected_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let g = fun n -> [(a=fun x -> x + n)] in
+let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
+    );
+  check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
+/* Replaces the annotation written `from` by `to_`, keeping its id. */
+
+/* Statics casts the entries of a tuple that is the argument of a call to the
+ * types of the parameters, so another tuple is evaluated after an edit of one
+ * of these types. */
+let test_parameter_type_edit = () => {
+  let exp =
+    parse_exp(
+      "let v : ? = 1 in let f = fun (x : String, y : Bool) -> x in f(v, true)",
+    );
+  check_edit(
+    ~expected="1",
+    exp,
+    replace_annotation(~from="String", ~to_="Int", exp),
+  );
+};
+
+/* An ascription is pushed into the expression it is on: `y::[y]` is
+ * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
+ * elaboration says nothing of `Int`. */
+let test_ascription_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in case (y::[y] : [Int]) | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* An annotated pattern ascribes the value it binds, so what reads `l`
+ * depends on the annotation, with the definition as it was. */
+let test_pattern_annotation_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in let l : [Int] = y::[y] in case l | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* `x` bound by each of these patterns to the same definition is a different
+ * value, so what reads it is not reused when one becomes another. */
+let test_provenance_tells_patterns_apart = () => {
+  let provenance = (pat: string): IncrEval.reuse_map =>
+    switch (parse_exp("let " ++ pat ++ " = ? in ?").term) {
+    | Let(p, _, _) =>
+      IncrEval.pat_provenance(~source_id=Id.invalid, ~flag=Clean, p)
+    /* A let was written, so any other form means that the pattern does not
+       parse. */
+    | _ => failwith("not a pattern: " ++ pat)
+    };
+  let patterns = [
+    "x",
+    "(x, _)",
+    "(_, x)",
+    "(x, _, _)",
+    "[x]",
+    "[x, _]",
+    "[_, x]",
+    "x::_",
+    "_::x",
+    "A(x)",
+    "B(x)",
+    "(a=x, _)",
+    "(b=x, _)",
+    "x : Int",
+    "x : String",
+    "(x, _) : (Int, Int)",
+    "(x : Int, _)",
+  ];
+  List.iteri(patterns, ~f=(i, p) =>
+    List.iteri(patterns, ~f=(j, q) =>
+      check(
+        bool,
+        p ++ " and " ++ q,
+        i == j,
+        IncrEval.equal_reuse_map(provenance(p), provenance(q)),
+      )
+    )
+  );
+};
+
+/* In a recursive definition of several names, each read of a name inside it
+ * matches the definition against the pattern again, so `h`'s closure holds
+ * the annotation of `g`, though the definition says nothing of it. */
+let test_recursive_pattern_annotation_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in
+let (g : Int -> Int, h) = (fun n -> y, fun n -> g(n)) in h(1)|},
+    );
+  check_edit(
+    ~expected={|"s"|},
+    exp,
+    replace_annotation(~from="Int -> Int", ~to_="Int -> String", exp),
+  );
+};
+
+/* Under an annotation that stays, what is inside is reused as before. */
+let test_annotated_reuses_after_unrelated_edit = () => {
+  let exp =
+    parse_exp(
+      "let y : ? = 1 in let l : [Int] = (y + 2)::[y] in let knob = 7 in (l, knob)",
+    );
+  let edited = replace_int_lit(~from=7, ~to_=8, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (result, _, incr) = eval_incr(~prev, edited);
+  check(dhexp_typ, "result", parse_exp("([3, 1], 8)"), result);
+  let (_, elab) = statics_and_elab(edited);
+  check(
+    bool,
+    "l's definition is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), incr),
+  );
+};
+
+/* The application of a type function is itself still reused. */
+let test_type_application_reuses_after_unrelated_edit = () => {
+  let exp =
+    parse_exp(
+      "let f : poly a -> a -> a = typfun a -> fun x -> x in let r = f@<Int>(1) in let knob = 7 in r + knob",
+    );
+  let edited = replace_int_lit(~from=7, ~to_=8, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (result, _, incr) = eval_incr(~prev, edited);
+  check(dhexp_typ, "result", parse_exp("9"), result);
+  check(
+    bool,
+    "f@<Int>(1) is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp)), incr),
+  );
+};
 
 /* Replace the float literal `from` with `to_` everywhere in `exp`, keeping
  * ids, as `replace_int_lit` does for ints. */
@@ -2264,14 +2609,14 @@ let float_literal_edit_test = (~from: float, ~to_: float) =>
         bool,
         "unchanged program is reused",
         true,
-        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+        directly_reused(root, rerun(~prev=incr1, exp1)),
       );
       let exp2 = replace_float_lit(~from, ~to_, exp1);
       check(
         bool,
         "edited program is re-evaluated",
         false,
-        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+        directly_reused(root, rerun(~prev=incr1, exp2)),
       );
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let (fresh, _, _) = eval_incr(exp2);
@@ -2341,14 +2686,14 @@ let signed_zero_pattern_edit_test = (~from: float, ~to_: float) =>
         bool,
         "unchanged program is reused",
         true,
-        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+        directly_reused(root, rerun(~prev=incr1, exp1)),
       );
       let exp2 = replace_float_pat(~from, ~to_, exp1);
       check(
         bool,
         "edited program is re-evaluated",
         false,
-        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+        directly_reused(root, rerun(~prev=incr1, exp2)),
       );
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let (fresh, _, _) = eval_incr(exp2);
@@ -2380,14 +2725,631 @@ let nan_edit_test =
           ])
         );
       let (r1, _, incr1) = eval_incr(exp1);
-      let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+      let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
       let (fresh, _, _) = eval_incr(exp2);
       check(dhexp_typ, "before the edit", expected(false, 0.0), r1);
-      check(bool, "second run reused entries", true, has_reuse(plan2));
+      check(bool, "second run reused entries", true, has_reuse(incr2));
       check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
       check(dhexp_typ, "after the edit", expected(true, 1.0), r2);
     },
   );
+
+/* A let puts its definition into the tuple of one labeled entry that its
+ * pattern is, and a function its argument, under the id it had. So the
+ * labels depend on an annotation that the expression at that id, as its own
+ * rule elaborates it, says nothing of. */
+let label_edits = [
+  (
+    "a definition loses its label",
+    "let d : ? = 1 in let r : (a=Int) = (if true then d else 1) in r",
+    ("(a=Int)", "Int"),
+    "1",
+  ),
+  (
+    "a definition gets a label",
+    "let d : ? = 1 in let r : Int = (if true then d else 1) in r",
+    ("Int", "(a=Int)"),
+    "(a=1)",
+  ),
+  (
+    "a definition gets another label",
+    "let r : (a=Int) = 1 in r",
+    ("(a=Int)", "(b=Int)"),
+    "(b=1)",
+  ),
+  (
+    "an argument loses its label",
+    "let d : ? = 1 in let f : (a=Int) -> ? = fun x -> x in f(if true then d else 1)",
+    ("(a=Int)", "Int"),
+    "1",
+  ),
+  (
+    "an element of a definition gets a label",
+    "let d : ? = 1 in let (r : Int, s) = (d, 5) in (r, s)",
+    ("Int", "(a=Int)"),
+    "((a=1), 5)",
+  ),
+];
+
+/* `edited` with the cache of `exp` has the samples that it has from scratch. */
+let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) => {
+  let run = (~prev=IncrEval.empty, probes, exp) => {
+    let (info_map, elab) = statics_with_probes(probes, exp);
+    let eval_info = eval_info_with_probes(probes, exp, info_map);
+    snd(Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab));
+  };
+  let prev = run(probes_before, exp).incr_eval;
+  check_same_samples(
+    "samples",
+    edited,
+    EvaluatorState.get_probes(run(probes_after, edited)),
+    EvaluatorState.get_probes(run(~prev, probes_after, edited)),
+  );
+};
+
+/* Samples of a function are the same only if it holds the same values of the
+ * names that it reads: here the probe on `g` has a function each time, and the
+ * final result shows none of it. */
+let test_same_samples_of_functions = () => {
+  let same_after_edit = (~from, src) => {
+    let (exp, elab, info_map, targets) = parse_with_probes(src);
+    let samples = (elab, info_map) => {
+      let eval_info =
+        EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+      let (_, state) =
+        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+      EvaluatorState.get_probes(state);
+    };
+    let edited = replace_int_lit(~from, ~to_=10, exp);
+    let (edited_info_map, edited_elab) = statics_and_elab(edited);
+    let before = samples(elab, info_map);
+    check(bool, "the probe has a sample", false, Id.Map.is_empty(before));
+    switch (
+      check_same_samples(
+        "samples",
+        edited,
+        samples(edited_elab, edited_info_map),
+        before,
+      )
+    ) {
+    | () => true
+    | exception _ => false
+    };
+  };
+  let differs = (msg, src) =>
+    check(bool, msg, false, same_after_edit(~from=1, src));
+  differs(
+    "a value that the function reads",
+    "let x = 1 in let g = fun n -> x in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a function inside it reads",
+    "let x = 1 in let g = fun m -> fun n -> x in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a function it calls reads",
+    "let x = 1 in let f = fun n -> x in let g = fun n -> f(n) in let h = ^^probe(g) in 5",
+  );
+  differs(
+    "a value that a recursive function reads",
+    "let x = 1 in let g = fun n -> if n == 0 then x else g(n - 1) in let h = ^^probe(g) in 5",
+  );
+  check(
+    bool,
+    "a value that is only in scope",
+    true,
+    same_after_edit(
+      ~from=2,
+      "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
+    ),
+  );
+};
+
+/* A module's id is on the tuple of its members, whose names are bound inside
+ * the module, so what is at that id reads names that the module does not. */
+let test_module_member_edit = () => {
+  let exp =
+    parse_exp("module M = { let a = 1; let b = a + 2 } in (M.a, M.b)");
+  check_edit(~expected="(5, 7)", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* The meta-variables of a filter's pattern are not in the environment. */
+let test_filter_reuses = () => {
+  let exp = parse_exp("eval $e in let x = 1 + 2 in x");
+  let (_, _, prev) = eval_incr(exp);
+  check(
+    bool,
+    "the whole program is reused",
+    true,
+    directly_reused(Exp.rep_id(exp), rerun(~prev, exp)),
+  );
+};
+
+/* Where a change of the labels decides whether an expression runs again, its
+ * probe has the sample that a run from scratch has. */
+let test_label_edit_keeps_probe_sample = () =>
+  check_probe_samples_survive_edit(
+    ~src=
+      {|let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in
+let h = fun z -> [(p=z)] in
+(r.p, h(r.p).p, r.q)|},
+    ~parse_fail="could not parse the labeled probe program",
+    ~edit=replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)"),
+    ~count_msg="as many sampled probes as from scratch",
+    ~targets_msg="each probe has a sample",
+    (),
+  );
+
+/* The same with every probe on. */
+let test_label_edit_keeps_sample_with_all_probes = () => {
+  let (exp, _, _, _) =
+    parse_with_probes(
+      {|let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in
+let h = fun z -> [(p=z)] in
+(r.p, h(r.p).p, r.q)|},
+    );
+  let all = {
+    all: true,
+    own: [],
+  };
+  check_samples(
+    ~probes_before=all,
+    ~probes_after=all,
+    exp,
+    replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)", exp),
+  );
+};
+
+/* With every probe on, the samples have no bindings, except at an expression
+ * that has a probe of its own. So one more probe has to run again there. */
+let test_own_probe_gets_bindings_with_all_probes = () => {
+  let exp = parse_exp("let x = 1 in let y = x + 2 in y");
+  let probes_before = {
+    all: true,
+    own: [],
+  };
+  let probes_after = {
+    all: true,
+    own: [Exp.rep_id(nth_top_level_rhs(1, exp))],
+  };
+  check_samples(~probes_before, ~probes_after, exp, exp);
+};
+
+/* A probed value is in the program whatever the label of its field, so an edit
+ * of the annotation's labels is no reason to run it or what is beside it
+ * again. */
+let test_label_edit_reuses_beside_probe = () => {
+  let (exp, _, _, targets) =
+    parse_with_probes(
+      {|let u = 1 + 2 in
+let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in (u, r.p, r.q)|},
+    );
+  let edited =
+    replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)", exp);
+  let probed = Id.Map.keys(targets);
+  let probes = {
+    all: false,
+    own: probed,
+  };
+  let prepare = (exp: Exp.t) => {
+    let (info_map, elab) = statics_with_probes(probes, exp);
+    (elab, eval_info_with_probes(probes, exp, info_map));
+  };
+  let probed_in_program = (exp: Exp.t) =>
+    List.map(probed, ~f=id =>
+      Option.is_some(EvalInfo.find_opt(id, snd(prepare(exp))))
+    );
+  check(
+    pair(list(bool), list(bool)),
+    "the value is in the program before and after the edit",
+    ([true], [true]),
+    (probed_in_program(exp), probed_in_program(edited)),
+  );
+  let check_reuse = (msg, exp, edited) => {
+    let (elab, eval_info) = prepare(exp);
+    let (_, state) =
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+    let (elab, eval_info) = prepare(edited);
+    let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
+      Evaluator.evaluate(
+        ~prev=state.incr_eval,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
+    check(
+      bool,
+      msg ++ ": u is reused",
+      true,
+      directly_reused(Exp.rep_id(nth_top_level_rhs(0, elab)), incr),
+    );
+    check(
+      bool,
+      msg ++ ": r is reused",
+      true,
+      directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), incr),
+    );
+  };
+  check_reuse("edit", exp, edited);
+  check_reuse("edit undone", edited, exp);
+};
+
+/* With every probe on, the ids in a definition are compared. Those that its
+ * elaboration makes anew each time are none of the program's, and must not
+ * count, or such a definition runs again at every edit. */
+let test_reuses_with_all_probes = () => {
+  /* The definition, without a cast that statics put around it: that has an id
+     that is not the program's, and so no entry. */
+  let definition_in = elab => {
+    let rhs = nth_top_level_rhs(0, elab);
+    switch (rhs.term) {
+    | Asc({ term: DeferredAp(_), _ } as partial_application, _) => partial_application
+    /* No cast is put around the other definitions tried. */
+    | _ => rhs
+    };
+  };
+  List.iter(
+    [
+      "{ let a = 1; let b = a + 2 }",
+      "{ type t = Int; let f : t -> t = fun x -> x + 1; module N = { let c = f(2) } }",
+      "((1, 2) : (a=Int, b=Int))",
+      "(let r : (a=Int) = 1 in r)",
+      "(let f = fun n -> if n < 1 then 0 else f(n - 1) in f(2))",
+      "(let (g : Int -> Int, h) = (fun n -> n, fun n -> g(n)) in h(1))",
+      "(fun (x, y) -> x + y)(1, _)",
+      "(let f : (a=Int, b=Int) -> Int = fun (a, b) -> a + b in f(1, 2))",
+      "(typfun t -> fun x : t -> x)@<Int>(1)",
+      "(1, ...(a=2))",
+      "of_alfa_exp 1 + 2 end",
+      "case [1, 2] | [] => 0 | x::_ => x end",
+    ],
+    ~f=definition => {
+      let exp =
+        parse_exp("let d = " ++ definition ++ " in let k = 77 in (d, k)");
+      let edited = replace_int_lit(~from=77, ~to_=78, exp);
+      let prepare = exp => {
+        let (info_map, elab) = statics_and_elab(exp);
+        let all = {
+          all: true,
+          own: [],
+        };
+        (elab, eval_info_with_probes(all, exp, info_map));
+      };
+      let (elab, eval_info) = prepare(exp);
+      let (_, state) =
+        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+      let (elab, eval_info) = prepare(edited);
+      let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
+        Evaluator.evaluate(
+          ~prev=state.incr_eval,
+          ~eval_info,
+          ~env=Builtins.env_init,
+          elab,
+        );
+      check(
+        bool,
+        definition ++ " is reused",
+        true,
+        directly_reused(Exp.rep_id(definition_in(elab)), incr),
+      );
+    },
+  );
+};
+
+/* A quoted derivation term reads the variables that it quotes. */
+let test_quoted_variable_edit = () => {
+  let exp =
+    parse_exp(
+      {|let $a = of_alfa_exp 1 end in
+let $b = of_alfa_exp $a + 2 end in $b|},
+    );
+  let (_, _, prev) = eval_incr(exp);
+  let edited =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | DrvQuote(Exp({ term: NumLit(_), _ } as n), sort) => {
+              ...e,
+              term:
+                DrvQuote(
+                  Exp({
+                    ...n,
+                    term: NumLit(Bigint.of_int(9)),
+                  }),
+                  sort,
+                ),
+            }
+          /* Only the definition of $a is a number, whatever forms there
+             are. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let expected = parse_exp("of_alfa_exp 9 + 2 end");
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(dhexp_typ, "from scratch", expected, fresh);
+  check(dhexp_typ, "incrementally", expected, incremental);
+};
+
+let test_quoted_variables_are_free = () => {
+  let quoted: Drv.Any.t = {
+    let exp = (term: Drv.Exp.term): Drv.Exp.t => IdTagged.fresh(term);
+    let typ = (term: Drv.Typ.term): Drv.Typ.t => IdTagged.fresh(term);
+    let pat = (term: Drv.Pat.term): Drv.Pat.t => IdTagged.fresh(term);
+    let tpat = (term: Drv.TPat.term): Drv.TPat.t => IdTagged.fresh(term);
+    let t = typ(Rec(tpat(Quote("$tpat")), typ(Quote("$typ"))));
+    Exp(
+      exp(Fun(pat(Cast(pat(Quote("$pat")), t)), exp(Quote("$exp")))),
+    );
+  };
+  check(
+    list(string),
+    "the variables of all four sorts",
+    ["$exp", "$pat", "$tpat", "$typ"],
+    {
+      let quote = Exp.fresh(DrvQuote(quoted, Exp));
+      let (info_map, _) = statics_and_elab(quote);
+      let co_ctx =
+        Option.value_map(
+          Statics.Map.lookup_exp(Exp.rep_id(quote), info_map),
+          ~default=CoCtx.empty,
+          ~f=Info.exp_co_ctx,
+        );
+      List.sort(
+        ~compare=String.compare,
+        List.map(Util.VarMap.to_list(co_ctx), ~f=fst),
+      );
+    },
+  );
+};
+
+/* An explicit probe captures bindings listed in its `refs_in` (from `co_ctx`),
+ * which may include names absent from the elaborated expression's own free
+ * variables (module type projections like `M.T`, or outer names discarded
+ * inside a module whose id sits on its lowered export tuple). Editing such a
+ * binding must invalidate the probe's entry so its captured environment stays
+ * fresh, while probe-only refs absent from the environment (like an unshadowed
+ * recursive binder name) must not block reuse. */
+let test_explicit_probe_captured_bindings_stay_fresh = () => {
+  let first_id = (pred, exp) => {
+    let found = ref(None);
+    ignore(
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            if (Option.is_none(found^) && pred(e.term)) {
+              found := Some(Exp.rep_id(e));
+            };
+            continue(e);
+          },
+        exp,
+      ),
+    );
+    Option.value_exn(found^);
+  };
+  let check_probed_edit = (src, pred) => {
+    let exp = parse_exp(src);
+    let probe_id = first_id(pred, exp);
+    let probes = {
+      all: false,
+      own: [probe_id],
+    };
+    check_samples(
+      ~probes_before=probes,
+      ~probes_after=probes,
+      exp,
+      replace_int_lit(~from=1, ~to_=9, exp),
+    );
+  };
+  check_probed_edit(
+    "module M = { let a = 1; type T = Int } in let x = (2 : M.T) in x",
+    fun
+    | Asc(_) => true
+    /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "module M = { let a = 1; type T = Int } in let f = fun (x : Int) -> (x : M.T) in f(2)",
+    fun
+    | Asc(_) => true
+    /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "let a = 1 in let m = { let _ = a + 1; let z = 2 } in m.z",
+    fun
+    | Module(_) => true
+    /* Only the module is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  /* Editing only which variables the module mentions, `M` here, leaves the
+     elaborated program as it was. */
+  let exp =
+    parse_exp(
+      {|module M = { let a = true; type T = String } in
+module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
+    );
+  let probes = {
+    all: false,
+    own: [
+      first_id(
+        fun
+        /* N's, which has the one member */
+        | Module([_]) => true
+        | _ => false,
+        exp,
+      ),
+    ],
+  };
+  check_samples(
+    ~probes_before=probes,
+    ~probes_after=probes,
+    exp,
+    replace_annotation(~from="M.T", ~to_="String", exp),
+  );
+  /* An unshadowed recursive function with an explicit probe still reuses on an
+     unrelated edit (its `co_ctx` still names `f`, which is not in `reuse_map`). */
+  let rec_exp =
+    parse_exp(
+      "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in let k = 77 in (f(2), k)",
+    );
+  let fun_id =
+    first_id(
+      fun
+      | Fun(_) => true
+      /* Only the function is the probe target, whatever other forms exist. */
+      | _ => false,
+      rec_exp,
+    );
+  let probes = {
+    all: false,
+    own: [fun_id],
+  };
+  let prepare = e => {
+    let (im, el) = statics_with_probes(probes, e);
+    (el, eval_info_with_probes(probes, e, im));
+  };
+  let (el1, ei1) = prepare(rec_exp);
+  let (_, st1) =
+    Evaluator.evaluate(~eval_info=ei1, ~env=Builtins.env_init, el1);
+  let (el2, ei2) = prepare(replace_int_lit(~from=77, ~to_=78, rec_exp));
+  let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
+    Evaluator.evaluate(
+      ~prev=st1.incr_eval,
+      ~eval_info=ei2,
+      ~env=Builtins.env_init,
+      el2,
+    );
+  check(
+    bool,
+    "explicitly probed recursive fun reuses after unrelated edit",
+    true,
+    directly_reused(fun_id, incr),
+  );
+};
+
+/* A let writes its name into the function that it defines, through parentheses
+ * and ascriptions too. Reuse must compare it, or the renamed function keeps the
+ * old name. */
+let check_renamed = (src: string) => {
+  let exp = parse_exp(src);
+  let edited =
+    Exp.map_term(
+      ~f_pat=
+        (continue, p) =>
+          switch (p.term) {
+          | Var("f") => {
+              ...p,
+              term: Var("g"),
+            }
+          /* Only the `f` pattern is renamed, whatever other forms exist. */
+          | _ => continue(p)
+          },
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Var("f") => {
+              ...e,
+              term: Var("g"),
+            }
+          /* Only the `f` reference is renamed, whatever other forms exist. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let (_, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(
+    option(string),
+    "fresh run: " ++ src,
+    Some("g"),
+    Exp.get_fn_name(fresh),
+  );
+  check(
+    option(string),
+    "incremental run: " ++ src,
+    Some("g"),
+    Exp.get_fn_name(incremental),
+  );
+};
+
+let test_rename_invalidates_reuse = () =>
+  List.iter(
+    [
+      "let f = fun x -> x in f",
+      "let f = typfun a -> fun x -> x in f",
+      "let f = (fun x -> x) in f",
+      "let f : ? = (fun x -> x) in f",
+      "let f = (fun x -> x : Int -> Int) in f",
+    ],
+    ~f=check_renamed,
+  );
+
+/* A proof object records its theorem with the values of the variables that it
+ * reads. */
+let test_theorem_after_edit = () => {
+  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let edited = replace_int_lit(~from=1, ~to_=2, exp);
+  let goals = state =>
+    EvaluatorState.get_theorems(state)
+    |> List.map(~f=((_, _, _, goal)) => QCheck_Util.show_core_exp(goal));
+  let (_, _, prev) = eval_incr(exp);
+  let (_, fresh, _) = eval_incr(edited);
+  let (_, incremental, _) = eval_incr(~prev, edited);
+  check(list(string), "fresh run", ["2 == 3"], goals(fresh));
+  check(list(string), "incremental run", ["2 == 3"], goals(incremental));
+};
+
+/* A variable that nothing binds is not in the reuse map. An expression that
+ * reads it is reused while it stays unbound, and not once something binds it. */
+let test_unbound_variable_reuse = () => {
+  let renamed = (~from, ~to_, exp) =>
+    Exp.map_term(
+      ~f_pat=
+        (continue, p) =>
+          switch (p.term) {
+          | Var(x) when String.equal(x, from) => {
+              ...p,
+              term: Var(to_),
+            }
+          /* Only this name is changed, whatever other forms there are. */
+          | _ => continue(p)
+          },
+      exp,
+    );
+  let exp = parse_exp("let z = 2 in let x = y + 1 in let k = 55 in (x, k)");
+  let sum_id = ref(None);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | BinOp(_) => sum_id := Some(Exp.rep_id(e))
+          /* The program has one sum, whatever other forms there are. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    );
+  let sum_id = Option.value_exn(sum_id^);
+  let (_, _, prev) = eval_incr(exp);
+  let check_edit = (msg, ~reused, edited) => {
+    let (fresh, _, _) = eval_incr(edited);
+    let (incremental, _, incr) = eval_incr(~prev, edited);
+    check(dhexp_typ, msg ++ ": result", fresh, incremental);
+    check(bool, msg ++ ": reused", reused, directly_reused(sum_id, incr));
+  };
+  check_edit(
+    "still unbound",
+    ~reused=true,
+    replace_int_lit(~from=55, ~to_=77, exp),
+  );
+  check_edit("now bound", ~reused=false, renamed(~from="z", ~to_="y", exp));
+};
 
 /* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
  * the first run's cache gives what a fresh run gives. */
@@ -2423,7 +3385,7 @@ let check_added_probe = (src, ()) => {
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
     let eval_info =
-      EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+      EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());
@@ -2439,6 +3401,61 @@ let check_added_probe = (src, ()) => {
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "An unbound variable is reused until something binds it",
+      `Quick,
+      test_unbound_variable_reuse,
+    ),
+    test_case(
+      "Renaming a function updates its name in incremental eval",
+      `Quick,
+      test_rename_invalidates_reuse,
+    ),
+    test_case(
+      "A theorem has the edited values of its variables",
+      `Quick,
+      test_theorem_after_edit,
+    ),
+    test_case(
+      "Explicit probes keep captured bindings fresh after edits",
+      `Quick,
+      test_explicit_probe_captured_bindings_stay_fresh,
+    ),
+    test_case(
+      "With all probes on, a label edit keeps each sample",
+      `Quick,
+      test_label_edit_keeps_sample_with_all_probes,
+    ),
+    test_case(
+      "Samples of functions differ if the functions hold different values",
+      `Quick,
+      test_same_samples_of_functions,
+    ),
+    test_case(
+      "With all probes on, a probe of its own gets its bindings",
+      `Quick,
+      test_own_probe_gets_bindings_with_all_probes,
+    ),
+    test_case(
+      "A label edit of a probed tuple reuses what is beside it",
+      `Quick,
+      test_label_edit_reuses_beside_probe,
+    ),
+    test_case(
+      "With all probes on, definitions are reused after an unrelated edit",
+      `Quick,
+      test_reuses_with_all_probes,
+    ),
+    test_case(
+      "Editing a quoted derivation term re-evaluates what quotes it",
+      `Quick,
+      test_quoted_variable_edit,
+    ),
+    test_case(
+      "The variables that a derivation term quotes are free in it",
+      `Quick,
+      test_quoted_variables_are_free,
+    ),
     lexeme_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
@@ -2448,6 +3465,71 @@ let tests = (
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    test_case(
+      "Type functions after an edit of what they are applied to or read",
+      `Quick,
+      test_type_functions_after_edit,
+    ),
+    test_case(
+      "Editing a type argument re-evaluates the type function's body",
+      `Quick,
+      test_type_argument_edit,
+    ),
+    test_case(
+      "Two type arguments do not share the type function's body",
+      `Quick,
+      test_two_type_arguments,
+    ),
+    test_case(
+      "A type function's body depends on its own environment",
+      `Quick,
+      test_type_function_env_edit,
+    ),
+    test_case(
+      "A function applied through an ascription keeps its own environment",
+      `Quick,
+      test_ascribed_function_value_edit,
+    ),
+    test_case(
+      "A function projected from a list keeps its own environment",
+      `Quick,
+      test_projected_function_value_edit,
+    ),
+    test_case(
+      "Editing an ascription re-evaluates what it is pushed into",
+      `Quick,
+      test_ascription_edit,
+    ),
+    test_case(
+      "The type of a parameter is edited",
+      `Quick,
+      test_parameter_type_edit,
+    ),
+    test_case(
+      "Editing a pattern's annotation re-evaluates what reads its variables",
+      `Quick,
+      test_pattern_annotation_edit,
+    ),
+    test_case(
+      "A variable's provenance tells apart the patterns that bind it",
+      `Quick,
+      test_provenance_tells_patterns_apart,
+    ),
+    test_case(
+      "Editing a recursive pattern's annotation re-evaluates the definition",
+      `Quick,
+      test_recursive_pattern_annotation_edit,
+    ),
+    test_case(
+      "An annotated definition is reused after an unrelated edit",
+      `Quick,
+      test_annotated_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "A type application is reused after an unrelated edit",
+      `Quick,
+      test_type_application_reuses_after_unrelated_edit,
+    ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,
@@ -2494,19 +3576,19 @@ let tests = (
       test_reuse_same_program,
     ),
     test_case(
-      "Streaming plan reuses root without descending",
+      "A reused root is all that is noted as reused",
       `Quick,
-      test_streaming_plan_reuses_root_without_descending,
+      test_reuses_root_without_descending,
     ),
     test_case(
-      "Streaming plan omits misses and keeps children",
+      "What follows a definition that runs again is reused",
       `Quick,
-      test_streaming_plan_omits_misses_and_keeps_children,
+      test_reuses_after_a_miss,
     ),
     test_case(
       "Materialize streaming state marks reused entries",
       `Quick,
-      test_materialize_stream_state_marks_reused_entries,
+      test_streams_what_is_reused,
     ),
     test_case(
       "Reused probe samples survive final incremental result",
@@ -2699,6 +3781,21 @@ let tests = (
       test_reuse_keeps_type_function_env,
     ),
     test_case(
+      "an edited member of a module changes the module",
+      `Quick,
+      test_module_member_edit,
+    ),
+    test_case(
+      "a program with a filter is reused",
+      `Quick,
+      test_filter_reuses,
+    ),
+    test_case(
+      "an edit of labels keeps a probe's sample",
+      `Quick,
+      test_label_edit_keeps_probe_sample,
+    ),
+    test_case(
       "Edit under select_labels updates the result",
       `Quick,
       check_builtin_edit(
@@ -2761,5 +3858,15 @@ let tests = (
       `Quick,
       check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
-  ],
+  ]
+  @ List.map(label_edits, ~f=((name, src, (from, to_), expected)) =>
+      test_case(
+        "edited annotation: " ++ name,
+        `Quick,
+        () => {
+          let exp = parse_exp(src);
+          check_edit(~expected, exp, replace_annotation(~from, ~to_, exp));
+        },
+      )
+    ),
 );

@@ -171,7 +171,16 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=17_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
+  /* 767 nodes on 2026-12-25: the evaluator notes what it reuses as it goes,
+     so the program is no longer walked once before that to find it.
+     1,322 the same day: a variable's type is compared in full at every
+     read, as comparing no longer replaces the new type by the old one.
+     1,112 on 2026-12-23: a variable's type was compared in full once in
+     each pass, but at a recursive definition its annotation is compared too.
+     1,128 on 2026-12-22: the reuse check now compares the types that
+     annotated variables have too, a few nodes for each variable read (the
+     steps are the same 270).
+     800 on 2026-12-20, after merging dev (#3011, as above). 799
      on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
      counted (52 of them). 747 on 2026-12-14,
      map_term's rebuilds counted: the re-run copies subtrees with
@@ -179,7 +188,37 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=880,
+    ~budget=850,
+    rerun,
+  );
+};
+
+/* The type of an annotated variable is part of what is compared to reuse an
+   expression that reads it, in full each time: 19,529 nodes on 2026-12-25.
+   #3385 brings it down (to about 1,400), as it remembers what one evaluation
+   has compared. */
+let annotated_reads_test = () => {
+  let constructors =
+    List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
+    |> String.concat(~sep=" + ");
+  let reads =
+    List.init(20, ~f=i => Printf.sprintf("let r%d = [x] in ", i))
+    |> String.concat;
+  let exp =
+    parse_exp(
+      Printf.sprintf(
+        "type T = %s in let x : T = C0(1, \"a\", [1]) in %slet k = 7 in (r19, k)",
+        constructors,
+        reads,
+      ),
+    );
+  let (_, prev, _) = work(exp);
+  let (_, _, _, rerun) =
+    work_and_nodes(~prev, replace_int_lit(~from=7, ~to_=8, exp));
+  within_budget(
+    "nodes: re-run with an annotated variable read 20 times",
+    ~what=Nodes,
+    ~budget=21_500,
     rerun,
   );
 };
@@ -503,7 +542,10 @@ let waiting_code_test = () =>
             (
               walked + List.length(ids),
               IncrEval.merge_outbox(
-                IncrEval.outbox_of_completed(batch),
+                {
+                  ...IncrEval.empty_outbox,
+                  completed: batch,
+                },
                 seen,
               ),
             );
@@ -524,6 +566,11 @@ let tests = (
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
+    test_case(
+      "Reads of an annotated variable: nodes within budget",
+      `Quick,
+      annotated_reads_test,
+    ),
     test_case(
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,

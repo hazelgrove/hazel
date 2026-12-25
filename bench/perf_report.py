@@ -290,7 +290,7 @@ def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
 
 INCR_COUNTS = ("statics", "prev_steps", "scratch_steps", "incr_steps",
                "reused_entries", "reused_nodes")
-INCR_TIMES = ("scratch_ms", "incr_ms", "pass_ms")
+INCR_TIMES = ("scratch_ms", "incr_ms")
 
 
 def incr_round_status(p, kept):
@@ -352,12 +352,10 @@ def incr_stats(p):
         "scratch_steps": p["scratch_steps"], "incr_steps": p["incr_steps"],
         "reused_nodes": p["reused_nodes"], "statics": p["statics"],
         "scratch_ms": scratch, "incr_ms": incr,
-        "pass_ms": statistics.median(p["pass_ms"]),
         "samples": len(p["incr_ms"]),
         "ratio": ratio,
         "step_ratio": (p["incr_steps"] / p["scratch_steps"]
                        if p["scratch_steps"] else None),
-        "pass_share": statistics.median(p["pass_ms"]) / incr if incr > 0 else None,
         "slower": ratio is not None and ratio > 1 + TIME_PCT / 100,
     }
 
@@ -376,7 +374,6 @@ def incr_aggregate(rows, side):
         "slower": sum(1 for s in stats if s["slower"]),
         "ratio": med("ratio"),
         "step_ratio": med("step_ratio"),
-        "pass_share": med("pass_share"),
         "total_ratio": (sum(s["incr_ms"] for s in stats) / scratch
                         if scratch > 0 else None),
     }
@@ -793,10 +790,6 @@ def fmt_ratio(x):
     return "–" if x is None else f"{x:.2f}×"
 
 
-def fmt_share(x):
-    return "–" if x is None else f"{100 * x:.0f}%"
-
-
 def fmt_rel(b, h):
     """head against base, as a percentage."""
     return "–" if not b or h is None else fmt_pct(100.0 * (h - b) / b)
@@ -827,8 +820,7 @@ def render_incr(incr, lines, full, harness):
         f"{intro} harness edits "
         f"the last number or string literal in each corpus program, "
         f"keeping ids. Both paths time evaluation after statics and elaboration. "
-        f"Incremental time includes the reuse pre-pass against the unedited "
-        f"program's cache. The comparison covers {h['programs']} programs "
+        f"The incremental run has the unedited program's cache. The comparison covers {h['programs']} programs "
         f"measured in all {incr['rounds']} rounds on both sides "
         f"(`hazel-programs/`, tutorial solutions, `bench/eval-bench.hz`). "
         f"Ratios below 1× favor incremental evaluation. *Slower* means by "
@@ -859,9 +851,6 @@ def render_incr(incr, lines, full, harness):
     lines.append(f"| Median step ratio | {fmt_ratio(b['step_ratio'])} | "
                  f"{fmt_ratio(h['step_ratio'])} | "
                  f"{fmt_rel(b['step_ratio'], h['step_ratio'])} | |")
-    lines.append(f"| Median share of incremental time in the reuse pre-pass | "
-                 f"{fmt_share(b['pass_share'])} | {fmt_share(h['pass_share'])} | "
-                 f"{fmt_rel(b['pass_share'], h['pass_share'])} | |")
     lines.append(f"| Total time ratio (all programs summed) | "
                  f"{fmt_ratio(b['total_ratio'])} | {fmt_ratio(h['total_ratio'])} | "
                  f"{fmt_rel(b['total_ratio'], h['total_ratio'])} | |")
@@ -932,18 +921,18 @@ def render_incr(incr, lines, full, harness):
     lines.append("<details><summary>All programs</summary>")
     lines.append("")
     lines.append("Incremental / from-scratch ms, and their ratio, a side; then "
-                 "the head's steps from scratch → incremental, nodes reused, "
-                 "and the pre-pass's ms; 🐢 incremental slower.")
+                 "the head's steps from scratch → incremental, and nodes "
+                 "reused; 🐢 incremental slower.")
     lines.append("")
-    lines.append("| Program | Edit | Base | | Head | | Steps | Reused | Pre-pass |")
-    lines.append("|:--|:--|--:|--:|--:|--:|--:|--:|--:|")
+    lines.append("| Program | Edit | Base | | Head | | Steps | Reused |")
+    lines.append("|:--|:--|--:|--:|--:|--:|--:|--:|")
     for r in sorted(rows, key=lambda r: -((r["head"] or r["base"])["ratio"] or 0)):
         st = r["head"] or r["base"]
         cells = program_cells(r, "base") + program_cells(r, "head")
         head = r["head"]
-        work = "– | – | –" if head is None else (
+        work = "– | –" if head is None else (
             f"{fmt_int(head['scratch_steps'])} → {fmt_int(head['incr_steps'])}"
-            f" | {fmt_int(head['reused_nodes'])} | {fmt_ms(head['pass_ms'])}")
+            f" | {fmt_int(head['reused_nodes'])}")
         lines.append(
             f"| {code(r['program'])} | {code(st['literal'])} | "
             + " | ".join(cells) + f" | {work} |")
