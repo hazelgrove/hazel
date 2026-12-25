@@ -129,7 +129,9 @@ let to_zipper =
 /* Whether what is after a cut is read the same with [shape] before it as with
    the concave shape that reading starts from. If only one of them lets an `=`
    have the first operand as its label, what follows that operand has to show
-   that it is none. */
+   that it is none. A refractor trigger (`^^probe(...)`) vanishes when its `)`
+   closes and exposes its body directly to what precedes it, so it settles
+   neither the first operand nor what follows it. */
 let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
@@ -137,18 +139,24 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
     | [(Tile(_) | Projector(_)) as p, ...rest] => Some((p, rest))
     | [] => None
     };
+  let is_refractor = (t: Tile.t) =>
+    Option.exists(Tile.single_token(t), ~f=Triggers.is_refractor_trigger);
   Segment.label_fits_after(shape)
   || (
     switch (first_piece(seg)) {
     | None => false
     | Some((Tile(t), rest)) =>
-      Option.is_none(Segment.remold_tile(Label, Nib.Shape.concave(), t))
-      || (
-        switch (first_piece(rest)) {
-        | None => false
-        | Some((Tile(next), _)) => !Tile.has_label_of(next, TupleLabeled)
-        | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
-        }
+      !is_refractor(t)
+      && (
+        Option.is_none(Segment.remold_tile(Label, Nib.Shape.concave(), t))
+        || (
+          switch (first_piece(rest)) {
+          | None => false
+          | Some((Tile(next), _)) =>
+            !Tile.has_label_of(next, TupleLabeled) && !is_refractor(next)
+          | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
+          }
+        )
       )
     | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
     }
