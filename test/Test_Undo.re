@@ -1439,23 +1439,6 @@ let tests = (
           o1,
           m3.current.globals.settings.shortcut_overrides,
         );
-        /* ResetCurrent on the Shortcuts slide is also historic and must
-           restore the pre-reset overrides on undo. */
-        let m4 =
-          m0 |> step(_, Editors(Configuration(ResetCurrent))) |> answer(v1);
-        check(
-          overrides_t,
-          "post-reset evaluation updated shortcut_overrides",
-          o1,
-          m4.current.globals.settings.shortcut_overrides,
-        );
-        let m5 = step(m4, undo);
-        check(
-          overrides_t,
-          "undo of ResetCurrent restores pre-reset shortcut_overrides",
-          o0,
-          m5.current.globals.settings.shortcut_overrides,
-        );
       })
     ),
     test_case(

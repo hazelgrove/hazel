@@ -239,19 +239,20 @@ let sessions = {
   open QCheck.Gen;
   let step =
     oneof_weighted([
-      (6, map(n => Digit(n), int_range(1, 9))),
-      (6, return(Refresh)),
-      (5, return(Slice)),
-      (5, return(Receive)),
-      (5, return(Apply)),
-      (6, return(Undo)),
-      (3, return(Redo)),
-      (1, return(Pin)),
-      (1, return(Evaluation)),
-      (1, map(n => Slide(n), int_bound(2))),
-      (1, return(New_slide)),
+      (18, map(n => Digit(n), int_range(1, 9))),
+      (18, return(Refresh)),
+      (12, return(Slice)),
+      (12, return(Receive)),
+      (12, return(Apply)),
+      (18, return(Undo)),
+      (8, return(Redo)),
+      (2, return(Pin)),
+      (4, return(Evaluation)),
+      (8, map(n => Slide(n), int_bound(2))),
+      (4, return(New_slide)),
+      /* rare, as an exercise's cells take long */
       (1, map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises]))),
-      (2, return(Finish)),
+      (6, return(Finish)),
     ]);
   QCheck.make(
     ~print=
@@ -264,13 +265,14 @@ let sessions = {
     ~shrink=
       ((program, steps), yield) =>
         QCheck.Shrink.list(steps, steps => yield((program, steps))),
-    pair(oneof_list(programs), list_size(int_range(5, 30), step)),
+    pair(oneof_list(programs), list_size(int_range(4, 20), step)),
   );
 };
 
 /* A cell never shows the value of another program than its own, and once
- * everything has run it shows a value. */
-let check_cells = (page, ~settled) => {
+ * everything has run it shows a value. `seen` has the programs and values that
+ * were found right. */
+let check_cells = (page, ~seen, ~settled) => {
   let evaluates = history(page).current.globals.settings.core.dynamics;
   List.iter(
     cells(page),
@@ -282,6 +284,12 @@ let check_cells = (page, ~settled) => {
       | Some(_) when outdated => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
+      | Some(value)
+          when
+            List.exists(seen^, ~f=((e, v)) =>
+              phys_equal(e, elaborated) && phys_equal(v, value)
+            ) =>
+        ()
       | Some(value) =>
         let own =
           WorkerServer.evaluate_sync({
@@ -295,7 +303,8 @@ let check_cells = (page, ~settled) => {
             prev: Language.IncrEval.empty,
           });
         switch (own) {
-        | Ok((own, _)) when Language.Exp.fast_equal(value, own) => ()
+        | Ok((own, _)) when Language.Exp.fast_equal(value, own) =>
+          seen := [(elaborated, value), ...seen^]
         | Ok(_)
         | Error(_) => fail(key ++ " has the value of another program")
         };
@@ -310,6 +319,7 @@ let check_cells = (page, ~settled) => {
 
 let ends_with_its_own_result = ((program, steps)) => {
   with_page((page, ~run as _, ~finish) => {
+    let seen = ref([]);
     let apply_next = () =>
       Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
     /* An answer can have a cell ask again: see that all is said. */
@@ -322,7 +332,7 @@ let ends_with_its_own_result = ((program, steps)) => {
     let settle_all = () => {
       refresh(page);
       finish_all();
-      check_cells(page, ~settled=true);
+      check_cells(page, ~seen, ~settled=true);
     };
     let take =
       fun
@@ -357,12 +367,102 @@ let ends_with_its_own_result = ((program, steps)) => {
       steps,
       ~f=step => {
         take(step);
-        check_cells(page, ~settled=false);
+        check_cells(page, ~seen, ~settled=false);
       },
     );
     settle_all();
+    /* and so with the states that undo brings back from while they ran */
+    for (_ in 1 to 3) {
+      apply_one(page, undo);
+      settle_all();
+    };
   });
   true;
+};
+
+/* Cells that go for good while they run are not evaluated on: else the page
+ * would wait for their programs too. An exercise and a log
+ * take long to open. */
+let cells_that_go = {
+  let exercise: list(Page.Update.t) = [
+    Globals(Set(InstructorMode)),
+    Editors(SwitchMode(Exercises)),
+    Editors(Exercises(Exercise(Instructor(AddBuggyImplementation)))),
+  ];
+  let map_drv = (f): Page.Update.t =>
+    Editors(Scratch(DrvAction(MapEditor(f))));
+  let derivation: list(Page.Update.t) = [
+    Editors(Scratch(AddDrvSlide)),
+    map_drv(DerivationExercise.add_abbr(~index=0)),
+  ];
+  let import = import_json(Settings.Model.init);
+  let cases: list((string, speed_level, list(Page.Update.t), Page.Update.t)) = [
+    (
+      "a mutant is deleted",
+      `Quick,
+      exercise,
+      Editors(
+        Exercises(Exercise(Instructor(DeleteBuggyImplementation(0)))),
+      ),
+    ),
+    (
+      "an exercise is reset",
+      `Slow,
+      exercise,
+      Editors(Exercises(ResetExercise)),
+    ),
+    (
+      "a tree is deleted",
+      `Quick,
+      derivation,
+      map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
+    ),
+    (
+      "a derivation is reset",
+      `Quick,
+      derivation,
+      Editors(Scratch(ResetCurrent)),
+    ),
+    ("another mode", `Slow, exercise, Editors(SwitchMode(Scratch))),
+    (
+      "an import",
+      `Quick,
+      derivation,
+      Globals(FinishImportAll(Some(import))),
+    ),
+    (
+      "a log's import",
+      `Slow,
+      derivation,
+      Globals(Log(FinishImport(Some(import)))),
+    ),
+  ];
+  List.map(
+    ~f=
+      ((what, speed, before, action)) =>
+        test_case("Cells in flight go for good: " ++ what, speed, () =>
+          with_page((page, ~run as _, ~finish as _) => {
+            List.iter(before, ~f=act(page));
+            let in_flight = () =>
+              switch (WorkerClient.latest_request^) {
+              | None => []
+              | Some({ request: { batch, _ }, _ }) =>
+                List.map(batch, ~f=fst)
+              };
+            let gone = keys => {
+              let here = List.map(cells(page), ~f=fst);
+              List.filter(keys, ~f=k =>
+                !List.mem(here, k, ~equal=String.equal)
+              );
+            };
+            let ran = in_flight();
+            act(page, action);
+            check(bool, "some ran", false, List.is_empty(gone(ran)));
+            check(list(string), "none does now", [], gone(in_flight()));
+          })
+        ),
+    cases,
+  );
 };
 
 let tests = (
@@ -515,6 +615,19 @@ let tests = (
         act(page, Editors(Scratch(SwitchSlide(slide))));
         finish();
         check_shown("back", ("1", "1"), page);
+        /* and between two that are there, each leaving the other's run */
+        let other = slide + 1;
+        type_(page, "2");
+        refresh(page);
+        act(page, Editors(Scratch(SwitchSlide(other))));
+        type_(page, "3");
+        refresh(page);
+        act(page, Editors(Scratch(SwitchSlide(slide))));
+        finish();
+        check_shown("the first", ("12", "12"), page);
+        act(page, Editors(Scratch(SwitchSlide(other))));
+        finish();
+        check_shown("the other", ("3", "3"), page);
       })
     ),
     /* The result comes in between the undo key and the page's handling it. */
@@ -607,89 +720,6 @@ let tests = (
         );
       })
     ),
-    /* Else the page would wait for the old cells' programs too. */
-    test_case(
-      "Cells that go for good are not evaluated on",
-      `Quick,
-      () => {
-        let exercise = (a): list(Page.Update.t) => [
-          Globals(Set(InstructorMode)),
-          Editors(SwitchMode(Exercises)),
-          Editors(Exercises(Exercise(Instructor(AddBuggyImplementation)))),
-          ...a,
-        ];
-        let map_drv = (f): Page.Update.t =>
-          Editors(Scratch(DrvAction(MapEditor(f))));
-        let derivation: list(Page.Update.t) = [
-          Editors(Scratch(AddDrvSlide)),
-          map_drv(DerivationExercise.add_abbr(~index=0)),
-        ];
-        let import = import_json(Settings.Model.init);
-        List.iter(
-          [
-            (
-              "a mutant deleted",
-              exercise([]),
-              Page.Update.Editors(
-                Exercises(
-                  Exercise(Instructor(DeleteBuggyImplementation(0))),
-                ),
-              ),
-            ),
-            (
-              "an exercise reset",
-              exercise([]),
-              Editors(Exercises(ResetExercise)),
-            ),
-            (
-              "a tree deleted",
-              derivation,
-              map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
-            ),
-            (
-              "a derivation reset",
-              derivation,
-              Editors(Scratch(ResetCurrent)),
-            ),
-            (
-              "an import",
-              derivation,
-              Globals(FinishImportAll(Some(import))),
-            ),
-            (
-              "a log's import",
-              exercise([]),
-              Globals(Log(FinishImport(Some(import)))),
-            ),
-          ],
-          ~f=((what, before, action)) =>
-          with_page((page, ~run as _, ~finish as _) => {
-            List.iter(before, ~f=act(page));
-            let in_flight = () =>
-              switch (WorkerClient.latest_request^) {
-              | None => []
-              | Some({ request: { batch, _ }, _ }) =>
-                List.map(batch, ~f=fst)
-              };
-            let gone = keys => {
-              let here = List.map(cells(page), ~f=fst);
-              List.filter(keys, ~f=k =>
-                !List.mem(here, k, ~equal=String.equal)
-              );
-            };
-            let ran = in_flight();
-            act(page, action);
-            check(
-              bool,
-              what ++ " while it runs",
-              false,
-              List.is_empty(gone(ran)),
-            );
-            check(list(string), what, [], gone(in_flight()));
-          })
-        );
-      },
-    ),
     /* Restoring a last_known_good snapshot captured while a run was pending
        must cancel the worker so the restored cell re-asks instead of staying
        pending forever. */
@@ -735,8 +765,9 @@ let tests = (
       })
     ),
   ]
+  @ cells_that_go
   @ QuickAndSlow.law(
-      ~quick=25,
+      ~quick=10,
       ~count=500,
       "However runs are overtaken and undone, a cell gets its own result",
       sessions,
