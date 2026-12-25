@@ -43,6 +43,7 @@ type settings = {
      with [type_alpha]. */
   expand_deferred_type_args: bool,
   closures_by_id: bool,
+  ignore_environments: bool,
   ignore_filters: bool,
   compare_annotations: bool,
   ignore_unknown_provenance: bool,

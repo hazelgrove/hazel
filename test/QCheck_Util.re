@@ -108,6 +108,51 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };
 
+/* [e] with multiholes in it, most of them in parentheses, around some of its
+   expressions, patterns and types: the Menhir generators draw neither. */
+let with_multiholes = (e: Exp.t, seed: int): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let around = (~hole, ~parens, continue, x) => {
+    let x = continue(x);
+    switch (Stdlib.Random.State.int(rand, 12)) {
+    | 0
+    | 1 => parens(hole(x))
+    | 2 => hole(x)
+    | _ => x
+    };
+  };
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        around(
+          ~hole=e => F.Exp.multi_hole([Exp(e), Exp(F.Exp.int(1))]),
+          ~parens=F.Exp.parens(_),
+          continue,
+          e,
+        ),
+    ~f_pat=
+      (continue, p) =>
+        around(
+          ~hole=p => F.Pat.multi_hole([Pat(p), Pat(F.Pat.var("x"))]),
+          ~parens=F.Pat.parens(_),
+          continue,
+          p,
+        ),
+    ~f_typ=
+      (continue, t) =>
+        around(
+          ~hole=
+            t =>
+              F.Typ.unknown(Hole(MultiHole([Typ(t), Typ(F.Typ.int())]))),
+          ~parens=F.Typ.parens(_),
+          continue,
+          t,
+        ),
+    e,
+  );
+};
+
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
    - a sum of several entries without the leading `+`;

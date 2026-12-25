@@ -418,6 +418,9 @@ let find_ancestor_with_class =
   loop(element_to_node(el));
 };
 
+let closest = (el: Js.t(Dom_html.element), selector: string) =>
+  Js.Opt.to_option(el##closest(Js.string(selector)));
+
 let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
   if (Float.(delta != 0.)) {
     let current = Js.to_float(container##.scrollTop);
@@ -944,8 +947,6 @@ let navigate_probes =
     )
     : option(Id.t) => {
   open OptUtil.Syntax;
-  let closest = (el: Js.t(Dom_html.element), selector: string) =>
-    Js.Opt.to_option(el##closest(Js.string(selector)));
   let probes = ".live-offside[tabindex]";
   let* current =
     Js.Opt.to_option(Dom_html.document##.activeElement)

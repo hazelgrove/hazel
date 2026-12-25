@@ -29,11 +29,14 @@ let frame = (name: string): CallStack.frame => {
   fn_def_id: None,
 };
 
-/* A probe that sampled these values, one per call, with the focus on one. */
-let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
+/* A probe that sampled these values, one per call, with the focus on one, and
+   perhaps with one of the calls pinned: then only its sample is shown. */
+let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
+  let call = i => CallStack.ids_of_stack(stack(i));
+  let id = Id.mk_str("probe");
   {
-    id: Id.mk_str("probe"),
+    id,
     syntax: [],
     statics: Some(statics),
     dynamics: {
@@ -41,7 +44,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         List.mapi(values, ~f=(i, value): Sample.t =>
           {
             id: i,
-            syntax_id: Id.invalid,
+            syntax_id: id,
             value,
             env: Sample.Env.empty,
             call_stack: stack(i),
@@ -57,13 +60,14 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
       let shown =
         Shown.of_run(
           {
-            ...Sample.Focus.init,
-            calls: CallStack.ids_of_stack(stack(focus)),
+            calls: call(focus),
             index: 0,
+            probe: Some(id),
+            pinned: Option.map(pinned, ~f=call),
           },
-          Id.Map.singleton(Id.invalid, samples),
+          Id.Map.singleton(id, samples),
         );
-      Shown.line(Id.invalid, shown)
+      Shown.line(id, shown)
       |> Option.map(~f=(line): Dynamics.Info.t =>
            {
              samples,
@@ -102,6 +106,43 @@ let view_as = (rid: string, value: Exp.t): ProbeProj.action => {
   ToggleRenderer(r.init_model(Sort.Exp, value));
 };
 
+/* A program of one number, with that probe on it. */
+let program = (~focus: Sample.Focus.t, model: ProbeProj.probe_model): Zipper.t => {
+  let id = Id.mk_str("probe");
+  let z =
+    Zipper.unzip([
+      Tile({
+        id,
+        form: Tok("1"),
+        sort: Exp,
+        shards: [0],
+        children: [],
+      }),
+    ]);
+  {
+    ...z,
+    refractors: {
+      ...z.refractors,
+      sample_focus: focus,
+      manuals: [
+        (
+          id,
+          {
+            kind: Probe,
+            model: Sexp.to_string(ProbeProj.sexp_of_probe_model(model)),
+          },
+        ),
+      ],
+    },
+  };
+};
+let dynamics_of = (info: ProjectorBase.info): Dynamics.Info.t =>
+  Option.value_exn(info.dynamics);
+/* The rows reserved in the code of such a program. */
+let reserved = (syntax: CachedSyntax.t): int =>
+  Id.Map.find(syntax.refractor_rows, Id.mk_str("probe"))
+  |> Option.value(~default=0);
+
 let drawer_rows = (info, model): int =>
   switch (ProbeProj.M.placeholder(model, info).vertical) {
   | Tab(n) => n
@@ -121,12 +162,18 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~local=_ => Ui_effect.Ignore,
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
-    local: _ => Ui_effect.Ignore,
+    local,
     parent,
     view_seg:
       (
@@ -156,6 +203,61 @@ let drawer = (~parent=?, info, model): H.t =>
   | None => fail("expected an open drawer")
   };
 
+let js = Js_of_ocaml.Js.Unsafe.inject;
+
+/* An event's fields for the modifier keys, none held. */
+let no_modifiers =
+  List.map(["shiftKey", "ctrlKey", "altKey", "metaKey"], ~f=key =>
+    (key, js(Js_of_ocaml.Js._false))
+  );
+
+/* What a key with Shift, on the open drawer, does to the probe, and to what is
+   around it. */
+let shift_key =
+    (key: string, info, model)
+    : (list(ProbeProj.action), list(ProjectorBase.external_action)) => {
+  let (actions, others) = (ref([]), ref([]));
+  let local = action => {
+    let action =
+      ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action));
+    actions := [action, ...actions^];
+    Ui_effect.Ignore;
+  };
+  let parent = action => {
+    others := [action, ...others^];
+    Ui_effect.Ignore;
+  };
+  let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
+  let probe =
+    view(~local, ~parent, info, model).below
+    |> Option.value_exn
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".live-offside");
+  /* the view has made the effect of a focus */
+  others := [];
+  H.trigger(
+    probe,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", js(Js_of_ocaml.Js.string(key))),
+      ("code", js(Js_of_ocaml.Js.string(""))),
+      ("preventDefault", ignore),
+      ("stopPropagation", ignore),
+      ...List.Assoc.add(
+           no_modifiers,
+           ~equal=String.equal,
+           "shiftKey",
+           js(Js_of_ocaml.Js._true),
+         ),
+    ],
+  );
+  (actions^, others^);
+};
+
+/* Each does this one thing, or nothing. */
+let resizes = (info, model): int =>
+  List.length(fst(shift_key("ArrowRight", info, model)));
+
 let count = (node: H.t, selector: string): int =>
   List.length(H.select(node, ~selector));
 
@@ -176,6 +278,11 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
    draw: two of its strings don't fit on one row. */
 let tall_text = (lines: int): Exp.t =>
   G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+
+let root_list: ValueOutline.path = {
+  up: [],
+  part: Some(List),
+};
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
@@ -258,6 +365,234 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* Shift-drags of a sample's text through the handlers of the view, while the
+   samples shown change: it sets the width that it did when pressed. */
+type meanwhile =
+  | Move(int)
+  | OtherMode
+  | PinOrUnpin
+  | WidenProbe(int);
+let a_drag_keeps_what_it_drags = {
+  let show =
+    fun
+    | Move(n) => sprintf("to %d", n)
+    | OtherMode => "One or Many"
+    | PinOrUnpin => "pin or unpin"
+    | WidenProbe(n) => sprintf("probe to %d", n);
+  let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+  /* what the handlers ask of the page; without its specimen a column is 10px
+     wide */
+  let element =
+    js(
+      Js_of_ocaml.Js.Unsafe.eval_string(
+        {|(() => { const text = {classList: {contains: () => true},
+             getBoundingClientRect: () => ({left: 0, top: 0})};
+             return {firstChild: text, setPointerCapture: () => {},
+               releasePointerCapture: () => {}, hasPointerCapture: () => true}})()|},
+      ): Js_of_ocaml.Js.Unsafe.any,
+    );
+  let gen =
+    QCheck.Gen.(
+      oneof_weighted([
+        (4, map(n => Move(n), oneof([20 -- 90, oneof_list([80, 84])]))),
+        (1, return(OtherMode)),
+        (1, return(PinOrUnpin)),
+        (1, map(n => WidenProbe(n), oneof_list([60, 80, 84]))),
+      ])
+    );
+  let run = ((many, steps)) => {
+    let values = [tall_text(3), tall_text(4)];
+    let model = ref(model_of("drawer"));
+    let pinned = ref(false);
+    let info = () => {
+      let hidden = probe(~pinned=1, values);
+      let focused = probe(~focus=1, values);
+      pinned^ ? hidden : focused;
+    };
+    let fire = (event, x) => {
+      let local = action =>
+        Ui_effect.of_thunk(() =>
+          model := ProbeProj.M.update(model^, info(), action)
+        );
+      let texts =
+        view(~local, info(), model^).below
+        |> Option.value_exn
+        |> H.unsafe_convert_exn
+        |> H.select(~selector=".value");
+      H.trigger(
+        List.last_exn(texts),
+        ~event_name=event,
+        ~extra_fields=
+          List.Assoc.add(
+            no_modifiers,
+            ~equal=String.equal,
+            "shiftKey",
+            js(Js_of_ocaml.Js._true),
+          )
+          @ [
+            ("currentTarget", element),
+            ("clientX", js(Js_of_ocaml.Js.float(Float.of_int(10 * x)))),
+            ("clientY", js(Js_of_ocaml.Js.float(0.))),
+            ("button", js(0)),
+            ("buttons", js(1)),
+            ("pointerId", js(1)),
+            ("preventDefault", nothing),
+            ("stopPropagation", nothing),
+          ],
+      );
+    };
+    /* the second sample is the first in One mode, which shows it alone */
+    let owner: ProbeProj.DrawerWidth.owner = many ? Sample(1) : Probe;
+    let widths = () => (
+      ProbeProj.DrawerWidth.width(read(model^), Probe),
+      List.Assoc.find(read(model^).sample_widths, 1, ~equal=Int.equal),
+    );
+    in_window(
+      many ? Many : Single,
+      () => {
+        fire("onpointerdown", 80);
+        List.for_all(
+          steps,
+          ~f=step => {
+            let (probes, own) = widths();
+            switch (step) {
+            | Move(n) =>
+              fire("onmousemove", n);
+              switch (owner) {
+              | Probe => Poly.equal(widths(), (n, own))
+              | Sample(_) =>
+                Poly.equal(widths(), (probes, n == probes ? None : Some(n)))
+              };
+            | OtherMode =>
+              ProbeProj.Settings.go(ToggleWindow);
+              true;
+            | PinOrUnpin =>
+              pinned := ! pinned^;
+              true;
+            | WidenProbe(n) =>
+              model := update(info(), SetDrawerWidth(n), model^);
+              true;
+            };
+          },
+        );
+      },
+    );
+  };
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="a drag keeps what it drags, whatever is shown meanwhile",
+      ~count=100,
+      QCheck.make(
+        ~print=
+          ((many, steps)) =>
+            String.concat(
+              ~sep=", ",
+              [many ? "Many" : "One", ...List.map(steps, ~f=show)],
+            ),
+        QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
+      ),
+      input => {
+        let ok = ref(false);
+        with_keyboard(_ => ok := run(input));
+        ok^;
+      },
+    ),
+  );
+};
+
+/* A drag of a drawer's edge as the browser sends it: a press, the pointer at
+   each of these heights, the release and a move after it. `edge` gives the edge
+   as it is drawn at that time. */
+let drag_edge = (edge: unit => H.t, ys: list(float)): unit => {
+  let number = n => js(Js_of_ocaml.Js.float(n));
+  let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+  /* a drawer of 15 rows, each 10px high without the page's specimen */
+  let box =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("top", number(0.)),
+        ("bottom", number(150.)),
+      |]),
+    );
+  let wrapper =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        (
+          "getBoundingClientRect",
+          js(Js_of_ocaml.Js.wrap_callback(() => box)),
+        ),
+      |]),
+    );
+  let element =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("closest", js(Js_of_ocaml.Js.wrap_callback(_ => wrapper))),
+        ("setPointerCapture", nothing),
+      |]),
+    );
+  let fire = (event, ~buttons, y) =>
+    H.trigger(
+      edge(),
+      ~event_name=event,
+      ~extra_fields=[
+        ("currentTarget", element),
+        ("clientY", number(y)),
+        ("buttons", js(buttons)),
+        ("pointerId", js(1)),
+        ("preventDefault", nothing),
+        ("stopPropagation", nothing),
+      ],
+    );
+  fire("onpointerdown", ~buttons=1, 150.);
+  List.iter(ys, ~f=fire("onpointermove", ~buttons=1));
+  fire("onpointerup", ~buttons=0, 0.);
+  fire("onpointermove", ~buttons=0, 20.);
+};
+
+/* A projector as the page draws it. */
+let projector_node =
+    (
+      ~editor_active=true,
+      ~inject: Action.t => Ui_effect.t(unit),
+      p: Piece.projector,
+      info: ProjectorBase.info,
+    )
+    : H.t => {
+  let (node, _) =
+    Web.ProjectorView.split_views(
+      inject,
+      Ui_effect.Ignore,
+      Web.FontMetrics.init,
+      ~core_settings=CoreSettings.on,
+      ~skip_inline=false,
+      {
+        p,
+        info,
+        measurement: {
+          origin: Util.Point.zero,
+          last: Util.Point.zero,
+        },
+        offside_base: 0,
+        status: {
+          kind: Probe,
+          sort: Exp,
+          editor_active,
+          indication: None,
+          selected: false,
+          error: false,
+          warning: false,
+        },
+        statics_map: Statics.Map.empty,
+        dynamics_map: Dynamics.Map.empty,
+        sample_focus: Sample.Focus.init,
+        elaborated: None,
+      },
+      [info.id],
+    );
+  H.unsafe_convert_exn(node);
+};
+
 let tests = (
   "ProbeDrawer",
   [
@@ -290,13 +625,46 @@ let tests = (
         check(int, "Many: the tallest", 6, rows(Many));
       },
     ),
-    test_case("a drawer never takes more rows than its cap", `Quick, () =>
-      check(
-        int,
-        "rows",
-        ProbeProj.DrawerHeight.max_rows,
-        drawer_rows(probe([table(40)]), model_of("table")),
-      )
+    test_case(
+      "Shift+Right resizes a drawer's samples, but not a table",
+      `Quick,
+      () => {
+        let info = probe([table(3)]);
+        check(int, "samples", 1, resizes(info, model_of("drawer")));
+        check(int, "table", 0, resizes(info, model_of("table")));
+        List.iter(
+          [(0, "text", 1), (1, "table", 0)], ~f=((focus, live, n)) =>
+          check(
+            int,
+            "beside each other, with the focus on the " ++ live,
+            n,
+            in_window(Many, () =>
+              resizes(
+                probe(~focus, [G.list_lit([]), table(1)]),
+                model_of("table"),
+              )
+            ),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a drawer never takes more rows than its cap, default or dragged",
+      `Quick,
+      () => {
+        let info = probe([table(40)]);
+        let model = model_of("table");
+        check(
+          int,
+          "default cap",
+          ProbeProj.DrawerHeight.cap(read(model)),
+          drawer_rows(info, model),
+        );
+        let dragged = model |> update(info, SetDrawerRows(25));
+        check(int, "dragged taller", 25, drawer_rows(info, dragged));
+        let shrunk = model |> update(info, SetDrawerRows(8));
+        check(int, "dragged shorter", 8, drawer_rows(info, shrunk));
+      },
     ),
     test_case(
       "the table's trigger opens the drawer; the card's doesn't",
@@ -764,9 +1132,16 @@ let tests = (
           Ui_effect.Ignore;
         };
         let info = probe(~focus=1, [G.list_lit([]), table(1)]);
-        in_window(Many, () => drawer(~parent, info, model_of("table")))
-        |> H.select_first_exn(~selector=".rich-sample:not(.live)")
-        |> H.trigger(~event_name="onpointerdown");
+        let many =
+          in_window(Many, () => drawer(~parent, info, model_of("table")));
+        /* drawing makes some of the probe's effects ahead of time */
+        focused := [];
+        many
+        |> H.select_first_exn(~selector=".rich-sample:not(.live) .value")
+        |> H.trigger(
+             ~event_name="onpointerdown",
+             ~extra_fields=[("button", js(0)), ...no_modifiers],
+           );
         let sample = List.hd_exn((info.dynamics |> Option.value_exn).samples);
         check(
           bool,
@@ -787,7 +1162,7 @@ let tests = (
         let rows = (rid, values) =>
           in_window(Many, () => drawer_rows(probe(values), model_of(rid)));
         let text = tall_text(7);
-        let text_rows = ProbeProj.DrawerHeight.compute(probe([text]));
+        let text_rows = drawer_rows(probe([text]), model_of("drawer"));
         check(bool, "taller than a card", true, text_rows > 4);
         check(
           int,
@@ -809,6 +1184,953 @@ let tests = (
               count(drawer(info, cards), ".sample .value-rich"),
             );
           },
+        );
+      },
+    ),
+    test_case(
+      "text beside a table is the outline of a drawer without tables",
+      `Quick,
+      () => {
+        let info = probe([table(1), tall_text(20)]);
+        let update_all = (model, actions) =>
+          List.fold(actions, ~init=model, ~f=(model, a) =>
+            update(info, a, model)
+          );
+        let outline = model =>
+          in_window(Many, () => drawer(info, model))
+          |> H.select_first_exn(~selector=".sample[data-sample-id=\"1\"]");
+        let html = model => H.to_string_html(outline(model));
+        let rows = model => in_window(Many, () => drawer_rows(info, model));
+        let same = (msg, actions) => {
+          let mixed = update_all(model_of("table"), actions);
+          let plain = update_all(model_of("drawer"), actions);
+          check(string, msg ++ ": outline", html(plain), html(mixed));
+          /* the table takes two rows, its text one */
+          check(int, msg ++ ": rows", max(2, rows(plain)), rows(mixed));
+          mixed;
+        };
+        let initial = same("as opened", []);
+        let folded = same("folded", [SetFold(root_list, false)]);
+        check(
+          int,
+          "folded: one summary",
+          1,
+          count(outline(folded), ".summary"),
+        );
+        let narrow = same("narrower", [SetDrawerWidth(30)]);
+        check(
+          bool,
+          "narrower: differs",
+          false,
+          String.equal(html(initial), html(narrow)),
+        );
+        let taller = same("dragged taller", [SetDrawerRows(25)]);
+        check(
+          bool,
+          "taller: more rows",
+          true,
+          rows(taller) > rows(initial),
+        );
+        let shorter = same("dragged shorter", [SetDrawerRows(5)]);
+        check(bool, "shorter: within", true, rows(shorter) <= 5);
+        /* opened by hand it passes the cap: whole, and the drawer scrolls,
+           with the focus on it; else a preview, which doesn't */
+        let opened =
+          same(
+            "opened by hand",
+            [
+              SetDrawerRows(5),
+              SetFold(root_list, true),
+              ShowItems(root_list, 20),
+            ],
+          );
+        let focused = probe(~focus=1, [table(1), tall_text(20)]);
+        let shows = (msg, info, ~scrolls, ~rows) => {
+          let drawer = in_window(Many, () => drawer(info, opened));
+          let text =
+            H.select_first_exn(
+              drawer,
+              ~selector=".sample[data-sample-id=\"1\"]",
+            );
+          check(
+            int,
+            msg ++ ": the cap",
+            5,
+            in_window(Many, () => drawer_rows(info, opened)),
+          );
+          check(
+            int,
+            msg ++ ": scrolls",
+            scrolls,
+            count(drawer, ".overflowing"),
+          );
+          check(int, msg ++ ": rows", rows, count(text, ".fold-row"));
+          H.select(text, ~selector=".rows-left-out")
+          |> List.map(~f=H.inner_text);
+        };
+        check(
+          list(string),
+          "nothing left out of the focused text",
+          [],
+          shows("focused", focused, ~scrolls=1, ~rows=22),
+        );
+        check(
+          list(string),
+          "a preview says what it leaves out",
+          ["+18 rows"],
+          shows("preview", info, ~scrolls=0, ~rows=5),
+        );
+      },
+    ),
+    test_case(
+      "in Many mode text is whole in the focused sample alone",
+      `Quick,
+      () => {
+        let rows_of = values => {
+          let info = probe(values);
+          let model =
+            model_of("drawer")
+            |> update(info, SetFold(root_list, true))
+            |> update(info, ShowItems(root_list, 1000));
+          in_window(Many, () => drawer(info, model))
+          |> H.select(~selector=".sample")
+          |> List.map(~f=count(_, ".fold-row"));
+        };
+        let cap = ProbeProj.DrawerHeight.max_rows;
+        let of_items = n => rows_of(List.init(30, ~f=_ => tall_text(n)));
+        let expected = live => [live, ...List.init(29, ~f=_ => cap)];
+        check(list(int), "30 of 100 items", expected(102), of_items(100));
+        check(list(int), "30 of 400 items", expected(402), of_items(400));
+        /* a leaf, whose code has no rows of its own to count */
+        let code =
+          G.string(
+            String.concat(~sep="\n", List.init(100, ~f=Int.to_string)),
+          );
+        check(
+          list(int),
+          "a long string: its row, its lines, what is left out",
+          [1, cap + 1],
+          rows_of([code, code]),
+        );
+      },
+    ),
+    test_case(
+      "a fold keeps its element when a press on it makes a preview whole",
+      `Quick,
+      () => {
+        /* the tag and classes of each element around the first item */
+        let around = focus => {
+          let info = probe(~focus, [tall_text(20), tall_text(20)]);
+          let model =
+            model_of("drawer")
+            |> update(info, SetFold(root_list, true))
+            |> update(info, ShowItems(root_list, 20));
+          let text =
+            in_window(Many, () => drawer(info, model))
+            |> H.select_first_exn(
+                 ~selector=".sample[data-sample-id=\"1\"] .code-text",
+               );
+          let rec first = (node: H.t): list(string) =>
+            switch (node) {
+            | Element({ tag_name, children, _ }) => [
+                tag_name
+                ++ "."
+                ++ (attribute(node, "class") |> Option.value(~default="")),
+                ...Option.value_map(
+                     List.hd(children),
+                     ~default=[],
+                     ~f=first,
+                   ),
+              ]
+            | Text(_)
+            | Widget => []
+            };
+          (count(text, ".rows-left-out"), first(text));
+        };
+        let (cut, preview) = around(0);
+        let (none, whole) = around(1);
+        check(
+          pair(int, int),
+          "a preview, then whole",
+          (1, 0),
+          (cut, none),
+        );
+        check(list(string), "the elements", whole, preview);
+      },
+    ),
+    test_case(
+      "Enter and Space on a fold do what a click on it does",
+      `Quick,
+      () => {
+        let values = [tall_text(20), tall_text(20)];
+        let info = probe(~focus=0, values);
+        let model =
+          model_of("drawer")
+          |> update(info, ShowItems(root_list, 20))
+          |> update(info, SetFold(root_list, false));
+        let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+        /* the head that a query finds in the sample, once drawn anew */
+        let successor = js(Js_of_ocaml.Js.Unsafe.obj([||]));
+        let asked = ref("");
+        let chip =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              (
+                "querySelector",
+                js(
+                  Js_of_ocaml.Js.wrap_callback(sel => {
+                    asked := Js_of_ocaml.Js.to_string(sel);
+                    successor;
+                  }),
+                ),
+              ),
+            |]),
+          );
+        /* only the sample around the head is on the page */
+        let element =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              (
+                "closest",
+                js(
+                  Js_of_ocaml.Js.wrap_callback(sel =>
+                    String.equal(Js_of_ocaml.Js.to_string(sel), ".value")
+                      ? chip : js(Js_of_ocaml.Js.null)
+                  ),
+                ),
+              ),
+            |]),
+          );
+        /* what these events on the second sample's fold do, in order */
+        let does = events => {
+          let done_ = ref([]);
+          let add = a => Ui_effect.of_thunk(() => done_ := [a, ...done_^]);
+          let local = a =>
+            add(
+              `Local(
+                ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(a)),
+              ),
+            );
+          let parent = (a: ProjectorBase.external_action) =>
+            switch (a) {
+            | SampleFocus(a) => add(`Focus(a))
+            | _ => Ui_effect.Ignore /* the view's own, as it is drawn */
+            };
+          let sample =
+            view(
+              ~local,
+              ~parent,
+              ~indication=Some(Util.Direction.Left),
+              info,
+              model,
+            ).
+              below
+            |> Option.value_exn
+            |> H.unsafe_convert_exn
+            |> H.select_first_exn(~selector=".sample[data-sample-id=\"1\"]");
+          List.iter(events, ~f=((selector, event_name, key)) =>
+            H.trigger(
+              H.select_first_exn(sample, ~selector),
+              ~event_name,
+              ~extra_fields=
+                no_modifiers
+                @ [
+                  ("key", js(Js_of_ocaml.Js.string(key))),
+                  ("code", js(Js_of_ocaml.Js.string(""))),
+                  ("button", js(0)),
+                  ("currentTarget", element),
+                  ("preventDefault", nothing),
+                  ("stopPropagation", nothing),
+                ],
+            )
+          );
+          List.rev(done_^);
+        };
+        let fold = ".fold-head[tabindex=\"0\"]";
+        in_window(
+          Many,
+          () => {
+            let click =
+              does([
+                (".value", "onpointerdown", ""),
+                (fold, "onclick", ""),
+              ]);
+            /* the sample is selected, then the fold opens */
+            switch (click) {
+            | [
+                `Focus(Capture(_) as capture),
+                `Local(SetFold(key, true) as open_),
+              ]
+                when ValueOutline.equal_path(key, root_list) =>
+              let z =
+                SampleFocusPerform.go(
+                  program(
+                    ~focus=dynamics_of(info).shown.focus,
+                    read(model),
+                  ),
+                  capture,
+                );
+              let after = {
+                ...info,
+                dynamics: {
+                  let { samples, _ }: Dynamics.Info.t = dynamics_of(info);
+                  let shown =
+                    Shown.of_run(
+                      z.refractors.sample_focus,
+                      Id.Map.singleton(info.id, samples),
+                    );
+                  Shown.line(info.id, shown)
+                  |> Option.map(~f=(line): Dynamics.Info.t =>
+                       {
+                         samples,
+                         line,
+                         shown,
+                       }
+                     );
+                },
+              };
+              let drawn = drawer(after, update(info, open_, model));
+              check(
+                list(string),
+                "the other is the preview",
+                ["0"],
+                sample_ids(drawn, ".sample")
+                |> List.filter(~f=id =>
+                     count(
+                       drawn,
+                       sprintf(
+                         ".sample[data-sample-id=\"%s\"] .rows-left-out",
+                         id,
+                       ),
+                     )
+                     > 0
+                   ),
+              );
+            | _ => fail("expected a selection, then an open fold")
+            };
+            List.iter(
+              ["Enter", " "],
+              ~f=key => {
+                FocusEffect.scheduled := None;
+                check(
+                  bool,
+                  "the same as a click: " ++ key,
+                  true,
+                  Poly.equal(does([(fold, "onkeydown", key)]), click),
+                );
+                /* and the focus goes to the fold as it is drawn next */
+                switch (FocusEffect.scheduled^) {
+                | Some(Found(find)) =>
+                  check(
+                    bool,
+                    "the focus stays",
+                    true,
+                    Option.exists(find(), ~f=el =>
+                      phys_equal(js(el), successor)
+                    ),
+                  );
+                  check(
+                    string,
+                    "on this fold",
+                    sprintf(
+                      ".fold-head:not(.more)[data-fold-head=\"%s\"]",
+                      ValueOutlineView.path_attr(root_list),
+                    ),
+                    asked^,
+                  );
+                | _ => fail("expected the focus to stay on the fold")
+                };
+                FocusEffect.scheduled := None;
+              },
+            );
+            check(
+              int,
+              "Tab does nothing",
+              0,
+              List.length(does([(fold, "onkeydown", "Tab")])),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "an empty line of a string has its row in a preview",
+      `Quick,
+      () => {
+        let text = G.string("a\n\n" ++ String.make(30, '\n') ++ "b");
+        let texts =
+          in_window(Many, () =>
+            drawer(probe([G.int(1), text]), model_of("drawer"))
+          )
+          |> H.select(~selector=".fold-pretty .fold-row")
+          |> List.map(~f=H.inner_text);
+        let cap = ProbeProj.DrawerHeight.max_rows;
+        check(int, "its rows", cap - 1, List.length(texts));
+        check(
+          bool,
+          "none is empty",
+          false,
+          List.mem(texts, "", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "the moves of one press on the drawer's edge name one drag",
+      `Quick,
+      () => {
+        /* what each change set, and the drag it was part of */
+        let changes = ref([]);
+        let local = action => {
+          switch (
+            ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))
+          ) {
+          | SetDrawerRows(rows) =>
+            changes := [(rows, DragStep.current^), ...changes^]
+          | _ => () /* this lists one action, whatever others there are */
+          };
+          Ui_effect.Ignore;
+        };
+        let edge =
+          view(~local, probe([tall_text(20)]), model_of("drawer")).below
+          |> Option.value_exn
+          |> H.unsafe_convert_exn
+          |> H.select_first_exn(~selector=".drawer-edge");
+        let drag = ys => {
+          changes := [];
+          drag_edge(() => edge, ys);
+          let (rows, drags) = List.unzip(List.rev(changes^));
+          (rows, List.dedup_and_sort(drags, ~compare=Poly.compare));
+        };
+        let (rows, first) = drag([151., 120., 90.]);
+        check(
+          list(int),
+          "a size for each move of a row or more",
+          [12, 9],
+          rows,
+        );
+        let (_, second) = drag([120.]);
+        check(
+          pair(int, int),
+          "one name for each",
+          (1, 1),
+          (List.length(first), List.length(second)),
+        );
+        check(
+          bool,
+          "each its own",
+          true,
+          !Poly.equal(first, second)
+          && List.for_all(first @ second, ~f=Option.is_some),
+        );
+        check(
+          bool,
+          "and none once released",
+          true,
+          Option.is_none(DragStep.current^),
+        );
+      },
+    ),
+    test_case(
+      "the drawer reserves the rows of what it draws",
+      `Quick,
+      () => {
+        let hand = n => G.list_lit(List.init(n, ~f=_ => card));
+        let text = {
+          ...read(model_of("drawer")),
+          rich_off: true,
+        };
+        let always = {
+          ...read(model_of("drawer")),
+          auto_rich: true,
+        };
+        let check_drawer = (name, ~views, ~texts, ~rows, model, values) => {
+          let model =
+            ProbeProj.M.model_of_sexp(ProbeProj.sexp_of_probe_model(model));
+          let info = probe(values);
+          let node = drawer(info, model);
+          check(int, name ++ ": views", views, count(node, ".value-rich"));
+          check(int, name ++ ": texts", texts, count(node, ".fold-outline"));
+          check(int, name ++ ": rows", rows, drawer_rows(info, model));
+          check(
+            option(int),
+            name ++ ": the height drawn",
+            Some(rows),
+            view(info, model).below_rows,
+          );
+        };
+        let plain = read(model_of("drawer"));
+        check_drawer("a card", ~views=1, ~texts=0, ~rows=4, plain, [card]);
+        check_drawer(
+          "a hand",
+          ~views=1,
+          ~texts=0,
+          ~rows=4,
+          plain,
+          [hand(10)],
+        );
+        check_drawer(
+          "a hand as text",
+          ~views=0,
+          ~texts=1,
+          ~rows=12,
+          text,
+          [hand(10)],
+        );
+        check_drawer(
+          "a number",
+          ~views=0,
+          ~texts=1,
+          ~rows=1,
+          plain,
+          [G.int(1)],
+        );
+        check_drawer(
+          "a card in a well",
+          ~views=1,
+          ~texts=0,
+          ~rows=4,
+          always,
+          [card],
+        );
+        check_drawer(
+          "text in a well",
+          ~views=0,
+          ~texts=1,
+          ~rows=12,
+          {
+            ...always,
+            rich_off: true,
+          },
+          [hand(10)],
+        );
+      },
+    ),
+    test_case(
+      "Shift+Right resizes only an outline that is drawn",
+      `Quick,
+      () => {
+        let picked =
+          model_of("card") |> update(probe([card]), SetDrawerMode(true));
+        let text = model_of("drawer");
+        check(int, "a card by itself", 0, resizes(probe([card]), text));
+        check(int, "a card picked", 0, resizes(probe([card]), picked));
+        in_window(
+          Many,
+          () => {
+            let mixed = focus => probe(~focus, [card, tall_text(10)]);
+            check(int, "a card beside text", 0, resizes(mixed(0), text));
+            check(int, "the text", 1, resizes(mixed(1), text));
+            check(
+              int,
+              "the text, a card picked",
+              1,
+              resizes(mixed(1), picked),
+            );
+          },
+        );
+        let hidden = probe(~pinned=5, [tall_text(10)]);
+        check(int, "no sample shown", 0, resizes(hidden, text));
+      },
+    ),
+    test_case(
+      "the rows reserved in the code follow the drawer drawn",
+      `Quick,
+      () => {
+        /* ten cards, which are four rows as cards and twelve as text; then a
+           number */
+        let hand = G.list_lit(List.init(10, ~f=_ => card));
+        let info = probe([hand, G.int(42)]);
+        let dynamics = dynamics_of(info);
+        let statics = Id.Map.singleton(info.id, statics);
+        let samples = Id.Map.singleton(info.id, dynamics.samples);
+        let first = dynamics.shown.focus;
+        let second =
+          dynamics_of(probe(~focus=1, [hand, G.int(42)])).shown.focus;
+        let open_ = read(model_of("drawer"));
+        let calculate = (z, syntax) =>
+          CachedSyntax.calculate(z, statics, samples, syntax);
+        in_window(
+          Single,
+          () => {
+            let z = program(~focus=first, open_);
+            let syntax =
+              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, z);
+            check(int, "cards", 4, reserved(syntax));
+            /* a key that changes nothing here: the focus made anew, equal */
+            let same =
+              calculate(
+                {
+                  ...z,
+                  refractors: {
+                    ...z.refractors,
+                    sample_focus: {
+                      ...first,
+                      index: first.index,
+                    },
+                  },
+                },
+                syntax,
+              );
+            check(bool, "nothing to do", true, phys_equal(same, syntax));
+            /* the editor goes through its probes at each action */
+            let editor = (state: Editor.t) =>
+              Editor.Update.calculate(
+                ~settings=CoreSettings.on,
+                ~autoprobe_mode=Off,
+                ~is_edited=false,
+                ~run=Unsettled,
+                {
+                  ...CachedStatics.empty,
+                  info_map: statics,
+                },
+                samples,
+                state,
+              );
+            let once = editor(Editor.Model.mk(z, ~root=Exp));
+            let twice = editor(once);
+            check(int, "in the editor", 4, reserved(once.syntax));
+            check(
+              bool,
+              "no work for a key that changes nothing",
+              true,
+              phys_equal(once.syntax, twice.syntax),
+            );
+            let moved = {
+              ...z,
+              refractors: {
+                ...z.refractors,
+                sample_focus: second,
+              },
+            };
+            /* and it is selected at once */
+            let selected =
+              calculate(
+                Zipper.select(Left, moved) |> Option.value_exn,
+                syntax,
+              );
+            check(int, "the focus moves", 1, reserved(selected));
+            check(
+              list(string),
+              "with a selection",
+              [Id.to_string(info.id)],
+              List.map(selected.selection_ids, ~f=Id.to_string),
+            );
+            let syntax = calculate(moved, syntax);
+            check(int, "the focus moves to the number", 1, reserved(syntax));
+            let syntax = calculate(z, syntax);
+            check(int, "and back", 4, reserved(syntax));
+            ProbeProj.Settings.go(ToggleAutoRichDefault);
+            let syntax = calculate(z, syntax);
+            check(int, "rich views off", 12, reserved(syntax));
+            ProbeProj.Settings.go(SetWindow(Many));
+            let syntax = calculate(moved, syntax);
+            check(int, "Many: the tallest", 12, reserved(syntax));
+            let pinned = {
+              ...z,
+              refractors: {
+                ...z.refractors,
+                sample_focus: {
+                  ...second,
+                  pinned: Some(second.calls),
+                },
+              },
+            };
+            let syntax = calculate(pinned, syntax);
+            check(int, "a pin hides the cards", 1, reserved(syntax));
+          },
+        );
+      },
+    ),
+    test_case(
+      "the rows reserved follow which samples Many shows",
+      `Quick,
+      () => {
+        /* more than it has room for, the last one tall */
+        let values =
+          List.init(35, ~f=i => i == 34 ? tall_text(10) : G.int(1));
+        let at = focus => {
+          let info = probe(~focus, values);
+          let model = model_of("drawer");
+          (
+            program(~focus=dynamics_of(info).shown.focus, read(model)),
+            () => drawer_rows(info, model),
+          );
+        };
+        let samples =
+          Id.Map.singleton(
+            Id.mk_str("probe"),
+            dynamics_of(probe(values)).samples,
+          );
+        let statics = Id.Map.singleton(Id.mk_str("probe"), statics);
+        let (early, drawn_early) = at(5);
+        let (late, drawn_late) = at(34);
+        in_window(
+          Many,
+          () => {
+            let before =
+              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, early);
+            check(int, "without the tall one", 1, reserved(before));
+            check(int, "as drawn", drawn_early(), reserved(before));
+            let moved =
+              CachedSyntax.calculate(late, statics, samples, before);
+            check(int, "with it", 12, reserved(moved));
+            check(int, "as drawn", drawn_late(), reserved(moved));
+            /* undo: the editor from before, whose focus is still in view */
+            let undone =
+              CachedSyntax.calculate(early, statics, samples, before);
+            check(int, "undone, as drawn", drawn_early(), reserved(undone));
+          },
+        );
+      },
+    ),
+    test_case(
+      "no rows are reserved where no drawer is drawn",
+      `Quick,
+      () => {
+        let info = probe([tall_text(3)]);
+        let check_drawer = (msg, drawn, info: ProjectorBase.info) => {
+          let view = view(info, model_of("drawer"));
+          check(bool, msg, drawn, Option.is_some(view.below));
+          check(bool, "rows", drawn, Option.is_some(view.below_rows));
+          check(
+            bool,
+            "reserved",
+            drawn,
+            drawer_rows(info, model_of("drawer")) > 0,
+          );
+        };
+        check_drawer("evaluated", true, info);
+        check_drawer(
+          "not evaluated",
+          false,
+          {
+            ...info,
+            dynamics: None,
+          },
+        );
+        check_drawer(
+          "without statics",
+          false,
+          {
+            ...info,
+            statics: None,
+          },
+        );
+      },
+    ),
+    test_case(
+      "what the keys and the focus cost",
+      `Quick,
+      () => {
+        let id = Id.mk_str("probe");
+        let info = probe([G.int(1), tall_text(3)]);
+        let samples = Id.Map.singleton(id, dynamics_of(info).samples);
+        let focus = n =>
+          dynamics_of(probe(~focus=n, [G.int(1), tall_text(3)])).shown.
+            focus;
+        let statics = {
+          ...CachedStatics.empty,
+          info_map: Id.Map.singleton(id, statics),
+        };
+        let calculate = (~is_edited=false, editor) =>
+          Editor.Update.calculate(
+            ~settings=CoreSettings.on,
+            ~autoprobe_mode=Off,
+            ~is_edited,
+            ~run=Unsettled,
+            statics,
+            samples,
+            editor,
+          );
+        let act = (a: Action.t, editor) =>
+          switch (
+            Editor.Update.update(
+              ~settings=CoreSettings.on,
+              a,
+              statics,
+              samples,
+              editor,
+            )
+          ) {
+          | Ok(editor) => calculate(~is_edited=Action.is_edit(a), editor)
+          | Error(_) => fail("the action failed")
+          };
+        let move_focus = (n, editor: Editor.t) =>
+          calculate({
+            ...editor,
+            state: {
+              ...editor.state,
+              zipper: {
+                ...editor.state.zipper,
+                refractors: {
+                  ...editor.state.zipper.refractors,
+                  sample_focus: focus(n),
+                },
+              },
+            },
+          });
+        /* how many of these find the cache anew, which makes a new one */
+        let cost = (editor, steps) =>
+          List.fold(
+            steps,
+            ~init=(0, editor),
+            ~f=((n, editor: Editor.t), step) => {
+              let after: Editor.t = step(editor);
+              (phys_equal(editor.syntax, after.syntax) ? n : n + 1, after);
+            },
+          )
+          |> fst;
+        let key = d => act(Move(Local(d, ByChar)));
+        let keys = [key(Left), key(Right), key(Left), key(Right)];
+        let slash = (b, editor) => {
+          ProbeProj.Settings.set_sticky(b);
+          calculate(editor);
+        };
+        let moves = [move_focus(1), move_focus(0), move_focus(1)];
+        let editor = model =>
+          calculate(
+            Editor.Model.mk(program(~focus=focus(0), model), ~root=Exp),
+          );
+        in_window(
+          Single,
+          () => {
+            let closed = editor(read(plain));
+            check(int, "arrow keys", 0, cost(closed, keys));
+            check(int, "the focus, none open", 0, cost(closed, moves));
+            check(
+              int,
+              "a menu's keys, none open",
+              0,
+              cost(closed, [slash(true), slash(false)]),
+            );
+            check(int, "an edit", 1, cost(closed, [act(Insert("2"))]));
+            let opened = editor(read(model_of("drawer")));
+            check(int, "arrow keys, one open", 0, cost(opened, keys));
+            check(int, "the focus, one open", 3, cost(opened, moves));
+          },
+        );
+      },
+    ),
+    test_case(
+      "the room for a projector follows its model",
+      `Quick,
+      () => {
+        let z = Parser.to_zipper("^^fold(1)", ~root=Exp) |> Option.value_exn;
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let width = (editor: Editor.t) =>
+          switch (Id.Map.to_alist(editor.syntax.shape_map)) {
+          | [(_, shape)] => shape.horizontal
+          | _ => fail("expected one projector")
+          };
+        let model = "((text abcdef)(expanded false)(always_render false))";
+        let set =
+          Editor.Update.update(
+            ~settings=CoreSettings.on,
+            Project(SetModel(0, Fold, model, None)),
+            CachedStatics.empty,
+            Id.Map.empty,
+            editor,
+          );
+        switch (set) {
+        | Error(_) => fail("the action failed")
+        | Ok(editor') =>
+          let editor' =
+            Editor.Update.calculate(
+              ~settings=CoreSettings.on,
+              ~autoprobe_mode=Off,
+              ~is_edited=false,
+              ~run=Unsettled,
+              CachedStatics.empty,
+              Id.Map.empty,
+              editor',
+            );
+          check(
+            pair(int, int),
+            "as wide as its text",
+            (1, 6),
+            (width(editor), width(editor')),
+          );
+        };
+      },
+    ),
+    test_case(
+      "Shift+Esc resets the probe and the focus at once",
+      `Quick,
+      () => {
+        let info = probe([table(1)]);
+        let model =
+          model_of("drawer")
+          |> update(
+               info,
+               SetFold(
+                 {
+                   up: [
+                     {
+                       through: List,
+                       name: None,
+                       nth: 0,
+                     },
+                   ],
+                   part: None,
+                 },
+                 true,
+               ),
+             );
+        let (actions, others) = shift_key("Escape", info, model);
+        check(int, "nothing by itself", 0, List.length(actions));
+        check(
+          list(string),
+          "one change",
+          [
+            model_of("drawer") |> ProbeProj.M.sexp_of_model |> Sexp.to_string,
+          ],
+          List.map(
+            others,
+            ~f=
+              fun
+              | ResetModel(model) => model
+              | _ => "another action",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a sample that a pin hides has no say in the drawer",
+      `Quick,
+      () => {
+        let info = probe(~pinned=1, [table(20), table(2)]);
+        List.iter([Sample.Window.Single, Many], ~f=window =>
+          in_window(
+            window,
+            () => {
+              let mode = Sample.Window.show_mode(window);
+              let tables = drawer(info, model_of("table"));
+              check(int, mode ++ ": its rows", 2, count(tables, "tbody tr"));
+              check(
+                int,
+                mode ++ ": the drawer's",
+                3,
+                drawer_rows(info, model_of("table")),
+              );
+              let own = {
+                ...read(model_of("drawer")),
+                sample_widths: [(1, 40)],
+              };
+              let own =
+                ProbeProj.M.model_of_sexp(
+                  ProbeProj.sexp_of_probe_model(own),
+                );
+              check(
+                bool,
+                mode ++ ": the keys resize the one shown",
+                true,
+                Poly.equal(
+                  fst(shift_key("ArrowRight", info, own)),
+                  [ProbeProj.SetSampleWidth(1, Some(44))],
+                ),
+              );
+            },
+          )
         );
       },
     ),
@@ -963,49 +2285,22 @@ let tests = (
       `Quick,
       () => {
         let info = probe([table(1)]);
-        let marked = (~editor_active) => {
-          let (node, _) =
-            Web.ProjectorView.split_views(
-              _ => Ui_effect.Ignore,
-              Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings=CoreSettings.on,
-              ~skip_inline=false,
-              {
-                p:
-                  ProjectorCore.mk(
-                    ~id=info.id,
-                    Probe,
-                    Piece.Secondary({
-                      id: Id.mk(),
-                      content: Whitespace(" "),
-                    }),
-                    Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
-                  ),
-                info,
-                measurement: {
-                  origin: Util.Point.zero,
-                  last: Util.Point.zero,
-                },
-                offside_base: 0,
-                status: {
-                  kind: Probe,
-                  sort: Exp,
-                  editor_active,
-                  indication: None,
-                  selected: false,
-                  error: false,
-                  warning: false,
-                },
-                statics_map: Statics.Map.empty,
-                dynamics_map: Dynamics.Map.empty,
-                sample_focus: Sample.Focus.init,
-                elaborated: None,
-              },
-              [info.id],
-            );
-          H.unsafe_convert_exn(node) |> H.has_class(~cls="has-open-menu");
-        };
+        let marked = (~editor_active) =>
+          projector_node(
+            ~editor_active,
+            ~inject=_ => Ui_effect.Ignore,
+            ProjectorCore.mk(
+              ~id=info.id,
+              Probe,
+              Piece.Secondary({
+                id: Id.mk(),
+                content: Whitespace(" "),
+              }),
+              Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+            ),
+            info,
+          )
+          |> H.has_class(~cls="has-open-menu");
         check(bool, "no menu", false, marked(~editor_active=true));
         with_menu(
           column_menu(info),
@@ -1089,5 +2384,150 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a deferred edit with unchanged probe sources reuses refractor_rows",
+      `Quick,
+      () => {
+        let id = Id.mk_str("probe");
+        let info = probe([tall_text(10), G.int(1)]);
+        let dyn_map = Id.Map.singleton(id, dynamics_of(info).samples);
+        let info_map = Id.Map.singleton(id, Option.value_exn(info.statics));
+        let focus0 = dynamics_of(info).shown.focus;
+        let open_model = {
+          ...ProbeProj.init_probe_model,
+          drawer_mode: true,
+        };
+        let z0 = program(~focus=focus0, open_model);
+        let syntax0 =
+          CachedSyntax.init(z0)
+          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+        let rows0 = reserved(syntax0);
+        check(bool, "drawer is open", true, rows0 > 1);
+        /* Marking syntax old (an edit while statics/dynamics are deferred)
+           with the same probe sources must reuse refractor_rows directly. */
+        let syntax1 =
+          CachedSyntax.mark_old(syntax0)
+          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+        check(
+          bool,
+          "reuses refractor_rows map",
+          true,
+          phys_equal(syntax1.refractor_rows, syntax0.refractor_rows),
+        );
+        /* When a source DOES change alongside an edit (e.g. focus moves to
+           the shorter sample), refractor_rows must recompute. */
+        let info1 = probe(~focus=1, [tall_text(10), G.int(1)]);
+        let z1 = program(~focus=dynamics_of(info1).shown.focus, open_model);
+        let syntax2 =
+          CachedSyntax.mark_old(syntax1)
+          |> CachedSyntax.calculate(z1, info_map, dyn_map, ~elaborated=None);
+        check(int, "recomputes on focus change", 1, reserved(syntax2));
+        /* Closing the drawer alongside an edit also recomputes. */
+        let z2 = program(~focus=focus0, ProbeProj.init_probe_model);
+        let syntax3 =
+          CachedSyntax.mark_old(syntax0)
+          |> CachedSyntax.calculate(z2, info_map, dyn_map, ~elaborated=None);
+        check(int, "recomputes on model change", 0, reserved(syntax3));
+      },
+    ),
+    test_case(
+      "CardRenderer.parse memoizes by value and handles non-card lists",
+      `Quick,
+      () => {
+        let hand = G.list_lit([card, card]);
+        switch (
+          CardRenderer.parse(Sort.Exp, hand),
+          CardRenderer.parse(Sort.Exp, hand),
+        ) {
+        | (Some(v1), Some(v2)) =>
+          check(
+            bool,
+            "memoized parse returns the same Hand",
+            true,
+            phys_equal(v1, v2),
+          )
+        | _ => fail("expected a valid card hand")
+        };
+        let non_cards = G.list_lit(List.init(200, ~f=G.int));
+        check(
+          bool,
+          "non-card list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, non_cards)),
+        );
+        let mixed = G.list_lit([card, G.int(1)]);
+        check(
+          bool,
+          "mixed list is None",
+          true,
+          Option.is_none(CardRenderer.parse(Sort.Exp, mixed)),
+        );
+        let empty = G.list_lit([]);
+        check(
+          bool,
+          "empty list parses as empty hand",
+          true,
+          Option.is_some(CardRenderer.parse(Sort.Exp, empty)),
+        );
+      },
+    ),
+    test_case(
+      "auto-rich checks skip drawer-only renderers",
+      `Quick,
+      () => {
+        module T = IdTagged.FreshGrammar.Typ;
+        let ascribed_table = rows =>
+          G.list_lit(
+            List.init(rows, ~f=n =>
+              G.asc(
+                G.tuple_entries([G.labeled("x", G.int(n))]),
+                T.prod_entries([T.labeled("x", T.int())]),
+              )
+            ),
+          );
+        let built_during = f => {
+          let before = IdTagged.built^;
+          f();
+          IdTagged.built^ - before;
+        };
+        let drawer_work = n => {
+          let info = probe(List.init(n, ~f=_ => ascribed_table(5)));
+          in_window(Single, () =>
+            built_during(() =>
+              ignore(drawer_rows(info, model_of("drawer")): int)
+            )
+          );
+        };
+        let view_work = n => {
+          let info = probe(List.init(n, ~f=_ => ascribed_table(5)));
+          in_window(Single, () =>
+            built_during(() =>
+              ignore(view(info, plain): ProjectorBase.View.t)
+            )
+          );
+        };
+        /* Warm up ValueOutline's structural cache so only per-sample
+           renderer checks differ between 1 and 40 samples. */
+        ignore(drawer_work(1): int);
+        let d1 = drawer_work(1);
+        let d40 = drawer_work(40);
+        check(
+          int,
+          "drawer_rows does not parse unfocused sibling tables",
+          d1,
+          d40,
+        );
+        ignore(view_work(1): int);
+        let v1 = view_work(1);
+        let v40 = view_work(40);
+        check(
+          int,
+          "view auto_rich_ready does not parse unfocused sibling tables",
+          v1,
+          v40,
+        );
+      },
+    ),
+    a_drag_keeps_what_it_drags,
   ],
 );
