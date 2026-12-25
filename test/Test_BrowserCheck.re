@@ -32,9 +32,10 @@ let read_file = (path: string): string => {
   s;
 };
 
-let script_source = (): string => {
+/* The text of index.html's inline script with this id. */
+let inline_script = (id: string): string => {
   let html = read_file(repo_path("src/web/www/index.html"));
-  let open_tag = "<script id=\"browser-check\">";
+  let open_tag = "<script id=\"" ++ id ++ "\">";
   let start = Str.search_forward(Str.regexp_string(open_tag), html, 0);
   let body_start = start + String.length(open_tag);
   let stop =
@@ -115,8 +116,19 @@ let key = "HAZEL_BROWSER_WARNING_DISMISSED";
    until it is stubbed here. */
 let marker = "/*SCRIPT*/";
 
-let harness =
-  {|
+/* [template] with [code] in place of the marker. */
+let splice = (template: string, code: string): string =>
+  switch (String.substr_index(template, ~pattern=marker)) {
+  | Some(i) =>
+    String.sub(template, ~pos=0, ~len=i)
+    ++ code
+    ++ String.drop_prefix(template, i + String.length(marker))
+  | None => failwith("harness marker missing")
+  };
+
+/* The browser and page that index.html's scripts see, with the helpers that
+   drive them. Test_LoadTimeline adds the loading screen and a clock. */
+let page_stub = {|
   var store = {};
   if (env.dismissed !== null) store[key] = env.dismissed;
   var localStorage = {
@@ -152,11 +164,15 @@ let harness =
   function node(tag) {
     var listeners = {};
     var el = {
-      tagName: tag, className: "", id: "", textContent: "",
+      tagName: tag, className: "", id: "",
       attrs: {}, children: [], listeners: listeners, parentNode: null,
       setAttribute: function (k, v) { el.attrs[k] = String(v); },
       addEventListener: on(listeners),
-      appendChild: function (c) { el.children.push(c); c.parentNode = el; },
+      appendChild: function (c) {
+        if (c.parentNode) c.parentNode.removeChild(c);
+        el.children.push(c);
+        c.parentNode = el;
+      },
       removeChild: function (c) {
         el.children = el.children.filter(function (d) { return d !== c; });
         c.parentNode = null;
@@ -167,6 +183,16 @@ let harness =
       },
       focus: function () { document.activeElement = el; },
     };
+    /* As in the DOM, setting the text replaces the children. */
+    var text = "";
+    Object.defineProperty(el, "textContent", {
+      get: function () { return text; },
+      set: function (v) {
+        el.children.forEach(function (c) { c.parentNode = null; });
+        el.children = [];
+        text = String(v);
+      },
+    });
     return el;
   }
   var document = {
@@ -180,9 +206,6 @@ let harness =
     body: node("body"),
     activeElement: null,
   };
-  |}
-  ++ marker
-  ++ {|
   function all(el) {
     return [el].concat.apply([el], el.children.map(all));
   }
@@ -192,6 +215,12 @@ let harness =
   function fire(table, type, ev) {
     (table[type] || []).forEach(function (l) { l.f(ev); });
   }
+|};
+
+let harness =
+  page_stub
+  ++ marker
+  ++ {|
   /* Moves focus to an element outside the modal, then reports where it
      ends up once the focusin listeners have run. */
   function focusOutside() {
@@ -279,14 +308,7 @@ let bool_field = (o, name: string): bool =>
 /* Runs the real script in [browser], hands it Main.re's boot functions,
    then clicks "Try Hazel anyway" if a modal shows. */
 let run = (browser: browser): outcome => {
-  let full =
-    switch (String.substr_index(harness, ~pattern=marker)) {
-    | Some(i) =>
-      String.sub(harness, ~pos=0, ~len=i)
-      ++ script_source()
-      ++ String.drop_prefix(harness, i + String.length(marker))
-    | None => failwith("harness marker missing")
-    };
+  let full = splice(harness, inline_script("browser-check"));
   let f =
     Js.Unsafe.new_obj(
       Js.Unsafe.eval_string("Function"),
@@ -601,14 +623,7 @@ let prebundle_source = (): string =>
   );
 
 let shortcuts_wait_for_the_modal = () => {
-  let full =
-    switch (String.substr_index(prebundle_harness, ~pattern=marker)) {
-    | Some(i) =>
-      String.sub(prebundle_harness, ~pos=0, ~len=i)
-      ++ prebundle_source()
-      ++ String.drop_prefix(prebundle_harness, i + String.length(marker))
-    | None => failwith("harness marker missing")
-    };
+  let full = splice(prebundle_harness, prebundle_source());
   let f =
     Js.Unsafe.new_obj(
       Js.Unsafe.eval_string("Function"),
@@ -641,11 +656,11 @@ let shortcuts_wait_for_the_modal = () => {
   );
 };
 
-/* JsUtil.when_browser_ready, the hand-over Main.re boots through, against
-   each kind of window.__hazelWhenReady, which is restored afterwards. */
-let with_gate = (gate: option(Js.Unsafe.any), f: unit => unit): unit => {
+/* Runs [f] with the global [name] set to [value] (or absent), then restores
+   it. */
+let with_global =
+    (name: string, value: option(Js.Unsafe.any), f: unit => unit): unit => {
   let global = Js.Unsafe.global;
-  let name = "__hazelWhenReady";
   let had =
     Js.to_bool(
       Js.Unsafe.meth_call(
@@ -655,8 +670,8 @@ let with_gate = (gate: option(Js.Unsafe.any), f: unit => unit): unit => {
       ),
     );
   let saved = Js.Unsafe.get(global, name);
-  switch (gate) {
-  | Some(g) => Js.Unsafe.set(global, name, g)
+  switch (value) {
+  | Some(v) => Js.Unsafe.set(global, name, v)
   | None => Js.Unsafe.delete(global, name)
   };
   Exn.protect(~f, ~finally=() =>
@@ -667,6 +682,10 @@ let with_gate = (gate: option(Js.Unsafe.any), f: unit => unit): unit => {
     }
   );
 };
+
+/* JsUtil.when_browser_ready, the hand-over Main.re boots through, against
+   each kind of window.__hazelWhenReady. */
+let with_gate = with_global("__hazelWhenReady");
 
 let ready_boots = (gate: option(Js.Unsafe.any)): int => {
   let boots = ref(0);
