@@ -5,12 +5,14 @@ type t = {
   nibs: Nibs.t,
 };
 let mk_op: (Sort.t, list(Sort.t)) => t;
-let mk_pre: (Precedence.t, Sort.t, list(Sort.t)) => t;
-let mk_pre': (Precedence.t, Sort.t, list(Sort.t), Sort.t) => t;
-let mk_post: (Precedence.t, Sort.t, list(Sort.t)) => t;
+let mk_pre: (Language.Precedence.t, Sort.t, list(Sort.t)) => t;
+let mk_pre': (Language.Precedence.t, Sort.t, list(Sort.t), Sort.t) => t;
+let mk_post: (Language.Precedence.t, Sort.t, list(Sort.t)) => t;
 let mk_bin:
-  (~l: Sort.t=?, ~r: Sort.t=?, Precedence.t, Sort.t, list(Sort.t)) => t;
-let mk_bin': (Precedence.t, Sort.t, Sort.t, list(Sort.t), Sort.t) => t;
+  (~l: Sort.t=?, ~r: Sort.t=?, Language.Precedence.t, Sort.t, list(Sort.t)) =>
+  t;
+let mk_bin':
+  (Language.Precedence.t, Sort.t, Sort.t, list(Sort.t), Sort.t) => t;
 let nibs: (~index: int, t) => Nibs.t;
 let nib_shapes: (~index: int, t) => Nibs.shapes;
 let is_infix_op: t => bool;
