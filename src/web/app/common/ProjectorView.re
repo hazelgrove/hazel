@@ -487,6 +487,14 @@ let flex_code =
       );
 };
 
+/* What an action that is a projector's own does to it, as part of the drag that
+ * is going on, if one is. */
+let local_action = (idx: int, p: Piece.projector, info: info, a): Action.t => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let new_model = P.update(p.model, info, a);
+  Project(SetModel(idx, p.kind, new_model, DragStep.current^));
+};
+
 /* Route top-level metadata to the projector view function. */
 let mk_view =
     (
@@ -539,11 +547,7 @@ let mk_view =
       P.view({
         model: p.model,
         info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          let drag = DragStep.current^;
-          inject(Project(SetModel(idx, p.kind, new_model, drag)));
-        },
+        local: a => inject(local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
           | FocusById(id) =>

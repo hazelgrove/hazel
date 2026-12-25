@@ -385,5 +385,33 @@ in
         check(bool, "opened", true, reserved(id, t) > 1);
       },
     ),
+    test_case(
+      "a run that moves the focus to the caret's call: the rows follow at once",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            {|let count(bed) =
+  bed
+in
+let a = count([]) in
+let g(x) =
+  let c = count([(name = "mint", tags = ["herb"], water = 5), (name = "sage", tags = [], water = 1)]) in
+  x * 1
+in
+let d = if g(1) < 5 then count([]) else [] in
+(a, d)|},
+          )
+          /* the last call, which the edit ends */
+          |> Live.click(1, 2)
+          |> Live.caret_to(6, 7);
+        let (id, t) = opened(t);
+        as_drawn("the last call", id, t);
+        let rows = reserved(id, t);
+        let t = t |> Live.act(Insert("0")) |> Live.finish;
+        as_drawn("the call in g", id, t);
+        check(bool, "with more rows", true, reserved(id, t) > rows);
+      },
+    ),
   ],
 );
