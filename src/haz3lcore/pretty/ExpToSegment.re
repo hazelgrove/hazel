@@ -4737,16 +4737,20 @@ let append_spaced =
   | (_, []) => List.rev_append(after, before)
   };
 
-/* Parentheses the printer put around a part that turns out to lack its own
-   first or last delimiter come off again: they would pair with the delimiter
-   it has (`(1 : (a > b, c)` closes the type and not the tuple). [written] are
-   the ids of the term as it was before any were added. */
+/* Parentheses the printer put around a part that turns out to lack a first or
+   last delimiter, its own or one of a form inside it, come off again: they
+   would pair with the delimiter that is there (`(1 : (a > b, c)` closes the
+   type and not the tuple, `(module M = { let x = 1 in x); 2 }` crosses the
+   braces). [written] are the ids of the term as it was before any were added. */
 let rec drop_crossed_parens =
         (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
         : Segment.t => {
-  let is_open = (p: Piece.t) =>
+  let rec is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => !Tile.has_end(Left, t) || !Tile.has_end(Right, t)
+    | Tile(t) =>
+      !Tile.has_end(Left, t)
+      || !Tile.has_end(Right, t)
+      || List.exists(t.children, ~f=List.exists(~f=is_open))
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
@@ -4939,7 +4943,7 @@ let rec strip_synthesized_shards =
         ? (List.rev_append(space, acc), rest)
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
-          | (_, []) => (acc, [])
+          | (space, []) => (acc, space)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -4951,7 +4955,8 @@ let rec strip_synthesized_shards =
         )
     /* the user's own whitespace, or that after a delimiter's prefix */
     | _ when is_exact || has_prefix => (acc, rest)
-    | [] => (acc, [])
+    /* the space before the next delimiter around the form: `debug (x in 1` */
+    | [] => (acc, rest)
     | [_, ..._] when takes_operand => on_next_line
     | [Grout({ shape: Concave, _ }) as g, ...rest] => (
         /* the hole ends the line: before the operand, it would indent it */
