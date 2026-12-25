@@ -393,7 +393,10 @@ let reuse_check =
     );
 
   let* () =
-    Option.some_if(same.exp(entry.prev_program_term, program.program_term), ());
+    Option.some_if(
+      same.exp(entry.prev_program_term, program.program_term),
+      (),
+    );
 
   let* () =
     Option.some_if(

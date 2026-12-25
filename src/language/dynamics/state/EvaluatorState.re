@@ -35,7 +35,7 @@ type t = {
    * IS how `probes` gets populated. The retained list exists for
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
-   * merged by append, cleared by clear_transient. Prepend order
+   * handed on by enter and leave, cleared by clear_transient. Prepend order
    * (newest first), like every other accumulator here. */
   obs_trace: list(ObsTrace.event),
   step_count: int,
@@ -72,12 +72,6 @@ let empty: t = {
   incr_eval: IncrEval.empty,
 };
 
-let empty_at = (step_count: int): t => {
-  ...empty,
-  initial_step_count: step_count,
-  step_count,
-};
-
 let get_step_count = ({ step_count, _ }: t): int => step_count;
 
 let shift_sample = (delta: int, s: Sample.t): Sample.t => {
@@ -101,11 +95,6 @@ let append = (base: t, ext: t): t => {
       base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
       samples @ existing
     );
-  let obs_trace =
-    switch (ext.obs_trace) {
-    | [] => base.obs_trace
-    | ext_events => ext_events @ base.obs_trace
-    };
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
@@ -114,10 +103,27 @@ let append = (base: t, ext: t): t => {
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
-     * carry through. */
+     * carry through. So does its trace: `ext` is a state to replay, whose
+     * own is cleared, or `leave` sees to it. */
     obs_opens: base.obs_opens,
-    obs_trace,
+    obs_trace: base.obs_trace,
   };
+};
+
+/* A state of its own for an expression inside the one that `outer` is of. It
+ * goes on with the trace of `outer`: a trace apart would have to be copied into
+ * that of the expression around it, at every level of a program. */
+let enter = (outer: t): t => {
+  ...empty,
+  initial_step_count: outer.step_count,
+  step_count: outer.step_count,
+  obs_trace: outer.obs_trace,
+};
+
+/* `outer` after that expression, whose state is now `inner`. */
+let leave = (outer: t, inner: t): t => {
+  ...append(outer, inner),
+  obs_trace: inner.obs_trace,
 };
 
 /* Restart a state's timeline at step 0, shifting its probe step bounds

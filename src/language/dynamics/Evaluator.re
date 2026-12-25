@@ -512,8 +512,7 @@ let rec evaluate =
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
     if (in_place) {
-      let inner_state =
-        ref(EvaluatorState.empty_at(parent_state^.step_count));
+      let inner_state = ref(EvaluatorState.enter(parent_state^));
       let.trampoline final_value =
         eval_4_reuse(
           ~call_stack,
@@ -523,7 +522,7 @@ let rec evaluate =
           env,
           exp,
         );
-      state := EvaluatorState.append(state^, inner_state^);
+      state := EvaluatorState.leave(state^, inner_state^);
       update_outbox_current(inner_state^);
       Trampoline.return(final_value);
     } else {
