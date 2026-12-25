@@ -721,7 +721,8 @@ let toggle_target =
       syntax.term_data,
       syntax.measured,
     )
-    |> Option.map(~f=id => (id, Zipper.unselect(z)))
+    /* at the selection's end, which may be inside a token */
+    |> Option.map(~f=id => (id, Move.pre_unselect(Line(Right), z)))
   };
 
 let go =
