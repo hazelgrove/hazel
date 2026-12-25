@@ -487,7 +487,7 @@ twice@<Int>(3)|},
                     Transition.stepper_justification(
                       EvaluatorStep.get_step_kind(step),
                     ),
-                    Transition.stepper_justification(LetBind("x")),
+                    Transition.stepper_justification(LetBind(["x"])),
                   ),
               offered_steps(exp),
             )
@@ -509,22 +509,22 @@ twice@<Int>(3)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp([])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp([])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp([])],
           ),
         ],
         ~f=((src, all, expected)) => {
