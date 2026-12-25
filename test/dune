@@ -12,6 +12,7 @@
   core
   editorWork
   web
+  buildInfoFixed
   menhirParser
   alcotest
   cmdliner
@@ -41,45 +42,87 @@
   ../src/web/www/style/theme-generated.css
   (source_tree ../hazel-programs)))
 
+; The JUnit report is a target, so that a run answered from dune's cache
+; restores it. Dune builds a directory's targets on a plain `dune build`, which
+; would run the suite: this default alias names what to build instead.
+
+(alias
+ (name default)
+ (deps haz3ltest.bc.js perf_budgets.bc.js runner_standin.bc.js idb_stub.js))
+
 (rule
  (alias runtest)
+ (targets junit_tests.xml)
  (deps
   (alias files-tests-read)
   merge_junit.js
-  ; Or a run of one shard, or of the tests these select, would be cached as a
-  ; run of the suite.
+  ; What decides the result besides the files. Without these, a run would be
+  ; answered from the cache with the result of another: of one shard, of other
+  ; tests or seeds, or under another node. The number of shards
+  ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var UPDATE_COLOR_GOLDEN)
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
-   IDB_STUB
-   ./%{dep:idb_stub.js}
+   HAZEL_JUNIT_PATH
+   %{targets}
    (setenv
-    TEST_JS
-    %{dep:haz3ltest.bc.js}
-    (run bash %{dep:run_node.sh})))))
+    IDB_STUB
+    ./%{dep:idb_stub.js}
+    (setenv
+     TEST_JS
+     %{dep:haz3ltest.bc.js}
+     (run bash %{dep:run_node.sh}))))))
 
 (rule
  (alias test-quick)
+ (targets junit_tests_quick.xml)
  (deps
   (alias files-tests-read)
   merge_junit.js
-  ; Or a run of one shard, or of the tests these select, would be cached as a
-  ; run of the suite.
+  ; What decides the result besides the files. Without these, a run would be
+  ; answered from the cache with the result of another: of one shard, of other
+  ; tests or seeds, or under another node. The number of shards
+  ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var UPDATE_COLOR_GOLDEN)
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
-   IDB_STUB
-   ./%{dep:idb_stub.js}
+   HAZEL_JUNIT_PATH
+   %{targets}
    (setenv
-    TEST_JS
-    %{dep:haz3ltest.bc.js}
-    (run bash %{dep:run_node.sh} -q)))))
+    IDB_STUB
+    ./%{dep:idb_stub.js}
+    (setenv
+     TEST_JS
+     %{dep:haz3ltest.bc.js}
+     (run bash %{dep:run_node.sh} -q))))))
 
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
@@ -87,8 +130,12 @@
 (rule
  (alias test-perf)
  (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   (env_var ALCOTEST_QUICK_TESTS)
-  (env_var ALCOTEST_TAGS))
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
    IDB_STUB
@@ -130,7 +177,11 @@
 
 (cram
  (applies_to test_slow_parse)
- (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js))
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS)))
 
 ; The script tests that test-quick runs; runtest finds them by itself.
 
@@ -150,6 +201,8 @@
   merge_junit.js
   dune
   ../run_tests
+  %{bin:node}
+  (env_var NODE_OPTIONS)
   ../src/web/www/index.html
   ../src/web/www/prebundle.js)
  (action
