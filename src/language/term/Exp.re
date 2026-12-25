@@ -68,8 +68,9 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
    variant, or lexeme-only and completion-only edits serve stale results
    (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+let fast_equal_eq_with_annotations = Equality.with_annotations(fast_equal_eq);
+let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
+let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
 
 let temp: term => t = term => {
   term,
@@ -732,58 +733,71 @@ let unfix = (e: t, p: Pat.t) => {
   };
 };
 
-let rec get_fn_name = (e: t) => {
-  switch (e.term) {
-  | Fun(_, _, _, n) => n
-  | TypFun(_, _, n) => n
-  | FixF(_, e, _)
-  | Parens(e)
-  | Projector(_, e)
-  | Asc(e, _) => get_fn_name(e)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Module(_)
-  | ModuleExp(_) => None
-  };
-};
+/* `e` and the expressions inside it that its value comes from as it is, but for
+   a cast: through FixF, Parens, Projector and Asc. Outermost first. */
+let rec value_path = (e: t): list(t) => [
+  e,
+  ...switch (e.term) {
+     | FixF(_, e, _)
+     | Parens(e)
+     | Projector(_, e)
+     | Asc(e, _) => value_path(e)
+     | Fun(_)
+     | TypFun(_)
+     | Invalid(_)
+     | EmptyHole
+     | MultiHole(_)
+     | DynamicErrorHole(_)
+     | Deferral(_)
+     | Undefined
+     | Atom(_)
+     | DrvQuote(_)
+     | ListLit(_)
+     | Constructor(_)
+     | Tuple(_)
+     | LabelLit(_)
+     | Dot(_)
+     | LivelitName(_)
+     | Var(_)
+     | Let(_)
+     | Theorem(_)
+     | ProofObject(_)
+     | Forall(_)
+     | TyAlias(_)
+     | Use(_)
+     | Ap(_)
+     | TypAp(_)
+     | DeferredAp(_)
+     | If(_)
+     | Seq(_)
+     | Test(_)
+     | HintedTest(_)
+     | Filter(_)
+     | Closure(_)
+     | Cons(_)
+     | ListConcat(_)
+     | UnOp(_)
+     | BinOp(_)
+     | BuiltinFun(_)
+     | Match(_)
+     | TupleExtension(_)
+     | Module(_)
+     | ModuleExp(_) => []
+     },
+];
+
+let get_fn_name = (e: t): option(Var.t) =>
+  List.find_map(value_path(e), ~f=e =>
+    switch (e.term) {
+    | Fun(_, _, _, name)
+    | TypFun(_, _, name) => name
+    /* value_path ends at the function */
+    | _ => None
+    }
+  );
 
 /* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
-   FixF, Parens, Projector and Asc (as get_fn_name does), so that
+   what value_path does, so that
    `let f = (fun x -> x) in ...` names its function too. */
 let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   let (term, rewrap) = unwrap(e);

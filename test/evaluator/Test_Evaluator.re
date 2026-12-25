@@ -36,4 +36,6 @@ let tests =
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
+    Test_Evaluator_IncrTypes.tests,
+    Test_Evaluator_ProgramEntries.tests,
   ];
