@@ -65,7 +65,6 @@
   font-weight: 700;
   color: var(--main-base);
   filter: brightness(0.9);
-  cursor: pointer;
 }
 
 .projector.statics .offside .mode:hover {

@@ -136,8 +136,9 @@ module M: Projector = {
      offside's own double-click toggle must not fire a third time. Stopping
      click keeps the toggle from reaching ancestors' click handlers; whether
      the caret moves is decided by pointerdown handlers, which this does not
-     touch. The glyph has no tabindex, role, or key handler so clicking it
-     leaves Space and Enter editing the code instead of flipping the probe. */
+     touch. A click also focuses the surrounding offside, which has a tabindex;
+     Space and Enter still edit the code, as neither it nor the glyph handles
+     keys. */
   let mode_view = (~local, glyph, description) =>
     div(
       ~attrs=[
