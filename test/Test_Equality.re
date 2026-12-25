@@ -840,6 +840,45 @@ let tests = (
           ~completed=sig_done,
         );
 
+        /* the head of a type definition, which is compared apart from other
+           type patterns: of an alias, and in a module and a signature */
+        let head_mask: Language.IdTagged.IdTag.incomplete_mask = {
+          present: [0],
+          prefixes: [],
+        };
+        let with_open_head =
+          Language.Exp.map_term(~f_tpat=(continue, tp) =>
+            switch (tp.term) {
+            | Param(_) =>
+              let id = Language.TPat.rep_id(tp);
+              {
+                ...tp,
+                annotation: {
+                  ...tp.annotation,
+                  incomplete: [(id, head_mask)],
+                },
+              };
+            | _ => continue(tp)
+            }
+          );
+        List.iter(
+          [
+            "type T(a) = [a] in 1",
+            "{ type T(a) = [a] }",
+            "module M : { type T(a) = [a] } = { type T(a) = [a] } in 1",
+          ],
+          ~f=src =>
+          check_completion_gate(
+            ~label="Head of a definition: " ++ src,
+            ~blind_eq=Language.Exp.fast_equal,
+            ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
+            ~to_any=e => Exp(e),
+            ~incomplete_1=with_open_head(parse_completed(src)),
+            ~incomplete_2=with_open_head(parse_completed(src)),
+            ~completed=parse_completed(src),
+          )
+        );
+
         /* Any: generic entry point */
         check(
           bool,
@@ -896,6 +935,187 @@ let tests = (
           true,
           Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_inc2),
         );
+      },
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=60,
+      ~count=300,
+      "the syntactic equality sees the annotations that a trace lists",
+      QCheck.(
+        triple(
+          QCheck_Util.arb_exp_full(),
+          nat_small,
+          make(Gen.oneof_list([`Lexeme, `Mask, `Leading_plus])),
+        )
+      ),
+      ((e, n, mark)) => {
+        let e =
+          switch (mark) {
+          | `Lexeme
+          | `Mask => e
+          /* few expressions have a sum type of their own */
+          | `Leading_plus =>
+            let variant = name =>
+              Language.ConstructorMap.Variant(
+                name,
+                Language.ConstructorMap.empty_variant_ann,
+                None,
+              );
+            Exp.ty_alias(
+              TPat.var("S"),
+              Typ.sum([variant("A"), variant("B")]),
+              e,
+            );
+          };
+        let marked = (t: IdTagged.t(_)): IdTagged.t(_) => {
+          let ids = t.annotation.ids;
+          {
+            ...t,
+            annotation:
+              switch (mark) {
+              | `Lexeme => {
+                  ...t.annotation,
+                  lexeme: Some("marked"),
+                }
+              | `Mask => {
+                  ...t.annotation,
+                  incomplete: [
+                    (
+                      List.hd_exn(ids),
+                      {
+                        present: [0],
+                        prefixes: [],
+                      },
+                    ),
+                  ],
+                }
+              /* more ids than variants, or one */
+              | `Leading_plus => {
+                  ...t.annotation,
+                  ids:
+                    List.length(ids) > 1
+                      ? [List.hd_exn(ids)]
+                      : ids @ List.init(30, ~f=_ => Util.Id.mk()),
+                }
+              },
+          };
+        };
+        /* [e] afresh, with the mark on the node that is n-th of those that
+           can have it */
+        let copy = (~at) => {
+          let count = ref(0);
+          let go = (~can, continue, t: IdTagged.t(_)) => {
+            let here = can && Option.equal(Int.equal, at, Some(count^));
+            if (can) {
+              incr(count);
+            };
+            let t: IdTagged.t(_) = continue(t);
+            here ? marked(t) : t;
+          };
+          let any_node =
+            switch (mark) {
+            | `Lexeme
+            | `Mask => true
+            | `Leading_plus => false
+            };
+          let f = (continue, t) => go(~can=any_node, continue, t);
+          let f_typ = (continue, t: Language.Typ.t) =>
+            go(
+              ~can=
+                switch (t.term) {
+                | Sum([_, _, ..._]) => true
+                /* a sum of one variant always has the plus */
+                | _ => any_node
+                },
+              continue,
+              t,
+            );
+          let e =
+            Language.Exp.map_term(
+              ~f_exp=f,
+              ~f_pat=f,
+              ~f_typ,
+              ~f_tpat=f,
+              ~f_rul=f,
+              ~f_mod=f,
+              ~f_sig=f,
+              ~f_mpat=f,
+              ~f_label=f,
+              e,
+            );
+          (e, count^);
+        };
+        let (plain, count) = copy(~at=None);
+        let at = n mod max(1, count);
+        let (marked, _) = copy(~at=Some(at));
+        let eq = Equality.syntactic_with_annotations.exp;
+        let by_trace = Equality.(with_annotations(syntactic)).exp;
+        /* not every mark is kept: a sum's constructor has no node */
+        eq(e, plain)
+        && Bool.equal(eq(e, marked), by_trace(e, marked))
+        && (!Poly.equal(mark, `Lexeme) || at > 0 || !eq(e, marked));
+      },
+    )
+  @ [
+    test_case(
+      "A multihole's parts are compared in a type variable and in rules",
+      `Quick,
+      () => {
+        let one = (~lexeme=?, n): Any.t => {
+          let e = Exp.int(n);
+          Exp({
+            ...e,
+            annotation: {
+              ...e.annotation,
+              lexeme,
+            },
+          });
+        };
+        let typ_fun = x =>
+          Exp.typ_fun(TPat.multi_hole([x]), Exp.int(0), None);
+        let rules = (x): Any.t =>
+          Rul(IdTagged.fresh(MultiHole([x]): TermBase.Rul.term));
+        let check_eq = (name, expected, eq, make) =>
+          check(
+            pair(bool, pair(bool, bool)),
+            name,
+            expected,
+            (
+              eq(make(one(1)), make(one(1))),
+              (
+                eq(make(one(1)), make(one(2))),
+                eq(make(one(1)), make(one(~lexeme="01", 1))),
+              ),
+            ),
+          );
+        /* the same, another number, another lexeme */
+        let (plain, look) = (
+          (true, (false, true)),
+          (true, (false, false)),
+        );
+        Equality.(
+          {
+            check_eq("type variable", plain, syntactic.exp, typ_fun);
+            check_eq("rules", plain, syntactic.any, rules);
+            check_eq("look", look, syntactic_with_annotations.exp, typ_fun);
+            check_eq("look", look, syntactic_with_annotations.any, rules);
+          }
+        );
+      },
+    ),
+    test_case(
+      "f() and f(()) differ in their annotations",
+      `Quick,
+      () => {
+        let ap = src =>
+          Haz3lcore.Parser.to_segment(src, ~root=Exp)
+          |> Option.value_exn
+          |> Haz3lcore.MakeTerm.go
+          |> (r => r.term);
+        let eq = Equality.syntactic_with_annotations.exp;
+        check(bool, "the same", true, eq(ap("f()"), ap("f()")));
+        check(bool, "another", false, eq(ap("f()"), ap("f(())")));
       },
     ),
     test_case(
