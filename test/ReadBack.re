@@ -124,11 +124,24 @@ module Typed = {
             List.filteri(tokens, ~f=(j, _) => j != i);
           };
         | 1 =>
-          insert_at(
-            int(n + 1),
-            token(List.nth_exn(strays, int(List.length(strays)))),
-            tokens,
-          )
+          let stray = List.nth_exn(strays, int(List.length(strays)));
+          let is_string = String.is_prefix(~prefix="\"");
+          let after_strings =
+            List.filter_mapi(tokens, ~f=(i, t) =>
+              is_string(t.text) ? Some(i + 1) : None
+            );
+          /* A string often comes right after another, `"a""s"`: seldom so by
+             chance, and a quote there has to open it. */
+          is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
+            ? insert_at(
+                List.nth_exn(after_strings, int(List.length(after_strings))),
+                {
+                  gap: "",
+                  text: stray,
+                },
+                tokens,
+              )
+            : insert_at(int(n + 1), token(stray), tokens);
         | 2 => insert_at(int(n + 1), token("!!!"), tokens)
         | 3 => insert_at(int(n) + 1, token("w"), tokens)
         | _ =>
