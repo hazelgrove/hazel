@@ -557,6 +557,21 @@ let shown_tests = [
     "module A = { type T = Int } in let it = (module B = A in let p : proof_of module B = { type T = Bool } in type U = B.T in 1 == 1 end = ? in p) in it",
     "proof_of module B = { type T = Bool } in type U = B.T in 1 == 1 end",
   ),
+  shows(
+    "A proof_of type in a signature renames a shadowed module path to its second name",
+    "module M = { type T = Int; let x : T = 1 } in module N = M in type P = proof_of type U = M.T in 1 == 1 end in let it : { module M : { type T = Bool }; let p : P } = ? in type P = String in it",
+    "{ module M:{ type T = Bool }; let p:proof_of type U = N.T in 1 == 1 end }",
+  ),
+  shows(
+    "A proof_of type in a signature expands a shadowed module path with no other name",
+    "module M = { type T = Int; let x : T = 1 } in type P = proof_of type U = M.T in 1 == 1 end in let it : { module M : { type T = Bool }; let p : P } = ? in type P = String in it",
+    "{ module M:{ type T = Bool }; let p:proof_of type U = Int in 1 == 1 end }",
+  ),
+  shows(
+    "A proof_of type under a shadowing poly expands the shadowed type alias",
+    "type T = Int in type P = proof_of type U = T in 1 == 1 end in let it : (poly T -> P) = ? in type P = String in it",
+    "poly T -> proof_of type U = Int in 1 == 1 end",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */

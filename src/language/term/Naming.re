@@ -232,6 +232,21 @@ type declared = {
   id: Id.t,
 };
 
+/* Whether a `ProofOf` occurs in [ty], or in the argument of a name that it
+   was written by. [Typ.mentioned_vars] and [Typ.free_vars] walk
+   [TermBase.typ_parts], which does not descend into a `ProofOf` expression, so
+   a type holding one cannot be reused unchanged from an outer scope whose
+   names are shadowed here. */
+let has_proof_of: Typ.t => bool =
+  TypWalk.somewhere(~in_names=true, ty =>
+    switch (Typ.term_of(ty)) {
+    | ProofOf(_) => true
+    /* ProofOf is the only type form holding an expression that TypWalk does
+       not descend into. */
+    | _ => false
+    }
+  );
+
 /* [definitions]: those of [definitions_in], for the whole of the type shown. */
 let rec called =
         (
@@ -250,17 +265,20 @@ let rec called =
       /* What it is called outside, if the names in that mean the same here. */
       | Some((outer, names))
           when
-            !
-              List.exists(
-                Typ.mentioned_vars(ty),
-                ~f=List.mem(names, ~equal=TyVar.equal),
-              ) =>
+            !has_proof_of(ty)
+            && !
+                 List.exists(
+                   Typ.mentioned_vars(ty),
+                   ~f=List.mem(names, ~equal=TyVar.equal),
+                 ) =>
         let outside = called(~fuel, ~definitions, outer, ty);
         let hidden = x =>
           List.exists(names, ~f=name =>
             String.equal(TyVar.written(name), TyVar.written(x))
           );
-        List.exists(Typ.free_vars(outside), ~f=hidden) ? here() : outside;
+        has_proof_of(outside)
+        || List.exists(Typ.free_vars(outside), ~f=hidden)
+          ? here() : outside;
       | Some(_)
       | None => here()
       };
