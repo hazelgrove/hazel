@@ -21,7 +21,6 @@ type t = {
   projectors: Language.Id.Map.t(Piece.projector),
   projector_list: list(Language.Id.t),
 };
-let hole_parens_id: Language.Id.t => Language.Id.t;
 let ids: unsorted => list(Language.Id.t);
 let map: ref(TermMap.t);
 let return:

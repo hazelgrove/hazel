@@ -782,11 +782,39 @@ module Written = {
 
   let atoms = (sort: Sort.t) =>
     switch (sort) {
-    | Pat => [|"x", "_", "1", "?", "A"|]
-    | Typ => [|"Int", "a", "?", "a.b"|]
+    | Pat => [|"x", "_", "1", "true", "\"s\"", "()", "[]", "?", "A"|]
+    | Typ => [|
+        "Int",
+        "SInt",
+        "Nat",
+        "Bool",
+        "Float",
+        "String",
+        "Void",
+        "()",
+        "a",
+        "?",
+        "a.b",
+      |]
     | TPat => [|"t", "u"|]
     /* the generator asks for these four sorts only */
-    | _ => [|"x", "1", "2.5", "?", "A", "x.a", "x.`a b`"|]
+    | _ => [|
+        "x",
+        "1",
+        "2.5",
+        "true",
+        "false",
+        "undefined",
+        "\"s\"",
+        "()",
+        "[]",
+        "{}",
+        "^lit",
+        "?",
+        "A",
+        "x.a",
+        "x.`a b`",
+      |]
     };
 
   /* Forms that end with a delimiter, and those that go on with an operand. */
@@ -807,11 +835,19 @@ module Written = {
         (["f (", ")"], [Exp]),
         (["f @<", ">"], [Typ]),
         (["test", "end"], [Exp]),
+        (["hint", "test", "end"], [Exp, Exp]),
         (["case", "|", "=>", "end"], [Exp, Pat, Exp]),
         /* Two terms side by side are two items here, and print with a `;`. */
         (
-          ["{ let (", ") = (", ") ; type", "= (", ") ; x }"],
-          [Pat, Exp, TPat, Typ],
+          [
+            "{ let (",
+            ") = (",
+            ") ; type",
+            "= (",
+            ") ; module M = (",
+            ") ; x }",
+          ],
+          [Pat, Exp, TPat, Typ, Exp],
         ),
       |]
     };
@@ -845,10 +881,18 @@ module Written = {
         (["-"], []),
         (["!"], []),
         (["fun", "->"], [Pat]),
+        (["fix", "->"], [Pat]),
+        (["forall", "->"], [Pat]),
         (["typfun", "->"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
+        (["theorem", "=", "in"], [Pat, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
+        (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
+        (["eval", "in"], [Exp]),
+        (["hide", "in"], [Exp]),
+        (["pause", "in"], [Exp]),
+        (["debug", "in"], [Exp]),
         (["if", "then", "else"], [Exp, Exp]),
       |]
     };
@@ -969,7 +1013,7 @@ let rec has_implied_operand = (seg: Segment.t): bool =>
   );
 
 /* The same program without the parentheses that only group expressions: not
-   those that apply a hole (MakeTerm.hole_parens_id), nor those of a label, which
+   those that apply a hole (IdTag.hole_parens_id), nor those of a label, which
    is a name without them, nor those around code of another sort, which are what
    is read at that sort, nor those around a tuple with a `_`, which without them
    makes a call a partial one (`f((_, 1))`). Other sorts keep theirs: without them some terms have no

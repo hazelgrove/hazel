@@ -280,6 +280,97 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "A float spelled as a name keeps its parentheses after a dot", `Quick, () =>
+      List.iter(
+        [
+          ("t. (infinity)", Float.infinity),
+          ("t. (nan)", Float.nan),
+          ("t. (neg_infinity)", Float.neg_infinity),
+          ("t. 1.5", 1.5),
+        ],
+        ~f=((expected, f)) =>
+        IdTagged.FreshGrammar.(
+          check(
+            string,
+            expected,
+            expected,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                Exp.dot(
+                  Exp.var("t"),
+                  Label.multi_hole([Exp(Exp.float(f))]),
+                ),
+              ),
+            ),
+          )
+        )
+      )
+    ),
+    test_case(
+      "A chain of arrows is printed in linear time",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let searched = n => {
+          let chain =
+            List.fold(List.range(0, n), ~init=Typ.int(), ~f=(t, _) =>
+              Typ.arrow(Typ.int(), t)
+            );
+          let before = ExpToSegment.types_searched^;
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Exp.asc(Exp.int(1), chain),
+            );
+          ExpToSegment.types_searched^ - before;
+        };
+        let (short, long) = (searched(100), searched(200));
+        check(
+          bool,
+          Printf.sprintf(
+            "%d searches for 100 arrows, %d for 200",
+            short,
+            long,
+          ),
+          true,
+          short > 0 && long <= 3 * short,
+        );
+      },
+    ),
+    test_case(
+      "Malformed signature items parenthesize their pieces",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let e =
+          Exp.asc(
+            Exp.int(1),
+            Language.Typ.fresh(
+              Sig([
+                Sig.multi_hole([
+                  Exp(
+                    Exp.bin_op(
+                      Int(Times),
+                      Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
+                      Exp.int(3),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          );
+        let printed =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              e,
+            ),
+          );
+        check(string, "preserves grouping", "1:{ (1 + 2) * 3 }", printed);
+      },
+    ),
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
@@ -524,6 +615,38 @@ let tests = (
         };
         check_pat(Pat.int(-5), Typ.int(), "fun -5:Int -> 1");
         check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float -> 1");
+        /* Negative SInt patterns split into UnaryMinus + digits like Int/Float */
+        let sint_seg =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Exp.fn(Pat.sint(-5), Exp.int(1), None, None),
+          );
+        let pat_tokens =
+          switch (sint_seg) {
+          | [Tile({ children: [pat_seg], _ }), ..._] =>
+            List.filter_map(pat_seg, ~f=p =>
+              switch (p) {
+              | Piece.Tile(t) => Some(Tile.label(t))
+              | _ => None
+              }
+            )
+          | _ => []
+          };
+        check(
+          list(list(string)),
+          "Pat.sint(-5) splits minus and digits",
+          [["-"], ["5"]],
+          pat_tokens,
+        );
+        /* Editable mode keeps the original zero spelling in `- - 00` */
+        let dbl_zero =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Test_Evaluator_Prelude.parse_exp("fun - - 00 -> 1"),
+            ),
+          );
+        check(string, "keeps -00 spelling", "fun - -00 -> 1", dbl_zero);
       },
     ),
     test_case(
@@ -2091,11 +2214,9 @@ end|}),
   ],
 );
 
-/* ============================================================================
-   ROUND-TRIP TESTING: SCOPE AND LIMITATIONS
+/* =====================================================================   ROUND-TRIP TESTING: SCOPE AND LIMITATIONS
    See plans/secondary-in-terms-v2.md for full details.
-   ============================================================================
-
+   =====================================================================
    === OUT OF SCOPE (not testing) ===
 
    Projectors and related display features:
@@ -2477,8 +2598,7 @@ in process([1, -2, 3, -4, 5])|},
   ],
 );
 
-/* ============================================================================
-   GROUT ROUND-TRIP TESTS
+/* =====================================================================   GROUT ROUND-TRIP TESTS
 
    Grout represents incomplete/erroneous syntax:
    - Convex grout: EmptyHole - represents an empty/missing expression
@@ -2764,10 +2884,8 @@ let roundtrip_grout_string_tests = (
   ],
 );
 
-/* ============================================================================
-   Term-to-Term Round-Trip Tests
-   ============================================================================
-   These tests verify the full round-trip: term → segment → term
+/* =====================================================================   Term-to-Term Round-Trip Tests
+   =====================================================================   These tests verify the full round-trip: term → segment → term
    Unlike string-based tests, these compare terms directly using Exp.equal,
    which ignores IDs and parentheses. This tests structural preservation.
    ============================================================================ */
@@ -2783,8 +2901,7 @@ let roundtrip_grout_string_tests = (
    String-based tests (grout_term_to_seg_to_string_tests, roundtrip_grout_string_tests)
    still provide coverage for grout round-tripping. */
 
-/* ============================================================================
-   PROJECTOR ROUND-TRIP TESTS
+/* =====================================================================   PROJECTOR ROUND-TRIP TESTS
 
    These tests verify that projectors round-trip correctly through:
    text → segment → term → segment → text
@@ -2816,6 +2933,31 @@ let roundtrip_projector_tests = (
     roundtrip_test({|Fold: inner spaced|}, {|^^fold( 1 + 2 )|}),
     roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) -> x+y|}),
     roundtrip_test({|Fold in type|}, {|type T = ^^fold((Int, String)) in 1|}),
+    test_case("A table is made a table once", `Quick, () =>
+      List.iter(
+        [
+          ("^^table([(a=1), (a=2)])", "^^table([(a=1), (a=2)])"),
+          (
+            "^^table([(a=[(b=1)]), (a=[(b=2)])])",
+            "^^table([(a=^^table([(b=1)])), (a=^^table([(b=2)]))])",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          string,
+          src,
+          expected,
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              project_tables: true,
+            },
+            Option.value_exn(Parser.to_term(src, ~root=Exp)),
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]),
+        )
+      )
+    ),
   ],
 );
 
@@ -3724,6 +3866,12 @@ let incomplete_layout_tests = (
       "test 1\n2",
       "1:(a > b, c",
       "let x = 1 i 2",
+      "let y = 1\n\n+ 2",
+      "if 1 then 2\n\n+ 3",
+      "let y = 1\n\n(2)",
+      "let y = 1\n\n-2",
+      "let y = 1\n\ni",
+      "if true then 1\n\ne",
     ],
     ~f=text =>
     test_case(
@@ -3918,10 +4066,7 @@ let operator_hole_operand_tests = {
   /* The annotations of a hole that is an application, and of its `(…)` */
   let stranded_ap = mk => {
     let id = Id.mk();
-    IdTagged.IdTag.(
-      mk_internal([id]),
-      mk_internal([MakeTerm.hole_parens_id(id)]),
-    )
+    IdTagged.IdTag.(mk_internal([id]), mk_internal([hole_parens_id(id)]))
     |> mk;
   };
   let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
@@ -3982,6 +4127,10 @@ let operator_hole_operand_tests = {
           "fun x : (Int -> (fun y -> y)) -> x",
           "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
         ),
+        (
+          "fix x : (Int -> (fun y -> y)) -> 1",
+          "fix (x:Int -> fun y -> y) -> (1:Int -> fun y -> y):Int -> fun y -> y",
+        ),
       ],
       ~f=((text, expected)) =>
       prints_with_hole_as(
@@ -4028,6 +4177,26 @@ let operator_hole_operand_tests = {
   (
     "ExpToSegment: operator hole operands",
     [
+      prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "empty hole piece beside another piece",
+        "1 ⧖?",
+        hole([Exp(int(1)), Exp(Exp.fresh(EmptyHole))]),
+      ),
+      prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "internal unknown type piece beside another piece",
+        "():(() ⧖?)",
+        Exp.fresh(
+          Asc(
+            unit,
+            typ_hole([
+              Typ(Typ.fresh(Prod([]))),
+              Typ(Typ.fresh(Unknown(Internal))),
+            ]),
+          ),
+        ),
+      ),
       prints_with_hole_as(
         "if operand",
         "(if () then ? else ()) ⧖()",

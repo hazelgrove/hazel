@@ -221,25 +221,36 @@ module Law = {
        );
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens (IdTag.hole_parens_id) do
+     not lose their derived id and turn into concave grout on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | e => e
           },
       ~f_pat=
         (continue, p) =>
           switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | p => p
           },
       ~f_typ=
         (continue, t) =>
           switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | t => t
           },
       read(show(e)),
@@ -1333,6 +1344,59 @@ let tests = (
           "1 : poly a -> poly a1 -> a -> (+ a1)",
         );
       },
+    ),
+    test_case(
+      "Law.read_back keeps postfix hole_parens_id when collapsing doubled parens",
+      `Quick,
+      () => {
+        let e = read("1 : Int((true))");
+        check(
+          string,
+          "reprinted without concave grout",
+          "1:Int(true)",
+          Law.show(Law.read_back(e)),
+        );
+      },
+    ),
+    test_case(
+      "A hole applied to parentheses is not a piece beside them", `Quick, () =>
+      List.iter(
+        [
+          ("1 : (A(()))", "1 : (A ())"),
+          ("1 : (A(Int))", "1 : (A (Int))"),
+          ("1 : a(b)", "1 : a (b)"),
+        ],
+        ~f=((applied, beside)) => {
+          let applied = read(applied);
+          /* the same pieces, without what tells that the last is a postfix */
+          let beside_it =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) =>
+                  switch (t.term) {
+                  | Parens(_) => {
+                      ...continue(t),
+                      annotation: IdTagged.IdTag.fresh(),
+                    }
+                  /* only the parentheses are changed */
+                  | _ => continue(t)
+                  },
+              applied,
+            );
+          check(
+            bool,
+            beside,
+            Law.same_read_back(applied, beside_it),
+            Printed.equal.exp(applied, beside_it),
+          );
+          check(
+            bool,
+            "itself",
+            true,
+            Printed.equal.exp(applied, Law.read_back(applied)),
+          );
+        },
+      )
     ),
     print_reads_back_test,
     Law.test(`Quick, 40),

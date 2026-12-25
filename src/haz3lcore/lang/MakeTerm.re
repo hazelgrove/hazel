@@ -258,17 +258,10 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
            Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
 
-/* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
-   sum) are a node the fallback makes up, so they follow the id rule at
-   IdTagged.derived: an id derived from the paren tile's, distinct from the
-   hole's (statics keys its info by id), printed under the paren tile's id.
-   They carry its incomplete mask under that id, so a `)` not yet typed
-   isn't printed. */
-let hole_parens_id = (paren_tile_id: Id.t): Id.t =>
-  Id.derive(~salt="hole-parens", paren_tile_id);
-
+/* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
+   mask under that tile's id, so a `)` not yet typed isn't printed. */
 let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.mk_internal([hole_parens_id(id)]),
+  ...IdTagged.IdTag.mk_internal([IdTagged.IdTag.hole_parens_id(id)]),
   incomplete: get_incomplete([id]),
 };
 
@@ -530,7 +523,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     }
       /* Only a postfix has the derived id. In `A !!! (Int)` the parens
          belong to the right operand and the operator must survive. */
-      when Id.equal(paren_id, hole_parens_id(ap_id)) =>
+      when Id.equal(paren_id, IdTagged.IdTag.hole_parens_id(ap_id)) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping.
        An argument whose `)` is still to be typed carries the parens' mask, so
