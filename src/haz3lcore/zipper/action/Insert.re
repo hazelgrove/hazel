@@ -778,21 +778,44 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* Whether the token to the right of the caret opens a form of several
- * delimiters, or is a delimiter that a form around the caret is missing. Asks
- * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
- * but of a form with no other delimiter. */
+/* Whether [t] opens a form of several delimiters, or is a delimiter that a
+ * form around the caret is missing. Asks the tile, not the token: `<=` is a
+ * leading delimiter to Form.Expansion, but of a form with no other delimiter. */
+let is_form_delimiter = (t: Tile.t, z: t): bool =>
+  switch (Tile.label(t)) {
+  | [] => false
+  | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+  | [_, _, ..._] => Tile.l_shard(t) == 0
+  };
+
+/* Whether the piece immediately on the right of an Inner caret is a form
+ * delimiter. Does not skip secondary so typing inside a comment cannot see
+ * past it. */
 let at_form_delimiter = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | None
   | Some(Grout(_) | Secondary(_) | Projector(_)) => false
-  | Some(Tile(t)) =>
-    switch (Tile.label(t)) {
-    | [] => false
-    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
-    | [_, _, ..._] => Tile.l_shard(t) == 0
-    }
+  | Some(Tile(t)) => is_form_delimiter(t, z)
   };
+
+/* Whether the nearest tile on the [d]-side of an Outer caret (past spaces and
+ * grout, for split tokens and regrouted openers) is a form delimiter. */
+let beside_form_delimiter = (d: Direction.t, z: t): bool => {
+  let rec first_tile =
+    fun
+    | [] => None
+    | [Piece.Tile(t), ..._] => Some(t)
+    | [Piece.Grout(_), ...rest] => first_tile(rest)
+    | [Piece.Secondary(w), ...rest] when !Secondary.is_comment(w) =>
+      first_tile(rest)
+    | [Piece.Secondary(_) | Piece.Projector(_), ..._] => None;
+  let pieces =
+    switch (d) {
+    | Left => List.rev(fst(z.relatives.siblings))
+    | Right => snd(z.relatives.siblings)
+    };
+  Option.exists(first_tile(pieces), ~f=t => is_form_delimiter(t, z));
+};
 
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details */
@@ -807,6 +830,11 @@ let go =
     : option(t) => {
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
+  let was_inner =
+    switch (z.caret) {
+    | Inner(_) => true
+    | Outer => false
+    };
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
   switch (z.caret) {
@@ -819,6 +847,12 @@ let go =
   | Inner(_) =>
     at_form_delimiter(z)
       ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
-  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  /* The same applies beside a token: only rescan when the placed or split
+     tile is a form delimiter (on the left, or on the right after a split). */
+  | Outer =>
+    beside_form_delimiter(Left, z)
+    || was_inner
+    && beside_form_delimiter(Right, z)
+      ? Zipper.rescan_reassemble(Left, z, ~root) : z
   };
 };

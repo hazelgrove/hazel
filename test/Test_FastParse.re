@@ -782,28 +782,30 @@ let tests = (
         check_as_whole(z, "let p = 1, b=2 in p");
       },
     ),
+    test_case(
+      "a `=` typed after a definition's `=` and deleted",
+      `Quick,
+      () => {
+        /* Same as above with the caret right after the `=` (Outer): while
+           `==` exists, `let` must not take the label's `=`. */
+        let text = "let m = {let p = 1, b=2; let d = 2} in m";
+        let z =
+          Test_TabDispatch.padding_zipper(
+            "let m = {let p =¦ 1, b=2; let d = 2} in m",
+          );
+        let z = act(type_keys(z, "="), Destruct(Local(Left, ByChar)));
+        check_as_whole(z, text);
+      },
+    ),
     typed_and_deleted(
       "programs with labels, rules and members",
       [
         "let p = 1, b=2 in p",
+        "let m = {let a = 1; let p = 1, b=2; let d = 2} in m",
         "case a | b => c | d => e end",
         "if a then b else c",
         "let m = {let a = 1; type t = Int; let b = [a, 2]; let c = (x=1, y=2)} in m",
       ],
-    ),
-    typed_and_deleted(
-      "a member with a label",
-      ["let m = {let a = 1; let p = 1, b=2; let d = 2} in m"],
-      /* An operator typed after a member's `=` makes one token with it, and
-         the `let` takes the label's `=` instead. Deleting the operator does
-         not undo that yet. */
-      ~except=(before, key) =>
-      key != "x"
-      && List.mem(
-           ["let m = {let a =", "let m = {let a = 1; let p ="],
-           before,
-           ~equal=String.equal,
-         )
     ),
   ]
   @ List.concat_map(["(1", "case 1 | _ => 3", "if true", "fun x"], ~f=opened =>
