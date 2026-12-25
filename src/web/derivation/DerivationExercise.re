@@ -622,9 +622,7 @@ module Saved = {
     jdmt: option(PersistentZipper.t),
     rule: option(Language.RuleImage.t),
   };
-  /* Entries used to hold all of `p`: other fields are passed over. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  [@sexp.allow_extra_fields]
   type t = {
     [@sexp.option]
     title: option(string),

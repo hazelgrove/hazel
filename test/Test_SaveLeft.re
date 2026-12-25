@@ -478,52 +478,6 @@ let corrections_are_seen =
     );
   });
 
-/* Entries used to hold all of an exercise. */
-let entries_of_before_are_read = () => {
-  let field = (name, value) => Sexplib.Sexp.List([Atom(name), value]);
-  let atom = s => Sexplib.Sexp.Atom(s);
-  switch (spec_of(`Code), spec_of(`Derivation)) {
-  | (Code(_), Derivation(spec)) =>
-    let old =
-      Sexplib.Sexp.List([
-        field("editors", List([])),
-        field("title", atom("T")),
-        field("hidden_bugs", List([])),
-        field("prompt", atom("P")),
-        field(
-          "point_distribution",
-          List([
-            field("test_validation", atom("1")),
-            field("mutation_testing", atom("1")),
-            field("impl_grading", atom("1")),
-          ]),
-        ),
-        field("required", atom("1")),
-        field("module_name", atom("M")),
-        field("syntax_tests", List([])),
-        field("hidden_test_hints", List([])),
-      ])
-      |> CodeExercise.persistent_state_of_sexp;
-    check(option(string), "code", Some("P"), old.prompt);
-    let old =
-      DerivationExercise.map(spec, Haz3lcore.PersistentZipper.persist)
-      |> DerivationExercise.sexp_of_persistent_state
-      |> DerivationExercise.Saved.t_of_sexp;
-    check(option(string), "derivation", Some(spec.prompt), old.prompt);
-    check(
-      int,
-      "with its trees",
-      List.length(spec.trees),
-      List.length(old.trees),
-    );
-  | (
-      Code(_) | Derivation(_) | Theorem(_),
-      Code(_) | Derivation(_) | Theorem(_),
-    ) =>
-    fail("other kinds of exercises")
-  };
-};
-
 /* A file holding everything stored, but no documentation. */
 let file_without_documentation = () => {
   let file =
@@ -1250,10 +1204,6 @@ let tests = (
       entries_hold_only_changes,
     ),
     quick("corrections of an exercise are seen", corrections_are_seen),
-    quick(
-      "entries that hold all of an exercise are read",
-      entries_of_before_are_read,
-    ),
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,
