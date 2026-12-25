@@ -5,6 +5,18 @@ let mk_translation_doc:
 let mk_translation:
   (~globals: Globals.t, ~inject: ExplainThisUpdate.update => 'a, string) =>
   (list(Util.WebUtil.Node.t), ColorSteps.t);
+/* An explanation's rendered text, with its feedback buttons when enabled,
+   and the colors of the terms it links to. */
+let mk_explanation:
+  (
+    ~globals: Globals.t,
+    ~inject: ExplainThisUpdate.update => Ui_effect.t(unit),
+    ExplainThisForm.group_id,
+    ExplainThisForm.form_id,
+    string,
+    ExplainThisModel.t
+  ) =>
+  (Util.WebUtil.Node.t, ColorSteps.t);
 let expand_arrow_style: FontMetrics.t => string;
 type doc = {
   group: ExplainThisForm.group,

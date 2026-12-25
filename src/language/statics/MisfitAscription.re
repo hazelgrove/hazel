@@ -21,15 +21,23 @@ type misfits = {
 /* What in the written type `ann` does not fit `ana`; None if ann fits. Steps
    into parentheses, lists, arrows, tuples whose entries go together, sums
    with the same constructors (order-insensitive) and matching argument
-   presence, and `rec`/`poly` (`forall`) binders (alpha-renaming ana's binder
-   to ann's and binding it abstractly), while ann and ana agree in form and at
-   most one of the parts within has more wrong with it than labels.
-   Written-side type variables and aliases, projections, signatures, proof
-   types, and forms that differ are taken whole (type application should be
-   added with #2254), and so is a projector, but for the labels in it.
-   Signatures in ann are read as the types they stand for. */
-let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
-  switch (Typ.meet(ctx, Typ.desugar_sig(ctx, ann), ana)) {
+   presence, the arguments of an application of the type function that ana
+   applies too, and `rec`, `poly` and `abs` binders (alpha-renaming ana's
+   variables to ann's and binding them abstractly), while ann and ana agree in
+   form and at most one of the parts within has more wrong with it than
+   labels. Written-side type variables and aliases, projections, signatures,
+   proof types, and forms that differ are taken whole, and so is a projector,
+   but for the labels in it. ann is read as the type it stands for in statics,
+   where a signature is a tuple type and an ill-kinded or unbound part, which
+   has a mark of its own, is unknown. With `any_kind`, ann may be a type
+   function: the callee or an argument of an application. */
+let rec misfits =
+        (~any_kind=false, ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t)
+        : option(misfits) => {
+  let ann_ty =
+    Kinding.erase_kind_errors(~any_kind, ctx, ann)
+    |> Typ.unbound_to_unknown(ctx);
+  switch (Typ.meet(ctx, ann_ty, ana)) {
   | Some(_) => None
   | None =>
     let go = (ann, ana) => misfits(ctx, ~ann, ~ana);
@@ -110,52 +118,79 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
         )
       | _ => None
       };
-    /* Step into the bodies of matching `Rec` or `Poly` binders: alpha-rename
-       ana's binder to ann's (keeping ann's ids intact), bind it abstractly
-       in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
-       Returns None (mark whole) if renaming would shadow or capture. */
+    /* Step into the bodies of two binding forms that bind as many variables:
+       ana's are renamed to ann's, whose ids are kept, all at once, as one side
+       can have the other's names in another order. ann's are bound abstractly
+       in ctx (as Typ.meet does, so Var(t) meets only itself). None, to mark
+       the whole, if that would shadow or capture, or if a variable of ana's
+       has no name in ann to be read by. */
     let shadows = name =>
       Option.is_some(Ctx.lookup_tvar(ctx, name))
       || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
-    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
-      switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
-      | (Some(ann_name), Some(ana_name)) =>
-        if (shadows(ann_name)) {
-          None;
-        } else if (TyVar.equal(ann_name, ana_name)) {
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfits(ctx, ~ann=ann_body, ~ana=ana_body);
-        } else if (List.mem(
-                     Typ.free_vars(~bound=[ana_name], ana_body),
-                     ann_name,
-                     ~equal=TyVar.equal,
-                   )) {
-          None;
-        } else {
-          let ana_body =
-            Typ.subst(Typ.temp(Var(ann_name)), ana_tp, ana_body);
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfits(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (Some(ann_name), None) =>
-        if (shadows(ann_name)
-            || List.mem(
-                 Typ.free_vars(ana_body),
-                 ann_name,
-                 ~equal=TyVar.equal,
-               )) {
-          None;
-        } else {
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfits(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (None, Some(ana_name)) =>
-        if (List.mem(Typ.free_vars(ana_body), ana_name, ~equal=TyVar.equal)) {
-          None;
-        } else {
-          misfits(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (None, None) => misfits(ctx, ~ann=ann_body, ~ana=ana_body)
+    let under_binders =
+        (~typ_kind=TypKind.Type, (ann_tp, ann_body), (ana_tp, ana_body)) => {
+      let free_in_ana = (~bound, name) =>
+        List.mem(Typ.free_vars(~bound, ana_body), name, ~equal=TyVar.equal);
+      let readable = ((ann_b, ana_b)) =>
+        switch (TPat.tyvar_of_utpat(ann_b), TPat.tyvar_of_utpat(ana_b)) {
+        | (Some(ann_name), _) =>
+          !shadows(ann_name)
+          && !free_in_ana(~bound=TPat.tyvars_of(ana_tp), ann_name)
+        | (None, Some(ana_name)) => !free_in_ana(~bound=[], ana_name)
+        | (None, None) => true
+        };
+      switch (List.zip(TPat.binders_of(ann_tp), TPat.binders_of(ana_tp))) {
+      | Ok(pairs) when List.for_all(pairs, ~f=readable) =>
+        let (names, renamed) =
+          List.filter_map(pairs, ~f=((ann_b, ana_b)) =>
+            switch (TPat.tyvar_of_utpat(ann_b), TPat.tyvar_of_utpat(ana_b)) {
+            | (Some(name), Some(_)) =>
+              Some(((Var(name): Typ.term) |> Typ.temp, ana_b))
+            | (None, _)
+            | (_, None) => None
+            }
+          )
+          |> List.unzip;
+        let ctx =
+          List.fold(TPat.binders_of(ann_tp), ~init=ctx, ~f=(ctx, tp) =>
+            switch (TPat.tyvar_of_utpat(tp)) {
+            | Some(name) =>
+              Typ.bind_named(ctx, ~name, ~typ_kind, tp, Abstract)
+            | None => ctx
+            }
+          );
+        misfits(
+          ~any_kind,
+          ctx,
+          ~ann=ann_body,
+          ~ana=Typ.subst_many(names, renamed, ana_body),
+        );
+      | Ok(_)
+      | Unequal_lengths => None
+      };
+    };
+    /* Step into the callee and the arguments of an application, as only that
+       of one type function can fail to fit by them. */
+    let in_application = (ann_fn, ann_arg) =>
+      switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
+      | TypParamAp(ana_fn, ana_arg)
+          when
+            StaticsBase.same_type_function(ctx, ann_fn, ana_fn)
+            && !TypDeferral.has_deferral(ann_arg)
+            && !TypDeferral.has_deferral(ana_arg) =>
+        let go = (ann, ana) => misfits(~any_kind=true, ctx, ~ann, ~ana);
+        switch (
+          List.map2(
+            TypDeferral.slots(ann_arg),
+            TypDeferral.slots(ana_arg),
+            ~f=go,
+          )
+        ) {
+        | Ok(parts) => within_parts([go(ann_fn, ana_fn), ...parts])
+        | Unequal_lengths => None
+        };
+      /* Only an application has arguments. */
+      | _ => None
       };
     /* The misfits of a tuple type whose labels are not those of ana, if they
        are what is wrong with it */
@@ -230,16 +265,27 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
         Option.bind(sum_args(anns, anas), ~f=pairs =>
           within_parts(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
         )
-      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body))
-      | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body)) =>
-        under_binder(ann_tp, ann_body, ana_tp, ana_body)
+      | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
+      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
+        under_binders(
+          ~typ_kind=Kinding.kind_of_typ(ctx, ann),
+          (ann_tp, ann_body),
+          (ana_tp, ana_body),
+        )
+      | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body))
+      | (TypAbs(ann_tp, ann_body), TypAbs(ana_tp, ana_body)) =>
+        under_binders((ann_tp, ann_body), (ana_tp, ana_body))
       /* Forms that differ, and written-side type variables/aliases,
          projections/extensions, signatures, and proof types, are marked
-         whole. Type application should be added with #2254. */
+         whole. A TypTuple is only ever the arguments of an application, and
+         a Deferral one of them. */
       | (
           List(_) | Arrow(_) | Sum(_) | Rec(_) | Poly(_) | Unknown(_) | Atom(_) |
           DrvQuoteTy(_) |
           Var(_) |
+          TypAbs(_) |
+          TypTuple(_) |
+          Deferral |
           Label(_) |
           ProofOf(_) |
           ProdProjection(_) |
@@ -251,6 +297,7 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
       };
     Some(Option.value_or_thunk(within, ~default=() => whole()));
   };
+};
 
 let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
   let { labels, part } =
@@ -278,7 +325,9 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
           [
             ExpectationMismatch({
               ana,
-              syn: Typ.strip_wrappers(part) |> Typ.desugar_sig(ctx),
+              syn:
+                Typ.strip_wrappers(part)
+                |> Kinding.erase_kind_errors(~any_kind=true, ctx),
               written_size:
                 switch (Typ.strip_wrappers(part).term) {
                 | Prod(entries) => Some(List.length(entries))

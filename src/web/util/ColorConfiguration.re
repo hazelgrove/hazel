@@ -512,3 +512,61 @@ let vars_of_source =
   }) {
   | _ => []
   };
+
+/* ── The committed slide's theme, without evaluating it ────────────────
+
+   Evaluating the slide takes hundreds of milliseconds in the browser, and
+   the committed one always gives the same result. That result is already
+   committed, as the stylesheet defaults in style/theme-generated.css, so the
+   file is embedded and read back. Test_ColorConfiguration checks it against
+   an evaluation of the slide, so a change that moves a color fails until
+   `make update-css-defaults` is run. */
+let vars_of_theme_css = (css: string): list((string, string)) =>
+  String.split_lines(css)
+  |> List.filter_map(~f=line =>
+       String.chop_prefix(line, ~prefix="  --")
+       |> Option.bind(~f=String.lsplit2(~on=':'))
+       |> Option.map(~f=((name, value)) =>
+            (
+              name,
+              value |> String.chop_suffix_exn(~suffix=";") |> String.strip,
+            )
+          )
+     );
+
+/* The file also carries a digest of its colors. A cached theme says which
+   digest it was computed beside (ConfigurationMode.theme_key), and one from
+   beside another is out of date: a change to how colors are computed moves
+   the committed ones too, and the test above then has the file rewritten.
+   The head script in index.html reads it under the same name. */
+let table_stamp_property = "hazel-theme-table";
+
+let table: Lazy.t(list((string, string))) =
+  lazy(vars_of_theme_css([%blob "../www/style/theme-generated.css"]));
+
+let table_stamp: Lazy.t(string) =
+  lazy(
+    List.Assoc.find_exn(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
+
+let committed_vars: Lazy.t(list((string, string))) =
+  lazy(
+    List.Assoc.remove(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
+
+let is_committed = (slide: Haz3lcore.PersistentZipper.t): bool =>
+  String.equal(slide.backup_text, source.backup_text);
+
+/* A slide's theme: from the table for the committed text, which includes a
+   user's copy that they have not changed, and evaluated otherwise. */
+let theme_of_slide =
+    (slide: Haz3lcore.PersistentZipper.t): list((string, string)) =>
+  is_committed(slide) ? Lazy.force(committed_vars) : vars_of_source(slide);
