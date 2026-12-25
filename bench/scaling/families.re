@@ -60,6 +60,18 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
+/* let x = (0, 0) in case x | (1000, 0) => 0 | (1001, 0) => 0 | (1002, ?) => 0
+   | (1003, 0) => 0 ... | _ => 0 end
+   3n rules, every third with a hole. Whether a rule is redundant does not
+   depend on those before it with a hole, and is to be asked of all of them at
+   once: of each on its own, work would grow as n^2 (#3419). */
+let rules_with_holes = (n: int): string =>
+  "let x = (0, 0) in\ncase x\n"
+  ++ repeat(3 * n, i =>
+       Printf.sprintf("| (%s, %s) => 0\n", lit(i), i mod 3 == 2 ? "?" : "0")
+     )
+  ++ "| _ => 0\nend";
+
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
    let xs : [T] = [f(1000), f(1001), ...] in xs
@@ -110,10 +122,11 @@ let labeled_tuple = (n: int): string =>
 
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
-   text. */
+   text, and ANNOTATION is written after each name. */
 let nested_called =
     (
       ~def: string => string=Fun.id,
+      ~annotation="",
       ~param="x : Int",
       ~innermost="x",
       ~body: (int, string) => string,
@@ -124,8 +137,9 @@ let nested_called =
     i == n
       ? innermost
       : Printf.sprintf(
-          "let f%d = %s in f%d(1)",
+          "let f%d%s = %s in f%d(1)",
           i,
+          annotation,
           def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
           i,
         );
@@ -169,6 +183,65 @@ let nested_labeled_parameter =
       i,
     )
   );
+
+/* Where a type with one labeled field is expected, statics looks at the type of
+   what is there before it puts it into the tuple. In these three each such
+   place holds the next, in a definition or an argument, which are ascribed that
+   type. */
+
+/* let f0 : Int -> (a=Int) = fun x -> let f1 : Int -> (a=Int) = ... in f1(1)
+   in f0(1) */
+let nested_annotated_functions =
+  nested_called(~annotation=" : Int -> (a=Int)", ~body=(_, inner) => inner);
+
+/* let y0 : (a=Int) = let y1 : (a=Int) = ... 0 ... in y1.a + 1001
+   in y0.a + 1000 */
+let nested_annotated_lets = (n: int): string =>
+  repeat(n, i => Printf.sprintf("let y%d : (a=Int) = ", i))
+  ++ "0"
+  ++ repeat(
+       n,
+       i => {
+         let i = n - 1 - i;
+         Printf.sprintf(" in y%d.a + %s", i, lit(i));
+       },
+     );
+
+/* let f : (a=Int) -> Int = fun (a=x) -> x in f(1000 + f(1001 + ... 0)) */
+let nested_labeled_arguments = (n: int): string =>
+  "let f : (a=Int) -> Int = fun (a=x) -> x in "
+  ++ repeat(n, i => Printf.sprintf("f(%s + ", lit(i)))
+  ++ "0"
+  ++ repeat(n, _ => ")");
+
+/* Each calls itself, and holds the next in the definition of a variable that is
+   ascribed a type with one label. */
+let nested_labeled_definition =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else let v : (a=Int) = 1 + (%s) in v.a + f%d(x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* let m0 : { let f : Int -> Int } = { let f(y : Int) : Int = ... + f(y - 1) }
+   in m0.f(1), where the ... holds the same for m1. The signature is a type with
+   one label too. */
+let nested_signatures = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "0"
+      : Printf.sprintf(
+          "let m%d : { let f : Int -> Int } = { let f(y : Int) : Int = if y < 1 then %s else (%s) + f(y - 1) } in m%d.f(1)",
+          i,
+          lit(i),
+          go(i + 1),
+          i,
+        );
+  go(0);
+};
 
 /* Each first defines a helper whose parameter has the function's name, which
    hides the function in the helper only. */
@@ -255,6 +328,13 @@ let all: list(t) = [
     text: sum_type_values,
     edit_after: n => lit(2 * n),
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "rules with holes",
+    text: rules_with_holes,
+    edit_after: n => lit(3 * n / 2),
+    largest: 32,
     probed: false,
   },
   {
@@ -375,6 +455,41 @@ let all: list(t) = [
   {
     name: "nested labeled parameter",
     text: nested_labeled_parameter,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested annotated functions",
+    text: nested_annotated_functions,
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested annotated lets",
+    text: nested_annotated_lets,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested labeled arguments",
+    text: nested_labeled_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested labeled definition",
+    text: nested_labeled_definition,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested signatures",
+    text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
     probed: false,

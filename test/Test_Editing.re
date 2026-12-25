@@ -314,7 +314,8 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, z());
+      let actual =
+        Printer.selected_text(~holes=convex_char, ~shown=false, z());
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
@@ -322,7 +323,7 @@ let test_copy =
 /* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
  * Printer call, trimmed the same way. */
 let copied_text = (z: Zipper.t): string =>
-  Printer.selected_text(~refractors=z.refractors.manuals, z);
+  Printer.selected_text(~refractors=z.refractors.manuals, ~shown=false, z);
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -5062,7 +5063,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         "t x = tr",
-        Printer.selected_text(~holes=convex_char, z),
+        Printer.selected_text(~holes=convex_char, ~shown=false, z),
       );
     },
   ),
@@ -5251,7 +5252,7 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = Printer.copied_segment(z);
+  let segment = Printer.copied_segment(~shown=false, z);
   let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
   let str = Zipper.trim_selected_text(~printed=segment, z, full);
   if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {

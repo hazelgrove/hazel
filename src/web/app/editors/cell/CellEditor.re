@@ -269,6 +269,7 @@ module View = {
     let editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           locked
             ? _ => Ui_effect.Ignore
