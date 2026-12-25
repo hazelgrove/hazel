@@ -970,10 +970,10 @@ let tests = (
           };
         check(
           bool,
-          "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
+          "f@<Int> shows the arity mismatch: " ++ typap_arity_text,
           true,
           in_order(
-            ["Type abstraction expects", "2", "got", "1"],
+            ["The polymorphic value takes", "2", "got", "1"],
             typap_arity_text,
           ),
         );

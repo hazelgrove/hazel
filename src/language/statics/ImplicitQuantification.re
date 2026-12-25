@@ -910,6 +910,52 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
+let example_instantiation =
+    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+  let as_written = name => TyVar.of_written(TyVar.written(name));
+  let rec arguments = (syn: Typ.t): option(string) =>
+    switch (Typ.weak_head_normalize(ctx, syn).term) {
+    | Poly(tp, _) when TPat.binds_any_number(tp) => None
+    | Poly(tp, body) =>
+      let binders = TPat.binders_of(tp);
+      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
+      let examples =
+        List.map(binders, ~f=binder =>
+          switch (TPat.tyvars_of(binder)) {
+          | [name]
+              when Option.is_some(Ctx.lookup_in_term(ctx, as_written(name))) =>
+            TyVar.written(name)
+          /* A binder has one name, or none where it is a hole. */
+          | _ => "Int"
+          }
+        );
+      let body = Typ.subst_many(unknown, binders, body);
+      let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
+      Typ.is_consistent(ctx, body, ana)
+        ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
+    /* Only a `poly` takes type arguments. */
+    | _ => None
+    };
+  let rec path = (e: Exp.t): option(string) =>
+    switch (e.term) {
+    | Var(name)
+    /* A module's name, too, is read as a constructor. */
+    | Constructor(name, _) => Some(name)
+    | Dot(e, { term: Label(label), _ }) =>
+      Option.map(path(e), ~f=e =>
+        e ++ "." ++ Token.quote_label_when_necessary(label)
+      )
+    /* Too long to repeat. */
+    | _ => None
+    };
+  let name = Option.value(path(e), ~default="e");
+  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  | Poly(_) => None
+  /* Any other type is one that an instance can have. */
+  | _ => Option.map(arguments(syn), ~f=arguments => name ++ arguments)
+  };
+};
+
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
    part of the definition, by its id, until one is entered. */
@@ -1233,8 +1279,10 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
 
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
-    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
+  /* What is bound to `f` is called `f` on the outermost abstraction only. */
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
+    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+    Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
     let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
     {

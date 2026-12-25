@@ -1708,6 +1708,17 @@ let fold_if = (condition, pieces) =>
     pieces;
   };
 
+/* Statics calls a recursive function `f+`, and applying it to a type makes that
+   `f+@<Int>`: the name without the `+`. */
+let without_fixpoint_mark = (name: string): string => {
+  let (name, type_arguments) =
+    switch (String.substr_index(name, ~pattern="@<")) {
+    | Some(i) => (String.prefix(name, i), String.drop_prefix(name, i))
+    | None => (name, "")
+    };
+  String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
+};
+
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
@@ -2467,12 +2478,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
-    let name =
-      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
-        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
-      } else {
-        name;
-      };
+    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
     let name = "<" ++ name ++ ">";
     let fun_form = [mk_form(Fun, id, [p])] @ e;
     wrap(
@@ -2501,12 +2507,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
-    let name =
-      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
-        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
-      } else {
-        name;
-      };
+    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
     let name = "<" ++ name ++ ">";
     wrap(
       exp,

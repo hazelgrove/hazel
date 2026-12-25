@@ -2133,6 +2133,59 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
+      "a polymorphic value without its type arguments: the message shows some",
+      `Quick,
+      () => {
+        let hint = src =>
+          List.filter_map(messages(src), ~f=message =>
+            String.substr_index(message, ~pattern="e.g. ")
+            |> Option.map(~f=i => String.drop_prefix(message, i))
+          );
+        List.iter(
+          [
+            ("let id : a -> a = fun x -> x in id(1)", ["e.g. id@<Int>"]),
+            ("let f(x : a, y : b) = x in f(1, true)", ["e.g. f@<Int, Int>"]),
+            (
+              "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
+              ["e.g. k@<Int>@<Int>"],
+            ),
+            (
+              "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
+              ["e.g. id@<Int>"],
+            ),
+            (
+              "module M = { let id : a -> a = fun x -> x } in M.id(1)",
+              ["e.g. M.id@<Int>"],
+            ),
+            /* for the parentheses and for what is in them */
+            (
+              "(typfun a -> fun (x : a) -> x)(1)",
+              ["e.g. e@<Int>", "e.g. e@<Int>"],
+            ),
+            /* a recursive call, and a use elsewhere */
+            (
+              "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
+              ["e.g. f@<Int>", "e.g. f@<a>"],
+            ),
+            /* no type argument helps */
+            ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
+            ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
+            (
+              "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
+              [],
+            ),
+          ],
+          ~f=((src, expected)) =>
+          check(
+            list(string),
+            src,
+            expected,
+            List.sort(hint(src), ~compare=String.compare),
+          )
+        );
+      },
+    ),
+    test_case(
       "the programs with which the rule for names was agreed on",
       `Quick,
       () => {
@@ -2166,7 +2219,7 @@ let y : O.I.T = ? in y|},
             list(string),
             src,
             [
-              "Type variable a is not bound; write the type function that binds it, e.g. typfun a -> ...",
+              "Type variable a is not bound; write typfun a -> ... to bind it",
             ],
             messages(src),
           )

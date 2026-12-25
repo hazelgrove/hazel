@@ -353,7 +353,7 @@ let tests = (
         check(
           list(string),
           "its typfun is left out",
-          ["anotfound;writethetypefunctionthatbindsit,e.g.typfuna->..."],
+          ["anotfound;writetypfuna->...tobindit"],
           said(
             "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
           ),
@@ -837,6 +837,48 @@ let g : a -> b -> ? = f in g|},
           Measured.total_rows(s_back.measured),
         );
       },
+    ),
+    test_case(
+      "a function keeps its name in the result without its inserted typfun",
+      `Quick,
+      () => {
+        let result = (~show_implicit_quantifiers, code) =>
+          H.inner_text(render_eval_result(~show_implicit_quantifiers, code));
+        List.iter(
+          [
+            {|let f : a -> a = fun x -> x in f|},
+            {|let f(x : a) = x in f|},
+            {|let f : poly a -> a -> a = fun x -> x in f|},
+            {|let f : a -> a = fun x -> f@<a>(x) in f|},
+          ],
+          ~f=code =>
+          List.iter([false, true], ~f=show_implicit_quantifiers =>
+            check(
+              bool,
+              code,
+              true,
+              String.is_substring(
+                result(~show_implicit_quantifiers, code),
+                ~substring="<f",
+              ),
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "a recursive function applied to a type has no + in its name", `Quick, () =>
+      List.iter(
+        [
+          ("f", "f"),
+          ("f+", "f"),
+          ("f+@<Int>", "f@<Int>"),
+          ("f+@<Int>@<+ A + B>", "f@<Int>@<+ A + B>"),
+          ("f@<+ A + B>", "f@<+ A + B>"),
+        ],
+        ~f=((name, shown)) =>
+        check(string, name, shown, ExpToSegment.without_fixpoint_mark(name))
+      )
     ),
     test_case(
       "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
