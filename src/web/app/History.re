@@ -121,10 +121,7 @@ module Update = {
         editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
       };
       /* This replaces the page without Editors.Update.update. */
-      Editors.Store.save_left(
-        ~from=model.current.editors,
-        current.editors,
-      );
+      Editors.Store.save_left(~from=model.current.editors, current.editors);
       let left =
         Model.{
           state: entry_state(model.current),

@@ -240,11 +240,7 @@ let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
 
 /* An export with these settings, one blank scratchpad, and no saved work for
    exercises or tutorials. */
-let import_json =
-    (
-      settings: Settings.t,
-    )
-    : string => {
+let import_json = (settings: Settings.t): string => {
   let data: Export.all = {
     settings: Settings.Store.serialize(settings),
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),

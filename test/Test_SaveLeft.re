@@ -171,7 +171,8 @@ let undo_of_a_mode_switch =
 let undo_saves_only_what_changed =
   with_clean_store(() => {
     let key = ScratchMode.Persist.slide_key("scratch", "Scratchpad 1");
-    let m = run_all(open_in(Scratch), [Editors(Scratch(AddSlide)), paste]);
+    let m =
+      run_all(open_in(Scratch), [Editors(Scratch(AddSlide)), paste]);
     HazelDB.kv_save(key, mark);
     let _: History.Model.t = run(m, undo);
     check(option(string), "as it was", Some(mark), HazelDB.kv_get(key));

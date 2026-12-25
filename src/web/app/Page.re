@@ -530,8 +530,7 @@ module Update = {
 
   /* History restores whole pages without going through update_model. Both
      paths must observe lesson changes, including leaving the Probes folder. */
-  let sync_tutorial_settings =
-      (~schedule_action: t => unit, model: Model.t) => {
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)

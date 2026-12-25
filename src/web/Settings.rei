@@ -33,8 +33,6 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
-  /* The settings with no span hovered. */
-  let without_hover: t => t;
   /* `settings`, from the undo history, with `from`'s value for each field that
      undo leaves alone; `settings` itself when none differs. An action that
      changes only such fields takes no undo step. */
