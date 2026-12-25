@@ -593,6 +593,7 @@ let equality_with =
       : option(Alphas.t(TyVar.t)) => {
     let rec head = (tp1: TPat.t, tp2: TPat.t) =>
       switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+      | _ when differs(tp1, tp2) => None
       | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
       | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
       | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
