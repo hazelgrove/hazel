@@ -83,7 +83,10 @@ let qcheck_grader_agrees_with_statics =
 let tests = (
   "SyntaxTest",
   [
-    QCheck_alcotest.to_alcotest(qcheck_grader_agrees_with_statics),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_grader_agrees_with_statics,
+    ),
     test_predicates(
       "A let's functions are found by label when the labels are reordered",
       "let (b=f, a=g) = (a=fun x -> x, b=fun x -> f(x)) in f",
