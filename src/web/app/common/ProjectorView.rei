@@ -1,4 +1,3 @@
-type visible_rows = Globals.VisibleRows.t;
 let offside_offset: int;
 module ViewCache: {
   type entry = {
@@ -45,8 +44,6 @@ module ViewCache: {
   let misses: ref(int);
   let log_frame: unit => unit;
 };
-let filter_by_visibility:
-  (option(visible_rows), list('a), 'a => (int, int)) => list('a);
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
   type projector_data = {
@@ -110,7 +107,7 @@ let all:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
-    ~visible: visible_rows=?,
+    ~visible: Globals.VisibleRows.t=?,
     list(Model.projector_data),
     list(Util.Id.t)
   ) =>

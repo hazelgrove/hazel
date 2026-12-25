@@ -153,7 +153,11 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests

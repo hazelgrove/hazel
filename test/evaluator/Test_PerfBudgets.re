@@ -428,6 +428,95 @@ let key_nodes_test = () => {
   );
 };
 
+/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
+   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
+   must hit its caches without walking or deep-comparing the unchanged list,
+   so call count does not grow between n = 50 (<1000 pieces) and n = 500
+   (>1000 pieces). */
+let caret_move_maketerm_test = () => {
+  let calls_for = (n: int): int => {
+    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+    let z = EditorWork.zipper_of(text);
+    ignore(
+      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
+    );
+    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
+    let moved =
+      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
+    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
+    let calls =
+      EditorWork.function_calls(() => {
+        ignore(
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
+            moved,
+            ~root=Exp,
+          ),
+        );
+        ignore(Haz3lcore.MakeTerm.go(seg));
+      });
+    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
+    calls;
+  };
+  let small = calls_for(50);
+  let large = calls_for(500);
+  check(
+    bool,
+    Printf.sprintf(
+      "n=500 (%d calls) stays near n=50 (%d calls)",
+      large,
+      small,
+    ),
+    true,
+    large <= small * 2,
+  );
+};
+
+/* What the page walks to find which code still waits, while an evaluation of a
+   chain of n definitions runs: over all batches of results, each part of the
+   program once, when it is finished. Walking the rest of the chain again for
+   each `let` that finished froze the page for seconds on 2,000 lines. */
+let waiting_code_test = () =>
+  List.iter(
+    [100, 200],
+    ~f=n => {
+      let (_, batches, _) =
+        Test_Evaluator_Incremental.eval_in_batches(
+          ~step_budget=100,
+          ~prev=IncrEval.empty,
+          EditorWork.statics(EditorWork.zipper_of(EditorWork.let_chain(n))).
+            term,
+        );
+      check(
+        bool,
+        Printf.sprintf("many batches for %d definitions", n),
+        true,
+        List.length(batches) >= n / 10,
+      );
+      let (walked, _) =
+        List.fold(
+          batches,
+          ~init=(0, IncrEval.empty_outbox),
+          ~f=((walked, seen), batch) => {
+            let finished = seen.completed;
+            let ids = IncrEval.newly_finished_ids(~finished, batch);
+            (
+              walked + List.length(ids),
+              IncrEval.merge_outbox(
+                IncrEval.outbox_of_completed(batch),
+                seen,
+              ),
+            );
+          },
+        );
+      within_budget(
+        Printf.sprintf("waiting code: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 13,
+        walked,
+      );
+    },
+  );
+
 let tests = (
   "PerfBudgets",
   [
@@ -448,6 +537,16 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
+    ),
+    test_case(
+      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
+      `Quick,
+      caret_move_maketerm_test,
+    ),
+    test_case(
+      "Waiting code: a batch walks only what it finished",
+      `Quick,
+      waiting_code_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

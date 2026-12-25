@@ -42,7 +42,7 @@ module Update = {
      font measurement, or before a zoom, holds stale metrics. The culling
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
+     Page.View.follow_rows to re-measure, as Page.update_model does on a
      slide or mode switch. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
