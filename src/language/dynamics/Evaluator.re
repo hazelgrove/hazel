@@ -146,8 +146,10 @@ let rec evaluate =
         f();
       },
     );
-  /* Outbox publication keys only on proper program nodes
-   * (EvalInfo.is_program_node).
+  /* What the program has here, if this is one of its expressions, evaluated in
+   * its place (EvalInfo.find_opt). */
+  let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
+  /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
    * collides with StreamCollector's own Exp.temp nodes (truncating the
    * walk so streamed results appear to go backwards) or never matches
@@ -156,13 +158,7 @@ let rec evaluate =
    * collector short-circuit. current_top_id = None ⇒ no outbox write,
    * so the last program-node publish stands until the next one. */
   let current_top_id =
-    if (in_place && EvalInfo.is_program_node(expr_id, eval_info)) {
-      Some(expr_id);
-    } else if (in_place) {
-      None;
-    } else {
-      current_top_id;
-    };
+    in_place ? Option.map(program, ~f=_ => expr_id) : current_top_id;
   let update_outbox_current = (state: EvaluatorState.t) =>
     switch (outbox, current_top_id) {
     | (Some(outbox), Some(id)) =>
@@ -433,13 +429,15 @@ let rec evaluate =
       );
     } else {
       switch (
-        IncrEval.reuse_check(
-          ~same,
-          ~prev,
-          ~reuse_map,
-          ~eval_info,
-          ~ascribed,
-          ~id=expr_id,
+        Option.bind(program, ~f=program =>
+          IncrEval.reuse_check(
+            ~same,
+            ~prev,
+            ~reuse_map,
+            ~program,
+            ~ascribed,
+            ~id=expr_id,
+          )
         )
       ) {
       | Some(entry) =>
@@ -474,7 +472,7 @@ let rec evaluate =
           );
 
         // Record incremental entry if required
-        switch (EvalInfo.find_opt(expr_id, eval_info)) {
+        switch (program) {
         | None => Trampoline.return(final_value)
         | Some({
             program_term: prev_program_term,

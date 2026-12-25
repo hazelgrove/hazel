@@ -372,7 +372,7 @@ let reuse_check =
       ~same: Equality.equality,
       ~prev: t('state),
       ~reuse_map: reuse_map,
-      ~eval_info: EvalInfo.t,
+      ~program: EvalInfo.entry,
       ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
@@ -381,20 +381,19 @@ let reuse_check =
 
   let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
-  let* info = EvalInfo.find_opt(id, eval_info);
 
   let* () =
     Option.some_if(
       equal_reuse_map(
         ~same_typ=same.typ,
         entry.prev_reuse_map,
-        restrict_to_co_ctx(reuse_map, info.co_ctx),
+        restrict_to_co_ctx(reuse_map, program.co_ctx),
       ),
       (),
     );
 
   let* () =
-    Option.some_if(same.exp(entry.prev_program_term, info.program_term), ());
+    Option.some_if(same.exp(entry.prev_program_term, program.program_term), ());
 
   let* () =
     Option.some_if(
@@ -406,7 +405,7 @@ let reuse_check =
     Option.some_if(
       EvalInfo.equal_probe_targets(
         entry.prev_probe_targets,
-        info.probe_targets,
+        program.probe_targets,
       ),
       (),
     );

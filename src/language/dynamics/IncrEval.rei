@@ -83,13 +83,15 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* The previous run's entry for an expression, if it still holds. `same` says
-   whether terms of the program are what they were. The program at an expression
-   has in it that at each expression inside, all asked about on the way to an
-   edit, and the type of a variable is asked about at each read. So `same` is
-   Equality.syntactic_with_annotations_remembering, one for each evaluation.
-   `ascribed` is the type of the ascription pushed into the expression, if one
-   was. To be asked only of an expression evaluated in its place
+/* The previous run's entry for an expression, if it still holds. `program` is
+   what the program has there now, and `ascribed` the type of the ascription
+   pushed into it, if one was. `same` says whether terms are what they were. The
+   program at an expression has in it that at each expression inside, all asked
+   about on the way to an edit, and the type of a variable is asked about at
+   each read. So `same` is Equality.syntactic_with_annotations_remembering, one
+   for each evaluation.
+
+   To be asked only of an expression evaluated in its place
    (Transition.stays_in_place): what is checked is the program there, so an
    entry must not depend on anything else, such as an argument. Evaluator
    (`in_place`) keeps to that: elsewhere no entry is recorded or reused, and
@@ -101,7 +103,7 @@ let reuse_check:
     ~same: Equality.equality,
     ~prev: t('state),
     ~reuse_map: reuse_map,
-    ~eval_info: EvalInfo.t,
+    ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
