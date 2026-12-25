@@ -1045,6 +1045,22 @@ let tests = (
       },
     ),
     test_case(
+      "Remembering equality short-circuits on physically identical expressions",
+      `Quick,
+      () => {
+        let e = parse("let x = 1 + 2 in let y = x + 3 in (x, y)");
+        let same = Language.Exp.fast_equal_with_annotations_remembering();
+        let before = Language.IdTagged.built^;
+        check(bool, "same object is equal", true, same(e, e));
+        check(
+          int,
+          "no trace walk when physically equal",
+          0,
+          Language.IdTagged.built^ - before,
+        );
+      },
+    ),
+    test_case(
       "A malformed rule compares its pieces, not only their count",
       `Quick,
       () => {
