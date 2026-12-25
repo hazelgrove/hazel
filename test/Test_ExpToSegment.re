@@ -3239,10 +3239,7 @@ let operator_hole_operand_tests = {
   /* The annotations of a hole that is an application, and of its `(…)` */
   let stranded_ap = mk => {
     let id = Id.mk();
-    IdTagged.IdTag.(
-      mk_internal([id]),
-      mk_internal([MakeTerm.hole_parens_id(id)]),
-    )
+    IdTagged.IdTag.(mk_internal([id]), mk_internal([hole_parens_id(id)]))
     |> mk;
   };
   let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
