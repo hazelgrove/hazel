@@ -47,7 +47,11 @@ let mods: t => list(modifier);
    nothing. A letter is in lower case, whatever Shift and Caps Lock make of it.
    A character that some keyboards have on Shift ("/" on a German one) needs a
    pattern for either. None if the key goes up, or if the Windows key is held,
-   which no shortcut names. */
+   which no shortcut names.
+
+   The name of a key is the browser's string, not a variant, so a match on a
+   chord cannot list them all: it ends in `| _`, for the keys that the handler
+   does not take. */
 let chord: t => option((list(modifier), string));
 /* The name of a key, with a letter in lower case. */
 let uncased: string => string;
