@@ -313,10 +313,89 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* Property: a constructor that nothing declares is marked where it stands,
+   whatever is expected there. Declared are the constructors of the sums written
+   anywhere in the program, and what the context has at the place itself: the
+   builtins' constructors, and variables such as modules. Returns the names of
+   the constructors that are neither declared nor marked. */
+let unmarked_undeclared =
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+  let declared = ref(String.Set.empty);
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sum(variants) =>
+      List.iter(variants, ~f=
+        fun
+        | Variant(name, _, _) => declared := Set.add(declared^, name)
+        | BadEntry(_) => ()
+      )
+    /* only sums declare constructors */
+    | _ => ()
+    };
+    continue(t);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_typ, exp);
+  let unmarked = ref([]);
+  let look = (~may_be_variable, name, id) =>
+    switch (Statics.Map.lookup(id, info_map)) {
+    | None => ()
+    | Some(info) =>
+      let ctx = Info.ctx_of(info);
+      /* Under an inserted label, the marks are on what the label is put on. */
+      let marks = Info.marks_of(Info.pre_labeled_info(info));
+      let is_declared =
+        Set.mem(declared^, name)
+        || Option.is_some(Ctx.lookup_ctr(ctx, name))
+        || may_be_variable
+        && Option.is_some(Ctx.lookup_var(ctx, name));
+      if (!is_declared
+          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+        unmarked := [name, ...unmarked^];
+      };
+    };
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=true, name, Exp.rep_id(e))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Language.Pat.t) => {
+    switch (p.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=false, name, Pat.rep_id(p))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(p);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_exp, ~f_pat, exp);
+  unmarked^;
+};
+
+let qcheck_undeclared_constructors_are_marked =
+  QCheck.Test.make(
+    ~name="Every constructor that nothing declares is marked where it stands",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+      check_no_violations(
+        ~violations=unmarked_undeclared,
+        ~show=Fn.id,
+        ~msg="no undeclared constructor is without a mark",
+        exp,
+      );
+      true;
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
