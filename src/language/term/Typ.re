@@ -1640,14 +1640,21 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
-let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars =
+        (
+          ~on_line: quantify=(_, p) => p,
+          ~quantify=on_line,
+          ctx: Ctx.t,
+          ty: t,
+        )
+        : t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
-    (tp, resolve_vars(~on_line, ctx, body));
+    (tp, resolve_vars(~on_line, ~quantify, ctx, body));
   };
   map_term(
     /* An expression in a type hole: it binds names, as a proof type's does. */
-    ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
+    ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
@@ -1667,9 +1674,9 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(items) =>
-          Sig(resolve_vars_in_sig(~on_line, ctx, items)) |> rewrap
+          Sig(resolve_vars_in_sig(~on_line, ~quantify, ctx, items)) |> rewrap
         | ProofOf(e) =>
-          ProofOf(resolve_vars_in_exp(~on_line, ctx, e)) |> rewrap
+          ProofOf(resolve_vars_in_exp(~quantify, ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Deferral
         | Atom(_)
@@ -1695,7 +1702,13 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (
+      ~on_line: quantify=(_, p) => p,
+      ~quantify,
+      ctx: Ctx.t,
+      tp: TPat.t,
+      def: t,
+    )
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let ctx =
@@ -1720,10 +1733,10 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (ctx, with_params(tp), resolve_vars(~on_line, def_ctx, def));
+  (ctx, with_params(tp), resolve_vars(~on_line, ~quantify, def_ctx, def));
 }
 and resolve_vars_in_sig =
-    (~on_line, ctx: Ctx.t, items: list(TermBase.Sig.t))
+    (~on_line, ~quantify, ctx: Ctx.t, items: list(TermBase.Sig.t))
     : list(TermBase.Sig.t) =>
   List.fold_map(
     items,
@@ -1732,13 +1745,14 @@ and resolve_vars_in_sig =
       let (term, rewrap) = IdTagged.unwrap(item);
       switch (term) {
       | SigType(tp, def) =>
-        let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
+        let (ctx, tp, def) =
+          resolve_vars_in_decl(~on_line, ~quantify, ctx, tp, def);
         (ctx, (SigType(tp, def): TermBase.Sig.term) |> rewrap);
       | SigLet(p) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
-            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+            ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ~quantify, ctx, ty),
             (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
         )
@@ -1747,8 +1761,8 @@ and resolve_vars_in_sig =
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
-            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+            ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ~quantify, ctx, ty),
             item,
           ),
         )
@@ -1759,13 +1773,14 @@ and resolve_vars_in_sig =
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
-   quantifies.
+   quantifies. [quantify] only tells which definitions are under a `typfun`
+   (is_under_typfun).
 
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp =
-    (~on_line, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+    (~quantify, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let scope = Ctx.type_scope(ctx);
   switch (ObjectTable.find(resolved_exps, exp)) {
   | Some((known, resolved)) when phys_equal(known, scope) => resolved
@@ -1773,11 +1788,12 @@ and resolve_vars_in_exp =
   | None =>
     let resolved =
       map_types_in_exp(
-        ~quantify=on_line,
+        ~quantify,
         {
-          f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+          f_typ: (ctx, ty) => resolve_vars(~quantify, ctx, ty),
           f_binder: (ctx, tp) => keep_written(ctx, tp),
-          f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+          f_decl: (ctx, tp, def) =>
+            resolve_vars_in_decl(~quantify, ctx, tp, def),
         },
         ctx,
         exp,
