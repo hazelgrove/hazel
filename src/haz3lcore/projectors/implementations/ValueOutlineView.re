@@ -135,76 +135,87 @@ let fold_name = (key: path): string =>
    [act] gets the head's element, which is unset once dispatch ends. */
 let head =
     (
+      ~read_only: bool,
       ~kind: string,
       ~name: option(string)=?,
       ~caret: option(string),
       ~stop: option(stop),
       ~act: option(Js.t(Dom_html.element)) => Effect.t(unit),
       parts: list(Node.t),
-    ) => {
-  let on_keydown = ({ mark, on_key, _ }: stop) =>
-    Attr.on_keydown_js_of_ocaml(evt =>
-      switch (Util.Key.mk(KeyDown, evt)) {
-      | { key: D("Enter" | " "), shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
-        let head = Js.Opt.to_option(evt##.currentTarget);
-        Option.iter(head, ~f=h => refocus(h, ~kind, mark));
-        Effect.Many([
-          on_key(),
-          act(head),
-          Effect.Stop_propagation,
-          Effect.Prevent_default,
-        ]);
-      | _ => Effect.Ignore /* the probe's */
-      }
-    );
-  span(
-    ~attrs=
-      [
-        Attr.classes(
-          ["fold-head", kind] @ (Option.is_some(name) ? ["bare"] : []),
+    ) =>
+  if (read_only) {
+    span(parts);
+  } else {
+    let on_keydown = ({ mark, on_key, _ }: stop) =>
+      Attr.on_keydown_js_of_ocaml(evt =>
+        switch (Util.Key.mk(KeyDown, evt)) {
+        | {
+            key: D("Enter" | " "),
+            shift: Up,
+            meta: Up,
+            ctrl: Up,
+            alt: Up,
+            _,
+          } =>
+          let head = Js.Opt.to_option(evt##.currentTarget);
+          Option.iter(head, ~f=h => refocus(h, ~kind, mark));
+          Effect.Many([
+            on_key(),
+            act(head),
+            Effect.Stop_propagation,
+            Effect.Prevent_default,
+          ]);
+        | _ => Effect.Ignore /* the probe's */
+        }
+      );
+    span(
+      ~attrs=
+        [
+          Attr.classes(
+            ["fold-head", kind] @ (Option.is_some(name) ? ["bare"] : []),
+          ),
+          /* Alt, Cmd, Ctrl and Shift clicks are the sample's (menu, pin, width) */
+          Attr.on_click_js_of_ocaml(e => {
+            let head = Js.Opt.to_option(e##.currentTarget);
+            Option.iter(head, ~f=focus_probe);
+            Js.to_bool(e##.altKey)
+            || Js.to_bool(e##.shiftKey)
+            || Util.Key.meta_held(e)
+            || Util.Key.ctrl_held(e)
+              ? Effect.Ignore : act(head);
+          }),
+          /* a quick second click must not reach the sample's dbl-click
+             (which toggles One/Many), nor select a word */
+          Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+          Attr.on_mousedown_js_of_ocaml(evt => {
+            let detail: int = Js.Unsafe.get(evt, "detail");
+            detail > 1 ? Effect.Prevent_default : Effect.Ignore;
+          }),
+        ]
+        @ Option.to_list(Option.map(name, ~f=Attr.create("aria-label")))
+        @ (
+          switch (stop) {
+          | Some(s) => stop_attrs(s) @ [on_keydown(s)]
+          | None => []
+          }
         ),
-        /* Alt, Cmd, Ctrl and Shift clicks are the sample's (menu, pin, width) */
-        Attr.on_click_js_of_ocaml(e => {
-          let head = Js.Opt.to_option(e##.currentTarget);
-          Option.iter(head, ~f=focus_probe);
-          Js.to_bool(e##.altKey)
-          || Js.to_bool(e##.shiftKey)
-          || Util.Key.meta_held(e)
-          || Util.Key.ctrl_held(e)
-            ? Effect.Ignore : act(head);
-        }),
-        /* a quick second click must not reach the sample's dbl-click
-           (which toggles One/Many), nor select a word */
-        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
-        Attr.on_mousedown_js_of_ocaml(evt => {
-          let detail: int = Js.Unsafe.get(evt, "detail");
-          detail > 1 ? Effect.Prevent_default : Effect.Ignore;
-        }),
-      ]
-      @ Option.to_list(Option.map(name, ~f=Attr.create("aria-label")))
-      @ (
-        switch (stop) {
-        | Some(s) => stop_attrs(s) @ [on_keydown(s)]
+      (
+        switch (caret) {
+        | Some(c) => [
+            span(
+              ~attrs=[
+                Attr.classes(["fold-caret"]),
+                Attr.create("aria-hidden", "true"),
+              ],
+              [text(c)],
+            ),
+          ]
         | None => []
         }
-      ),
-    (
-      switch (caret) {
-      | Some(c) => [
-          span(
-            ~attrs=[
-              Attr.classes(["fold-caret"]),
-              Attr.create("aria-hidden", "true"),
-            ],
-            [text(c)],
-          ),
-        ]
-      | None => []
-      }
-    )
-    @ parts,
-  );
-};
+      )
+      @ parts,
+    );
+  };
 
 let row = (nodes: list(Node.t)) =>
   div(~attrs=[Attr.classes(["fold-row"])], nodes);
@@ -215,6 +226,7 @@ let line = (l: string): Node.t =>
 
 let rec view =
         (
+          ~read_only: bool,
           ~tabbable: bool,
           ~on_key: unit => Effect.t(unit),
           ~on_fold: (path, bool) => Effect.t(unit),
@@ -223,7 +235,8 @@ let rec view =
           o: out,
         )
         : Node.t => {
-  let recur = view(~tabbable, ~on_key, ~on_fold, ~on_show, ~view_seg);
+  let recur =
+    view(~read_only, ~tabbable, ~on_key, ~on_fold, ~on_show, ~view_seg);
   let label_tok = l =>
     Option.to_list(Option.map(l, ~f=l => tok(prefix(Some(l)))));
   let suffix_tok = s => String.is_empty(s) ? [] : [tok(s)];
@@ -236,6 +249,7 @@ let rec view =
     });
   let more = (key, hidden, next) =>
     head(
+      ~read_only,
       ~kind="more",
       ~caret=None,
       ~stop=stop(path_attr(key)),
@@ -254,18 +268,21 @@ let rec view =
     let mark = path_attr(key);
     /* an unlabeled item's head is only its caret, which then always shows */
     let fold =
-      can_fold_leaf(key)
-        ? [
-          head(
-            ~kind="opener",
-            ~name=?Option.is_none(label) ? Some(fold_name(key)) : None,
-            ~caret=Some({js|▾|js}),
-            ~stop=stop(~expanded=true, mark),
-            ~act=_ => on_fold(key, false),
-            label_tok(label),
-          ),
-        ]
-        : [];
+      read_only
+        ? label_tok(label)
+        : can_fold_leaf(key)
+            ? [
+              head(
+                ~read_only,
+                ~kind="opener",
+                ~name=?Option.is_none(label) ? Some(fold_name(key)) : None,
+                ~caret=Some({js|▾|js}),
+                ~stop=stop(~expanded=true, mark),
+                ~act=_ => on_fold(key, false),
+                label_tok(label),
+              ),
+            ]
+            : [];
     div(
       ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", mark)],
       fold @ [div(~attrs=[Attr.classes(["fold-pretty"])], code)],
@@ -278,6 +295,7 @@ let rec view =
     row(
       [
         head(
+          ~read_only,
           ~kind="summary",
           ~caret=Some({js|▸|js}),
           ~stop=stop(~expanded=false, path_attr(key)),
@@ -300,6 +318,7 @@ let rec view =
       [
         row([
           head(
+            ~read_only,
             ~kind="opener",
             ~caret=Some({js|▾|js}),
             ~stop=stop(~expanded=true, mark),
@@ -318,6 +337,7 @@ let rec view =
             row(
               [
                 head(
+                  ~read_only,
                   ~kind="closer",
                   ~caret=None,
                   ~stop=None,
@@ -357,6 +377,7 @@ let rec view =
    shift-drags from it, as it does for printed samples. */
 let mk =
     (
+      ~read_only=false,
       ~tabbable,
       ~on_key,
       ~on_fold,
@@ -373,7 +394,17 @@ let mk =
          and the click needs the element that was pressed. */
       div(
         ~attrs=[Attr.classes(["code-text"])],
-        [view(~tabbable, ~on_key, ~on_fold, ~on_show, ~view_seg, outline)]
+        [
+          view(
+            ~read_only,
+            ~tabbable,
+            ~on_key,
+            ~on_fold,
+            ~on_show,
+            ~view_seg,
+            outline,
+          ),
+        ]
         @ (
           left_out == 0
             ? []

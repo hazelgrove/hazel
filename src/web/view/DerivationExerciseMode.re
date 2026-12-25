@@ -280,6 +280,12 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let cell_mode =
+      (~instructor_mode, ~scratch_mode, pos, model: Model.t)
+      : CellEditor.Update.mode =>
+    Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
+      ? Editable : ReadOnly;
+
   let update =
       (
         ~settings: Settings.t,
@@ -297,10 +303,9 @@ module Update = {
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
-        let editable =
-          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model);
+        let mode = cell_mode(~instructor_mode, ~scratch_mode, pos, model);
         switch (cell_action) {
-        | MainEditor(action) when editable =>
+        | MainEditor(_) =>
           let editor =
             DerivationExercise.main_editor_of_state(
               ~selection=pos,
@@ -309,13 +314,13 @@ module Update = {
           /* Update the cell's own model, not a fresh one: statics, dynamics
              and the context menu live there, and actions like completion,
              go-to-definition and the context menu read and write them. */
-          let* new_code_editor =
-            // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
-            |> CodeEditable.Update.update(~settings, action);
+          let* new_cell =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode,
+              cell_action,
+              CellEditor.Model.with_editor(editor, cell),
+            );
           {
             ...model,
             pos,
@@ -323,61 +328,19 @@ module Update = {
               DerivationExercise.put_main_editor(
                 ~selection=pos,
                 model.editors,
-                new_code_editor.editor,
+                new_cell.editor.editor,
               ),
             cells:
-              DerivationExercise.put_stitched(
-                pos,
-                model.cells,
-                {
-                  ...cell,
-                  editor: new_code_editor,
-                },
-              ),
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
           };
-        | MainEditor(action) =>
-          switch (CodeSelectable.Update.convert_action(action)) {
-          | Some(action) =>
-            let editor =
-              DerivationExercise.main_editor_of_state(
-                ~selection=pos,
-                model.editors,
-              );
-            let* new_editor =
-              // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-              {
-                ...cell.editor,
-                editor,
-              }
-              |> CodeSelectable.Update.update(~settings, action);
-            {
-              ...model,
-              pos,
-              editors:
-                DerivationExercise.put_main_editor(
-                  ~selection=pos,
-                  model.editors,
-                  new_editor.editor,
-                ),
-            };
-          | None => Updated.return_quiet(model)
-          }
-        | ResultAction(result_action) as action =>
-          /* `EvalResult.Update.applies_to_read_only` classifies every
-             constructor exhaustively, so any future result action must be
-             decided there; everything it rejects is invalid on a read-only
-             cell, matching CodeExerciseMode and TutorialMode. */
-          if (editable
-              || EvalResult.Update.applies_to_read_only(result_action)) {
-            let* new_cell = CellEditor.Update.update(~settings, action, cell);
-            {
-              ...model,
-              cells:
-                DerivationExercise.put_stitched(pos, model.cells, new_cell),
-            };
-          } else {
-            Updated.raise_invalid_action(model);
-          }
+        | ResultAction(_) =>
+          let* new_cell =
+            CellEditor.Update.update(~settings, ~mode, cell_action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         };
       }
     | RefreshStatics =>
@@ -427,15 +390,7 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) => CellEditor.Model.with_editor(editor, cell)
             | None => CellEditor.Model.mk(editor)
             }
           )
@@ -504,7 +459,13 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~scratch_mode=false,
+        ~selection: t,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => empty
@@ -516,6 +477,13 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(Editor(pos, a)),
             ~selection=s,
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=settings.instructor_mode,
+                ~scratch_mode,
+                pos,
+                model,
+              ),
             cell_editor,
           );
         Update.Editor(pos, a);
@@ -1000,6 +968,13 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Editor(this_pos, a)),
+        ~mode=
+          Update.cell_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+            ~scratch_mode,
+            this_pos,
+            model,
+          ),
         ~result_kind,
         ~scroll_code?,
         ~caption=
