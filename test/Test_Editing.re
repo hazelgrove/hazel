@@ -4152,7 +4152,7 @@ let wrap_selection_tests = [
       mk({|¦x|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("(")]
-      @ [Action.Unselect(None)]
+      @ [Action.Unselect]
       @ string_to_ltr_actions(" + z"),
     ~goal={|(x + z¦)|},
   ),
@@ -4882,16 +4882,6 @@ let char_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Move(Local(Right, ByChar))],
     ~goal={|hell¦o|},
   ),
-  test(
-    ~name="Unselect left from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Left))],
-    ~goal={|he¦llo|},
-  ),
-  test(
-    ~name="Unselect right from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Right))],
-    ~goal={|hell¦o|},
-  ),
   /* H. Destruct over char selections */
   test(
     ~name="Delete intra-token char selection",
@@ -5233,6 +5223,28 @@ let char_selection_tests = [
       check(testable(Fmt.string, String.equal), "text", expected, actual);
       check(Alcotest.int, "backpack empty", 0, List.length(bp));
       check(Alcotest.int, "no incomplete tiles", 0, List.length(inc));
+    },
+  ),
+  test(
+    ~name="Unselect inside a word, then type",
+    ~acts=mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect, Insert("7")],
+    ~goal={|let ab7¦x = 1 in 2|},
+  ),
+  test_case(
+    "Probe with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          mk_zipper({|let a§b¦x = 1 in 2|}),
+          [Probe(ToggleManual), Insert("7")],
+        );
+      check(
+        string,
+        "typed at the selection's end",
+        "let ab7x = 1 in 2",
+        Printer.of_segment(Zipper.unselect_and_zip(z)),
+      );
     },
   ),
 ];
@@ -6700,7 +6712,7 @@ let inner_destruct_tests = [
       mk({|abcd¦|})
       @ mv_l(1)
       @ sel_l(1)
-      @ [Insert("("), Unselect(None)]
+      @ [Insert("("), Unselect]
       @ string_to_ltr_actions("+1"),
     ~goal={|ab(c+1¦)~d|},
   ),
@@ -7527,6 +7539,105 @@ let fold_tests = [
     () => {
       let z = parse_zipper("let x = 1 in\n¦let y = 2 in\nx + y");
       check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+  test_case(
+    "Only backspace right after a fold takes the fold away",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
+      let delete = Action.Destruct(Local(Right, ByChar));
+      let left = Action.Select(Resize(Local(Left, ByChar)));
+      let folds = (name, expected, acts) =>
+        check(bool, name, expected, has_fold(perform(folded, acts)));
+      let selected = [left, left, left, left];
+      folds("cut from its edge", true, selected @ [Cut]);
+      check(
+        string,
+        "only the cut text is gone",
+        "^^fold(t)",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(folded, selected @ [Cut])),
+        ),
+      );
+      folds("delete a selection from its edge", true, selected @ [delete]);
+      folds("delete at its edge", true, mv_l(4) @ [delete]);
+      folds(
+        "backspace at its edge",
+        false,
+        mv_l(4) @ [Destruct(Local(Left, ByChar))],
+      );
+    },
+  ),
+  test_case(
+    "Backspace inside the token after a fold deletes a character of it",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦&&u"), [fold, Action.Move(End)]);
+      check(
+        string,
+        "the first & is gone",
+        "^^fold(t)&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByChar))]),
+          ),
+        ),
+      );
+      /* By word it opens the fold: it goes to the front of the token first, and
+         would otherwise delete the fold with what is in it. */
+      check(
+        string,
+        "by word, the fold's content stays",
+        "t&&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Cmd+Backspace deletes what is selected, or to the start of the line",
+    `Quick,
+    () => {
+      let to_line_start = Action.Destruct(Line(Left));
+      let after = (at, acts) =>
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(parse_zipper(at), acts)),
+        );
+      /* A hole stands where the text was, and prints as a space. */
+      check(
+        string,
+        "selected",
+        "1 +   + 4",
+        after("1 + §23¦ + 4", [to_line_start]),
+      );
+      check(
+        string,
+        "nothing selected",
+        "  + 4",
+        after("1 + 23¦ + 4", [to_line_start]),
+      );
+    },
+  ),
+  test_case(
+    "Fold with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z = parse_zipper("let a§b¦x = 1 in 2");
+      check(
+        string,
+        "typed after the fold",
+        "let ^^fold(abx)+? = 1 in 2",
+        Printer.of_segment(
+          ~holes=convex_char,
+          Zipper.unselect_and_zip(perform(z, [fold, Insert("+")])),
+        ),
+      );
     },
   ),
 ];
