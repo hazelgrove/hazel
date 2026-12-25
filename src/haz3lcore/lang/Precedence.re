@@ -76,23 +76,29 @@ let and_ = 32 |> right_associative;
 // true && _____
 // _____ || false
 let or_ = 33 |> right_associative;
+// false || _____
+// _____ ==> false
 
-// Derivation Mode Only
+// Material implication `==>` (also used in Derivation Mode)
 // A /\ B \/ C ==> D
 // ((A /\ B) \/ C) ==> D
-let impl = 34;
-// false || _____
-let concave_grout = 34;
+// a || b ==> c || d parses as (a || b) ==> (c || d);
+// a ==> b ==> c parses as a ==> (b ==> c)
+let impl = 34 |> right_associative;
+// false ==> _____
+/* Strictly looser than every binary operator (including `impl`), so
+   `a ==> b ⧖ c` groups as `(a ==> b) ⧖ c`, matching Parser.mly. */
+let concave_grout = 35;
 
 // ===== SEMICOLON (tightest structural form) =====
 // Sequences naturally extend into bodies of let/fun/if/case
 // _____ ; ()
-let semi = 35 |> right_associative;
+let semi = 36 |> right_associative;
 // () ; _____
 
 // ===== STRUCTURAL FORMS =====
-let if_ = 36;
-let fun_ = 37;
+let if_ = 37;
+let fun_ = 38;
 // fun x -> _____
 
 let lab = 39;
@@ -178,6 +184,7 @@ let of_bin_op: Language.Operators.op_bin => t =
     switch (op) {
     | And => and_
     | Or => or_
+    | Implies => impl
     }
   | String(op) =>
     switch (op) {

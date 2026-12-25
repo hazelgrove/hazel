@@ -324,7 +324,7 @@ let concave_marker_equivalent_test = (name: string, actual: string) =>
 let h = "\xe2\xa7\x96";
 let concave_marker_tests = [
   /* Exp: looser than every operator, tighter than `;` and the
-     structural bodies (Precedence.concave_grout = 34) */
+     structural bodies (Precedence.concave_grout = 35) */
   concave_marker_equivalent_test(
     "exp: among operators",
     "1 + 2 " ++ h ++ " 3 * 4",
@@ -332,6 +332,10 @@ let concave_marker_tests = [
   concave_marker_equivalent_test(
     "exp: after ||",
     "true || false " ++ h ++ " true",
+  ),
+  concave_marker_equivalent_test(
+    "exp: after ==>",
+    "false ==> true " ++ h ++ " 1",
   ),
   concave_marker_equivalent_test("exp: seq absorbs", "1; 2 " ++ h ++ " 3"),
   concave_marker_equivalent_test(
@@ -604,6 +608,52 @@ let tests =
         "bin_op",
         bin_op(Int(Plus), int(4), int(5)),
         "4 + 5",
+      ),
+      full_parser_test(
+        "Implies right-associative",
+        bin_op(
+          Bool(Implies),
+          var("a"),
+          bin_op(Bool(Implies), var("b"), var("c")),
+        ),
+        "a ==> b ==> c",
+      ),
+      full_parser_test(
+        "Implies left-nested",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Implies), var("a"), var("b")),
+          var("c"),
+        ),
+        "(a ==> b) ==> c",
+      ),
+      full_parser_test(
+        "Implies looser than ||",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Or), var("a"), var("b")),
+          bin_op(Bool(Or), var("c"), var("d")),
+        ),
+        "a || b ==> c || d",
+      ),
+      full_parser_test(
+        "Implies looser than ==",
+        bin_op(
+          Bool(Implies),
+          bin_op(Poly(Equals), var("a"), var("b")),
+          bin_op(Poly(Equals), var("c"), var("d")),
+        ),
+        "a == b ==> c == d",
+      ),
+      full_parser_test(
+        "Implies tighter than ; (left)",
+        seq(bin_op(Bool(Implies), var("a"), var("b")), var("c")),
+        "a ==> b; c",
+      ),
+      full_parser_test(
+        "Implies tighter than ; (right)",
+        seq(var("a"), bin_op(Bool(Implies), var("b"), var("c"))),
+        "a; b ==> c",
       ),
       full_parser_test(
         "Let",
