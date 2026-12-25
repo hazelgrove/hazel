@@ -453,16 +453,17 @@ let g : a -> b -> ? = f in g|},
           ["poly b ->"],
           {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
         );
+        /* A module's type function is shown by its path, with all its arguments. */
         shows(
           "a variable dropped by a module's alias",
           ~of_="g",
-          ["poly a ->"],
+          [],
           {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
         );
         shows(
           "a variable dropped by a signature's alias",
           ~of_="g",
-          ["poly a ->"],
+          [],
           {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
         );
         shows(
@@ -474,7 +475,7 @@ let g : a -> b -> ? = f in g|},
         shows(
           "variables reordered by a module's alias",
           ~of_="g",
-          ["poly a, b ->"],
+          [],
           {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
         );
         shows(

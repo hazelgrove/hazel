@@ -193,10 +193,11 @@ let tests = (
         () => ignore(Exp.fast_equal_with_annotations(elab, other): bool);
       },
     ),
-    /* The value is the only thing that has its types built again. */
+    /* The value is the only thing that has its types built again. A type is
+       another object where another name of it is known. */
     takes_each_once(
       "Evaluation",
-      ~objects=3,
+      ~objects=4,
       exp => {
         let evaluation = evaluation(exp);
         () => ignore(evaluation());

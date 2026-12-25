@@ -580,26 +580,30 @@ f@<Bool>(3)|},
     /* Built by hand: the parser does not put an annotation inside a broken
        pattern. */
     test_case(
-      "A broken binder's written annotation does not reach a type application",
+      "A type application reaches a broken binder's written annotation",
       `Quick,
       () => {
         open Language.IdTagged.FreshGrammar;
-        let annotated =
-          Pat.asc(
-            Pat.var("x"),
-            Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), Typ.var("T")))]),
-          );
-        let body =
+        let body = ty => {
+          let annotated =
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), ty))]),
+            );
           Exp.let_(
             Pat.multi_hole([Language.Grammar.Pat(annotated)]),
             Exp.int(2),
             Exp.int(1),
           );
+        };
         evaluation_test(
-          "the broken binder matches anything",
-          parse_exp("1"),
+          "the broken binder is not decided",
+          elaborate(body(Typ.int())),
           elaborate(
-            Exp.typ_ap(Exp.typ_fun(TPat.var("T"), body, None), Typ.int()),
+            Exp.typ_ap(
+              Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+              Typ.int(),
+            ),
           ),
         );
       },

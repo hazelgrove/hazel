@@ -578,11 +578,24 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
 
 /* An expression's types, each in the scope of the types and values the
    expression itself binds around it (such as a `typfun` or the items of a
-   module value). */
-let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+   module value). A type that many of its places hold is gone through once where
+   the names in scope are the same, and stays one object. */
+let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  let called_in = ObjectTable.create();
+  let called_in_none = ObjectTable.create();
+  let f_typ = (ctx, ty) => {
+    let table =
+      switch (Ctx.type_scope(ctx)) {
+      /* No object, so no key. */
+      | [] => called_in_none
+      | [_, ..._] as scope =>
+        ObjectTable.find_or_add(called_in, scope, ObjectTable.create)
+      };
+    ObjectTable.find_or_add(table, ty, () => called_here(ctx, ty));
+  };
   Typ.map_types_in_exp(
     {
-      f_typ: called_here,
+      f_typ,
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (ctx, tp, def) => {
         let (head, params) = Typ.head_and_params(tp);
@@ -593,6 +606,7 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
     ctx,
     exp,
   );
+};
 
 let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>
   TermBase.Any.map_term(

@@ -312,9 +312,11 @@ module Map = {
     | _ => None
     };
 
+  /* Of a type as written, or as closed */
   let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
     switch (lookup_typ(Typ.rep_id(ty), m)) {
-    | Some({ user_term, typ_kind, _ }) when phys_equal(user_term, ty) =>
+    | Some({ user_term, ty: closed, typ_kind, _ })
+        when phys_equal(user_term, ty) || phys_equal(closed, ty) =>
       Some(typ_kind)
     | Some(_)
     | None => None

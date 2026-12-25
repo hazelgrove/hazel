@@ -3100,7 +3100,7 @@ let written_apart_by =
               past_ctrs(
                 ~f_exp,
                 ~f_tpat=(continue, tp) => continue(tp),
-                (continue, ty) => {
+                if_vars((continue, ty) => {
                   let members =
                     List.filter(member_heads(ty), ~f=x =>
                       List.exists(vars, ~f=written_alike(x))
@@ -3113,7 +3113,7 @@ let written_apart_by =
                       @ found^;
                   };
                   continue(ty);
-                },
+                }),
               ),
             ~f_tpat=(continue, tp) => continue(tp),
             x,
@@ -4965,6 +4965,14 @@ let leave_scope =
         List.mem(escaping, root, ~equal=TyVar.equal)
         && !List.mem(keep, root, ~equal=TyVar.equal)
       );
+    let leaves = path =>
+      switch (term_of(path)) {
+      | ProdProjection(_) =>
+        escapes(path) && escapes(canonical_path(inner, path))
+      /* No other form is a path. */
+      | _ => false
+      };
+    let is_applied_there = ty => leaves(fst(head_and_args(ty)));
     let visits = TypWalk.visits();
     let rec go = ty =>
       map_term(
@@ -4976,6 +4984,11 @@ let leave_scope =
               () => {
                 let ty = map_names(~f=go, ty);
                 switch (term_of(ty)) {
+                /* What a type function gives, and not its definition applied: that
+                   would hold the definitions of all that it mentions. */
+                | TypParamAp(_) when is_applied_there(ty) =>
+                  let given = weak_head_normalize(inner, ty);
+                  is_applied_there(given) ? continue(ty) : go(given);
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = canonical_path(inner, ty);
                   escapes(canonical)

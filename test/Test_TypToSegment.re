@@ -739,7 +739,8 @@ let applied_tests = [
             implicit_poly(
               typ("{ type F(b) = (b, b); let x : F(a); let y : F(a) }"),
             ),
-            "{ type F(b) = (b, b); let x:F(a); let y:F(a) }",
+            /* Without the `poly` each line would have one of its own. */
+            "poly a -> { type F(b) = (b, b); let x:F(a); let y:F(a) }",
             "poly a -> { type F(b) = (b, b); let x:F(a); let y:F(a) }",
           ),
           /* What a type prints as decides what is outermost in it. */

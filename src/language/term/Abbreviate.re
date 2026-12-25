@@ -547,10 +547,16 @@ let rec abbreviate_items =
     [elided()];
   };
 
-/* The items of a module or a signature, `{ a; b }`. None where there is no room
-   for one. */
+/* The items of a module or a signature, `{ a; b }`, with one `…` for all those
+   next to each other of which nothing is left. None where there is no room for
+   one. */
 let abbreviate_braced =
-    (~elided: unit => 'a, abbreviate: 'a => 'a, items: list('a))
+    (
+      ~elided: unit => 'a,
+      ~is_elided: 'a => bool,
+      abbreviate: 'a => 'a,
+      items: list('a),
+    )
     : option(list('a)) =>
   switch (items) {
   | [] =>
@@ -559,7 +565,10 @@ let abbreviate_braced =
   | [_, ..._] when available^ < 6 => None
   | [_, ..._] =>
     available := available^ - 4; /* "{ " " }" */
-    Some(abbreviate_items(~sep=2, ~elided, abbreviate, items));
+    abbreviate_items(~sep=2, ~elided, abbreviate, items)
+    |> List.group(~break=(x, y) => !(is_elided(x) && is_elided(y)))
+    |> List.map(~f=List.hd_exn)
+    |> Option.some;
   };
 
 let indet_term: Exp.term = Invalid("?");
@@ -1250,7 +1259,15 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       | Module(items) =>
         let items = Exp.module_items_as_written(items);
         let elided = () => Mod.fresh(Invalid(flat_ellipses));
-        switch (abbreviate_braced(~elided, abbreviate_mod_item, items)) {
+        let is_elided = (item: Mod.t) =>
+          switch (item.term) {
+          | Invalid(s) => String.equal(s, flat_ellipses)
+          /* It says something of the item. */
+          | _ => false
+          };
+        switch (
+          abbreviate_braced(~elided, ~is_elided, abbreviate_mod_item, items)
+        ) {
         | Some(items) => Module(items)
         | None =>
           available := available^ - ellipsis_cost;
@@ -1607,6 +1624,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 3) {
+          available := available^ - 3;
           Var("…:…");
         } else {
           available := available^ - 1; // ":"
@@ -1930,8 +1948,19 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         }
       | Sig(s) =>
         let elided = () => Sig.fresh(Invalid(flat_ellipses));
+        let is_elided = (item: Sig.t) =>
+          switch (item.term) {
+          | Invalid(s) => String.equal(s, flat_ellipses)
+          /* It says something of the item. */
+          | _ => false
+          };
         switch (
-          abbreviate_braced(~elided, abbreviate_sig_item, Sig.items(s))
+          abbreviate_braced(
+            ~elided,
+            ~is_elided,
+            abbreviate_sig_item,
+            Sig.items(s),
+          )
         ) {
         | Some(items) =>
           Sig(

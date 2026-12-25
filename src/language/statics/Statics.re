@@ -5876,8 +5876,9 @@ and resolved_utyp_to_info_map_once =
   /* What a part of the type as written is, for a message about it. */
   let shape = (m, ty) => MatchedTyp.head(ctx, judged(m, ty));
   let path_sig = (m, ty) => Typ.path_sig(ctx, judged(m, ty));
-  /* The kind of this type, from those recorded in [m] of its parts. */
-  let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
+  /* The kind of [ty], this type closed, from those recorded in [m] of its
+     parts. */
+  let kind = (m, ty) => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, ty);
   let ids = Typ.info_ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
   let names_type = name =>
@@ -6276,7 +6277,7 @@ and resolved_utyp_to_info_map_once =
         ~utyp=utyp,
         ~co_ctx: CoCtx.t,
         ~ty: Typ.t,
-        ~typ_kind=kind(m),
+        ~typ_kind=kind(m, ty),
         ~marks: list(Mark.t),
         ~message: option(Message.t),
         ~warnings=[],
@@ -6319,7 +6320,7 @@ and resolved_utyp_to_info_map_once =
         ~expects=expects,
         ~co_ctx,
         ~ty: Typ.t,
-        ~typ_kind=kind(m),
+        ~typ_kind=kind(m, ty),
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
@@ -6732,7 +6733,7 @@ and resolved_utyp_to_info_map_once =
     /* The kind of the body, whatever is expected here: the `rec` is marked
        if it is not the kind it should have, and its body is not again. Its
        variable has it too, so it is found before the body is gone through. */
-    let typ_kind = kind(m);
+    let typ_kind = kind(m, ty);
     let ctx_body =
       switch (TPat.tyvar_of_utpat(utpat)) {
       | Some(name) =>

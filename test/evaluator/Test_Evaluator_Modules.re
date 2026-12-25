@@ -66,24 +66,27 @@ let test_bare_expression =
     parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
-/* A hole binder may still bind any member, as a hole item may be one. */
+/* A hole binder may still bind any member, as a hole item may be one, and what it
+   is to match stays undecided, as at a `let`. */
 let test_hole_binder =
   test_case(
-    "A hole binder that has run is a hole item",
+    "A module waits at a hole binder",
     `Quick,
     () => {
-      let sig_ = "{ let x : Int; let y : Int }";
       List.iter(
         ~f=
           ((expected, program)) =>
             parse_and_evaluate_test(expected, program),
         [
-          ("{ let x = 1; ? }", "{ let x = 1; let ? = 2 }"),
-          ("{ let x = 1; ? }", "{ let (x, ?) = (1, 2) }"),
-          ("{ let x = 1; ? }", "{ let x = 1; module ? = { let z = 2 } }"),
+          ("{ let x = 1; let ? = 2 }", "{ let x = 1; let ? = 1 + 1 }"),
+          ("{ let (x, ?) = (1, 2) }", "{ let (x, ?) = (1, 1 + 1) }"),
+          (
+            "{ let x = 1; let ? = { let z = 2 }; let y = 1 + 1 }",
+            "{ let x = 1; module ? = { let z = 1 + 1 }; let y = 1 + 1 }",
+          ),
           ("{ let x = 1; ? }", "{ let x = 1; type (?) = Int }"),
           ("{ let x = 1; ? }", "{ let x = 1; type ?(a) = Int }"),
-          ("1", "let m : " ++ sig_ ++ " = { let x = 1; let ? = 2 } in m.x"),
+          ("1", "{ let x = 1; let ? = 2 }.x"),
         ],
       );
       let waited =

@@ -825,9 +825,6 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
-  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
-    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -4274,6 +4271,21 @@ let exp_with_types_cut = (~settings: Settings.t, exp: Exp.t): Exp.t =>
   settings.cut_types
     ? Exp.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), exp) : exp;
 
+/* Without the casts of constructors that say nothing new, as one to its own type
+   (StaticsBase.ascribe_constructor) does. The types are compared before they are
+   called by the names in scope. */
+let unless_idle = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Asc(inner, t) when Ascriptions.says_nothing_new(inner, t) =>
+    continue(inner)
+  /* Any other form is shown. */
+  | _ => continue(e)
+  };
+let exp_without_idle_casts = (~settings: Settings.t, exp: Exp.t): Exp.t =>
+  settings.show_ascriptions ? Exp.map_term(~f_exp=unless_idle, exp) : exp;
+let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
+  settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
+
 let exp_to_segment =
     (
       ~already_paren=false,
@@ -4287,6 +4299,7 @@ let exp_to_segment =
       ? exp : ImplicitQuantification.strip_exp(exp);
   let exp =
     exp
+    |> exp_without_idle_casts(~settings)
     |> Naming.exp(ctx)
     |> exp_with_types_cut(~settings)
     |> Exp.written_apart
@@ -4316,6 +4329,7 @@ let any_to_segment =
       ? any : ImplicitQuantification.strip_any(any);
   let any =
     any
+    |> any_without_idle_casts(~settings)
     |> Naming.any(ctx)
     |> any_with_types_cut(~settings)
     |> Any.written_apart

@@ -89,7 +89,7 @@ type names = {
   tvars_in_term: TyVarMap.t(tvar_entry),
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
   /* The types and values written as a name, all of them, the newest first: what a
-     path may start at. */
+     path may start at. A type is also at what a term calls it. */
   roots: Maps.StringMap.t(list(entry)),
   /* These entries from the newest on that a type can name (see the function
      below). */
@@ -234,12 +234,19 @@ let add_name = (entry: entry, names: names): names => {
       ...names,
       terms: Maps.StringMap.set(names.terms, ~key=written, ~data),
     };
-  | TVarEntry(v) => {
-      ...add_root(v.name, entry, names),
+  | TVarEntry(v) =>
+    let called =
+      String.equal(TyVar.written(v.name), TyVar.written(v.in_term))
+        ? [v.name] : [v.name, v.in_term];
+    {
+      ...
+        List.fold(called, ~init=names, ~f=(names, x) =>
+          add_root(x, entry, names)
+        ),
       tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
-    }
+    };
   | LivelitEntry(l) => {
       ...names,
       livelits: Maps.StringMap.set(names.livelits, ~key=l.name, ~data=l),

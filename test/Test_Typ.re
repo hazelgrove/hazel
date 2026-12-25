@@ -1249,7 +1249,8 @@ let bind_tvar_tests = {
               VarEntry({
                 name: TyVar.of_written("x"),
                 id: Id.mk(),
-                typ: var(t1),
+                /* A module's would be in the types' scope. */
+                typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
                 stands_for: None,
               }),

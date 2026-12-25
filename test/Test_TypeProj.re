@@ -93,7 +93,7 @@ let tests = (
     ),
     shows(
       "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
-      "⇒(?, Int)",
+      "⇒M.Pair(?)",
     ),
     shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
@@ -123,7 +123,7 @@ let tests = (
     shows(
       ~utility=ProjectorInfo.utility_hidden,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
-      "⇒poly a -> Int -> Int",
+      "⇒M.Const(Int, a) -> Int",
     ),
   ],
 );

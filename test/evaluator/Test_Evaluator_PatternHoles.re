@@ -157,17 +157,17 @@ let programs: list((string, string, option(string))) = [
   (
     "module hole",
     "module ? = { let x = 2 } in 5 * 6",
-    Some("let ? = (x=2) in 5 * 6"),
+    Some("let ? = { let x = 2 } in 5 * 6"),
   ),
   (
     "module hole beside shadowed module",
     "module m = { let x = 1 } in module ? = { let x = 2 } in m.x",
-    Some("let ? = (x=2) in (x=1).x"),
+    Some("let ? = { let x = 2 } in { let x = 1 }.x"),
   ),
   (
     "module hole inside module",
     "{ module ? = { let x = 1 }; let y = 2 }",
-    Some("let ? = (x=1) in let y = 2 in (y=y)"),
+    Some("{ let ? = { let x = 1 }; let y = 2 }"),
   ),
 ];
 

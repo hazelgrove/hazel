@@ -1056,12 +1056,12 @@ let wide_modules = {
     (
       "a name that is a hole",
       "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
-      Runs("?:Int"),
+      Runs("({ let h = 1; let ? = 2 }:{ let x:Int }).x"),
     ),
     (
       "a name that is a hole, and nothing left out",
       "let a : { let x : Int } = { let ? = 2 } in a.x",
-      Runs("?:Int"),
+      Runs("({ let ? = 2 }:{ let x:Int }).x"),
     ),
     (
       "a module inside with a wider signature, in an argument",
