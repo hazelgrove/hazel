@@ -3245,7 +3245,14 @@ and uexp_to_info_map_core =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' =
-        binder_info(~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))), p);
+        binder_info(
+          ~ana=
+            ImplicitQuantification.resolve_written(
+              ctx,
+              Typ.fresh(ProofOf(e1)),
+            ),
+          p,
+        );
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -3312,7 +3319,8 @@ and uexp_to_info_map_core =
       let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
+        ~elab_syn_ty=
+          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,
@@ -3708,7 +3716,7 @@ and uexp_to_info_map_core =
           MPat(mp),
           m,
         );
-      let pat = ModuleHelpers.mpat_to_pat(mp);
+      let pat = MPat.to_pat(mp);
       let expanded =
         IdTagged.fast_copy(
           Exp.rep_id(uexp),

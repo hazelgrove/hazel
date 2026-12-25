@@ -66,21 +66,6 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | Var(_) => CoCtx.empty
   };
 
-let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
-  switch (mp.term) {
-  | Var(name) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
-  | Asc(inner, typ) =>
-    IdTagged.fast_copy(
-      MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), typ)),
-    )
-  | EmptyHole => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(EmptyHole))
-  | Invalid(s) =>
-    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Invalid(s)))
-  | MultiHole(tms) =>
-    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(MultiHole(tms)))
-  };
-
 let single_bound_var = (p: Pat.t): option(Var.t) =>
   Pat.only_binding(p) |> Option.map(~f=(b: Binding.t) => b.name);
 
@@ -164,7 +149,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
                }
              );
         | ModuleMod(mp, _) =>
-          let pat = mpat_to_pat(mp);
+          let pat = MPat.to_pat(mp);
           MPat.names(mp)
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
@@ -258,7 +243,7 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
 let module_ana =
     (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
   switch (
-    fst(ImplicitQuantification.quantify_pat(~ctx, mpat_to_pat(mp))).term
+    fst(ImplicitQuantification.quantify_pat(~ctx, MPat.to_pat(mp))).term
   ) {
   | Asc(_, signature) =>
     ImplicitQuantification.resolve_written(ctx, signature)
@@ -334,15 +319,7 @@ let rec collect_type_exports =
              /* A later item may name the module, as a value too. */
              let ctx =
                List.fold(MPat.names(mp), ~init=ctx, ~f=(ctx, name) =>
-                 Ctx.extend(
-                   ctx,
-                   VarEntry({
-                     name,
-                     id: MPat.rep_id(mp),
-                     typ: Typ.temp(Unknown(Internal)),
-                     custom_statics: None,
-                   }),
-                 )
+                 Typ.bind_module_value(ctx, name, MPat.rep_id(mp))
                );
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
@@ -381,70 +358,13 @@ let rec collect_type_exports =
    for a module's item. */
 and definition_type_exports =
     (ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): option(Typ.t) => {
-  let exports_of = name =>
-    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
-    | Some(Singleton(exports_ty)) => Some(exports_ty)
-    | Some(Abstract | Called(_))
-    | None => None
-    };
-  switch (Exp.strip_wrappers(def).term) {
-  /* Under an implicit `typfun`, a module literal exports no type aliases,
-     just as under an explicit one. */
-  | Module(_) when ImplicitQuantification.quantifies_module(~ctx, ~ana, def) =>
-    None
-  | Module(items) =>
+  let under_typfun =
+    lazy(ImplicitQuantification.quantifies_module(~ctx, ~ana, def));
+  switch (Typ.module_types(ctx, ~under_typfun, def)) {
+  | Some(Items(items)) =>
     collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
-  | Var(name) => exports_of(name)
-  /* A capitalized name is a module only where it stands for a variable; a
-     constructor may share its name with a type. */
-  | Constructor(name, _) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable(_)) => exports_of(name)
-    | Some(Constructor(_))
-    | None => None
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | ModuleExp(_) => None
+  | Some(Types_of(exports_ty)) => Some(exports_ty)
+  | None => None
   };
 };
 
@@ -529,7 +449,7 @@ let wrap_item =
   | ModuleMod(mp, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(modlet_pat(ana_labels, mpat_to_pat(mp)), def, body)),
+      Exp.fresh(Let(modlet_pat(ana_labels, MPat.to_pat(mp)), def, body)),
     )
   | EmptyHole =>
     let e: Exp.t =
@@ -658,7 +578,7 @@ let rec module_elab =
 /* Strip the module pattern's signature, keeping the definition checked
    by Let. Its expected type may include an implicit quantifier.
    Statics expands a module binding to a `Let` whose pattern is a name, `_`
-   or either annotated (mpat_to_pat), so it elaborates to a `Let`, or to one
+   or either annotated (MPat.to_pat), so it elaborates to a `Let`, or to one
    that Statics' `add` ascribed because its body's type is not the expected
    one: in `module B = … in true` against an outer `B.T`, the body was
    checked where `B` is the inner module. */

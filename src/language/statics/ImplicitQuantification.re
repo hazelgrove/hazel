@@ -798,15 +798,10 @@ let expected_typfun =
     : option((TPat.t, Typ.t, chain)) =>
   switch (MatchedTyp.poly_pair(ctx, ana)) {
   | Some((Some(tp), body)) =>
-    let names = TPat.tyvars_of(tp);
-    let named =
-      List.length(names) == List.length(TPat.binders_of(tp))
-      && !List.contains_dup(names, ~compare=TyVar.compare)
-      && !List.exists(names, ~f=Ctx.is_base_typ);
     let binder = recursive_binder(ctx, ana);
     let unfolds_again =
       Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
-    named && !Typ.is_syn(body) && !unfolds_again
+    Typ.puts_under_typfun(tp, body) && !unfolds_again
       ? Some((
           tp,
           body,

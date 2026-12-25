@@ -282,5 +282,79 @@ let tests = (
         );
       },
     ),
+    /* The definition of `n` gives it no type in each of these, so `z` has the
+       type `n` that is declared above, and the two propositions differ. */
+    test_case(
+      "a name in a proof_of is a module's type only where statics gives it one",
+      `Quick,
+      () => {
+        let mismatches = (~above="", binding) => {
+          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+          above
+          ++ "type n = Int in let p : "
+          ++ p
+          ++ " = ? in type n = Bool in (p : "
+          ++ p
+          ++ ")"
+          |> parse_exp
+          |> statics
+          |> Test_Statics_Prelude.errors
+          |> List.length;
+        };
+        let check_each = (what, expected) =>
+          List.iter(~f=((above, binding)) =>
+            check(
+              int,
+              what ++ ": " ++ above ++ binding,
+              expected,
+              mismatches(~above, binding),
+            )
+          );
+        check_each(
+          "a value alone",
+          1,
+          [
+            ("", "let n = 1"),
+            /* M is a constructor there. */
+            (
+              "module M = { type T = Int } in type S = + M + B in ",
+              "let n = M",
+            ),
+            (
+              "",
+              "module M = { type T = Int } in type S = + M + B in let n = M",
+            ),
+            (
+              "type S = + M + B in ",
+              "module M = { type T = Int } in type U = S in let n = M",
+            ),
+            /* The module is under a `typfun`. */
+            (
+              "",
+              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+            ),
+            (
+              "",
+              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+            ),
+          ],
+        );
+        check_each(
+          "a type too",
+          0,
+          [
+            ("", "let n = { type T = Bool; let x = 1 }"),
+            (
+              "type S = + M + B in ",
+              "module M = { type T = Bool } in let n = M",
+            ),
+            (
+              "",
+              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+            ),
+          ],
+        );
+      },
+    ),
   ],
 );

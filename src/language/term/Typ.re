@@ -1171,47 +1171,76 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   | MultiHole(_) => (tp, [])
   };
 
-/* The one name a module can be given by a pattern, and where: what statics
-   binds a module's types to (ModuleHelpers.single_bound_var). */
-let module_name = (p: Pat.t): option((Var.t, Id.t)) =>
-  Pat.only_binding(p)
-  |> Option.map(~f=({ name, id }: Binding.t) => (name, id));
-let rec module_name_of_mpat = (mp: TermBase.MPat.t): option((Var.t, Id.t)) =>
-  switch (mp.term) {
-  | Var(name) => Some((name, IdTagged.rep_id(mp)))
-  | Asc(mp, _) => module_name_of_mpat(mp)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => None
+let rec is_syn = (ty: t): bool =>
+  switch (ty |> term_of) {
+  | Parens(x)
+  | Projector(_, x) => is_syn(x)
+  | Unknown(SynSwitch) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Deferral
+  | Label(_)
+  | Var(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
   };
 
-/* Whether statics binds a type to the name of a module defined by [def], for
-   its type items to be taken from: it is written out with some, or is another
-   name of such a module. */
-let rec has_type_items = (ctx: Ctx.t, def: TermBase.Exp.t): bool =>
+/* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
+   each binder can be named, and the body says something. */
+let puts_under_typfun = (tp: TPat.t, body: t): bool => {
+  let names = TPat.tyvars_of(tp);
+  List.length(names) == List.length(TPat.binders_of(tp))
+  && !List.contains_dup(names, ~compare=TyVar.compare)
+  && !List.exists(names, ~f=Ctx.is_base_typ)
+  && !is_syn(body);
+};
+
+/* Where the types come from that a definition gives the name it is bound to. */
+type module_types =
+  /* A module written out, whose items may declare some. */
+  | Items(list(TermBase.Mod.t))
+  /* Another name of a module, with its types. */
+  | Types_of(t);
+
+/* The one rule for when the name of a definition [def] is a type besides a
+   value: statics asks it for the type (ModuleHelpers.definition_type_exports),
+   and the types in an expression that is part of a type are named by it
+   (map_types_in_exp). [under_typfun]: whether a module written out there is put
+   under a `typfun`, implicit or not, where it gives no types. */
+let rec module_types =
+        (ctx: Ctx.t, ~under_typfun: Lazy.t(bool), def: TermBase.Exp.t)
+        : option(module_types) => {
+  let types_of = name =>
+    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
+    | Some(Singleton(ty)) => Some(Types_of(ty))
+    | Some(Abstract | Called(_))
+    | None => None
+    };
   switch (def.term) {
   | Parens(def)
-  | Projector(_, def) => has_type_items(ctx, def)
-  | Module(items) =>
-    List.exists(items, ~f=(item: TermBase.Mod.t) =>
-      switch (item.term) {
-      | ModType(tp, _) => Option.is_some(TPat.head_name_of(tp))
-      | ModuleMod(_, def) => has_type_items(ctx, def)
-      | ModLet(_)
-      | ModExp(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => false
-      }
-    )
-  | Var(name)
+  | Projector(_, def) => module_types(ctx, ~under_typfun, def)
+  | Module(items) => Lazy.force(under_typfun) ? None : Some(Items(items))
+  | Var(name) => types_of(name)
+  /* A capitalized name is a module only where it stands for a variable; a
+     constructor may share its name with a type. */
   | Constructor(name, _) =>
-    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
-    | Some(Singleton(_)) => true
-    | Some(Abstract | Called(_))
-    | None => false
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable(_)) => types_of(name)
+    | Some(Constructor(_))
+    | None => None
     }
-  /* Of no other definition does statics give the name a type. */
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -1251,39 +1280,187 @@ let rec has_type_items = (ctx: Ctx.t, def: TermBase.Exp.t): bool =>
   | TypFun(_)
   | TyAlias(_)
   | Let(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_) => None
   };
-
-/* ctx below a module's definition, if the module's name is a type there. It is
-   bound as it is written. What the type is, is left to statics: here it is only
-   told apart from the name of a type item (keep_written). */
-let below_module =
-    (ctx: Ctx.t, name: option((Var.t, Id.t)), def: TermBase.Exp.t)
-    : option(Ctx.t) =>
-  switch (name) {
-  | Some((name, id)) when has_type_items(ctx, def) =>
-    let name = TyVar.of_written(name);
-    Some(
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          in_term: name,
-          id,
-          kind: Singleton(Unknown(Internal) |> temp),
-          typ_kind: TypKind.Type,
-        },
-      ),
-    );
-  | Some(_)
-  | None => None
-  };
-
-/* The same below `let p = def`. What `let f(m) = ...` defines is a function. */
-let below_let = (ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t): option(Ctx.t) => {
-  let (p, def) = SugaredLet.desugar(p, def);
-  below_module(ctx, module_name(p), def);
 };
+
+/* ctx below `module name = ...`, as far as the value goes: the name is a
+   variable's, and no constructor's. */
+let bind_module_value = (ctx: Ctx.t, name: Var.t, id: Id.t): Ctx.t =>
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name,
+      id,
+      typ: Unknown(Internal) |> temp,
+      custom_statics: None,
+    }),
+  );
+
+/* Whether [ty], the annotation of a definition, puts it under a `typfun`. It is
+   read as written, through the names of aliases. */
+let rec annotation_puts_under_typfun = (ctx: Ctx.t, ty: t): bool =>
+  switch (ty.term) {
+  | Parens(ty)
+  | Projector(_, ty) => annotation_puts_under_typfun(ctx, ty)
+  | Poly(tp, body) => puts_under_typfun(tp, body)
+  | Var(x) =>
+    switch (Ctx.lookup_tvar(ctx, x)) {
+    /* A name by its definition, which names only earlier ones or itself. */
+    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => false
+    | Some(Singleton(ty)) => annotation_puts_under_typfun(ctx, ty)
+    | Some(Abstract | Called(_))
+    | None => false
+    }
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* What the walk below has to know of the definitions in an expression to tell
+   which names they bind to a type (module_types). [quantify] gives a pattern's
+   annotation the names that it quantifies
+   (ImplicitQuantification.quantify_pat), which is decided above this file. */
+type quantify = (Ctx.t, Pat.t) => Pat.t;
+
+let is_under_typfun =
+    (~quantify: quantify, ctx: Ctx.t, p: Pat.t): Lazy.t(bool) =>
+  lazy(
+    switch (Pat.strip_wrappers(quantify(ctx, p)).term) {
+    | Asc(_, ty) => annotation_puts_under_typfun(ctx, ty)
+    /* Any other pattern has no annotation of its own. */
+    | _ => false
+    }
+  );
+
+/* ctx below `let p = def` or `module p = def`: with the name of a module, if it
+   is a type there. It is bound as it is written. What the type is, is left to
+   statics: here it is only told apart from the name of a type item
+   (keep_written). */
+let rec below_binding =
+        (~quantify: quantify, ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t)
+        : Ctx.t =>
+  switch (Pat.only_binding(p)) {
+  | Some({ name, id }) =>
+    let gives_types =
+      gives_types(
+        ~quantify,
+        ctx,
+        ~under_typfun=is_under_typfun(~quantify, ctx, p),
+        def,
+      );
+    let ctx = Token.is_ctr(name) ? bind_module_value(ctx, name, id) : ctx;
+    gives_types
+      ? {
+        let name = TyVar.of_written(name);
+        Ctx.extend_tvar(
+          ctx,
+          {
+            name,
+            in_term: name,
+            id,
+            kind: Singleton(Unknown(Internal) |> temp),
+            typ_kind: TypKind.Type,
+          },
+        );
+      }
+      : ctx;
+  | None => ctx
+  }
+/* Whether module_types finds any, going through the items as statics does
+   (ModuleHelpers.collect_type_exports). */
+and gives_types = (~quantify, ctx, ~under_typfun, def: TermBase.Exp.t): bool =>
+  switch (module_types(ctx, ~under_typfun, def)) {
+  | None => false
+  | Some(Types_of(_)) => true
+  | Some(Items(items)) =>
+    List.fold_until(
+      items,
+      ~init=ctx,
+      ~finish=_ => false,
+      ~f=
+        (ctx, item: TermBase.Mod.t) =>
+          switch (item.term) {
+          | ModType(tp, _) =>
+            Option.is_some(TPat.head_name_of(tp))
+              ? Stop(true) : Continue(ctx)
+          | ModuleMod(mp, def) =>
+            let p = MPat.to_pat(mp);
+            let under_typfun = is_under_typfun(~quantify, ctx, p);
+            gives_types(~quantify, ctx, ~under_typfun, def)
+              ? Stop(true) : Continue(below_binding(~quantify, ctx, p, def));
+          | ModLet(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => Continue(ctx)
+          },
+    )
+  };
+
+/* ctx with the constructors of `type tp = def`, declared in it already: those of
+   a sum, or of the type that def is another name for. */
+let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
+  switch (TPat.head_name_of(tp), def.term) {
+  | (None, _) => ctx
+  | (_, Parens(def) | Projector(_, def) | TypAbs(_, def) | Rec(_, def)) =>
+    below_constructors(ctx, tp, def)
+  | (Some(name), Sum(ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, name, [], ctrs)
+  | (Some(name), Var(_) | TypParamAp(_)) =>
+    switch (Ctx.result_head_name_of(def)) {
+    | None => ctx
+    | Some(other) =>
+      List.fold_right(ctx.entries, ~init=ctx, ~f=(entry, ctx) =>
+        switch (entry) {
+        | ConstructorEntry(c)
+            when
+              Option.equal(
+                TyVar.equal,
+                Ctx.result_head_name_of(c.typ),
+                Some(other),
+              ) =>
+          Ctx.extend(
+            ctx,
+            ConstructorEntry({
+              ...c,
+              typ: Var(name) |> temp,
+            }),
+          )
+        | ConstructorEntry(_)
+        | VarEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => ctx
+        }
+      )
+    }
+  | (
+      Some(_),
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Prod(_) |
+      Deferral |
+      Label(_) |
+      Poly(_) |
+      TypTuple(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    ) => ctx
+  };
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
@@ -1337,8 +1514,22 @@ type in_exp = {
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 let map_types_in_exp =
-    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
+    (
+      ~quantify: quantify=(_, p) => p,
+      { f_typ, f_binder, f_decl }: in_exp,
+      ctx: Ctx.t,
+      exp: TermBase.Exp.t,
+    )
     : TermBase.Exp.t => {
+  let below = (ctx, p, def) => {
+    /* What `let f(m) = ...` defines is a function. */
+    let (p, def) = SugaredLet.desugar(p, def);
+    below_binding(~quantify, ctx, p, def);
+  };
+  let decl = (ctx, tp, def) => {
+    let (ctx, tp, def) = f_decl(ctx, tp, def);
+    (below_constructors(ctx, tp, def), tp, def);
+  };
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
       ~f_exp=node(ctx),
@@ -1352,33 +1543,27 @@ let map_types_in_exp =
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
     | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = decl(ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Let(p, def, body) =>
-      switch (below_let(ctx, p, def)) {
-      | Some(below) =>
-        let p =
-          TermBase.Pat.map_term(
-            ~f_exp=node(ctx),
-            ~f_typ=(_, ty) => f_typ(ctx, ty),
-            p,
-          );
-        (Let(p, go(ctx, def), go(below, body)): TermBase.Exp.term) |> rewrap;
-      | None => continue(exp)
-      }
+      let below = below(ctx, p, def);
+      let p =
+        TermBase.Pat.map_term(
+          ~f_exp=node(ctx),
+          ~f_typ=(_, ty) => f_typ(ctx, ty),
+          p,
+        );
+      (Let(p, go(ctx, def), go(below, body)): TermBase.Exp.term) |> rewrap;
     | ModuleExp(mp, def, body) =>
-      switch (below_module(ctx, module_name_of_mpat(mp), def)) {
-      | Some(below) =>
-        let mp =
-          TermBase.MPat.map_term(
-            ~f_exp=node(ctx),
-            ~f_typ=(_, ty) => f_typ(ctx, ty),
-            mp,
-          );
-        (ModuleExp(mp, go(ctx, def), go(below, body)): TermBase.Exp.term)
-        |> rewrap;
-      | None => continue(exp)
-      }
+      let below = below(ctx, MPat.to_pat(mp), def);
+      let mp =
+        TermBase.MPat.map_term(
+          ~f_exp=node(ctx),
+          ~f_typ=(_, ty) => f_typ(ctx, ty),
+          mp,
+        );
+      (ModuleExp(mp, go(ctx, def), go(below, body)): TermBase.Exp.term)
+      |> rewrap;
     | Module(items) =>
       let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
       (Module(items): TermBase.Exp.term) |> rewrap;
@@ -1433,16 +1618,12 @@ let map_types_in_exp =
         ~f_typ=(_, ty) => f_typ(ctx, ty),
         item,
       );
-    let below = Option.value(~default=ctx);
     switch (term) {
     | ModType(tp, def) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = decl(ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-    | ModLet(p, def) => (below(below_let(ctx, p, def)), map())
-    | ModuleMod(mp, def) => (
-        below(below_module(ctx, module_name_of_mpat(mp), def)),
-        map(),
-      )
+    | ModLet(p, def) => (below(ctx, p, def), map())
+    | ModuleMod(mp, def) => (below(ctx, MPat.to_pat(mp), def), map())
     | ModExp(_)
     | Invalid(_)
     | EmptyHole
@@ -1466,7 +1647,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   };
   map_term(
     /* An expression in a type hole: it binds names, as a proof type's does. */
-    ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+    ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
@@ -1487,7 +1668,8 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           Rec(tp, body) |> rewrap;
         | Sig(items) =>
           Sig(resolve_vars_in_sig(~on_line, ctx, items)) |> rewrap
-        | ProofOf(e) => ProofOf(resolve_vars_in_exp(ctx, e)) |> rewrap
+        | ProofOf(e) =>
+          ProofOf(resolve_vars_in_exp(~on_line, ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Deferral
         | Atom(_)
@@ -1555,7 +1737,7 @@ and resolve_vars_in_sig =
       | SigLet(p) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+            ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
             ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
             (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
@@ -1565,7 +1747,7 @@ and resolve_vars_in_sig =
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+            ~f_exp=(_, e) => resolve_vars_in_exp(~on_line, ctx, e),
             ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
             item,
           ),
@@ -1582,7 +1764,8 @@ and resolve_vars_in_sig =
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+and resolve_vars_in_exp =
+    (~on_line, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let scope = Ctx.type_scope(ctx);
   switch (ObjectTable.find(resolved_exps, exp)) {
   | Some((known, resolved)) when phys_equal(known, scope) => resolved
@@ -1590,6 +1773,7 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   | None =>
     let resolved =
       map_types_in_exp(
+        ~quantify=on_line,
         {
           f_typ: (ctx, ty) => resolve_vars(ctx, ty),
           f_binder: (ctx, tp) => keep_written(ctx, tp),
@@ -6006,32 +6190,6 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     }
   );
 };
-
-let rec is_syn = (ty: t): bool =>
-  switch (ty |> term_of) {
-  | Parens(x)
-  | Projector(_, x) => is_syn(x)
-  | Unknown(SynSwitch) => true
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Deferral
-  | Label(_)
-  | Var(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | Sum(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
 
 /* Exactly a synthetic unknown, with no look-through (cf. is_syn). */
 let is_syn_switch = (ty: t): bool =>

@@ -276,6 +276,30 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    ImplicitQuantification.resolve_written. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
+/* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
+   each binder can be named, and the body says something. */
+let puts_under_typfun: (TPat.t, t) => bool;
+
+/* Where the types come from that a definition gives the name it is bound to. */
+type module_types =
+  /* A module written out, whose items may declare some. */
+  | Items(list(TermBase.Mod.t))
+  /* Another name of a module, with its types. */
+  | Types_of(t);
+
+/* The one rule for when the name of a definition is a type besides a value:
+   ModuleHelpers.definition_type_exports asks it for the type, and resolve_vars
+   and show_vars_in for the names in an expression that is part of a type.
+   [under_typfun]: whether a module written out there is put under a `typfun`,
+   implicit or not, where it gives no types. */
+let module_types:
+  (Ctx.t, ~under_typfun: Lazy.t(bool), TermBase.Exp.t) =>
+  option(module_types);
+
+/* ctx below `module name = ...`, as far as the value goes: the name is a
+   variable's, and no constructor's. */
+let bind_module_value: (Ctx.t, Var.t, Id.t) => Ctx.t;
+
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
   /* The name the user wrote for it. */

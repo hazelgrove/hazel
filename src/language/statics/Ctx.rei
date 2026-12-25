@@ -90,8 +90,9 @@ let lookup_ctrs: (t, string) => list(var_entry);
 /* The leftmost alias name of a constructor's result type, through
    `poly`, arrow results, type applications and parentheses. */
 let result_head_name_of: TermBase.Typ.t => option(TyVar.t);
-/* The entries of a ctx from its newest type entry on: two ctxs for which this
-   is one object read every type alike. */
+/* The entries of a ctx from the newest on that a type, or an expression in one,
+   can name: a type, or a capitalized name, which is a module's or a
+   constructor's. Two ctxs for which this is one object read every type alike. */
 let type_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
    analysis consed onto its entries) to ONTO extended by the same entries, and

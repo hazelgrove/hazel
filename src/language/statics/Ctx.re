@@ -83,7 +83,7 @@ type names = {
   /* By what a term calls the variable (in_term). */
   tvars_in_term: TyVarMap.t(tvar_entry),
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
-  /* These entries from the newest type entry on (see the function below). */
+  /* These entries from the newest on that a type can name (see is_in_types). */
   type_scope: list(entry),
 };
 
@@ -125,6 +125,15 @@ let no_names: names = {
   livelits: Maps.StringMap.empty,
   type_scope: [],
 };
+
+/* Whether a type, or an expression in one, can name the entry: a type, or a
+   capitalized name, which is a module's or a constructor's. */
+let is_in_types: entry => bool =
+  fun
+  | TVarEntry(_)
+  | ConstructorEntry(_) => true
+  | VarEntry({ name, _ }) => Token.is_ctr(name)
+  | LivelitEntry(_) => false;
 
 let add_name = (entry: entry, names: names): names => {
   let named = name =>
@@ -192,15 +201,12 @@ let rec names_of = (entries: list(entry)): names =>
           switch (entries) {
           | [entry, ...rest] when left > 0 =>
             let names = add_name(entry, add(rest, left - 1));
-            switch (entry) {
-            | TVarEntry(_) => {
+            is_in_types(entry)
+              ? {
                 ...names,
                 type_scope: entries,
               }
-            | VarEntry(_)
-            | ConstructorEntry(_)
-            | LivelitEntry(_) => names
-            };
+              : names;
           | []
           | [_, ..._] => names_of(entries)
           };
@@ -475,19 +481,16 @@ module PhysEntries =
       | [LivelitEntry({ name, _ }), ..._] => String.hash(name);
   });
 
-/* The entries of ctx from its newest type entry on. What a type means in ctx
-   depends on no others, so two ctxs for which this is one object read every
-   type alike. */
+/* The entries of ctx from the newest on that a type can name (is_in_types). What
+   a type means in ctx depends on no others, so two ctxs for which this is one
+   object read every type alike. */
 let type_scope = (ctx: t): list(entry) => {
   let rec go = (entries: list(entry), recent) =>
     switch (entries) {
-    | []
-    | [TVarEntry(_), ..._] => entries
-    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest]
-        when recent > 0 =>
-      go(rest, recent - 1)
-    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ..._] =>
-      names_of(entries).type_scope
+    | [] => entries
+    | [entry, ..._] when is_in_types(entry) => entries
+    | [_, ...rest] when recent > 0 => go(rest, recent - 1)
+    | [_, ..._] => names_of(entries).type_scope
     };
   go(ctx.entries, ctx.recent);
 };
