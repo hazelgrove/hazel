@@ -71,11 +71,9 @@ type leaf =
 let derive_insertions:
   (~original: Segment.t, ~records: list(shard_record), Segment.t) =>
   list(insertion);
-let for_make_term: Segment.t => (Segment.t, list(shard_record));
 /* cumulative counts: observability for tests */
 let items_completed: ref(int);
 let items_by_member: ref(int);
-let items_missed: ref(int);
 let items_widened: ref(int);
 /* the item re-molded at [sort] and regrouted, when that changes it */
 let remolded: (~sort: Sort.t, Segment.t) => option(Segment.t);
@@ -90,5 +88,6 @@ let complete_item_uncached:
 /* complete_segment_deep, per item: a complete item comes back physically
    unchanged, and an edit recompletes only its own item */
 let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
-/* [root]: the editor's root sort. The last segment's result is kept */
+/* complete_items, with the last programs' results kept. [root]: the editor's
+   root sort */
 let for_editor: (~root: Sort.t, Segment.t) => completion_result;

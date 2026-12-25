@@ -1,7 +1,9 @@
 /* a bounded table for per-item results: at the bound, entries no recent
-   pass touched go, and a table still half full doubles its bound */
+   pass touched go, and a table still half full doubles its bound, which comes
+   down again when hardly any is left */
 type t('k, 'v) = {
   tbl: Stdlib.Hashtbl.t('k, ('v, ref(int))),
+  least: int,
   mutable bound: int,
   mutable pass: int,
 };

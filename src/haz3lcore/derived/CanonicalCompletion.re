@@ -2893,11 +2893,6 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
-  let result = complete_segment_deep(~sort=Sort.Exp, seg);
-  (result.completed_seg, result.shard_records);
-};
-
 /* per-item completion over Segment.top_items. a complete item comes back
  * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
  * Measured.Incr) stay local to the edit. an item whose completion runs
@@ -2918,7 +2913,6 @@ let item_cache:
   Swept.mk();
 let items_completed: ref(int) = ref(0); /* observability for tests */
 let items_by_member: ref(int) = ref(0); /* observability for tests */
-let items_missed: ref(int) = ref(0); /* observability for tests */
 
 /* completing an item alone grouts an edge whose operand a neighbour
    supplies (the body after a trailing `in`). that grout is cut debris
@@ -3237,7 +3231,6 @@ and complete_item =
         }
         : r
     | _ =>
-      incr(items_missed);
       let r = complete_item_uncached(~line, ~sort, ~follows, item);
       Swept.replace(item_cache, key, (item, follows, line, r));
       r;
@@ -3500,19 +3493,16 @@ let complete_items = (~sort, seg: Segment.t): completion_result => {
 };
 
 /* Rendered per frame by every completion-aware decoration (quiver
-   chips, arm curtailing) and by tab dispatch: per item, so one edit
-   recompletes one item. The last segment's result is kept: a frame's
-   readers, and re-renders that change no segment, ask for the same one.
+   chips, arm curtailing) and by tab dispatch, and what semantics reads: per
+   item, so one edit recompletes one item. Kept as the parse is, since on a
+   page of several editors each asks in turn, and again at every draw.
    [root]: the editor's, at which semantics reads the program too, so the
    chips show the `;`s semantics synthesizes */
-let last_for_editor: ref(option((Segment.t, Sort.t, completion_result))) =
-  ref(None);
-let for_editor = (~root: Sort.t, seg: Segment.t): completion_result =>
-  switch (last_for_editor^) {
-  | Some((last, last_root, r))
-      when phys_equal(last, seg) && Sort.equal(last_root, root) => r
-  | _ =>
-    let r = complete_items(~sort=root, seg);
-    last_for_editor := Some((seg, root, r));
-    r;
-  };
+let for_editor: (~root: Sort.t, Segment.t) => completion_result = {
+  let completed =
+    ProgramMemo.by_size(
+      ~is_large=((_, seg), _) => ProgramMemo.is_large(seg),
+      ((root, seg)) => complete_items(~sort=root, seg),
+    );
+  (~root, seg) => completed((Segment.root_sort(root), seg));
+};

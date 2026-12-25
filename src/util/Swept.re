@@ -1,14 +1,17 @@
 /* a bounded table for per-item results: at the bound, entries no recent
    pass touched go (superseded versions of edited items), and a table
    still half full doubles its bound, so a live set past it (a huge
-   program, many editors) can't empty the table every pass */
+   program, many editors) can't empty the table every pass. The bound comes
+   down again, not below where it started, when hardly any is left */
 type t('k, 'v) = {
   tbl: Stdlib.Hashtbl.t('k, ('v, ref(int))),
+  least: int,
   mutable bound: int,
   mutable pass: int,
 };
 let mk = (~bound=4096, ()): t(_) => {
   tbl: Stdlib.Hashtbl.create(256),
+  least: bound,
   bound,
   pass: 0,
 };
@@ -28,8 +31,11 @@ let replace = (t: t('k, 'v), k: 'k, v: 'v): unit => {
       (_, (_, seen) as e) => seen^ > t.pass - recent ? Some(e) : None,
       t.tbl,
     );
-    if (2 * Stdlib.Hashtbl.length(t.tbl) >= t.bound) {
+    let left = Stdlib.Hashtbl.length(t.tbl);
+    if (2 * left >= t.bound) {
       t.bound = 2 * t.bound;
+    } else if (8 * left < t.bound) {
+      t.bound = max(t.least, t.bound / 2);
     };
   };
   Stdlib.Hashtbl.replace(t.tbl, k, (v, ref(t.pass)));

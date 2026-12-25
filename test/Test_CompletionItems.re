@@ -626,6 +626,14 @@ let swept_live = () => {
   };
   check(int, "first pass fills", 20, pass());
   check(int, "second pass hits", 0, pass());
+  check(bool, "the bound grew", true, t.bound > 8);
+  /* a small program for long: the bound comes down again */
+  for (i in 1 to 1000) {
+    Swept.next_pass(t);
+    Swept.replace(t, 100 + i mod 30, i);
+    Swept.replace(t, 1000 + i, i);
+  };
+  check(bool, "the bound has a limit", true, t.bound <= 256);
 };
 
 let swept_stale = () => {

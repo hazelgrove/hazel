@@ -2401,35 +2401,8 @@ let go_mod_root_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
     },
   );
 
-/* An entry holds a program and its parse, and every edit makes a new program,
-   so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key.
-   Every table of whole programs is made here, so all obey the same bounds.
-   [is_large] is asked of a new entry's key and value, never on a hit. */
-let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
-  open Core.Hash_queue;
-  let table = () => create(Core.Hashtbl.Hashable.poly);
-  let (small, large) = (table(), table());
-  key =>
-    switch (lookup_and_move_to_back(small, key)) {
-    | Some(value) => value
-    | None =>
-      switch (lookup_and_move_to_back(large, key)) {
-      | Some(value) => value
-      | None =>
-        let value = f(key);
-        let (table, bound) =
-          is_large(key, value) ? (large, 8) : (small, 64);
-        if (length(table) >= bound) {
-          ignore(dequeue_front(table));
-        };
-        ignore(enqueue_back(table, key, value));
-        value;
-      }
-    };
-};
-
-let is_large_seg = Segment.has_more_pieces(~than=1000);
+let memo_by_size = ProgramMemo.by_size;
+let is_large_seg = ProgramMemo.is_large;
 
 let go =
   memo_by_size(
@@ -2529,7 +2502,7 @@ let semantic_source = (z: Zipper.t): Segment.t =>
 let semantic_segment =
     (~root: Sort.t, seg: Segment.t)
     : (Segment.t, Id.Map.t(IdTagged.IdTag.incomplete_mask)) => {
-  let result = CanonicalCompletion.complete_items(~sort=root, seg);
+  let result = CanonicalCompletion.for_editor(~root, seg);
   (
     result.completed_seg,
     CanonicalCompletion.masks_of_records(result.shard_records),
@@ -2589,7 +2562,7 @@ let from_zip_for_sem_with_completion = {
       ((z, sort)) => of_semantic_source((semantic_source(z), sort)),
     );
   (z: Zipper.t, ~root: Sort.t) =>
-    snd(of_zipper((z, Sort.equal(root, Mod) ? Sort.Mod : Sort.Exp)));
+    snd(of_zipper((z, Segment.root_sort(root))));
 };
 
 let from_zip_for_sem = (z, ~root) =>

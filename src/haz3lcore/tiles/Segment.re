@@ -1713,6 +1713,10 @@ module IDs = {
 
 let to_string = Base.segment_to_string;
 
+/* the sort at which a program with the root sort ROOT is read: a module's
+   members, or an expression. (A signature is no root.) */
+let root_sort = (root: Sort.t): Sort.t => Sort.equal(root, Mod) ? Mod : Exp;
+
 /* only with its `in`: an unfinished `let x =` runs on into what follows. And
    only an `in` that something follows: the word by itself is an operand */
 let is_in_tile = (p: Piece.t): bool =>
@@ -1732,8 +1736,7 @@ let is_in_tile = (p: Piece.t): bool =>
   };
 /* top-level item slices: each ends with an `…in` tile or top-level `;`
    (the rest is the tail). Per-item completion's unit
-   (CanonicalCompletion.complete_items). ItemSpans cuts at a subset of
-   these (Test_ItemSpans) */
+   (CanonicalCompletion.complete_items). Why not ItemSpans': see there */
 let top_items = (seg: t): list(t) => {
   let arr = Array.of_list(seg);
   let len = Array.length(arr);

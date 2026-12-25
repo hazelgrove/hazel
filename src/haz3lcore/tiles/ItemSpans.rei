@@ -1,9 +1,21 @@
-/* A program's items by piece structure alone:
-   the one division the per-item layers and the cells share. A level is the
-   program's top level, a module literal's member list or a member that is
-   a let chain, and on demand a definition's body; its spans are its items,
-   whose slices partition it. Split down to definitions, never inside one.
-   Pure: no parse, no statics. Levels are memoized on their pieces. */
+/* A program's items by piece structure alone. A level is the program's top
+   level, a module literal's member list or a member that is a let chain; its
+   spans are its items, whose slices partition it. Split down to definitions,
+   never inside one. A signature's body is not a level: what is per item takes
+   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
+   their pieces.
+
+   Completion cuts the top level finer than this (Segment.top_items). Here an
+   unfinished `let x =` holds all that follows it, as it does in the parse;
+   completion has to say where it ends, so it starts from every place where an
+   item could, and joins the parts again that belong together
+   (CanonicalCompletion.complete_slices). An expression level's cuts here are
+   among the cuts there (Test_ItemSpans), and what an `...in` item is is said
+   once, in Segment.is_in_tile. Below the top level completion divides by
+   [module_item] and [chain_item].
+
+   The rest (levels from [top] down, [Read], [separators]) is for the parse and
+   the layout by items, which are to come; until then only tests read it. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -85,15 +97,10 @@ type level = {
   /* where pieces[0] sits in the segment holding the level: 0 but for a
      let chain or a member's body run, which lie in their member level */
   offset: int,
-  /* anchors to span indices, made on first use (not a
-     lazy value, so levels stay comparable) */
-  mutable index: option(Id.Map.t(int)),
 };
 
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
-/* anchors to span indices */
-let index: level => Util.Id.Map.t(int);
 /* levels built, cumulative: observability for tests */
 let built: ref(int);
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
@@ -103,13 +110,8 @@ let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
-/* the level under the span: a module literal's members, or the items of a
-   member that is a let chain */
-let children: (level, int) => option(level);
 /* the span's pieces [lo, hi) */
 let slice: (level, int) => Segment.t;
-/* the span's core: the item without edge whitespace or its `;` */
-let core: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 let slices: level => list(Segment.t);

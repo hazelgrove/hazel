@@ -66,6 +66,8 @@ let ptr_eq: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;
 /* the segment's items: slices ending at its top-level `in`s and `;`s */
+/* the sort at which a program with that root sort is read */
+let root_sort: Sort.t => Sort.t;
 let top_items: t => list(t);
 /* the new segment with the old one's pieces where they are equal, and the
    ids of the rest */

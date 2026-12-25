@@ -209,7 +209,7 @@ let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => 
   let rec walk = (lv: S.level) => {
     check_level(~name, ~indent_of, t, lv);
     Array.iteri(
-      ~f=(k, _) => {Option.iter(~f=walk, S.children(lv, k))},
+      ~f=(k, _) => {Option.iter(~f=walk, CorpusUtil.children(lv, k))},
       lv.spans,
     );
   };
@@ -325,9 +325,9 @@ let chains = () => {
       "module Holes = {\n  let a = 1 in\n  let b = 2 in\n  a + b\n};\nHoles",
     );
   let top = S.top(~root=Mod, seg);
-  let members = Option.value_exn(S.children(top, 0));
+  let members = Option.value_exn(CorpusUtil.children(top, 0));
   check(list(string), "one member", ["stmt"], kinds(members));
-  let chain = Option.value_exn(S.children(members, 0));
+  let chain = Option.value_exn(CorpusUtil.children(members, 0));
   check(bool, "an expression level", true, Sort.equal(chain.sort, Sort.Exp));
   check(
     bool,
@@ -346,7 +346,7 @@ let chains = () => {
     bool,
     "a plain statement has none",
     true,
-    Option.is_none(S.children(top, 1)),
+    Option.is_none(CorpusUtil.children(top, 1)),
   );
   /* a module literal in a let chain has its members */
   let seg =
@@ -354,14 +354,15 @@ let chains = () => {
       ~root=Mod,
       "module H = {\n  let a = 1 in\n  module N = {\n    let c = 3\n  } in\n  a + N.c\n};\nH",
     );
-  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
-  let chain = Option.value_exn(S.children(members, 0));
+  let members =
+    Option.value_exn(CorpusUtil.children(S.top(~root=Mod, seg), 0));
+  let chain = Option.value_exn(CorpusUtil.children(members, 0));
   check(list(string), "the chain", ["def", "def", "tail"], kinds(chain));
   check(
     list(string),
     "the module in it",
     ["def"],
-    kinds(Option.value_exn(S.children(chain, 1))),
+    kinds(Option.value_exn(CorpusUtil.children(chain, 1))),
   );
   /* a definition's body is not split into items */
   let seg =
@@ -369,13 +370,14 @@ let chains = () => {
       ~root=Mod,
       "module M = {\n  let summarize = fun xs ->\n    let total = 1 in\n    total;\n  let k = 2\n};\nM.k",
     );
-  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
+  let members =
+    Option.value_exn(CorpusUtil.children(S.top(~root=Mod, seg), 0));
   check(list(string), "members", ["def", "def"], kinds(members));
   check(
     bool,
     "no child level",
     true,
-    Option.is_none(S.children(members, 0)),
+    Option.is_none(CorpusUtil.children(members, 0)),
   );
 };
 
@@ -461,7 +463,7 @@ let direct = () => {
       "def `let y = 2` =`  |let y = 2;|\n` 2",
       "def `let z = 3` =`  |let z = 3|\n` 2",
     ],
-    layout(Option.value_exn(S.children(top, 1))),
+    layout(Option.value_exn(CorpusUtil.children(top, 1))),
   );
 };
 
@@ -506,7 +508,7 @@ let memo = () => {
       |> List.fold_left(
            ~f=
              (acc, k) =>
-               switch (S.children(lv, k)) {
+               switch (CorpusUtil.children(lv, k)) {
                | Some(m) => go([(lv, k), ...acc], m)
                | None => [(lv, k), ...acc]
                },
@@ -601,7 +603,10 @@ let read_finished = () => {
             Array.iteri(
               ~f=
                 (k, _) =>
-                  switch (S.children(w, k), S.children(r, k)) {
+                  switch (
+                    CorpusUtil.children(w, k),
+                    CorpusUtil.children(r, k),
+                  ) {
                   | (Some(w), Some(r)) => same(w, r)
                   | (None, None) => ()
                   | _ => fail(name ++ ": a child level in one division only")

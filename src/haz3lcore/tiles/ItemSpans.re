@@ -1,11 +1,23 @@
 open Util;
 
-/* A program's items by piece structure alone:
-   the one division the per-item layers and the cells share. A level is the
-   program's top level, a module literal's member list or a member that is
-   a let chain, and on demand a definition's body; its spans are its items,
-   whose slices partition it. Split down to definitions, never inside one.
-   Pure: no parse, no statics. Levels are memoized on their pieces. */
+/* A program's items by piece structure alone. A level is the program's top
+   level, a module literal's member list or a member that is a let chain; its
+   spans are its items, whose slices partition it. Split down to definitions,
+   never inside one. A signature's body is not a level: what is per item takes
+   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
+   their pieces.
+
+   Completion cuts the top level finer than this (Segment.top_items). Here an
+   unfinished `let x =` holds all that follows it, as it does in the parse;
+   completion has to say where it ends, so it starts from every place where an
+   item could, and joins the parts again that belong together
+   (CanonicalCompletion.complete_slices). An expression level's cuts here are
+   among the cuts there (Test_ItemSpans), and what an `...in` item is is said
+   once, in Segment.is_in_tile. Below the top level completion divides by
+   [module_item] and [chain_item].
+
+   The rest (levels from [top] down, [Read], [separators]) is for the parse and
+   the layout by items, which are to come; until then only tests read it. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -87,9 +99,6 @@ type level = {
   /* where pieces[0] sits in the segment holding the level: 0 but for a
      let chain or a member's body run, which lie in their member level */
   offset: int,
-  /* anchors to span indices, made on first use (not a
-     lazy value, so levels stay comparable) */
-  mutable index: option(Id.Map.t(int)),
 };
 
 let is_ws = (p: Piece.t): bool =>
@@ -500,15 +509,6 @@ let opens_chain = (arr: array(Piece.t), c0: int, c1: int): bool => {
 
 /* ---- levels ---- */
 
-let index_of = (spans: array(span)): Id.Map.t(int) => {
-  let m = ref(Id.Map.empty);
-  Array.iteri(
-    ~f=(k, sp) => {m := Id.Map.set(m^, ~key=sp.anchor, ~data=k)},
-    spans,
-  );
-  m^;
-};
-
 /* a Read member level's raws: each Written item cut where completion
    ends an unfinished member (its units), each part divided as written;
    and whether a member line cut one */
@@ -768,18 +768,8 @@ let build =
     bol,
     eol,
     offset,
-    index: None,
   };
 };
-
-let index = (lv: level): Id.Map.t(int) =>
-  switch (lv.index) {
-  | Some(m) => m
-  | None =>
-    let m = index_of(lv.spans);
-    lv.index = Some(m);
-    m;
-  };
 
 /* levels by owner, valid while their pieces are physically the same and
    they start at the same indentation. The top level is keyed by its first
@@ -825,7 +815,7 @@ let memo =
    member levels end their items as it does */
 let top = (~ends=Written, ~root: Sort.t, seg: Segment.t): level => {
   Swept.next_pass(cache);
-  let sort = Sort.equal(root, Sort.Mod) ? Sort.Mod : Sort.Exp;
+  let sort = Segment.root_sort(root);
   let first =
     switch (seg) {
     | [p, ..._] => Piece.id(p)
@@ -998,24 +988,10 @@ let chain = (lv: level, k: int): option(level) => {
   };
 };
 
-/* the level under span [k]: a module literal's members, or the items of a
-   member that is a let chain */
-let children = (lv: level, k: int): option(level) =>
-  switch (members(lv, k)) {
-  | Some(_) as m => m
-  | None => chain(lv, k)
-  };
-
 /* span [k]'s pieces [lo, hi) */
 let slice = (lv: level, k: int): Segment.t => {
   let sp = lv.spans[k];
   Array.to_list(Array.sub(lv.pieces, ~pos=sp.lo, ~len=sp.hi - sp.lo));
-};
-
-/* span [k]'s core: the item without edge whitespace or its `;` */
-let core = (lv: level, k: int): Segment.t => {
-  let (c0, c1) = lv.spans[k].core;
-  Array.to_list(Array.sub(lv.pieces, ~pos=c0, ~len=c1 - c0));
 };
 
 /* the level's partition, each slice keyed by its span's anchor; a level
@@ -1041,7 +1017,7 @@ let module_item =
   let lv =
     build(
       ~line,
-      ~sort=Sort.equal(root, Sort.Mod) ? Sort.Mod : Sort.Exp,
+      ~sort=Segment.root_sort(root),
       ~owner=Top,
       ~nested=false,
       ~bol=true,

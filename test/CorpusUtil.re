@@ -337,30 +337,13 @@ let last_tile = (label: string, seg: Segment.t): Id.t => {
   };
 };
 
-/* the parses an edit at piece [id] costs the per-item parse: its item's,
-   and the shell of each enclosing module literal or let-chain member
-   (ItemSpans' child levels) */
-let parses_for =
-    (~ends=ItemSpans.Written, ~root: Sort.t=Exp, seg: Segment.t, id: Id.t)
-    : int => {
-  let holds = (ps: Segment.t) =>
-    List.mem(Segment.IDs.all(ps), id, ~equal=Poly.equal);
-  let rec go = (lv: ItemSpans.level) =>
-    switch (
-      List.find(
-        ~f=k => holds(ItemSpans.slice(lv, k)),
-        List.init(Array.length(lv.spans), ~f=k => k),
-      )
-    ) {
-    | Some(k) =>
-      switch (ItemSpans.children(lv, k)) {
-      | Some(cl) when holds(cl.seg) => 1 + go(cl)
-      | _ => 1
-      }
-    | None => 1
-    };
-  go(ItemSpans.top(~ends, ~root, seg));
-};
+/* the level under span [k]: a module literal's members, or the items of a
+   member that is a let chain */
+let children = (lv: ItemSpans.level, k: int): option(ItemSpans.level) =>
+  switch (ItemSpans.members(lv, k)) {
+  | Some(_) as members => members
+  | None => ItemSpans.chain(lv, k)
+  };
 
 let contains = (needle: string, hay: string): bool => {
   let (nl, hl) = (String.length(needle), String.length(hay));

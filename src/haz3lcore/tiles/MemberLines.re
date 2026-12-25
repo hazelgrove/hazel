@@ -37,9 +37,12 @@ let is_member_head = (p: Piece.t): bool =>
 
 /* ---- line levels ---- */
 
+/* the spaces of one step of indentation, as Indentation gives them */
+let indent_step = 2;
+
 /* the member level of a module whose `{` is on a line at [level]: where
    Enter indents the module's own-line members */
-let member_level = (level: int): int => level + 2;
+let member_level = (level: int): int => level + indent_step;
 
 /* the spaces from [arr]'s piece [j] on */
 let spaces_from = (arr: array(Piece.t), j: int): int => {
