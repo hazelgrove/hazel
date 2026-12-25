@@ -168,9 +168,9 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* The ascription t : T compares the sum type with itself, pairing its
-       constructors by search (ConstructorMap.venn_regions). */
-    hold(2., Eval, ["sum type"]),
+    /* Each rule has the sum type with its constructor, as an object of its own.
+       All those up to the edited rule are compared with the ones before the
+       edit. */
     hold(2., Reeval, ["sum type"]),
   ]);
 };
