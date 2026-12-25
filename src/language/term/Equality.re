@@ -99,6 +99,9 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  /* A list literal's element type, which only an elaborated or evaluated
+     list carries. */
+  ignore_list_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // an entry `_ = e` ≈ the entry `e`
   /* Compare a type application with deferred slots (`T(String, _)`) as
@@ -131,6 +134,7 @@ let equality =
         ignore_dynamic_errors,
         ignore_function_types,
         ignore_constructor_types,
+        ignore_list_types,
         ignore_function_names,
         ignore_explicit_unlabelling,
         expand_deferred_type_args,
@@ -150,6 +154,35 @@ let equality =
   } else {
     ();
   };
+
+  /* For each type, one it was found equal to, by the objects. A type that many
+     casts and lists hold is one object at all of them (StaticsBase.embedded_typ),
+     so two programs that hold it are compared in it once. */
+  let found_equal: ObjectTable.t(Typ.t, Typ.t) = ObjectTable.create();
+  /* `compare()`, which says whether two types are equal, unless they are one
+     object or were found equal before. That must not depend on where they are:
+     a type with a hash holds no expression, so no `alphas_exp` or environment
+     matters to it, and `alphas_typ` does not where it pairs each name with
+     itself. */
+  let equal_objects =
+      (alphas_typ: Alphas.t(TyVar.t), t1: Typ.t, t2: Typ.t, compare) =>
+    if (List.for_all(alphas_typ, ~f=((x, y)) => TyVar.equal(x, y))
+        && Option.is_some(TypHash.hash(t1))) {
+      phys_equal(t1, t2)
+      || Option.exists(
+           ObjectTable.find(found_equal, t1),
+           ~f=phys_equal(t2),
+         )
+      || {
+        let equal = compare();
+        if (equal) {
+          ObjectTable.set(found_equal, t1, t2);
+        };
+        equal;
+      };
+    } else {
+      compare();
+    };
 
   let rec exp =
           (
@@ -385,8 +418,9 @@ let equality =
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
       List.equal(tuple_entry(alphas_exp, alphas_typ, exp'), xs1, xs2)
     | (Tuple(_), _) => false
-    | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      List.equal(exp', xs1, xs2)
+    | (ListLit((xs1, t1)), ListLit((xs2, t2)))
+        when List.length(xs1) == List.length(xs2) =>
+      List.equal(exp', xs1, xs2) && (ignore_list_types || typ'(t1, t2))
     | (ListLit(_), _) => false
     | (Use(t1, e1), Use(t2, e2)) => typ'(t1, t2) && exp'(e1, e2)
     | (Use(_, _), _) => false
@@ -439,11 +473,16 @@ let equality =
         };
       exp'(e1, e2) && match_rules(rs1, rs2);
     | (Match(_, _), _) => false
-    | (Cons(e11, e12), Cons(e21, e22)) => exp'(e11, e21) && exp'(e12, e22)
-    | (Cons(_, _), _) => false
-    | (ListConcat(e11, e12), ListConcat(e21, e22)) =>
-      exp'(e11, e21) && exp'(e12, e22)
-    | (ListConcat(_, _), _) => false
+    | (Cons(e11, e12, t1), Cons(e21, e22, t2)) =>
+      exp'(e11, e21)
+      && exp'(e12, e22)
+      && (ignore_list_types || typ'(t1, t2))
+    | (Cons(_), _) => false
+    | (ListConcat(e11, e12, t1), ListConcat(e21, e22, t2)) =>
+      exp'(e11, e21)
+      && exp'(e12, e22)
+      && (ignore_list_types || typ'(t1, t2))
+    | (ListConcat(_), _) => false
     | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
     | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
@@ -751,12 +790,13 @@ let equality =
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
-    // One object, with the same variables in scope for both.
+    /* One object, with the same variables in scope for both. An expression in it
+       can still differ from itself, by the environments. */
     | _
         when
           phys_equal(t1, t2)
-          && List.is_empty(alphas_exp)
-          && List.is_empty(alphas_typ) =>
+          && List.is_empty(alphas_typ)
+          && !TermBase.holds_other_terms(t1) =>
       true
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
@@ -858,7 +898,9 @@ let equality =
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
-      ConstructorMap.equal(typ', variants1, variants2)
+      equal_objects(alphas_typ, t1, t2, () =>
+        ConstructorMap.equal(typ', variants1, variants2)
+      )
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
@@ -1212,6 +1254,7 @@ let syntactic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  ignore_list_types: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   expand_deferred_type_args: false,
@@ -1236,6 +1279,7 @@ let semantic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  ignore_list_types: true,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   expand_deferred_type_args: true,
@@ -1263,44 +1307,71 @@ let ignoring_ascriptions =
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
    for every sort. */
-let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
-    continue(t);
-  };
-  let f_any = (continue, a: Any.t) =>
-    switch (a) {
-    | Drv(d) =>
-      let _ =
-        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
-      a;
-    | Exp(_)
-    | Pat(_)
-    | Typ(_)
-    | TPat(_)
-    | Rul(_)
-    | Mod(_)
-    | Sig(_)
-    | MPat(_)
-    | Label(_)
-    | Any () => continue(a)
+let annotation_trace: Any.t => IdTagged.annotation_trace = {
+  /* The trace of each type, by the object: found once for a type that many
+     casts, lists and other types hold. */
+  let of_types: ObjectTable.t(Typ.t, IdTagged.annotation_trace) =
+    ObjectTable.create();
+  any => {
+    let acc = ref(IdTagged.no_annotations);
+    let f = (continue, t: IdTagged.t(_)) => {
+      acc := IdTagged.trace_node(acc^, t);
+      continue(t);
     };
-  let _ =
-    TermBase.Any.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      ~f_label=f,
-      ~f_any,
-      any,
-    );
-  acc^;
+    let f_typ = (continue, ty: Typ.t) => {
+      let before = acc^;
+      let of_type =
+        ObjectTable.find_or_add(
+          of_types,
+          ty,
+          () => {
+            acc := IdTagged.no_annotations;
+            let _ = f(continue, ty);
+            acc^;
+          },
+        );
+      acc := IdTagged.append_trace(before, of_type);
+      ty;
+    };
+    let f_any = (continue, a: Any.t) =>
+      switch (a) {
+      | Drv(d) =>
+        let _ =
+          DrvTermBase.Any.map_term(
+            ~f_exp=f,
+            ~f_pat=f,
+            ~f_typ=f,
+            ~f_tpat=f,
+            d,
+          );
+        a;
+      | Exp(_)
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Any () => continue(a)
+      };
+    let _ =
+      TermBase.Any.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ~f_label=f,
+        ~f_any,
+        any,
+      );
+    acc^;
+  };
 };
 
 /* Lift any Equality.equality record so every sort also compares

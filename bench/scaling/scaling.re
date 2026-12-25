@@ -203,6 +203,10 @@ let known: list(exception_) = {
    goes into a type hole. */
 let statics_only = ["nested type holes"];
 
+/* Families of which only the evaluation is measured: their text is as long at
+   every size, and grows nothing but a value. */
+let eval_only = ["growing list", "growing tree"];
+
 /* --- Fitting --- */
 
 /* The k for which work = a + b * n^k passes through the last three points,
@@ -327,34 +331,38 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
           cached.elaborated,
         )
       );
-    let (syntax_cache, syntax) =
-      count(() => EditorWork.syntax(zipper, cached));
+    if (List.mem(family.name, eval_only)) {
+      [(Eval, eval)];
+    } else {
+      let (syntax_cache, syntax) =
+        count(() => EditorWork.syntax(zipper, cached));
 
-    let caret = point_after(~sub=family.edit_after(n), text);
-    let model: Editor.Model.t = {
-      root: Exp,
-      state: {
-        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-        col_target: None,
-      },
-      syntax: syntax_cache,
+      let caret = point_after(~sub=family.edit_after(n), text);
+      let model: Editor.Model.t = {
+        root: Exp,
+        state: {
+          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+          col_target: None,
+        },
+        syntax: syntax_cache,
+      };
+      let model = calculate(~is_edited=false, cached, model);
+      skip_uncounted();
+      let (_, edit) =
+        count(() => {
+          let model = update(Insert("1"), cached, model);
+          let statics = EditorWork.statics(model.state.zipper);
+          calculate(~is_edited=true, statics, model);
+        });
+      [
+        (Parse, parse),
+        (MakeTerm, make_term),
+        (Statics, statics),
+        (Syntax, syntax),
+        (Eval, eval),
+        (Edit, edit),
+      ];
     };
-    let model = calculate(~is_edited=false, cached, model);
-    skip_uncounted();
-    let (_, edit) =
-      count(() => {
-        let model = update(Insert("1"), cached, model);
-        let statics = EditorWork.statics(model.state.zipper);
-        calculate(~is_edited=true, statics, model);
-      });
-    [
-      (Parse, parse),
-      (MakeTerm, make_term),
-      (Statics, statics),
-      (Syntax, syntax),
-      (Eval, eval),
-      (Edit, edit),
-    ];
   };
 };
 

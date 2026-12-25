@@ -241,15 +241,18 @@ let add_builtin_ap =
       ~annotation: IdTagged.IdTag.t,
       ~fn_info: Info.exp,
       ~arg_info: Info.exp,
+      /* Where elab_syn_ty says more than the type that the function declares */
+      ~cast: Exp.t => Exp.t=Fn.id,
       ~elab_syn_ty,
       ~marks,
       m,
     ) =>
   S.add(
-    ~elab_term={
-      term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
-      annotation,
-    },
+    ~elab_term=
+      cast({
+        term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
+        annotation,
+      }),
     ~elab_syn_ty,
     ~marks,
     ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
@@ -687,16 +690,19 @@ let to_lvs_statics =
         )
         |> Option.value(~default=unknown);
 
+      let list_ty =
+        IdTagged.FreshGrammar.Typ.(
+          list(
+            prod_entries([
+              labeled("label", string()),
+              labeled("value", joined_typ),
+            ]),
+          )
+        );
+
       add(
-        ~elab_syn_ty=
-          IdTagged.FreshGrammar.Typ.(
-            list(
-              prod_entries([
-                labeled("label", string()),
-                labeled("value", joined_typ),
-              ]),
-            )
-          ),
+        ~cast=ascribe(ctx, Some(list_ty), _, ty_out),
+        ~elab_syn_ty=list_ty,
         ~marks=[],
         m,
       );
