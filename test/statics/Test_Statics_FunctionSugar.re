@@ -97,87 +97,6 @@ let binder_info_shape = (name, src, expected_arrow) =>
     },
   );
 
-/* The same program written with the sugar and with `fun`. Few names, so that
-   functions, their parameters and free variables often share one. */
-let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
-  open QCheck.Gen;
-  let sp = Printf.sprintf;
-  let name = oneof_list(["f", "g", "x"]);
-  let both = map(s => (s, s));
-  /* A parameter: as an argument of the sugar, and of a `fun`. */
-  let param =
-    oneof([
-      map(x => (sp("(%s)", x), x), name),
-      map(x => (sp("(%s : Int)", x), sp("(%s : Int)", x)), name),
-      map2(
-        (x, y) => (sp("(%s, %s)", x, y), sp("(%s, %s)", x, y)),
-        name,
-        name,
-      ),
-      return(("()", "()")),
-    ]);
-  let rec go = size =>
-    if (size <= 0) {
-      both(name);
-    } else {
-      let smaller = go(size - 1);
-      oneof_weighted([
-        (1, both(name)),
-        (
-          1,
-          map2(
-            ((a, a'), (b, b')) =>
-              (sp("(%s, %s)", a, b), sp("(%s, %s)", a', b')),
-            smaller,
-            smaller,
-          ),
-        ),
-        (
-          1,
-          map2(
-            (x, (e, e')) =>
-              (sp("(fun %s -> %s)", x, e), sp("(fun %s -> %s)", x, e')),
-            name,
-            smaller,
-          ),
-        ),
-        (
-          4,
-          {
-            let* f = name;
-            let* params = list_size(int_range(1, 3), param);
-            let* returns = bool;
-            let* (def, def') = smaller;
-            let+ (body, body') = smaller;
-            let args = String.concat(List.map(~f=fst, params));
-            let funs =
-              String.concat(
-                List.map(~f=((_, p)) => sp("fun %s -> ", p), params),
-              );
-            (
-              sp(
-                "(let %s%s%s = %s in %s)",
-                f,
-                args,
-                returns ? " : Int" : "",
-                def,
-                body,
-              ),
-              sp(
-                "(let %s = %s%s in %s)",
-                f,
-                funs,
-                returns ? sp("(%s : Int)", def') : def',
-                body',
-              ),
-            );
-          },
-        ),
-      ]);
-    };
-  go(size);
-};
-
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. One test, as parsing takes the time. */
 let qcheck_sugar_binds_as_fun =
@@ -186,7 +105,7 @@ let qcheck_sugar_binds_as_fun =
     ~count=100,
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
-      QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
+      QCheck.Gen.(int_range(1, 3) >>= QCheck_Util.gen_sugar_and_fun),
     ),
     ((sugar, fn)) => {
       let (sugar, fn) = (parse_exp(sugar), parse_exp(fn));
