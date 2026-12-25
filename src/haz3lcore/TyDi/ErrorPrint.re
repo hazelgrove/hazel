@@ -21,9 +21,18 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
+  /* Types in error messages show outermost implicit `poly` quantifiers so
+     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
+     matching `CursorInspector.core_mark_err_view`. */
+  let typ_settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     term
+    |> ImplicitQuantification.strip_any
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
@@ -35,7 +44,7 @@ module Print = {
   let typ_among =
       (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -176,6 +185,7 @@ let core_mark_string =
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -212,7 +222,8 @@ let drv_error: DrvInfo.error => string =
     );
 
 let exp_mark_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
@@ -271,6 +282,7 @@ let exp_mark_to_string =
       actual,
     )
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -294,9 +306,20 @@ let exp_mark_to_string =
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let example =
+      Option.bind(term, ~f=term =>
+        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
+      );
+    common_from_core()
+    ++ (
+      switch (example) {
+      | Some(example) => "; apply it to type arguments, e.g. " ++ example
+      | None => ""
+      }
+    );
   };
 };
 
@@ -319,7 +342,16 @@ let pat_marks_to_string =
 
 let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when ImplicitQuantification.is_left_out(ctx, name) =>
+    prn(
+      "Type variable %s is not bound; write typfun %s -> ... to bind it",
+      name,
+      name,
+    )
   | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypVariableCalled({ name, called }) =>
+    prn("Type variable %s is called %s in this definition", name, called)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
@@ -417,6 +449,7 @@ let tpat_mark_string: Mark.t => string =
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -445,9 +478,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, _ }) =>
+  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>

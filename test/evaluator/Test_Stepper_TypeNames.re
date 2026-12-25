@@ -36,7 +36,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (random): string => {
+let program = (~fuel, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -224,21 +224,27 @@ let program = (random): string => {
     let x = value_name();
     let (ty_arg, arg_written) = written_type(scope);
     let arg = small(scope, ty_arg);
+    /* The type it is annotated with, if it is: a `poly` that calls the variable
+       [m]. In the definition [m] then means nothing else, and nothing at all if
+       the `typfun` has another name. */
+    let m = type_name();
+    let in_poly = hide(scope, m);
+    let result = write(in_poly, ty) |> Option.filter(~f=_ => below(3) > 0);
+    let around = Option.is_some(result) ? in_poly : scope;
     let body =
       less(
         with_value(
           {
-            ...scope,
-            types: [Binder(v), ...scope.types],
+            ...around,
+            types: [Binder(v), ...around.types],
           },
           x,
           Var(v),
         ),
         ty,
       );
-    let m = type_name();
-    switch (write(hide(scope, m), ty)) {
-    | Some(result) when below(3) > 0 =>
+    switch (result) {
+    | Some(result) =>
       let f = value_name();
       Printf.sprintf(
         "(let %s : poly %s -> %s -> %s = typfun %s -> fun %s -> %s in %s@<%s>(%s))",
@@ -253,7 +259,6 @@ let program = (random): string => {
         arg_written,
         arg,
       );
-    | Some(_)
     | None =>
       Printf.sprintf(
         "(typfun %s -> fun (%s : %s) -> %s)@<%s>(%s)",
@@ -383,7 +388,7 @@ let program = (random): string => {
     values: [],
   };
   Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(~fuel=5, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
+  ++ value(~fuel, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -410,8 +415,9 @@ let no_step_is_marked = (src: string): bool => {
   go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
 };
 
-let generated = (~count, name) =>
-  QCheck.Test.make(~name, ~count, QCheck.make(~print=Fn.id, program), src =>
+let generated = (~fuel, ~count, name) =>
+  QCheck.Test.make(
+    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
     switch (Test_Statics_FamilyMeet.errors(src)) {
     | [] => no_step_is_marked(src)
     | [error, ..._] =>
@@ -419,17 +425,23 @@ let generated = (~count, name) =>
     }
   );
 
-/* A program takes a third of a second, so the quick tests try only a few. */
+/* A program takes up to a third of a second, so the quick tests try only a few,
+   and smaller ones. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      generated(~count=8, "No step of a well-typed program is marked"),
+      generated(
+        ~fuel=3,
+        ~count=4,
+        "No step of a well-typed program is marked",
+      ),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       generated(
+        ~fuel=5,
         ~count=200,
         "No step of a well-typed program is marked, more",
       ),

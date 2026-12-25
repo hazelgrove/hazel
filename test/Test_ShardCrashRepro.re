@@ -43,6 +43,7 @@ let display_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -119,6 +120,49 @@ let eval_print_reassemble = (msg: string, program: string) => {
 let tests = (
   "ShardCrashRepro",
   [
+    test_case(
+      "duplicate implicit tiles keep their marker",
+      `Quick,
+      () => {
+        let id = Id.mk_implicit();
+        let tile =
+          exp_to_segment(parse_and_evaluate("1"))
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) =>
+                   Some(
+                     Piece.Tile({
+                       ...t,
+                       id,
+                     }),
+                   )
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => None,
+             )
+          |> Option.value_exn;
+        let ids =
+          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          |> List.map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) => t.id
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => fail("expected only tiles"),
+             );
+        switch (ids) {
+        | [first, second] =>
+          check(bool, "original id", true, Id.equal(first, id));
+          check(bool, "fresh copy", false, Id.equal(second, id));
+          check(bool, "implicit copy", true, Id.is_implicit(second));
+        | []
+        | [_]
+        | [_, _, _, ..._] => fail("expected two tiles")
+        };
+      },
+    ),
     /* Minimal shape of the field crash: a lambda whose body contains a
      * free variable (`col` — exactly the transient state after deleting
      * `row` and typing `col` in task 30 before the rename is complete),

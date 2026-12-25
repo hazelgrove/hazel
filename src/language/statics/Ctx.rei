@@ -9,7 +9,11 @@ type custom_statics =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
-  | Abstract;
+  | Abstract
+  /* No type: a variable that a definition's annotation has, and that the
+     `typfun` the definition writes calls by this name instead
+     (ImplicitQuantification.call_otherwise). */
+  | Called(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,
@@ -52,6 +56,7 @@ let extend_alias:
 let index_tail: list(entry) => unit;
 /* Whether lookups in CTX reach the indexed tail (for tests). */
 let ends_in_indexed_tail: t => bool;
+let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
@@ -64,14 +69,10 @@ let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);
-let newest_var_or_ctr:
-  (t, string) =>
-  option(
-    [
-      | `Ctr(var_entry)
-      | `Var(var_entry)
-    ],
-  );
+/* The variable, such as a module's, that a capitalized name stands for, though
+   it is written as a constructor is: the name's newest binding, if that is a
+   variable's. None if it is a constructor's, or if nothing binds the name. */
+let shadowing_var: (t, string) => option(var_entry);
 let lookup_ctr: (t, string) => option(var_entry);
 /* Every constructor entry named NAME, innermost first, for callers that
    disambiguate same-named constructors by the analysis type. */

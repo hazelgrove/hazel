@@ -674,13 +674,22 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+  /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
+     keep the lexeme (hole flavor, unknown-op tokens)
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...IdTagged.IdTag.mk_internal([Id.mk()]),
-    lexeme: tag.lexeme,
+    let id =
+      switch (tag.ids) {
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
+      | [] => Id.mk()
+      };
+    {
+      ...IdTagged.IdTag.mk_internal([id]),
+      lexeme: tag.lexeme,
+    };
   };
   let f
       :
@@ -849,18 +858,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | ModuleExp(_) => e
   };
 };
-
-/* Get the definition-site ID of a function expression.
- * Used to enable jump-to-definition from the closure cursor bar
- * even when the app_id comes from built-in internal code. */
-let rec get_fn_def_id = (e: t) =>
-  switch (e.term) {
-  | Fun(_)
-  | TypFun(_) => Some(rep_id(e))
-  | FixF(_, e, _)
-  | Parens(e) => get_fn_def_id(e)
-  | _ => None
-  };
 
 let to_tuple = (es: list(TupleEntry.t(t))): t =>
   switch (es) {

@@ -1,16 +1,5 @@
 include StaticsBase;
 
-let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
-  Sum([
-    ConstructorMap.Variant(
-      name,
-      ConstructorMap.mk_variant_ann(~ids=[Id.invalid], ()),
-      None,
-    ),
-    ConstructorMap.BadEntry(SynTy.unknown_internal()),
-  ])
-  |> Typ.temp;
-
 let syn_marks_match =
     (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
   switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
@@ -88,20 +77,14 @@ let syn_marks_ctr =
   /* The type elaboration recorded, its names read where the constructor now
      stands, as an ascription's are. */
   | Some(Some(ty)) => (Typ.resolve_vars(ctx, ty), [])
-  | Some(None) => (
-      free_constructor_syn_ty(name),
-      [Mark.FreeConstructor(name)],
-    )
+  | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
       | Some({ typ, _ }) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
+      | None => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
       }
     }
   };
@@ -124,7 +107,10 @@ let schema_arity = (ty: Typ.t): int => {
 /* Build a `TypAp` around `ctor` that supplies `args` as a single
    tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
    `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
-   preserves the source constructor's id for probes. */
+   preserves the source constructor's id for probes (opening the probe span
+   before specialization and closing with the specialized `Constructor`).
+   Callers inserting an implicit instantiation give the inner `ctor` an
+   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
 let wrap_typ_param_aps =
     (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
     : Exp.t =>
@@ -158,7 +144,7 @@ let rec unfold_to_owner =
       } else {
         switch (Ctx.lookup_tvar(ctx, name)) {
         | Some(Singleton(aliased)) => step(aliased)
-        | Some(Abstract)
+        | Some(Abstract | Called(_))
         | None => ty
         };
       }

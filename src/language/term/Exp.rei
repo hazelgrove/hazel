@@ -92,7 +92,6 @@ let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
-let get_fn_def_id: t => option(Id.t);
 /* A tuple of the entries. A single one without a label is written with `_`,
    the only way to write it: (1) is just 1. */
 let to_tuple: list(TupleEntry.t(t)) => t;
