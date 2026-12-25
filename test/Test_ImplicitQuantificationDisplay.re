@@ -452,6 +452,52 @@ let g : a -> b -> ? = f in g|},
           ["poly b ->"],
           {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
         );
+        /* In a definition, the names are those of its own `typfun`. */
+        let definition = (msg, expected, src) =>
+          check(
+            list(list(string)),
+            msg,
+            expected,
+            exp_infos(src)
+            |> List.filter(~f=(info: Info.exp) =>
+                 switch (info.user_term.term) {
+                 | Fun(_) => true
+                 /* only the functions, of all the forms */
+                 | _ => false
+                 }
+               )
+            |> List.sort(~compare=(a: Info.exp, b: Info.exp) =>
+                 Int.compare(
+                   List.length(a.ancestors),
+                   List.length(b.ancestors),
+                 )
+               )
+            |> List.map(~f=info =>
+                 inspect_exp(~show_implicit_quantifiers=false, info)
+                 |> implicit_quantifier_texts
+               ),
+          );
+        definition(
+          "the definition of an annotated name",
+          [[]],
+          {|let id : a -> a = fun x -> x in 1|},
+        );
+        definition(
+          "a function with an annotated parameter",
+          [[]],
+          {|let id = fun (x : a) -> x in 1|},
+        );
+        definition(
+          "a definition in one with the same name",
+          [[], []],
+          {|let f : a -> a = fun x -> let g : a -> a = fun y -> y in x in 1|},
+        );
+        shows(
+          "in the definition of another function with that name",
+          ~of_="id",
+          ["poly a ->"],
+          {|let id : a -> a = fun x -> x in let g : a -> a = fun x -> let k = id in x in 1|},
+        );
         /* The context panel, of `id` as the line above has it. */
         let panel = src => {
           let ctx = find_exp_info(src, ~f=is_var("id")).ctx;

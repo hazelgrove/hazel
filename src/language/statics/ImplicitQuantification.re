@@ -1169,8 +1169,20 @@ let reads_the_same_without_poly =
   | None => true
   | Some((tp, body)) =>
     !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
-    && List.for_all(names(tp), ~f=name =>
-         Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+    && List.for_all(TPat.binders_of(tp), ~f=b =>
+         TPat.tyvar_of_utpat(b)
+         |> Option.bind(~f=x =>
+              Ctx.lookup_in_term(ctx, TyVar.of_written(TyVar.written(x)))
+            )
+         |> Option.for_all(~f=meant
+              /* the `typfun` that has this type, around its own body */
+              =>
+                Option.equal(
+                  Id.equal,
+                  Ctx.lookup_tvar_id(ctx, meant),
+                  Some(TPat.rep_id(b)),
+                )
+              )
        )
     && List.for_all(beside, ~f=other =>
          switch (split_implicit_poly(other)) {
