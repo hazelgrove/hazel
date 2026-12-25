@@ -67,7 +67,7 @@ let meant: list(meant) = [
   },
   {
     slide: "reference/modules.hz",
-    count: 14,
+    count: 13,
     part: None,
   },
   {

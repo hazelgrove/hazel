@@ -245,7 +245,7 @@ let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   | Some(Abstract) => true
   | Some(Singleton({ term: Rec(_), _ } as def)) =>
     List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_))
+  | Some(Singleton(_) | Called(_))
   | None => false
   };
 
@@ -413,7 +413,7 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   };
 };
 
-let ancestors_of: t => ancestors =
+let all_ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
   | InfoExp({ ancestors, _ })
@@ -425,6 +425,9 @@ let ancestors_of: t => ancestors =
   | InfoMPat({ ancestors, _ })
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
+
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
 
 let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
 

@@ -94,7 +94,7 @@ let is_long: visits('a) => bool;
 let table_for: (list(t), visits('a)) => ObjectTable.t(t, 'a);
 
 /* How many types were looked at so far: a step of any [visits], of a
-   normalization, or of a meet. Two sizes of one input tell by it how the work
+   normalization, of a meet, or of the statics of a written type. Two sizes of one input tell by it how the work
    grows, on any machine alike (test/Test_TypWalk.re). */
 let work: ref(int);
 

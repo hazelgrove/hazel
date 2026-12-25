@@ -28,26 +28,17 @@ let bind_params = (ctx: Ctx.t, params: list(TPat.t)): Ctx.t =>
     }
   );
 
-/* The name a declaration's head binds, the type pattern that binds it, and
-   the head's parameters. */
-let head_of = (tpat: TPat.t): option((TyVar.t, TPat.t, list(TPat.t))) => {
-  let tpat = TPat.unwrap_parens(tpat);
-  switch (tpat.term) {
-  | Var(written) => Some((written, tpat, []))
-  | Param(head, params) =>
-    let head = TPat.unwrap_parens(head);
-    TPat.head_name_of(head)
-    |> Option.map(~f=written => (written, head, params));
-  | Tuple(_)
-  | Parens(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => None
-  };
-};
+let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
+  bind_params(
+    switch (decl.meaning) {
+    | Plain => bind(~kind=Abstract, ctx, decl)
+    | Recursive(_) => bind(ctx, decl)
+    },
+    decl.params,
+  );
 
 let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
-  head_of(tpat)
+  TPat.head_of(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
           parameters. Both bind through Typ.bind_tvar, so that names shadowing
@@ -70,7 +61,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            },
          );
        let params = List.rev(rev_params);
-       let def = Typ.resolve_vars(ctx_def, def);
+       let def = ImplicitQuantification.resolve_written(ctx_def, def);
        let def_kind = Kinding.kind_of_typ(ctx_def, def);
        let kind =
          switch (params) {
@@ -92,12 +83,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            ctx_def,
            def,
          );
-       let typ_fun =
-         switch (params) {
-         | [] => body
-         | [param] => TypAbs(param, body) |> Typ.temp
-         | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> Typ.temp
-         };
+       let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let typ =
          switch (meaning) {
@@ -175,4 +161,18 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   | Some((param_groups, ctrs)) =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
   | None => ctx
+  };
+
+let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
+  switch (item.term) {
+  | SigType(tpat, def) =>
+    switch (resolve(ctx, tpat, def)) {
+    | Some(decl) when !Ctx.is_base_typ(decl.written) => bind(ctx, decl)
+    | Some(_)
+    | None => ctx
+    }
+  | SigLet(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => ctx
   };

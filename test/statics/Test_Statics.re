@@ -9,6 +9,7 @@ let tests =
     Test_Statics_Sums.tests,
     Test_Statics_ParameterizedTypes.tests,
     Test_Statics_TypeFunctions.tests,
+    Test_Statics_ImplicitQuantification.tests,
     Test_Statics_DeferredTypAp.tests,
     Test_Statics_Void.tests,
     Test_Statics_MultiHole.tests,

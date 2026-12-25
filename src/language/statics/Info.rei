@@ -137,7 +137,11 @@ let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
+/* The terms this one is in, innermost first. With [all_ancestors_of], also
+   those that statics put around it, such as the `typfun` of a definition whose
+   type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
+let all_ancestors_of: t => ancestors;
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);

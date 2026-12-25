@@ -140,7 +140,10 @@ let schema_arity = (ty: Typ.t): int => {
 /* Build a `TypAp` around `ctor` that supplies `args` as a single
    tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
    `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
-   preserves the source constructor's id for probes. */
+   preserves the source constructor's id for probes (opening the probe span
+   before specialization and closing with the specialized `Constructor`).
+   Callers inserting an implicit instantiation give the inner `ctor` an
+   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
 let wrap_typ_param_aps =
     (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
     : Exp.t =>
@@ -174,7 +177,7 @@ let rec unfold_to_owner =
       } else {
         switch (Ctx.lookup_tvar(ctx, name)) {
         | Some(Singleton(aliased)) => step(aliased)
-        | Some(Abstract)
+        | Some(Abstract | Called(_))
         | None => ty
         };
       }

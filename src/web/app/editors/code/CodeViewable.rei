@@ -18,10 +18,30 @@ let view_segment:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
+/* View a type by [~plain], hiding an outermost implicit `poly` or showing
+   it dimmed before the type. It is hidden with the "Implicit quantifiers"
+   setting off and without [~show_implicit], where the type does not read as
+   another one without it: in [~ctx], and compared with the types [~beside]
+   it. [~plain] gets the binder split off, if any. */
+let view_typ_with:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    ~beside: list(Language.Typ.t)=?,
+    ~show_implicit: bool=?,
+    ~plain:
+      (~implicit_tp: option(Language.TPat.t), Language.Typ.t) =>
+      Util.WebUtil.Node.t,
+    Language.Typ.t
+  ) =>
+  Util.WebUtil.Node.t;
+/* The same for a type shown by itself. Without [~ctx], what the type would
+   read as is not known, so nothing is hidden. */
 let view_typ:
   (
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
+    ~ctx: Language.Ctx.t=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;

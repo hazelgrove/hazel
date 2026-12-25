@@ -220,10 +220,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("names not bound", ty => ignore(Typ.unbound_to_unknown(ctx, ty))),
   ("tokens", ty => ignore(Typ.forget_tokens(ty))),
   ("a type as shown", ty => ignore(Typ.as_shown(ty))),
-  (
-    "type functions that are applied",
-    ty => ignore(Typ.apply_written_abs(ty)),
-  ),
+  ("the form it is displayed in", ty => ignore(Typ.as_displayed(ty))),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
   ("signatures", ty => ignore(Typ.desugar_sig(ctx, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
@@ -544,6 +541,15 @@ let programs = [
     "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int; "
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
+  ),
+  /* Its item is checked against the line, in which each name of the signature
+     is replaced by what it stands for. */
+  program("a program with a signature of types that double", n =>
+    "module M : { type R0 = Int; "
+    ++ chain(~between="; ", n, (i, before) =>
+         Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+       )
+    ++ Printf.sprintf("let v : R%d } = { let v = ? } in M.v", n)
   ),
   program("a program that compares", n =>
     pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)

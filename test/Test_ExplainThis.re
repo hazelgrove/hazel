@@ -1493,6 +1493,28 @@ let parenthesized_binders = () =>
     },
   );
 
+/* An implicitly quantified annotation is explained as it is written: what
+   the explanation highlights is in the program (2955/F18). */
+let implicit_poly_annotation = () => {
+  let info_map = info_map_of("let id : a -> a = fun x -> x in id");
+  let colorings =
+    Id.Map.data(info_map)
+    |> List.concat_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoPat({ user_term: { term: Asc(_, _), _ }, _ }) =>
+           List.concat_map(swept_docs(info), ~f=(d: ET.doc) => d.colorings)
+         /* only the annotated pattern's explanation is asked for */
+         | _ => []
+         }
+       );
+  Alcotest.(check(list(string)))(
+    "highlights",
+    ["a -> a", "id"],
+    List.map(colorings, ~f=((_, id)) => canonical_id(info_map, id))
+    |> List.sort(~compare=String.compare),
+  );
+};
+
 /* The head of `type T(a) = …` may be in parentheses, and is explained as the
    same declaration. */
 let parenthesized_alias_head = () => {
@@ -1893,6 +1915,11 @@ let tests = (
     ),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case(
+      "an implicitly quantified annotation is highlighted (2955/F18)",
+      `Quick,
+      implicit_poly_annotation,
     ),
     Alcotest.test_case(
       "ExplainThis.decide picks the indicated labeled entry",
