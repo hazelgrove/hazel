@@ -82,8 +82,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_map"),
+            fixpoint(
+              "option_map",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -99,7 +99,6 @@ module Option = {
                 None,
                 Some("option_map+"),
               ),
-              None,
             )
           )
         );
@@ -120,8 +119,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_bind"),
+            fixpoint(
+              "option_bind",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -137,7 +136,6 @@ module Option = {
                 None,
                 Some("option_bind+"),
               ),
-              None,
             )
           )
         );
@@ -154,8 +152,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_to_list"),
+            fixpoint(
+              "option_to_list",
               fn(
                 Pat.var("opt"),
                 match(
@@ -171,7 +169,6 @@ module Option = {
                 None,
                 Some("option_to_list+"),
               ),
-              None,
             )
           )
         );
