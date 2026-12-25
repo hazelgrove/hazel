@@ -52,11 +52,6 @@ let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace: t => list(annotation_entry);
 let fast_equal_with_annotations: (t, t) => bool;
-/* Types compared as fast_equal_with_annotations compares those inside an
-   expression. Typ.fast_equal_with_annotations asks only whether they mean the
-   same: it takes (_=Int, Int) for (Int, _=Int), one label hole or malformed
-   label for another, and `poly a -> a` for `poly b -> b`. */
-let fast_equal_typ_with_annotations: (TermBase.Typ.t, TermBase.Typ.t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;
