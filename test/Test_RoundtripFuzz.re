@@ -317,6 +317,7 @@ let typed_regressions = (
     typed_case("non-ctor post-parens in sum", ":[+l("),
     typed_case("incomplete ctor post-parens in sum", ":[+A("),
     typed_case("unknown infix op in sum", ":(l+*l+"),
+    typed_case("unknown infix op between exp and typ", ":(l 1|e)"),
   ],
 );
 

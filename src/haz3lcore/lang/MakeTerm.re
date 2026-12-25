@@ -1108,11 +1108,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       }
     | _ => ret(hole(tm))
     }
-  | Bin(Exp(l), tiles, Typ(r)) as tm =>
-    switch (tiles) {
-    | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(l, r))
-    | _ => ret(hole(tm))
-    }
+  | Bin(Exp(l), ([(_id, (F(Compound(TypeAsc)), []))], []), Typ(r)) =>
+    ret(Asc(l, r))
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Exp(r)) =>
     /* A labeled entry is a singleton tuple until a comma absorbs it; the
        tuple's annotation is the `=` tile's */
