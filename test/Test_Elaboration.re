@@ -1653,6 +1653,9 @@ module EmbeddedTypes = {
 
 /* Elaborations the runtime can use as they are. */
 module RuntimeSafeElaboration = {
+  /* This file's dhexp_typ, which the next line hides: it also compares the
+     types stored on functions, which elaboration is to give again. */
+  let elaboration = dhexp_typ;
   open Test_Evaluator_Prelude;
   module E = IdTagged.FreshGrammar.Exp;
 
@@ -1719,7 +1722,7 @@ module RuntimeSafeElaboration = {
           List.length(Statics.Map.error_ids(info_map)),
         );
         if (elaborates_to_itself) {
-          check(dhexp_typ, "elaborated again", elab, again);
+          check(elaboration, "elaborated again", elab, again);
         };
       },
     );
@@ -2002,7 +2005,7 @@ module RuntimeSafeElaboration = {
           );
         let (_, again) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elaborated);
-        check(dhexp_typ, "elaborated again", elaborated, again);
+        check(elaboration, "elaborated again", elaborated, again);
       },
     );
 
