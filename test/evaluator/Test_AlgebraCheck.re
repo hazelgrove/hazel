@@ -491,25 +491,27 @@ let tests = (
       [("x + 0", "x"), ("x - x", "0")],
     ),
     test_case(
-      "an operand whose type clashes with its operator is refused",
-      `Quick,
-      () =>
-        List.iter(
-          ["Float", "String", "Bool", "Int -> Int", "Nat"],
-          ~f=typ => {
-            let binders = Printf.sprintf("forall x : %s -> ", typ);
-            List.iter(
-              [("x - x", "0"), ("x + 0", "x"), ("(x : Int) - (x : Int)", "0")],
-              ~f=((lhs, rhs)) =>
-                check(
-                  bool,
-                  typ ++ ": " ++ lhs ++ " to " ++ rhs,
-                  false,
-                  accepts(~binders, lhs, rhs),
-                ),
-            );
-          },
-        ),
+      "an operand whose type clashes with its operator is refused", `Quick, () =>
+      List.iter(
+        ["Float", "String", "Bool", "Int -> Int", "Nat"],
+        ~f=typ => {
+          let binders = Printf.sprintf("forall x : %s -> ", typ);
+          List.iter(
+            [
+              ("x - x", "0"),
+              ("x + 0", "x"),
+              ("(x : Int) - (x : Int)", "0"),
+            ],
+            ~f=((lhs, rhs)) =>
+            check(
+              bool,
+              typ ++ ": " ++ lhs ++ " to " ++ rhs,
+              false,
+              accepts(~binders, lhs, rhs),
+            )
+          );
+        },
+      )
     ),
     case(
       "two holes may be filled differently",
@@ -684,9 +686,7 @@ let tests = (
             valid_thm.ctx,
             "n + n + 0",
             "n + n",
-            Some(
-              mk_alg(valid_thm.ctx, "n + n", "2 * n", Some(refl_step)),
-            ),
+            Some(mk_alg(valid_thm.ctx, "n + n", "2 * n", Some(refl_step))),
           );
         /* Pass 1: proof is complete with `n : Int`. */
         let (m1, _, v1) =
@@ -842,6 +842,88 @@ let tests = (
           "removed step drops later steps",
           true,
           Option.is_none(removed.next_step),
+        );
+      },
+    ),
+    test_case(
+      "a shown Valid in the rewrite box is cleared when selection changes",
+      `Quick,
+      () => {
+        let { ctx, goal } =
+          theorem_of("theorem t = forall n : Int -> n + n == 2 * n in t");
+        let (lhs, rhs) = sides(goal);
+        let calc = (~exp, ~ctx, step) => {
+          let (m, _, _) =
+            StepperBase.Stepper.calculate(
+              ~settings=Calc.OldValue(CoreSettings.on),
+              ~exp,
+              ~ctx,
+              ~ana=Calc.OldValue(Typ.fresh(Atom(Bool))),
+              step,
+            );
+          m;
+        };
+        let update = (action, step) =>
+          StepperBase.Stepper.update(
+            ~settings=Web.Settings.Model.init,
+            action,
+            step,
+          ).
+            model;
+        let cached_result_of = (step: StepperBase.step_model) =>
+          switch (step.step_kind) {
+          | MissingStep({ open_box: RewritesOpen({ cached_result, _ }), _ }) => cached_result
+          /* Any other state means the rewrite box is not open. */
+          | _ => failf("expected MissingStep with RewritesOpen")
+          };
+        let result_opt_typ =
+          option(
+            testable(
+              Fmt.of_to_string(Web.RewriteChecker.show_result),
+              Web.RewriteChecker.equal_result,
+            ),
+          );
+        let m0 =
+          calc(
+            ~exp=Calc.NewValue(goal),
+            ~ctx=Calc.NewValue(ctx),
+            StepperBase.init_step,
+          );
+        let m1 =
+          m0
+          |> update(
+               EditorAction(Select(Term(Id(Exp.rep_id(lhs), Left)))),
+             )
+          |> calc(~exp=Calc.OldValue(goal), ~ctx=Calc.OldValue(ctx));
+        let m2 =
+          m1
+          |> update(StepKindAction(MissingStep(ProposeRewrite)))
+          |> calc(~exp=Calc.OldValue(goal), ~ctx=Calc.OldValue(ctx));
+        let m3 =
+          m2
+          |> update(
+               StepKindAction(
+                 MissingStep(UpdateResult(Web.RewriteChecker.Valid)),
+               ),
+             )
+          |> calc(~exp=Calc.OldValue(goal), ~ctx=Calc.OldValue(ctx));
+        check(
+          result_opt_typ,
+          "Valid is kept while selection is unchanged",
+          Some(Valid),
+          cached_result_of(m3),
+        );
+        let m4 =
+          m3
+          |> update(
+               EditorAction(Select(Term(Id(Exp.rep_id(rhs), Left)))),
+             )
+          |> calc(~exp=Calc.OldValue(goal), ~ctx=Calc.OldValue(ctx));
+        check(
+          result_opt_typ,
+          "Valid is cleared when selection changes",
+          None,
+          cached_result_of(m4),
         );
       },
     ),
