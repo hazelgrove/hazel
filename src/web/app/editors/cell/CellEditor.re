@@ -110,8 +110,7 @@ module Update = {
      CodeSelectable) on its main editor. What a cell does not take is quietly
      ignored. An action on the main editor runs against the cell's calculated
      statics, so statics-driven moves (go to definition, next problem) work. */
-  let update =
-      (~settings, ~mode=Editable, action, model: Model.t): Updated.t(Model.t) => {
+  let update = (~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
@@ -287,7 +286,7 @@ module Selection = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection,
         /* the one [Update.update] is given for this cell */
-        ~mode=Update.Editable,
+        ~mode: Update.mode,
         model: Model.t,
       )
       : cursor(Update.t) => {
@@ -330,7 +329,7 @@ module View = {
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
         /* the one [Update.update] is given for this cell */
-        ~mode=Update.Editable,
+        ~mode: Update.mode,
         ~result_kind=?,
         ~locked=false,
         ~lines=false,

@@ -218,7 +218,12 @@ module Update = {
       };
     | Lemmas(action) =>
       let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.lemmas);
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=Editable,
+          action,
+          model.cells.lemmas,
+        );
       {
         ...model,
         cells: {
@@ -390,6 +395,7 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Lemmas(a)),
           ~selection=s,
+          ~mode=Editable,
           model.cells.lemmas,
         );
       Update.Lemmas(a);
@@ -528,6 +534,7 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Lemmas(a)),
+        ~mode=Editable,
         ~result_kind=`NoTheorems,
         ~caption=CellCommon.caption("Lemmas / Scratch Space"),
         model.cells.lemmas,

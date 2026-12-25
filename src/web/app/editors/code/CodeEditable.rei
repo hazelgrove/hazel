@@ -36,18 +36,18 @@ module Selection: {
     (
       ~inject: Update.t => Ui_effect.t(unit),
       ~selection: unit,
-      ~takes: ContextMenu.command => bool=?,
+      ~takes: ContextMenu.command => bool,
       Model.t
     ) =>
     Cursor.cursor(Update.t);
   let focus_indicated_probe:
-    (~takes: ContextMenu.command => bool=?, Model.t) => option(Update.t);
+    (~takes: ContextMenu.command => bool, Model.t) => option(Update.t);
   let focus_probe_on_row:
-    (~takes: ContextMenu.command => bool=?, Model.t) => option(Update.t);
+    (~takes: ContextMenu.command => bool, Model.t) => option(Update.t);
   let handle_key_event:
     (
       ~selection: unit,
-      ~takes: ContextMenu.command => bool=?,
+      ~takes: ContextMenu.command => bool,
       Model.t,
       Util.Key.t
     ) =>
@@ -161,7 +161,7 @@ module View: {
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
-      ~takes: ContextMenu.command => bool=?,
+      ~takes: ContextMenu.command => bool,
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,

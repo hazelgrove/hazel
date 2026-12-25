@@ -145,6 +145,7 @@ let update_derivation_exercise = (pos, action) =>
   DerivationExerciseMode.Update.update(
     ~settings,
     ~schedule_action=_ => (),
+    ~scratch_mode=false,
     Editor(pos, action),
     derivation_exercise(),
   ).
@@ -397,6 +398,7 @@ let press = (model: CodeExerciseMode.Model.t, k) =>
     Option.to_list(
       CodeEditable.Selection.handle_key_event(
         ~selection=(),
+        ~takes=CellEditor.Update.takes(student_prelude_mode),
         model.cells.prelude.editor,
         k,
       ),

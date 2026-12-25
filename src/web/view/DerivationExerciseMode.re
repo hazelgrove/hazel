@@ -78,12 +78,7 @@ module Model = {
   };
 
   let is_editable =
-      (
-        ~instructor_mode,
-        ~scratch_mode=false,
-        pos: DerivationExercise.pos,
-        model: t,
-      )
+      (~instructor_mode, ~scratch_mode, pos: DerivationExercise.pos, model: t)
       : bool =>
     /* In the unified scratch/derivation mode, all positions are freely
        editable (there is no instructor/student distinction, and no goal
@@ -283,7 +278,7 @@ module Update = {
       (
         ~settings: Settings.t,
         ~schedule_action as _,
-        ~scratch_mode=false,
+        ~scratch_mode,
         action,
         model: Model.t,
       )
@@ -456,7 +451,7 @@ module Selection = {
       (
         ~settings: Settings.t,
         ~inject: Update.t => Ui_effect.t(unit),
-        ~scratch_mode=false,
+        ~scratch_mode,
         ~selection: t,
         model: Model.t,
       )
@@ -730,7 +725,7 @@ module View = {
         ~inject: Update.t => 'b,
         ~inject_explainthis: ExplainThisUpdate.update => 'b,
         ~selection: option(Selection.t),
-        ~scratch_mode: bool=false,
+        ~scratch_mode: bool,
         model: Model.t,
       ) => {
     let eds = model.editors;

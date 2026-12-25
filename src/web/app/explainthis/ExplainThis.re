@@ -250,6 +250,7 @@ let mk_translation_doc =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     zipper
                     |> Editor.Model.mk(~root=Exp)
@@ -466,6 +467,7 @@ let example_view =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     {
                       Lazy.force(term)

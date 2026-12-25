@@ -23,12 +23,7 @@ module Model: {
     ) =>
     t;
   let is_editable:
-    (
-      ~instructor_mode: bool,
-      ~scratch_mode: bool=?,
-      DerivationExercise.pos,
-      t
-    ) =>
+    (~instructor_mode: bool, ~scratch_mode: bool, DerivationExercise.pos, t) =>
     bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
@@ -84,7 +79,7 @@ module Update: {
     (
       ~settings: Settings.t,
       ~schedule_action: 'a,
-      ~scratch_mode: bool=?,
+      ~scratch_mode: bool,
       t,
       Model.t
     ) =>
@@ -111,7 +106,7 @@ module Selection: {
     (
       ~settings: Settings.t,
       ~inject: Update.t => Ui_effect.t(unit),
-      ~scratch_mode: bool=?,
+      ~scratch_mode: bool,
       ~selection: t,
       Model.t
     ) =>
@@ -211,7 +206,7 @@ module View: {
       ~inject_explainthis:
         ExplainThisUpdate.update => Virtual_dom__.Effect.t(unit),
       ~selection: option(Selection.t),
-      ~scratch_mode: bool=?,
+      ~scratch_mode: bool,
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);

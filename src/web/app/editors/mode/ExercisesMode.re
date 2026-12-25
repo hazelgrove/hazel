@@ -404,6 +404,7 @@ module Update = {
         DerivationExerciseMode.Update.update(
           ~settings=globals.settings,
           ~schedule_action,
+          ~scratch_mode=false,
           action,
           ex,
         );
@@ -556,6 +557,7 @@ module Selection = {
           DerivationExerciseMode.Selection.get_cursor_info(
             ~settings,
             ~inject=a => inject(Derivation(a)),
+            ~scratch_mode=false,
             ~selection,
             e,
           );
@@ -670,6 +672,7 @@ module View = {
           | Some(Derivation(s)) => Some(s)
           | _ => None
           },
+        ~scratch_mode=false,
         current,
       )
     | Theorem(current) =>

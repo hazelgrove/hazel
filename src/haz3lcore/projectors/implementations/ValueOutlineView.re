@@ -377,7 +377,7 @@ let rec view =
    shift-drags from it, as it does for printed samples. */
 let mk =
     (
-      ~read_only=false,
+      ~read_only,
       ~tabbable,
       ~on_key,
       ~on_fold,

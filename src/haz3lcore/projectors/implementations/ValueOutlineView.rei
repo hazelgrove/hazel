@@ -10,7 +10,7 @@ let path_attr: ValueOutline.path => string;
    tokens as plain text with no controls, carets, or handlers. */
 let mk:
   (
-    ~read_only: bool=?,
+    ~read_only: bool,
     ~tabbable: bool,
     ~on_key: unit => Ui_effect.t(unit),
     ~on_fold: (ValueOutline.path, bool) => Ui_effect.t(unit),

@@ -290,7 +290,7 @@ module Selection = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection as (),
         /* the one the editor is drawn with */
-        ~takes: ContextMenu.command => bool=_ => true,
+        ~takes: ContextMenu.command => bool,
         model: Model.t,
       )
       : cursor(Update.t) => {
@@ -361,8 +361,7 @@ module Selection = {
   };
 
   /* Focus the indicated probe (if any) */
-  let focus_indicated_probe =
-      (~takes=_ => true, model: Model.t): option(Update.t) => {
+  let focus_indicated_probe = (~takes, model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
@@ -374,8 +373,7 @@ module Selection = {
   };
 
   /* Focus a probe on the current line (for end-of-line bounce) */
-  let focus_probe_on_row =
-      (~takes=_ => true, model: Model.t): option(Update.t) => {
+  let focus_probe_on_row = (~takes, model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
@@ -478,8 +476,7 @@ module Selection = {
     | k =>
       Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
 
-  let handle_key_event =
-      (~selection, ~takes=_ => true, model: Model.t, key: Key.t) =>
+  let handle_key_event = (~selection, ~takes, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
      * at the document level by ContextMenuListener while the menu is open,
      * so it doesn't reach this handler. */
@@ -679,7 +676,7 @@ module View = {
         ~edit_mode: EditMode.t(Update.t, unit),
         /* what this editor takes: its menu, keys, probes and projectors offer
            nothing else */
-        ~takes: ContextMenu.command => bool=_ => true,
+        ~takes: ContextMenu.command => bool,
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
@@ -1263,10 +1260,10 @@ module View = {
           @ (selected ? ["selected"] : [])
           @ (
             switch (edit_mode) {
+            /* An editor that only drops edits does not get this class, which
+               turns on the browser's text selection beside Hazel's own */
             | ReadOnly => ["read-only"]
-            /* Not the class read-only, which turns on the browser's text
-               selection beside Hazel's own */
-            | Editable(_) => read_only ? ["drops-edits"] : []
+            | Editable(_) => []
             }
           )
           @ (display_line_numbers ? ["has-line-numbers"] : []),

@@ -436,6 +436,7 @@ let check_targets = (name, expected, actual) =>
 let perform_cell = (~probe_all=true, a: Action.t, cell) =>
   Web.CellEditor.Update.update(
     ~settings=probe_all_settings(probe_all),
+    ~mode=Editable,
     MainEditor(Perform(a)),
     cell,
   ).
@@ -516,6 +517,7 @@ let menu_on_new_term = (~probe_all, ()) => {
   let toggle = cell =>
     Web.CellEditor.Update.update(
       ~settings=probe_all_settings(probe_all),
+      ~mode=Editable,
       MainEditor(ContextMenu(Toggle)),
       cell,
     ).

@@ -44,6 +44,7 @@ let selects_an_editor = (pos, m: DerivationExerciseMode.Model.t) =>
     DerivationExerciseMode.Selection.get_cursor_info(
       ~settings=Settings.Model.init,
       ~inject=_ => Ui_effect.Ignore,
+      ~scratch_mode=true,
       ~selection=InCell(pos, MainEditor),
       m,
     ).

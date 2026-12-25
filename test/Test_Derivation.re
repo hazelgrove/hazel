@@ -904,7 +904,12 @@ let test_read_only_result_action = () => {
     bool,
     "prelude is read-only for a student",
     false,
-    M.Model.is_editable(~instructor_mode=false, pos, model),
+    M.Model.is_editable(
+      ~instructor_mode=false,
+      ~scratch_mode=false,
+      pos,
+      model,
+    ),
   );
   let result_of =
       (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
@@ -1124,6 +1129,7 @@ let test_refresh_statics_forces = () => {
         M.Update.update(
           ~settings,
           ~schedule_action=_ => (),
+          ~scratch_mode=false,
           RefreshStatics,
           model,
         );
