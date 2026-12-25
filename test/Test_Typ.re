@@ -1146,6 +1146,48 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "Typ.resolve_vars goes through an expression in a type once in a scope",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          let same_exp = (t1: Typ.t, t2: Typ.t) =>
+            switch (t1.term, t2.term) {
+            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | _ => false
+            };
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
+          let written = proof(t);
+          let resolved = Typ.resolve_vars(ctx1, written);
+          check(typ, "under T/1", proof(t1), resolved);
+          let with_variable =
+            Ctx.extend(
+              ctx1,
+              VarEntry({
+                name: "x",
+                id: Id.mk(),
+                typ: var(t1),
+                custom_statics: None,
+              }),
+            );
+          List.iter([written, resolved], ~f=ty =>
+            check(
+              bool,
+              "again, below a variable: the same object",
+              true,
+              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
+            )
+          );
+          check(
+            typ,
+            "under T/2",
+            proof(t2),
+            Typ.resolve_vars(ctx2, written),
+          );
+        },
+      ),
+      test_case(
         "a renamed name is shown as written",
         `Quick,
         () => {
