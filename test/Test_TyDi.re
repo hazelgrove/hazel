@@ -1116,12 +1116,14 @@ let fast_typing_tests = {
       | Typ => "Int"
       | TPat => "T"
       | Rul => "| x => 1"
+      /* a name fits in every other sort */
       | _ => "x";
     let before_a: Sort.t => string =
       fun
       | Typ => "let x : "
       | Rul => "case 1 "
       | Mod => "module M = {"
+      /* forms of the other sorts can begin a program */
       | _ => "";
     let starts = ((_, { label, mold, _ }): (Form.family, Form.def)) =>
       List.concat_mapi(label, ~f=(i, delimiter) =>
