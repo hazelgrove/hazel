@@ -119,58 +119,53 @@ let arb_body_text = (~shallow) =>
 /* The law over generated texts. It also fails if fewer than [min_cut_percent]
    of them are cut, as it would then say little about cuts. Typing a text whole
    is quadratic, and a few long ones take nearly all of the time: the quick
-   tests try [quick] texts, of shallow programs, and the full ones [count] of
-   any. */
+   tests try [quick] texts, of shallow programs ([quick_cases]), and the full
+   ones [count] of any. */
 let law =
     (
       ~name,
       ~quick,
+      ~quick_cases=?,
       ~count,
       ~min_segment_size=?,
       ~min_cut_percent,
       ~root,
-      arb,
+      cases,
       to_text,
     ) => {
-  let on = (speed_level, name, count, arb) => {
-    let (total, cut) = (ref(0), ref(0));
-    let (name, speed, run) =
-      QCheck_alcotest.to_alcotest(
-        ~speed_level,
-        QCheck.Test.make(
-          ~name,
-          ~count,
-          arb,
-          x => {
-            let text = to_text(x);
-            Int.incr(total);
-            if (is_cut(~min_segment_size?, text, ~root)) {
-              Int.incr(cut);
-            };
-            reads_as_whole(~min_segment_size?, text, ~root);
-          },
-        ),
-      );
-    Alcotest.test_case(
-      name,
-      speed,
-      args => {
-        total := 0;
-        cut := 0;
-        run(args);
-        Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
-        Alcotest.(check(bool))(
-          "enough texts were cut",
-          true,
-          cut^ * 100 >= total^ * min_cut_percent,
-        );
-      },
-    );
-  };
-  [
-    on(`Quick, name, quick, arb(~shallow=true)),
-    on(`Slow, name ++ ", more", count, arb(~shallow=false)),
-  ];
+  let (total, cut) = (ref(0), ref(0));
+  QuickAndSlow.law(
+    ~quick,
+    ~quick_cases?,
+    ~count,
+    name,
+    cases,
+    x => {
+      let text = to_text(x);
+      Int.incr(total);
+      if (is_cut(~min_segment_size?, text, ~root)) {
+        Int.incr(cut);
+      };
+      reads_as_whole(~min_segment_size?, text, ~root);
+    },
+  )
+  |> List.map(~f=((name, speed, run)) =>
+       Alcotest.test_case(
+         name,
+         speed,
+         args => {
+           total := 0;
+           cut := 0;
+           run(args);
+           Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+           Alcotest.(check(bool))(
+             "enough texts were cut",
+             true,
+             cut^ * 100 >= total^ * min_cut_percent,
+           );
+         },
+       )
+     );
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -187,7 +182,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = (~shallow as _) => {
+let arb_tokens = {
   let tokens = [
     "a",
     "1",
@@ -332,30 +327,33 @@ let tests = (
   @ law(
       ~name="Exp programs, cut everywhere",
       ~quick=12,
+      ~quick_cases=arb_exp_text(~shallow=true),
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=40,
       ~root=Exp,
-      arb_exp_text,
+      arb_exp_text(~shallow=false),
       exp_text,
     )
   @ law(
       ~name="module bodies, cut everywhere",
       ~quick=6,
+      ~quick_cases=arb_body_text(~shallow=true),
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=90,
       ~root=Mod,
-      arb_body_text,
+      arb_body_text(~shallow=false),
       body_text,
     )
   @ law(
       ~name="long texts, default pieces",
       ~quick=3,
+      ~quick_cases=arb_exp_text(~shallow=true),
       ~count=5,
       ~min_cut_percent=60,
       ~root=Exp,
-      arb_exp_text,
+      arb_exp_text(~shallow=false),
       x =>
       lengthen(exp_text(x))
     ),
