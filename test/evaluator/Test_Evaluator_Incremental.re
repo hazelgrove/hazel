@@ -252,9 +252,10 @@ let qcheck_append_keeps_the_order_of_tests = {
       (id, List.map(reports, ~f=(r: TestMap.instance_report) => r.hint))
     );
   let runs = QCheck.(list_small(pair(int_bound(7), nat_small)));
-  QCheck.Test.make(
-    ~name="append gives the tests that adding them one by one gives",
+  QuickAndSlow.law(
+    ~quick=50,
     ~count=500,
+    "append gives the tests that adding them one by one gives",
     QCheck.triple(runs, runs, runs),
     ((a, b, c)) => {
       let tests = extend_all(_, TestMap.empty);
@@ -2237,9 +2238,10 @@ let qcheck_remembering_equality_agrees = {
     },
   };
   let paren = (e: Exp.t) => Exp.fresh(Parens(e));
-  QCheck.Test.make(
-    ~name="Remembering comparisons does not change an answer",
-    ~count=200,
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    "Remembering comparisons does not change an answer",
     QCheck.(
       triple(
         QCheck_Util.arb_exp(~minimal_idents=true, 20),
@@ -3754,14 +3756,6 @@ let tests = (
       `Quick,
       test_sum_annotation_edit,
     ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_append_keeps_the_order_of_tests,
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_remembering_equality_agrees,
-    ),
     test_case(
       "Populates entries on fresh run",
       `Quick,
@@ -4050,5 +4044,7 @@ let tests = (
           check_edit(~expected, exp, replace_annotation(~from, ~to_, exp));
         },
       )
-    ),
+    )
+  @ qcheck_append_keeps_the_order_of_tests
+  @ qcheck_remembering_equality_agrees,
 );

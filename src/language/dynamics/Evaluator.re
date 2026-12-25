@@ -94,10 +94,11 @@ let continues_delegation =
 
 let rec evaluate =
         // Constants
-        /* What this evaluation has compared so far (IncrEval.reuse_check) */
         (
-          ~same: Equality.equality,
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+          /* Compares terms, and remembers what this evaluation has compared
+             (IncrEval.reuse_check). */
+          ~same: Equality.equality,
           ~track_reuse: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
