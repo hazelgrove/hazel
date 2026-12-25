@@ -313,7 +313,10 @@
          and drawn with the editor's first frame. Bonsai's first frame replaces
          the loading screen and the list with it; the list is always kept as
          data on window.hazelLoadTimeline. Times are ms after navigation
-         (performance.now).
+         (performance.now). The total ends at the first frame and leaves out
+         the work that follows it: deferred type checking (statics, postponed
+         225 ms by StaticsDebounce), evaluation in the worker, and the
+         re-renders they trigger.
 
          With the performance HUD on, the finished list also moves to a
          corner of the page and fades (a click dismisses it), and is logged

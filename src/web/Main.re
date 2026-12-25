@@ -445,7 +445,11 @@ let boot = (): unit =>
       ConfigurationMode.apply_theme_at_startup();
       LoadTimeline.phase("loading program");
       let model = CrashHandling.Model.load();
-      LoadTimeline.phase("type checking");
+      /* Joined with "loading program" rather than marked as type checking:
+         is_edited=true makes StaticsDebounce.consume defer statics until
+         after the first frame (and dynamics=false skips evaluation), so this
+         call only finishes preparing the loaded model (syntax, cursor info,
+         highlights) for the first view. */
       let default_model =
         CrashHandling.Update.calculate(
           ~schedule_action=_ => (),
