@@ -1,5 +1,6 @@
 /* The syntax predicates exercises are graded with. */
 open Alcotest;
+open Language;
 open Test_Statics_Prelude;
 
 let test_predicates = (name, code, expected) =>
@@ -19,9 +20,70 @@ let test_predicates = (name, code, expected) =>
     },
   );
 
+/* Whether the elaboration makes a fixpoint of every function that a let gives
+   to the name, which is how Hazel itself runs a recursive function. */
+let elaborates_to_fixpoints = (name, exp: Exp.t): bool => {
+  let (_, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let fixpoints = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Let(p, def, _)
+        when Option.equal(String.equal, Pat.get_var(p), Some(name)) =>
+      switch (def.term) {
+      | FixF(_) => fixpoints := [true, ...fixpoints^]
+      | _ when Exp.is_fun(def) => fixpoints := [false, ...fixpoints^]
+      /* any other definition is no function */
+      | _ => ()
+      }
+    /* only the lets of the name are looked for */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, elab));
+  !List.is_empty(fixpoints^) && List.for_all(fixpoints^, ~f=Fn.id);
+};
+
+let qcheck_grader_agrees_with_statics =
+  QCheck.Test.make(
+    ~name="recursive as in Hazel, with the function sugar and without",
+    ~count=300,
+    QCheck.make(
+      ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
+      QCheck.Gen.(
+        int_range(1, 3) >>= QCheck_Util.gen_sugar_and_fun(~modules=true)
+      ),
+    ),
+    ((sugar, fn)) => {
+      let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
+      let agree = (predicate, expected) =>
+        Bool.equal(Web.SyntaxTest.predicate_fn(predicate, sugar), expected)
+        || QCheck.Test.fail_reportf(
+             "%s should be %b",
+             Web.SyntaxTest.show_predicate(predicate),
+             expected,
+           );
+      List.for_all(["f", "g", "x"], ~f=name =>
+        agree(IsRecursive(name), elaborates_to_fixpoints(name, fn))
+        && List.for_all(
+             [
+               Web.SyntaxTest.VarApplied(name),
+               IsRecursive(name),
+               IsNotRecursive(name),
+               IsTailRecursive(name),
+             ],
+             ~f=predicate =>
+             agree(predicate, Web.SyntaxTest.predicate_fn(predicate, fn))
+           )
+      );
+    },
+  );
+
 let tests = (
   "SyntaxTest",
   [
+    QCheck_alcotest.to_alcotest(qcheck_grader_agrees_with_statics),
     test_predicates(
       "A let's functions are found by label when the labels are reordered",
       "let (b=f, a=g) = (a=fun x -> x, b=fun x -> f(x)) in f",

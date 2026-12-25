@@ -70,6 +70,85 @@ let arb_exp = (~minimal_idents: bool, size: int) =>
  * size. */
 let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
 
+/* The same program written with the sugar for functions and with `fun`, as
+   text. Few names, so that functions, their parameters, other binders and free
+   variables often share one. Names are also called, in tail position and
+   elsewhere. With ~modules, some functions are items of a module: only statics
+   sees through the sugar there, and not substitution or equality. */
+let gen_sugar_and_fun = (~modules=false, size: int): Gen.t((string, string)) => {
+  open Gen;
+  let sp = Printf.sprintf;
+  let name = oneof_list(["f", "g", "x"]);
+  let both = map(s => (s, s));
+  /* The parts, both ways, with the text around and between them. */
+  let form = (text, parts) => {
+    let fill = parts =>
+      List.map2_exn(text, parts @ [""], ~f=(++)) |> String.concat;
+    map(
+      parts =>
+        (fill(List.map(~f=fst, parts)), fill(List.map(~f=snd, parts))),
+      flatten_list(parts),
+    );
+  };
+  /* A parameter: as an argument of the sugar, and of a `fun`. */
+  let param =
+    oneof([
+      map(x => (sp("(%s)", x), x), name),
+      map(x => (sp("(%s : Int)", x), sp("(%s : Int)", x)), name),
+      map2(
+        (x, y) => (sp("(%s, %s)", x, y), sp("(%s, %s)", x, y)),
+        name,
+        name,
+      ),
+      return(("()", "()")),
+    ]);
+  let pattern =
+    both(
+      oneof([
+        name,
+        oneof_list(["1", "_"]),
+        map2(sp("(%s, %s)"), name, name),
+      ]),
+    );
+  let define = def => {
+    let* f = name;
+    let* params = list_size(int_range(1, 3), param);
+    let* returns = bool;
+    let+ (def, def') = def;
+    let args = String.concat(List.map(~f=fst, params));
+    let funs =
+      String.concat(List.map(~f=((_, p)) => sp("fun %s -> ", p), params));
+    (
+      sp("let %s%s%s = %s", f, args, returns ? " : Int" : "", def),
+      sp("let %s = %s%s", f, funs, returns ? sp("(%s : Int)", def') : def'),
+    );
+  };
+  let rec go = size =>
+    if (size <= 0) {
+      both(name);
+    } else {
+      let e = go(size - 1);
+      let x = both(name);
+      let case = [" | ", " => ", " | ", " => ", " end)"];
+      oneof_weighted([
+        (1, x),
+        (1, form(["(", ", ", ")"], [e, e])),
+        (1, form(["(", "; ", ")"], [e, e])),
+        (1, form(["(fun ", " -> ", ")"], [x, e])),
+        (2, form(["", "(", ")"], [x, e])),
+        (1, form(["(let ", " = ", " in ", ")"], [x, e, e])),
+        (1, form(["(if ", " then ", " else ", ")"], [e, e, e])),
+        (2, form(["(case ", ...case], [e, pattern, e, pattern, e])),
+        (4, form(["(", " in ", ")"], [define(e), e])),
+        (
+          modules ? 1 : 0,
+          form(["{ ", "; ", " }"], [define(e), define(e)]),
+        ),
+      ]);
+    };
+  go(size);
+};
+
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
    - a sum of several entries without the leading `+`;
