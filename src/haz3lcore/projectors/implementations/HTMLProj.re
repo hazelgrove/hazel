@@ -186,7 +186,7 @@ module M: Projector = {
       /* A payload handler is applied before its msg is: one that fails
          there says why in the box too. */
       let dom = {
-        HazelDOM.inject: inject,
+        HazelDOM.inject,
         no_msg: (handler, err) => refuse(failure(handler, err)),
       };
       switch (HazelDOM.read(dom, html)) {
