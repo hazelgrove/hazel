@@ -301,34 +301,44 @@ let open_module = (seg: Segment.t): bool =>
    place is found by reading back over the items before; what is left of them
    typed, and deleted from the finished program. Not where that leaves a
    module's `{` open: the two add the `in`s it then lacks at other places */
-let law = (~speed_level, ~count) =>
+let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = Broken.source(~root, seed);
+  let src = Broken.text(~without=gone, tokens);
+  List.find_map(
+    [
+      ("typed", typed(~root, src)),
+      ("deleted", Broken.deleted(~root, tokens, gone)),
+    ],
+    ~f=((how, seg)) =>
+    switch (completion(~root, seg)) {
+    | [] => None
+    | _ when open_module(seg) => None
+    | diffs =>
+      Some(how ++ ":\n" ++ src ++ "\n" ++ String.concat(~sep="\n", diffs))
+    }
+  );
+};
+
+/* [differs] finds nothing at a random root and seed */
+let holds = (~speed_level, ~count, ~differs, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
-      ~name="completion by items is completion, openers deleted",
+      ~name,
       ~count,
       QCheck.(pair(bool, int_bound(0xffffff))),
-      ((mod_root, seed)) => {
-        let root: Sort.t = mod_root ? Mod : Exp;
-        let (tokens, gone) = Broken.source(~root, seed);
-        let src = Broken.text(~without=gone, tokens);
-        List.for_all(
-          [
-            ("typed", typed(~root, src)),
-            ("deleted", Broken.deleted(~root, tokens, gone)),
-          ],
-          ~f=((how, seg)) =>
-          switch (completion(~root, seg)) {
-          | [] => true
-          | _ when open_module(seg) => true
-          | diffs =>
-            QCheck.Test.fail_report(
-              how ++ ":\n" ++ src ++ "\n" ++ String.concat(~sep="\n", diffs),
-            )
-          }
-        );
-      },
+      ((mod_root, seed)) =>
+      switch (differs(~root=mod_root ? Sort.Mod : Exp, seed)) {
+      | None => true
+      | Some(why) => QCheck.Test.fail_report(why)
+      }
     ),
+  );
+
+let law =
+  holds(
+    ~differs=deleted_differs,
+    "completion by items is completion, openers deleted",
   );
 
 /* what is kept from the keys before against what is computed from nothing:
@@ -552,32 +562,16 @@ let rec claimed_in = (seg: Segment.t): bool => {
 let as_whole = (~root, seg) =>
   open_module(seg) || claimed_in(seg) ? [] : completion(~root, seg);
 
-let session_law = (~speed_level, ~count, ~differs, ~steps, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.(pair(bool, int_bound(0xffffff))),
-      ((mod_root, seed)) =>
-      switch (Session.run(~differs, ~root=mod_root ? Mod : Exp, ~steps, seed)) {
-      | None => true
-      | Some(why) => QCheck.Test.fail_report(why)
-      }
-    ),
-  );
 /* in a program with several broken places the whole reading of one depends on
    the others, which are other items: so one edit of a finished program */
 let one_edit_law =
-  session_law(
-    ~differs=as_whole,
-    ~steps=1,
+  holds(
+    ~differs=Session.run(~differs=as_whole, ~steps=1),
     "completion by items is completion, after each key of an edit",
   );
 let kept_law =
-  session_law(
-    ~differs=kept,
-    ~steps=5,
+  holds(
+    ~differs=Session.run(~differs=kept, ~steps=5),
     "what completion keeps is what it computes from nothing",
   );
 
@@ -693,10 +687,84 @@ let cuts =
       word("1;\n  (let x = 1 in x") @ delim(")") @ word(";\nlet b = 2;"),
       "1;\n  (let x = 1 in x);\nlet b = 2;?",
     ),
+    (
+      "a `let` without its `in` in a member's chain",
+      Mod,
+      word("let a = let y = 1 in let x = 2 ")
+      @ delim("in")
+      @ word(" let z = 3 in z;\nlet b = 1;"),
+      "let a = let y = 1 in let x = 2 in let z = 3 in z;\nlet b = 1;?",
+    ),
   ];
 let cut_case = ((name, root, tokens, want)) =>
   test_case("a cut: " ++ name, `Quick, () =>
     completes(~root, Broken.deleted(~root, tokens, [1]), want)
+  );
+
+/* a space typed where the editor puts a grout is owed until an operator is
+   typed there; a program is read after every key */
+let owed_space =
+  test_case(
+    "reading a program keeps the space the editor owes",
+    `Quick,
+    () => {
+      let after = (~read) =>
+        List.fold_left(
+          ["1", " ", "+"],
+          ~init=
+            Session.act(
+              ~root=Exp,
+              Zipper.unzip(typed(~root=Exp, "(let x = 2")),
+              Move(Point(Util.Point.mk(~row=0, ~col=9), None)),
+            ),
+          ~f=(z, key) => {
+            let z = Session.act(~root=Exp, z, Insert(key));
+            if (read) {
+              ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+            };
+            z;
+          },
+        )
+        |> Session.show;
+      check(string, "typed", after(~read=false), after(~read=true));
+      check(string, "as typed", "(let x = 1 +2", after(~read=true));
+    },
+  );
+
+/* the `1` and the `l` below it deleted: `et a` is a member that lost its
+   `let`, not the body of the `in` */
+let lost_member =
+  test_case(
+    "a member's lost `let` in the slot of an `in`",
+    `Quick,
+    () => {
+      let z =
+        List.fold_left(
+          Action.[
+            Move(Point(Util.Point.mk(~row=2, ~col=1), None)),
+            Destruct(Local(Left, ByChar)),
+            Destruct(Local(Left, ByChar)),
+            Destruct(Local(Left, ByChar)),
+          ],
+          ~init=
+            Zipper.unzip(
+              CorpusUtil.seg_of(
+                ~root=Mod,
+                "let b = let y = 1 in\n  let x = 2 in 1;\nlet a = 1;",
+              ),
+            ),
+          ~f=Session.act(~root=Mod),
+        );
+      check(
+        string,
+        "alike",
+        "",
+        String.concat(
+          ~sep="\n",
+          completion(~root=Mod, MakeTerm.semantic_source(z)),
+        ),
+      );
+    },
   );
 
 let tests = (
@@ -706,6 +774,8 @@ let tests = (
   @ List.map(~f=cut_case, cuts)
   @ [
     member_two_case,
+    owed_space,
+    lost_member,
     law(~speed_level=`Quick, ~count=100),
     law(~speed_level=`Slow, ~count=2000),
     one_edit_law(~speed_level=`Quick, ~count=150),
