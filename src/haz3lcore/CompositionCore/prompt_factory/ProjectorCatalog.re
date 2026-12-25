@@ -2,40 +2,37 @@
     Keeps copy aligned with [[Language.ProjectorKind]] where possible. */
 open Language;
 
+/** The description of kind [k]; its heading is [ProjectorKind.name(k)], added in [uniq_livelit_lines]. */
 let livelit_line = (k: ProjectorKind.t): option(string) =>
   switch (k) {
   | Csv =>
     Some(
-      "- **csv** — CSV **file import** UI. Attaches only when the definition is the **empty list** `[]`; after placement, import fills it with row/tuple syntax. Non-empty lists (e.g. `[1, 2, 3]`) **cannot** take this projector.",
+      "CSV **file import** UI. Attaches only when the definition is the **empty list** `[]`; after placement, import fills it with row/tuple syntax. Non-empty lists (e.g. `[1, 2, 3]`) **cannot** take this projector.",
     )
   | Card =>
     Some(
-      "- **card** — **Playing-card** editor: a tuple `(Suit, Rank)` such as `(Hearts, Ace)` or a list of those tuples. **Not** for records, modules, or `{ let …; … }` blocks.",
+      "**Playing-card** editor: a tuple `(Suit, Rank)` such as `(Hearts, Ace)` or a list of those tuples. **Not** for records, modules, or `{ let …; … }` blocks.",
     )
-  | Checkbox => Some("- **checkbox** — Toggle UI for boolean literals.")
-  | Slider => Some("- **slider** — Numeric literal editor (integer).")
-  | SliderF =>
-    Some("- **sliderf** — Numeric literal editor (floating-point).")
-  | TextArea => Some("- **text** — Multiline string literal editor.")
-  | Livelit =>
-    Some(
-      "- **livelit** — Custom livelit projector for structured literal editing.",
-    )
+  | Checkbox => Some("Toggle UI for boolean literals.")
+  | Slider => Some("Numeric literal editor (integer).")
+  | SliderF => Some("Numeric literal editor (floating-point).")
+  | TextArea => Some("Multiline string literal editor.")
+  | Livelit => Some("Custom livelit projector for structured literal editing.")
   | Table =>
     Some(
-      "- **table** — Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
+      "Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
     )
   | HTML =>
     Some(
-      "- **html** — Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program.",
+      "Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program.",
     )
   | Keybinding =>
     Some(
-      "- **keybinding** — Key-capture editor for a string literal holding a keyboard shortcut; records the next chord pressed and commits it as the literal.",
+      "Key-capture editor for a string literal holding a keyboard shortcut; records the next chord pressed and commits it as the literal.",
     )
   | Color =>
     Some(
-      "- **color** — Color picker for an `Oklch(l, c, h)` literal: a swatch plus lightness, chroma and hue sliders. Attaches only to that constructor applied to three float literals.",
+      "Color picker for an `Oklch(l, c, h)` literal: a swatch plus lightness, chroma and hue sliders. Attaches only to that constructor applied to three float literals.",
     )
   | Fold
   | Probe
@@ -71,7 +68,14 @@ let refractors_vs_syntax_sentence =
 
 let uniq_livelit_lines: list(string) =
   List.filter_map(
-    ~f=livelit_line,
+    ~f=
+      k =>
+        Option.map(
+          ~f=
+            description =>
+              "- **" ++ ProjectorKind.name(k) ++ "** — " ++ description,
+          livelit_line(k),
+        ),
     Util.ListUtil.dedup(ProjectorKind.livelit_projectors),
   );
 
