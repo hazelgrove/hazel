@@ -3282,19 +3282,20 @@ classify(5)|},
         };
         let time_eval = eval_info => {
           let t0 = Stdlib.Sys.time();
-          for (_ in 1 to 5) {
-            ignore(
-              Evaluator.evaluate(
-                ~eval_info,
-                ~env=Builtins.env_init,
-                req.expr,
-              ),
-            );
-          };
+          ignore(
+            Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, req.expr),
+          );
           Stdlib.Sys.time() -. t0;
         };
-        let t_nopin = time_eval(no_pin_info);
-        let t_pinned = time_eval(req.eval_info_map);
+        /* In turn, and the fastest of each: in a process that has run many
+         * tests, one garbage collection takes longer than an evaluation. */
+        let times =
+          List.init(7, ~f=_ =>
+            (time_eval(no_pin_info), time_eval(req.eval_info_map))
+          );
+        let fastest = ts => List.fold(ts, ~init=Float.infinity, ~f=Float.min);
+        let t_nopin = fastest(List.map(times, ~f=fst));
+        let t_pinned = fastest(List.map(times, ~f=snd));
         let in_g = At_caret.finish(in_g);
         At_caret.has_pin("deep recursion pinned in g", Some(deep), in_g);
         check(
