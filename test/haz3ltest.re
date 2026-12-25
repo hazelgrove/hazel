@@ -19,6 +19,7 @@ let suites =
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
+      Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -150,11 +151,7 @@ let suites =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [
-      Test_SettingsPanel.tests,
-      Test_SidebarDefaults.tests,
-      Test_LineNumbers.tests,
-    ]
+    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [
