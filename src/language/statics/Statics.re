@@ -1654,7 +1654,7 @@ and uexp_to_info_map =
       );
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
-        ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+        ConstructorStaticsHelpers.syn_marks_ctr(~is_ap_head, ctx, ctr, ana, ty);
       let shadowing_var =
         switch (ty) {
         | None => Ctx.shadowing_var(ctx, ctr)
@@ -1761,7 +1761,7 @@ and uexp_to_info_map =
            by ana, which keeps names written there, `List(Int)`, for messages and
            for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
-          ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+          ConstructorStaticsHelpers.exp_typ(~is_ap_head, ctx, ctr, ana, ty);
         let elab_term =
           is_ap_head ? elab_term : ascribe_constructor(elab_term);
         add(
@@ -1769,6 +1769,9 @@ and uexp_to_info_map =
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
           ~marks=marks_res,
+          /* An argument it does not take is what keeps its type from fitting
+             ana. */
+          ~mark_mismatch=List.is_empty(marks_res),
           ~co_ctx=CoCtx.empty,
           m,
         );
@@ -1847,14 +1850,7 @@ and uexp_to_info_map =
         let fn_ana =
           switch (Exp.ctr_name(fn)) {
           | Some(name) =>
-            switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-            | Some(ty_ana) =>
-              switch (MatchedTyp.arrow(ctx, ty_ana)) {
-              | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-              | None => Arrow(syn, syn) |> Typ.temp
-              }
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
+            ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
           | None => Arrow(syn, syn) |> Typ.temp
           };
         let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
@@ -1988,18 +1984,10 @@ and uexp_to_info_map =
          terms of error localization */
       let fn_ana =
         switch (Exp.ctr_name(fn)) {
-        | Some(name) =>
-          switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-          | Some(ty_ana) =>
-            switch (MatchedTyp.arrow(ctx, ty_ana)) {
-            | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
+        | Some(name) => ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
         | None => Arrow(syn, syn) |> Typ.temp
         };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
@@ -4213,14 +4201,7 @@ and upat_to_info_map =
          application is marked, not the constructor. */
       let fn_ana =
         switch (ctr) {
-        | Some(name) =>
-          switch (
-            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
-            |> Option.bind(~f=MatchedTyp.arrow(ctx))
-          ) {
-          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
+        | Some(name) => ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
         | None => Arrow(syn, ana) |> Typ.temp
         };
       /* The head binds nothing, so a variable there repeats none. */

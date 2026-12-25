@@ -358,6 +358,7 @@ let other_marks_on_a_typ =
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
+          CtrExtraArg("A"),
           CompareFun(ty),
           NoMeet(List, []),
           Redundant,

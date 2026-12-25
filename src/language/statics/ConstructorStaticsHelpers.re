@@ -10,17 +10,13 @@ let syn_marks_match =
   | Some(ty) => (ty, [])
   };
 
-let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
+let rec ctr_ana_typ =
+        (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
   Util.OptUtil.Syntax.(
     /* Normalize the head so an alias for an arrow (or a parenthesized
        arrow) is recognized as one. */
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      let+ ty_in = ty_entry;
-      Arrow(ty_in, ty_out) |> Typ.temp;
+    | Arrow(_, ty_out) => ctr_ana_typ(ctx, ty_out, ctr)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -51,6 +47,17 @@ let ctr_ana_typ =
   );
 };
 
+let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
+  let syn = Unknown(SynSwitch) |> Typ.temp;
+  let (ty_in, ty_out) =
+    switch (ctr_ana_typ(ctx, ana, name)) {
+    | None => (syn, syn)
+    | Some(ty) =>
+      MatchedTyp.arrow(ctx, ty) |> Option.value(~default=(syn, ty))
+    };
+  Arrow(ty_in, ty_out) |> Typ.temp;
+};
+
 /* The constructor entry named [name] that the expected type [ana]
    selects. When [ana] denotes a sum that declares [name], return only
    the ctx entry matching that declaration's id — returning [None] if
@@ -71,7 +78,13 @@ let lookup_ctr_for_ana =
   };
 
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (
+      ~is_ap_head: bool,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
   /* The type elaboration recorded, its names read where the constructor now
@@ -80,7 +93,10 @@ let syn_marks_ctr =
   | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) => (ty, [])
+    | Some(ty) =>
+      let extra_arg =
+        is_ap_head && !Typ.is_arrow(Typ.weak_head_normalize(ctx, ty));
+      (ty, extra_arg ? [Mark.CtrExtraArg(name)] : []);
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
       | Some({ typ, _ }) => (typ, [])
@@ -379,9 +395,15 @@ let at_type_args =
   };
 
 let exp_typ =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (
+      ~is_ap_head: bool,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~is_ap_head, ctx, name, ana, ty);
   (
     Option.is_none(ty)
       ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
@@ -398,7 +420,7 @@ let pat_typ =
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~is_ap_head, ctx, name, ana, ty);
   /* When the expected type says nothing about a polymorphic constructor's
      type arguments (`case o | Some(n) => …` with `o` unannotated), it is
      used at unknown ones, as in expressions, rather than as its `poly`
