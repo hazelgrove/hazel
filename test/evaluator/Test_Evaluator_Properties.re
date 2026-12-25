@@ -3,6 +3,8 @@ open Test_Evaluator_Prelude;
 open Alcotest;
 open Poly;
 
+let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
+
 let qcheck_evaluator_does_not_crash_test =
   QCheck.Test.make(
     ~name="Evaluator does not crash",
@@ -63,60 +65,104 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
-/* Check that the evaluator and the stepper are consistent on `uexp`, if the
-   evaluator needs at most `max_steps`: the stepper takes about a thousand times
-   as long for each. Says whether they were compared. */
-let check_evaluator_stepper_consistent =
-    (~max_steps: int, ~msg: string, uexp: Exp.t): bool => {
+/* The results of the evaluator and of the stepper, if the evaluator needs at
+   most `max_steps`: the stepper takes far longer for each. */
+let evaluated_and_stepped =
+    (~max_steps, uexp: Exp.t): option((Exp.t, Exp.t)) => {
   let elab = elaborate(uexp);
-  /* It counts its bounces, many for each step. */
+  /* The evaluator's limit is of its bounces, many for each step. */
   let step_limit = 100 * max_steps;
   switch (
     Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab)
   ) {
-  | LimitedCompleted((expected, { step_count, _ }))
+  | LimitedCompleted((evaluated, { step_count, _ }))
       when step_count <= max_steps =>
-    /* The two do not count alike, but neither takes many times as many. */
+    /* As StepperView does. The two do not count alike, but neither takes many
+       times as many. */
+    let program = Substitution.in_exp(Builtins.env_init, elab);
     let step_limit = 10 * max_steps;
-    switch (full_small_step_reduction(~step_limit, elab)) {
-    | LimitedCompleted((received, _)) =>
-      check(testable_ignoring_ascriptions, msg, expected, received)
-    | StepLimitExceeded =>
-      failf("%s: the stepper took over %d steps", msg, step_limit)
+    switch (full_small_step_reduction(~step_limit, program)) {
+    | LimitedCompleted((stepped, _)) => Some((evaluated, stepped))
+    | StepLimitExceeded => failf("the stepper took over %d steps", step_limit)
     };
-    true;
   | LimitedCompleted(_)
-  | StepLimitExceeded => false
+  | StepLimitExceeded => None
   };
 };
 
 /* The evaluator keeps what variables stand for in environments, the stepper
    puts it in their place: they agree only if every part of a program sees the
-   variables that it was written among. About one program in 200 shows it where a
-   recursive call sees those of its caller (#3182), so only the many cases find
-   that. Without derivation terms: see the known difference below. */
-let stepper_law =
+   variables that it was written among. */
+let stepper_law = (~quick, ~count, name, programs) =>
   QuickAndSlow.law(
-    ~quick=6,
-    ~count=600,
-    "Evaluator and stepper are consistent",
-    Programs.arb({
-      shadows: true,
-      stuck: false,
-      quotations: false,
-      size: 2,
-    }),
+    ~quick,
+    ~count,
+    "Evaluator and stepper are consistent: " ++ name,
+    programs,
     exp => {
-      ignore(
-        check_evaluator_stepper_consistent(
-          ~max_steps=300,
-          ~msg="Small step reduction and big step reduction are equal",
-          exp,
-        ),
-      );
+      evaluated_and_stepped(~max_steps=300, exp)
+      |> Option.iter(~f=((evaluated, stepped)) =>
+           check(
+             testable_ignoring_ascriptions,
+             "Small step reduction and big step reduction are equal",
+             stepped,
+             evaluated,
+           )
+         );
       true;
     },
   );
+
+let stepper_laws =
+  /* About one in 100 shows it where a recursive call sees the variables of its
+     caller (#3182). Without derivation terms: see the known faults. */
+  stepper_law(
+    ~quick=5,
+    ~count=600,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      quotations: false,
+      size: 2,
+    }),
+  )
+  /* Mostly ill typed, and with a name twice in a pattern (#2128) */
+  @ stepper_law(
+      ~quick=100,
+      ~count=10000,
+      "any expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    );
+
+let known_faults = {
+  let result = src =>
+    parse_exp(src)
+    |> evaluated_and_stepped(~max_steps=100)
+    |> Option.value_exn;
+  let equal = Equality.ignoring_ascriptions.exp;
+  let quoting = "in of_alfa_exp $x + 1 end";
+  [
+    known_fault("the stepper leaves a quoted variable as it is", () => {
+      let (evaluated, stepped) =
+        result("let $x = of_alfa_exp 2 end " ++ quoting);
+      equal(evaluated, stepped);
+    }),
+    known_fault("a variable annotated with ALFAExp cannot be quoted", () => {
+      let (annotated, _) =
+        result("let $x : ALFAExp = of_alfa_exp 2 end " ++ quoting);
+      let (bare, _) = result("let $x = of_alfa_exp 2 end " ++ quoting);
+      equal(annotated, bare);
+    }),
+    /* The member is matched with the field, as if by an annotation. */
+    known_fault("a member with the name of its value's only field", () =>
+      equal(
+        fst(result("module M = { let a = (a=3) } in M.a.a")),
+        parse_exp("3"),
+      )
+    ),
+  ];
+};
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
@@ -503,67 +549,11 @@ let qcheck_preservation_test =
     }
   });
 
-/* Incremental evaluator correctness:
- *
- *   for all expressions E and edits δ,
- *     eval_incr(δ(E), prev = eval(E))  ==  eval(δ(E))
- *
- * i.e. evaluating the edited expression against the previous run's cache
- * must land on the same value as evaluating it from scratch. Both sides
- * use the SAME elaboration of the edited expression, so any disagreement
- * points squarely at the reuse / dirty-propagation logic rather than at
- * semantics.
- *
- * The edit we apply is a single-literal mutation (flip an Atom(Int n) to
- * Atom(Int n')) with all surrounding ids preserved — this mirrors the
- * Zipper's behaviour on a text edit, where only the touched tokens get
- * new ids. That in-place mutation is what makes the test hit the
- * reuse_check path at all; if we regenerated the tree from source the
- * id spaces would be disjoint and nothing would match prev.
- *
- * Known skips (the property still passes): expressions with no int literal
- * to edit (nothing to test), anything that hits the step limit, and anything
- * that raises from statics/evaluation (filtered the same way as the
- * other evaluator QCheck tests in this file). */
-
-/* Collect every (id, value) pair for Atom(Int _) leaves in the tree.
- * We key on the Atom's own rep_id so the later substitute pass can
- * find and mutate exactly one leaf without touching any sibling ids. */
-let collect_int_lits = (exp: Exp.t): list((Id.t, Bigint.t)) => {
-  let acc = ref([]);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    switch (e.term) {
-    | Atom(Int(n)) => acc := [(Exp.rep_id(e), n), ...acc^]
-    | _ => ()
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
-  acc^;
-};
-
-/* Replace the Atom(Int _) payload at the given id with `to_`, preserving
- * the id on the edited node (and on every other node). */
-let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    if (Id.equal(Exp.rep_id(e), target)) {
-      switch (e.term) {
-      | Atom(Int(_)) => {
-          ...e,
-          term: Atom(Int(to_)),
-        }
-      | _ => continue(e)
-      };
-    } else {
-      continue(e);
-    };
-  TermBase.Exp.map_term(~f_exp, exp);
-};
-
-/* Same wrapper the incremental tests use — statics plus elaboration in
- * one call, so both sides of the equation see identical elab terms. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+/* The incremental evaluator: evaluating an edited program with the cache of the
+   run before gives what evaluating it from scratch does. Both sides use the
+   same elaboration, so that a difference is one of reuse. The edit keeps the
+   ids of what it does not touch, as the editor does; without that nothing would
+   be reused. */
 
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
@@ -687,67 +677,7 @@ let check_incremental_against_fresh =
     [(probes_before, exp), (probes_after, edited)],
   );
 
-/* The same for an edit of one of the int literals of `exp`, bumped by one:
-   `literal_index`, taken modulo how many there are. */
-let check_incremental_against_fresh_after_edit =
-    (
-      ~step_limit: option(int)=?,
-      ~compared: option(ref(int))=?,
-      ~literal_index: int,
-      ~testable: testable(Exp.t),
-      ~msg: string,
-      ~require_comparison: bool,
-      exp: Exp.t,
-    )
-    : unit =>
-  switch (collect_int_lits(exp)) {
-  | [] =>
-    no_comparison(
-      ~require_comparison,
-      "the program has no int literal to edit",
-    )
-  | lits =>
-    let (target_id, old_value) =
-      List.nth_exn(lits, literal_index mod List.length(lits));
-    /* +1 keeps the type fixed, so the edit typechecks the same as the
-     * original while still changing the value at `target_id`. */
-    let new_value = Bigint.(old_value + of_int(1));
-    check_incremental_against_fresh(
-      ~step_limit?,
-      ~compared?,
-      ~testable,
-      ~msg,
-      ~require_comparison,
-      exp,
-      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp),
-    );
-  };
-
-/* Stuck results are compared too (formerly disabled, then restricted to
-   values, for #2457): a stuck result keeps its residual environment, which
-   incremental reuse must reproduce. */
-let qcheck_incremental_matches_fresh_after_edit =
-  QCheck.Test.make(
-    ~name="Incremental eval agrees with fresh eval after a literal edit",
-    ~count=2000,
-    QCheck.pair(
-      QCheck.nat_small,
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
-    ),
-    ((seed, exp)) => {
-      check_incremental_against_fresh_after_edit(
-        ~literal_index=seed,
-        ~testable=testable_core_exp,
-        ~msg="Incremental eval and fresh eval agree",
-        ~require_comparison=false,
-        exp,
-      );
-      true;
-    },
-  );
-
-/* Recursive lets, which random programs rarely contain, and which is where
-   incremental reuse needs the most care: a recursive definition's own name
+/* Recursive lets, where incremental reuse needs the most care: a recursive definition's own name
    is bound by its fixpoint, while every other name it reads must still be
    tracked (an outer variable, an outer binding it shadows, a module's
    recursive member). Each template's literals take distinctive values so
@@ -797,66 +727,53 @@ let incremental_recursive_lets_tests =
         [(17, 23, 3), (17, 5, 4), (41, 23, 4), (41, 5, 3)],
         ~f=((a, b, c)) => {
           let exp = parse_exp(fill(template, a, b, c));
-          let lits = collect_int_lits(exp);
           List.iter([a, b, c], ~f=v =>
-            switch (
-              List.findi(lits, ~f=(_, (_, n)) =>
-                Bigint.equal(n, Bigint.of_int(v))
-              )
-            ) {
-            | Some((literal_index, _)) =>
-              check_incremental_against_fresh_after_edit(
-                ~literal_index,
-                ~testable=testable_core_exp,
-                ~msg=
-                  Printf.sprintf(
-                    "%s, editing %d: incremental and fresh agree",
-                    fill(template, a, b, c),
-                    v,
-                  ),
-                ~require_comparison=true,
-                exp,
-              )
-            | None =>
-              failf("no literal %d in %s", v, fill(template, a, b, c))
-            }
+            check_incremental_against_fresh(
+              ~testable=testable_core_exp,
+              ~msg=
+                Printf.sprintf(
+                  "%s, editing %d: incremental and fresh agree",
+                  fill(template, a, b, c),
+                  v,
+                ),
+              ~require_comparison=true,
+              exp,
+              replace_int_lit(~from=v, ~to_=v + 1, exp),
+            )
           );
         },
       )
     )
   );
 
-/* #2457: the edit is to `4`, and the program gets stuck on `let true = A`.
-   The residual keeps `x`'s binding, which reuse must not lose. */
-let incremental_literal_edit_stuck_result_test =
+let literal_edit_test = (name, src, ~from) =>
   test_case(
-    "Incremental eval agrees with fresh eval on a stuck result after a literal edit",
+    "Incremental eval agrees with fresh eval " ++ name,
     `Quick,
-    () =>
-    check_incremental_against_fresh_after_edit(
-      ~literal_index=0,
-      ~testable=testable_core_exp,
-      ~msg="Incremental eval and fresh eval agree",
-      ~require_comparison=true,
-      parse_exp("{ let x = (); let _ = 4; let true = A }"),
-    )
+    () => {
+      let exp = parse_exp(src);
+      check_incremental_against_fresh(
+        ~testable=testable_core_exp,
+        ~msg="Incremental eval and fresh eval agree",
+        ~require_comparison=true,
+        exp,
+        replace_int_lit(~from, ~to_=from + 1, exp),
+      );
+    },
   );
 
-/* The two results are the same, but a comparison of literals that takes NaN
-   as unequal to itself, as IEEE equality does, reports a disagreement. */
-let incremental_literal_edit_nan_test =
-  test_case(
-    "Incremental eval agrees with fresh eval beside a NaN after a literal edit",
-    `Quick,
-    () =>
-    check_incremental_against_fresh_after_edit(
-      ~literal_index=0,
-      ~testable=testable_core_exp,
-      ~msg="Incremental eval and fresh eval agree",
-      ~require_comparison=true,
-      parse_exp("(0, nan)"),
-    )
-  );
+let literal_edit_tests = [
+  /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s
+     binding, which reuse must not lose. */
+  literal_edit_test(
+    "on a stuck result after a literal edit",
+    "{ let x = (); let _ = 4; let true = A }",
+    ~from=4,
+  ),
+  /* The two results are the same, but a comparison of literals that takes NaN
+     as unequal to itself, as IEEE equality does, reports a disagreement. */
+  literal_edit_test("beside a NaN after a literal edit", "(0, nan)", ~from=0),
+];
 
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
@@ -1153,9 +1070,6 @@ let tests = (
     pattern_equivalence_projection_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
-    incremental_literal_edit_stuck_result_test,
-    incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {
@@ -1166,6 +1080,8 @@ let tests = (
       }
     }),
   ]
-  @ stepper_law
+  @ stepper_laws
+  @ known_faults
+  @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );

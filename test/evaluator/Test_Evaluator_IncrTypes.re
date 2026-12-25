@@ -40,39 +40,40 @@ let testable_as_shown =
       exp,
   );
 
-let edit_law =
+let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>
   QuickAndSlow.law(
-    ~quick=20,
-    ~count=1000,
-    "Incremental eval agrees with fresh eval after each of a few edits",
-    QCheck.make(
-      ~print=
-        ((exp, edits, (before, after))) =>
-          Printf.sprintf(
-            "%s\nwith %s; %s, then %s",
-            Programs.show(exp),
-            String.concat(
-              ~sep=", then ",
-              List.map(edits, ~f=ProgramEdits.show),
-            ),
-            ProgramEdits.show_probing(before),
-            ProgramEdits.show_probing(after),
-          ),
-      ~shrink=QCheck.Shrink.(triple(Programs.shrink, list, nil)),
-      QCheck.Gen.triple(
-        QCheck.gen(Programs.arb(Programs.running)),
-        st =>
+    ~quick,
+    ~count,
+    "Incremental eval agrees with fresh eval after each of a few edits: "
+    ++ name,
+    QCheck.(
+      triple(
+        programs,
+        make(~shrink=Shrink.list, st =>
           List.init(Programs.pick([1, 1, 2, 4], st), ~f=_ =>
             ProgramEdits.gen(st)
-          ),
-        st => {
+          )
+        ),
+        make(st => {
           let before = ProgramEdits.gen_probing(st);
           let after =
             Programs.percent(60, st) ? before : ProgramEdits.gen_probing(st);
           (before, after);
-        },
-      ),
-    ),
+        }),
+      )
+    )
+    |> QCheck.set_print(((exp, edits, (before, after))) =>
+         Printf.sprintf(
+           "%s\nwith %s; %s, then %s",
+           Programs.show(exp),
+           String.concat(
+             ~sep=", then ",
+             List.map(edits, ~f=ProgramEdits.show),
+           ),
+           ProgramEdits.show_probing(before),
+           ProgramEdits.show_probing(after),
+         )
+       ),
     ((exp, edits, (before, after))) => {
       let edited =
         List.folding_map(
@@ -91,7 +92,7 @@ let edit_law =
         ~step_limit=100_000,
         ~testable=testable_as_shown,
         ~msg="Incremental eval and fresh eval agree",
-        ~require_comparison=true,
+        ~require_comparison,
         ~may_diverge=true,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
@@ -180,7 +181,32 @@ let test_module_probe_captures = () => {
 
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law
+  edit_law(
+    ~quick=5,
+    ~count=1000,
+    ~require_comparison=true,
+    Programs.arb(Programs.running),
+    "programs that run",
+  )
+  @ edit_law(
+      ~quick=5,
+      ~count=1000,
+      ~require_comparison=true,
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+        stuck: true,
+      }),
+      "with shadowing and stuck parts",
+    )
+  /* Mostly ill typed, with all forms */
+  @ edit_law(
+      ~quick=20,
+      ~count=2000,
+      ~require_comparison=false,
+      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      "any expressions",
+    )
   @ [
     Alcotest.test_case(
       "Ids at which the program has another term",

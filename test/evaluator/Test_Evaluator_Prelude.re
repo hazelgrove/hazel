@@ -399,6 +399,15 @@ let equal_limited_result =
   | _ => false
   };
 
+/* A program that goes wrong for a reason that is known. It is what a random law
+   leaves out, so when it is repaired the law can have it too. */
+let known_fault = (name: string, is_repaired: unit => bool) =>
+  test_case("Known fault: " ++ name, `Quick, () =>
+    if (is_repaired()) {
+      fail("repaired: test the right result here, and let the laws draw it");
+    }
+  );
+
 let step_limited =
   testable(
     Fmt.using(Evaluator.show_limited_result, Fmt.string),

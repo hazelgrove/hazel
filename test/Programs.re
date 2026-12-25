@@ -5,12 +5,14 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
+  own_label: bool,
   size: int,
 };
 let running = {
   shadows: false,
   stuck: false,
   quotations: true,
+  own_label: true,
   size: 5,
 };
 
@@ -733,6 +735,11 @@ and gen_module_definition = (scope, depth, st) => {
   let m = "M" ++ Int.to_string(scope.count);
   let scope = add_vars(scope, []);
   let t = gen_ty(scope, 1, st);
+  let member =
+    switch (t) {
+    | Labeled([("a", _)]) when !scope.options.own_label => "m"
+    | _ => "a"
+    };
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
   | `Type =>
     let value = gen_exp(scope, t, 1, st);
@@ -746,7 +753,7 @@ and gen_module_definition = (scope, depth, st) => {
     };
     let t2 = gen_ty(without_quoted, QCheck.Gen.int_range(0, 1, st), st);
     let scope =
-      percent(20, st) ? add_vars(scope, [(m ++ ".a", t)]) : scope;
+      percent(20, st) ? add_vars(scope, [(m ++ "." ++ member, t)]) : scope;
     let alias = m ++ ".T";
     let scope = add_alias(scope, alias, t2);
     let x = name(scope, t2, st);
@@ -755,8 +762,9 @@ and gen_module_definition = (scope, depth, st) => {
       bind(scope, x, t2),
       [
         Printf.sprintf(
-          "module %s = { let a = %s; type T = %s }",
+          "module %s = { let %s = %s; type T = %s }",
           m,
+          member,
           value,
           show(t2),
         ),
@@ -766,12 +774,13 @@ and gen_module_definition = (scope, depth, st) => {
   | `Thrown_away =>
     let value = gen_exp(scope, t, 1, st);
     (
-      add_vars(scope, [(m ++ ".a", t)]),
+      add_vars(scope, [(m ++ "." ++ member, t)]),
       [
         Printf.sprintf(
-          "module %s = { %s; let a = %s }",
+          "module %s = { %s; let %s = %s }",
           m,
           gen_thrown_away(scope, st),
+          member,
           value,
         ),
       ],

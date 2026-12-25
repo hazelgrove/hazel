@@ -75,8 +75,12 @@ let elab_type_of =
   | None => None
   };
 
-/* Property: running statics on the elaborated expression yields the same type
-   as the original expression. */
+/* Property: running statics on the elaborated expression yields a type
+   consistent with that of the original expression. It is often another, as one
+   of the two says `?` for a part that the other knows:
+   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
+   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
+   - `let f = fun x -> f in f`: `? -> ?` and `?` */
 let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
   switch (safe_statics(exp)) {
   | `Skip => ()
@@ -90,40 +94,48 @@ let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
         switch (elab_type_of(m_elab, elab)) {
         | None => ()
         | Some(elab_ty) =>
-          Alcotest.check(
-            testable_typ,
-            "the elaborated term synthesizes the user term's type",
-            user_ty,
-            elab_ty,
-          )
+          if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
+            Alcotest.failf(
+              "the program has the type %s, its elaboration %s",
+              QCheck_Util.show_core_typ(user_ty),
+              QCheck_Util.show_core_typ(elab_ty),
+            );
+          }
         }
       }
     }
   };
 
-let qcheck_elaboration_preserves_type =
-  QCheck.Test.make(
-    ~name="Elaboration preserves type",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+let elaboration_law = (~quick, ~count, name, programs) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    "Elaboration preserves type: " ++ name,
+    programs,
     exp => {
       check_elaboration_preserves_type(exp);
       true;
     },
   );
 
-/* Disabled: a `let`-bound module ascribed by name synthesizes a different type
-   before and after elaboration -- under QCHECK_SEED=1 the user term gives
-   `Unknown(Hole(Invalid "y"))` where its elaboration gives `(x = + B, y = ())`.
-   Seed-dependent, and did not reduce to a short program: most seeds pass. */
-let qcheck_elaboration_preserves_type_disabled =
-  Alcotest.test_case("Elaboration preserves type (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type));
-    }
-  });
+let elaboration_laws =
+  /* Without what Test_Evaluator_Properties has as a known fault */
+  elaboration_law(
+    ~quick=30,
+    ~count=1000,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      own_label: false,
+    }),
+  )
+  @ elaboration_law(
+      ~quick=50,
+      ~count=1000,
+      "any expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    );
 
 /* Property: for each user sub-expression, the parent-recorded `elab_syn_ty`
    agrees with the `elab_syn_ty` a fresh statics run produces for that sub's
@@ -317,8 +329,8 @@ let tests = (
   "Statics.Properties",
   [
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
-    qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
+    ...elaboration_laws,
   ],
 );

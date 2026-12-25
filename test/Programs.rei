@@ -27,6 +27,8 @@ type options = {
   stuck: bool,
   /* derivation terms */
   quotations: bool,
+  /* a member of a module can have the name of the only field of its value */
+  own_label: bool,
   /* how many definitions there are at most at the top, and under 3 how deep
      expressions are */
   size: int,

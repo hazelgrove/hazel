@@ -4,28 +4,35 @@ open Haz3lcore;
    statics and evaluator tests are checked where those elaborate them
    (Test_Statics_Prelude, Test_Evaluator_Prelude). */
 
-let qcheck_random_programs =
-  QCheck.Test.make(
-    ~name="An entry is of the program's expression: random programs",
-    ~count=150,
-    Programs.arb(Programs.running),
+let random_law = (~quick, ~count, name, programs) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    "An entry is of the program's expression: " ++ name,
+    programs,
     exp => {
       ProgramEntries.check(exp);
       true;
     },
   );
 
-/* Mostly ill typed */
-let qcheck_random_expressions =
-  QCheck.Test.make(
-    ~name="An entry is of the program's expression: random expressions",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
-    exp => {
-      ProgramEntries.check(exp);
-      true;
-    },
-  );
+let random_laws =
+  random_law(
+    ~quick=20,
+    ~count=500,
+    "random programs",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+    }),
+  )
+  /* Mostly ill typed */
+  @ random_law(
+      ~quick=100,
+      ~count=1000,
+      "random expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    );
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -124,13 +131,9 @@ let corpus = () => {
 let tests = (
   "Evaluator.ProgramEntries",
   [
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_random_programs),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_random_expressions,
-    ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
+  @ random_laws
   @ quick_programs,
 );
