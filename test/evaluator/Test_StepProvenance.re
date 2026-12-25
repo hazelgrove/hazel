@@ -86,7 +86,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp],
         );
         /* The delegating class is exactly the ascription family: any rule
          * that starts rebuilding redexes under preserved ids outside it
@@ -109,6 +109,44 @@ let tests = (
               VarLookup,
             ],
           ),
+        );
+      },
+    ),
+    /* The incremental cache keeps what these go on with, or must not. */
+    test_case(
+      "A step into a body, or to a value run again, leaves its place",
+      `Quick,
+      () => {
+        let in_place = (expected, k) =>
+          check(bool, show_step_kind(k), expected, stays_in_place(k));
+        List.iter(
+          ~f=in_place(false),
+          [
+            FunAp(["x"]),
+            DeferredAp,
+            BuiltinAp("string_length"),
+            TypFunAp(["a"]),
+            AscriptionAp,
+            Dot,
+            VarLookup,
+          ],
+        );
+        List.iter(
+          ~f=in_place(true),
+          [
+            Seq,
+            LetBind(["x"]),
+            TheoremBind(["p"]),
+            FixClosure,
+            FixUnwrap(["f"]),
+            Conditional(true),
+            BinOp(Operators.Bool(Operators.And)),
+            CaseApply([]),
+            Ascription,
+            RemoveTypeAlias,
+            RemoveParens,
+            RemoveExplicitNonlabel,
+          ],
         );
       },
     ),

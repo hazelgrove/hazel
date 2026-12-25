@@ -6,7 +6,9 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  | Ascribed;
+  /* A value takes the type it is ascribed (Ascriptions). A reference, so that
+     types found equal can become one object (equal_reuse_map). */
+  | Ascribed(ref(Typ.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
@@ -23,6 +25,10 @@ let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
+  /* The type of the ascription that was pushed into the expression, if one
+     was. That rebuilds it under its own id (Ascriptions), so the result
+     depends on the type, which prev_elab does not show. */
+  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -62,26 +68,31 @@ let visible_ids: t('state) => list(Util.Id.t);
 let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
+/* Whether an entry's reuse map, given first, is the one there is now. Types
+   of the second that are equal to the entry's are replaced by those, so that
+   comparing them again costs nothing. */
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
-let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
+let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* The incremental cache works only outside calls: no entry is recorded,
-   reused, or used to update the reuse map inside a function call. Every
-   site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
-   eval_5_state_merge's isolated state for entries to record and replay),
-   so changing the rule here changes it everywhere. */
-let caches_here: CallStack.t => bool;
+/* The previous run's entry for an expression, if it still holds. `ascribed` is
+   the type of the ascription pushed into it, if one was. To be asked
+   only of an expression evaluated in its place (Transition.stays_in_place):
+   what is checked is the program there, so an entry must not depend on
+   anything else, such as an argument. Evaluator (`in_place`) and ReusePass
+   keep to that: elsewhere no entry is recorded or reused, and the reuse map
+   is not kept up. And the term that is checked at an id is the one evaluated
+   there, with the names that one depends on: EvalInfo takes both from the
+   elaborated program. */
 let reuse_check:
   (
-    ~call_stack: CallStack.t,
     ~prev: t('state),
     ~reuse_map: reuse_map,
     ~eval_info: EvalInfo.t,
+    ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
   option(entry('state));

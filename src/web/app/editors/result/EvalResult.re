@@ -281,12 +281,13 @@ module Update = {
     let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. */
+     * entries contain OCaml closures. Lazy so unchanged updates skip
+     * walking the elaborated program. */
     let eval_info_map =
       lazy(
         EvalInfo.of_info_map(
-          ~probe_all=Calc.get_value(settings).probe_all,
           ~targets=Calc.get_value(targets),
+          ~program=statics.elaborated,
           statics.info_map,
         )
       );

@@ -25,9 +25,11 @@ let tests =
     Test_Evaluator_Sum_Types.tests,
     Test_Evaluator_BuiltinsTupleOperations.tests,
     Test_Evaluator_TypAp.tests,
+    Test_Evaluator_Casts.tests,
     Test_DHExp.tests,
     Test_EvalCtx.tests,
     Test_Stepper.tests,
+    Test_Stepper_TypeNames.tests,
     Test_StepSubstitution.tests,
     Test_StepperBase.tests,
     Test_Evaluator_Properties.tests,
@@ -35,4 +37,5 @@ let tests =
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
+    Test_Evaluator_IncrTypes.tests,
   ];

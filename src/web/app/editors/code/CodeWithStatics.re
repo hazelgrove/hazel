@@ -64,6 +64,11 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
@@ -162,8 +167,9 @@ module Update = {
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
-     * ids change, else stale info_map probe_targets let IncrEval.reuse_check
-     * reuse old probes and a new probe shows ∅ until the next refresh. */
+     * ids change: what a probe captures is looked up in the info map
+     * (CachedStatics.compute_targets), which may not have a new probe's term
+     * until the next refresh. */
     let probes_differ = (z, statics: CachedStatics.t) =>
       !
         Language.Id.Map.equal(
@@ -247,7 +253,7 @@ module Update = {
     PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
-     * probe_targets match. Compared against the statics computed above, so
+     * that the info map has the new set. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
     let statics =
       probes_differ(editor.state.zipper, statics)
@@ -256,7 +262,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,

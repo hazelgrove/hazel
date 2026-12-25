@@ -133,7 +133,6 @@ let known: list(exception_) = {
         "nested labeled parameter",
         "nested derivations",
         "nested proof types",
-        "nested type holes",
       ],
     ),
     hold(
@@ -150,7 +149,6 @@ let known: list(exception_) = {
         "nested labeled parameter",
         "nested derivations",
         "nested proof types",
-        "nested type holes",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -168,13 +166,9 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* A let looks for its names in all its definition holds, and so does
-       resolving the names in a type (Typ.resolve_vars). */
-    hold(2., Statics, ["nested type holes"]),
-    /* The fast parser (menhirParser) has no derivations, and no type that is a
-       hole with an expression in it, so these are typed in a character at a
-       time. */
-    hold(2., Parse, ["nested derivations", "nested type holes"]),
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */
@@ -183,11 +177,14 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* The ascription t : T compares the sum type with itself, pairing its
-       constructors by search (ConstructorMap.venn_regions). */
-    hold(2., Eval, ["sum type"]),
   ]);
 };
+
+/* Families of which only the statics is measured. The fast parser reads no
+   type that is a hole with an expression in it, so each program is typed in a
+   character at a time, which takes far longer than what is measured; and it is
+   statics alone that goes into a type hole. */
+let statics_only = ["nested type holes"];
 
 /* --- Fitting --- */
 
@@ -284,7 +281,8 @@ let with_caret_at =
   };
 };
 
-/* The work of each stage on the family's program of size n. */
+/* The work of each stage on the family's program of size n, or of statics
+   alone (`statics_only`). */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
   skip_uncounted();
@@ -299,45 +297,52 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let ((cached, eval_info), statics) =
     count(() => {
       let cached = EditorWork.statics(zipper);
-      (cached, StandaloneProgram.eval_info(cached.info_map));
+      (
+        cached,
+        StandaloneProgram.eval_info(cached.info_map, cached.elaborated),
+      );
     });
-  let (_, eval) =
-    count(() =>
-      Evaluator.evaluate(
-        ~eval_info,
-        ~env=Builtins.env_init,
-        cached.elaborated,
-      )
-    );
-  let (syntax_cache, syntax) =
-    count(() => EditorWork.syntax(zipper, cached));
+  if (List.mem(family.name, statics_only)) {
+    [(Statics, statics)];
+  } else {
+    let (_, eval) =
+      count(() =>
+        Evaluator.evaluate(
+          ~eval_info,
+          ~env=Builtins.env_init,
+          cached.elaborated,
+        )
+      );
+    let (syntax_cache, syntax) =
+      count(() => EditorWork.syntax(zipper, cached));
 
-  let caret = point_after(~sub=family.edit_after(n), text);
-  let model: Editor.Model.t = {
-    root: Exp,
-    state: {
-      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-      col_target: None,
-    },
-    syntax: syntax_cache,
-    tydi_pending: false,
+    let caret = point_after(~sub=family.edit_after(n), text);
+    let model: Editor.Model.t = {
+      root: Exp,
+      state: {
+        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+        col_target: None,
+      },
+      syntax: syntax_cache,
+      tydi_pending: false,
+    };
+    let model = calculate(~is_edited=false, cached, model);
+    skip_uncounted();
+    let (_, edit) =
+      count(() => {
+        let model = update(Insert("1"), cached, model);
+        let statics = EditorWork.statics(model.state.zipper);
+        calculate(~is_edited=true, statics, model);
+      });
+    [
+      (Parse, parse),
+      (MakeTerm, make_term),
+      (Statics, statics),
+      (Syntax, syntax),
+      (Eval, eval),
+      (Edit, edit),
+    ];
   };
-  let model = calculate(~is_edited=false, cached, model);
-  skip_uncounted();
-  let (_, edit) =
-    count(() => {
-      let model = update(Insert("1"), cached, model);
-      let statics = EditorWork.statics(model.state.zipper);
-      calculate(~is_edited=true, statics, model);
-    });
-  [
-    (Parse, parse),
-    (MakeTerm, make_term),
-    (Statics, statics),
-    (Syntax, syntax),
-    (Eval, eval),
-    (Edit, edit),
-  ];
 };
 
 /* --- Checking --- */

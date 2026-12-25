@@ -176,17 +176,34 @@ module IntroduceExp: Introducable with type t = Exp.t = {
               )
             ),
           )
-        | Poly(_, _) =>
-          Some(
-            TPat.empty_hole()
-            |> (
-              exp => (
-                typ_fun(exp, empty_hole(), None),
-                List.hd_exn(exp.annotation.ids),
-                false,
-              )
-            ),
-          )
+        | Poly(tpat, _) =>
+          /* One binder for each of the type's, named as there, since a type
+             application supplies them all at once. The caret goes to the
+             first hole: a binder the type leaves unnamed, or the body. */
+          let binders =
+            List.map(Language.TPat.binders_of(tpat), ~f=binder =>
+              switch (Language.TPat.tyvar_of_utpat(binder)) {
+              | Some(name) => TPat.var(TyVar.written(name))
+              | None => TPat.empty_hole()
+              }
+            );
+          let body = empty_hole();
+          let unnamed =
+            List.find(binders, ~f=binder =>
+              Option.is_none(Language.TPat.tyvar_of_utpat(binder))
+            );
+          let caret_id =
+            switch (unnamed) {
+            | Some(binder) => List.hd_exn(binder.annotation.ids)
+            | None => List.hd_exn(body.annotation.ids)
+            };
+          let binder =
+            switch (binders) {
+            | [binder] => binder
+            | []
+            | [_, _, ..._] => TPat.tuple(binders)
+            };
+          Some((typ_fun(binder, body, None), caret_id, false));
         | List(_) =>
           Some(
             list_lit([])

@@ -212,8 +212,10 @@ let nested_in_type = (binding: string => string, n: int): string => {
 let nested_proof_types =
   nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
 
-/* The type is a hole that holds the expression. */
-let nested_type_holes = nested_in_type(Printf.sprintf("p = (? : Int (%s))"));
+/* The type is a hole that holds the expression. Only a form that no type has
+   can stand there: the `(...)` of `Int (...)` are a type application's. */
+let nested_type_holes =
+  nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
@@ -229,8 +231,7 @@ let all: list(t) = [
     name: "nested type holes",
     text: nested_type_holes,
     edit_after: middle_lit,
-    /* Its slow parse (see `known`) leaves no time for more. */
-    largest: 8,
+    largest: 16,
   },
   {
     name: "sum type",
