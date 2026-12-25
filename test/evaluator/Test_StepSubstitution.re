@@ -26,10 +26,22 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   kinds^;
 };
 
+let popup_matches_label = kind =>
+  Bool.equal(
+    String.is_suffix(Transition.stepper_justification(kind), ~suffix="..."),
+    !List.is_empty(Transition.stepper_justification_vars(kind)),
+  );
+
 /* Stepping `s` takes a step of exactly this kind, which the stepper shows
    like this. */
 let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
   let kinds = step_kinds(s);
+  check(
+    list(step_kind),
+    "steps with a missing or unexpected popup",
+    [],
+    List.filter(kinds, ~f=kind => !popup_matches_label(kind)),
+  );
   if (!List.mem(kinds, kind, ~equal=Poly.equal)) {
     check(list(step_kind), "no such step", [kind], kinds);
   };
@@ -93,9 +105,28 @@ let names_shown_once =
     },
   );
 
+/* A user can choose between substituting the whole right-hand side and
+   stepping inside it. Only an abbreviated label should offer a popup. */
+let offered_labels = rhs => {
+  open IdTagged.FreshGrammar;
+  let name = "value_before_rounding";
+  let program = Exp.let_(Pat.var(name), rhs, Exp.var(name));
+  Test_Stepper.offered_steps(~env=Builtins.closure_env, elaborate(program))
+  |> List.for_all(~f=step =>
+       popup_matches_label(EvaluatorStep.get_step_kind(step))
+     );
+};
+
 let tests = (
   "Evaluator.StepSubstitution",
-  [
+  QuickAndSlow.law(
+    ~quick=120,
+    ~count=1000,
+    "A step offers a popup exactly when its label elides names",
+    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    offered_labels,
+  )
+  @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
     test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
@@ -139,9 +170,10 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Function application names its parameters", `Quick, () =>
+    test_case(
+      "Function application names parameters, not argument labels", `Quick, () =>
       check_step(
-        "(fun (x, y) -> x + y)(1, 2)",
+        "(fun (_=x, b=y) -> x + y)(_=1, b=2)",
         ~kind=FunAp(["x", "y"]),
         ~justification="apply function, substituting x, y",
         ~hover_vars=[],
