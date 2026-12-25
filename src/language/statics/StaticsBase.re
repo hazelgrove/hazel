@@ -179,51 +179,58 @@ module Map = {
     Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
 };
 
-/* Changes the Info of the expression with this id. An expression with several
-   ids, as a list has, has its Info at each. They stay alike: what goes through
-   the errors tells one from two by that. */
-let update_exp = (~f: Info.exp => Info.exp, id: Id.t, m: Map.t): Map.t =>
-  switch (Map.lookup_exp(id, m)) {
-  | Some(info) =>
-    Map.add_info(
-      [id, ...Exp.info_ids(info.user_term)],
-      InfoExp(f(info)),
-      m,
-    )
-  | None => m
-  };
+/* Records `info` in place of the Info of the expression with this id. An
+   expression with several ids, as a list has, has its Info at each. They stay
+   alike: what goes through the errors tells one from two by that. */
+let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
+  let ids = Exp.info_ids(info.user_term);
+  let ids = List.mem(ids, id, ~equal=Id.equal) ? ids : [id, ...ids];
+  Map.add_info(ids, InfoExp(info), m);
+};
 
 /* Records the expressions in `path`, outermost first, as what the elaborated
    program has at their ids. For in_program, and for a rule that cannot use it. */
 let record_program =
-    (
-      ~co_ctx=CoCtx.empty,
-      ~probe_targets=SubexpProbeTargets.empty,
-      path: list(Exp.t),
-      m: Map.t,
-    )
-    : Map.t =>
+    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+  let with_more = (program: Info.program): Info.program => {
+    ...program,
+    co_ctx:
+      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
+        CoCtx.union([program.co_ctx, co_ctx])
+      ),
+    probe_targets:
+      Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>
+        SubexpProbeTargets.union_all([more, program.probe_targets])
+      ),
+  };
+  let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
   List.fold(
     path,
     ~init=([], m),
     ~f=((around, m), e) => {
       let id = Exp.rep_id(e);
       switch (e.term, Map.lookup_exp(id, m)) {
-      | (_, Some(_)) =>
-        let record = (info: Info.exp) => {
-          ...info,
-          program: {
-            program_term: e,
-            inserted: List.rev(around),
-            co_ctx: CoCtx.union([info.program.co_ctx, co_ctx]),
-            probe_targets:
-              SubexpProbeTargets.union_all([
-                probe_targets,
-                info.program.probe_targets,
-              ]),
-          },
-        };
-        ([], update_exp(~f=record, id, m));
+      | (_, Some({ program, _ } as info)) =>
+        let inserted = List.rev(around);
+        let is_recorded =
+          adds_nothing
+          && phys_equal(program.program_term, e)
+          && List.equal(phys_equal, program.inserted, inserted);
+        let recorded = () =>
+          put_exp(
+            id,
+            {
+              ...info,
+              program:
+                with_more({
+                  ...program,
+                  program_term: e,
+                  inserted,
+                }),
+            },
+            m,
+          );
+        ([], is_recorded ? m : recorded());
       | (Asc(_) | FixF(_), None) => ([e, ...around], m)
       /* Statics made this one, and evaluation finds no entry for it. */
       | (_, None) => ([], m)
@@ -231,6 +238,7 @@ let record_program =
     },
   )
   |> snd;
+};
 
 /* Changes `d`, the elaboration of an expression that has its Info, and records
    the result in one step.

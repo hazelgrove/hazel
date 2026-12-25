@@ -55,7 +55,7 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 /* Both expand the type at most once: apply to it, then to each part. */
-let update_exp: (~f: Info.exp => Info.exp, Id.t, Map.t) => Map.t;
+let put_exp: (Id.t, Info.exp, Map.t) => Map.t;
 let record_program:
   (
     ~co_ctx: CoCtx.t=?,

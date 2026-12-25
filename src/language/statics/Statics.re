@@ -2629,17 +2629,26 @@ and uexp_to_info_map =
              probe at this id samples where they are not bound yet. So they go
              from the names of the expression itself too. */
           let without_bound = CoCtx.mk(ctx, p_ana.ctx);
+          let fun_id = Exp.rep_id(def_elab);
           let m =
-            update_exp(Exp.rep_id(def_elab), m, ~f=info =>
-              {
-                ...info,
-                co_ctx: without_bound(info.co_ctx),
-                program: {
-                  ...info.program,
-                  co_ctx: without_bound(info.program.co_ctx),
+            switch (Map.lookup_exp(fun_id, m)) {
+            | Some({ program, _ } as info) =>
+              let program = {
+                ...program,
+                co_ctx: without_bound(program.co_ctx),
+              };
+              put_exp(
+                fun_id,
+                {
+                  ...info,
+                  co_ctx: without_bound(info.co_ctx),
+                  program,
                 },
-              }
-            );
+                m,
+              );
+            /* A cast that statics put around the function */
+            | None => m
+            };
           /* The fixpoint has the pattern in it too. */
           let (fixf, m) =
             in_program(
