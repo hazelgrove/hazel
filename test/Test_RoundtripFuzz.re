@@ -268,7 +268,6 @@ let type_string = (name: string, s: string): Zipper.t =>
      piece-level diff needed to attribute.
    And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
    are caret moves):
-   - 108: `:? ?(>` loses `(`.
    - 110: `:[|l[` loses `|`.
    - 116: `:1()l` loses `()`.
    - 123: `:]` <- `[>` prints the same text with a different structure. */
@@ -319,6 +318,9 @@ let typed_regressions = (
     typed_case("unknown infix op in sum", ":(l+*l+"),
     typed_case("unknown infix op between exp and typ", ":(l 1|e)"),
     typed_case("typ prefix plus stranded in exp", ":(= +"),
+    typed_case("cross-sort post-parens after =", ":?=e(l*"),
+    typed_case("cross-sort post-parens after orphan ]", ":]? (l:"),
+    typed_case("cross-sort post-parens after explicit hole", ":? ?(>"),
   ],
 );
 

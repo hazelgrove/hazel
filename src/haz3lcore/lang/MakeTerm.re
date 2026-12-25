@@ -1055,58 +1055,70 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       )
     | _ => ret(hole(tm))
     }
-  | Post(Exp(l), tiles) as tm =>
-    switch (tiles) {
-    | ([(_id, t)], []) =>
-      switch (t) {
-      | (F(f), []) when is_empty_tuple_form(f) =>
-        ret(
-          Ap(
-            Forward,
-            l,
-            {
-              /* Flag id is a shared sentinel, not a tile id — looking it
-                 up in the secondary map would fetch unrelated runs */
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
-              term: Tuple([]),
-            },
-          ),
-        )
-      | (F(Compound(Ap)), [Exp(arg)]) =>
-        let use_deferral = (arg: Exp.t): Exp.t => {
-          let deferral_ids = IdTagged.ids(arg);
-          {
-            annotation:
-              IdTagged.IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
-            term: Deferral(InAp),
-          };
+  | Post(l_any, tiles) as tm => {
+      let as_exp = (a: Any.t): Exp.t =>
+        switch (a) {
+        | Exp(e) => e
+        | other => IdTagged.mk_internal([Id.mk()], Exp.hole([other]))
         };
-        switch (arg.term) {
-        | Var(l) when Token.is_livelit(l) =>
-          ret(LivelitName(Token.parse_livelit(l)))
-        | _ when Exp.is_deferral(arg) =>
-          ret(DeferredAp(l, [Unlabeled(use_deferral(arg))]))
-        | Tuple(es)
-            when
-              List.exists(~f=e => Exp.is_deferral(TupleEntry.value(e)), es) => (
-            DeferredAp(
-              l,
-              List.map(
-                es,
-                ~f=
-                  TupleEntry.map(arg =>
-                    Exp.is_deferral(arg) ? use_deferral(arg) : arg
-                  ),
-              ),
+      switch (tiles) {
+      | ([(_id, t)], []) =>
+        switch (t) {
+        | (F(f), []) when is_empty_tuple_form(f) =>
+          ret(
+            Ap(
+              Forward,
+              as_exp(l_any),
+              {
+                /* Flag id is a shared sentinel, not a tile id — looking it
+                   up in the secondary map would fetch unrelated runs */
+                annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+                term: Tuple([]),
+              },
             ),
-            IdTagged.ids(arg),
           )
-        | _ => ret(Ap(Forward, l, arg))
-        };
-      | (F(Compound(ApExpTyp)), [Typ(ty)]) => ret(TypAp(l, ty))
+        | (F(Compound(Ap)), [kid]) =>
+          let l = as_exp(l_any);
+          let arg = as_exp(kid);
+          let use_deferral = (arg: Exp.t): Exp.t => {
+            let deferral_ids = IdTagged.ids(arg);
+            {
+              annotation:
+                IdTagged.IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
+              term: Deferral(InAp),
+            };
+          };
+          switch (arg.term) {
+          | Var(l) when Token.is_livelit(l) =>
+            ret(LivelitName(Token.parse_livelit(l)))
+          | _ when Exp.is_deferral(arg) =>
+            ret(DeferredAp(l, [Unlabeled(use_deferral(arg))]))
+          | Tuple(es)
+              when
+                List.exists(
+                  ~f=e => Exp.is_deferral(TupleEntry.value(e)),
+                  es,
+                ) => (
+              DeferredAp(
+                l,
+                List.map(
+                  es,
+                  ~f=
+                    TupleEntry.map(arg =>
+                      Exp.is_deferral(arg) ? use_deferral(arg) : arg
+                    ),
+                ),
+              ),
+              IdTagged.ids(arg),
+            )
+          | _ => ret(Ap(Forward, l, arg))
+          };
+        | (F(Compound(ApExpTyp)), [Typ(ty)]) =>
+          ret(TypAp(as_exp(l_any), ty))
+        | _ => ret(hole(tm))
+        }
       | _ => ret(hole(tm))
-      }
-    | _ => ret(hole(tm))
+      };
     }
   | Bin(Exp(l), ([(_id, (F(Compound(TypeAsc)), []))], []), Typ(r)) =>
     ret(Asc(l, r))
@@ -1184,7 +1196,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+  | (Pre(_) | Bin(_)) as tm => {
       keep_unknown_op(tm);
       ret(hole(tm));
     };
