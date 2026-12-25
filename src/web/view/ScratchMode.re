@@ -904,6 +904,7 @@ module Update = {
       };
 
     | ResetCurrent =>
+      WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -1039,15 +1040,7 @@ module Update = {
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
-      );
+      EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
       let new_sp =
         ListUtil.put_nth(
           model.current,

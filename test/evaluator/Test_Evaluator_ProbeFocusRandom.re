@@ -30,12 +30,20 @@ type outlook = {
   unpinned: bool,
 };
 
-/* Everything undo restores. (The app gives the answer of a run that was under
- * way to whatever state undo restores; here each state has its own run.) */
+/* Everything undo restores. (Without a worker each state has its own run, which
+ * goes on when undo restores it.) */
 type state = {
   cell: Web.CellEditor.Model.t,
   queued: list(WorkerServer.Request.value),
   outlook,
+};
+
+/* The page's one worker, WorkerServer behind WorkerClient, in the sessions that
+ * have it. */
+type worker = {
+  receive: unit => unit,
+  /* what the page has received and not yet applied */
+  answers: Queue.t(Web.EvalResult.Update.t),
 };
 
 type session = {
@@ -50,6 +58,7 @@ type session = {
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
+  worker: option(worker),
   rng: Random.State.t,
 };
 
@@ -849,7 +858,17 @@ let check_step = (s: session, step: step, before: state) => {
       "a run that has ended is of the program as it now is",
       List.is_empty(s.now.queued) && !outdated(s.now.cell),
     )
-  | Unsettled => ()
+  | Unsettled =>
+    promise(
+      "the worker is at what is waited for",
+      switch (s.worker) {
+      | None => true
+      | Some({ answers, _ }) =>
+        outdated(s.now.cell)
+        || Option.is_some(Web.WorkerClient.latest_request^)
+        || !Queue.is_empty(answers)
+      },
+    )
   };
 
   let { autoprobe_target, multis, _ }: Haz3lcore.Refractors.t =
@@ -1181,17 +1200,30 @@ let explicit_request = (cell): list(Id.t) =>
   | None => []
   };
 
-let take = (~updated=?, s: session, step, name, f: Live.t => Live.t) => {
-  let before = s.now;
-  s.requested =
-    explicit_request(Option.value(updated, ~default=before.cell));
-  s.steps = [name, ...s.steps];
-  let { queued, cell }: Live.t = f(live(s));
+/* The state after a pass. A request that it made goes to the worker. */
+let arrive = (s: session, { queued, cell }: Live.t) => {
+  switch (s.worker, queued^) {
+  | (Some({ answers, _ }), [request, ..._])
+      when !List.mem(s.now.queued, request, ~equal=phys_equal) =>
+    Web.EvalRequest.request(
+      [("", request)], ~pos_of_key=Fn.id, ~dispatch=(_, answer) =>
+      Queue.enqueue(answers, answer)
+    )
+  | (Some(_) | None, _) => ()
+  };
   s.now = {
     ...s.now,
     queued: queued^,
     cell,
   };
+};
+
+let take = (~updated=?, s: session, step, name, f: Live.t => Live.t) => {
+  let before = s.now;
+  s.requested =
+    explicit_request(Option.value(updated, ~default=before.cell));
+  s.steps = [name, ...s.steps];
+  arrive(s, f(live(s)));
   check_step(s, step, before);
 };
 
@@ -1233,18 +1265,17 @@ let restore = (s: session, name, state, ~is_edit) => {
   s.now = state;
   let before = s.now;
   s.requested = explicit_request(before.cell);
-  let { queued, cell }: Live.t =
+  /* as History does */
+  Web.WorkerClient.cancel();
+  arrive(
+    s,
     Live.calculate(
       ~autoprobe_mode=s.mode,
       ~statics_mode=is_edit ? Defer : Normal,
       ~is_edited=is_edit,
       live(s),
-    );
-  s.now = {
-    ...s.now,
-    queued: queued^,
-    cell,
-  };
+    ),
+  );
   check_step(s, Restore, before);
 };
 
@@ -1266,7 +1297,63 @@ let refresh = (s: session) =>
    endless. */
 let budget = 5000;
 
-let answer = (s: session, how) =>
+/* The page applies what the worker has posted. */
+let rec apply = (s: session, { answers, _ } as worker) =>
+  switch (Queue.dequeue(answers)) {
+  | None => ()
+  | Some(answer) =>
+    let is_result =
+      switch (answer) {
+      | Answer(_, UpdateResult(_)) => true
+      | Answer(_, UpdateStreamingEval(_) | MergeStreamingEval(_)) => false
+      | _ => fail("the worker's client sends nothing else")
+      };
+    take(s, Other, is_result ? "a result" : "a part of one", t =>
+      Live.calculate(
+        ~autoprobe_mode=s.mode,
+        ~is_edited=false,
+        {
+          queued: is_result ? ref([]) : t.queued,
+          cell: on_result(answer, t.cell),
+        },
+      )
+    );
+    apply(s, worker);
+  };
+
+let answer_of_worker = (s: session, worker, how) => {
+  open Test_WorkerServer.Loop;
+  let run_slice = () =>
+    if (queued^ > 0) {
+      /* so long that whatever there is to stream is due */
+      now := now^ +. 1000.;
+      run_slice();
+      worker.receive();
+    };
+  /* The page's timers do not fire in the tests. */
+  let time_out = () =>
+    switch (Web.WorkerClient.latest_request^) {
+    | None => ()
+    | Some({ request, callbacks, _ }) =>
+      Web.WorkerClient.latest_request := None;
+      callbacks.on_timeout(request.batch);
+    };
+  switch (how) {
+  | `Stream => run_slice()
+  | `Time_out => time_out()
+  | `Finish =>
+    /* more than any of these programs takes, unless an edit made it endless */
+    for (_ in 1 to 30) {
+      if (Option.is_some(Web.WorkerClient.latest_request^)) {
+        run_slice();
+      };
+    };
+    time_out();
+  };
+  apply(s, worker);
+};
+
+let answer_of_own_run = (s: session, how) =>
   switch (s.now.queued, how) {
   | ([], _) => ()
   | (_, `Stream) =>
@@ -1292,6 +1379,12 @@ let answer = (s: session, how) =>
     | EvaluationYielded(_) =>
       take(s, Other, "too long", Live.time_out(~autoprobe_mode=s.mode))
     };
+  };
+
+let answer = (s: session, how) =>
+  switch (s.worker) {
+  | Some(worker) => answer_of_worker(s, worker, how)
+  | None => answer_of_own_run(s, how)
   };
 
 let set_mode = (~mode=?, s: session) => {
@@ -2050,7 +2143,35 @@ let step = (s: session) => {
   };
 };
 
-let session = (~seed, ~steps, code) => {
+/* However the runs were overtaken and undone, the cell ends with the result of
+ * its own program. */
+let is_of_its_program = (s: session) => {
+  let { result, editor, _ }: Web.CellEditor.Model.t = s.now.cell;
+  let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
+    editor.statics;
+  switch (
+    Web.EvalResult.Model.get_value(result),
+    Web.EvalResult.Model.run(result),
+  ) {
+  | (Some(shown), _) =>
+    let request: WorkerServer.Request.value = {
+      expr: elaborated,
+      eval_info_map:
+        EvalInfo.of_info_map(~probe_all=probe_all^, ~targets, info_map),
+      prev: IncrEval.empty,
+    };
+    switch (WorkerServer.evaluate_sync(request)) {
+    | Ok((value, _)) =>
+      check(bool, "its own result", true, Exp.fast_equal(shown, value))
+    | Error(_) => fail("a result of a program that fails")
+    };
+  /* an edit has made it endless */
+  | (None, Stopped) => ()
+  | (None, Finished(_) | Unsettled) => fail("no result")
+  };
+};
+
+let session = (~worker=?, ~seed, ~steps, code) => {
   let { cell, _ }: Live.t = Live.load(~probe_all=seed mod 4 == 0, code);
   let s = {
     now: {
@@ -2072,6 +2193,7 @@ let session = (~seed, ~steps, code) => {
     known: Id.Map.empty,
     requested: [],
     mode: All,
+    worker,
     rng: Random.State.make([|seed|]),
   };
   /* a third of the sessions start in another mode, some of them with only
@@ -2104,6 +2226,9 @@ let session = (~seed, ~steps, code) => {
       };
       refresh(s);
       answer(s, `Finish);
+      if (Option.is_some(worker)) {
+        is_of_its_program(s);
+      };
     }
   ) {
   | exn =>
@@ -2274,6 +2399,17 @@ twice@<Int>(inc, 1);
 twice@<Int>(fun s ->
   s * 2, 5)|};
 
+/* The worker takes several slices for it. */
+let several_slices = {|let fib(n) =
+  if n < 2
+  then n
+  else
+    let a = fib(n - 1) in
+    a + fib(n - 2)
+in
+fib(3);
+fib(9)|};
+
 /* With seeds that find faults this law has found before: each was seen to fail
    with one of their repairs undone, one or more for each program. */
 let programs = [
@@ -2358,5 +2494,22 @@ let tests = (
       },
     )
   )
-  @ [QCheck_alcotest.to_alcotest(drawn)],
+  @ [
+    test_case("with the page's worker", `Quick, () =>
+      List.iter([0, 1, 2, 3], ~f=seed =>
+        Test_WorkerServer.Loop.with_client((~receive) =>
+          session(
+            ~worker={
+              receive,
+              answers: Queue.create(),
+            },
+            ~seed,
+            ~steps=40,
+            several_slices,
+          )
+        )
+      )
+    ),
+    QCheck_alcotest.to_alcotest(drawn),
+  ],
 );

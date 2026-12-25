@@ -247,6 +247,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       let editors =
         CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
@@ -479,23 +480,8 @@ module Update = {
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=CodeExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
 
     /* The cells have calculated the editors that they were given above. */

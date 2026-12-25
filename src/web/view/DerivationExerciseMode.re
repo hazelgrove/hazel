@@ -377,6 +377,7 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
+      WorkerClient.cancel();
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
       {
@@ -448,23 +449,8 @@ module Update = {
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            DerivationExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =

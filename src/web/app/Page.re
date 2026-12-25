@@ -336,7 +336,10 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      let imported = Store.load();
+      /* Not before the file is read: if that fails, what runs goes on. */
+      WorkerClient.cancel();
+      imported |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

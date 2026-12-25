@@ -221,6 +221,17 @@ module Update = {
           prelude: new_cell,
         },
       };
+    | Prelude(ResultAction(result_action) as action)
+        when EvalResult.Update.applies_to_read_only(result_action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
     | Prelude(_) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);
@@ -382,15 +393,7 @@ module Update = {
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
       | _ => failwith("invalid key")
       };
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
+    EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
 
     {
       ...model,
