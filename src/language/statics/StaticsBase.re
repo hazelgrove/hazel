@@ -164,6 +164,20 @@ module Map = {
     | _ => None
     };
 
+  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
+    let info =
+      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
+      | Some({ elab_in_program, co_ctx, probe_targets, _ }) => {
+          ...info,
+          elab_in_program,
+          co_ctx,
+          probe_targets,
+        }
+      | None => info
+      };
+    add_info(ids, InfoExp(info), m);
+  };
+
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
 

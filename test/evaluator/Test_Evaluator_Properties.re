@@ -652,9 +652,13 @@ let check_incremental_against_fresh =
           ) =>
       None
     };
+  /* Not around ProgramEntries.check, whose failure is one. */
   let try_statics = (probes, exp) =>
-    try(Some(statics_with_probes(probes, exp))) {
-    | _ => None
+    switch (statics_with_probes(~check_entries=false, probes, exp)) {
+    | exception _ => None
+    | statics =>
+      ProgramEntries.check(exp);
+      Some(statics);
     };
   switch (
     try_statics(probes_before, exp),

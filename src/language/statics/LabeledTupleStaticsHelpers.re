@@ -935,7 +935,7 @@ let apply_inferred_label_exp =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(Exp.info_ids(info.user_term), InfoExp(info), m);
+    let m = Map.replace_exp(Exp.info_ids(info.user_term), info, m);
     (info, m);
   | None => (info, m)
   };

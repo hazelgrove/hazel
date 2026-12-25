@@ -38,6 +38,13 @@ let forms = () =>
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
+      /* Labels that are inferred, or lifted around a value */
+      "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
+      "let p : (a=(y=Int)) = { let y = 1 } in p",
+      "let p : (a=(b=Int), c=Int) = (1, 2) in p",
+      /* Arguments that are cast inside a tuple or parentheses */
+      "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f(v, 2)",
+      "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
     ],
     ~f=src =>
     ProgramEntries.check(~what=src, Test_Evaluator_Prelude.parse_exp(src))

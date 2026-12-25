@@ -6,6 +6,10 @@ module Map: {
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
   let add_missing_info: (list(Id.t), Info.t, t) => t;
+  /* The Info of an expression in place of an earlier one, which the rule that
+     recorded it may have told what the program has there (Statics.in_program):
+     that is kept. */
+  let replace_exp: (list(Id.t), Info.exp, t) => t;
   let error_ids: t => list(Id.t);
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
