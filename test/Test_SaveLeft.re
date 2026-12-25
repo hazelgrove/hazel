@@ -454,7 +454,10 @@ let corrections_are_seen =
               Derivation(DerivationExercise.map(e.editors, zipper))
             | Theorem(_) => fail("no instructor's edits to it are saved")
             };
-          | _ => fail("not in Exercises")
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises")
           };
         let seen =
           List.Assoc.find_exn(answers, kind, ~equal=Poly.equal)
@@ -513,7 +516,11 @@ let entries_of_before_are_read = () => {
       List.length(spec.trees),
       List.length(old.trees),
     );
-  | _ => fail("other kinds of exercises")
+  | (
+      Code(_) | Derivation(_) | Theorem(_),
+      Code(_) | Derivation(_) | Theorem(_),
+    ) =>
+    fail("other kinds of exercises")
   };
 };
 
