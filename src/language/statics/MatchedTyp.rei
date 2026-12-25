@@ -18,6 +18,10 @@ let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
 let args:
   (Ctx.t, Typ.t, int) => Core.result(list(TupleEntry.t(Typ.t)), int);
 
+/* What a function type returns once it has all its arguments, and any other
+   type as it is written. */
+let result: (Ctx.t, Typ.t) => Typ.t;
+
 /* Whether the sum an expected type denotes declares a constructor: not at
    all, or as the variant with this declaration id (None if invalid). */
 type ana_ctr_decl =

@@ -12,56 +12,15 @@ let syn_marks_match =
 
 let ctr_ana_typ =
     (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
-  Util.OptUtil.Syntax.(
-    /* Normalize the head so an alias for an arrow (or a parenthesized
-       arrow) is recognized as one. */
-    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => ty_out
-      | Some(ty_in) => Arrow(ty_in, ty_out) |> Typ.temp
-      };
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
-      };
-    }
-  );
-};
-
-let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
-  let syn = Unknown(SynSwitch) |> Typ.temp;
-  let (ty_in, ty_out) =
-    switch (ctr_ana_typ(ctx, ana, name)) {
-    | None => (syn, syn)
-    | Some(ty) =>
-      MatchedTyp.arrow(ctx, ty) |> Option.value(~default=(syn, ty))
-    };
-  Arrow(ty_in, ty_out) |> Typ.temp;
+  open Util.OptUtil.Syntax;
+  /* The same sum as MatchedTyp.ana_ctr_decl's. */
+  let ty_sum = MatchedTyp.result(ctx, ty_ana);
+  let* ctrs = Typ.get_sum_constructors(ctx, ty_sum);
+  let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
+  switch (ty_entry) {
+  | None => ty_sum
+  | Some(ty_in) => Arrow(ty_in, ty_sum) |> Typ.temp
+  };
 };
 
 /* The constructor entry named [name] that the expected type [ana]
@@ -399,6 +358,21 @@ let at_type_args =
      instantiate. */
   | (Some(_) | None, _) => syn
   };
+
+let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
+  let syn = Unknown(SynSwitch) |> Typ.temp;
+  /* What the application is expected to be is what the constructor returns. */
+  let head_ana = Arrow(syn, ana) |> Typ.temp;
+  switch (ctr_ana_typ(ctx, ana, name)) {
+  | None => Arrow(syn, syn) |> Typ.temp
+  | Some({ term: Arrow(_), _ } as ty) =>
+    /* Where a function is expected, the application does not fit, and what the
+       function returns says nothing of the constructor's type arguments. */
+    Typ.is_arrow(Typ.weak_head_normalize(ctx, ana))
+      ? at_type_args(~allow_poly=false, ctx, name, head_ana, ~syn=ty) : ty
+  | Some(_) => head_ana
+  };
+};
 
 let exp_typ =
     (
