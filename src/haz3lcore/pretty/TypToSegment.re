@@ -6,9 +6,15 @@ type t = {
 };
 
 let prepare =
-    (~settings: ExpToSegment.Settings.t, ~ctx: option(Ctx.t)=?, typ: Typ.t) => {
-  /* Applying a type function can leave an implicit `poly` outermost, so that
-     is asked of the type as displayed. */
+    (
+      ~as_shown=false,
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx: option(Ctx.t)=?,
+      typ: Typ.t,
+    ) => {
+  /* Applying a type function can leave an implicit `poly` outermost, and
+     substituting `?` into an unlabeled tuple entry introduces `(?)`, so
+     both follow `as_displayed`. */
   let shown = Typ.as_displayed(typ);
   let hides_poly =
     !settings.show_implicit_quantifiers
@@ -19,8 +25,9 @@ let prepare =
            shown,
          )
        );
+  let shown = hides_poly ? ImplicitQuantification.strip_typ(shown) : shown;
   let (typ, _) =
-    (hides_poly ? ImplicitQuantification.strip_typ(shown) : shown)
+    (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
     |> Typ.forget_tokens
     |> ExpToSegment.parenthesize_typ(
@@ -73,8 +80,8 @@ let typ_to_segment =
   prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_for_view =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  typ_to_segment(~settings, Typ.as_shown(typ));
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  prepare(~as_shown=true, ~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -84,7 +91,7 @@ let typ_to_segment_shown =
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
   let (typ, shown) = show(typ);
-  (to_segment(prepare(~settings, Typ.as_shown(typ))), shown);
+  (to_segment(prepare(~as_shown=true, ~settings, typ)), shown);
 };
 
 let typ_to_segment_with_diff_ids =
@@ -95,7 +102,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let displayed = ty => Typ.as_displayed(Typ.as_shown(ty));
+  let displayed = ty => Typ.as_shown(Typ.as_displayed(ty));
   let (typ, against) =
     Typ.cut_to_compare(displayed(typ), displayed(against));
   let prepared = prepare(~settings, ~ctx?, typ);
