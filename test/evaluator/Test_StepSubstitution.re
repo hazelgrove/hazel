@@ -244,6 +244,24 @@ let tests = (
       )
     ),
     test_case(
+      "Type application names each of several type variables", `Quick, () =>
+      check_step(
+        "(typfun a, b -> fun x : (a, b) -> x)@<Int, Bool>",
+        ~kind=TypFunAp(["a", "b"]),
+        ~justification="apply type function, substituting a, b",
+        ~hover_vars=[],
+      )
+    ),
+    /* What is substituted into is the constructor's type, which is not shown. */
+    test_case("Type application of a constructor names nothing", `Quick, () =>
+      check_step(
+        "None@<Int>",
+        ~kind=TypFunAp([]),
+        ~justification="apply type function",
+        ~hover_vars=[],
+      )
+    ),
+    test_case(
       "Type application without a type variable names nothing", `Quick, () =>
       check_step(
         "(typfun ? -> 1)@<Int>",

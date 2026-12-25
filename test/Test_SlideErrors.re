@@ -56,13 +56,18 @@ let meant: list(meant) = [
     part: None,
   },
   {
+    slide: "reference/adts.hz",
+    count: 5,
+    part: None,
+  },
+  {
     slide: "reference/basic-reference.hz",
     count: 2,
     part: None,
   },
   {
     slide: "reference/modules.hz",
-    count: 16,
+    count: 14,
     part: None,
   },
   {
