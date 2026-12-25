@@ -242,17 +242,17 @@ let add_builtin_ap =
       ~fn_info: Info.exp,
       ~arg_info: Info.exp,
       /* Where elab_syn_ty says more than the type that the function declares */
-      ~cast: Exp.t => Exp.t=Fn.id,
+      ~casts: option(Exp.t => list(Exp.t))=?,
       ~elab_syn_ty,
       ~marks,
       m,
     ) =>
   S.add(
-    ~elab_term=
-      cast({
-        term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
-        annotation,
-      }),
+    ~elab_term={
+      term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
+      annotation,
+    },
+    ~casts?,
     ~elab_syn_ty,
     ~marks,
     ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
@@ -709,7 +709,7 @@ let to_lvs_statics =
         );
 
       add(
-        ~cast=ascribe(ctx, Some(list_ty), _, ty_out),
+        ~casts=add_cast(ascribe(ctx, Some(list_ty), _, ty_out), _, []),
         ~elab_syn_ty=list_ty,
         ~marks=[],
         m,
