@@ -662,9 +662,10 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Check that `edited`, evaluated with the cache of a run of `exp`, gives what
-   it gives from scratch, its probes' samples included. Skips and `require_comparison` as above. */
-let check_incremental_against_fresh =
+/* Runs the programs in turn, each with the cache of the run before it, and
+   checks that each after the first gives what it gives from scratch, its probes'
+   samples included. Skips and `require_comparison` as above. */
+let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
@@ -672,12 +673,9 @@ let check_incremental_against_fresh =
       ~msg: string,
       ~require_comparison: bool,
       /* An edit may make a program that does not end: then neither way may
-         come to a result. */
+         come to a result, and the programs after it are not run. */
       ~may_diverge=false,
-      ~probes_before=no_probes,
-      ~probes_after=no_probes,
-      exp: Exp.t,
-      edited: Exp.t,
+      runs: list((probes, Exp.t)),
     )
     : unit => {
   let no_comparison = no_comparison(~require_comparison);
@@ -697,57 +695,76 @@ let check_incremental_against_fresh =
   let try_statics = (probes, exp) =>
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
-    | statics =>
+    | (info_map, elab) =>
       ProgramEntries.check(exp);
-      Some(statics);
+      Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  switch (
-    try_statics(probes_before, exp),
-    try_statics(probes_after, edited),
-  ) {
-  | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
-    let info_slice_orig =
-      eval_info_with_probes(probes_before, exp, info_map_orig);
-    let info_slice_edit =
-      eval_info_with_probes(probes_after, edited, info_map_edit);
-    /* Baseline run (no prev) of the original — its incr_eval becomes
-     * the cache handed to the incremental run of the edited exp. */
-    switch (try_eval(info_slice_orig, elab_orig)) {
-    | None
-    | Some(StepLimitExceeded) =>
-      no_comparison("the unedited program did not evaluate to a result")
-    | Some(LimitedCompleted((_, state_before))) =>
-      /* Edited evaluated two ways: incrementally (reusing the baseline's
-       * cache) and from scratch (empty prev). These must agree. */
-      let fresh = try_eval(info_slice_edit, elab_edit);
-      let incr_eval_result =
-        try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
-      switch (fresh, incr_eval_result) {
-      | (
-          Some(LimitedCompleted((e_fresh, state_fresh))),
-          Some(LimitedCompleted((e_incr, state_incr))),
-        ) =>
-        Option.iter(compared, ~f=incr);
-        check(testable, msg, e_fresh, e_incr);
-        check_same_samples(
-          msg,
-          edited,
-          EvaluatorState.get_probes(state_fresh),
-          EvaluatorState.get_probes(state_incr),
-        );
-      | (Some(StepLimitExceeded), Some(StepLimitExceeded)) when may_diverge =>
-        ()
-      | (None | Some(StepLimitExceeded), _)
-      | (_, None | Some(StepLimitExceeded)) =>
-        no_comparison(
-          "the edited program did not evaluate to a result both ways",
-        )
-      };
+  /* `prev` is the cache of the run before, if there was one. */
+  let rec go = (~prev, runs) =>
+    switch (runs) {
+    | [] => ()
+    | [(probes, exp), ...rest] =>
+      switch (try_statics(probes, exp), prev) {
+      | (None, _) => no_comparison("the program did not pass statics")
+      | (Some((eval_info, elab)), None) =>
+        switch (try_eval(eval_info, elab)) {
+        | None
+        | Some(StepLimitExceeded) =>
+          no_comparison("the unedited program did not evaluate to a result")
+        | Some(LimitedCompleted((_, state))) =>
+          go(~prev=Some(state.incr_eval), rest)
+        }
+      | (Some((eval_info, elab)), Some(prev)) =>
+        switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
+        | (
+            Some(LimitedCompleted((e_fresh, state_fresh))),
+            Some(LimitedCompleted((e_incr, state_incr))),
+          ) =>
+          Option.iter(compared, ~f=incr);
+          check(testable, msg, e_fresh, e_incr);
+          check_same_samples(
+            msg,
+            exp,
+            EvaluatorState.get_probes(state_fresh),
+            EvaluatorState.get_probes(state_incr),
+          );
+          go(~prev=Some(state_incr.incr_eval), rest);
+        | (Some(StepLimitExceeded), Some(StepLimitExceeded))
+            when may_diverge =>
+          ()
+        | (None | Some(StepLimitExceeded), _)
+        | (_, None | Some(StepLimitExceeded)) =>
+          no_comparison(
+            "the edited program did not evaluate to a result both ways",
+          )
+        }
+      }
     };
-  | (None, _)
-  | (_, None) => no_comparison("the program did not pass statics")
-  };
+  go(~prev=None, runs);
 };
+
+/* The same for one edit of `exp` */
+let check_incremental_against_fresh =
+    (
+      ~step_limit=?,
+      ~compared=?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
+      exp: Exp.t,
+      edited: Exp.t,
+    )
+    : unit =>
+  check_incremental_runs(
+    ~step_limit?,
+    ~compared?,
+    ~testable,
+    ~msg,
+    ~require_comparison,
+    [(probes_before, exp), (probes_after, edited)],
+  );
 
 /* The same for an edit of one of the int literals of `exp`, bumped by one:
    `literal_index`, taken modulo how many there are. */
