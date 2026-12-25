@@ -20,29 +20,36 @@ let test_predicates = (name, code, expected) =>
     },
   );
 
-/* Whether the elaboration makes a fixpoint of every function that a let gives
-   to the name, which is how Hazel itself runs a recursive function. */
-let elaborates_to_fixpoints = (name, exp: Exp.t): bool => {
+/* Whether some let of the name becomes a fixpoint in the elaboration, which is
+   how Hazel itself runs a recursive function, and the name's own function in it
+   uses the name: a let of two functions is also one if either uses the other. */
+let elaborates_to_fixpoint = (name, exp: Exp.t): bool => {
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  let fixpoints = ref([]);
+  let uses_itself = (p, def) =>
+    Option.equal(String.equal, Pat.get_var(p), Some(name))
+    && List.mem(Exp.free_vars(def), name, ~equal=String.equal);
+  let found = ref(false);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | Let(p, def, _)
-        when Option.equal(String.equal, Pat.get_var(p), Some(name)) =>
-      switch (def.term) {
-      | FixF(_) => fixpoints := [true, ...fixpoints^]
-      | _ when Exp.is_fun(def) => fixpoints := [false, ...fixpoints^]
-      /* any other definition is no function */
-      | _ => ()
-      }
-    /* only the lets of the name are looked for */
+    | Let(_, { term: FixF(p, def, _), _ }, _) =>
+      let recursive =
+        switch (Pat.strip_wrappers(p).term, Exp.strip_wrappers(def).term) {
+        | (Tuple(ps), Tuple(defs)) =>
+          List.exists2_exn(ps, defs, ~f=(p, def) =>
+            uses_itself(TupleEntry.value(p), TupleEntry.value(def))
+          )
+        /* any other let defines one name */
+        | _ => uses_itself(p, def)
+        };
+      found := found^ || recursive;
+    /* only the lets that are fixpoints are looked for */
     | _ => ()
     };
     continue(e);
   };
   ignore(Exp.map_term(~f_exp, elab));
-  !List.is_empty(fixpoints^) && List.for_all(fixpoints^, ~f=Fn.id);
+  found^;
 };
 
 let qcheck_grader_agrees_with_statics =
@@ -65,7 +72,7 @@ let qcheck_grader_agrees_with_statics =
              expected,
            );
       List.for_all(["f", "g", "x"], ~f=name =>
-        agree(IsRecursive(name), elaborates_to_fixpoints(name, fn))
+        agree(IsRecursive(name), elaborates_to_fixpoint(name, fn))
         && List.for_all(
              [
                Web.SyntaxTest.VarApplied(name),
@@ -117,10 +124,11 @@ let tests = (
       "let (a=f) = fun x -> f(x) in f",
       [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
     ),
+    /* Statics counts one variable for each entry, so this f(x) is an outer f. */
     test_predicates(
-      "A tuple without a one-entry pattern's label goes to that entry",
+      "Functions for a tuple pattern inside an entry are not recursive",
       "let (a=(f, g)) = (fun x -> f(x), fun x -> x) in f",
-      [(IsRecursive("f"), true), (IsRecursive("g"), false)],
+      [(IsRecursive("f"), false), (IsRecursive("g"), false)],
     ),
     test_predicates(
       "A one-entry tuple with the pattern's label is matched by its entry",
@@ -142,12 +150,28 @@ let tests = (
       "let f = fun x -> case x | 0 => f(1) | f => 0 end in f(3)",
       [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
     ),
+    /* The property does not show what is meant by these, only that the name
+       is recursive if some function of it is. */
     test_predicates(
-      "A function that only wraps a helper of the same name is not recursive",
+      "A function that wraps a recursive helper of its name is recursive",
       "let f(x) = (let f(y) = if y < 1 then 0 else f(y - 1) in f(x)) in f(3)",
+      [(IsRecursive("f"), true), (IsTailRecursive("f"), true)],
+    ),
+    test_predicates(
+      "An unrelated helper of the name does not decide",
+      "let g = fun x -> (let go = fun y -> y in go(x)) in let go = fun n -> go(n - 1) in go(3)",
+      [(IsRecursive("go"), true), (IsTailRecursive("go"), true)],
+    ),
+    test_predicates(
+      "A function defined next to a value is not recursive",
+      "let (f, n) = (fun x -> f(x), 3) in f",
       [(IsRecursive("f"), false), (IsNotRecursive("f"), true)],
     ),
-    /* The generator has no functions defined together. */
+    test_predicates(
+      "Calling an earlier function of the name does not apply the later one",
+      "let f = fun y -> y in let f = f(1) in f",
+      [(VarApplied("f"), false)],
+    ),
     test_predicates(
       "A function that only another one of its let calls is applied",
       "let (f, g) = (fun x -> g(x), fun x -> f(x)) in 1",

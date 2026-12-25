@@ -73,7 +73,7 @@ let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
 /* The same program written with the sugar for functions and with `fun`, as
    text. Few names, so that functions, their parameters, other binders and free
    variables often share one. Names are also called, in tail position and
-   elsewhere. With ~modules, some functions are items of a module: only statics
+   elsewhere. Some lets define two names together, functions or not. With ~modules, some functions are items of a module: only statics
    sees through the sugar there, and not substitution or equality. */
 let gen_sugar_and_fun = (~modules=false, size: int): Gen.t((string, string)) => {
   open Gen;
@@ -123,23 +123,35 @@ let gen_sugar_and_fun = (~modules=false, size: int): Gen.t((string, string)) => 
       sp("let %s = %s%s", f, funs, returns ? sp("(%s : Int)", def') : def'),
     );
   };
+  let two_names = both(oneof_list(["f, g", "g, x", "x, f"]));
   let rec go = size =>
     if (size <= 0) {
       both(name);
     } else {
       let e = go(size - 1);
       let x = both(name);
+      let func = form(["(fun ", " -> ", ")"], [x, e]);
+      /* What is defined together: mostly functions, and other values. */
+      let part =
+        oneof_weighted([(3, func), (1, both(return("1"))), (1, e)]);
       let case = [" | ", " => ", " | ", " => ", " end)"];
       oneof_weighted([
         (1, x),
         (1, form(["(", ", ", ")"], [e, e])),
         (1, form(["(", "; ", ")"], [e, e])),
-        (1, form(["(fun ", " -> ", ")"], [x, e])),
+        (1, func),
         (2, form(["", "(", ")"], [x, e])),
         (1, form(["(let ", " = ", " in ", ")"], [x, e, e])),
         (1, form(["(if ", " then ", " else ", ")"], [e, e, e])),
         (2, form(["(case ", ...case], [e, pattern, e, pattern, e])),
         (4, form(["(", " in ", ")"], [define(e), e])),
+        (
+          2,
+          form(
+            ["(let (", ") = (", ", ", ") in ", ")"],
+            [two_names, part, part, e],
+          ),
+        ),
         (
           modules ? 1 : 0,
           form(["{ ", "; ", " }"], [define(e), define(e)]),

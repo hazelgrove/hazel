@@ -59,14 +59,16 @@ let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
   };
 
 /*
- The patterns and definitions of the lets anywhere in uexp that bind the name,
- written with `fun` where they use the sugar for functions
+ The patterns and definitions of the lets anywhere in uexp that bind the name
+ and can be recursive, written with `fun` where they use the sugar for
+ functions. In any other let, the name in the definition is an outer one.
  */
 let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   let found = ref([]);
   let add = (up, def) => {
     let (up, def) = SugaredLet.desugar(up, def);
-    if (List.mem(Pat.bound_vars(up), name, ~equal=String.equal)) {
+    if (List.mem(Pat.bound_vars(up), name, ~equal=String.equal)
+        && Option.is_some(Exp.get_num_of_defined_functions(up, def))) {
       found := [(up, def), ...found^];
     };
   };
@@ -135,13 +137,6 @@ let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   ignore(Exp.map_term(~f_exp, ~f_mod, uexp));
   found^;
 };
-
-/*
- The functions in uexp that are bound to the name
- */
-let find_fn = (name: string, uexp: Exp.t): list(Exp.t) =>
-  find_lets(name, uexp)
-  |> List.concat_map(~f=((up, def)) => find_in_let(name, up, def));
 
 /*
  Whether the name is free in uexp. Statics knows what each form binds. Its
@@ -233,12 +228,19 @@ let var_applied = (name: string, uexp: Exp.t): bool => {
 };
 
 /*
- Check whether all functions bound to variable name are recursive.
+ The recursive functions in uexp that are bound to the name
  */
-let is_recursive = (name: string, uexp: Exp.t): bool => {
-  let fns = find_fn(name, uexp);
-  !List.is_empty(fns) && List.for_all(fns, ~f=var_mention(name));
-};
+let find_recursive = (name: string, uexp: Exp.t): list(Exp.t) =>
+  find_lets(name, uexp)
+  |> List.concat_map(~f=((up, def)) => find_in_let(name, up, def))
+  |> List.filter(~f=var_mention(name));
+
+/*
+ Check whether some function bound to variable name is recursive. Others may
+ not be: a helper can have the same name.
+ */
+let is_recursive = (name: string, uexp: Exp.t): bool =>
+  !List.is_empty(find_recursive(name, uexp));
 
 /*
  The expression with a hole for each use of the name in tail position
@@ -306,11 +308,13 @@ let tail_check = (name: string, uexp: Exp.t): bool =>
   !var_mention(name, without_tail_uses(name, uexp));
 
 /*
- Check whether all functions bound to variable name are tail recursive.
+ Check whether some function bound to variable name is recursive, and all that
+ are recursive are tail recursive.
  */
-let is_tail_recursive = (name: string, uexp: Exp.t): bool =>
-  is_recursive(name, uexp)
-  && List.for_all(find_fn(name, uexp), ~f=tail_check(name));
+let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
+  let fns = find_recursive(name, uexp);
+  !List.is_empty(fns) && List.for_all(fns, ~f=tail_check(name));
+};
 
 let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   let results = List.map(~f=pred => {uexp |> pred}, predicates);
