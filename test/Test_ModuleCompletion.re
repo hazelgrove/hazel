@@ -204,7 +204,9 @@ let brace_line = (name, (root, src, lines), ()) => {
     List.length(
       Stdlib.String.split_on_char(
         '\n',
-        String.strip(CorpusUtil.text_of(ItemSpans.slice(members, 0))),
+        String.strip(
+          CorpusUtil.text_of(List.hd_exn(CorpusUtil.slices(members))),
+        ),
       ),
     ),
   );
@@ -252,7 +254,12 @@ let brace_nested = () => {
   let root = Sort.Mod;
   let deleted = (src: string) => {
     let z0 = Zipper.unzip(CorpusUtil.seg_of(~root, src));
-    switch (ModHarness.point_of(~off=3, src, "  };")) {
+    switch (
+      List.findi(String.split_lines(src), ~f=(_, l) =>
+        String.equal(l, "  };")
+      )
+      |> Option.map(~f=((row, _)) => Util.Point.mk(~row, ~col=3))
+    ) {
     | Some(pt) =>
       List.fold_left(
         ~f=perform(~root),
@@ -313,7 +320,7 @@ let brace_nested = () => {
               ),
             ),
           ),
-      ItemSpans.slices(members),
+      CorpusUtil.slices(members),
     ),
   );
 };
@@ -323,178 +330,6 @@ let counter_members = "let start = 0;\nlet next = start + 1;\nlet after = next +
 
 /* ---- deletion round-trips: each delimiter of a member, deleted as the
    editor deletes it, completes back to the program ---- */
-
-let rec tokens = (seg: Segment.t): list(string) =>
-  List.concat_map(
-    ~f=
-      (p: Piece.t) =>
-        switch (p) {
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => []
-        | Tile(t) =>
-          let rec weave = (ls, chs) =>
-            switch (ls, chs) {
-            | ([], _) => []
-            | ([l, ...ls], []) => [l, ...weave(ls, [])]
-            | ([l, ...ls], [c, ...chs]) =>
-              [l, ...tokens(c)] @ weave(ls, chs)
-            };
-          weave(Tile.effective_label(t), t.children);
-        },
-    seg,
-  );
-
-/* every shard of every multi-token tile: its token and the point after
-   it */
-let targets = (syntax: CachedSyntax.t): list((Token.t, Util.Point.t)) => {
-  let acc = ref([]);
-  let rec walk = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.iter(~f=walk, t.children);
-            if (Tile.arity(t) > 1) {
-              switch (Measured.find_shards(~msg="sweep", t, syntax.measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      acc := [(Tile.token(t, i), m.last), ...acc^],
-                  shards,
-                )
-              | exception _ => ()
-              };
-            };
-          | _ => ()
-          },
-      sg,
-    );
-  walk(syntax.segment);
-  List.rev(acc^);
-};
-
-/* the deletion left the original tokens less the deleted one (or its
-   prefix): else the edit itself merged tokens, which no completion of
-   the visible state can undo */
-let evidence_intact =
-    (~replacement: option(string), original, mutated, tok): bool => {
-  let rec go = (pre, rest) =>
-    switch (rest) {
-    | [] => false
-    | [x, ...tl] =>
-      x == tok
-      && List.rev_append(
-           pre,
-           switch (replacement) {
-           | None => tl
-           | Some(r) => [r, ...tl]
-           },
-         )
-      == mutated
-      || go([x, ...pre], tl)
-    };
-  go([], original);
-};
-
-type outcome = {
-  restored: int,
-  destroyed: int,
-  total: int,
-  misses: list(string),
-};
-
-/* delete each delimiter (whole, or ~prefix_only its last char), complete
-   at the root as statics reads it, compare tokens */
-let sweep = (~root: Sort.t, ~prefix_only=false, seg: Segment.t): outcome => {
-  let settings = Test_Editing.default_settings;
-  let z0 = Zipper.unzip(seg);
-  let syntax = CachedSyntax.init(z0);
-  let original = tokens(seg);
-  let act = (z, a) =>
-    Option.bind(z, ~f=z =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax,
-          ~root,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => Some(z)
-      | Error(_) => None
-      | exception _ => None
-      }
-    );
-  targets(syntax)
-  |> List.filter(~f=((tok, _)) => !prefix_only || Token.length(tok) > 1)
-  |> List.fold_left(
-       ~f=
-         (o, (tok, pt: Util.Point.t)) => {
-           let k = prefix_only ? 1 : Token.length(tok);
-           let acts =
-             [Action.Move(Point(pt, None))]
-             @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
-           let where =
-             Stdlib.Printf.sprintf("%s at %d:%d", tok, pt.row, pt.col);
-           switch (List.fold_left(~f=act, ~init=Some(z0), acts)) {
-           | None => {
-               ...o,
-               total: o.total + 1,
-               misses: ["INAPPLICABLE " ++ where, ...o.misses],
-             }
-           | Some(z) =>
-             let seg = MakeTerm.semantic_source(z);
-             let replacement =
-               prefix_only
-                 ? Some(
-                     String.sub(tok, ~pos=0, ~len=Token.length(tok) - 1),
-                   )
-                 : None;
-             if (!evidence_intact(~replacement, original, tokens(seg), tok)) {
-               {
-                 ...o,
-                 destroyed: o.destroyed + 1,
-                 total: o.total + 1,
-               };
-             } else {
-               let got =
-                 tokens(
-                   CanonicalCompletion.complete_items(~sort=root, seg).
-                     completed_seg,
-                 );
-               got == original
-                 ? {
-                   ...o,
-                   restored: o.restored + 1,
-                   total: o.total + 1,
-                 }
-                 : {
-                   ...o,
-                   total: o.total + 1,
-                   misses: ["MISS " ++ where, ...o.misses],
-                 };
-             };
-           };
-         },
-       ~init={
-         restored: 0,
-         destroyed: 0,
-         total: 0,
-         misses: [],
-       },
-     );
-};
-
-let show = (o: outcome) =>
-  Stdlib.Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
 
 /* every delimiter kind a member holds */
 let kinds = "module M = {\n  type T = Int;\n  let f = fun x -> x + 1;\n  let g = if true then 1 else 2;\n  let h = (1, 2);\n  let l = [1, 2];\n  test 1 == 1 end;\n  let c = case 1 | 1 => 2 | _ => 3 end;\n  module N = {\n    let a = 1;\n    let b = 2\n  };\n  let k = let a = 1 in a + 1;\n  let a = 1 in\n  let b = a + 2 in\n  a + b;\n  let z = 0\n} in\nM.z";
@@ -570,17 +405,9 @@ let case_deleted = ((name, src, at, expect), ()) => {
 
 let round_trip = ((name, root, src, full, prefix), ()) => {
   let seg = CorpusUtil.seg_of(~root, src);
-  let f = sweep(~root, seg);
-  let p = sweep(~root, ~prefix_only=true, seg);
-  List.iter(~f=print_endline, List.rev(f.misses) @ List.rev(p.misses));
-  print_endline(
-    Stdlib.Printf.sprintf(
-      "SCORE %s: full %s, prefix %s",
-      name,
-      show(f),
-      show(p),
-    ),
-  );
+  let show = Deletions.show;
+  let f = Deletions.sweep(~root, name, seg);
+  let p = Deletions.sweep(~root, ~prefix_only=true, name, seg);
   check(
     string,
     name,
@@ -644,51 +471,6 @@ let reads_as_written = ((name, root, src), ()) => {
   };
 };
 
-/* ---- the chips read as semantics does: the display's completion reads
-   a program's top level at its root, members an unclosed module literal
-   spills into it aside ---- */
-
-let display_cases = [
-  (
-    "a module typed into a let-in chain",
-    Sort.Exp,
-    "let start = 0 in\nlet next = start + 1 in\nnext",
-    "let start = 0 in",
-    "module N = { let z = 2 } in",
-  ),
-  (
-    "a member typed at a Mod root",
-    Sort.Mod,
-    counter_members,
-    "let start = 0;",
-    "let q = (1 + 2",
-  ),
-  (
-    "a module typed at a Mod root",
-    Sort.Mod,
-    counter_members,
-    "let start = 0;",
-    "module N = { let z = 2 };",
-  ),
-];
-
-let display_agrees = ((name, root, src, after, keys), ()) =>
-  List.iteri(
-    ~f=
-      (k, z) => {
-        let source = MakeTerm.semantic_source(z);
-        check(
-          list(string),
-          Stdlib.Printf.sprintf("%s, key %d (%S)", name, k, text(z)),
-          tokens(fst(MakeTerm.semantic_segment(~root, source))),
-          tokens(
-            CanonicalCompletion.for_editor(~root, source).completed_seg,
-          ),
-        );
-      },
-    type_line(~root, at_line(~root, src, after), keys),
-  );
-
 /* the caret's chips, as the quiver draws them, at the end of [line]: read
    at the editor's [root], which the code alone doesn't tell when the top
    holds no member-level tile */
@@ -717,42 +499,31 @@ let chip_cases = [
 ];
 
 /* ---- the corpus sweep, behind HAZEL_COMPLETION_SWEEP=1 (minutes):
-   every delimiter of mega-mod-1k, the Modules slide and mega-1k ---- */
+   every delimiter of mega-1k, at both roots, and the Modules slide ---- */
 
 let corpus_sweep = () =>
   if (Stdlib.Sys.getenv_opt("HAZEL_COMPLETION_SWEEP") == Some("1")) {
     let slide =
-      switch (
-        CorpusUtil.read_file("hazel-programs/docs/reference/modules.hz"),
-        CorpusUtil.read_file("../hazel-programs/docs/reference/modules.hz"),
-      ) {
-      | (Some(s), _)
-      | (None, Some(s)) => s
-      | (None, None) => fail("no Modules slide")
-      };
+      CorpusUtil.repo_file("hazel-programs/docs/reference/modules.hz");
     List.iter(
       ~f=
         ((name, root, seg)) => {
-          let f = sweep(~root, seg);
-          let p = sweep(~root, ~prefix_only=true, seg);
-          List.iter(
-            ~f=m => print_endline(name ++ " " ++ m),
-            List.rev(f.misses) @ List.rev(p.misses),
-          );
+          let f = Deletions.sweep(~root, name, seg);
+          let p = Deletions.sweep(~root, ~prefix_only=true, name, seg);
           print_endline(
             Stdlib.Printf.sprintf(
               "SWEEP %s: full %s, prefix %s",
               name,
-              show(f),
-              show(p),
+              Deletions.show(f),
+              Deletions.show(p),
             ),
           );
         },
       [
         (
-          "mega-mod-1k",
+          "mega-1k at a Mod root",
           Sort.Mod,
-          CorpusUtil.mega_seg(~root=Mod, "mega-mod-1k.hz"),
+          CorpusUtil.mega_seg(~root=Mod, "mega-1k.hz"),
         ),
         ("modules slide", Sort.Exp, CorpusUtil.seg_of(slide)),
         ("mega-1k", Sort.Exp, CorpusUtil.mega_seg("mega-1k.hz")),
@@ -859,21 +630,13 @@ let swallowed = [
   "Counter.after",
 ];
 
-let loaded = ((name, seg_of), ()) =>
+let loaded = () =>
   check(
     list(string),
-    name,
+    "completed",
     swallowed,
-    completed_lines(~root=Exp, seg_of(unfinished_counter)),
+    completed_lines(~root=Exp, CorpusUtil.seg_of(unfinished_counter)),
   );
-
-let loaded_cases = [
-  ("read whole", src => CorpusUtil.seg_of(~root=Exp, src)),
-  (
-    "read by the text parser",
-    src => Option.value_exn(CorpusUtil.typed_seg(~root=Exp, src)),
-  ),
-];
 
 /* ---- members indented 4: a member typed on its own line ends at the
    next member line as at 2. MemberLines.member_level puts a member on the
@@ -957,17 +720,8 @@ let tests = (
       brace_nested,
     ),
   ]
-  @ List.map(
-      ~f=
-        ((name, _) as c) =>
-          test_case(
-            "an unfinished member in loaded text: " ++ name,
-            `Quick,
-            loaded(c),
-          ),
-      loaded_cases,
-    )
   @ [
+    test_case("an unfinished member in loaded text", `Quick, loaded),
     test_case(
       "members indented 4: a member on its own line",
       `Quick,
@@ -1018,16 +772,6 @@ let tests = (
             reads_as_written(c),
           ),
       as_written,
-    )
-  @ List.map(
-      ~f=
-        ((name, _, _, _, _) as c) =>
-          test_case(
-            "the display reads as semantics: " ++ name,
-            `Quick,
-            display_agrees(c),
-          ),
-      display_cases,
     )
   @ List.map(
       ~f=

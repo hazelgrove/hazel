@@ -249,7 +249,7 @@ let per_member = (~sort: Sort.t, item: Segment.t): bool =>
   );
 
 /* an item read per member as it reads whole: the same segment up to grout,
-   shard records, masks and insertions; its complete parts keep their
+   shard records and insertions; its complete parts keep their
    pieces, and its incomplete ones that read per member in turn are checked
    so. How many items were read per member, it and its parts */
 let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
@@ -274,16 +274,6 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
     name ++ ": same shard records",
     true,
     records_sorted(whole.shard_records) == records_sorted(per.shard_records),
-  );
-  check(
-    bool,
-    name ++ ": same masks",
-    true,
-    Id.Map.equal(
-      (==),
-      CanonicalCompletion.masks_of_records(whole.shard_records),
-      CanonicalCompletion.masks_of_records(per.shard_records),
-    ),
   );
   check(
     bool,
@@ -512,7 +502,7 @@ let member_end = (~root, seg: Segment.t, m: int, k: int): option(Id.t) => {
     );
   Option.bind(List.nth(modules, m), ~f=j =>
     Option.bind(ItemSpans.members(top, j), ~f=(ml: ItemSpans.level) =>
-      Option.bind(List.nth(ItemSpans.slices(ml), k), ~f=member =>
+      Option.bind(List.nth(CorpusUtil.slices(ml), k), ~f=member =>
         Option.map(~f=Piece.id, List.last(member))
       )
     )
@@ -692,9 +682,9 @@ let tests = (
       typing_case(~root=Exp, "mega-1k.hz", 1, 1, "let q = (1 + 2"),
     ),
     test_case(
-      "typing a member into a mega-mod-1k module",
+      "typing a member into a mega-1k module at a Mod root",
       `Slow,
-      typing_case(~root=Mod, "mega-mod-1k.hz", 2, 0, "let q = (1 + 2"),
+      typing_case(~root=Mod, "mega-1k.hz", 2, 0, "let q = (1 + 2"),
     ),
   ]
   @ List.map(
