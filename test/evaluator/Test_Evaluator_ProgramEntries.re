@@ -27,6 +27,22 @@ let qcheck_random_expressions =
     },
   );
 
+/* Forms that the others seldom or never have */
+let forms = () =>
+  List.iter(
+    [
+      "1 2 3",
+      "hint \"a\" ++ \"b\" test true end",
+      "let y = 1 in proof_object y == 3 end",
+      "let f = ((fun x -> x) : Int -> Int) in f",
+      "let f : ? = (fun n -> f(n)) in f",
+      "((1 : ?)) : Int",
+      "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
+    ],
+    ~f=src =>
+    ProgramEntries.check(~what=src, Test_Evaluator_Prelude.parse_exp(src))
+  );
+
 let corpus = () => {
   let files =
     List.concat_map(
@@ -70,6 +86,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_random_expressions,
     ),
+    Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("Programs in hazel-programs", `Quick, corpus),
   ],
 );
