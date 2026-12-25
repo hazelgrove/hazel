@@ -2,17 +2,6 @@
     Keeps copy aligned with [[Language.ProjectorKind]] where possible. */
 open Language;
 
-let probe_tools_crossref =
-  "Runtime probes are **refractors** (GUI overlays on bindings), not livelit projectors. "
-  ++ "When probes are active, the agent view shows evaluated values inline as `≡`. "
-  ++ "See the system prompt **Projectors and the agent view** for folds, statics overlays, "
-  ++ "and livelit kinds (checkbox, slider, csv, …).";
-
-let refractors_vs_syntax_sentence =
-  "**Refractors** (Probe, Statics) are additive overlays on existing syntax; "
-  ++ "**syntax projectors** / **livelits** (checkbox, slider, card, csv, text, livelit, fold) "
-  ++ "replace or wrap pieces in the program structure for alternate editing UIs.";
-
 let livelit_line = (k: ProjectorKind.t): option(string) =>
   switch (k) {
   | Csv =>
@@ -65,6 +54,20 @@ let menu_kind_names: list(string) =
   );
 
 let menu_kind_names_text: string = String.concat(~sep=", ", menu_kind_names);
+
+let probe_tools_crossref =
+  "Runtime probes are **refractors** (GUI overlays on bindings), not livelit projectors. "
+  ++ "When probes are active, the agent view shows evaluated values inline as `≡`. "
+  ++ "See the system prompt **Projectors and the agent view** for folds, statics overlays, "
+  ++ "and livelit kinds ("
+  ++ menu_kind_names_text
+  ++ ").";
+
+let refractors_vs_syntax_sentence =
+  "**Refractors** (Probe, Statics) are additive overlays on existing syntax; "
+  ++ "**syntax projectors** / **livelits** ("
+  ++ menu_kind_names_text
+  ++ ") replace or wrap pieces in the program structure for alternate editing UIs.";
 
 let uniq_livelit_lines: list(string) =
   List.filter_map(
