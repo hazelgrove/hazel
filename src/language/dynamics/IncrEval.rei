@@ -68,7 +68,8 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
+let newly_finished_ids:
+  (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;

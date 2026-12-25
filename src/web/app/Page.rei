@@ -98,6 +98,9 @@ module View: {
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* The action that brings the visible rows up to date, if they are tracked
+     and other ones are on the screen */
+  let follow_rows: Model.t => option(Update.t);
   let main_view:
     (
       ~get_log_and: (string => unit) => unit,

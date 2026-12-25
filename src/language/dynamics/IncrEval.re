@@ -174,9 +174,41 @@ let copy_descendant_entries =
   acc^;
 };
 
-/* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. */
-let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
+/* The ids that `stream` finishes, given what `finished` holds already: the ids
+ * in the terms of the entries of both, less some that are in those of
+ * `finished`, and perhaps a few twice. An entry often lies inside another (every
+ * `let` of a chain is in the entry of the one before), so each walk stops where
+ * another entry begins, whose own walk covers the rest. Otherwise a chain costs
+ * the square of its length, in each batch.
+ *
+ * It relies on an entry coming no later than those around it, as evaluation
+ * gives them. All ids of a node count, as elaboration gives some terms a new
+ * first one. */
+let newly_finished_ids =
+    (~finished: t('state), stream: t('state)): list(Id.t) => {
+  let acc = ref([]);
+  let has_entry = id =>
+    Id.Map.mem(stream.entries, id) || Id.Map.mem(finished.entries, id);
+  Id.Map.iteri(stream.entries, ~f=(~key as root_id, ~data as entry) =>
+    if (!Id.Map.mem(finished.entries, root_id)) {
+      acc := [root_id, ...acc^];
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let id = Exp.rep_id(e);
+        acc := List.rev_append(IdTagged.ids(e), acc^);
+        /* the root's own id may be on more than one node */
+        Id.equal(id, root_id) || !has_entry(id) ? continue(e) : e;
+      };
+      let _ = TermBase.Exp.map_term(~f_exp, entry.prev_program_term);
+      ();
+    }
+  );
+  acc^;
+};
+
+/* What was not evaluated again: the frozen debug tint paints these. Each entry
+ * short-circuits a subtree, so they are all in the entries' terms, not only the
+ * map keys. */
+let frozen_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
   let collect_subtree = (root: Exp.t): unit => {
     let f_exp = (continue, e: Exp.t): Exp.t => {
@@ -186,20 +218,13 @@ let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
     let _ = TermBase.Exp.map_term(~f_exp, root);
     ();
   };
-  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
+  Id.Map.iteri(incr.entries, ~f=(~key as id, ~data as entry) =>
+    if (Id.Map.mem(incr.reused, id)) {
+      collect_subtree(entry.prev_program_term);
+    }
+  );
   acc^;
 };
-
-/* What has a result: the pending-eval worklist drops these. */
-let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
-
-/* What was not evaluated again: the frozen debug tint paints these. */
-let frozen_ids = (incr: t('state)): list(Id.t) =>
-  ids_under(
-    Id.Map.filteri(incr.entries, ~f=(~key as id, ~data as _) =>
-      Id.Map.mem(incr.reused, id)
-    ),
-  );
 
 /* Whether a projection of an entry's reuse map is the one there is now.
  *

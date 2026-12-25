@@ -27,7 +27,7 @@ module Model = {
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
-    pending_eval_ids: list(Id.t),
+    pending_eval_ids: EvalWorklist.t,
     display,
     theorems: Theorems.Model.t,
   };
@@ -47,7 +47,7 @@ module Model = {
     incr_eval: Calc.Pending,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
-    pending_eval_ids: [],
+    pending_eval_ids: Id.Map.empty,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -73,7 +73,7 @@ module Model = {
         incr_eval: Calc.Pending,
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
-        pending_eval_ids: [],
+        pending_eval_ids: Id.Map.empty,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -118,8 +118,8 @@ module Model = {
            )
       : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
-  let pending_eval_ids = (model: t): list(Id.t) =>
-    eval_is_pending(model) ? model.pending_eval_ids : [];
+  let pending_eval_ids = (model: t): EvalWorklist.t =>
+    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -212,7 +212,7 @@ module Update = {
           switch (result) {
           | ProgramResult.ResultPending(_) => model.pending_eval_ids
           | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => []
+          | ProgramResult.ResultFail(_) => Id.Map.empty
           },
       }
       |> Updated.return_quiet
@@ -235,7 +235,11 @@ module Update = {
           Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
         streaming_state: Calc.Pending,
         pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
+          EvalWorklist.remove_streamed_ids(
+            ~finished=current,
+            stream,
+            model.pending_eval_ids,
+          ),
       }
       |> Updated.return_quiet;
     };
@@ -350,17 +354,17 @@ module Update = {
         if (Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
           | Some(_) => EvalWorklist.pending_ids(statics.info_map)
-          | None => []
+          | None => Id.Map.empty
           };
         } else {
-          [];
+          Id.Map.empty;
         }
       | NewValue(ProgramResult.ResultOk(_))
-      | NewValue(ProgramResult.ResultFail(_)) => []
+      | NewValue(ProgramResult.ResultFail(_)) => Id.Map.empty
       | NewValue(ProgramResult.ResultPending(Evaluating))
       | OldValue(ProgramResult.ResultPending(_)) => pending_eval_ids
       | OldValue(ProgramResult.ResultOk(_))
-      | OldValue(ProgramResult.ResultFail(_)) => []
+      | OldValue(ProgramResult.ResultFail(_)) => Id.Map.empty
       };
 
     let streaming_state =
