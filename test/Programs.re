@@ -1237,9 +1237,6 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
-let statics = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-
 let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
 
 let ends = (elab: Exp.t): bool =>
@@ -1305,13 +1302,13 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
 };
 
 let shrink = (exp: Exp.t, yield) => {
-  let (info_map, elab) = statics(exp);
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   let errors = error_count(info_map);
   /* A recursive call whose argument or condition is replaced may go on for
      ever, which is another failure than the one that is made smaller. */
   let may_not_end = !ends(elab);
   let is_as_good = shrunk => {
-    let (info_map, elab) = statics(shrunk);
+    let (info_map, elab) = StandaloneProgram.statics_and_elab(shrunk);
     error_count(info_map) <= errors && (may_not_end || ends(elab));
   };
   let all = ref([]);
