@@ -198,7 +198,7 @@ let known: list(exception_) = {
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes"];
+let statics_only = ["nested type holes", "nested proof types with types"];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

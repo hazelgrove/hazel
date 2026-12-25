@@ -44,10 +44,19 @@ let discarded_argument_test =
             )
           ),
         );
+      /* Of statics alone: Test_Statics_Prelude.statics also goes through each
+         type it records. */
       let work = uses => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "type T0(a) = a in " ++ large ++ uses,
+          );
         let before = TypWalk.work^;
-        no_errors(uses, "type T0(a) = a in " ++ large ++ uses);
-        TypWalk.work^ - before;
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let work = TypWalk.work^ - before;
+        check(int, uses, 0, List.length(errors(info_map)));
+        work;
       };
       List.iter(
         [
