@@ -181,73 +181,61 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
 let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
   let found = ref([]);
   let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
-  let rec go = (visits, bound, ty: Typ.t) =>
-    TypWalk.visit(visits, ty, () =>
-      switch (ty.term) {
-      | Var(a) =>
-        switch (TyVar.as_written(a)) {
-        | Some(name)
-            when
-              quantifiable(name)
-              && !mem(name, bound)
-              && !mem(name, found^)
-              && Option.is_none(Ctx.lookup_in_term(ctx, a)) =>
-          found := [name, ...found^]
-        | Some(_)
-        | None => ()
-        }
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Deferral
-      | Label(_)
-      | ProofOf(_)
-      | Sig(_) => ()
-      | List(t)
-      | Parens(t)
-      | Projector(_, t) => go(visits, bound, t)
-      | ProdProjection(t, _) =>
-        if (!is_name(t)) {
-          go(visits, bound, t);
-        }
-      | Arrow(t1, t2)
-      | ProdExtension(t1, t2) =>
-        go(visits, bound, t1);
-        go(visits, bound, t2);
-      | TypParamAp(f, arg) =>
-        if (!is_name(f)) {
-          go(visits, bound, f);
-        };
-        go(visits, bound, arg);
-      | TypTuple(ts) => List.iter(~f=go(visits, bound), ts)
-      | Prod(entries) =>
-        List.iter(entries, ~f=entry =>
-          go(visits, bound, TupleEntry.value(entry))
-        )
-      | Sum(variants) =>
-        List.iter(
-          ~f=
-            fun
-            | ConstructorMap.Variant(_, _, Some(t))
-            | BadEntry(t) => go(visits, bound, t)
-            | Variant(_, _, None) => (),
-          variants,
-        )
-      | Poly(tp, t)
-      | TypAbs(tp, t)
-      | Rec(tp, t) =>
-        let vars = TPat.tyvars_of(tp);
-        let written = List.map(~f=TyVar.written, vars);
-        let visits =
-          TypWalk.under(
-            vars @ List.map(~f=TyVar.of_written, written),
-            visits,
-          );
-        go(visits, written @ bound, t);
+  let rec go = (bound, ty: Typ.t) =>
+    switch (ty.term) {
+    | Var(a) =>
+      switch (TyVar.as_written(a)) {
+      | Some(name)
+          when
+            quantifiable(name)
+            && !mem(name, bound)
+            && !mem(name, found^)
+            && Option.is_none(Ctx.lookup_in_term(ctx, a)) =>
+        found := [name, ...found^]
+      | Some(_)
+      | None => ()
       }
-    );
-  let visits = TypWalk.visits();
-  List.iter(~f=go(visits, []), tys);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Deferral
+    | Label(_)
+    | ProofOf(_)
+    | Sig(_) => ()
+    | List(t)
+    | Parens(t)
+    | Projector(_, t) => go(bound, t)
+    | ProdProjection(t, _) =>
+      if (!is_name(t)) {
+        go(bound, t);
+      }
+    | Arrow(t1, t2)
+    | ProdExtension(t1, t2) =>
+      go(bound, t1);
+      go(bound, t2);
+    | TypParamAp(f, arg) =>
+      if (!is_name(f)) {
+        go(bound, f);
+      };
+      go(bound, arg);
+    | TypTuple(ts) => List.iter(~f=go(bound), ts)
+    | Prod(entries) =>
+      List.iter(entries, ~f=entry => go(bound, TupleEntry.value(entry)))
+    | Sum(variants) =>
+      List.iter(
+        ~f=
+          fun
+          | ConstructorMap.Variant(_, _, Some(t))
+          | BadEntry(t) => go(bound, t)
+          | Variant(_, _, None) => (),
+        variants,
+      )
+    | Poly(tp, t)
+    | TypAbs(tp, t)
+    | Rec(tp, t) =>
+      go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
+    };
+  List.iter(~f=go([]), tys);
   List.rev(found^);
 };
 
@@ -924,29 +912,19 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
 
 let example_instantiation =
     (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
-  let is_type_var = (name: string): bool =>
-    Option.exists(Ctx.lookup_in_term(ctx, TyVar.of_written(name)), ~f=meant =>
-      Ctx.is_abstract(ctx, meant)
-      && Option.equal(
-           TypKind.equal,
-           Ctx.lookup_tvar_typ_kind(ctx, meant),
-           Some(TypKind.Type),
-         )
-    );
-  let example_for = (name: TyVar.t): string => {
-    let written = TyVar.written(name);
+  /* What the user can write for [name] there: a type variable of that name, or
+     what a `typfun` calls it. */
+  let rec example_for = (name: string): string =>
     switch (
-      Option.bind(
-        Ctx.lookup_in_term(ctx, TyVar.of_written(written)),
-        ~f=Ctx.lookup_tvar(ctx),
-      )
+      Ctx.lookup_in_term(ctx, TyVar.of_written(name))
+      |> Option.bind(~f=Ctx.lookup_tvar_entry(ctx))
     ) {
-    | Some(Abstract) when is_type_var(written) => written
-    | Some(Called(called)) when is_type_var(called) => called
-    | Some(Abstract | Called(_) | Singleton(_))
+    | Some({ kind: Abstract, typ_kind: Type, _ }) => name
+    | Some({ kind: Called(called), _ }) => example_for(called)
+    /* a type function, or an alias or a module of that name */
+    | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
-  };
   let rec arguments = (syn: Typ.t): option(string) =>
     switch (Typ.weak_head_normalize(ctx, syn).term) {
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
@@ -956,7 +934,7 @@ let example_instantiation =
       let examples =
         List.map(binders, ~f=binder =>
           switch (TPat.tyvars_of(binder)) {
-          | [name] => example_for(name)
+          | [name] => example_for(TyVar.written(name))
           /* A binder has one name, or none where it is a hole. */
           | _ => "Int"
           }
@@ -1246,71 +1224,23 @@ let reads_the_same_without_poly =
   switch (split_implicit_poly(ty)) {
   | None => true
   | Some((tp, body)) =>
-    let tp_names = names(tp);
-    /* Reading [body] without `poly tp ->` must quantify the same names in the
-       same order: expanding a parameterized alias can drop or reorder them. */
-    let requantifies_same = () => {
-      let ctx_without_tp: Ctx.t = {
-        ...ctx,
-        entries:
-          List.filter(
-            ctx.entries,
-            ~f=
-              fun
-              | TVarEntry({ in_term, _ }) =>
-                !
-                  List.mem(
-                    tp_names,
-                    TyVar.written(in_term),
-                    ~equal=String.equal,
-                  )
-              | VarEntry(_)
-              | ConstructorEntry(_)
-              | LivelitEntry(_) => true,
-          ),
-      };
-      let renamed_binders =
-        List.filter_map(TPat.binders_of(tp), ~f=b =>
-          TPat.tyvar_of_utpat(b)
-          |> Option.filter(~f=x => Option.is_none(TyVar.as_written(x)))
-          |> Option.map(~f=x =>
-               (b, Typ.temp(Var(TyVar.of_written(TyVar.written(x)))))
-             )
-        );
-      let body =
-        switch (renamed_binders) {
-        | [] => body
-        | [_, ..._] =>
-          let (binders, written) = List.unzip(renamed_binders);
-          Typ.subst_many(written, binders, body);
-        };
-      List.equal(
-        String.equal,
-        free_tvars(~ctx=ctx_without_tp, [body]),
-        tp_names,
-      );
-    };
+    let bound = TPat.tyvars_of(tp);
     !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
-    && List.for_all(TPat.binders_of(tp), ~f=b =>
-         TPat.tyvar_of_utpat(b)
-         |> Option.bind(~f=x =>
-              Ctx.lookup_in_term(ctx, TyVar.of_written(TyVar.written(x)))
-            )
-         |> Option.for_all(~f=meant
-              /* the `typfun` that has this type, around its own body */
-              =>
-                Option.equal(
-                  Id.equal,
-                  Ctx.lookup_tvar_id(ctx, meant),
-                  Some(TPat.rep_id(b)),
-                )
-              )
+    && List.for_all(names(tp), ~f=name =>
+         Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
        )
-    && requantifies_same()
+    /* The type function of an alias can drop or reorder the variables. */
+    && List.equal(
+         TyVar.equal,
+         List.filter(Typ.free_vars(body), ~f=x =>
+           List.mem(bound, x, ~equal=TyVar.equal)
+         ),
+         bound,
+       )
     && List.for_all(beside, ~f=other =>
          switch (split_implicit_poly(other)) {
          | Some((other_tp, _)) =>
-           List.equal(String.equal, tp_names, names(other_tp))
+           List.equal(String.equal, names(tp), names(other_tp))
          | None => false
          }
        );

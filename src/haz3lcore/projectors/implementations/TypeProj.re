@@ -214,7 +214,7 @@ module M: Projector = {
                   content,
                   info.utility,
                   view_seg,
-                  ~ctx=Info.ctx_of(statics),
+                  ~ctx=Info.typ_ctx_of(statics),
                 ),
               ];
             },

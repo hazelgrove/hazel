@@ -476,7 +476,13 @@ let g : a -> b -> ? = f in g|},
           ["poly a, b ->"],
           {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
         );
-        /* In a definition, the names are those of its own `typfun`. */
+        shows(
+          "of a recursive function, in its definition",
+          ~of_="f",
+          ["poly a ->"],
+          {|let f(x : a) : Int = let g = f in g@<a>(x) in 1|},
+        );
+        /* The type of a definition is read outside of its `typfun`. */
         let definition = (msg, expected, src) =>
           check(
             list(list(string)),
@@ -510,6 +516,11 @@ let g : a -> b -> ? = f in g|},
           "a function with an annotated parameter",
           [[]],
           {|let id = fun (x : a) -> x in 1|},
+        );
+        definition(
+          "a definition whose type is not the expected one",
+          [[]],
+          {|let f : a -> ? = fun x -> x in 1|},
         );
         definition(
           "a definition in one with the same name",
@@ -549,6 +560,19 @@ let g : a -> b -> ? = f in g|},
           "context panel, under a type of that name",
           ["poly a ->"],
           panel(under_alias),
+        );
+        List.iter(
+          [
+            {|let id = fun (x : a) -> id@<a>(x) in 1|},
+            {|let id : a -> a = fun x -> id@<a>(x) in 1|},
+          ],
+          ~f=src =>
+          check(
+            list(string),
+            "context panel, in its definition: " ++ src,
+            ["poly a ->"],
+            panel(src),
+          )
         );
         check(
           list(string),

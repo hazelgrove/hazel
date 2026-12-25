@@ -117,6 +117,11 @@ let tests = (
     ),
     shows(
       ~utility=ProjectorInfo.utility_hidden,
+      "let q(x : a) : Int = let g = q in g@<a>(x) in 1",
+      "⇒poly a -> a -> Int",
+    ),
+    shows(
+      ~utility=ProjectorInfo.utility_hidden,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒poly a -> Int -> Int",
     ),
