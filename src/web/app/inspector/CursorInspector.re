@@ -505,19 +505,9 @@ let common_ok_view =
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
-    /* What is applied to types is expected to be a `poly ? -> ?`, which says
-       nothing about a type that fits. */
-    | (
-        _,
-        Ana(
-          Consistent({
-            ana: { term: Poly({ term: EmptyHole, _ }, body), _ },
-            syn,
-            _,
-          }),
-        ),
-      )
-        when Typ.is_unknown(body) =>
+    /* That a function, or what takes types, is expected where one is applied
+       says nothing about one that fits. */
+    | (_, Ana(Consistent({ ana, syn, _ }))) when Typ.is_syn_plus(ana) =>
       colon_prefix(show_type_colon) @ [view_type(syn)]
     | (_, Ana(Consistent({ ana, syn, _ })))
         when Equality.semantic.typ(ana, syn) =>

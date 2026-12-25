@@ -443,35 +443,58 @@ let tests = (
       },
     ),
     test_case(
-      "what is applied to types is shown with its type alone", `Quick, () =>
-      List.iter(
-        [
-          (
-            "let f : a -> b -> a = fun x -> fun y -> x in f@<Int, Bool>(1)",
-            ": a -> b -> a",
-          ),
-          (
-            "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1)",
-            ": poly a -> a -> a",
-          ),
-        ],
-        ~f=((src, expected)) =>
-        check(
-          string,
-          src,
-          expected,
+      "the inspector says what is expected only if the program says it",
+      `Quick,
+      () => {
+        let shown = (~of_, src) =>
           inspect_exp(
             ~show_implicit_quantifiers=false,
-            find_exp_info(src, ~f=is_var("f")),
+            find_exp_info(src, ~f=is_var(of_)),
           )
           |> H.inner_text
           /* The code view ends a line with a zero-width space. */
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> String.split(~on=' ')
           |> List.filter(~f=word => !String.is_empty(word))
-          |> String.concat(~sep=" "),
-        )
-      )
+          |> String.concat(~sep=" ");
+        List.iter(
+          [
+            (
+              "f",
+              "let f : a -> b -> a = fun x -> fun y -> x in f@<Int, Bool>(1)",
+              ": a -> b -> a",
+            ),
+            (
+              "f",
+              "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1)",
+              ": poly a -> a -> a",
+            ),
+            ("f", "let f : Int -> Int = fun x -> x in f(3)", ": Int -> Int"),
+            (
+              "f",
+              "let f : Int -> Int = fun x -> x in 3 |> f",
+              ": Int -> Int",
+            ),
+            (
+              "id",
+              "let id : a -> a = fun x -> x in let g : b -> b = id in g",
+              ": a -> a equals expected type",
+            ),
+            (
+              "y",
+              "let f : [?] -> Int = fun x -> 1 in let y = [1] in f(y)",
+              ": [ Int ] consistent with expected type [ ? ]",
+            ),
+            (
+              "n",
+              "let n = 3 in n(3)",
+              ": Int inconsistent with expected type ? -> ?",
+            ),
+          ],
+          ~f=((of_, src, expected)) =>
+          check(string, src, expected, shown(~of_, src))
+        );
+      },
     ),
     test_case(
       "an implicit poly shows only in an error",
