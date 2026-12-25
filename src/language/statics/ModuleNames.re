@@ -1,19 +1,39 @@
-/* What an expression names, written as a type to be matched with a pattern as
-   the expression's own type is: the path of a module, a tuple type of what the
-   parts of a tuple name, or `?` for anything else. */
-let nothing = (): Typ.t => Unknown(Internal) |> Typ.temp;
+/* What the value of an expression is another name for: a module, by its path;
+   the parts of a tuple, in the order of the fields of its type; or nothing. */
+type named =
+  | Nothing
+  | Module(Typ.t)
+  | Parts(list(named));
 
 let is_module = (ctx: Ctx.t, ty: Typ.t): bool =>
   Option.is_some(Typ.head_sig(ctx, ty));
 
-let is_path = (named: Typ.t): bool =>
-  Option.is_some(Typ.long_path_root(named));
+/* The entries of a tuple in the order statics matched them with the fields of
+   the type expected, as it noted. */
+let as_matched =
+    (
+      ~rep_id: 'e => Id.t,
+      label_inference: option(Info.label_inference(_)),
+      entries: list(TupleEntry.t('e)),
+    )
+    : option(list('e)) =>
+  switch (label_inference) {
+  | Some(MultiLabelInference({ matched, _ })) =>
+    let values = List.map(entries, ~f=TupleEntry.value);
+    List.map(matched, ~f=id =>
+      List.find(values, ~f=e => Id.equal(rep_id(e), id))
+    )
+    |> Option.all;
+  /* The infos of a value that was put into a tuple are its own. */
+  | Some(SingletonLabelInference(_))
+  | None => None
+  };
 
 /* [m] has what the parts of [e] were found to be. */
-let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
+let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   let analyzed =
     switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
-    | Some(InfoExp({ ctx, elab_syn_ty, _ })) => Some((ctx, elab_syn_ty))
+    | Some(InfoExp(info)) => Some(info)
     | Some(
         InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
         InfoSig(_) |
@@ -25,17 +45,20 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
     };
   switch (e.term, analyzed) {
   /* A capitalized variable is parsed as a constructor. */
-  | (Var(x) | Constructor(x, _), Some((ctx, _))) =>
+  | (Var(x) | Constructor(x, _), Some({ ctx, _ })) =>
     switch (Ctx.newest_var_or_ctr(ctx, x)) {
     | Some(`Var({ name, typ, _ })) when is_module(ctx, typ) =>
-      Typ.canonical_path(ctx, Var(name) |> Typ.temp)
+      Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
     | Some(`Var(_) | `Ctr(_))
-    | None => nothing()
+    | None => Nothing
     }
-  | (Dot(left, { term: Label(label), _ }), Some((ctx, ty)))
-      when is_module(ctx, ty) =>
-    let left = named_by(m, left);
-    is_path(left) ? Typ.project(left, [label]) : nothing();
+  | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))
+      when is_module(ctx, elab_syn_ty) =>
+    switch (named_by(m, left)) {
+    | Module(path) => Module(Typ.project(path, [label]))
+    | Parts(_)
+    | Nothing => Nothing
+    }
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
       ModuleExp(_, _, e) |
@@ -46,10 +69,18 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
       _,
     ) =>
     named_by(m, e)
-  | (Tuple(entries), _) =>
-    Prod(List.map(entries, ~f=TupleEntry.map(named_by(m)))) |> Typ.temp
+  | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
+    switch (
+      as_matched(~rep_id=Exp.rep_id, label_inference, entries),
+      Typ.term_of(elab_syn_ty),
+    ) {
+    | (Some(es), Prod(fields)) when List.length(es) == List.length(fields) =>
+      Parts(List.map(es, ~f=named_by(m)))
+    /* One with a label twice has fewer fields than entries. */
+    | (Some(_) | None, _) => Nothing
+    }
   | (
-      Var(_) | Constructor(_) | Dot(_) | Asc(_) | Module(_) | Ap(_) |
+      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Module(_) | Ap(_) |
       DeferredAp(_) |
       TypAp(_) |
       If(_) |
@@ -81,33 +112,42 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
       DynamicErrorHole(_),
       _,
     ) =>
-    nothing()
+    Nothing
   };
 };
 
 /* The path each variable of [pat] is bound to, in the order they are bound. By
-   its place, as a pattern can have two of one name. */
+   its place, as a pattern can have two of one name. [m] has what the parts of
+   [pat] were found to be. */
 let rec paths_of_vars =
-        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((TyVar.t, Typ.t)) =>
-  switch (pat.term, Typ.term_of(named)) {
-  | (Var(x), _) =>
-    is_path(named) ? [(TyVar.at(x, Binder(Pat.rep_id(pat))), named)] : []
-  | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(ctx, pat, named)
-  | (Tuple(pats), Prod(_)) =>
-    let expected_labels =
-      LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, named, pats);
-    let (pats, named, _) =
-      LabeledTupleStaticsHelpers.match_entries(
-        ctx,
-        ~expected_labels,
-        named,
-        pats,
-      );
-    List.map2_exn(pats, named, ~f=((_, pat), named) =>
-      paths_of_vars(ctx, TupleEntry.value(pat), TupleEntry.value(named))
-    )
-    |> List.concat;
-  | (Tuple(_), _)
+        (m: StaticsBase.Map.t, pat: Pat.t, named: named)
+        : list((TyVar.t, Typ.t)) =>
+  switch (pat.term, named) {
+  | (Var(x), Module(path)) => [
+      (TyVar.at(x, Binder(Pat.rep_id(pat))), path),
+    ]
+  | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(m, pat, named)
+  | (Tuple(entries), Parts(parts)) =>
+    let label_inference =
+      switch (StaticsBase.Map.lookup(Pat.rep_id(pat), m)) {
+      | Some(InfoPat({ label_inference, _ })) => label_inference
+      | Some(
+          InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => None
+      };
+    /* As many as there are fields are in the order of these. */
+    switch (as_matched(~rep_id=Pat.rep_id, label_inference, entries)) {
+    | Some(pats) when List.length(pats) == List.length(parts) =>
+      List.map2_exn(pats, parts, ~f=paths_of_vars(m)) |> List.concat
+    | Some(_)
+    | None => []
+    };
+  | (Var(_) | Tuple(_), _)
   /* An annotation makes a module of its own. */
   | (Asc(_), _)
   | (
@@ -144,12 +184,11 @@ let rec depth = (path: Typ.t): int =>
 
 let note =
     (
-      m: StaticsBase.Map.t,
       ~ctx: Ctx.t,
       ~scope: Ctx.t,
       ~declared: list(Var.t)=[],
-      pat: Pat.t,
-      def: Exp.t,
+      (pat: Pat.t, m_pat: StaticsBase.Map.t),
+      (def: Exp.t, m_def: StaticsBase.Map.t),
     )
     : Ctx.t => {
   let is_declared = ((x, _)) =>
@@ -162,7 +201,7 @@ let note =
   /* A module before those in it, `P` before `P.A`, whatever the order they are
      bound in: they are named by it. */
   let paths =
-    paths_of_vars(ctx, pat, named_by(m, def))
+    paths_of_vars(m_pat, pat, named_by(m_def, def))
     |> List.filter(~f=Fn.non(is_declared))
     |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
          Int.compare(depth(path1), depth(path2))
@@ -172,6 +211,8 @@ let note =
   let (_, notes) =
     List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
       switch (Ctx.lookup_var_named(scope, x)) {
+      /* What does not fit where it is bound is no module there. */
+      | Some({ typ, _ }) when !is_module(scope, typ) => (own, notes)
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);

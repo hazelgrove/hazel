@@ -28,9 +28,9 @@
      binders apart from those around them), Exp.replace_all_ids,
      TyDiForms.normalize_unknowns.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
-     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal, in
-     the items of a signature too), Typ.match_synswitch
+     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality,
+     with annotations and without, and Typ.equal_up_to_aliases (what was found
+     equal, in the items of a signature too), Typ.match_synswitch
      (what each pair became), Typ.to_member_refs and of_member_refs,
      Naming.called_here (each scope inside a type has a table), and by a table
      of theirs Typ.reduce_within and size_up_to.
@@ -50,7 +50,7 @@
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
+     Abbreviate, TypToSegment and ExpToSegment, the
      types of a program in Statics. For a name given to something at run time
      there is Typ.pretty_print_short. */
 

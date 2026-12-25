@@ -3020,37 +3020,26 @@ let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
     };
   };
 
-/* the cache entry at [item] may be a widened block: when the next units
-   match it piece for piece, take the block, so a stable one hits the memo */
-let cached_block =
-    (~sort: Sort.t, (item, follows): unit_, rest: list(unit_))
-    : (unit_, list(unit_)) =>
-  switch (item) {
-  | [] => ((item, follows), rest)
-  | [p, ..._] =>
-    switch (Swept.find_opt(item_cache, (sort, Piece.id(p)))) {
-    | Some((pieces, _, _, _)) when List.length(pieces) > List.length(item) =>
-      let n = List.length(pieces);
-      let rec take = (acc, len, f, units: list(unit_)) =>
-        if (len == n) {
-          Some((acc, f, units));
-        } else {
-          switch (units) {
-          | [(it, f'), ...tl] when len < n =>
-            take(acc @ it, len + List.length(it), f', tl)
-          | _ => None
-          };
-        };
-      switch (take(item, List.length(item), follows, rest)) {
-      | Some((block, f, rest')) when Segment.ptr_eq(pieces, block) => (
-          (block, f),
-          rest',
-        )
-      | _ => ((item, follows), rest)
-      };
-    | _ => ((item, follows), rest)
-    }
-  };
+/* a unit completed with others before it, and what its completion read */
+type attempt = {
+  block: Segment.t,
+  follows: option(follows),
+  line: option(int),
+  first: bool,
+  opened: bool,
+  cut: bool,
+};
+let same_attempt = (a: attempt, b: attempt): bool =>
+  same_pieces(a.block, b.block)
+  && same_follows(a.follows, b.follows)
+  && Option.equal(Int.equal, a.line, b.line)
+  && Bool.equal(a.first, b.first)
+  && Bool.equal(a.opened, b.opened)
+  && Bool.equal(a.cut, b.cut);
+/* the attempts that turned out wrong at a unit, shortest first, by its first
+   piece: a unit that needed the next ones before is not tried alone again.
+   Only the same attempts are skipped, so that this changes no result */
+let wrong_attempts: Swept.t((Sort.t, Id.t), list(attempt)) = Swept.mk();
 
 /* a `}` that lost its `{`: the members it held spilled into the level,
    whose units were cut at their `;`s, so the slot holding the literal is
@@ -3144,19 +3133,38 @@ let closes_member = (seg: Segment.t): bool => {
   go(List.rev(seg));
 };
 
-/* a member that is a let chain is cut after each `in`. Where the last lacks
-   its body, the next unit starts another member, which the slot does not hold
-   (open_slots): such a unit ends its member, so it carries what follows it */
+/* does [seg] end in an `in` without its body? */
+let ends_open = (seg: Segment.t): bool =>
+  switch (
+    List.find(List.rev(seg), ~f=p =>
+      !Piece.is_secondary(p) && !Piece.is_grout(p)
+    )
+  ) {
+  | Some(p) => Segment.is_in_tile(p)
+  | None => false
+  };
+
+/* a member that is a let chain is cut after each `in`. A part with an
+   unfinished form of its own is not cut from the parts before: alone it would
+   be read as starting a member, at its own line's level */
+let joined = (items: list(Segment.t)): list(Segment.t) =>
+  List.fold_left(items, ~init=[], ~f=(acc, item) =>
+    switch (acc) {
+    | [above, ...acc]
+        when
+          ends_open(above) && !List.is_empty(Segment.incomplete_tiles(item)) => [
+        above @ item,
+        ...acc,
+      ]
+    | acc => [item, ...acc]
+    }
+  )
+  |> List.rev;
+
+/* where the last part of a chain lacks its body, the next unit starts another
+   member, which the slot does not hold (open_slots): such a unit ends its
+   member, so it carries what follows it */
 let followed = (units: list(unit_)): list(unit_) => {
-  let ends_open = (seg: Segment.t) =>
-    switch (
-      List.find(List.rev(seg), ~f=p =>
-        !Piece.is_secondary(p) && !Piece.is_grout(p)
-      )
-    ) {
-    | Some(p) => Segment.is_in_tile(p)
-    | None => false
-    };
   let rec go = (acc, units: list(unit_)) =>
     switch (units) {
     | [] => List.rev(acc)
@@ -3260,8 +3268,23 @@ and complete_members =
      editor molds a `;` under it Exp-sorted), so the chain is the
      incompleteness's extent, not the member's */
   let mod_semi = List.exists(~f=Piece.is_semi);
-  /* an open slot at the item's own member level is not its parts' */
-  let own_open = at_members(sort) && !List.is_empty(open_slots(item));
+  /* nor is it the last part's where that has an unfinished form of its own,
+     which can take the member's `;` */
+  let ends_unfinished = (items: list(Segment.t)) =>
+    switch (List.last(items)) {
+    | Some(part) => !List.is_empty(Segment.incomplete_tiles(part))
+    | None => false
+    };
+  /* an open slot at the item's own member level is not its parts', nor is an
+     unfinished member there: one that lost its `let` starts another member */
+  let own_open =
+    at_members(sort)
+    && (
+      !List.is_empty(open_slots(item))
+      || List.exists(Segment.incomplete_tiles(item), ~f=t =>
+           at_members(Tile.mold(t).out)
+         )
+    );
   switch (own_open ? None : ItemSpans.module_item(~root=sort, ~line, item)) {
   | Some((members, put, line)) =>
     holds_all(members) ? compose(~sort=Sort.Mod, ~line, members, put) : None
@@ -3271,7 +3294,10 @@ and complete_members =
         ? ItemSpans.chain_item(~line, item) : None
     ) {
     | Some((items, put, line))
-        when holds_all(items) && !List.exists(~f=mod_semi, items) =>
+        when
+          holds_all(items)
+          && !List.exists(~f=mod_semi, items)
+          && !ends_unfinished(items) =>
       compose(~sort=Sort.Exp, ~line, items, put)
     | _ => None
     }
@@ -3295,7 +3321,7 @@ and complete_slices =
                 MemberLines.line_after(~line, item),
               ),
           ~init=([], line),
-          items,
+          joined(items),
         )
         |> fst
         |> List.rev
@@ -3335,86 +3361,150 @@ and complete_slices =
           : list(completion_result) =>
     switch (units) {
     | [] => []
-    | [unit, ...rest] =>
-      let ((block, follows), rest) = cached_block(~sort, unit, rest);
-      let r = complete_item(~line, ~sort, ~follows, block);
-      /* a complete item comes back as it is, one completed as completion
-         read it alone */
-      let r =
-        switch (
-          opened
-            ? List.is_empty(r.shard_records)
-                ? remolded_item(~sort, block)
-                : remolded(~sort, r.completed_seg)
-            : None
-        ) {
-        | Some(completed_seg) => {
-            ...r,
-            completed_seg,
-          }
-        | None => r
+    | [(seg, _), ..._] =>
+      let known =
+        switch (seg) {
+        | [] => []
+        | [p, ..._] =>
+          Swept.find_opt(wrong_attempts, (sort, Piece.id(p)))
+          |> Option.value(~default=[])
         };
-      let last = List.is_empty(rest);
-      /* a member part's end is its `;`, not a cut */
-      let completed_seg =
-        strip_edge_grout(
-          ~leading=!first,
-          ~trailing=!last && Option.is_none(follows),
-          ~original=block,
-          r.completed_seg,
-        );
-      let completed_seg = cut ? drop_cut_grout(completed_seg) : completed_seg;
-      let r = {
-        ...r,
-        completed_seg,
+      widen(~first, ~opened, ~cut, ~line, ~wrong=[], ~known, units);
+    }
+  /* the first unit, with as many of the next as it needs. [wrong]: the
+     attempts before, last first; [known]: those that were wrong the last time,
+     from this one on */
+  and widen =
+      (
+        ~first,
+        ~opened,
+        ~cut,
+        ~line,
+        ~wrong: list(attempt),
+        ~known: list(attempt),
+        units: list(unit_),
+      )
+      : list(completion_result) =>
+    switch (units) {
+    | [] => []
+    | [(block, follows), ...rest] =>
+      let attempt = {
+        block,
+        follows,
+        line,
+        first,
+        opened,
+        cut,
       };
-      switch (rest) {
-      | [] => [r]
-      | [(next, next_follows), ...more] =>
-        /* verified: an item that ran off its end, or a part that didn't
-           end its member, is redone with what follows */
-        let wrong =
-          switch (follows) {
-          | None => ran_off_end(block, completed_seg)
-          | Some(_) => !closes_member(completed_seg)
-          };
-        if (wrong) {
-          incr(items_widened);
-          go(
-            ~first,
-            ~opened,
-            ~cut,
-            ~line,
-            [(block @ next, next_follows), ...more],
-          );
-        } else {
-          let opened =
-            opened || !List.is_empty(Segment.incomplete_tiles(block));
-          [
-            r,
-            ...go(
-                 ~first=false,
-                 ~opened,
-                 ~cut=Option.is_some(follows),
-                 ~line=MemberLines.line_after(~line, block),
-                 rest,
-               ),
-          ];
+      let with_next = (~known, (next, next_follows), more) =>
+        widen(
+          ~first,
+          ~opened,
+          ~cut,
+          ~line,
+          ~wrong=[attempt, ...wrong],
+          ~known,
+          [(block @ next, next_follows), ...more],
+        );
+      switch (known, rest) {
+      | ([k, ...known], [next, ...more]) when same_attempt(k, attempt) =>
+        with_next(~known, next, more)
+      | _ => complete_block(~attempt, ~wrong, ~with_next, rest)
+      };
+    }
+  and complete_block =
+      (~attempt, ~wrong, ~with_next, rest: list(unit_))
+      : list(completion_result) => {
+    let { block, follows, line, first, opened, cut } = attempt;
+    let r = complete_item(~line, ~sort, ~follows, block);
+    /* a complete item comes back as it is, one completed as completion
+       read it alone */
+    let r =
+      switch (
+        opened
+          ? List.is_empty(r.shard_records)
+              ? remolded_item(~sort, block)
+              : remolded(~sort, r.completed_seg)
+          : None
+      ) {
+      | Some(completed_seg) => {
+          ...r,
+          completed_seg,
+        }
+      | None => r
+      };
+    let last = List.is_empty(rest);
+    /* a member part's end is its `;`, not a cut */
+    let completed_seg =
+      strip_edge_grout(
+        ~leading=!first,
+        ~trailing=!last && Option.is_none(follows),
+        ~original=block,
+        r.completed_seg,
+      );
+    let completed_seg = cut ? drop_cut_grout(completed_seg) : completed_seg;
+    let r = {
+      ...r,
+      completed_seg,
+    };
+    switch (rest) {
+    | [] => [r]
+    | [next, ...more] =>
+      /* verified: an item that ran off its end, or a part that didn't
+         end its member, is redone with what follows */
+      let is_wrong =
+        switch (follows) {
+        | None => ran_off_end(block, completed_seg)
+        | Some(_) => !closes_member(completed_seg)
         };
+      if (is_wrong) {
+        incr(items_widened);
+        with_next(~known=[], next, more);
+      } else {
+        switch (block, wrong) {
+        | ([p, ..._], [_, ..._]) =>
+          Swept.replace(
+            wrong_attempts,
+            (sort, Piece.id(p)),
+            List.rev(wrong),
+          )
+        | ([], _)
+        | (_, []) => ()
+        };
+        let opened =
+          opened || !List.is_empty(Segment.incomplete_tiles(block));
+        [
+          r,
+          ...go(
+               ~first=false,
+               ~opened,
+               ~cut=Option.is_some(follows),
+               ~line=MemberLines.line_after(~line, block),
+               rest,
+             ),
+        ];
       };
     };
+  };
   go(~first=true, ~opened=false, ~cut=false, ~line, units);
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {
-  Swept.next_pass(item_cache);
-  Swept.next_pass(remold_cache);
-  let results = complete_slices(~sort, Segment.top_items(seg));
-  {
-    completed_seg: List.concat_map(~f=r => r.completed_seg, results),
-    shard_records: List.concat_map(~f=r => r.shard_records, results),
-    insertions: List.concat_map(~f=r => r.insertions, results),
-  };
+  /* reading a program doesn't redeem the space the editor owes for a grout */
+  Grout.keeping_owed_space @@
+  (
+    () => {
+      Swept.next_pass(item_cache);
+      Swept.next_pass(remold_cache);
+      Swept.next_pass(wrong_attempts);
+      let results = complete_slices(~sort, Segment.top_items(seg));
+      {
+        completed_seg: List.concat_map(~f=r => r.completed_seg, results),
+        shard_records: List.concat_map(~f=r => r.shard_records, results),
+        insertions: List.concat_map(~f=r => r.insertions, results),
+      };
+    }
+  );
 };
 
 /* Rendered per frame by every completion-aware decoration (quiver

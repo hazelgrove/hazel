@@ -65,12 +65,7 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-type annotation_entry = IdTagged.annotation_entry;
-
-let annotation_trace = (e: t): list(annotation_entry) =>
-  Equality.annotation_trace(Exp(e));
-
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
+/* fast_equal plus Equality.same_annotations. Recompute/caching gates must use this
    variant, or lexeme-only and completion-only edits serve stale results
    (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =

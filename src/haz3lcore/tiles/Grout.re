@@ -81,6 +81,14 @@ let redeem_space_from = (gs: list(t)): option(Secondary.t) =>
     }
   };
 
+/* [f], which regrouts what is only read: no space is redeemed in it, and the
+ * one owed still is after it. */
+let keeping_owed_space = (f: unit => 'a): 'a => {
+  let owed = suppressed_space^;
+  suppressed_space := None;
+  Fun.protect(~finally=() => suppressed_space := owed, f);
+};
+
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {
   | [] => None
