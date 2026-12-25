@@ -904,32 +904,142 @@ let rec parenthesize =
     Module(
       List.map(
         items,
-        ~f=(item: Mod.t) => {
-          let rewrap = (term: Mod.term): Mod.t => {
-            ...item,
-            term,
-          };
-          switch (item.term) {
-          | ModLet(p, e) =>
-            rewrap(
-              ModLet(
-                parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-                parenthesize(e),
-              ),
-            )
-          | ModType(tp, t) => rewrap(ModType(tp, parenthesize_typ(t)))
-          | ModExp(e) => rewrap(ModExp(parenthesize(e)))
-          | ModuleMod(mp, e) => rewrap(ModuleMod(mp, parenthesize(e)))
-          | EmptyHole
-          | Invalid(_)
-          | MultiHole(_) => item
-          };
-        },
+        ~f=
+          parenthesize_mod_item(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
       ),
     )
     |> rewrap
   | ModuleExp(mp, def, body) =>
-    ModuleExp(mp, parenthesize(def), parenthesize(body)) |> rewrap
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
+  };
+}
+and parenthesize_mod_item =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Mod.t,
+    )
+    : Mod.t => {
+  let parenthesize =
+    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
+  /* An item ends at a `;`, and among items `let`, `type` and `module`
+     open an item, not an expression's `… in` form. So a
+     definition takes parens when it opens with one of those, or when its
+     last part is a sequence that nothing closes (`fun x -> a; b`). Any
+     other reads the same without them (`let f = fun x -> x`). */
+  let rec needs_parens = (~at_start, e: Exp.t): bool =>
+    switch (e.term) {
+    | Seq(_) => true
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body) =>
+      at_start || needs_parens(~at_start=false, body)
+    | Fun(_, body, _, _)
+    | FixF(_, body, _)
+    | TypFun(_, body, _)
+    | Forall(_, body)
+    | Use(_, body)
+    | Filter(_, body)
+    | If(_, _, body)
+    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    /* Atomic or delimited forms and operators whose trailing operand
+       has already been parenthesized at a tighter precedence. */
+    | Projector(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => false
+    };
+  let payload = (e: Exp.t): Exp.t => {
+    let e = parenthesize(e);
+    switch (parenthesization) {
+    | Structural => e
+    | Defensive =>
+      needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
+    };
+  };
+  let term: Mod.term =
+    switch (item.term) {
+    | ModLet(p, e) =>
+      ModLet(
+        parenthesize_pat(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          p,
+        )
+        |> paren_pat_at(~parenthesization, Precedence.min),
+        payload(e),
+      )
+    | ModuleMod(mp, e) => ModuleMod(mp, payload(e))
+    | ModExp(e) => ModExp(payload(e))
+    | ModType(tp, t) =>
+      ModType(
+        tp,
+        parenthesize_typ(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          t,
+        )
+        |> paren_typ_at(~parenthesization, Precedence.min),
+      )
+    | MultiHole(xs) =>
+      MultiHole(
+        List.map(
+          ~f=
+            parenthesize_any(
+              ~parenthesization,
+              ~show_ascriptions,
+              ~show_filters,
+            ),
+          xs,
+        ),
+      )
+    | Invalid(_)
+    | EmptyHole => item.term
+    };
+  {
+    ...item,
+    term,
   };
 }
 and parenthesize_pat =
@@ -1277,7 +1387,39 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
-  | Sig(_) => term |> rewrap
+  | Sig(items) =>
+    Sig(
+      List.map(items, ~f=(item: Sig.t) =>
+        switch (item.term) {
+        /* No delimiter ends the pattern, and grout between signature items
+           separates them, so a pattern at grout level or looser takes
+           parens (`{ let x y }` would read as two items). */
+        | SigLet(p) =>
+          let p =
+            parenthesize_pat(
+              ~parenthesization,
+              ~show_filters,
+              ~show_ascriptions,
+              p,
+            )
+            |> paren_pat_at(~parenthesization, Precedence.concave_grout);
+          {
+            ...item,
+            term: (SigLet(p): Sig.term),
+          };
+        | SigType(tp, t) =>
+          let t = parenthesize_typ(t) |> paren_typ_at(Precedence.min);
+          {
+            ...item,
+            term: (SigType(tp, t): Sig.term),
+          };
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => item
+        }
+      ),
+    )
+    |> rewrap
   };
 }
 
@@ -1443,11 +1585,19 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  | Mod(item) =>
+    Mod(
+      parenthesize_mod_item(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        item,
+      ),
+    )
+  /* Parenthesization for Drv, Sig, MPat, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
   | Label(l) =>
@@ -1578,6 +1728,28 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);
+  p_just([
+    Tile({
+      id,
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    }),
+  ]);
+};
+
+/* A module item, signature item or module binder hole:
+   the editor molds it at Mod, Sig or MPat and, with no form there, as an
+   expression (remold_mod's Exp fallback; remold_mpat keeps the Exp mold it
+   was inserted with), so `{ ? }` and `module ? = 1` keep an Exp `?` rather
+   than an Any one. */
+let module_token_to_pretty = (sort: Sort.t, id, str): pretty => {
+  let (form, sort) =
+    switch (Form.classify_label(sort, [str])) {
+    | (_, Sort.Any) => Form.classify_label(Sort.Exp, [str])
+    | fs => fs
+    };
   p_just([
     Tile({
       id,
@@ -2271,15 +2443,31 @@ let rec drv_formula_to_pretty
   };
 };
 
-/* a member hole (Mod) or signature item hole (Sig): its source spelling,
+let join_with_grout = (~secondary, ids, xs: list(Segment.t)): Segment.t => {
+  let (@) = concat_segment(~secondary);
+  switch (xs) {
+  | [] => []
+  | [first, ...rest] =>
+    /* The separators keep the hole's ids, like commas in a tuple. */
+    let ids = PadIds.pad_ids(List.length(rest), ids);
+    first
+    @ List.concat(
+        List.map2_exn(ids, rest, ~f=(id, x) =>
+          [Grout(Grout.mk(~id, Concave)), ...x]
+        ),
+      );
+  };
+};
+
+/* A member, signature item or module binder hole keeps its source spelling,
    else a `?` tile (hole_tiles), else grout */
 let item_hole_to_pretty =
     (~settings: Settings.t, sort: Sort.t, item: IdTagged.t('a)): pretty => {
   let id = item |> IdTagged.rep_id;
   let seg =
     switch (hole_lexeme(item.annotation)) {
-    | Some(tok) => text_to_pretty(id, sort, tok)
-    | None when settings.hole_tiles => text_to_pretty(id, sort, "?")
+    | Some(tok) => module_token_to_pretty(sort, id, tok)
+    | None when settings.hole_tiles => module_token_to_pretty(sort, id, "?")
     | None => [Grout(Grout.mk(~id, Convex))]
     };
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
@@ -2468,21 +2656,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | MultiHole(es) =>
     // TODO: Add optional newlines
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(exp) |> PadIds.pad_ids(num_grouts);
     let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [Grout(Grout.mk(~id, Concave)), ...e]
-            ),
-          )
-      };
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(exp), es);
     wrap(exp, seg);
   | Parens({ term: Fun(p, e, t, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
@@ -2850,7 +3025,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
            switch (item.term) {
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
-             and+ e = go(e);
+             and+ e = exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
@@ -2869,7 +3044,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                 its rep id (hence its secondary) with the inner exp, whose own
                 wrap already emits it — wrapping both duplicates the runs,
                 growing whitespace on every roundtrip. */
-             go(e)
+             exp_to_pretty(~settings, e)
            | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
            | Invalid(s) =>
              p_just(
@@ -2880,7 +3055,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
              )
            | ModuleMod(mp, e) =>
              let mp_seg = mpat_to_seg(~settings, mp);
-             let+ e = go(e);
+             let+ e = exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [
@@ -2931,12 +3106,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  let content =
-    switch (mp.term) {
-    | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
-    | Asc(inner, typ) =>
-      let inner_seg = mpat_to_seg(~settings, inner);
-      let typ_seg = typ_to_pretty(~settings, typ);
+  switch (mp.term) {
+  | Var(name) =>
+    wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
+  | Asc(inner, typ) =>
+    let inner_seg = mpat_to_seg(~settings, inner);
+    let typ_seg = typ_to_pretty(~settings, typ);
+    wrap(
+      mp,
       inner_seg
       @ [
         Tile({
@@ -2949,21 +3126,35 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
           children: [],
         }),
       ]
-      @ typ_seg;
-    | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
-    | EmptyHole =>
-      let id = mp |> MPat.rep_id;
-      /* Hole tokens have no form at MPat, so like invalid tokens they keep
-         the (form, sort) the editor leaves on them. */
-      let hole_token = invalid_to_pretty(id, Sort.MPat);
-      switch (hole_lexeme(mp.annotation)) {
-      | Some(tok) => hole_token(tok)
-      | None when settings.hole_tiles => hole_token("?")
-      | None => [Grout(Grout.mk(~id, Convex))]
-      };
-    | MultiHole(_) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
-    };
-  wrap(mp, content);
+      @ typ_seg,
+    );
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
+  | Invalid(tok) =>
+    wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  /* A lone expression kid was inside tiles the term does not keep (`(M)`,
+     `-M`). Bare, `M` would read back as a binder; in parentheses it reads
+     back as the same term. */
+  | MultiHole([Exp(_) as x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      mp,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.Exp,
+          Parens,
+          MPat.rep_id(mp),
+          [x],
+        ),
+      ],
+    );
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap(
+      mp,
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(mp), xs),
+    );
+  };
 }
 /* A labeled entry's annotation is its `=` tile's */
 and tuple_entry_to_pretty
@@ -3520,6 +3711,22 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let+ l = any_to_pretty(~settings, l)
     and+ r = any_to_pretty(~settings, r);
     wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
+  /* A type binder's lone piece was inside a tile the term does not keep,
+     `(a)`: bare, the hole would read back as the piece. */
+  | MultiHole([x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      tpat,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.TPat,
+          Parens,
+          tpat |> TPat.rep_id,
+          [x],
+        ),
+      ],
+    );
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.

@@ -129,6 +129,19 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
          ~f=
            fun
            | Grammar.Mod(m) => flatten_mod(m)
+           /* as as_mod_exp has it for an item between semicolons */
+           | Grammar.Exp({ term: EmptyHole, annotation }) => [
+               {
+                 term: EmptyHole,
+                 annotation,
+               },
+             ]
+           | Grammar.Exp({ term: Invalid(s), annotation }) => [
+               {
+                 term: Invalid(s),
+                 annotation,
+               },
+             ]
            | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
            | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
        )
@@ -1080,6 +1093,22 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
+      | (F(Compound(ModBody)), [Sig(body)]) =>
+        /* A signature's braces where an expression goes (`1 : w { x } + 2`):
+           each item is one of the module, as a hole; see the cross-sort parens
+           case, and the module's above for the ids of the `;`s. */
+        let item = (s: TermBase.Sig.t) =>
+          Mod.fresh(
+            ModExp(IdTagged.mk_internal([Id.mk()], Exp.hole([Sig(s)]))),
+          );
+        let items = List.map(~f=item, flatten_sig(body));
+        switch (body) {
+        | { annotation: { ids, _ }, term: MultiHole(_) }
+            when List.length(items) > 1 =>
+          adopted_ids := ids @ adopted_ids^;
+          (Module(items), ids);
+        | _ => ret(Module(items))
+        };
       | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* Cross-sort parens (orphan-closer completion): the kid parses
@@ -1581,12 +1610,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body) {
-      | { term: EmptyHole, _ } => ret(Sig([]))
-      | { annotation: { ids, _ }, term: MultiHole(_) } =>
+      switch (body.term) {
+      | MultiHole(_) =>
+        let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+      | SigLet(_)
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig([body]))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1843,6 +1875,33 @@ and mod_ = unsorted => {
 and mod_term: unsorted => TermBase.Mod.term = {
   let ret = (term: TermBase.Mod.term) => term;
   let hole = unsorted => Mod.hole(kids_of_unsorted(unsorted));
+  let as_mod_exp = (tm: unsorted): TermBase.Mod.term => {
+    let e = exp(tm);
+    switch (e.term) {
+    | EmptyHole => hole(tm)
+    /* A hole holding a module item is a run of items with junk in it
+       (`{ module x = ? x + x }`): flatten_mod splits it, so the items still
+       bind. One holding only expressions (`x !!! y`) is one item, its
+       expression a MultiHole that keeps the operator and its error. */
+    | MultiHole(_) =>
+      let holds_item =
+        List.exists(kids_of_unsorted(tm), ~f=kid =>
+          Option.is_some(Any.is_mod(kid))
+        );
+      switch (tm) {
+      | Bin(_)
+      | Pre(_)
+      | Post(_) => holds_item ? hole(tm) : ModExp(e)
+      | Op(_) => hole(tm)
+      };
+    /* As in every other sort. A token has no children, so `hole` would make
+       it an empty hole and lose its text. */
+    | Invalid(s) => Invalid(s)
+    /* Any expression can be an item; only the holes above have a form of
+       their own in this sort. */
+    | _ => ModExp(e)
+    };
+  };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1851,19 +1910,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
-      | _ =>
-        /* Try parsing as expression and wrap as ModExp */
-        let e = exp(Op(tiles));
-        switch (e.term) {
-        | EmptyHole
-        | MultiHole(_) => ret(hole(tm))
-        /* As in every other sort. A token has no children, so `hole` would
-           make it an empty hole and lose its text. */
-        | Invalid(s) => ret(Invalid(s))
-        /* Any expression can be a member; only the holes above have a form of
-           their own in this sort. */
-        | _ => ret(ModExp(e))
-        };
+      /* Only a hole needs the item's own lexeme. Every other single
+         tile is an expression candidate, so exp owns its recognition
+         and recovery, including for new forms. */
+      | _ => ret(as_mod_exp(tm))
       }
     | _ => ret(hole(tm))
     }
@@ -1888,13 +1938,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
   /* ModType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(ModType(tp, ty))
-  /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
-  /* A projection's right side and a labeled entry's left side are labels. */
-  | (Bin(Exp(_), _, Exp(_) | Label(_)) | Bin(Label(_), _, Exp(_))) as tm =>
-    ret(ModExp(exp(tm)))
-  | Pre(_, Exp(_)) as tm => ret(ModExp(exp(tm)))
-  | Post(Exp(_), _) as tm => ret(ModExp(exp(tm)))
-  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
+  /* Wrap as ModExp whenever `exp` can form a real term (including
+     `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
+     flatten_mod would split into separate items. */
+  | (Bin(_) | Pre(_) | Post(_)) as tm => ret(as_mod_exp(tm));
 }
 and sig_ = unsorted => {
   let term = sig_term(unsorted);

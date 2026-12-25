@@ -133,6 +133,10 @@ let tests =
           {|{ 1; ^w^ @< (^_^) >; 2 }|},
         )
       ),
+      test_case("A hole split off a module item stands alone", `Quick, () => {
+        exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
+        exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
+      }),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
         exp_check(
           module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
@@ -250,11 +254,26 @@ x",
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
       ),
+      /* An unknown token's item is an expression, so a `:` after it is an
+       * ascription. */
+      test_case("Unknown token starts a module item: ascribed", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|^w^:(^_^)|}))]),
+          {|{ ^w^:(^_^) }|},
+        )
+      ),
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
+      ),
+      /* `case`'s `| =>` molds as an expression's inside `{ }`. */
+      test_case("Case as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|case _ | _ => 1 end|}))]),
+          {|{ case _ | _ => 1 end }|},
+        )
       ),
       test_case("Function Application", `Quick, () =>
         exp_check(ap(Forward, var("f"), var("x")), "f(x)")
@@ -1252,5 +1271,32 @@ x",
           };
         },
       ),
+      ...List.map(
+           ~f=
+             (tok: string) =>
+               test_case(
+                 "Invalid token: " ++ tok,
+                 `Quick,
+                 () => {
+                   exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.invalid(tok)]),
+                     "{ " ++ tok ++ " }",
+                   );
+                   /* Term → text → term keeps the same invalid payload. */
+                   let printed =
+                     Haz3lcore.(
+                       ExpToSegment.exp_to_segment(
+                         ~settings=
+                           ExpToSegment.Settings.editable(~inline=true),
+                         invalid(tok),
+                       )
+                       |> Printer.of_segment(~holes="?", _)
+                     );
+                   exp_check(invalid(tok), printed);
+                 },
+               ),
+           MenhirParser.AST.invalid_token_examples,
+         ),
     ],
   );
