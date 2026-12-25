@@ -157,6 +157,17 @@ let hole_pat p1 p2 =
   if has_invalid p1 || has_invalid p2 then give_up ()
   else BinHolePat (p1, p2)
 
+(* So for a binder, and there an explicit hole too: loading takes the `?` of
+   `poly ? ⧖ x -> t` for the grout beside it and drops it. *)
+let rec has_hole_or_invalid = function
+  | InvalidTPat _ | EmptyHoleTPat -> true
+  | BinHoleTPat (t1, t2) -> has_hole_or_invalid t1 || has_hole_or_invalid t2
+  | VarTPat _ | ParamTPat _ | TupleTPat _ | ParenTPat _ -> false
+
+let hole_tpat t1 t2 =
+  if has_hole_or_invalid t1 || has_hole_or_invalid t2 then give_up ()
+  else BinHoleTPat (t1, t2)
+
 (* A signature's `let`, where the editor does so left of any operator. *)
 let rec sig_pat = function
   | ConsPat (p1, p2) | BinHolePat (p1, p2) ->
@@ -882,7 +893,7 @@ tpat:
     | v = CONSTRUCTOR_IDENT; OPEN_PAREN; ps = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN {ParamTPat(v, ps)}
     | v = IDENT {VarTPat v}
     | v = CONSTRUCTOR_IDENT {VarTPat v}
-    | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
+    | t1 = tpat; CONCAVE_HOLE; t2 = tpat { hole_tpat t1 t2 }
     | OPEN_PAREN; t = tpat; CLOSE_PAREN {ParenTPat(t)}
 
 (* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of

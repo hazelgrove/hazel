@@ -323,6 +323,18 @@ let found = [
     ],
   ),
   (
+    "a hole or an invalid token beside a `⧖` in a binder",
+    [
+      "typfun ? ⧖ b -> 1",
+      "typfun b ⧖ ? -> 1",
+      "typfun $_$ ⧖ x -> 1",
+      "typfun ($_$ ⧖ x, y) -> 1",
+      "1 @<poly ? ⧖ y -> Nat>",
+      "type ^o^ ⧖ x = Int in 1",
+      "type t(? ⧖ x) = Int in 1",
+    ],
+  ),
+  (
     "a hole for the parameters of a type",
     ["type A ( ) = ? in 9", "typfun A ( ) -> x", "type A() = ? in 9"],
   ),
