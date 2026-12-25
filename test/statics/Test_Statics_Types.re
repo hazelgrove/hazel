@@ -102,9 +102,15 @@ module NegationChains = {
     ("use Float in - - 5", [float, float], 0),
     ("use Float in - - (3 : Int)", [int, int], 0),
     ("- - (use Float in 5)", [float, float], 0),
+    /* An Int and a Float disagree, so neither decides. */
+    ("- (if false then 1.5 else - 5)", [int, int], 1),
+    /* In Nat there is no `- 5`, so 1.5 decides, and the other branch is
+       told. */
+    ("use Nat in - (if false then 1.5 else - 5)", [float, float], 0),
+    ("- (if false then 1.5 else (fix x -> 5))", [float], 0),
   ];
 
-  /* Deep enough not to finish if each level doubled the work. */
+  /* Deep enough not to finish if any level doubled the work. */
   let depth = 40;
   let chain = (negation: string): string =>
     String.concat(List.init(depth, ~f=_ => negation));
@@ -139,6 +145,36 @@ module NegationChains = {
       List.init(depth, ~f=_ => float),
       0,
     ),
+    (
+      chain("- (true && ") ++ "true" ++ closed(")"),
+      List.init(depth, ~f=_ => int),
+      2 * depth - 1,
+    ),
+    (
+      chain("- (\"a\" ++ ") ++ "\"a\"" ++ closed(")"),
+      List.init(depth, ~f=_ => int),
+      2 * depth - 1,
+    ),
+    (
+      chain("- (") ++ "1.5" ++ closed(" : ?)"),
+      List.init(depth, ~f=_ => int),
+      0,
+    ),
+    (
+      "fun f -> " ++ chain("- f(") ++ "1.5" ++ closed(")"),
+      List.init(depth, ~f=_ => int),
+      0,
+    ),
+    (
+      chain("- (let x = ") ++ "true" ++ closed(" in x && true)"),
+      List.init(depth, ~f=_ => int),
+      2 * depth - 1,
+    ),
+    (
+      chain("- (case ") ++ "true" ++ closed(" | x => x && true end)"),
+      List.init(depth, ~f=_ => int),
+      2 * depth - 1,
+    ),
   ];
 
   let check_all = programs =>
@@ -159,8 +195,37 @@ module NegationChains = {
       "A chain of negations is decided by its last operand", `Quick, () =>
       check_all(short)
     ),
-    test_case("A deep chain of negations checks in linear time", `Quick, () =>
+    test_case("A deep chain of negations checks in seconds", `Quick, () =>
       check_all(deep)
+    ),
+    test_case(
+      "What is within a negation is recorded as checked at its kind",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "use Nat in - (if false then 1.5 else - 5)",
+          "- (if false then 1.5 else (fix x -> 5))",
+        ],
+        ~f=src => {
+          let map = statics(AtOnce.exp(src));
+          let five =
+            info_where(
+              map,
+              fun
+              | (Atom(Int(n)): Exp.term) =>
+                Bigint.equal(n, Bigint.of_int(5))
+              /* only the literal is looked for */
+              | _ => false,
+            );
+          check(
+            pair(testable_typ, testable_typ),
+            src,
+            FTemp.Typ.(float(), float()),
+            (five.ana, five.elab_syn_ty),
+          );
+        },
+      )
     ),
   ];
 };

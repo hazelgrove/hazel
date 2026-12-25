@@ -1550,42 +1550,46 @@ and uexp_to_info_map_core =
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
       /* A numeric negation takes its kind from ana, else from its operand, so
          `-1.5` is float negation. Only under an ambient mode: use_mode None
-         means the term is already elaborated, and its kind decided. An operand
-         that decides is checked for it, and that check is kept, not repeated:
-         repeating it would double the work at every level of nesting. The
-         operand `!e` is a Bool whatever `e` is, so it need not be checked. */
-      let (op, operand) =
+         means the term is already elaborated, and its kind decided. */
+      let (op, peek) =
         switch (ctx.use_mode, op) {
         | (None, _)
         | (_, Bool(_)) => (op, None)
         | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
-          switch (Typ.is_ana_atom(ctx, ana), Exp.strip_wrappers(e).term) {
-          | (Some(Int | Nat | Float | SInt) as ana_cls, _) => (
+          switch (Typ.is_ana_atom(ctx, ana)) {
+          | Some(Int | Nat | Float | SInt) as ana_cls => (
               Operators.replace_un_op_cls(op, ana_cls, None),
               None,
             )
-          | (Some(Bool | String) | None, UnOp(Bool(_), _)) => (op, None)
-          /* checking any other operand tells its class */
-          | (Some(Bool | String) | None, _) =>
-            let (e_info, _, _) as operand = go(~ana=syn, e, m);
+          | Some(Bool | String)
+          | None =>
+            let (e_info, e_elab, _) =
+              go(~ana=syn, ~only_type=true, e, Map.empty);
             (
               Operators.replace_un_op_cls(
                 op,
                 None,
                 Typ.is_ana_atom(ctx, e_info.elab_syn_ty),
               ),
-              Some(operand),
+              Some((e_info, e_elab, m)),
             );
           }
+        };
+      /* The peek tells the kind and no more: the operand is then checked
+         against that kind, as one part of it can decide the kind of another
+         (`- (if b then 1.5 else (fix x -> 5))`). Where only the type is asked for, the
+         kind is all there is to know. Without this, a negation within the
+         operand would be checked twice as often at each level. */
+      let check_operand = (~ana) =>
+        switch (peek) {
+        | Some(peek) when only_type => peek
+        | Some(_)
+        | None => go(~ana, e, m)
         };
       let op_semantics = Operators.semantics_of_un_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
-        let (e, e_elab, m) =
-          switch (operand) {
-          | Some(operand) => operand
-          | None => go(~ana=syn, e, m)
-          };
+        let (e, e_elab, m) = check_operand(~ana=syn);
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1597,17 +1601,7 @@ and uexp_to_info_map_core =
       | Defined(ty_in, ty_out, _) =>
         let ty_in = Atom(Atom.cls_of_kind(ty_in)) |> Typ.temp;
         let ty_out = Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp;
-        /* An operand of another type is checked against the one it should
-           have, which puts the error or the expectation where it belongs,
-           deep in a `case` say. So operands of unknown type are still checked
-           twice at every level they are nested. */
-        let (e, e_elab, m) =
-          switch (operand) {
-          | Some((e_info, _, _) as operand)
-              when Typ.equal_up_to_aliases(ctx, e_info.elab_syn_ty, ty_in) => operand
-          | Some(_)
-          | None => go(~ana=ty_in, e, m)
-          };
+        let (e, e_elab, m) = check_operand(~ana=ty_in);
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=ty_out,
