@@ -336,7 +336,7 @@ let is_prefix_witness =
                    sort_fits(m.out, slot)
                    && (
                      switch (fst(m.nibs).shape) {
-                     | Concave(prec) => prec != Precedence.lab
+                     | Concave(prec) => prec != Language.Precedence.lab
                      | Convex => !operand_left
                      }
                    ),

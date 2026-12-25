@@ -973,6 +973,44 @@ let abbreviate_tests = [
   ),
 ];
 
+/* Abbreviate charges for the parentheses that ExpToSegment prints. The space in
+   `[Int] (Int)`, an application of a list type, which is ill-kinded, is not
+   charged. */
+let applies_list =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | TypParamAp({ term: List(_), _ }, _) => true
+    /* No other form is an application. */
+    | _ => false
+    }
+  );
+let qcheck_room_enough =
+  QCheck.Test.make(
+    ~name="With room enough, a type is kept, and charged as it is printed",
+    ~count=1000,
+    QCheck_Util.arb_typ(~minimal_idents=true, 12),
+    ty => {
+      let show = ty =>
+        Haz3lcore.ExpToSegment.any_to_segment(
+          ~settings=Test_Abbreviate.abbrev_settings,
+          Typ(ty),
+        )
+        |> Test_Abbreviate.seg_to_str;
+      let (kept, charged) = Abbreviate.abbreviate_typ(~available=10_000, ty);
+      let (printed, kept) = (show(ty), show(kept));
+      let width = Test_Abbreviate.display_width(printed);
+      String.equal(printed, kept)
+      && (width == charged || applies_list(ty))
+      || QCheck.Test.fail_reportf(
+           "%s\nis kept as\n%s\nand of its %d columns %d are charged",
+           printed,
+           kept,
+           width,
+           charged,
+         );
+    },
+  );
+
 /* Programs using the parameterized and type-function forms. */
 let programs = [
   "type T(a, b) = (a, b) in let x : T(Int, Bool) = ? in x",
@@ -1582,6 +1620,7 @@ let tests = [
     @ constructor_tests
     @ shape_tests
     @ abbreviate_tests
+    @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_room_enough)]
     @ menhir_tests
     @ message_tests
     @ elaboration_tests

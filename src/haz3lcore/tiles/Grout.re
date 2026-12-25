@@ -17,7 +17,11 @@ let id = g => g.id;
 let shapes = g =>
   switch (g.shape) {
   | Convex => Nib.Shape.(Convex, Convex)
-  | Concave => Nib.Shape.(Concave(Precedence.min), Concave(Precedence.min))
+  | Concave =>
+    Nib.Shape.(
+      Concave(Language.Precedence.min),
+      Concave(Language.Precedence.min),
+    )
   };
 
 let grout_cache: ref(option(Id.t)) = ref(None);
