@@ -89,7 +89,9 @@ let arb_exp_full = (~size=?, ()) => {
    - a type extension in or beside another one or an arrow, which the editor
      nests to the right and binds looser than the arrow;
    - a function's or fixpoint's parameter with an ascription inside an
-     ascription or a cons.
+     ascription or a cons;
+   - an addition to an ascription that ends in `?` or a type's name, as in
+     `x : ? + 1`, where Menhir takes the `+` for that of a sum type.
    Properties that compare the two parsers skip these and nothing else, so that
    any other form Menhir rejects fails them. */
 let outside_menhir_grammar = (exp: Exp.t): bool => {
@@ -130,10 +132,29 @@ let outside_menhir_grammar = (exp: Exp.t): bool => {
     | Asc(p, _) => has_ascription(p)
     | _ => has_ascription(p)
     };
+  let rec ends_as_sum_entry = (t: Typ.t) =>
+    switch (t.term) {
+    | Unknown(_)
+    | Var(_) => true
+    | Arrow(_, t) => ends_as_sum_entry(t)
+    /* any other form is no entry of a sum or prints in delimiters */
+    | _ => false
+    };
+  let rec ends_in_such_ascription = (e: Exp.t) =>
+    switch (e.term) {
+    | Asc(_, t) => ends_as_sum_entry(t)
+    | BinOp(_, _, e)
+    | UnOp(_, e) => ends_in_such_ascription(e)
+    /* any other form prints in parentheses beside `+` or ends otherwise */
+    | _ => false
+    };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Fun(p, _, _, _)
     | FixF(p, _, _) when bad_parameter(p) => found := true
+    | BinOp(Int(Plus) | Nat(Plus) | SInt(Plus), e1, _)
+        when ends_in_such_ascription(e1) =>
+      found := true
     /* only the forms above are looked for */
     | _ => ()
     };
