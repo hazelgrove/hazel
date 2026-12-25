@@ -23,13 +23,24 @@ module HtmlValue = {
         list_lit(kids),
       ]),
     );
-  /* The action a range input's text makes: SetModel(int_of_string(s)) */
+  /* The action a range input's text makes: SetModel(int_of_string(s)).
+     A constructor carries its own type, a function's for one that takes
+     an argument; given its argument's type alone, it would take none, and
+     its application would be no value. */
   let set_model_of_text: DHExp.t =
     fn(
       IdTagged.FreshGrammar.Pat.var("s"),
       ap(
         Forward,
-        constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh))),
+        constructor(
+          "SetModel",
+          Some(
+            Some(
+              Arrow(Atom(Int) |> Typ.fresh, Unknown(Internal) |> Typ.fresh)
+              |> Typ.fresh,
+            ),
+          ),
+        ),
         ap(Forward, var("int_of_string"), var("s")),
       ),
       None,
