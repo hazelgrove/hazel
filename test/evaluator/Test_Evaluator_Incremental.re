@@ -2281,14 +2281,14 @@ let qcheck_remembering_equality_agrees = {
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
   QuickAndSlow.law(
-    ~quick=150,
+    ~quick=250,
     ~count=2000,
     "Remembering comparisons does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
        the time grows with the square of the size. */
     QCheck.(
       pair(
-        QCheck_Util.arb_exp_full(~size=8, ~loose_rules=true, ()),
+        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
         nat_small,
       )
     ),

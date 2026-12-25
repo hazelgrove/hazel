@@ -579,8 +579,8 @@ and sig_item =
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
  * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
- * runs out of memory. So the fuel is fixed, and each tree is built once, on
- * first use. Bound here, before the curated generators below shadow the
+ * runs out of memory. So the fuel is fixed, unless a property asks for less (2
+ * is two levels, in no time), and each tree is built once, on first use. Bound here, before the curated generators below shadow the
  * derived names. */
 let full_fuel = 5;
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
@@ -588,10 +588,10 @@ let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
   (~size=default_ppx_size, ()) =>
     with_ppx_size(size, st => Lazy.force(tree, st));
 };
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp) = {
-  let tree = lazy(gen_exp_sized(full_fuel));
-  (~size=default_ppx_size, ()) =>
-    with_ppx_size(size, st => Lazy.force(tree, st));
+let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp) = {
+  let tree = Core.Memo.general(~hashable=Core.Int.hashable, gen_exp_sized);
+  (~size=default_ppx_size, ~fuel=full_fuel, ()) =>
+    with_ppx_size(size, st => tree(fuel, st));
 };
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
@@ -1945,5 +1945,9 @@ let arb_exp = (~minimal_idents=false, size) =>
    budget of list-like elements (see ppx_size_budget). */
 let arb_typ_full = (~size=?, ()) =>
   QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
-let arb_exp_full = (~size=?, ()) =>
-  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_full(~size?, ()));
+let arb_exp_full = (~size=?, ~fuel=?, ()) =>
+  QCheck.make(
+    ~print=show_exp,
+    ~shrink=shrink_exp,
+    gen_exp_full(~size?, ~fuel?, ()),
+  );
