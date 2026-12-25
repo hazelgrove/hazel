@@ -206,6 +206,26 @@ module Law = {
     tokens^;
   };
 
+  /* The entries of each sum type, in order. `Equality` takes a sum as a set of
+     constructors, but `A + B`, `B + A` and `A + A` print differently. */
+  let sums = (e: Language.Exp.t): list(ConstructorMap.t(Language.Typ.t)) => {
+    let sums = ref([]);
+    let _: Language.Exp.t =
+      Language.Exp.map_term(
+        ~f_typ=
+          (continue, t) => {
+            switch (t.term) {
+            | Sum(variants) => sums := [variants, ...sums^]
+            /* Only sums are of interest, whatever else there is. */
+            | _ => ()
+            };
+            continue(t);
+          },
+        e,
+      );
+    sums^;
+  };
+
   /* The print, with the hole between two terms side by side marked: with a
      space there, `x (1, 2)` would read as an application. */
   let show = (e: Language.Exp.t): string =>
@@ -245,9 +265,15 @@ module Law = {
       read(show(e)),
     );
 
-  /* Syntactically equal, but for the parentheses, and with the same holes. */
+  /* Syntactically equal, but for the parentheses, with the entries of sums in
+     the same order, and with the same holes. */
   let same_reading = (a, b) =>
     overlooking_parens.exp(a, b)
+    && List.equal(
+         ConstructorMap.equal_ordered(overlooking_parens.typ),
+         sums(a),
+         sums(b),
+       )
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
