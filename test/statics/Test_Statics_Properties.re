@@ -396,6 +396,83 @@ let qcheck_undeclared_constructors_are_marked =
 let tests = (
   "Statics.Properties",
   [
+    /* `fix` types itself from its binder, so the fixpoint a recursive
+       `let` elaborates to must carry the function's type there. */
+    Alcotest.test_case(
+      "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
+      check_elaboration_preserves_type(
+        parse_exp("let f = fun x -> f(x) in f"),
+      )
+    ),
+    /* The type recorded for the definition is its fixpoint's: the type
+       written on the binder, though the definition's says more. */
+    Alcotest.test_case(
+      "The type recorded for a recursive definition is its fixpoint's",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          /* 2892/F14, F15 */
+          "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+        ],
+        ~f=program =>
+        check_no_violations(
+          ~violations=differing_subs,
+          ~show=show_syn_disagreement,
+          ~msg=program,
+          parse_exp(program),
+        )
+      )
+    ),
+    Alcotest.test_case(
+      "Mutually recursive functions' fixpoint re-checks at their types",
+      `Quick,
+      () =>
+      check_elaboration_preserves_type(
+        parse_exp(
+          {|let (even, odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)) in
+(even, odd)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "A partly annotated recursive let's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+(f, g)|},
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A polymorphic recursive function's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let f : poly A -> A -> Int =
+  typfun A -> fun x -> f@<[A]>([x]) in
+f|},
+          ),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elaboration_preserves_type_disabled,
