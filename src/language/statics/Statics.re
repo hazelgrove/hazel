@@ -91,6 +91,135 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
+/* Whether every variable `p` binds is under an ascription, which alone then
+   says the variable's type: what the pattern is matched with does not refine
+   it, also where the ascription has a `?` in it. Nor does that reorder a
+   tuple's entries, so that another of two variables with one name would be the
+   last: it was settled against the pattern's own type. */
+let rec ascribes_all_variables = (p: Pat.t): bool =>
+  switch (p.term) {
+  | Var(_) => false
+  | Asc(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => true
+  | Parens(p)
+  | Projector(_, p) => ascribes_all_variables(p)
+  | Tuple(ps) =>
+    List.for_all(ps, ~f=entry =>
+      ascribes_all_variables(TupleEntry.value(entry))
+    )
+  | ListLit(ps) => List.for_all(ps, ~f=ascribes_all_variables)
+  | Cons(p1, p2) => ascribes_all_variables(p1) && ascribes_all_variables(p2)
+  /* The head binds nothing (Pat.bindings). */
+  | Ap(_, p) => ascribes_all_variables(p)
+  };
+
+/* The parts of `e` that its type does not depend on, so that a pass for the
+   type alone leaves them out. This is the one place that says so: a rule goes
+   to its parts as ever, and its `go` does nothing at these.
+   `go` knows them by object, not by place. That is enough, as no term has one
+   object in two places: substitution copies a value wherever it puts it.
+
+   It lists the parts that are checked against a type written elsewhere. A
+   labeled tuple type written there has the part looked at twice, once for its
+   type alone (see the end of uexp_to_info_map). If that pass went into such
+   parts of its own, the passes would double at each level of nesting.
+
+   Nothing may read what comes of such a part, be it by way of the info map:
+   `reads_binders` says that the caller reads the types that `e`'s binders have
+   there. */
+let parts_type_ignores =
+    (~reads_binders: bool, ctx: Ctx.t, e: Exp.t): list(Exp.t) =>
+  switch (e.term) {
+  | Asc(e, _) => [e]
+  /* The binders have their types in the body from the definition, unless
+     each is ascribed one. Function sugar is a let of its own, below. */
+  | Let(p, def, _) =>
+    !reads_binders
+    && Option.is_none(FunctionSugar.detect(p))
+    && ascribes_all_variables(p)
+      ? [def] : []
+  /* The rule takes the type from the let this stands for, and goes to the
+     definition once more for its elaboration. */
+  | ModuleExp(_, def, _) => [def]
+  /* A call has the type the function returns, whatever it is given. But a
+     builtin with statics of its own reads the type of its argument. */
+  | Ap(_, fn, arg) =>
+    Option.is_none(custom_statics_of_head(ctx, fn)) ? [arg] : []
+  /* What is left to give depends on which arguments are a `_`, and on their
+     labels, which are not among these, but not on what the others are. Nor
+     does it for those builtins, which read a type only once they have all. */
+  | DeferredAp(_, args) => List.map(args, ~f=TupleEntry.value)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | Projector(_) => []
+  };
+
+/* What stands for the info of a part that is left out: nothing reads it but to
+   build other parts of an info that nothing reads. Its type is `?`, not `ana`,
+   which a let would compare its annotation with: a proof type can hold a
+   program, so that is work that grows with the nesting. */
+let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
+  cls: Cls.Exp(Exp.cls_of_term(e.term)),
+  elab_syn_ty: Unknown(Internal) |> Typ.temp,
+  syn_ty: Unknown(Internal) |> Typ.temp,
+  marks: [],
+  ana,
+  message: Message.Exp(Default),
+  warnings: [],
+  ctx,
+  typ_ctx: ctx,
+  co_ctx: CoCtx.empty,
+  probe_targets: SubexpProbeTargets.empty,
+  ancestors,
+  user_term: e,
+  elab_term: e,
+  label_inference: None,
+  inferred_label: None,
+};
+
 /* What stands beside an expression, where all of it has one type: the elements
    of a list, the branches of an if. Only a constructor without type arguments
    reads what that says, as it would read what is expected of it. For all else it
@@ -352,10 +481,14 @@ and uexp_to_info_map =
          to its own type (ascribe_constructor). */
       ~is_ap_head=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
-         co_ctx, elaboration and infos may then come from an earlier pass over
-         a definition than the final one (see Let). Leaving this out is always
-         right, and only costs time. */
+         co_ctx, elaboration and infos may then lack those of the parts that
+         are left out (see parts_type_ignores), or come from an earlier pass
+         over a definition than the final one (see Let). Leaving this out is
+         always right, and only costs time. */
       ~only_type=false,
+      /* Whether the caller reads the types UEXP's binders have in the info
+         map, also under only_type (see parts_type_ignores). */
+      ~reads_binders=false,
       /* What is said of UEXP's type beside it. A rule hands it on, as it does
          ana, to what gives its value. */
       ~beside=nothing_beside,
@@ -376,6 +509,7 @@ and uexp_to_info_map =
     uexp_to_info_map_core(
       ~is_in_filter,
       ~only_type,
+      ~reads_binders,
       ~beside,
       ~ancestors,
       ~probe_ids,
@@ -442,6 +576,7 @@ and uexp_to_info_map_core =
       ~is_in_filter=false,
       ~is_ap_head=false,
       ~only_type: bool,
+      ~reads_binders=false,
       ~beside=nothing_beside,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -568,6 +703,8 @@ and uexp_to_info_map_core =
   // reads it, which is the point, so it is exempt from the unused warning.
   [@warning "-26"]
   let ancestors = ();
+  let ignored =
+    only_type ? parts_type_ignores(~reads_binders, ctx, uexp) : [];
   let go =
       (
         ~ctx=ctx,
@@ -575,6 +712,7 @@ and uexp_to_info_map_core =
         ~is_in_filter=is_in_filter,
         ~is_ap_head=false,
         ~only_type=only_type,
+        ~reads_binders=false,
         ~beside=beside_with(~f=_ => nothing_beside.says, beside),
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
@@ -583,23 +721,25 @@ and uexp_to_info_map_core =
         uexp: Exp.t,
         m: Map.t,
       )
-      : (Info.exp, Exp.t, Map.t) => {
-    uexp_to_info_map(
-      ~ctx,
-      ~ana,
-      ~is_in_filter,
-      ~is_ap_head,
-      ~only_type,
-      ~beside,
-      ~ancestors,
-      ~probe_ids,
-      ~own_tvars,
-      ~scope,
-      ~chain,
-      uexp,
-      m,
-    );
-  };
+      : (Info.exp, Exp.t, Map.t) =>
+    List.exists(ignored, ~f=phys_equal(uexp))
+      ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
+      : uexp_to_info_map(
+          ~ctx,
+          ~ana,
+          ~is_in_filter,
+          ~is_ap_head,
+          ~only_type,
+          ~reads_binders,
+          ~beside,
+          ~ancestors,
+          ~probe_ids,
+          ~own_tvars,
+          ~scope,
+          ~chain,
+          uexp,
+          m,
+        );
   /* What these types say together, and with them what stands around them all, if
      it agrees. If they disagree, which is an error or a cast, it is what stands
      around them, with what `settled` say, those that no constructor can change. */
@@ -2664,13 +2804,15 @@ and uexp_to_info_map_core =
         | (None, item) => item
         };
       /* Only an inserted TypFun passes its chain through to the same
-         source expression. A written TypFun starts with an empty chain. */
+         source expression, and what is read of that. A written TypFun starts
+         with an empty chain. */
       let (body, body_elab, m) =
         go(
           ~ctx=ctx_body,
           ~ana=body_of(ana),
           ~beside=beside_with(~f=body_of, beside),
           ~chain,
+          ~reads_binders,
           body,
           m,
         );
@@ -2692,8 +2834,10 @@ and uexp_to_info_map_core =
          pattern as `ModuleExp` expansion above and `Typ.desugar_sig`. */
       let (f_name, fun_exp) = FunctionSugar.desugar(p, def);
       let rewritten = Let(f_name, fun_exp, body) |> rewrap;
+      /* add_binder_infos gives the binder the definition's type, which a module
+         that holds the let exports. */
       let (rewritten_info, rewritten_elab, m) =
-        go(~ana, ~beside, rewritten, m);
+        go(~ana, ~beside, ~reads_binders=true, rewritten, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
       add(
         ~elab_term=rewritten_elab,
@@ -6170,11 +6314,36 @@ and label_to_info_map =
   };
 };
 
-/* Outside of a let's passes, every info is wanted. */
-let uexp_to_info_map = uexp_to_info_map(~beside=nothing_beside);
-let upat_to_info_map = upat_to_info_map(~only_type=false);
+/* Only a rule knows that what it goes to is applied, or reads what its binders
+   have. */
+let uexp_to_info_map =
+  uexp_to_info_map(
+    ~is_ap_head=false,
+    ~reads_binders=false,
+    ~beside=nothing_beside,
+  );
+
+/* Outside of a let's passes, every info is wanted. The other arguments say
+   where in a rule a pattern stands: outside, it stands on its own. */
+let upat_to_info_map =
+  upat_to_info_map(
+    ~only_type=false,
+    ~under_ascription=false,
+    ~is_ap_head=false,
+    ~cast_variables=false,
+    ~probe_ids=Id.Map.empty,
+    ~warn_unused=true,
+    ~refine_lists=true,
+  );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
-let utpat_to_info_map = utpat_to_info_map(~only_type=false);
+let utpat_to_info_map =
+  utpat_to_info_map(
+    ~only_type=false,
+    ~at_alias_head=false,
+    ~alias_kind=?None,
+    ~warnings=[],
+    ~duplicate_binders=[],
+  );
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let (_, elab, m) =
