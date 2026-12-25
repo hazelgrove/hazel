@@ -560,16 +560,13 @@ let in_text_field = (evt): bool =>
     )
   );
 
-/* Keys typed into a drawn control stay out of the editor, but a shortcut
-   (Ctrl or Cmd held) reaches it: after a drag a slider keeps focus, and
-   Ctrl+Z must still undo the drag. A text field keeps its own shortcuts,
-   as its undo. */
-let reaches_editor = (~shortcut: bool, ~in_text_field: bool): bool =>
-  shortcut && !in_text_field;
-
+/* Keys typed into the box around what a livelit or projector draws stay
+   out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
+   a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
+   text field (a textarea, a text input, a contenteditable element) keeps
+   its own shortcuts, as its undo. A slider is no text field. */
 let keep_keys: Attr.t =
   Attr.on_keydown(evt => {
     let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
-    reaches_editor(~shortcut, ~in_text_field=in_text_field(evt))
-      ? Effect.Ignore : Effect.Stop_propagation;
+    shortcut && !in_text_field(evt) ? Effect.Ignore : Effect.Stop_propagation;
   });

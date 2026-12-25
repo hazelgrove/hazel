@@ -797,48 +797,6 @@ let strip_tests = {
   ];
 };
 
-/* Which keys typed in a livelit's box reach the editor. The browser
-   decides in_text_field by the :read-write selector: a range input (a
-   slider) is not read-write, a text input, a textarea and a
-   contenteditable element are. */
-let key_tests = {
-  let case = (what, ~shortcut, ~in_text_field, expected) =>
-    test_case(what, `Quick, () =>
-      check(
-        bool,
-        "reaches the editor",
-        expected,
-        HazelDOM.reaches_editor(~shortcut, ~in_text_field),
-      )
-    );
-  [
-    case(
-      "Ctrl+Z on a slider reaches the editor, so it undoes the drag",
-      ~shortcut=true,
-      ~in_text_field=false,
-      true,
-    ),
-    case(
-      "Ctrl+Z in a text input or textarea stays, as the field's own undo",
-      ~shortcut=true,
-      ~in_text_field=true,
-      false,
-    ),
-    case(
-      "a plain key on a slider stays",
-      ~shortcut=false,
-      ~in_text_field=false,
-      false,
-    ),
-    case(
-      "a plain key in a text field stays",
-      ~shortcut=false,
-      ~in_text_field=true,
-      false,
-    ),
-  ];
-};
-
 /* The box's own keydown handler, fired with a fake event (no DOM): its
    target answers the selector in_text_field asks as the browser would, a
    slider (a range input) is not read-write and a text input is. So these
@@ -920,6 +878,13 @@ let keep_keys_tests = {
       ~text_field=false,
       true,
     ),
+    case(
+      "the box stops a plain key in a text field",
+      ~ctrl=false,
+      ~meta=false,
+      ~text_field=true,
+      true,
+    ),
   ];
 };
 
@@ -935,6 +900,5 @@ let tests = (
   @ event_tests
   @ livelit_tests
   @ strip_tests
-  @ key_tests
   @ keep_keys_tests,
 );
