@@ -3275,16 +3275,8 @@ and complete_members =
     | Some(part) => !List.is_empty(Segment.incomplete_tiles(part))
     | None => false
     };
-  /* an open slot at the item's own member level is not its parts', nor is an
-     unfinished member there: one that lost its `let` starts another member */
-  let own_open =
-    at_members(sort)
-    && (
-      !List.is_empty(open_slots(item))
-      || List.exists(Segment.incomplete_tiles(item), ~f=t =>
-           at_members(Tile.mold(t).out)
-         )
-    );
+  /* an open slot at the item's own member level is not its parts' */
+  let own_open = at_members(sort) && !List.is_empty(open_slots(item));
   switch (own_open ? None : ItemSpans.module_item(~root=sort, ~line, item)) {
   | Some((members, put, line)) =>
     holds_all(members) ? compose(~sort=Sort.Mod, ~line, members, put) : None
