@@ -561,6 +561,7 @@ binExp:
 
 label:
     | l = IDENT { LabelName l }
+    | l = CONSTRUCTOR_IDENT { LabelName l }
     | l = QUOTED_LABEL { LabelName l }
     | WILD { NonLabel }
     | QUESTION { LabelHole }

@@ -170,6 +170,18 @@ let holes_as_text = (e: Exp.t): Exp.t => {
     |> String.split(~on=' ')
     |> List.filter(~f=w => !String.is_empty(w) && !String.equal(w, "?"))
     |> String.concat(~sep=" ");
+  /* An item's hole may get parentheses (`{ x y }` prints as `{ (x y) }`). */
+  let rec is_hole = (e: Exp.t): bool =>
+    switch (e.term) {
+    | MultiHole(_) => true
+    | Parens(e) => is_hole(e)
+    | _ => false
+    };
+  let item_as_text = (m: Mod.t): Mod.t =>
+    switch (text(Mod(m))) {
+    | "" => Mod.fresh(EmptyHole)
+    | tokens => Mod.fresh(Invalid(tokens))
+    };
   Exp.map_term(
     ~f_exp=
       (continue, e) =>
@@ -205,12 +217,8 @@ let holes_as_text = (e: Exp.t): Exp.t => {
     ~f_mod=
       (continue, m) =>
         switch (m.term) {
-        | MultiHole(_)
-        | ModExp({ term: MultiHole(_), _ }) =>
-          switch (text(Mod(m))) {
-          | "" => Mod.fresh(EmptyHole)
-          | tokens => Mod.fresh(Invalid(tokens))
-          }
+        | MultiHole(_) => item_as_text(m)
+        | ModExp(e) when is_hole(e) => item_as_text(m)
         | _ => continue(m)
         },
     ~f_sig=

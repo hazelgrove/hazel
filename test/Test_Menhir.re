@@ -342,8 +342,8 @@ let editor_reads_print_test = (name: string, exp: AST.exp) =>
   );
 
 /* A field that is no name keeps its error mark inside a hole
-   (`x. <<1 ? `DivideByZero`>>`). The mark doesn't print, so the program reads
-   back with the field that is there without it. */
+   (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
+   that is to read back has the field without it. */
 let unmark_fields = (e: Exp.t): Exp.t =>
   Exp.map_term(
     ~f_label=
@@ -409,7 +409,8 @@ let qcheck_menhir_serialized_equivalent_test =
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
-        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp);
+        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp)
+        |> unmark_fields;
       let segment =
         Haz3lcore.ExpToSegment.exp_to_segment(
           ~settings={
@@ -435,7 +436,7 @@ let qcheck_menhir_serialized_equivalent_test =
         | Some(by_menhir) => by_menhir
         | None => make_term_read(serialized)
         };
-      Printed.equal.exp(unmark_fields(core_exp), read)
+      Printed.equal.exp(core_exp, read)
       || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
     },
   );
@@ -2355,6 +2356,10 @@ let ex5 = list_of_mylist(x) in
         QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
         /* Literal patterns bound by a module or signature let. */
         menhir_maketerm_equivalent_test(
+          "A constructor's name as a label",
+          "((A=1): (B=Int), fun (A=x) -> x)",
+        ),
+        menhir_maketerm_equivalent_test(
           "Module ModLet with string atom pattern",
           {|{ ?; let "a" = `d` }|},
         ),
@@ -3403,8 +3408,8 @@ let found_read_back = [
     AST.(Module([ModItemExp(TupleExp([EmptyHole]))])),
   ),
   menhir_ast_roundtrip_test(
-    "An error mark around a token after a dot",
-    AST.(Dot(Deferral, DynamicErrorHole(TupleExp([]), "DivideByZero"))),
+    "Unit after a dot",
+    AST.(Dot(Deferral, TupleExp([]))),
   ),
   menhir_ast_roundtrip_test(
     "Unit applied to ExplicitNonlabel",

@@ -2856,13 +2856,13 @@ let arb_segment_fixpoint =
     },
   );
 
-/* Deterministically vary whitespace outside string literals: multi-space
-   runs, newlines, and comments in place of single spaces. Strings are
-   skipped (no escapes in Hazel; quote parity tracks in-string state). */
+/* Deterministically vary whitespace outside string literals and quoted labels:
+   multi-space runs, newlines, and comments in place of single spaces. Neither
+   has escapes; `quote` is the one that is open. */
 let perturb_spaces = (seed: int, text: string): string => {
   let out = ref([]);
   let emit = piece => out := [piece, ...out^];
-  let in_string = ref(false);
+  let quote = ref(None);
   let k = ref(seed land 0xffff);
   let next = () => {
     k := (k^ * 1103515245 + 12345) land 0x3fffffff;
@@ -2871,10 +2871,14 @@ let perturb_spaces = (seed: int, text: string): string => {
   String.iter(
     ~f=
       c => {
-        if (Char.equal(c, '"')) {
-          in_string := ! in_string^;
+        switch (quote^) {
+        | Some(q) when Char.equal(c, q) => quote := None
+        | Some(_) => ()
+        | None when Char.equal(c, '"') || Char.equal(c, '`') =>
+          quote := Some(c)
+        | None => ()
         };
-        if (Char.equal(c, ' ') && ! in_string^) {
+        if (Char.equal(c, ' ') && Option.is_none(quote^)) {
           switch (next()) {
           | 0 => emit("  ")
           | 1 => emit("\n")
