@@ -553,10 +553,7 @@ let g : a -> b -> ? = f in g|},
             );
           Web.ContextInspector.ctx_view(
             ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
-            {
-              ...ctx,
-              entries: ids,
-            },
+            Language.Ctx.of_entries(~use_mode=ctx.use_mode, ids),
           )
           |> H.unsafe_convert_exn
           |> implicit_quantifier_texts;

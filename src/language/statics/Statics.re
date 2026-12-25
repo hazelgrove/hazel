@@ -2969,8 +2969,8 @@ and uexp_to_info_map_core =
           is_recursive(ctx, rec_check_ty);
         };
       /* The probe's analysis as if run in ONTO, the ctx of the final pass:
-         every ctx it recorded has its tail p_syn.ctx swapped for ONTO's
-         entries, in time proportional to the definition's size. None if the
+         every ctx it recorded has its tail p_syn.ctx swapped for ONTO,
+         in time proportional to the definition's size. None if the
          final pass could differ, or an info cannot be repaired that way. */
       let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
         open OptUtil.Syntax;
@@ -2994,7 +2994,7 @@ and uexp_to_info_map_core =
           || Lazy.force(names_binders);
         let* () =
           !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-        let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+        let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
         let* m =
           Id.Map.fold(
             m_def,
