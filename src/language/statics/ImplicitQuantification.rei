@@ -149,12 +149,10 @@ type displayed =
    names that rule 1 would quantify in it, in [ctx], where the type is shown, are
    those the `poly` binds, in the same order (not so for `a -> a` where
    `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a variable of an
-   implicit `typfun` that has no name there), nothing polymorphic is left (the
-   `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
-   first), and the types it is shown [beside] have an implicit `poly` with the
-   same names in the same order (`a -> b -> a` and `b -> a -> b` take their
-   type arguments in different orders). */
-let display: (~hide: bool, ~beside: list(Typ.t)=?, Ctx.t, Typ.t) => displayed;
+   implicit `typfun` that has no name there), and nothing polymorphic is left
+   (the `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take
+   `a` first). */
+let display: (~hide: bool, Ctx.t, Typ.t) => displayed;
 
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);

@@ -406,7 +406,7 @@ let tests = (
       )
     ),
     test_case(
-      "a type equal to the expected one shows an implicit poly unless both are implicit (2955/F13)",
+      "a type equal to the expected one shows no implicit poly",
       `Quick,
       () => {
         let shown = src => {
@@ -435,12 +435,43 @@ let tests = (
         check(
           list(string),
           "one written",
-          ["poly a ->"],
+          [],
           shown(
             {|let id : a -> a = fun x -> x in let k : poly a -> a -> a = id in k|},
           ),
         );
       },
+    ),
+    test_case(
+      "what is applied to types is shown with its type alone", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let f : a -> b -> a = fun x -> fun y -> x in f@<Int, Bool>(1)",
+            ": a -> b -> a",
+          ),
+          (
+            "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1)",
+            ": poly a -> a -> a",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          string,
+          src,
+          expected,
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=is_var("f")),
+          )
+          |> H.inner_text
+          /* The code view ends a line with a zero-width space. */
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" "),
+        )
+      )
     ),
     test_case(
       "an implicit poly shows where the type reads as another one without it (2955/F35)",
@@ -459,18 +490,17 @@ let tests = (
             ),
           );
         shows(
-          "compared with the names in another order",
+          "consistent with a type that has the names in another order",
           ~of_="f",
-          ["poly a, b ->", "poly b, a ->"],
+          [],
           {|let f : a -> b -> a = fun x -> fun y -> x in
 let g : b -> a -> ? = f in g|},
         );
         shows(
-          "compared with the same names in the same order",
+          "inconsistent with a type, where it is the reason",
           ~of_="f",
-          [],
-          {|let f : a -> b -> a = fun x -> fun y -> x in
-let g : a -> b -> ? = f in g|},
+          ["poly a ->"],
+          {|let f : a -> a = fun x -> x in f(1)|},
         );
         let under_alias = {|let id : a -> a = fun x -> x in type a = Int in id|};
         shows(
@@ -1241,9 +1271,7 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
             render_stepper(~show_implicit_quantifiers=true, design),
           ),
         );
-        /* A bare `map` shows its own type. In the recursive `map@<a, b>` it is
-           compared with `poly ? -> ?`, which has no implicit quantifier, so its
-           own shows either way. */
+        /* A bare `map` and the one in the recursive `map@<a, b>` */
         let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let maps = List.filter(exp_infos(map_itself), ~f=is_var("map"));
@@ -1272,8 +1300,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
               list(list(string)),
               "inspector on map",
               show_implicit_quantifiers
-                ? [["poly a, b ->"], ["poly a, b ->"]]
-                : [[], ["poly a, b ->"]],
+                ? [["poly a, b ->"], ["poly a, b ->"]] : [[], []],
               maps
               |> List.map(~f=info =>
                    implicit_quantifier_texts(

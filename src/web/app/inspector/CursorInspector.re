@@ -214,15 +214,13 @@ let view_any = (~globals, any: Any.t) =>
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound.
-   [~beside]: the types the reader compares it with. [~show_implicit]: for a
-   type in an error message. Both decide whether an outermost implicit `poly`
-   shows with the setting off (CodeViewable.view_typ_with). */
+   [~show_implicit]: for a type in an error message, where an outermost implicit
+   `poly` shows with the setting off too (CodeViewable.view_typ_with). */
 let view_type =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
       ~together=?,
-      ~beside=[],
       ~show_implicit=false,
       typ: Typ.t,
     )
@@ -241,7 +239,6 @@ let view_type =
   CodeViewable.view_typ_with(
     ~globals,
     ~ctx,
-    ~beside,
     ~show_implicit,
     ~plain=
       CodeViewable.view_typ_shown(
@@ -509,13 +506,27 @@ let common_ok_view =
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
+    /* What is applied to types is expected to be a `poly ? -> ?`, which says
+       nothing about a type that fits. */
+    | (
+        _,
+        Ana(
+          Consistent({
+            ana: { term: Poly({ term: EmptyHole, _ }, body), _ },
+            syn,
+            _,
+          }),
+        ),
+      )
+        when Typ.is_unknown(body) =>
+      colon_prefix(show_type_colon) @ [view_type(syn)]
     | (_, Ana(Consistent({ ana, syn, _ })))
         when Equality.semantic.typ(ana, syn) =>
       switch (syn.term) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       | _ =>
         colon_prefix(show_type_colon)
-        @ [view_type(~beside=[ana], syn)]
+        @ [view_type(syn)]
         @ (
           switch (lifted_ty) {
           | None => [
@@ -543,13 +554,10 @@ let common_ok_view =
         | Label(l) => [span([label_view(l), text(" is a valid label")])]
         | _ =>
           colon_prefix(show_type_colon)
-          @ [
-            view_type(~beside=[ana], syn),
-            text("consistent with expected type"),
-          ]
+          @ [view_type(syn), text("consistent with expected type")]
         }
       )
-      @ [view_type(~beside=[syn], ana)]
+      @ [view_type(ana)]
       @ (
         switch (lifted_ty) {
         | None => []
