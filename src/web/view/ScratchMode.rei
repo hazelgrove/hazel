@@ -61,7 +61,6 @@ module Persist: {
   let agent_key: (string, string) => string;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
-  let save_chats: (string, Model.t) => unit;
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;
   let load_slide_kind: (string, string) => option(Scratchpad.kind_persistent);
   let save_agent: (string, string, Agent.Persistent.t) => unit;
@@ -121,13 +120,6 @@ module Update: {
   let export_scratch_slide: Model.t => unit;
   let share_params: Scratchpad.t => list((string, option(string)));
   let encode_scratch_slide: Model.t => unit;
-  let prompt_slide_name:
-    (
-      ~error: string=?,
-      ~existing_scratchpads: Core.Sequence.t(string),
-      string
-    ) =>
-    Core.Option.t(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =
     | NewCode

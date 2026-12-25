@@ -321,20 +321,25 @@ module Store = {
     };
   };
 
-  /* A student's export holds only the cells a student can edit. */
   let export = (~settings, ~instructor_mode) => {
-    let visible = (exercise: Model.persistent_exercise) =>
-      switch (exercise) {
-      | PCode(p) =>
-        Model.PCode({
-          ...p,
-          editors:
-            List.filter(p.editors, ~f=((pos, _)) =>
-              CodeExercise.is_editable(pos, ~instructor_mode)
-            ),
-        })
-      | PDerivation(_)
-      | PTheorem(_) => exercise
+    let exported =
+        (spec: Model.exercise_spec, saved: Model.persistent_exercise)
+        : Model.persistent_exercise =>
+      switch (spec, saved) {
+      | _ when instructor_mode => saved
+      | (Code(spec), PCode(saved)) =>
+        PCode(CodeExercise.students_part(~spec, saved))
+      | (Derivation(spec), PDerivation(saved)) =>
+        PDerivation(DerivationExerciseMode.Model.students_part(~spec, saved))
+      /* no instructor's edits to a theorem are saved */
+      | (Theorem(_), PTheorem(_)) => saved
+      /* saved work of another kind than the exercise's */
+      | (
+          Code(_) | Derivation(_) | Theorem(_),
+          PCode(_) | PDerivation(_) | PTheorem(_),
+        ) =>
+        Model.exercise_of_spec(~settings, ~instructor_mode, spec)
+        |> Model.persist_exercise
       };
     {
       cur_exercise: StoreExerciseKey.load(),
@@ -346,7 +351,7 @@ module Store = {
               (
                 key,
                 load_exercise(~settings, key, spec, ~instructor_mode)
-                |> visible,
+                |> exported(spec),
               );
             },
           ExerciseSettings.exercises,

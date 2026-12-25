@@ -111,12 +111,12 @@ let with_editors = (m: History.Model.t, editors): History.Model.t => {
 
 let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
   Language.IdTagged.FreshGrammar.Exp.(
-    tuple([
-      tup_label(
-        label("Edit"),
-        tuple([
-          tup_label(
-            label("Undo"),
+    tuple_entries([
+      labeled(
+        "Edit",
+        tuple_entries([
+          labeled(
+            "Undo",
             Language.BuiltinsADT.Shortcut.exp_of_binding(binding),
           ),
         ]),
@@ -241,11 +241,9 @@ let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
 };
 
 /* An export with these settings, one blank scratchpad, and no saved work for
-   exercises or tutorials, open at `cur_tutorial`. */
+   exercises or tutorials. */
 let import_json =
     (
-      ~cur_tutorial=TutorialsMode.StoreTutorialKey.default(),
-      ~scratch=?,
       settings: Settings.t,
     )
     : string => {
@@ -253,15 +251,11 @@ let import_json =
     settings: Settings.Store.serialize(settings),
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
     scratch:
-      switch (scratch) {
-      | Some(s) => s
-      | None =>
-        ScratchMode.Persist.export_all(
-          "scratch",
-          ~default_current=0,
-          ~default_names=["Scratch"],
-        )
-      },
+      ScratchMode.Persist.export_all(
+        "scratch",
+        ~default_current=0,
+        ~default_names=["Scratch"],
+      ),
     documentation: "",
     /* Not a color scheme, so that no theme is applied: Node has none */
     configuration: "",
@@ -273,7 +267,7 @@ let import_json =
       |> Sexplib.Sexp.to_string,
     tutorial:
       TutorialsMode.Store.sexp_of_exercise_export({
-        cur_exercise: cur_tutorial,
+        cur_exercise: TutorialsMode.StoreTutorialKey.default(),
         exercise_data: [],
       })
       |> Sexplib.Sexp.to_string,
@@ -589,77 +583,6 @@ let way_out_tests =
         );
       },
     )
-  );
-
-/* An import replaces the chats, so the page it replaces must not be stored
-   over the file's. */
-let import_way_out_test =
-  test_case(
-    "an import's chats are not written over by the page it replaces",
-    `Quick,
-    () => {
-      let saved = HazelDB.cache^;
-      HazelDB.cache := Util.Maps.StringMap.empty;
-      Exn.protect(
-        ~finally=() => HazelDB.cache := saved,
-        ~f=
-          () => {
-            let m = apply(apply(mk_model(), insert("1")), Save);
-            let m = apply(m, assistant(llm_reply("Hello", chat_id(m))));
-            let theirs = Agent.Utils.init();
-            let slide = (name, agent) =>
-              ScratchMode.Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor:
-                      Some(
-                        CellEditor.Model.persist(scratchpad_of(m).editor),
-                      ),
-                    agent: Agent.Persistent.persist(agent),
-                  }),
-              };
-            let persistent: ScratchMode.Model.persistent = (
-              1,
-              [
-                slide("Scratchpad 1", theirs),
-                slide("Imported 2", Agent.Utils.init()),
-              ],
-            );
-            let scratch =
-              persistent
-              |> ScratchMode.Model.sexp_of_persistent
-              |> Sexplib.Sexp.to_string;
-            Editors.StoreMode.save(Scratch);
-            let json = import_json(~scratch, settings_of(m));
-            let _ = apply(m, Globals(FinishImportAll(Some(json))));
-            let stored =
-              ScratchMode.Persist.load_agent("scratch", "Scratchpad 1")
-              |> Option.value_exn;
-            let listed = () =>
-              ScratchMode.Persist.load_meta("scratch")
-              |> Option.map(~f=(meta: ScratchMode.Persist.slide_meta) =>
-                   meta.names
-                 );
-            let theirs_listed = Some(["Scratchpad 1", "Imported 2"]);
-            check(
-              option(list(string)),
-              "the file's list",
-              theirs_listed,
-              listed(),
-            );
-            check(
-              bool,
-              "the file's chat",
-              true,
-              Haz3lcore.Id.Map.mem(
-                stored.chat_system.chat_map,
-                theirs.chat_system.current,
-              ),
-            );
-          },
-      );
-    },
   );
 
 /* The slides of the Scratch or Documentation page: their names, and the
@@ -1314,10 +1237,12 @@ let tests = (
         Probes.with_settings((_, _) => {
           let m = mk_model();
           let make_lesson = name =>
-            TutorialMode.Model.of_spec(
-              ~settings=m.current.globals.settings.core,
-              ~instructor_mode=false,
-              Probes.lesson(name),
+            TutorialsMode.Exercise.of_model(
+              TutorialMode.Model.of_spec(
+                ~settings=m.current.globals.settings.core,
+                ~instructor_mode=false,
+                Probes.lesson(name),
+              ),
             );
           let m =
             with_editors(
@@ -1404,48 +1329,6 @@ let tests = (
           "redo kept the debug panel as toggled while undone",
           false,
           m4.current.globals.settings.show_debug_panel,
-        );
-      },
-    ),
-    test_case(
-      "an import replaces panel, probe, cap and core settings together, for good",
-      `Quick,
-      () => {
-        let saved = HazelDB.cache^;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () => {
-              Editors.StoreMode.save(Scratch);
-              let m = mk_model();
-              let imported =
-                List.fold(
-                  ~init=m,
-                  ~f=apply,
-                  [
-                    set(Statics),
-                    set(Sidebar(ToggleShow)),
-                    set(SetAutoprobe(All)),
-                    set(CapUndoStack),
-                  ],
-                )
-                |> settings_of;
-              let json = import_json(imported);
-              let after =
-                apply_with_scheduled(
-                  m,
-                  Globals(FinishImportAll(Some(json))),
-                );
-              let check_settings = (label, expected, m) =>
-                check(
-                  string,
-                  label,
-                  Settings.Store.serialize(expected),
-                  Settings.Store.serialize(settings_of(m)),
-                );
-              check_settings("import took effect", imported, after);
-              check(int, "there is nothing to undo", 0, undo_len(after));
-            },
         );
       },
     ),
@@ -1675,7 +1558,7 @@ let tests = (
           saved,
         );
         let read = blob =>
-          Settings.Store.deserialize(blob, Settings.Model.init).explainThis.
+          (blob |> Sexplib.Sexp.of_string |> Settings.t_of_sexp).explainThis.
             highlight;
         let all =
           apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));
@@ -1900,11 +1783,13 @@ let tests = (
               Tutorial({
                 current: 0,
                 exercises: [
-                  TutorialMode.Model.of_spec(
-                    ~settings=settings.core,
-                    ~instructor_mode=false,
-                    Test_TutorialProbeSettings.lesson(
-                      "Probes / Arithmetic and Holes",
+                  TutorialsMode.Exercise.of_model(
+                    TutorialMode.Model.of_spec(
+                      ~settings=settings.core,
+                      ~instructor_mode=false,
+                      Test_TutorialProbeSettings.lesson(
+                        "Probes / Arithmetic and Holes",
+                      ),
                     ),
                   ),
                 ],
@@ -2116,107 +2001,6 @@ let tests = (
       },
     ),
     test_case(
-      "undo and redo save only chats, not stored slides or slide lists",
-      `Quick,
-      () => {
-        let saved = HazelDB.cache^;
-        HazelDB.cache := Util.Maps.StringMap.empty;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () => {
-              let scratch_names = (m: History.Model.t) =>
-                switch (m.current.editors) {
-                | Scratch(s) => ScratchMode.Model.scratchpad_names(s)
-                | Documentation(_)
-                | Tutorial(_)
-                | Exercises(_)
-                | Config(_) => fail("expected scratch mode")
-                };
-              /* Undoing AddSlide leaves the stored slide list without the undone slide. */
-              let blank = mk_model();
-              let m = apply(apply(blank, insert("1")), Save);
-              let added = apply(m, Editors(Scratch(AddSlide)));
-              let _undone = apply(added, undo);
-              check(
-                option(list(string)),
-                "undo of AddSlide does not write the undone slide into meta",
-                Some(scratch_names(m)),
-                ScratchMode.Persist.load_meta("scratch")
-                |> Option.map(~f=(meta: ScratchMode.Persist.slide_meta) =>
-                     meta.names
-                   ),
-              );
-            },
-        );
-      },
-    ),
-    test_case(
-      "leaving a page stores what was on it, undo on one slide only chats",
-      `Quick,
-      () => {
-        let saved = HazelDB.cache^;
-        HazelDB.cache := Util.Maps.StringMap.empty;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () => {
-              /* a new slide, code and a chat, none of them autosaved */
-              let m = apply(apply(mk_model(), insert("1")), Save);
-              let m =
-                apply(apply(m, Editors(Scratch(AddSlide))), insert("2"));
-              let m = apply(m, assistant(llm_reply("Hello", chat_id(m))));
-              let name =
-                switch (m.current.editors) {
-                | Scratch(s) => List.nth_exn(s.scratchpads, s.current).name
-                | Documentation(_)
-                | Tutorial(_)
-                | Exercises(_)
-                | Config(_) => fail("expected scratch mode")
-                };
-              List.iter(
-                [
-                  (
-                    "switch of the mode",
-                    Page.Update.Editors(SwitchMode(Documentation)),
-                    true,
-                  ),
-                  ("config slide", Editors(ShowConfig(Shortcuts)), true),
-                  ("undo", undo, false),
-                ],
-                ~f=((label, leave, leaves): (string, Page.Update.t, bool)) => {
-                  let before = HazelDB.cache^;
-                  let after = apply(m, leave) |> (_ => HazelDB.cache^);
-                  let written =
-                    Util.Maps.StringMap.to_alist(after)
-                    |> List.filter(~f=((key, value)) =>
-                         !
-                           Option.equal(
-                             String.equal,
-                             Util.Maps.StringMap.find(before, key),
-                             Some(value),
-                           )
-                       )
-                    |> List.map(~f=fst);
-                  check(
-                    list(string),
-                    label,
-                    /* its list was stored when the slide was added */
-                    leaves
-                      ? [ScratchMode.Persist.slide_key("scratch", name)] : [],
-                    List.filter(written, ~f=key =>
-                      !String.is_suffix(key, ~suffix=":agent")
-                    )
-                    |> List.sort(~compare=String.compare),
-                  );
-                  HazelDB.cache := before;
-                },
-              );
-            },
-        );
-      },
-    ),
-    test_case(
       "undo keeps the chats of the other slides",
       `Quick,
       () => {
@@ -2375,7 +2159,7 @@ let tests = (
                       m,
                       Tutorial({
                         current: 0,
-                        exercises: [lesson],
+                        exercises: [TutorialsMode.Exercise.of_model(lesson)],
                       }),
                     ),
                     Start,
@@ -2812,7 +2596,7 @@ let tests = (
     ),
   ]
   @ way_out_tests
-  @ [import_way_out_test, renamed_reply_test]
+  @ [renamed_reply_test]
   @ slide_list_tests
   @ undo_rename_tests,
 );

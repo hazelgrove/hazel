@@ -321,7 +321,6 @@ type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
-let kv_entries: unit => list((string, string));
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal,

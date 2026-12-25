@@ -100,42 +100,6 @@ module Update = {
     editors: Editors.Model.without_chats(state.editors),
   };
 
-  /* Every change of the page, by an action or by a step through history, passes
-     here, so this is where what leaves it is kept. What is no longer on screen
-     is stored, as autosave covers only what is: the code
-     (Editors.Store.save_left), and the chats of every slide loaded. The
-     instructor mode is that of the page arrived at, whose lessons are saved:
-     undoing the toggle must not save them without their instructor-only
-     cells. With `records`, the chats of slides that no longer exist are
-     returned, for the history entry. Import All alone does not pass here: it
-     saves the page first, and its file's slides are then the stored ones. */
-  let leave =
-      (~records: bool, ~from: Model.state, now: Model.state)
-      : list((string, Agent.Persistent.t)) =>
-    if (phys_equal(from.editors, now.editors)) {
-      [];
-    } else {
-      if (!Editors.Model.same_chat_slides(from.editors, now.editors)) {
-        Editors.Store.save_chats(from.editors);
-      };
-      Editors.Store.save_left(
-        ~instructor_mode=now.globals.settings.instructor_mode,
-        ~from=from.editors,
-        now.editors,
-      );
-      let gone =
-        records
-          ? Editors.Model.gone_chats(~from=from.editors, now.editors) : [];
-      /* A mode switch or a reload may read the stored slide list before the
-         next autosave, so it follows the page's at once, with the slide now on
-         screen under its name. */
-      if (!List.is_empty(gone)
-          || !Editors.Model.same_slide_names(from.editors, now.editors)) {
-        Editors.Store.save_slides(now.editors);
-      };
-      gone;
-    };
-
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
@@ -156,12 +120,20 @@ module Update = {
         ...current,
         editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
       };
-      let gone_chats = leave(~records=true, ~from=model.current, current);
+      /* This replaces the page without Editors.Update.update. */
+      Editors.Store.save_left(
+        ~from=model.current.editors,
+        current.editors,
+      );
       let left =
         Model.{
           state: entry_state(model.current),
           focus,
-          gone_chats,
+          gone_chats:
+            Editors.Model.gone_chats(
+              ~from=model.current.editors,
+              current.editors,
+            ),
         };
       Page.Update.sync_tutorial_settings(
         ~imported=false,
@@ -232,8 +204,6 @@ module Update = {
           action,
           model.current,
         );
-      let gone_chats =
-        leave(~records=current.historic, ~from=model.current, current.model);
       if (current.historic) {
         let new_stack = [
           {
@@ -242,7 +212,11 @@ module Update = {
               Model.{
                 state: entry_state(model.current),
                 focus,
-                gone_chats,
+                gone_chats:
+                  Editors.Model.gone_chats(
+                    ~from=model.current.editors,
+                    current.model.editors,
+                  ),
               },
           },
           ...model.undo_stack,

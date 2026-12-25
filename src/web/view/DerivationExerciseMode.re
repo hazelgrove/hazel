@@ -81,8 +81,8 @@ module Model = {
       (
         ~instructor_mode,
         ~scratch_mode=false,
+        ~trees: list('a),
         pos: DerivationExercise.pos,
-        model: t,
       )
       : bool =>
     /* In the unified scratch/derivation mode, all positions are freely
@@ -94,7 +94,7 @@ module Model = {
       switch (pos) {
       | Prelude => instructor_mode
       | Setup => true
-      | Trees(i, Value) when i + 1 == List.length(model.editors.trees) => instructor_mode
+      | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
       | Trees(_) => true
       };
     };
@@ -119,6 +119,34 @@ module Model = {
     {
       ...of_spec(~settings, ~instructor_mode, saved),
       spec,
+    };
+  };
+
+  /* What a student's export holds of saved work: the cells a student can edit,
+     and all else as the exercise has it. */
+  let students_part =
+      (saved: persistent, ~spec: DerivationExercise.spec): persistent => {
+    let own = DerivationExercise.map(spec, PersistentZipper.persist);
+    let cells =
+      DerivationExercise.mapi(saved, (pos, cell) =>
+        if (is_editable(~instructor_mode=false, ~trees=saved.trees, pos)) {
+          cell;
+        } else {
+          let selection: DerivationExercise.pos =
+            switch (pos) {
+            /* the goal: a student may have added trees before it */
+            | Trees(_, path) => Trees(List.length(own.trees) - 1, path)
+            | Prelude
+            | Setup => pos
+            };
+          DerivationExercise.main_editor_of_state(~selection, own);
+        }
+      );
+    {
+      ...own,
+      prelude: cells.prelude,
+      setup: cells.setup,
+      trees: cells.trees,
     };
   };
 
@@ -298,7 +326,12 @@ module Update = {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
         let editable =
-          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model);
+          Model.is_editable(
+            pos,
+            ~instructor_mode,
+            ~scratch_mode,
+            ~trees=model.editors.trees,
+          );
         switch (cell_action) {
         | MainEditor(action) when editable =>
           let editor =

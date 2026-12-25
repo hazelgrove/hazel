@@ -71,11 +71,7 @@ module Store = {
   };
 
   let save = (~autosave=false, m: Model.t): unit => {
-    Editors.Store.save(
-      ~autosave,
-      ~instructor_mode=m.globals.settings.instructor_mode,
-      m.editors,
-    );
+    Editors.Store.save(~autosave, m.editors);
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
   };

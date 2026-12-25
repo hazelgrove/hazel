@@ -96,13 +96,15 @@ let leaving_saves =
     check(bool, "the edit is stored", true, marked(exported(part)));
   });
 
+let exercise_after = i =>
+  exercise((i + 1) % List.length(ExerciseSettings.exercises));
+
 let leaving_an_exercise = kind => {
   let i = index_of_kind(kind);
-  let next = (i + 1) % List.length(ExerciseSettings.exercises);
   leaving_saves(
     ~mode=Exercises,
     ~enter=[exercise(i), answer(kind)],
-    ~leave=exercise(next),
+    ~leave=exercise_after(i),
     all =>
     all.exercise
   );
@@ -189,32 +191,41 @@ let export_saves_the_page =
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
+let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
+  switch (m.current.editors) {
+  | Scratch(m) => m
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("not in Scratch")
+  };
+
+let conversation = (m: History.Model.t): Agent.Model.t => {
+  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+  switch (List.nth_exn(scratchpads, current).kind) {
+  | Code({ agent, _ }) => agent
+  | Drv(_) => fail("a derivation slide has no conversation")
+  };
+};
+
+/* The mark, added to the conversation on screen */
+let say = (m: History.Model.t): History.Model.t => {
+  let chat_id = conversation(m).chat_system.current;
+  run(
+    m,
+    Editors(
+      Scratch(
+        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
+      ),
+    ),
+  );
+};
+
 /* Hiding the tab journals the page, but what is read back later (by an export,
    or on returning to a mode) is the store. */
 let hidden_tab_then_export =
   with_clean_store(() => {
-    let m = open_in(Scratch);
-    let chat_id =
-      switch (m.current.editors) {
-      | Scratch({ scratchpads, current }) =>
-        switch (List.nth_exn(scratchpads, current).kind) {
-        | Code({ agent, _ }) => agent.chat_system.current
-        | Drv(_) => fail("a derivation slide has no conversation")
-        }
-      | Documentation(_)
-      | Tutorial(_)
-      | Exercises(_)
-      | Config(_) => fail("not in Scratch")
-      };
-    let m =
-      run(
-        m,
-        Editors(
-          Scratch(
-            AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
-          ),
-        ),
-      );
+    let m = say(open_in(Scratch));
     HazelDB.kv_journal(() => Page.Store.save(m.current));
     Page.Store.save(m.current);
     check(
@@ -264,53 +275,82 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
-let code_exercise_stored = () =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code))
+let stored_exercise = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
   |> Option.value(~default="");
 
+/* An edit to each part of an exercise that only an instructor can edit. */
+let instructor_edits = () => {
+  let in_code = (pos): list(Page.Update.t) => [
+    MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
+    paste,
+  ];
+  let in_derivation = (pos): list(Page.Update.t) => [
+    MakeActive(Exercises(Derivation(InCell(pos, MainEditor)))),
+    paste,
+  ];
+  let goal =
+    switch (
+      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
+    ) {
+    | Derivation(spec) =>
+      DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
+    | Code(_)
+    | Theorem(_) => fail("not a derivation exercise")
+    };
+  let code = (a): list(Page.Update.t) => [
+    Editors(Exercises(Exercise(Instructor(a)))),
+  ];
+  let derivation = (a): list(Page.Update.t) => [
+    Editors(Exercises(Derivation(Instructor(a)))),
+  ];
+  [
+    ("prelude", `Code, in_code(Prelude)),
+    ("solution", `Code, in_code(CorrectImpl)),
+    ("hidden tests", `Code, in_code(HiddenTests)),
+    ("mutant", `Code, in_code(HiddenBugs(0))),
+    ("title", `Code, code(UpdateTitle(mark))),
+    ("prompt", `Code, code(UpdatePrompt(mark))),
+    ("derivation's prelude", `Derivation, in_derivation(Prelude)),
+    ("derivation's goal", `Derivation, in_derivation(goal)),
+    ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
+  ];
+};
+
 /* Passing through an exercise with instructor mode off keeps the instructor's
    edits to it, which a student's export does not hold. */
 let instructor_edits_survive_student_mode =
-  with_clean_store(() => {
-    let i = index_of_kind(`Code);
-    let cells: list(CodeExercise.pos) = [Prelude, CorrectImpl, HiddenTests];
+  with_clean_store(() =>
     List.iter(
-      cells,
-      ~f=pos => {
+      instructor_edits(),
+      ~f=((name, kind, edit)) => {
         HazelDB.kv_clear();
+        let i = index_of_kind(kind);
+        let pass_through = [exercise(i), exercise_after(i)];
+        let check = (what, expected, text) =>
+          check(bool, name ++ " " ++ what, expected, marked(text));
         let m =
           run_all(
             open_in(Exercises) |> instructor_mode(true),
-            [
-              exercise(i),
-              MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
-              paste,
-              exercise(i + 1),
-            ],
+            [exercise(i)] @ edit @ pass_through,
           );
         let _: History.Model.t =
-          run_all(
-            m |> instructor_mode(false),
-            [exercise(i), exercise(i + 1)],
-          );
-        check(bool, "stored", true, marked(code_exercise_stored()));
-        let exported_to_student =
-          ExercisesMode.Store.export(
-            ~settings=Language.CoreSettings.on,
-            ~instructor_mode=false,
-          );
-        check(bool, "not exported", false, marked(exported_to_student));
+          run_all(m |> instructor_mode(false), pass_through);
+        check("stored", true, stored_exercise(kind));
+        let export =
+          ExercisesMode.Store.export(~settings=Language.CoreSettings.on);
+        check("not in a student's", false, export(~instructor_mode=false));
+        check("in an instructor's", true, export(~instructor_mode=true));
         /* and after a reload, instructor mode shows it */
         let m = History.Model.load() |> instructor_mode(true);
-        let _: History.Model.t =
-          run_all(m, [exercise(i), exercise(i + 1)]);
-        check(bool, "still stored", true, marked(code_exercise_stored()));
+        let _: History.Model.t = run_all(m, pass_through);
+        check("still stored", true, stored_exercise(kind));
       },
-    );
-  });
+    )
+  );
 
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
@@ -520,6 +560,107 @@ let share_link_keeps_the_text_at_its_conversation_key =
     );
   });
 
+/* Answers the browser's prompts in turn. */
+let answering = (answers: list(string), f) => {
+  let left = ref(answers);
+  let prompt = (_, _) =>
+    switch (left^) {
+    | [] => fail("asked once more than expected")
+    | [answer, ...rest] =>
+      left := rest;
+      Js_of_ocaml.Js.some(Js_of_ocaml.Js.string(answer));
+    };
+  FakePage.with_props(
+    FakePage.window,
+    [
+      (
+        "prompt",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(prompt)),
+      ),
+    ],
+    f,
+  );
+};
+
+/* A new name must not only differ from the others: the slide list, and each
+   conversation, is stored under a key that a slide could be called. */
+let slide_names_keep_the_keys_apart =
+  with_clean_store(() => {
+    let rename: Page.Update.t = Editors(Scratch(RenameSlide));
+    let add: Page.Update.t = Editors(Scratch(AddSlide));
+    let m = run_all(open_in(Scratch), [add]);
+    let m =
+      answering(["_meta", "Scratchpad 1:agent", "Mine"], () =>
+        run(m, rename)
+      );
+    Page.Store.save(m.current);
+    check(
+      list(string),
+      "the names asked for again, and all slides after a reload",
+      ["Scratchpad 1", "Mine"],
+      ScratchMode.Model.scratchpad_names(scratchpads(History.Model.load())),
+    );
+    /* A name given by number is new in the same way. */
+    let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
+    check(
+      list(string),
+      "the number whose conversation has a slide's key is passed over",
+      ["Scratchpad 1", "Scratchpad 2:agent", "Scratchpad 3"],
+      ScratchMode.Model.scratchpad_names(scratchpads(run(m, add))),
+    );
+  });
+
+/* As while the model speaks. */
+let busy = (m: History.Model.t): History.Model.t => {
+  let agent = conversation(m);
+  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+  let on_screen = List.nth_exn(scratchpads, current);
+  let on_screen =
+    switch (on_screen.kind) {
+    | Code({ editor, _ }) => {
+        ...on_screen,
+        kind:
+          Code({
+            editor,
+            agent: {
+              ...agent,
+              awaiting_response: Some(agent.chat_system.current),
+            },
+          }),
+      }
+    | Drv(_) => on_screen
+    };
+  {
+    ...m,
+    current: {
+      ...m.current,
+      editors:
+        Scratch({
+          current,
+          scratchpads: Util.ListUtil.put_nth(current, on_screen, scratchpads),
+        }),
+    },
+  };
+};
+
+/* While a conversation goes on, autosave stores it only every 10 s; leaving
+   the slide, after which autosave no longer sees it, stores all of it. */
+let leaving_a_busy_conversation =
+  with_clean_store(() => {
+    let stored = () =>
+      HazelDB.kv_get(
+        ScratchMode.Persist.agent_key("scratch", "Scratchpad 1"),
+      )
+      |> Option.exists(~f=marked);
+    let m = open_in(Scratch) |> busy;
+    Page.Store.save(m.current);
+    let m = say(m);
+    Page.Store.save(~autosave=true, m.current);
+    check(bool, "left to a later autosave", false, stored());
+    let _: History.Model.t = run(m, Editors(Scratch(AddSlide)));
+    check(bool, "stored on leaving", true, stored());
+  });
+
 let mode_menu_value = (m: History.Model.t): option(string) => {
   let menu =
     Editors.View.top_bar(
@@ -553,6 +694,321 @@ let mode_menu_follows_undo =
       mode_menu_value(run(m, undo)),
     );
   });
+
+/* The law: whatever one does, a slide, lesson or exercise that is off screen is
+   stored with the text last seen in it, as of the point in the undo history
+   that one is at. */
+module Law = {
+  type place =
+    | Slide(string, string) // by key prefix and name
+    | Lesson(int)
+    | Exercise(int);
+
+  /* `GoTo` stays in the mode. What does not apply is passed over: undo with
+     nothing to undo, or going to where one is. */
+  [@deriving show({ with_path: false })]
+  type step =
+    | Edit
+    | GoTo(int)
+    | Undo
+    | Redo
+    | Save
+    | Add(ScratchMode.Update.new_slide_kind)
+    | GoToMode(EditorMode.t);
+
+  /* Often enough an edit, a move, undo, another move and redo, which needs the
+     slides to be few. */
+  let steps = {
+    open QCheck.Gen;
+    let step =
+      oneof_weighted([
+        (6, return(Edit)),
+        (6, map(i => GoTo(i), int_bound(2))),
+        (6, return(Undo)),
+        (4, return(Redo)),
+        (1, return(Save)),
+        (
+          2,
+          map(
+            kind => Add(kind),
+            oneof_list(ScratchMode.Update.[NewCode, NewDrv]),
+          ),
+        ),
+        (
+          2,
+          map(
+            (mode: EditorMode.t) => GoToMode(mode),
+            oneof_list(
+              EditorMode.[Scratch, Documentation, Tutorial, Exercises],
+            ),
+          ),
+        ),
+      ]);
+    QCheck.make(
+      ~print=QCheck.Print.list(show_step),
+      ~shrink=QCheck.Shrink.list,
+      list_size(int_range(1, 25), step),
+    );
+  };
+
+  let settings = Language.CoreSettings.on;
+
+  /* One exercise of each kind */
+  let exercises =
+    lazy(List.map([`Code, `Derivation, `Theorem], ~f=index_of_kind));
+
+  let key = place =>
+    switch (place) {
+    | Slide(prefix, name) => ScratchMode.Persist.slide_key(prefix, name)
+    | Lesson(i) =>
+      Store.key_to_string(
+        Tutorial(List.nth_exn(TutorialSettings.lessons, i).id),
+      )
+    | Exercise(i) =>
+      Store.key_to_string(
+        Exercise(
+          ExercisesMode.Model.id_of_spec(
+            List.nth_exn(ExerciseSettings.exercises, i),
+          ),
+        ),
+      )
+    };
+
+  let slide_text = (slide: ScratchMode.Scratchpad.t) =>
+    switch (slide.kind) {
+    | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+    | Drv(m) => DerivationExerciseMode.Model.persist(m).setup.backup_text
+    };
+  let lesson_text = (m: TutorialMode.Model.t) =>
+    Haz3lcore.PersistentZipper.to_string(m.editors.your_impl.state.zipper);
+  let exercise_text = (e: ExercisesMode.Model.persistent_exercise) =>
+    switch (e) {
+    | PCode({ editors, _ }) =>
+      List.Assoc.find_exn(editors, CodeExercise.YourImpl, ~equal=Poly.equal).
+        backup_text
+    | PDerivation({ setup, _ }) => setup.backup_text
+    | PTheorem({ lemmas, _ }) => lemmas.editor.zipper.backup_text
+    };
+
+  let load = place =>
+    switch (place) {
+    | Slide(prefix, name) =>
+      ScratchMode.Persist.load_scratchpad(~settings, prefix, name)
+      |> slide_text
+    | Lesson(i) =>
+      let lesson = List.nth_exn(TutorialSettings.lessons, i);
+      TutorialsMode.Store.load_exercise(lesson.id, ~default=() => [])
+      |> TutorialMode.Model.unpersist(
+           ~settings,
+           ~instructor_mode=false,
+           _,
+           Lazy.force(lesson.spec),
+         )
+      |> lesson_text;
+    | Exercise(i) =>
+      let spec = List.nth_exn(ExerciseSettings.exercises, i);
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        ExercisesMode.Model.id_of_spec(spec),
+        spec,
+        ~instructor_mode=false,
+      )
+      |> exercise_text;
+    };
+
+  /* The text one would find on returning to `place`. Kept by what is stored,
+     as reading it takes long and most steps change little. */
+  let texts = Hashtbl.create((module String));
+  let stored = (place): string => {
+    let data = HazelDB.kv_get(key(place)) |> Option.value(~default="");
+    Hashtbl.find_or_add(texts, key(place) ++ " " ++ data, ~default=() =>
+      load(place)
+    );
+  };
+
+  let slide_on_screen =
+      (prefix, { scratchpads, current }: ScratchMode.Model.t) => {
+    let slide = List.nth_exn(scratchpads, current);
+    (Slide(prefix, slide.name), slide_text(slide));
+  };
+  let on_screen = (m: History.Model.t): (place, string) =>
+    switch (m.current.editors) {
+    | Scratch(m) => slide_on_screen("scratch", m)
+    | Documentation(m) => slide_on_screen("doc", m)
+    | Tutorial(m) => (
+        Lesson(m.current),
+        lesson_text(TutorialsMode.Model.get_current(m)),
+      )
+    | Exercises(m) => (
+        Exercise(m.current),
+        ExercisesMode.Model.(get_current(m) |> persist_exercise)
+        |> exercise_text,
+      )
+    | Config(_) => fail("the law does not go to Configuration")
+    };
+
+  /* The cell of what is on screen whose text the law reads */
+  let cell = (m: History.Model.t): Page.Update.t => {
+    let of_slide =
+        ({ scratchpads, current }: ScratchMode.Model.t): Page.Update.t =>
+      switch (List.nth_exn(scratchpads, current).kind) {
+      | Code(_) => MakeActive(Scratch(Cell(MainEditor)))
+      | Drv(_) => MakeActive(Scratch(Drv(InCell(Setup, MainEditor))))
+      };
+    switch (m.current.editors) {
+    | Scratch(m)
+    | Documentation(m) => of_slide(m)
+    | Tutorial(_) => lesson_cell
+    | Exercises(m) => answer(kind_of(ExercisesMode.Model.get_current(m)))
+    | Config(_) => config_cell
+    };
+  };
+
+  /* The page, with the text last seen in each place: now, and at each entry of
+     the page's undo and redo stacks. */
+  type seen = list((place, string));
+  type t = {
+    page: History.Model.t,
+    seen,
+    undo: list(seen),
+    redo: list(seen),
+  };
+
+  let start = () => {
+    HazelDB.kv_clear();
+    let places =
+      [Slide("scratch", "Scratchpad 1")]
+      @ List.map(List.take(snd(Editors.Store.doc_defaults()), 3), ~f=name =>
+          Slide("doc", name)
+        )
+      @ List.init(3, ~f=i => Lesson(i))
+      @ List.map(Lazy.force(exercises), ~f=i => Exercise(i));
+    let seen = List.map(places, ~f=place => (place, stored(place)));
+    {
+      page: open_in(Documentation),
+      seen,
+      undo: [],
+      redo: [],
+    };
+  };
+
+  let act = (t: t, action): t => {
+    let page = run(t.page, action);
+    let (place, text) = on_screen(page);
+    let seen = List.Assoc.add(t.seen, place, text, ~equal=Poly.equal);
+    let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
+    {
+      page,
+      seen,
+      undo: historic ? [t.seen, ...t.undo] : t.undo,
+      redo: historic ? [] : t.redo,
+    };
+  };
+
+  let take = (t: t, step): t =>
+    switch (step) {
+    | Edit => act(act(t, cell(t.page)), paste)
+    | Undo =>
+      switch (t.undo) {
+      | [] => t
+      | [seen, ...rest] => {
+          page: run(t.page, undo),
+          seen,
+          undo: rest,
+          redo: [t.seen, ...t.redo],
+        }
+      }
+    | Redo =>
+      switch (t.redo) {
+      | [] => t
+      | [seen, ...rest] => {
+          page: run(t.page, redo),
+          seen,
+          undo: [t.seen, ...t.undo],
+          redo: rest,
+        }
+      }
+    | Save => act(t, Save)
+    | GoTo(i) =>
+      switch (t.page.current.editors) {
+      | Scratch({ scratchpads, _ }) =>
+        act(t, slide(i % List.length(scratchpads)))
+      | Documentation(_) => act(t, slide(i))
+      | Tutorial(_) => act(t, lesson(i))
+      | Exercises(_) =>
+        act(t, exercise(List.nth_exn(Lazy.force(exercises), i)))
+      | Config(_) => t
+      }
+    | Add(kind) =>
+      switch (t.page.current.editors) {
+      | Scratch(_) =>
+        act(
+          t,
+          Editors(
+            Scratch(
+              switch (kind) {
+              | NewCode => AddSlide
+              | NewDrv => AddDrvSlide
+              },
+            ),
+          ),
+        )
+      /* there a prompt asks for the name */
+      | Documentation(_)
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => t
+      }
+    | GoToMode(mode) =>
+      String.equal(
+        Editors.Model.mode_string(t.page.current.editors),
+        EditorMode.show(mode),
+      )
+        ? t : act(t, switch_mode(mode))
+    };
+
+  let check = ({ page, seen, _ }: t) => {
+    let (here, text) = on_screen(page);
+    List.iter(
+      seen,
+      ~f=((place, last_seen)) => {
+        let found = Poly.equal(place, here) ? text : stored(place);
+        if (!String.equal(found, last_seen)) {
+          QCheck.Test.fail_reportf(
+            "%s\nlast seen: %S\nfound: %S",
+            key(place),
+            last_seen,
+            found,
+          );
+        };
+      },
+    );
+  };
+
+  let holds = steps => {
+    let _: t =
+      List.fold(
+        steps,
+        ~init=start(),
+        ~f=(t, step) => {
+          let t = take(t, step);
+          check(t);
+          t;
+        },
+      );
+    HazelDB.kv_clear();
+    true;
+  };
+
+  let tests =
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=200,
+      "what is off screen is stored as last seen",
+      steps,
+      holds,
+    );
+};
 
 let quick = (name, f) => test_case(name, `Quick, f);
 
@@ -660,6 +1116,12 @@ let tests = (
       "a share link keeps the text at its conversation's key",
       share_link_keeps_the_text_at_its_conversation_key,
     ),
+    quick(
+      "slide names keep the store's keys apart",
+      slide_names_keep_the_keys_apart,
+    ),
+    quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
-  ],
+  ]
+  @ Law.tests,
 );
