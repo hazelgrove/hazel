@@ -32,9 +32,13 @@ module Model = {
     syntax: CachedSyntax.init(zipper),
   };
 
-  /* A copy whose pieces have fresh ids; see Zipper.refresh_ids. */
+  /* A copy to live beside the original: its pieces have fresh ids, and a
+     completion that was not accepted stays behind. */
   let refresh_ids = (model: t): t =>
-    mk(Zipper.refresh_ids(model.state.zipper), ~root=model.root);
+    mk(
+      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      ~root=model.root,
+    );
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {

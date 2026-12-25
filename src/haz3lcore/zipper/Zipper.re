@@ -314,17 +314,10 @@ let destroy_selection: t => t = z =>
 
 /* A copy of z with a fresh id for every piece, for content that will live
    alongside the original (ids must be unique across a slide's editors).
-   Transient completion buffers are cleared before zipping so unaccepted
-   suggestions are not baked into the copy. The caret moves to the start;
-   manual probes follow their pieces' new ids, and the derived refractor
-   state is reset to be recomputed. */
+   The caret moves to the start; manual probes follow their pieces' new ids,
+   and the derived refractor state is reset to be recomputed. A selection
+   buffer is copied as content: see Editor.Model.refresh_ids. */
 let refresh_ids = (z: t): t => {
-  let z =
-    switch (z.selection.mode) {
-    | Buffer(Unparsed) => clear_unparsed_buffer(z)
-    | Buffer(Parsed) => z |> destroy_selection |> regrout(Left)
-    | Normal => z
-    };
   let (seg, fresh) = Segment.IDs.replace(zip(z));
   let manuals =
     List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
