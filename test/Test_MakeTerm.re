@@ -175,13 +175,21 @@ let semantic_parses_share_bound = () => {
   );
   check(
     bool,
-    "complete semantic parses share MakeTerm.t with go",
+    "complete semantic parses share MakeTerm.t with go and keep physical sharing",
     true,
-    List.for_all2_exn(small_zips, first_pass, ~f=(z, r) =>
-      phys_equal(
-        r,
-        Haz3lcore.MakeTerm.go(Haz3lcore.MakeTerm.semantic_source(z)),
-      )
+    List.for_all2_exn(
+      small_zips,
+      first_pass,
+      ~f=(z, r) => {
+        let (r', comp) =
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+        phys_equal(r, r')
+        && phys_equal(comp.completed, comp.source)
+        && phys_equal(
+             r,
+             Haz3lcore.MakeTerm.go(Haz3lcore.MakeTerm.semantic_source(z)),
+           );
+      },
     ),
   );
   /* Large zippers (>1000 pieces): "(0 + 1 + ... + 399)" has >1500 pieces,

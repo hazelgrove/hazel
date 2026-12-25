@@ -2095,39 +2095,44 @@ let go_impl =
    so only a few large ones are kept. Many small ones are asked for at once:
    the code blocks of a lesson at every draw, an exercise's cells at every key.
    Shared by go and the semantic-parse tables so all whole-program caches obey
-   the same bound. */
+   the same bound. Both caches are checked before calling is_large, so a hit
+   never walks the key to measure its size. */
 let large_piece_limit = 1000;
 
-let memo_by_size = (~is_large: 'a => bool, f: 'a => 'b): ('a => 'b) => {
-  let memo = (~bound) =>
-    Core.Memo.general(
-      ~hashable=Core.Hashtbl.Hashable.poly,
-      ~cache_size_bound=bound,
-      f,
-    );
-  let small = memo(~bound=64);
-  let large = memo(~bound=8);
-  x => (is_large(x) ? large : small)(x);
+let hash_queue_insert = (q, ~bound, k, v) => {
+  while (Core.Hash_queue.length(q) >= bound) {
+    ignore(Core.Hash_queue.dequeue_front(q));
+  };
+  ignore(Core.Hash_queue.enqueue_back(q, k, v));
+};
+
+let make_lru = () => Core.Hash_queue.create(Core.Hashtbl.Hashable.poly);
+
+let memo_by_size = (~is_large: 'a => bool, f: 'a => 'b): ('a => (bool, 'b)) => {
+  let small = make_lru();
+  let large = make_lru();
+  x =>
+    switch (Core.Hash_queue.lookup_and_move_to_back(small, x)) {
+    | Some(v) => (false, v)
+    | None =>
+      switch (Core.Hash_queue.lookup_and_move_to_back(large, x)) {
+      | Some(v) => (true, v)
+      | None =>
+        let v = f(x);
+        let big = is_large(x);
+        hash_queue_insert(big ? large : small, ~bound=big ? 8 : 64, x, v);
+        (big, v);
+      }
+    };
 };
 
 let is_large_seg = Segment.has_more_pieces(~than=large_piece_limit);
 
-let is_large_zipper = (z: Zipper.t): bool => {
-  let left = (budget, seg) =>
-    budget < 0 ? budget : Segment.pieces_left(~budget, seg);
-  let left_sibs = (budget, (l, r)) => left(left(budget, l), r);
-  let left_gen = (budget, (anc: Ancestor.t, sibs)) => {
-    let (lc, rc) = anc.children;
-    let budget = List.fold_left(~f=left, ~init=budget - 1, lc);
-    let budget = List.fold_left(~f=left, ~init=budget, rc);
-    left_sibs(budget, sibs);
-  };
-  let budget = left(large_piece_limit, z.selection.content);
-  let budget = left_sibs(budget, z.relatives.siblings);
-  List.fold_left(~f=left_gen, ~init=budget, z.relatives.ancestors) < 0;
+let go = {
+  let memo =
+    memo_by_size(~is_large=is_large_seg, go_impl(~masks=Id.Map.empty));
+  seg => snd(memo(seg));
 };
-
-let go = memo_by_size(~is_large=is_large_seg, go_impl(~masks=Id.Map.empty));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -2229,16 +2234,24 @@ let of_semantic_source =
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
+         the original seg when structurally equal preserves physical sharing
+         with the zipper so memo lookups compare in O(spine) on caret moves
+         instead of deep-comparing every tile, and avoids retaining a copy. */
+      let completed =
+        List.is_empty(result.insertions)
+        && Id.Map.is_empty(masks)
+        && Poly.equal(result.completed_seg, seg)
+          ? seg : result.completed_seg;
       /* When completion found no missing shards, reuse go's parse rather than
          building and retaining a second copy of the same whole-program parse. */
       let parsed =
-        Id.Map.is_empty(masks)
-          ? go(result.completed_seg) : go_impl(~masks, result.completed_seg);
+        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
       (
         parsed,
         {
           source: seg,
-          completed: result.completed_seg,
+          completed,
         },
       );
     },
@@ -2250,19 +2263,28 @@ let of_semantic_source =
    only saves a repeat semantic_source on an equal zipper; the caret-move
    win comes from of_semantic_source. Uses the same small/large bound as
    go and of_semantic_source so large zippers do not keep evicted parses
-   alive. */
+   alive, taking the size classification from of_semantic_source instead of
+   walking the zipper again. */
 let from_zip_for_sem_with_completion = {
-  let memo =
-    memo_by_size(~is_large=is_large_zipper, (z: Zipper.t) =>
-      of_semantic_source(semantic_source(z))
-    );
+  let small = make_lru();
+  let large = make_lru();
   (z: Zipper.t, ~root: Sort.t) => {
     /* Semantic terms come from the canonical completion of the visible
      * segment (caret-independent, provenance-recorded), replacing the
      * old caret-sensitive missing-shard dump. The ~root parameter matches the
      * dev signature; completion is invoked at Exp. */
     let _ = root;
-    memo(z);
+    switch (Core.Hash_queue.lookup_and_move_to_back(small, z)) {
+    | Some(v) => v
+    | None =>
+      switch (Core.Hash_queue.lookup_and_move_to_back(large, z)) {
+      | Some(v) => v
+      | None =>
+        let (big, v) = of_semantic_source(semantic_source(z));
+        hash_queue_insert(big ? large : small, ~bound=big ? 8 : 64, z, v);
+        v;
+      }
+    };
   };
 };
 

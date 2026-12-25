@@ -400,6 +400,84 @@ let key_nodes_test = () => {
   );
 };
 
+/* Count V8 function calls in this bundle during RUN (same Inspector probe
+   bench/perf_work.re uses). */
+let count_v8_calls = (run: unit => unit): int => {
+  open Js_of_ocaml;
+  let counter =
+    Js.Unsafe.pure_js_expr(
+      {|(function(run) {
+        const session = new (require("node:inspector").Session)();
+        session.connect();
+        function post(method, params) {
+          let response;
+          session.post("Profiler." + method, params || {}, function(error, data) {
+            response = {error, data};
+          });
+          if (!response || response.error) throw new Error("Inspector failed: " + method);
+          return response.data;
+        }
+        try {
+          post("enable");
+          post("startPreciseCoverage", {callCount:true, detailed:false});
+          run();
+          const scripts = post("takePreciseCoverage").result;
+          post("stopPreciseCoverage");
+          const url = require("node:url").pathToFileURL(require("node:fs").realpathSync(__filename)).href;
+          const bundle = scripts.find(s => s.url === url);
+          return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
+        } finally {
+          session.disconnect();
+        }
+      })|},
+    );
+  Js.Unsafe.fun_call(counter, [|Js.Unsafe.inject(Js.wrap_callback(run))|]);
+};
+
+/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
+   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
+   must hit its caches without walking or deep-comparing the unchanged list,
+   so call count does not grow between n = 50 (<1000 pieces) and n = 500
+   (>1000 pieces). */
+let caret_move_maketerm_test = () => {
+  let calls_for = (n: int): int => {
+    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+    let z = EditorWork.zipper_of(text);
+    ignore(
+      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
+    );
+    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
+    let moved =
+      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
+    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
+    let calls =
+      count_v8_calls(() => {
+        ignore(
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
+            moved,
+            ~root=Exp,
+          ),
+        );
+        ignore(Haz3lcore.MakeTerm.go(seg));
+      });
+    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
+    calls;
+  };
+  let small = calls_for(50);
+  let large = calls_for(500);
+  check(bool, "V8 call counter saw calls", true, small > 0);
+  check(
+    bool,
+    Printf.sprintf(
+      "n=500 (%d calls) stays near n=50 (%d calls)",
+      large,
+      small,
+    ),
+    true,
+    large <= small * 2,
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -415,6 +493,11 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
+    ),
+    test_case(
+      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
+      `Quick,
+      caret_move_maketerm_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

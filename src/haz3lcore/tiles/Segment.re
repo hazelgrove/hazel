@@ -1469,33 +1469,24 @@ let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
   map_deep(level([]), seg);
 };
 
-/* How many pieces of BUDGET remain after counting SEG, its tiles' children
-   and its projectors' syntax included. Stops as soon as the count goes
-   negative. */
-let rec pieces_left = (~budget: int, seg: t): int =>
-  switch (seg) {
-  | [p, ...rest] when budget >= 0 =>
-    pieces_left(~budget=piece_left(budget - 1, p), rest)
-  | [_, ..._]
-  | [] => budget
-  }
-and piece_left = (n: int, p: Piece.t): int =>
-  switch (p) {
-  | Tile({ children, _ }) =>
-    List.fold_left(
-      ~f=(budget, seg) => pieces_left(~budget, seg),
-      ~init=n,
-      children,
-    )
-  | Projector({ syntax, _ }) => piece_left(n, syntax)
-  | Grout(_)
-  | Secondary(_) => n
-  };
-
 /* Whether a segment has more than THAN pieces, its tiles' children and its
    projectors' syntax included. Stops counting there. */
-let has_more_pieces = (~than: int, seg: t): bool =>
-  pieces_left(~budget=than, seg) < 0;
+let has_more_pieces = (~than: int, seg: t): bool => {
+  let rec left = (n: int, seg: t): int =>
+    switch (seg) {
+    | [p, ...rest] when n >= 0 => left(left_after(n - 1, p), rest)
+    | [_, ..._]
+    | [] => n
+    }
+  and left_after = (n: int, p: Piece.t): int =>
+    switch (p) {
+    | Tile({ children, _ }) => List.fold_left(~f=left, ~init=n, children)
+    | Projector({ syntax, _ }) => left_after(n, syntax)
+    | Grout(_)
+    | Secondary(_) => n
+    };
+  left(than, seg) < 0;
+};
 
 /* Deep search for the piece with the given id: its containing segment,
    its index within that segment, and the piece itself */

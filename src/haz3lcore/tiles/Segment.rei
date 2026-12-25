@@ -87,7 +87,6 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
-let pieces_left: (~budget: int, t) => int;
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
