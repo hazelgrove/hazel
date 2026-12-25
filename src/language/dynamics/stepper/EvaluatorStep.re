@@ -310,6 +310,7 @@ module Decompose = {
             (
               Poly.equal(s.kind, CompleteFilter)
               || Poly.equal(s.kind, RemoveExplicitNonlabel)
+              || Poly.equal(s.kind, AscriptionAp)
             )
             && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
