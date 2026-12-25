@@ -379,17 +379,20 @@ let read_file = (path: string): string => {
 
 /* Every program in hazel-programs, the docs slides among them: from the
    repository root, or from _build/default/test, where dune runs the
-   tests. A program that does not parse is reported, not passed over. */
-let corpus_test = () => {
+   tests. A program that does not parse is reported, not passed over. All of
+   them take over 30 s of processor time, so the quick run takes one of every
+   [every]. */
+let corpus_test = (~every: int, ()) => {
   let files =
     ["hazel-programs", "../../../hazel-programs"]
     |> List.find(~f=Stdlib.Sys.file_exists)
     |> Option.value_map(~default=[], ~f=find_hz)
     |> List.sort(~compare=String.compare);
+  let checked = List.filteri(files, ~f=(i, _) => i % every == 0);
   let source_secondary = ref(0);
   let unparsed = ref([]);
   let failures =
-    List.filter_map(files, ~f=path =>
+    List.filter_map(checked, ~f=path =>
       switch (parse(read_file(path))) {
       | None =>
         unparsed := [Filename.basename(path), ...unparsed^];
@@ -457,9 +460,14 @@ let tests = (
   [
     test_case("no elaborated node keeps secondary", `Quick, forms_test),
     test_case(
-      "no elaborated node keeps secondary, over hazel-programs",
+      "no elaborated node keeps secondary, over some of hazel-programs",
       `Quick,
-      corpus_test,
+      corpus_test(~every=8),
+    ),
+    test_case(
+      "no elaborated node keeps secondary, over hazel-programs",
+      `Slow,
+      corpus_test(~every=1),
     ),
     no_secondary_case(
       "nor the variants of a sum type",
