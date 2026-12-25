@@ -12,29 +12,17 @@ let step_kind =
 /* The kinds of the steps the stepper takes on `s`, in order, always taking
    the first available step. */
 let step_kinds = (s: string): list(Transition.step_kind) => {
-  let rec go = (fuel, exp) =>
-    if (fuel == 0) {
-      [];
-    } else {
-      switch (
-        EvaluatorStep.get_status(
-          ~settings=CoreSettings.on,
-          exp,
-          Environment.empty,
-        )
-      ) {
-      | AutoStep(step)
-      | AvailableSteps([step, ..._]) => [
-          EvaluatorStep.get_step_kind(step),
-          ...switch (EvaluatorStep.take_step(step)) {
-             | Some(exp) => go(fuel - 1, exp)
-             | None => []
-             },
-        ]
-      | AvailableSteps([]) => []
-      };
-    };
-  go(200, elaborate(parse_exp(s)));
+  let kinds = ref([]);
+  let _ =
+    Test_Stepper.step_through(
+      ~on_state=
+        (_, steps) =>
+          kinds :=
+            kinds^
+            @ List.map(~f=EvaluatorStep.get_step_kind, List.take(steps, 1)),
+      elaborate(parse_exp(s)),
+    );
+  kinds^;
 };
 
 /* Stepping `s` takes a step of exactly this kind, which the stepper shows
