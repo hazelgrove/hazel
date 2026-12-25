@@ -1306,6 +1306,14 @@ let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
   Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
 
+/* That type, if the parts of the list, whose elements are of `tys`, agree with
+   it. They need not agree with each other then: `[1, "a"]` is a list of `?` once
+   both are cast to it. */
+let carried_elem_typ =
+    (ctx: Ctx.t, elem_ty: Typ.t, tys: list(Typ.t)): option(Typ.t) =>
+  settled_elem_typ(ctx, elem_ty)
+  |> Option.filter(~f=ty => List.for_all(tys, ~f=Typ.is_consistent(ctx, ty)));
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is

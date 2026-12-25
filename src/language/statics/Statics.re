@@ -1124,8 +1124,6 @@ and uexp_to_info_map_core =
         m,
       );
     | ListLit((es, elem_ty)) =>
-      /* A value's list says what its elements were cast to. */
-      let elab_ty = settled_elem_typ(ctx, elem_ty);
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
@@ -1133,21 +1131,15 @@ and uexp_to_info_map_core =
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(
+          /* A value's list says what its elements were cast to. */
           ~empty=
-            Option.value(elab_ty, ~default=Unknown(Internal) |> Typ.temp),
+            settled_elem_typ(ctx, elem_ty)
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp),
           ctx,
           syn_tys,
         );
-      /* Elements that agree with the type a value carries need not agree with
-         each other: `[1, "a"]` is a list of `?` once both are cast to it. */
       let meet_ty =
-        switch (meet_ty, elab_ty) {
-        | (None, Some(ty))
-            when List.for_all(syn_tys, ~f=Typ.is_consistent(ctx, ty)) =>
-          Some(ty)
-        | (None, _)
-        | (Some(_), _) => meet_ty
-        };
+        Option.first_some(meet_ty, carried_elem_typ(ctx, elem_ty, syn_tys));
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
          inconsistent with `t` keep their own meet, so the marks stay on
@@ -1234,9 +1226,8 @@ and uexp_to_info_map_core =
          for all the cells of a list. A term elaborated before has its element
          type already, as a list literal does. */
       let inner_elab_syn_ty =
-        switch (settled_elem_typ(ctx, elem_ty)) {
-        | Some(ty) when Typ.is_consistent(ctx, hd.elab_syn_ty, ty) => ty
-        | Some(_)
+        switch (carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty])) {
+        | Some(ty) => ty
         | None => Typ.all_ids_temp(hd.elab_syn_ty)
         };
       let tail_ana_ty =
@@ -1292,17 +1283,10 @@ and uexp_to_info_map_core =
         );
       /* As for Cons. */
       let elem_meet =
-        switch (settled_elem_typ(ctx, elem_ty)) {
-        | Some(ty)
-            when
-              List.for_all(
-                [elem_ty1, elem_ty2],
-                ~f=Typ.is_consistent(ctx, ty),
-              ) =>
-          Some(ty)
-        | Some(_)
-        | None => elem_meet
-        };
+        Option.first_some(
+          carried_elem_typ(ctx, elem_ty, [elem_ty1, elem_ty2]),
+          elem_meet,
+        );
       let syn_ty =
         List(
           meet_syn_types(
