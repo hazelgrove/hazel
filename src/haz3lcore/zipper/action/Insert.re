@@ -368,9 +368,44 @@ let split =
     Zipper.put_down_seg(Left, [hole], halves);
   | None
   | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
-    z
-    |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
-    |> move_into_string_or_comment(char)
+    let depth = List.length(z.relatives.ancestors);
+    let z =
+      z
+      |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
+      |> move_into_string_or_comment(char);
+    /* Inserting char can pair it with a waiting closer and push a new
+     * complete ancestor around the caret, moving the scope where splitting
+     * `t` just broke a form out of Settle's rescan. Rescan that outer scope
+     * before returning so forms broken by the split can claim a later shard
+     * (e.g. typing `(` inside the first `in` of `let x=1 in )=1 in`). */
+    switch (z.relatives.ancestors) {
+    | [(a, parent_sibs), ...outer]
+        when
+          List.length(z.relatives.ancestors) > depth
+          && List.length(fst(a.shards))
+          + List.length(snd(a.shards)) == List.length(Ancestor.label(a)) =>
+      let outer_relatives =
+        Zipper.rescan({
+          ...z,
+          relatives: {
+            siblings: parent_sibs,
+            ancestors: outer,
+          },
+        }).
+          relatives;
+      {
+        ...z,
+        relatives: {
+          siblings: z.relatives.siblings,
+          ancestors: [
+            (a, outer_relatives.siblings),
+            ...outer_relatives.ancestors,
+          ],
+        },
+      };
+    | []
+    | [_, ..._] => z
+    };
   };
 };
 

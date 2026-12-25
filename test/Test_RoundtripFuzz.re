@@ -1172,6 +1172,15 @@ let split_form_regressions = {
         ~edits=left(2) @ select(Left, 8) @ [insert("(")],
         ~expected="let x = (§1 in f((?)~?)¦",
       ),
+      /* Splitting `in` with `(` pairs `(` with the orphaned `)` into an
+         ancestor before Settle rescans the outer scope; the `let` must still
+         claim the trailing `in`. */
+      split_form_case(
+        "paren inside the first in of let x=1 in )=1 in",
+        ~program="let x=1 in )=1 in",
+        ~edits=left(9) @ [insert("(")],
+        ~expected="let x=1 i(¦n )=1 in?",
+      ),
     ],
   );
 };
