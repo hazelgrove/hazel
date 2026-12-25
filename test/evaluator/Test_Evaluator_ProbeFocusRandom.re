@@ -2066,6 +2066,39 @@ let step = (s: session) => {
   };
 };
 
+/* Leave a probe on an application and change just the name of its
+   function to an unbound one. The application keeps its id and its
+   sample. The law of the pin still asks whether the call ran. */
+let break_call = (s: session) => {
+  let ed = Live.editor(live(s));
+  let callee = (sample: Sample.t) =>
+    switch (sample.frame, Statics.Map.lookup(sample.syntax_id, ed.info_map)) {
+    | (
+        Some(_),
+        Some(
+          InfoExp({
+            user_term: { term: Ap(_, { term: Var(_), _ } as f, _), _ },
+            _,
+          }),
+        ),
+      ) =>
+      Haz3lcore.Measured.find_by_id(Exp.rep_id(f), ed.syntax.measured)
+    | _ => None
+    };
+  if (Option.is_none(Live.focus(live(s)).pinned)) {
+    Option.iter(
+      sample(s, x => Option.is_some(callee(x))),
+      ~f=((_, x)) => {
+        let { last, _ }: Haz3lcore.Measured.measurement =
+          Option.value_exn(callee(x));
+        act(s, By_hand, "pin the application", Probe(Pin(call_of(x))));
+        caret(s, last.row, last.col);
+        key(s, "z");
+      },
+    );
+  };
+};
+
 let session = (~seed, ~steps, code) => {
   let { cell, _ }: Live.t = Live.load(~probe_all=seed mod 4 == 0, code);
   let s = {
@@ -2117,6 +2150,9 @@ let session = (~seed, ~steps, code) => {
         for (_ in 1 to 4) {
           step(s);
         };
+      };
+      if (seed mod 10 == 3) {
+        break_call(s);
       };
       refresh(s);
       answer(s, `Finish);

@@ -4448,6 +4448,67 @@ p(1)|},
       },
     ),
     test_case(
+      "An unfinished application still has a sample but loses its pin",
+      `Quick,
+      () => {
+        let act = Live.act(~autoprobe_mode=Off);
+        let finish = Live.finish(~autoprobe_mode=Off);
+        let probe = (row, col, t) =>
+          t
+          |> act(Move(Point(Live.point(row, col), None)))
+          |> act(Probe(ToggleManual));
+        let t =
+          Live.load(
+            ~autoprobe_mode=Off,
+            {|let double: Int -> Int = fun n ->
+  n * 2 in
+let first = double(45) in
+let last = double(100) in
+(first, last)|},
+          )
+          |> probe(1, 4)
+          |> finish;
+        let body = Entry.manual(t);
+        let second = List.nth_exn(samples_of(Live.editor(t), body), 1);
+        let call = enclosing_call(second);
+        let t =
+          t
+          |> act(Project(SampleFocus(TogglePin(call))))
+          |> probe(3, 22)
+          |> finish
+          |> act(Move(Point(Live.point(3, 17), None)))
+          |> act(Destruct(Local(Left, ByChar)));
+        check(
+          bool,
+          "still pinned while waiting",
+          true,
+          Option.is_some(Live.focus(t).pinned),
+        );
+        let t = finish(t);
+        let ed = Live.editor(t);
+        check(
+          int,
+          "doubl(100) still sampled",
+          1,
+          List.length(samples_of(ed, List.hd_exn(call))),
+        );
+        check(
+          bool,
+          "no such call",
+          true,
+          Option.is_none(Live.focus(t).pinned),
+        );
+        check(
+          string,
+          "first call visible",
+          "90",
+          Test_Evaluator_Probes.format_sample_value(
+            List.hd_exn(fst(selection(ed, ed.z, body))).value,
+          ),
+        );
+      },
+    ),
+    test_case(
       "A pin ends when an edit makes the call one that does not match",
       `Quick,
       () => {
