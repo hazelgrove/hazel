@@ -33,6 +33,8 @@ module rec Any: {
     t;
   let eq: (t, t, ~skip_hole: bool) => bool;
   let sort: t => DrvSort.t;
+  /* The names that are quoted ([$x]) anywhere in the term. */
+  let quoted_names: t => list(Var.t);
 }
 
 and Exp: {

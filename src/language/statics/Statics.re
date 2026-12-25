@@ -2327,9 +2327,9 @@ and uexp_to_info_map =
           let bound = Pat.bound_vars(p);
           let is_bound = x => List.mem(bound, x, ~equal=String.equal);
           /* Most definitions do not have the names at all, which this one walk
-             settles. It also finds the uses free_vars does not count: a
-             module's name is written as a constructor, and a derivation quotes
-             names (any derivation counts, whatever it quotes). */
+             settles. It also finds what free_vars does not count, a module's
+             name, which is written as a constructor. Any derivation counts,
+             whatever names it quotes. */
           let has_name = ref(false);
           let has_other_use = ref(false);
           let f_exp = (continue, e: Exp.t) => {

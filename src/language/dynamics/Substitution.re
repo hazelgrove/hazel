@@ -78,6 +78,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           | None => e
           }
 
+        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
         // Forms with environments: look up in new environment
         | Closure(env, e) => in_exp(env, e)
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
@@ -125,7 +127,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | DynamicErrorHole(_)
         | Deferral(_)
         | Atom(_)
-        | DrvQuote(_)
         | ListLit(_)
         | Constructor(_)
         | TypFun(_)
@@ -160,6 +161,116 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
       },
     exp,
   )
+
+/* The derivation terms that `drv` quotes by name, put in place of the names,
+ * for the evaluator (in Transition) and the stepper alike. A name that the
+ * environment does not have stays: for the stepper it can still be bound
+ * further out. */
+and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
+  let quoted =
+      (
+        type term,
+        x: Var.t,
+        ~quote: Var.t => term,
+        ~hole: DrvTermBase.type_hole => term,
+        ~term_of: Drv.Any.t => option(term),
+      )
+      : term =>
+    switch (Environment.lookup(env, x)) {
+    | None => quote(x)
+    | Some({ term: Var(y), _ }) => quote(y)
+    | Some({ term: DrvQuote(drv, _), _ }) =>
+      Option.value(term_of(drv), ~default=hole(AbbrNotDrvTerm))
+    | Some(_) => hole(AbbrNotDrvTerm)
+    };
+  Drv.Any.map_term(
+    ~f_exp=
+      (cont, e) =>
+        switch (e.term) {
+        | Quote(x) => {
+            ...e,
+            term:
+              quoted(
+                x,
+                ~quote=(x): Drv.Exp.term => Quote(x),
+                ~hole=(h): Drv.Exp.term => Hole(h),
+                ~term_of=
+                  fun
+                  | Exp({ term, _ }) => Some(term)
+                  | Pat(_)
+                  | Typ(_)
+                  | TPat(_) => None,
+              ),
+          }
+        /* No other form is a name that is quoted. */
+        | _ => cont(e)
+        },
+    ~f_pat=
+      (cont, p) =>
+        switch (p.term) {
+        | Quote(x) => {
+            ...p,
+            term:
+              quoted(
+                x,
+                ~quote=(x): Drv.Pat.term => Quote(x),
+                ~hole=(h): Drv.Pat.term => Hole(h),
+                ~term_of=
+                  fun
+                  | Pat({ term, _ }) => Some(term)
+                  | Exp(_)
+                  | Typ(_)
+                  | TPat(_) => None,
+              ),
+          }
+        /* No other form is a name that is quoted. */
+        | _ => cont(p)
+        },
+    ~f_typ=
+      (cont, t) =>
+        switch (t.term) {
+        | Quote(x) => {
+            ...t,
+            term:
+              quoted(
+                x,
+                ~quote=(x): Drv.Typ.term => Quote(x),
+                ~hole=(h): Drv.Typ.term => Hole(h),
+                ~term_of=
+                  fun
+                  | Typ({ term, _ }) => Some(term)
+                  | Exp(_)
+                  | Pat(_)
+                  | TPat(_) => None,
+              ),
+          }
+        /* No other form is a name that is quoted. */
+        | _ => cont(t)
+        },
+    ~f_tpat=
+      (cont, tp) =>
+        switch (tp.term) {
+        | Quote(x) => {
+            ...tp,
+            term:
+              quoted(
+                x,
+                ~quote=(x): Drv.TPat.term => Quote(x),
+                ~hole=(h): Drv.TPat.term => Hole(h),
+                ~term_of=
+                  fun
+                  | TPat({ term, _ }) => Some(term)
+                  | Exp(_)
+                  | Pat(_)
+                  | Typ(_) => None,
+              ),
+          }
+        /* No other form is a name that is quoted. */
+        | _ => cont(tp)
+        },
+    drv,
+  );
+}
 
 // Updates a pattern to avoid variable capture
 and in_pat =

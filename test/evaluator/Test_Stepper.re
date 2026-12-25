@@ -311,5 +311,45 @@ let tests = (
         },
       )
     }),
+    /* The steps of a `case` are not shown, so they are taken without asking. */
+    test_case(
+      "A case is matched only once its scrutinee has a value", `Quick, () =>
+      List.iter(
+        [
+          ("case 1 + 1 | x => fun y -> x end", "fun y -> 2"),
+          (
+            "case [1 + 1] | [x] => fun y -> x | _ => fun y -> 0 end",
+            "fun y -> 2",
+          ),
+          ("case (1 + 1, 2) | (x, z) => fun y -> x end", "fun y -> 2"),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(expected),
+          step_through(~on_state=(_, _) => (), elaborate(parse_exp(src))),
+        )
+      )
+    ),
+    test_case(
+      "A derivation term reads the variables that it quotes", `Quick, () =>
+      List.iter(
+        [
+          "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+          "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+        ],
+        ~f=src => {
+          let elaborated = elaborate(parse_exp(src));
+          check(
+            dhexp_typ,
+            src,
+            evaluate(elaborated),
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
   ],
 );
