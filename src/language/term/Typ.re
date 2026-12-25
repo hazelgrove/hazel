@@ -1453,6 +1453,14 @@ let bind_var =
     ~custom_statics,
   );
 
+let bind_sig_value = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
+  switch (Sig.member_of_item(item), Sig.declared_value(item)) {
+  | (Some(Val(_, typ)), Some((name, id))) =>
+    bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
+  | (Some(Val(_)), None)
+  | (Some(TypeManifest(_)) | None, _) => ctx
+  };
+
 let bind_path_root = (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t) =>
   bind_value(
     ctx,
@@ -2282,25 +2290,10 @@ and resolve_vars_in_items =
              ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
              item,
            );
-         let ctx =
-           switch (declares) {
-           | Some((name, _)) =>
-             bind_var(
-               ctx,
-               ~name,
-               ~id=IdTagged.rep_id(item),
-               ~typ=
-                 switch (Sig.member_of_item(item')) {
-                 | Some(Val(_, ty)) => ty
-                 | Some(TypeManifest(_))
-                 | None => Unknown(Internal) |> temp
-                 },
-               (),
-             )
-             |> fst
-           | None => ctx
-           };
-         (ctx, item');
+         (
+           Option.is_some(declares) ? bind_sig_value(ctx, item') : ctx,
+           item',
+         );
        }
      )
 /* resolve_vars in the types of an expression that is part of a type. A name
@@ -2343,24 +2336,6 @@ type var_occurrence = {
   /* Whether its written name, read there, means another binding. */
   shadowed: bool,
 };
-
-/* The value that an item of a signature declares, and the id of the pattern that
-   names it: a program's module keeps that in its signature, and not the item's. */
-let declared_value = (item: Sig.t): option((string, Id.t)) =>
-  switch (item.term) {
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
-  | SigLet(p) =>
-    switch (Pat.bindings(SugaredLet.binder(p))) {
-    | [{ name, id, _ }] => Some((name, id))
-    /* No member's name. */
-    | []
-    | [_, _, ..._] => None
-    }
-  | SigType(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => None
-  };
 
 /* [ty] with each reference to a sibling member (`this.T`) as the variable the
    member's declaration binds, so that showing and printing, which may rename
@@ -2416,7 +2391,7 @@ let members_as_vars =
                              )
                         | SigLet(_)
                         | SigModule(_) =>
-                          declared_value(item)
+                          Sig.declared_value(item)
                           |> Option.map(~f=((name, id)) =>
                                (
                                  Grammar.ValueRoot(name),
@@ -2598,14 +2573,7 @@ let show_vars_in_applied =
           | SigType(tp, def) => in_decl(ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
-              switch (declared_value(item)) {
-              | Some((name, id)) =>
-                let typ =
-                  List.hd(of_type)
-                  |> Option.value(~default=Unknown(Internal) |> temp);
-                fst(bind_var(ctx, ~name, ~id, ~typ, ()));
-              | None => ctx
-              },
+              bind_sig_value(ctx, item),
               List.concat_map(of_type, ~f=occurrences(ctx)),
             )
           | Invalid(_)

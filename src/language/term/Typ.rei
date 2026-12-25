@@ -336,6 +336,10 @@ let bind_value:
   ) =>
   (Ctx.t, TyVar.t);
 
+/* Bind the value that an item of a signature declares, if it does, at the pattern
+   that names it: what the items after it are read under. */
+let bind_sig_value: (Ctx.t, Sig.t) => Ctx.t;
+
 /* Bind [name] only as what a type's path starts at: an expression does not find
    it. */
 let bind_path_root:
@@ -387,10 +391,6 @@ type shown_var = {
 
 /* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
 let project: (t, list(string)) => t;
-
-/* The value that an item of a signature declares, and the id of the pattern that
-   names it: its place, which paths in the items after it start at. */
-let declared_value: Sig.t => option((string, Id.t));
 
 /* The binding that the written name of a variable means where a ctx is in
    scope: another than the variable's own, if a later one has its name. It is

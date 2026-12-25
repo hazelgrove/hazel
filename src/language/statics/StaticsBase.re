@@ -138,19 +138,9 @@ module Map = {
                        String.equal(TyVar.written(x), name)
                      ) =>
               Some(TPat.rep_id(tp))
-            | SigModule(p)
-                when
-                  as_module
-                  && Option.exists(MPat.name(p), ~f=String.equal(name))
-                  && is_module_item(item) =>
-              MPat.name_id(p)
-            | SigLet(p) when as_module && is_module_item(item) =>
-              switch (Pat.bindings(SugaredLet.binder(p))) {
-              | [{ name: x, id, _ }] when String.equal(x, name) => Some(id)
-              | []
-              | [_]
-              | [_, _, ..._] => None
-              }
+            | SigModule(_)
+            | SigLet(_) when as_module && is_module_item(item) =>
+              Sig.value_name_id([item], name)
             | SigType(_)
             | SigModule(_)
             | SigLet(_)

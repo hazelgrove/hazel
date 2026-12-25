@@ -1209,9 +1209,53 @@ let test_value_member_highlight = {
   );
 };
 
+/* A module that a signature declares, and the root of a path in an item after it. */
+let test_sig_module_highlight =
+  test_case(
+    "Module: a signature's module and the path after it",
+    `Quick,
+    () => {
+      let info_map =
+        nodes(
+          statics(
+            parse_exp(
+              "(undefined : { module B : { type T = Int }; let y : B.T })",
+            ),
+          ),
+        );
+      let having = (what, f) =>
+        first(what, List.filter(Id.Map.data(info_map), ~f));
+      let binder =
+        having("module B", info =>
+          switch (info) {
+          | InfoMPat({ user_term: { term: Var("B"), _ }, _ }) => true
+          | _ => false
+          }
+        );
+      let root =
+        having("path from B", info =>
+          switch (info) {
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), "B")
+          | _ => false
+          }
+        );
+      let both = [Info.id_of(binder), Info.id_of(root)];
+      List.iter([binder, root], ~f=at =>
+        check(
+          bool,
+          "each highlights both",
+          true,
+          List.for_all(both, ~f=has_id(highlight_ids(info_map, at))),
+        )
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
+    test_sig_module_highlight,
     test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,

@@ -431,7 +431,7 @@ and closed_items =
          })
     | SigLet(_)
     | SigModule(_) =>
-      Typ.declared_value(item)
+      Sig.declared_value(item)
       |> Option.map(~f=((x, id)) => declared(ValueRoot(x), x, id))
     | Invalid(_)
     | EmptyHole
@@ -515,15 +515,10 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       | SigModule(_)
       | Invalid(_)
       | EmptyHole
-      | MultiHole(_) =>
-        let below =
-          switch (Sig.member_of_item(item), Typ.declared_value(item)) {
-          | (Some(Val(_, typ)), Some((name, id))) =>
-            fst(Typ.bind_var(ctx, ~name, ~id, ~typ, ()))
-          | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
-          };
-        (below, Sig.map_typ(shown(ctx), item));
+      | MultiHole(_) => (
+          Typ.bind_sig_value(ctx, item),
+          Sig.map_typ(shown(ctx), item),
+        )
       };
     },
   );

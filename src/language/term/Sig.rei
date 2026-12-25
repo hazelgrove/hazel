@@ -48,6 +48,8 @@ let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* `module m : ty` — a sub-module member, that the binder with [id] declares
    if given. */
 let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
+/* The value that an item declares, and the id of the pattern that names it. */
+let declared_value: t => option((string, Id.t));
 /* The id of the name that declares a value member, `Id.invalid` where nothing
    in the program does. */
 let value_name_id: (list(t), string) => option(Id.t);

@@ -199,13 +199,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          switch (Sig.member_of_item(read), declares) {
-          | (Some(Val(name, typ)), Some(_)) =>
-            Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(written), ~typ, ())
-            |> fst
-          | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
-          };
+          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
         (
           after(ctx_after),
           {
