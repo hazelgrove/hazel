@@ -384,24 +384,30 @@ let settings_law = {
   );
 };
 
-let title_case = (label, spec, rename, toggle_editing) =>
+/* `retype` sets the title, module name and prompt to what is given. */
+let title_case = (label, spec, rename, retype, toggle_editing) =>
   test_case(
     label,
     `Quick,
     () => {
-      let title = (m: History.Model.t) =>
+      let texts = (m: History.Model.t) =>
         switch (m.current.editors) {
         | Exercises(exercises) =>
           switch (ExercisesMode.Model.get_current(exercises)) {
-          | Code(ex) => ex.editors.title
-          | Derivation(ex) => ex.editors.title
-          | Theorem(ex) => ex.title
+          | Code({ editors: { title, module_name, prompt, _ }, _ })
+          | Derivation({ editors: { title, module_name, prompt, _ }, _ })
+          | Theorem({ title, module_name, prompt, _ }) => (
+              title,
+              module_name,
+              prompt,
+            )
           }
         | Scratch(_)
         | Documentation(_)
         | Tutorial(_)
         | Config(_) => fail("expected exercise mode")
         };
+      let title = m => fst3(texts(m));
       let editing = (m: History.Model.t) =>
         switch (m.current.editors) {
         | Exercises(exercises) =>
@@ -441,14 +447,30 @@ let title_case = (label, spec, rename, toggle_editing) =>
         "New title",
         title(apply(restored, redo)),
       );
-      let unchanged = apply(restored, rename(title(restored)));
-      check(
-        int,
-        "same title: no entry",
-        undo_len(restored),
-        undo_len(unchanged),
+      List.iter(
+        retype(texts(restored)),
+        ~f=same => {
+          let unchanged = apply(restored, same);
+          let what = Page.Update.show(same);
+          check(
+            int,
+            what ++ ": no entry",
+            undo_len(restored),
+            undo_len(unchanged),
+          );
+          check(int, what ++ ": redo kept", 1, redo_len(unchanged));
+        },
       );
-      check(int, "same title: redo kept", 1, redo_len(unchanged));
+      let (title_, module_name, prompt) = texts(restored);
+      List.iter(
+        retype((title_ ++ "x", module_name ++ "x", prompt ++ "x")), ~f=other =>
+        check(
+          int,
+          Page.Update.show(other) ++ ": an entry",
+          undo_len(restored) + 1,
+          undo_len(apply(restored, other)),
+        )
+      );
       let replacement = apply(restored, rename("Other title"));
       check(int, "new rename clears redo", 0, redo_len(replacement));
       /* as the confirm button does: rename, then close the editor */
@@ -828,6 +850,16 @@ let tests = (
       Ex_OddlyRecursive.exercise,
       title =>
         Editors(Exercises(Exercise(Instructor(UpdateTitle(title))))),
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            CodeExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(Exercise(Instructor(a))))
+        ),
       Editors(Exercises(Exercise(Instructor(EditingTitle)))),
     ),
     title_case(
@@ -835,6 +867,16 @@ let tests = (
       Ex_EvaluationDerivation.exercise,
       title =>
         Editors(Exercises(Derivation(Instructor(UpdateTitle(title))))),
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            DerivationExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(Derivation(Instructor(a))))
+        ),
       Editors(Exercises(Derivation(Instructor(EditingTitle)))),
     ),
     title_case(
@@ -850,6 +892,16 @@ let tests = (
       title =>
         Editors(
           Exercises(TheoremExercise(Instructor(UpdateTitle(title)))),
+        ),
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            TheoremExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(TheoremExercise(Instructor(a))))
         ),
       Editors(Exercises(TheoremExercise(Instructor(EditingTitle)))),
     ),

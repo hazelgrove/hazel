@@ -166,28 +166,24 @@ module Update = {
           editing_prompt: !model.editing_flags.editing_prompt,
         },
       })
-    | UpdateTitle(title) when String.equal(title, model.title) =>
-      Updated.return_quiet(model)
     | UpdateTitle(title) =>
       Updated.return({
         ...model,
         title,
       })
-    | UpdateModuleName(module_name)
-        when String.equal(module_name, model.module_name) =>
-      Updated.return_quiet(model)
+      |> Updated.step_if_changed(String.equal, model.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return({
         ...model,
         module_name,
       })
-    | UpdatePrompt(prompt) when String.equal(prompt, model.prompt) =>
-      Updated.return_quiet(model)
+      |> Updated.step_if_changed(String.equal, model.module_name, module_name)
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
         prompt,
       })
+      |> Updated.step_if_changed(String.equal, model.prompt, prompt)
     };
   };
 

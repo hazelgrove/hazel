@@ -170,7 +170,7 @@ module Model = {
   /* `settings`, from the undo history, with the live value of each field that
      undo leaves alone: panel, navigation and view state, and all agent
      settings. This is also what makes an action an undo step or not
-     (Update.is_undo_step), so listing a field here is all it takes.
+     (Update.return_for), so listing a field here is all it takes.
      shortcut_overrides is not here: it is derived from the Shortcuts config
      slide, so undo and redo must restore it with the slide. Returns `settings`
      itself when nothing differs. */
@@ -269,15 +269,6 @@ module Update = {
       String.equal(a, b) && Option.equal(String.equal, x, y)
     );
 
-  /* Whether undo would take back any of the change. An undo step that takes
-     nothing back would still bury the last edit and clear redo. */
-  let is_undo_step = (~before: Model.t, after: Model.t): bool =>
-    !
-      Model.equal(
-        Model.keep_non_undoable(~from=after, before),
-        Model.without_hover(after),
-      );
-
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
     switch (action) {
@@ -297,11 +288,12 @@ module Update = {
        Any other, also one added later, is an undo step exactly if undo would
        take back something of it. */
     | _ =>
-      Updated.return(
-        ~scroll=Never,
-        ~historic=is_undo_step(~before, after),
-        after,
-      )
+      Updated.return(~scroll=Never, after)
+      |> Updated.step_if_changed(
+           Model.equal,
+           Model.keep_non_undoable(~from=after, before),
+           Model.without_hover(after),
+         )
     };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

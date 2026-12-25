@@ -472,9 +472,11 @@ let update =
   let zipper = (e: CellEditor.Model.t) => e.editor.editor.state.zipper;
   (
     model,
-    {
-      ...updated,
-      historic: !phys_equal(zipper(updated.model), zipper(editor)),
-    },
+    updated
+    |> Updated.step_if_changed(
+         phys_equal,
+         zipper(editor),
+         zipper(updated.model),
+       ),
   );
 };

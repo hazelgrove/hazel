@@ -34,5 +34,8 @@ let return_quiet:
     'a
   ) =>
   t('a);
+/* The update as an undo step exactly if what undo would take back, `before` and
+   `after` the update, differs. */
+let step_if_changed: (('b, 'b) => bool, 'b, 'b, t('a)) => t('a);
 exception InvalidAction;
 let raise_invalid_action: 'a => 'b;

@@ -222,8 +222,6 @@ module Update = {
           editing_syntax_rep: !model.editing_flags.editing_syntax_rep,
         },
       })
-    | UpdateTitle(title) when String.equal(title, model.editors.title) =>
-      Updated.return_quiet(model)
     | UpdateTitle(title) =>
       Updated.return(
         ~scroll=Never,
@@ -234,6 +232,7 @@ module Update = {
               eds,
         },
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | AddBuggyImplementation =>
       Updated.return({
         ...model,
@@ -258,8 +257,6 @@ module Update = {
             List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
         },
       })
-    | UpdatePrompt(prompt) when String.equal(prompt, model.editors.prompt) =>
-      Updated.return_quiet(model)
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
@@ -267,6 +264,7 @@ module Update = {
           CodeExercise.update_exercise_prompt({ eds: model.editors }, prompt).
             eds,
       })
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     | UpdateTestValRep(test_num, dist) =>
       Updated.return({
         ...model,
@@ -307,9 +305,6 @@ module Update = {
           ).
             eds,
       })
-    | UpdateModuleName(module_name)
-        when String.equal(module_name, model.editors.module_name) =>
-      Updated.return_quiet(model)
     | UpdateModuleName(module_name) =>
       Updated.return({
         ...model,
@@ -320,6 +315,11 @@ module Update = {
           ).
             eds,
       })
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     };
 
   let instructor_update =
