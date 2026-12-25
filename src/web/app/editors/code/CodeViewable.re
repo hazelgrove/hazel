@@ -91,9 +91,7 @@ let view_typ_shown =
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
    - with the "Implicit quantifiers" setting off, an outermost one is
-     hidden, so that a definition's type reads as written, unless the type
-     would read as another one in [ctx] or [~beside] the types it is compared
-     with (ImplicitQuantification.display);
+     hidden, so that a definition's type reads as written;
    - otherwise, and with [~show_implicit] (for a type in an error message:
      "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
      `id : a -> a`, would make no sense), an outermost one is shown dimmed,
@@ -103,8 +101,6 @@ let view_typ_shown =
 let view_typ_with =
     (
       ~globals: Globals.t,
-      ~ctx: Language.Ctx.t,
-      ~beside: list(Language.Typ.t)=[],
       ~show_implicit: bool,
       ~plain:
          (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
@@ -113,10 +109,11 @@ let view_typ_with =
     : Node.t => {
   let hide =
     !show_implicit && !globals.settings.core.show_implicit_quantifiers;
-  switch (Language.ImplicitQuantification.display(~hide, ~beside, ctx, typ)) {
-  | Hidden(tp, body) => plain(~implicit_tp=Some(tp), body)
-  | Shown(typ, None) => plain(~implicit_tp=None, typ)
-  | Shown(_, Some((tp, body))) =>
+  let typ = Language.Typ.as_displayed(typ);
+  switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+  | None => plain(~implicit_tp=None, typ)
+  | Some((tp, body)) when hide => plain(~implicit_tp=Some(tp), body)
+  | Some((tp, body)) =>
     let names =
       Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
     let binders = String.concat(~sep=", ", names);
@@ -153,7 +150,6 @@ let view_typ =
   };
   view_typ_with(
     ~globals,
-    ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
       (~implicit_tp, plain_typ) =>
