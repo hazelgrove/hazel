@@ -1,6 +1,8 @@
 module Fresh = IdTagged.FreshGrammar;
 module Ord: {
   let t: Typ.t;
+  /* `Ord` by name, for builtin signatures to display */
+  let named: Typ.t;
   let lt: Grammar.exp_t(IdTagged.IdTag.t);
   let eq: Grammar.exp_t(IdTagged.IdTag.t);
   let gt: Grammar.exp_t(IdTagged.IdTag.t);
@@ -9,12 +11,18 @@ module Ord: {
   let gt_pat: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Either: {
+  /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
+  /* `Either(?, ?)`, the type at unknown arguments */
+  let applied: Typ.t;
   let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
   let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Option: {
+  /* `abs a -> …`, the type function itself */
   let t: Typ.t;
+  /* `Option(?)`, the type at an unknown argument */
+  let applied: Typ.t;
   let none: Grammar.exp_t(IdTagged.IdTag.t);
   let some: Grammar.exp_t(IdTagged.IdTag.t);
   let pat_none: Grammar.pat_t(IdTagged.IdTag.t);
@@ -75,7 +83,8 @@ module Color: {
   let rgb_of_css: string => option((int, int, int));
   let oklch_of_css: string => option((float, float, float));
 };
-let create_type_alias: (string, Typ.t) => Ctx.entry;
+/* A prelude alias entry; PARAMS (default none) give its kind. */
+let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;
