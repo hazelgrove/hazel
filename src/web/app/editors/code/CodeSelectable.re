@@ -103,5 +103,6 @@ module View = {
     CodeEditable.View.view(
       ~read_only=true,
       ~edit_mode=wrap_edit_mode(edit_mode),
+      ~shown=true,
     );
 };
