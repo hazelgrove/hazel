@@ -318,6 +318,7 @@ let typed_regressions = (
     typed_case("incomplete ctor post-parens in sum", ":[+A("),
     typed_case("unknown infix op in sum", ":(l+*l+"),
     typed_case("unknown infix op between exp and typ", ":(l 1|e)"),
+    typed_case("typ prefix plus stranded in exp", ":(= +"),
   ],
 );
 
@@ -421,6 +422,18 @@ let replay_regressions = (
         Insert("]"),
         Move(Local(Left, ByChar)),
         Insert("*"),
+      ],
+    ),
+    actions_case(
+      "typ arrow stranded in exp",
+      [
+        Insert(":"),
+        Insert("l"),
+        Insert("-"),
+        Insert(">"),
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Insert(">"),
       ],
     ),
   ],
