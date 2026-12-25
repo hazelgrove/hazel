@@ -365,6 +365,36 @@ let tests = (
         );
       },
     ),
+    test_case("Signature and module items print whole and bare", `Quick, () =>
+      List.iter(
+        ~f=
+          ((show_ascriptions, text)) => {
+            let e =
+              MakeTerm.go(
+                Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+              ).
+                term;
+            check(
+              Alcotest.string,
+              text,
+              text,
+              ExpToSegment.exp_to_segment(
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline=true),
+                  show_ascriptions,
+                },
+                e,
+              )
+              |> Printer.of_segment(~holes="?", ~refractors=[]),
+            );
+          },
+        [
+          (true, "1:{ type T = A + B(Int); let x:T }"),
+          (true, "{ type T = A + B(Int); let x = 1 }"),
+          (false, "type S = { let x:Int; type T = Bool } in 1"),
+        ],
+      )
+    ),
     test_case(
       "Malformed signature items parenthesize their pieces",
       `Quick,
