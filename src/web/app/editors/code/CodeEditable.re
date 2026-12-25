@@ -81,7 +81,7 @@ module Update = {
     | Cut
     | Move(_)
     | Select(_)
-    | Unselect(_)
+    | Unselect
     | Destruct(_)
     | Insert(_)
     | Put_down
@@ -177,7 +177,7 @@ module Update = {
                  Escape(_) |
                  EscapeToLineEnd(_),
                )
-             | Unselect(_)
+             | Unselect
              | Structural(_)
              | Probe(_) => Never
              };

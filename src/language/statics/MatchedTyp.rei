@@ -18,6 +18,12 @@ let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
 let args:
   (Ctx.t, Typ.t, int) => Core.result(list(TupleEntry.t(Typ.t)), int);
 
-/* Unroll a type already in weak head normal form. A self-loop has no
-   unrolling and stays a Rec, which has no shape. */
-let head_of_whnf: (Ctx.t, Typ.t) => Typ.t;
+/* Whether the sum an expected type denotes declares a constructor: not at
+   all, or as the variant with this declaration id (None if invalid). */
+type ana_ctr_decl =
+  | NotInAna
+  | DeclaredInAna(option(Id.t));
+
+/* Whether the sum that the expected type [ana] (or its result, for
+   `C(arg)`) denotes declares the constructor [name]. */
+let ana_ctr_decl: (Ctx.t, Constructor.t, Typ.t) => ana_ctr_decl;
