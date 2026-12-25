@@ -51,8 +51,7 @@ let send = (t, ~pos_of_key, ~dispatch) =>
         List.iter(~f=((key, _)) =>
           answer(key, UpdateResult(ResultFail(Timeout)))
         ),
-      ~on_ack=
-        List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
+      ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
       ~on_stream=(key, stream) =>
       answer(key, MergeStreamingEval(stream))
     );
