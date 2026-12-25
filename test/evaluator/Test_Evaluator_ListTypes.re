@@ -526,6 +526,31 @@ let random_steps = (~speed_level, ~count, name) =>
     ),
   );
 
+/* Each type variable by its written name. Statics names one by the place that
+   binds it, and two programs bind `R` at two places. */
+let named_as_written = (e: Exp.t): Exp.t => {
+  let written = x => TyVar.of_written(TyVar.written(x));
+  let f_typ = (continue, ty: Typ.t) =>
+    switch (ty.term) {
+    | Var(x) => {
+        ...ty,
+        term: (Var(written(x)): Typ.term),
+      }
+    /* No other type is a name. */
+    | _ => continue(ty)
+    };
+  let f_tpat = (continue, tp: TPat.t) =>
+    switch (tp.term) {
+    | Var(x) => {
+        ...tp,
+        term: (Var(written(x)): TPat.term),
+      }
+    /* No other binder is a name. */
+    | _ => continue(tp)
+    };
+  TermBase.Exp.map_term(~f_typ, ~f_tpat, e);
+};
+
 /* A cast of a value to any of the types gives what it gives with no shortcut.
    What types the constructors carry is not compared. */
 let casts_as_each_part = ((types, src): (string, string)): bool => {
@@ -556,8 +581,8 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
         cast_each_part(v, ty),
       );
       Exp.fast_equal_ignoring_list_types(
-        without_types(shortcut),
-        without_types(each),
+        named_as_written(without_types(shortcut)),
+        named_as_written(without_types(each)),
       )
       || QCheck.Test.fail_reportf(
            "%s\nat %s is: %s\nand each part cast: %s",
@@ -752,7 +777,7 @@ let gives_the_same =
       snd(StandaloneProgram.statics_and_elab(AtOnce.exp(src))),
     );
   let (v, other) = (value(src), value(other));
-  same(plain(v), plain(other))
+  same(named_as_written(plain(v)), named_as_written(plain(other)))
   || QCheck.Test.fail_reportf(
        "is: %s\nand the other: %s",
        QCheck_Util.show_core_exp(v),

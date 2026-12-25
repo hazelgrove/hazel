@@ -170,7 +170,18 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         }
       )
     |> List.dedup_and_sort(~compare=TyVar.compare);
-  List.filter(names, ~f=name => !agree_on_name(ctx, name))
+  let rec type_scope = (entries: list(Ctx.entry)) =>
+    switch (entries) {
+    | []
+    | [TVarEntry(_), ..._] => entries
+    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
+    };
+  (
+    phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
+      ? [] : ["(type_scope)"]
+  )
+  @ List.filter(names, ~f=name => !agree_on_name(ctx, name))
   @ (
     List.filter(tvars, ~f=x => !agree_on_tvar(ctx, x))
     |> List.map(~f=TyVar.show)
