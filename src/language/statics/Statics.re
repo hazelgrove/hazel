@@ -209,6 +209,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   message: Message.Exp(Default),
   warnings: [],
   ctx,
+  typ_ctx: ctx,
   co_ctx: CoCtx.empty,
   probe_targets: SubexpProbeTargets.empty,
   ancestors,
