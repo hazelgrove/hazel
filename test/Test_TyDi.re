@@ -928,40 +928,39 @@ let fast_typing_tests = {
   /* Statics may arrive after each edit or only after the last: the program,
      the caret and the suggestion come out the same, and are drawn. */
   let when_statics_arrive_does_not_matter = {
-    let perform = a => Some(CodeEditable.Update.Perform(a));
+    let typed = s =>
+      Some(List.map(String.to_list(s), ~f=c => Action.Insert(String.of_char(c))));
     let statics_arrive = None;
+    /* Mostly the start of a name, where there is something to complete. */
     let steps =
-      [statics_arrive, perform(Unselect(None))]
-      @ List.map(["g", "e", "o", "1", " ", "+", "("], ~f=s =>
-          perform(Insert(s))
-        )
+      [statics_arrive, Some([Action.Unselect(None)])]
+      @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
       @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
           [
-            perform(Move(Local(dir, ByChar))),
-            perform(Destruct(Local(dir, ByChar))),
+            Some([Action.Move(Local(dir, ByChar))]),
+            Some([Action.Destruct(Local(dir, ByChar))]),
           ]
         );
     let show =
       fun
       | None => "statics arrive"
-      | Some(a) => CodeEditable.Update.show(a);
+      | Some(actions) =>
+        String.concat(~sep=" ", List.map(actions, ~f=Action.show));
     let run = (~at_once, (program, n, steps)) => {
-      let after_edit = at_once ? refresh_statics : Fn.id;
-      let typed =
-        String.prefix(program, n)
-        |> String.to_list
-        |> List.map(~f=ch => perform(Insert(String.of_char(ch))));
+      let perform = (m, action) =>
+        switch (step(~statics_mode=Defer, Perform(action), m)) {
+        | m => at_once ? refresh_statics(m) : m
+        /* Such as a move past the end. */
+        | exception (Action.Failure.Exception(_)) => m
+        };
       let m =
-        List.fold(typed @ steps, ~init=mk_cws(), ~f=(m, a) =>
-          switch (a) {
+        List.fold(
+          [typed(String.prefix(program, n)), ...steps],
+          ~init=mk_cws(),
+          ~f=m =>
+          fun
           | None => refresh_statics(m)
-          | Some(a) =>
-            switch (step(~statics_mode=Defer, a, m)) {
-            | m => after_edit(m)
-            /* Such as a move past the end. */
-            | exception (Action.Failure.Exception(_)) => m
-            }
-          }
+          | Some(actions) => List.fold(actions, ~init=m, ~f=perform)
         )
         |> refresh_statics;
       (
@@ -976,12 +975,12 @@ let fast_typing_tests = {
       );
     };
     QuickAndSlow.law(
-      ~quick=40,
-      ~count=200,
+      ~quick=60,
+      ~count=300,
       "When statics arrive does not matter",
       Test_Editing.arb_edits(
         ~show,
-        ~most=8,
+        ~most=5,
         steps,
         [
           "let geo = 1 in geo + geo",
