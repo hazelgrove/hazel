@@ -623,25 +623,52 @@ let law_vertical = (m: History.Model.t) => {
   walk(~law="vertical", m, z0, "Down", Move(Vertical(Down, ByChar)));
 };
 
-let splice_texts = (z: Zipper.t): list(string) =>
+/* What each splice holds, without comments and blanks at its edges: those stay
+   outside a table's cell when it is read. */
+let splice_texts = (z: Zipper.t): list(string) => {
+  let trim = List.drop_while(~f=Piece.is_secondary);
   Segment.splices(segment(z))
   |> List.map(~f=(s: Base.splice) =>
-       String.strip(MarkerParse.seg_to_text(s.content))
+       s.content
+       |> trim
+       |> List.rev
+       |> trim
+       |> List.rev
+       |> MarkerParse.seg_to_text
+       |> String.strip
      );
-
-let law_reread = (m: History.Model.t) => {
-  let z = zipper(m);
-  let (x, y) = (splice_texts(z), splice_texts(parse(text(z))));
-  /* code that would run into what is beside it comes back in parentheses */
-  let same = (x, y) => String.equal(x, y) || String.equal("(" ++ x ++ ")", y);
-  if (!List.equal(same, x, y)) {
-    let show = String.concat(~sep=" | ");
-    broken(
-      "reread",
-      "[" ++ show(x) ++ "] comes back as [" ++ show(y) ++ "]",
-    );
-  };
 };
+
+/* Not for unfinished code: the text has no mark for a splice's borders, and
+   what is missing a delimiter in a splice takes one from outside it. */
+let rec finished = (seg: Segment.t): bool =>
+  List.for_all(
+    seg,
+    ~f=
+      fun
+      | Tile(t) =>
+        Tile.is_complete(t) && List.for_all(t.children, ~f=finished)
+      | Splice(s) => finished(s.content)
+      | Projector(p) => finished(p.syntax)
+      | Grout(_)
+      | Secondary(_) => true,
+  );
+
+let law_reread = (m: History.Model.t) =>
+  if (finished(segment(zipper(m)))) {
+    let z = zipper(m);
+    let (x, y) = (splice_texts(z), splice_texts(parse(text(z))));
+    /* code that would run into what is beside it comes back in parentheses */
+    let same = (x, y) =>
+      String.equal(x, y) || String.equal("(" ++ x ++ ")", y);
+    if (!List.equal(same, x, y)) {
+      let show = String.concat(~sep=" | ");
+      broken(
+        "reread",
+        "[" ++ show(x) ++ "] comes back as [" ++ show(y) ++ "]",
+      );
+    };
+  };
 
 /* No id twice, but for the parts of one unfinished form. */
 let law_ids = (m: History.Model.t) => {
@@ -979,7 +1006,10 @@ let show_state = (s: session): string => {
     };
   let last_lines = str => {
     let lines = String.split_lines(str);
-    String.concat(~sep="/", List.drop(lines, max(0, List.length(lines) - 4)));
+    String.concat(
+      ~sep="/",
+      List.drop(lines, max(0, List.length(lines) - 4)),
+    );
   };
   "        "
   ++ last_lines(MarkerParse.seg_to_text(shown(segment(z))))
@@ -989,8 +1019,7 @@ let show_state = (s: session): string => {
   ++ place(z)
   ++ (
     Selection.is_empty(z.selection)
-      ? ""
-      : ", selected " ++ Printer.of_segment(z.selection.content)
+      ? "" : ", selected " ++ Printer.of_segment(z.selection.content)
   );
 };
 let replay = (text: string) => {
@@ -1027,7 +1056,8 @@ let replay = (text: string) => {
           | () => ()
           | exception (Broken(_, how)) =>
             say("     !! " ++ law ++ ": " ++ how)
-          | exception exn => say("     !! " ++ law ++ ": " ++ Exn.to_string(exn))
+          | exception exn =>
+            say("     !! " ++ law ++ ": " ++ Exn.to_string(exn))
           }
         );
       let rec go = steps =>
@@ -1060,8 +1090,8 @@ let replay = (text: string) => {
 
 /* EACH FAULT FOUND, AS A SESSION */
 
-/* The program after the steps, its last line, splices between ⟨ and ⟩; every
-   law is checked after every step. */
+/* The last lines of the program after the steps, splices between ⟨ and ⟩;
+   every law is checked after every step. */
 let session_case = (name, program, steps, expected) =>
   Alcotest.test_case(
     name,
@@ -1070,7 +1100,9 @@ let session_case = (name, program, steps, expected) =>
       let program =
         fst(
           Option.value_exn(
-            Array.findi(programs, ~f=(_, (n, _)) => String.equal(n, program)),
+            Array.findi(programs, ~f=(_, (n, _)) =>
+              String.equal(n, program)
+            ),
           ),
         );
       switch (first_broken(~laws=all_laws, (program, steps))) {
@@ -1085,9 +1117,13 @@ let session_case = (name, program, steps, expected) =>
           MarkerParse.seg_to_text(shown(segment(zipper(s.now)))),
         );
       Alcotest.(check(string))(
-        "the last line",
+        "the last lines",
         expected,
-        List.last_exn(lines),
+        List.drop(
+          lines,
+          List.length(lines) - List.length(String.split_lines(expected)),
+        )
+        |> String.concat(~sep="\n"),
       );
     },
   );
@@ -1139,6 +1175,12 @@ let faults = [
     "^^table([(a=⟨^^livelit_syntax(⟨^two((lo=(⟨x⟩), hi=(⟨2⟩)))⟩)⟩, b=⟨3⟩)])",
   ),
   session_case(
+    "a tuple in a cell stays one cell in the text",
+    "table",
+    [Click(0, 0, 1), Key(","), Key(" "), Key("5")],
+    "^^table([(a=⟨x, 5⟩, b=⟨2⟩), (a=⟨3⟩, b=⟨4⟩)])",
+  ),
+  session_case(
     "Format keeps the caret in its cell",
     "table",
     [Click(0, 0, 1), Format(1), Key("7"), Format(2), Key("8")],
@@ -1175,9 +1217,8 @@ let faults = [
       Shift("ArrowRight"),
       Escape,
       Key("7"),
-      Key("End"),
     ],
-    "[(a=x, b=2), (a=3, b=4)]",
+    "let ab7x = 1 in\n[(a=x, b=2), (a=3, b=4)]",
   ),
   session_case(
     "a probe on part of a word",
@@ -1191,7 +1232,7 @@ let faults = [
       Probe,
       Key("7"),
     ],
-    "[(a=x, b=2), (a=3, b=4)]",
+    "let ab7x = 1 in\n[(a=x, b=2), (a=3, b=4)]",
   ),
   Alcotest.test_case(
     "Go to definition finds what is bound outside the cell",
@@ -1216,25 +1257,16 @@ let faults = [
 
 /* THE LAWS ON RANDOM SESSIONS */
 
-/* Broken still, each reported with its smallest session. */
+/* Broken still: deleting the closers of two forms one of which has lost its
+   opener, on any program (not so on dev after the branch point). */
 let known = (law, how) =>
-  switch (law) {
-  /* what a program with unfinished code in a splice loses when it is printed
-     and read: the text has no mark for a splice's borders */
-  | "reread" => true
-  /* deleting the closers of two forms one of which has lost its opener, on
-     any program; not so on dev after the branch point */
-  | "raise" => String.is_substring(how, ~substring="Tile.re")
-  | _ => false
-  };
+  String.equal(law, "raise")
+  && String.is_substring(how, ~substring="Tile.re");
 
 let random_sessions =
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
-      ~name="random sessions keep the laws",
-      ~count=12,
-      arb_session,
-      session =>
+      ~name="random sessions keep the laws", ~count=12, arb_session, session =>
       switch (first_broken(~laws=all_laws, session)) {
       | Some((law, how, n)) when !known(law, how) =>
         QCheck.Test.fail_reportf("law %s after step %d: %s", law, n, how)

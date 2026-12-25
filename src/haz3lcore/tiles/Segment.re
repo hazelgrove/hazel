@@ -1381,7 +1381,8 @@ let projectors = (segment: t): Id.Map.t(Base.projector) => {
   let rec add = (acc, seg: t) =>
     List.fold(seg, ~init=acc, ~f=(acc, p: Piece.t) =>
       switch (p) {
-      | Projector(pr) => add(Id.Map.set(acc, ~key=pr.id, ~data=pr), pr.syntax)
+      | Projector(pr) =>
+        add(Id.Map.set(acc, ~key=pr.id, ~data=pr), pr.syntax)
       | Splice(s) => add(acc, s.content)
       | Tile(t) => List.fold(t.children, ~init=acc, ~f=add)
       | Grout(_)
@@ -1475,13 +1476,15 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
    it, as `1, 2` or an unfinished `let` in a table's cell. */
 let rec close_splices = (seg: t): t => {
   let alone =
-    List.for_all(seg, ~f=
-      fun
-      | Splice(_)
-      | Secondary(_) => true
-      | Tile(_)
-      | Projector(_)
-      | Grout(_) => false
+    List.for_all(
+      seg,
+      ~f=
+        fun
+        | Splice(_)
+        | Secondary(_) => true
+        | Tile(_)
+        | Projector(_)
+        | Grout(_) => false,
     );
   let runs_on = (p: Piece.t) =>
     switch (p) {

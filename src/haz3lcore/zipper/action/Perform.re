@@ -573,8 +573,7 @@ let rec go_unguarded =
      * neighboring splice it exits the projector and continues in the
      * enclosing frame. A selection is dropped first, as Move.go does:
      * leaving with one would carry the selected code out of the splice. */
-    let z =
-      Selection.is_empty(z.selection) ? z : Move.pre_unselect(move, z);
+    let z = Selection.is_empty(z.selection) ? z : Move.pre_unselect(move, z);
     let measured = CachedSyntax.measured(syntax);
     let cur = Zipper.Caret.point(measured, z);
     let col = Option.value(col_target, ~default=cur.col);
@@ -678,9 +677,12 @@ let rec go_unguarded =
       );
     } else {
       /* [syntax] is the splice's own there */
-      Ok(Zipper.in_splice(adjust_indent_with_comments(~syntax, d), z));
+      Ok(
+        Zipper.in_splice(adjust_indent_with_comments(~syntax, d), z),
+      );
     }
-  | Move(Goal(BindingSiteOfIndicatedVar)) when Zipper.splice_context(z) != None =>
+  | Move(Goal(BindingSiteOfIndicatedVar))
+      when Zipper.splice_context(z) != None =>
     /* what is bound outside a splice is found there */
     Indicated.ci_of(z, statics.info_map)
     |> Option.bind(~f=Language.Info.get_binding_site)

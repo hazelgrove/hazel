@@ -281,7 +281,8 @@ let go_local =
   /* a projector is taken away by backspace right after it, not by deleting
      what is selected or what comes next */
   let stripped =
-    d == Left && Selection.is_empty(z.selection) ? Triggers.destruct(z) : None;
+    d == Left && Selection.is_empty(z.selection)
+      ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
   | None =>
