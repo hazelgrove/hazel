@@ -7185,32 +7185,45 @@ let entry_probe_tests = {
 };
 
 /* The type probe goes on the selected term, as the value probe does */
-let type_probe_tests =
+let type_probe_tests = {
+  let check_probe = (start: string) => {
+    let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
+    let term_data = CachedSyntax.init(z).term_data;
+    check(
+      list(string),
+      start,
+      [
+        String.filter(start, ~f=c =>
+          Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
+        ),
+      ],
+      List.map(z.refractors.manuals, ~f=((id, _)) =>
+        Printer.of_segment(
+          ~holes="?",
+          TermData.segment(id, term_data) |> Option.value_exn,
+        )
+      ),
+    );
+  };
   List.map(["§3+4¦", "§5 + 6¦", "7 ¦+ 8"], ~f=start =>
+    test_case("Type probe on the sum in " ++ start, `Quick, () =>
+      check_probe(start)
+    )
+  )
+  @ [
+    /* The second parse has the same text and other ids, so the first one's
+     * statics do not fit it. No spaces: Segment.equal ignores the ids of
+     * tiles, but not those of spaces. */
     test_case(
-      "Type probe on the sum in " ++ start,
+      "Type probes on two parses of one text",
       `Quick,
       () => {
-        let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-        let term_data = CachedSyntax.init(z).term_data;
-        check(
-          list(string),
-          start,
-          [
-            String.filter(start, ~f=c =>
-              Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
-            ),
-          ],
-          List.map(z.refractors.manuals, ~f=((id, _)) =>
-            Printer.of_segment(
-              ~holes="?",
-              TermData.segment(id, term_data) |> Option.value_exn,
-            )
-          ),
-        );
+        check_probe("§3+4¦");
+        check_probe("§3+4¦");
       },
-    )
-  );
+    ),
+  ];
+};
 
 let backspace = Action.Destruct(Local(Left, ByChar));
 
