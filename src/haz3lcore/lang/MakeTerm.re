@@ -2094,9 +2094,8 @@ let go_impl =
    so only a few large ones are kept. Many small ones are asked for at once:
    the code blocks of a lesson at every draw, an exercise's cells at every key.
    Every table of whole programs is made here, so all obey the same bounds.
-   [source] is the segment whose size counts, given an entry's key and value;
-   a hit never walks it. */
-let memo_by_size = (~source: ('a, 'b) => Segment.t, f: 'a => 'b): ('a => 'b) => {
+   [is_large] is asked of a new entry's key and value, never on a hit. */
+let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
   open Core.Hash_queue;
   let table = () => create(Core.Hashtbl.Hashable.poly);
   let (small, large) = (table(), table());
@@ -2109,8 +2108,7 @@ let memo_by_size = (~source: ('a, 'b) => Segment.t, f: 'a => 'b): ('a => 'b) => 
       | None =>
         let value = f(key);
         let (table, bound) =
-          Segment.has_more_pieces(~than=1000, source(key, value))
-            ? (large, 8) : (small, 64);
+          is_large(key, value) ? (large, 8) : (small, 64);
         if (length(table) >= bound) {
           ignore(dequeue_front(table));
         };
@@ -2120,8 +2118,13 @@ let memo_by_size = (~source: ('a, 'b) => Segment.t, f: 'a => 'b): ('a => 'b) => 
     };
 };
 
+let is_large_seg = Segment.has_more_pieces(~than=1000);
+
 let go =
-  memo_by_size(~source=(seg, _) => seg, go_impl(~masks=Id.Map.empty));
+  memo_by_size(
+    ~is_large=(seg, _) => is_large_seg(seg),
+    go_impl(~masks=Id.Map.empty),
+  );
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -2215,10 +2218,12 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    but not its source, and reuses the parse. (Tutorial mode restitches its
    program on every calculate, caret moves included.) A hit returns the
    earlier result as is, so ids minted during completion (grout) are stable
-   across caret moves rather than fresh on each call. */
+   across caret moves rather than fresh on each call.
+   With the result comes whether the source is large, for the table of
+   zippers below: a caret move misses there, and is not to walk the source. */
 let of_semantic_source =
   memo_by_size(
-    ~source=(seg, _) => seg,
+    ~is_large=(_, (is_large, _)) => is_large,
     (seg: Segment.t) => {
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
@@ -2237,11 +2242,14 @@ let of_semantic_source =
       let parsed =
         Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
       (
-        parsed,
-        {
-          source: seg,
-          completed,
-        },
+        is_large_seg(seg),
+        (
+          parsed,
+          {
+            source: seg,
+            completed,
+          },
+        ),
       );
     },
   );
@@ -2257,10 +2265,10 @@ let of_semantic_source =
 let from_zip_for_sem_with_completion = {
   let of_zipper =
     memo_by_size(
-      ~source=(_, (_, completion)) => completion.source,
+      ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );
-  (z: Zipper.t, ~root as _: Sort.t) => of_zipper(z);
+  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
 };
 
 let from_zip_for_sem = (z, ~root) =>
