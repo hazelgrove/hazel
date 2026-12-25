@@ -519,7 +519,8 @@ let commit_guard_tests = [
 
 /* Whether a keydown on the projector's box stops there, by whether Ctrl is
    held. The target is never a text field; keep_keys asks only when Ctrl
-   is held, so the target is there for that row. */
+   is held, so the target is there for that row. keep_keys reads metaKey
+   too, so the event carries it, false. */
 let key_stopped = (~ctrl): bool => {
   let (box, _) = boxed({|Div([], [Input([])])|});
   let stopped = ref(false);
@@ -540,6 +541,7 @@ let key_stopped = (~ctrl): bool => {
     ~event_name="onkeydown",
     ~extra_fields=[
       field("ctrlKey", Js_of_ocaml.Js.bool(ctrl)),
+      field("metaKey", Js_of_ocaml.Js.bool(false)),
       field("target", target),
       field(
         "stopPropagation",
