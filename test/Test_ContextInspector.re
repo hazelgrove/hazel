@@ -20,13 +20,7 @@ let rec text = (node: H.t): string =>
    columns (name, separator, type), each trimmed, a space apart. */
 let render = (entry: Ctx.entry): string =>
   switch (
-    Web.ContextInspector.ctx_view(
-      ~globals,
-      {
-        use_mode: None,
-        entries: [entry],
-      },
-    )
+    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
     |> H.unsafe_convert_exn
   ) {
   | Element({ children: [Element({ children: columns, _ })], _ }) =>
