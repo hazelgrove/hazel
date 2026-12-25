@@ -599,6 +599,10 @@ module Update = {
               ? model.globals.settings.core
               : {
                 ...model.globals.settings.core,
+                /* Boot defers evaluation until Start. Keep the elaboration if
+                   it will be evaluated then: selecting the worker's range can
+                   refresh statics before the first frame. */
+                elaborate: model.globals.settings.core.elaborate || model.globals.settings.core.dynamics,
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,

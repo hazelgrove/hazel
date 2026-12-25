@@ -9,14 +9,17 @@
  (copy ../worker.bc.js worker.js))
 
 ; The wasm_of_ocaml build of the evaluator worker, which the page uses when
-; its URL has `?wasm` (WorkerClient.name). Opt-in, since it needs Binaryen:
+; its URL has `?wasm` (WorkerClient). Opt-in, since it needs Binaryen:
 ;   dune build @src/web/www/wasm-worker --profile release
 ; then serve _build/default/src/web/www as usual.
 
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})
+ (target worker.bc.wasm.js)
+ (deps ../../wasmWorker/loader-errors.js ../../wasmWorker/worker.bc.wasm.js)
  (action
-  (copy ../../wasmWorker/worker.bc.wasm.js worker.bc.wasm.js)))
+  (with-stdout-to %{target}
+   (cat %{deps}))))
 
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})

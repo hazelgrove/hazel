@@ -197,6 +197,19 @@ let test_superseded_evaluation = () => {
 
   let model = update(model, edited(101), finish(evaluation));
   check(bool, "all marks at the end", true, reused(model) >= 2);
+  let before = List.length(requests^);
+  let old_max = SInt.max_value();
+  Exn.protect(
+    ~finally=() => SInt.set_max_value(old_max),
+    ~f=() => {
+      SInt.set_max_value(old_max lsr 1);
+      let pending = calculate(model, edited(101));
+      check(int, "re-evaluate unchanged code on another engine", before + 1, List.length(requests^));
+      check(bool, "no cache across engines", true, IncrEval.is_empty(last_request().prev));
+      ignore(calculate(pending, edited(102)));
+      check(bool, "no old cache while pending either", true, IncrEval.is_empty(last_request().prev));
+    },
+  );
 };
 
 let tests = (

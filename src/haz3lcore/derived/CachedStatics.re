@@ -15,6 +15,7 @@ type t = {
   probe_ids: Id.Map.t(unit),
   /* Whether `targets` was computed under probe_all */
   probe_all: bool,
+  max_sint: int,
   /* Set while the program has been edited since these were computed (statics
      waits for a pause in typing): computes them for the text as it is now.
      Only the editor's owner can, which knows what surrounds its program. */
@@ -39,6 +40,7 @@ let empty: t = {
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
   probe_all: false,
+  max_sint: SInt.max_value(),
   catch_up: None,
   outdated: false,
 };
@@ -181,6 +183,7 @@ let init_from_term =
     targets,
     probe_ids,
     probe_all: settings.probe_all,
+    max_sint: SInt.max_value(),
     catch_up: None,
     outdated: false,
   };
@@ -231,7 +234,8 @@ let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
   statics,
 };
 let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
-  Poly.equal(settings, e.settings)
+  e.statics.max_sint == SInt.max_value()
+  && Poly.equal(settings, e.settings)
   && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
   && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
   == 0;
