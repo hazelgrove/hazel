@@ -9,6 +9,23 @@ let inner_lines:
     ~min_col: int
   ) =>
   list(positioned_path);
+let l_path:
+  (
+    ~flip: bool,
+    ~min_col: int,
+    ~last: Haz3lcore.Measured.Point.t,
+    ~hx: float,
+    ~first: Haz3lcore.Measured.Point.t
+  ) =>
+  option(positioned_path);
+let r_path:
+  (
+    ~min_col: int,
+    ~first: Haz3lcore.Measured.Point.t,
+    ~hx: float,
+    ~last: Haz3lcore.Measured.Point.t
+  ) =>
+  option(positioned_path);
 let tiles_data:
   (
     ~term_data: Haz3lcore.TermData.t,
