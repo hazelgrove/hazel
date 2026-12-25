@@ -2781,34 +2781,28 @@ let test_pattern_annotation_edit = () => {
   );
 };
 
-/* A sum type is shown with its entries in the order in which they are written,
- * and with those that repeat a constructor. */
-let test_sum_annotation_edit = () => {
-  let edit_sum = (exp, change: Typ.t => Typ.t) =>
+/* A sum type is shown with its entries in the order in which they are written, */
+let test_reversed_sum_edit = () => {
+  let exp = parse_exp("let x : A + B = ? in x");
+  let reversed =
     Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
           switch (t.term) {
-          | Sum(_) => change(t)
+          | Sum(entries) => {
+              ...t,
+              term: Sum(List.rev(entries)),
+            }
           /* There is only the one sum. */
           | _ => continue(t)
           },
       exp,
     );
-  let exp = parse_exp("let x : A + B = ? in x");
-  check_shown_edit(
-    exp,
-    edit_sum(exp, t =>
-      switch (t.term) {
-      | Sum(entries) => {
-          ...t,
-          term: Sum(List.rev(entries)),
-        }
-      /* edit_sum gives only a sum. */
-      | _ => t
-      }
-    ),
-  );
+  check_shown_edit(exp, reversed);
+};
+
+/* and with those that repeat a constructor. */
+let test_repeated_constructor_edit = () => {
   let exp = parse_exp("let x : A + A(Int) = ? in x");
   check_shown_edit(exp, replace_annotation(~from="Int", ~to_="String", exp));
 };
@@ -3945,9 +3939,14 @@ let tests = (
       test_append_keeps_the_order_of_samples,
     ),
     test_case(
-      "Editing the entries of a sum type re-evaluates what shows it",
+      "Reversing the entries of a sum type re-evaluates what shows it",
       `Quick,
-      test_sum_annotation_edit,
+      test_reversed_sum_edit,
+    ),
+    test_case(
+      "Editing a repeated constructor re-evaluates what shows it",
+      `Quick,
+      test_repeated_constructor_edit,
     ),
     test_case(
       "Populates entries on fresh run",
