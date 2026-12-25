@@ -41,6 +41,13 @@ type tpat_var_err =
   /* Where a type parameter is bound, rather than an alias. */
   | NotAParameter;
 
+/* What a projection looks for its label in: a module's type is a tuple type
+   too, but its fields are called members. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type label_holder =
+  | Tuple
+  | Module;
+
 /* NOTE: Declaration order is load-bearing.
    The priority of a mark (for cursor inspector / error printer selection)
    is determined by its position in this type: earlier-declared constructors
@@ -61,7 +68,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
+  | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)

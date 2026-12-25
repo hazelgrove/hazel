@@ -46,7 +46,8 @@ type select =
   | All
   | PointToPoint((Point.t, Point.t))
   | Resize(move)
-  | Smart(int)
+  /* A number of clicks, with the mouse on this side of the caret */
+  | Smart(int, Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus

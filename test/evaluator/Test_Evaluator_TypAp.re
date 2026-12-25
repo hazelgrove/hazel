@@ -747,6 +747,65 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* A constructor is no tuple, so it is the entry of a tuple of one, at type
+       arguments too. */
+    test_case("a constructor where one label is expected", `Quick, () =>
+      List.iter(
+        [
+          ("let x : (l=Option(Int)) = None@<Int> in x", "(l=None)"),
+          ("let x : (l=Option(Int)) = Some@<Int>(3) in x", "(l=Some(3))"),
+          (
+            "module M = { type T(a) = + K(a) + J } in let x : (l=M.T(Int)) = J in x",
+            "(l=J)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    test_case("`_=` in a tuple of a type with parameters", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a) = (_=a, b=Int) in let x : P(Bool) = (_=true, b=2) in x",
+            "(true, b=2)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> (_=x, _=x) in f@<Int>(3)",
+            "(3, 3)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> Some((_=x, 2)) in f@<Bool>(true)",
+            "Some(true, 2)",
+          ),
+          /* The mark makes it a tuple. */
+          (
+            "let f : poly a -> a -> (_=a) = typfun a -> fun x -> (_=x) in f@<Int>(3)",
+            "(_=3)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     /* By whatever name and type a constructor is called, what it holds is of the
        type it takes. */
     test_case("a constructor called by a name", `Quick, () =>
@@ -841,11 +900,12 @@ let g = fun (y : T) -> y in
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
           ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
-          /* Nor is one that waits for the rest of its argument, but nothing
-             else says what type it has. */
+          /* Nor is one that waits for the rest of its argument. */
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+          /* Its type is shown if the rest can take a label from it. */
           (
-            "type P = + Pair(Int, Int) in Pair(1, _)",
-            "Pair(1, _):Int -> (+ Pair(Int, Int))",
+            "type P = + Pair(Int, b=Int) in Pair(1, b=_)",
+            "Pair(1, b=_):(b=Int) -> (+ Pair(Int, b=Int))",
           ),
         ],
         ~f=((src, value)) => {
@@ -973,6 +1033,10 @@ let g = fun (y : T) -> y in
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
             "(1, 2 : String)",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
+            "typfun b1, b -> (fun x : (?) -> x) : ? -> (b1, b) : ? -> (b1, b)",
           ),
         ],
         ~f=((src, value)) => {

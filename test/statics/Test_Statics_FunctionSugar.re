@@ -325,15 +325,15 @@ let tests = (
     ),
     inconsistent_typecheck(
       "curried: wrong type for a later argument group is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = x in f(1)(2)|}),
+      {|let f(x: Int)(y: Bool): Int = x in f(1)(2)|},
     ),
     inconsistent_typecheck(
       "curried: body using a later group at the wrong type is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = y in f(1)(true)|}),
+      {|let f(x: Int)(y: Bool): Int = y in f(1)(true)|},
     ),
     inconsistent_typecheck(
       "curried: over-application is rejected",
-      parse_exp({|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|}),
+      {|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|},
     ),
     fully_consistent_typecheck(
       "ordinary let binding does not activate function sugar",
@@ -369,7 +369,7 @@ let tests = (
        `f(...) : Int = "nope"` must produce at least one static error. */
     inconsistent_typecheck(
       "return type mismatch is rejected",
-      parse_exp({|let f(x: Int): Int = "nope" in f(1)|}),
+      {|let f(x: Int): Int = "nope" in f(1)|},
     ),
     /* ===== ID preservation =====
        Ensure every id in the surface term survives into the info map

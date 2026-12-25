@@ -155,7 +155,10 @@ module M: Projector = {
             ~dynamic_typ=dynamic |> Option.value(~default=static),
           );
         ((id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : []), seg);
-      | OfTyp(typ) => ((_ => []), utility.typ_to_seg(~inline=true, typ))
+      | OfTyp(typ) => (
+          (_ => []),
+          utility.typ_to_seg(~inline=true, Typ.as_shown(typ)),
+        )
       };
     div(
       ~attrs=[Attr.classes(["type-cell"])],

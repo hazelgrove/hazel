@@ -1730,22 +1730,38 @@ let written_apart_by =
         );
       /* Walks a node where [binders] bind, [free] giving the variables
          free in it. A binder prints as written unless a variable free in
-         the node already prints so, which it would capture; then as
-         apart. */
+         the node already prints so, which it would capture, or a distinct
+         sibling binder in [binders] shares its written name; then as apart. */
       let within = (binders: list(TPat.t), free, walk) => {
         let outside = scoped^;
-        List.iter(List.concat_map(binders, ~f=flatten_tpat), ~f=tp =>
-          Option.iter(
-            TPat.tyvar_of_utpat(tp),
-            ~f=x => {
-              let written = TyVar.written(x);
-              let captures =
-                List.exists(Lazy.force(free), ~f=y =>
-                  String.equal(printed(y), written)
-                );
-              scoped := [(x, captures ? apart(x) : written), ...scoped^];
-            },
-          )
+        let bound_here =
+          List.filter_map(
+            List.concat_map(binders, ~f=flatten_tpat),
+            ~f=TPat.tyvar_of_utpat,
+          );
+        let taken = ref([]);
+        List.iter(
+          bound_here,
+          ~f=x => {
+            let written = TyVar.written(x);
+            let clashes_sibling =
+              Option.is_none(TyVar.as_written(x))
+              && List.exists(bound_here, ~f=y =>
+                   !TyVar.equal(x, y)
+                   && String.equal(TyVar.written(y), written)
+                 )
+              || List.exists(taken^, ~f=((y, name)) =>
+                   !TyVar.equal(x, y) && String.equal(name, written)
+                 );
+            let captures =
+              clashes_sibling
+              || List.exists(Lazy.force(free), ~f=y =>
+                   String.equal(printed(y), written)
+                 );
+            let name = captures ? apart(x) : written;
+            taken := [(x, name), ...taken^];
+            scoped := [(x, name), ...scoped^];
+          },
         );
         let walked = walk();
         scoped := outside;
@@ -2115,10 +2131,22 @@ let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
       ? Some(Unknown(Internal) |> temp) : None
   };
 
+/* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
+let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
+  TupleEntry.drop_explicit_nonlabel(
+    ~on_drop=
+      ty => Option.is_some(entry_unknown(ty)) ? Parens(ty) |> temp : ty,
+    entries,
+  );
+
 let product_extension =
     (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
   TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
-    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
+    ? None
+    : Some(
+        Prod(TupleEntry.extension(tys1, tys2) |> drop_explicit_nonlabel)
+        |> temp,
+      );
 
 let remove_duplicate_labels =
     (
@@ -5757,6 +5785,19 @@ let pretty_print_short = (ty: t): string => {
   };
   is_short(ty) ? pretty_print(ty) : "…";
 };
+
+let as_shown = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      TypWalk.once((continue, ty) => {
+        let ty = continue(ty);
+        switch (term_of(ty)) {
+        | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+        | _ => ty
+        };
+      }),
+    ty,
+  );
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
