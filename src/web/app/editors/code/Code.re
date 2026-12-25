@@ -117,7 +117,7 @@ let is_implicit_quantifier_tile =
     && t.form == Form.Compound(Poly)
   );
 
-let view =
+let view_tokens =
     (
       ~classes=no_classes,
       ~extras=no_extras,
@@ -133,7 +133,8 @@ let view =
          The default leaves the mold sort unchanged. */
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
       ~buffer_ids: list(Id.t),
-      segment: Segment.t,
+      ~reserve_trailing_row=true,
+      tokens: list(Measured.token),
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
 
@@ -241,7 +242,16 @@ let view =
     };
   };
 
-  let rec of_segment = (~in_implicit=false, seg: Segment.t): list(Node.t) => {
+  /* a refractor's deferred rows wait for the linebreak after its tile's
+     last shard, as in Measured */
+  let defer_rows = (t: Tile.t) =>
+    switch (Id.Map.find(refractor_rows, t.id)) {
+    | Some(n) => DeferredLinebreaks.update(n)
+    | None => ()
+    };
+
+  let rec of_tokens =
+          (~in_implicit=false, tokens: list(Measured.token)): list(Node.t) => {
     /* fold_left processes pieces in document order so DeferredLinebreaks
        side effects match Measured.of_segment, while tracking whether the
        immediately preceding non-secondary piece was an implicit constructor
@@ -250,9 +260,15 @@ let view =
       List.fold_left(
         ~init=(false, []),
         ~f=
-          ((after_implicit_ctor, acc), piece) =>
-            switch (piece) {
-            | Piece.Tile(t) =>
+          ((after_implicit_ctor, acc), token: Measured.token) =>
+            switch (token) {
+            | Shard(t, i) =>
+              let node = of_delim(t, i);
+              if (i == Tile.r_shard(t)) {
+                defer_rows(t);
+              };
+              (false, [[node], ...acc]);
+            | Whole(Tile(t)) =>
               let is_implicit =
                 !in_implicit
                 && is_implicit_quantifier_tile(
@@ -268,20 +284,14 @@ let view =
                   i => [of_delim(t, i)],
                   (acc, seg, i) =>
                     acc
-                    @ of_segment(
+                    @ of_tokens(
                         ~in_implicit=in_implicit || is_implicit,
-                        seg,
+                        List.map(~f=p => Measured.Whole(p), seg),
                       )
                     @ [of_delim(t, i)],
                   Aba.mk(t.shards, t.children),
                 );
-              let _ =
-                switch (Id.Map.find(refractor_rows, t.id)) {
-                | Some(n) =>
-                  DeferredLinebreaks.update(n) |> ignore;
-                  ();
-                | None => ()
-                };
+              defer_rows(t);
               let clss =
                 (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
               let piece_nodes =
@@ -298,14 +308,17 @@ let view =
                   ]
                 };
               (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
-            | Secondary(s) => (
+            | Whole(Grout(g)) => (false, [[of_grout(g)], ...acc])
+            | Whole(Secondary(s)) => (
                 after_implicit_ctor,
                 [[of_secondary(s)], ...acc],
               )
-            | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+            | Whole(Projector(pr)) => (
+                false,
+                [[of_projector(pr)], ...acc],
+              )
             },
-        seg,
+        tokens,
       );
     List.concat(List.rev(rev_chunks));
   };
@@ -315,5 +328,222 @@ let view =
      one row short (caret overhanging into the result area). The
      zero-width space forces the line box and is invisible (and
      harmless mid-line) otherwise. */
-  of_segment(segment) @ [Node.text("\xe2\x80\x8b")];
+  let nodes = of_tokens(tokens);
+  reserve_trailing_row ? nodes @ [Node.text("\xe2\x80\x8b")] : nodes;
+};
+
+let view =
+    (
+      ~classes=?,
+      ~extras=?,
+      ~measured: Measured.t,
+      ~settings: Settings.Model.t,
+      ~shape_map: ProjectorCore.Shape.Map.t,
+      ~refractor_rows: Id.Map.t(_),
+      ~font_metrics: FontMetrics.t,
+      ~term_data: TermData.t,
+      ~refine_sort=?,
+      ~buffer_ids: list(Id.t),
+      segment: Segment.t,
+    ) =>
+  view_tokens(
+    ~classes?,
+    ~extras?,
+    ~measured,
+    ~settings,
+    ~shape_map,
+    ~refractor_rows,
+    ~font_metrics,
+    ~term_data,
+    ~refine_sort?,
+    ~buffer_ids,
+    List.map(~f=p => Measured.Whole(p), segment),
+  );
+
+/* Chunks are whole lines. Keeping the same node lets the VDOM diff
+   skip an unchanged block. Keep these nodes in the view, outside editor
+   snapshots. The owner distinguishes independent views sharing ids. */
+module ChunkViews = {
+  type entry = {
+    flat: Measured.flat,
+    final: bool,
+    /* The two sorts read by of_delim, including separators inside
+       modules. Their context can change even when their text does not. */
+    sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
+    mutable checked: int,
+    buffered: bool,
+    mutable buffer: list(Id.t),
+    font_metrics: FontMetrics.t,
+    icons: bool,
+    quantifiers: bool,
+    bare_folds: bool,
+    node: Node.t,
+  };
+
+  let cache: Swept.t((int, Id.t), entry) = Swept.mk();
+  /* A move with the same maps skips the sort checks. Retain a single pair
+     of maps here, never a whole program per entry. */
+  let revision = {
+    let last = ref((Id.Map.empty, TermData.empty));
+    let rev = ref(0);
+    (info: Id.Map.t(Language.Info.t), data: TermData.t) => {
+      let (i, d) = last^;
+      if (!phys_equal(i, info) || !phys_equal(d, data)) {
+        last := (info, data);
+        incr(rev);
+      };
+      rev^;
+    };
+  };
+};
+
+/* every tile in the chunk subtree (of_delim consults term_data and
+   refine_sort per tile; grout/secondary render from pieces alone) */
+let rec chunk_tiles = (seg: Segment.t, acc: list(Tile.t)): list(Tile.t) =>
+  List.fold_left(
+    ~f=
+      (acc, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          List.fold_left(
+            ~f=(acc, s) => chunk_tiles(s, acc),
+            ~init=[t, ...acc],
+            t.children,
+          )
+        | _ => acc
+        },
+    ~init=acc,
+    seg,
+  );
+
+/* a chunk's tiles: whole pieces' subtrees, and its split tiles (their
+   children render in other chunks) */
+let token_tiles = (tokens: list(Measured.token)): list(Tile.t) =>
+  List.fold_left(
+    ~f=
+      (acc, tok: Measured.token) =>
+        switch (tok) {
+        | Whole(p) => chunk_tiles([p], acc)
+        | Shard(t, _) => [t, ...acc]
+        },
+    ~init=[],
+    tokens,
+  );
+
+let token_ids = (tokens: list(Measured.token)): list(Id.t) =>
+  List.concat_map(
+    ~f=
+      (tok: Measured.token) =>
+        switch (tok) {
+        | Whole(p) => Segment.ids_of_piece(p)
+        | Shard(t, _) => [t.id]
+        },
+    tokens,
+  );
+
+let view_chunked =
+    (
+      ~measured: Measured.t,
+      ~settings: Settings.Model.t,
+      ~shape_map: ProjectorCore.Shape.Map.t,
+      ~refractor_rows: Id.Map.t(_),
+      ~font_metrics: FontMetrics.t,
+      ~term_data: TermData.t,
+      ~info_map: Id.Map.t(Language.Info.t),
+      ~buffer_ids: list(Id.t),
+    )
+    : list(Node.t) => {
+  let cache = ChunkViews.cache;
+  Swept.next_pass(cache);
+  let revision = ChunkViews.revision(info_map, term_data);
+  let refine_sort = (id, mold_out) =>
+    Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+  let data_sort = id =>
+    Option.map(~f=(d: TermData.data) => d.sort, Id.Map.find(term_data, id));
+  let n = Array.length(measured.chunks);
+  let buffer = lazy(List.fold(buffer_ids, ~init=Id.Set.empty, ~f=Id.Set.add));
+  let bare_folds = Id.Map.is_empty(shape_map);
+  let icons = settings.secondary_icons;
+  let quantifiers = settings.core.show_implicit_quantifiers;
+  let buffered = (ch: Measured.chunk) =>
+    !List.is_empty(buffer_ids)
+    && List.exists(
+         ~f=id => Id.Set.mem(Lazy.force(buffer), id),
+         token_ids(ch.c_tokens),
+       );
+  let render = (ch: Measured.chunk, final: bool): t =>
+    span(
+      ~attrs=[Attr.class_("code-chunk")],
+      view_tokens(
+        ~measured,
+        ~settings,
+        ~shape_map,
+        ~refractor_rows,
+        ~font_metrics,
+        ~term_data,
+        ~reserve_trailing_row=final,
+        ~refine_sort,
+        ~buffer_ids,
+        ch.c_tokens,
+      ),
+    );
+  List.init(
+    n,
+    ~f=i => {
+      let ch = measured.chunks[i];
+      let final = i == n - 1;
+      let key = (measured.owner, ch.c_anchor);
+      let valid = (e: ChunkViews.entry) =>
+        phys_equal(e.flat, ch.c_flat)
+        && e.final == final
+        && phys_equal(e.font_metrics, font_metrics)
+        && e.icons == icons
+        && e.quantifiers == quantifiers
+        && e.bare_folds == bare_folds
+        && (
+          phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
+        )
+        && (
+          e.checked == revision
+          || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
+               refine_sort(id, mold) == s && data_sort(id) == d
+             )
+        );
+      switch (Swept.find_opt(cache, key)) {
+      | Some(e) when valid(e) =>
+        e.checked = revision;
+        e.buffer = buffer_ids;
+        e.node;
+      | None
+      | Some(_) =>
+        let node = render(ch, final);
+        let sorts =
+          List.map(
+            token_tiles(ch.c_tokens),
+            ~f=(t: Tile.t) => {
+              let mold = Tile.mold(t).out;
+              (t.id, mold, refine_sort(t.id, mold), data_sort(t.id));
+            },
+          );
+        Swept.replace(
+          cache,
+          key,
+          {
+            flat: ch.c_flat,
+            final,
+            sorts,
+            checked: revision,
+            buffered: buffered(ch),
+            buffer: buffer_ids,
+            font_metrics,
+            icons,
+            quantifiers,
+            bare_folds,
+            node,
+          },
+        );
+        node;
+      };
+    },
+  );
 };

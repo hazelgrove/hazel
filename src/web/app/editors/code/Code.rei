@@ -22,3 +22,16 @@ let view:
     Haz3lcore.Segment.t
   ) =>
   list(Util.WebUtil.Node.t);
+/* one node per layout chunk, kept while the chunk's inputs are the same */
+let view_chunked:
+  (
+    ~measured: Haz3lcore.Measured.t,
+    ~settings: Settings.Model.t,
+    ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
+    ~refractor_rows: Util.Id.Map.t(int),
+    ~font_metrics: FontMetrics.t,
+    ~term_data: Haz3lcore.TermData.t,
+    ~info_map: Util.Id.Map.t(Language.Info.t),
+    ~buffer_ids: list(Util.Id.t)
+  ) =>
+  list(Util.WebUtil.Node.t);

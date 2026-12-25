@@ -29,7 +29,7 @@ module Model = {
       zipper,
       col_target: None,
     },
-    syntax: CachedSyntax.init(zipper),
+    syntax: CachedSyntax.init(~root, zipper),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -108,6 +108,7 @@ module Update = {
   let clear_buffer =
       (
         ~settings: Language.CoreSettings.t,
+        ~root,
         ~old_zipper: Zipper.t,
         ~old_statics: CachedStatics.t,
         ~old_dynamics: Dynamics.Map.t,
@@ -124,6 +125,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~root,
             ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
@@ -160,6 +162,7 @@ module Update = {
     let (state, syntax) =
       clear_buffer(
         ~settings,
+        ~root,
         ~old_zipper=state.zipper,
         ~old_statics,
         ~old_dynamics,
@@ -199,17 +202,22 @@ module Update = {
      * Uses ci_for_completion (which prefers the left-neighbor tile,
      * falling back to ci_of) so that the automatic post-edit buffer
      * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
+     * Buffer(Set(TyDi)) path. TyDi reads the zip the syntax then takes,
+     * when it sets no buffer, so their completions share the memo. */
+    let tydi = settings.assist && settings.statics && is_edited;
+    let segment =
+      tydi && state.zipper.selection.mode != Buffer(Unparsed)
+        ? Some(Zipper.unselect_and_zip(state.zipper)) : None;
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
-        Buffer.set_tydi_buffer(
-          ~root,
-          Indicated.ci_for_completion(state.zipper, statics.info_map),
-          state.zipper,
-        );
-      } else {
-        state.zipper;
-      };
+      tydi
+        ? Buffer.set_tydi_buffer(
+            ~root,
+            ~seg=?segment,
+            Indicated.ci_for_completion(state.zipper, statics.info_map),
+            state.zipper,
+          )
+        : state.zipper;
+    let segment = phys_equal(zipper, state.zipper) ? segment : None;
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
      * input changes (info_map/dyn_map/elaborated refs) and chooses
@@ -218,6 +226,8 @@ module Update = {
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
+        ~root,
+        ~segment?,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
         statics.info_map,

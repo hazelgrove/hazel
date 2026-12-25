@@ -2987,22 +2987,7 @@ let remolded = (~sort: Sort.t, item: Segment.t): option(Segment.t) => {
     : Some(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), r));
 };
 
-/* the editor rewraps the secondaries an open tile reaches on every key
-   (a regrout): an item whose tiles are the ones a memo entry was made for,
-   and whose secondaries equal its, takes the entry */
-let same_pieces = (a: Segment.t, b: Segment.t): bool =>
-  Segment.ptr_eq(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(
-       ~f=
-         (p: Piece.t, q: Piece.t) =>
-           phys_equal(p, q)
-           || Piece.is_secondary(p)
-           && Piece.is_secondary(q)
-           && Piece.equal(p, q),
-       a,
-       b,
-     );
+let same_pieces = Segment.same_pieces;
 
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,

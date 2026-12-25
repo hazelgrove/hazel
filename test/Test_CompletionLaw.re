@@ -251,7 +251,7 @@ module Broken = {
         Perform.go(
           ~settings=Test_Editing.default_settings,
           ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
+          ~syntax=CachedSyntax.init(~root, z),
           ~root,
           a,
           {
@@ -445,7 +445,7 @@ module Session = {
       Perform.go(
         ~settings=Test_Editing.default_settings,
         ~statics=CachedStatics.empty,
-        ~syntax=CachedSyntax.init(z),
+        ~syntax=CachedSyntax.init(~root, z),
         ~root,
         a,
         {

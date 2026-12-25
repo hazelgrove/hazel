@@ -22,7 +22,7 @@ let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       ~root,
       a,
       {
@@ -429,7 +429,7 @@ type outcome = {
 let sweep = (~root: Sort.t, ~prefix_only=false, seg: Segment.t): outcome => {
   let settings = Test_Editing.default_settings;
   let z0 = Zipper.unzip(seg);
-  let syntax = CachedSyntax.init(z0);
+  let syntax = CachedSyntax.init(~root, z0);
   let original = tokens(seg);
   let act = (z, a) =>
     Option.bind(z, ~f=z =>

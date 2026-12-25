@@ -1,5 +1,9 @@
 type t = {
   old: bool,
+  root: Sort.t,
+  /* The exact zipper inputs for [segment]. A record update replacing
+     [segment] invalidates this shortcut as well. */
+  zipped: (Relatives.t, Selection.t, Segment.t),
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
@@ -114,11 +118,32 @@ let mk_refractor_rows =
   );
 };
 
-let mk =
-    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
-  let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+let measurements = (syntax: t) => (
+  syntax.segment,
+  syntax.shape_map,
+  syntax.refractor_rows,
+);
+
+let build =
+    (
+      ~root,
+      ~previous=?,
+      ~segment=?,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated=None,
+      z: Zipper.t,
+    )
+    : t => {
+  let segment =
+    Option.value_or_thunk(segment, ~default=() => Zipper.unselect_and_zip(z));
+  let (terms, term_data, projectors, projector_list) =
+    MakeTerm.syntax_data(
+      ~root,
+      ~previous=?Option.map(previous, ~f=(s: t) => s.segment),
+      segment,
+    );
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -138,9 +163,17 @@ let mk =
       ~elaborated,
     );
   let measured =
-    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
+    Measured.program(
+      ~root,
+      ~previous=?Option.map(previous, ~f=measurements),
+      segment,
+      projector_shapes,
+      refractor_rows,
+    );
   {
     old: false,
+    root,
+    zipped: (z.relatives, z.selection, segment),
     segment,
     term_data,
     measured,
@@ -153,7 +186,7 @@ let mk =
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
-    missing_shards: Segment.global_missing_shards(segment),
+    missing_shards: Segment.global_missing_shards_incr(segment),
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
@@ -161,9 +194,28 @@ let mk =
   };
 };
 
-/* (no dynamics, so no probe values to show) */
-let init = (z: Zipper.t) =>
+let mk =
+    (
+      ~root=Sort.Exp,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated=?,
+      z,
+    ) =>
+  build(
+    ~root,
+    ~show_implicit_quantifiers,
+    ~info_map,
+    ~dyn_map,
+    ~elaborated?,
+    z,
+  );
+
+/* No dynamics, so there are no probe values to show. */
+let init = (~root=Sort.Exp, z: Zipper.t) =>
   mk(
+    ~root,
     z,
     ~show_implicit_quantifiers=false,
     ~info_map=Id.Map.empty,
@@ -179,6 +231,7 @@ let mark_old: t => t = old => {
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
     (
+      ~root,
       ~show_implicit_quantifiers,
       z: Zipper.t,
       info_map,
@@ -208,7 +261,18 @@ let refresh_shapes =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
   let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    if (Id.Map.equal(Poly.equal, shape_map, old.shape_map)
+        && phys_equal(refractor_rows, old.refractor_rows)) {
+      old.measured;
+    } else {
+      Measured.program(
+        ~root,
+        ~previous=measurements(old),
+        old.segment,
+        shape_map,
+        refractor_rows,
+      );
+    };
   {
     ...old,
     shape_map,
@@ -224,6 +288,19 @@ let refresh_shapes =
   };
 };
 
+/* [z]'s program as semantics reads it (MakeTerm.semantic_source), as this
+   syntax's own segment when that was zipped from [z]'s relatives and
+   selection: None under an unparsed buffer,
+   which semantics drops */
+let semantic_source = (z: Zipper.t, s: t): option(Segment.t) => {
+  let (relatives, selection, segment) = s.zipped;
+  phys_equal(relatives, z.relatives)
+  && phys_equal(selection, z.selection)
+  && phys_equal(segment, s.segment)
+  && !Poly.equal(z.selection.mode, Buffer(Unparsed))
+    ? Some(segment) : None;
+};
+
 /* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
  * Some(y) never match (new box), so compare the inner Exp ref. */
 let elaborated_phys_eq =
@@ -236,6 +313,8 @@ let elaborated_phys_eq =
 
 let calculate =
     (
+      ~root=Sort.Exp,
+      ~segment=?,
       ~show_implicit_quantifiers,
       z: Zipper.t,
       info_map,
@@ -246,8 +325,49 @@ let calculate =
   let refractor_inputs_changed =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
-  if (old.old) {
-    mk(z, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated);
+  if (!Sort.equal(old.root, root)) {
+    build(
+      ~root,
+      ~segment?,
+      z,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+    );
+  } else if (old.old) {
+    let segment =
+      Option.value_or_thunk(segment, ~default=() =>
+        Zipper.unselect_and_zip(z)
+      );
+    if (Segment.ptr_eq(segment, old.segment)) {
+      {
+        ...
+          refresh_shapes(
+            ~root,
+            ~show_implicit_quantifiers,
+            z,
+            info_map,
+            dyn_map,
+            ~elaborated,
+            old,
+          ),
+        old: false,
+        selection_ids: Selection.selection_ids(z.selection),
+        zipped: (z.relatives, z.selection, old.segment),
+      };
+    } else {
+      build(
+        ~root,
+        ~previous=old,
+        ~segment,
+        z,
+        ~show_implicit_quantifiers,
+        ~info_map,
+        ~dyn_map,
+        ~elaborated,
+      );
+    };
   } else if (!phys_equal(info_map, old.shape_info_map)
              || !
                   Bool.equal(
@@ -258,6 +378,7 @@ let calculate =
              || !elaborated_phys_eq(elaborated, old.shape_elaborated)
              || refractor_inputs_changed) {
     refresh_shapes(
+      ~root,
       ~show_implicit_quantifiers,
       z,
       info_map,

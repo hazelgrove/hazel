@@ -245,7 +245,8 @@ module Update = {
             switch (
               CompletionQuery.tab_action(
                 ~root=model.editor.root,
-                ~seg=Zipper.unselect_and_zip(~erase_buffer=true, z),
+                ~seg=
+                  CompletionQuery.engine_seg(~syntax=model.editor.syntax, z),
                 z,
               )
             ) {
@@ -292,6 +293,7 @@ module Selection = {
         Lazy.from_fun(() =>
           ImpliedHole.at_caret(
             ~root=model.editor.root,
+            ~syntax=model.editor.syntax,
             ~statics=model.statics,
             model.editor.state.zipper,
           )
@@ -547,7 +549,7 @@ module View = {
        decoration (the frame's segment: the inspector's and statics' too);
        lazy so healthy-code renders with quiver off never pay them */
     let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+      Lazy.from_fun(() => CompletionQuery.engine_seg(~syntax, z));
     let completion =
       Lazy.from_fun(() =>
         CanonicalCompletion.for_editor(~root, Lazy.force(engine_seg))
@@ -941,6 +943,7 @@ module View = {
               ~completion=
                 Arms.lazy_completion(
                   ~root=model.editor.root,
+                  ~syntax=model.editor.syntax,
                   model.editor.state.zipper,
                 ),
               model.editor.state.zipper,

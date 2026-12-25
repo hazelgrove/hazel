@@ -50,6 +50,32 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   | _ => false
   };
 
+/* two pieces Skel.mk reads alike: it reads a piece's shapes and how it
+   chains (Skel.is_chainable), which a tile's form, sort and shards fix.
+   A convex token chains with nothing (no compound form, not infix), so
+   its shapes are all it reads */
+let alike = (p: Piece.t, q: Piece.t): bool => {
+  let operand = (t: Tile.t) =>
+    switch (t.form) {
+    | Tok(_) => Tile.shapes(t) == (Convex, Convex)
+    | TokInfix(_)
+    | Compound(_) => false
+    };
+  phys_equal(p, q)
+  || (
+    switch (p, q) {
+    | (Grout(g), Grout(h)) => g.shape == h.shape
+    /* a projector is a convex operand whatever its kind
+       (ProjectorCore.shapes) */
+    | (Projector(_), Projector(_)) => true
+    | (Tile(s), Tile(t)) =>
+      s.shards == t.shards
+      && (s.form == t.form && s.sort == t.sort || operand(s) && operand(t))
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
+    }
+  );
+};
+
 module Stacks = {
   [@deriving show({ with_path: false })]
   type skel = t;
@@ -134,11 +160,9 @@ module Stacks = {
         let is = List.map(~f=fst, chain);
         let chain_len = List.length(chain);
         let split_kids = (n: int): (list(skel), list(skel)) =>
-          try(
-            ListUtil.split_n(n, stacks.output) |> Tuple2.map_fst(~f=List.rev)
-          ) {
-          | Invalid_argument(_) =>
-            failwith("Skel.push_output: split_kids: index out of bounds")
+          switch (ListUtil.split_n_opt(n, stacks.output)) {
+          | Some(split) => Tuple2.map_fst(split, ~f=List.rev)
+          | None => raise(Nonconvex_segment)
           };
         let output =
           switch (l, r) {
@@ -197,6 +221,48 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
     |> Stacks.finish(~sort);
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
+
+/* The skeleton carries indices into the level. Keep it when all its
+   operators and operands read alike, moving the indices if whitespace
+   or comments shifted them. The caller supplies the same root sort. */
+let reuse =
+    (~prev: option((list(Piece.t), t)), seg: list(Piece.t)): option(t) =>
+  switch (prev) {
+  | Some((ps, sk)) when phys_equal(ps, seg) => Some(sk)
+  | Some((ps, sk)) =>
+    /* at[i]: where old piece i is now */
+    let at = Array.create(~len=List.length(ps), 0);
+    let rec pair = (i, j, ps: list(Piece.t), qs: list(Piece.t), moved) =>
+      switch (ps, qs) {
+      | ([p, ...ps], _) when Piece.is_secondary(p) =>
+        pair(i + 1, j, ps, qs, moved)
+      | (_, [q, ...qs]) when Piece.is_secondary(q) =>
+        pair(i, j + 1, ps, qs, moved)
+      | ([p, ...ps], [q, ...qs]) when alike(p, q) =>
+        at[i] = j;
+        pair(i + 1, j + 1, ps, qs, moved || i != j);
+      | ([], []) => Some(moved)
+      | _ => None
+      };
+    let rec move = (sk: t): t => {
+      let root = ((is, ks): root) => (
+        List.map(~f=i => at[i], is),
+        List.map(~f=move, ks),
+      );
+      switch (sk) {
+      | Op(r) => Op(root(r))
+      | Pre(r, k) => Pre(root(r), move(k))
+      | Post(k, r) => Post(move(k), root(r))
+      | Bin(l, r, k) => Bin(move(l), root(r), move(k))
+      };
+    };
+    switch (pair(0, 0, ps, seg, false)) {
+    | Some(false) => Some(sk)
+    | Some(true) => Some(move(sk))
+    | None => None
+    };
+  | None => None
+  };
 
 let rec range = (skel: t): (int, int) =>
   switch (skel) {

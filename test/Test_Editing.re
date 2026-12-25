@@ -7344,7 +7344,7 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          Option.value_exn(Measured.row_shape(0, m)).max_col,
         );
       };
       /* `#a😀b#` is five clusters but six columns */
