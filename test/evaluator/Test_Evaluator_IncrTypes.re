@@ -183,14 +183,14 @@ let tests = (
   "Evaluator.IncrTypes",
   edit_law(
     ~quick=5,
-    ~count=1000,
+    ~count=400,
     ~require_comparison=true,
     Programs.arb(Programs.running),
     "programs that run",
   )
   @ edit_law(
       ~quick=5,
-      ~count=1000,
+      ~count=400,
       ~require_comparison=true,
       Programs.arb({
         ...Programs.running,

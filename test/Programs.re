@@ -418,6 +418,20 @@ and gen_intro = (scope, t, depth, st): string => {
       };
     let body = exp(~scope=bind(scope, x, t1), t2);
     Printf.sprintf("(fun %s -> %s)", binder, body);
+  /* A module has that type too. */
+  | Labeled(fields)
+      when
+        percent(25, st)
+        && List.for_all(fields, ~f=((label, t)) =>
+             switch (label, t) {
+             | ("_" | "?", _) => false
+             | (_, Labeled([(own, _)])) =>
+               scope.options.own_label || String.(own != label)
+             | _ => true
+             }
+           ) =>
+    let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
+    "{ " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " }";
   | Labeled(fields) =>
     let field = ((label, t)) => label ++ "=" ++ exp(t);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
@@ -549,8 +563,11 @@ and gen_type_function = (scope, depth, st) => {
         !mentions(Poly.equal(Param), t)
       ),
   };
+  /* What `f` defines inside has another name: without that definition `f` could
+     call itself at an ever larger type, which no limit of steps stops in time. */
   let inside = {
     ...scope,
+    count: scope.count + 1,
     here: without_param(scope.here),
     outside: without_param(scope.outside),
   };
@@ -963,11 +980,23 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
-let statics = (exp: Exp.t): Statics.Map.t =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp));
+let statics = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
+  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
 
-let error_count = (exp: Exp.t): int =>
-  List.length(Statics.Map.error_ids(statics(exp)));
+let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
+
+let ends = (elab: Exp.t): bool =>
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_init,
+      ~step_limit=20_000,
+      elab,
+    )
+  ) {
+  | LimitedCompleted(_) => true
+  | StepLimitExceeded
+  | exception _ => false
+  };
 
 /* What can be written in place of `e` and is smaller: an expression that is
    directly in it, the same with one entry less, or a literal of its type */
@@ -1019,8 +1048,15 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
 };
 
 let shrink = (exp: Exp.t, yield) => {
-  let info_map = statics(exp);
-  let errors = List.length(Statics.Map.error_ids(info_map));
+  let (info_map, elab) = statics(exp);
+  let errors = error_count(info_map);
+  /* A recursive call whose argument or condition is replaced may go on for
+     ever, which is another failure than the one that is made smaller. */
+  let may_not_end = !ends(elab);
+  let is_as_good = shrunk => {
+    let (info_map, elab) = statics(shrunk);
+    error_count(info_map) <= errors && (may_not_end || ends(elab));
+  };
   let all = ref([]);
   let f_exp = (continue, e: Exp.t) => {
     all := [e, ...all^];
@@ -1034,7 +1070,7 @@ let shrink = (exp: Exp.t, yield) => {
         let f_exp = (continue, e': Exp.t) =>
           phys_equal(e, e') ? smaller : continue(e');
         let shrunk = Exp.map_term(~f_exp, exp);
-        if (error_count(shrunk) <= errors) {
+        if (is_as_good(shrunk)) {
           yield(shrunk);
         };
       },
