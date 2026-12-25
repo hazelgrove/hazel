@@ -77,7 +77,7 @@ let color_lightness = () => {
   );
 };
 
-let bad_entry_ignored = () => {
+let bad_entries = () => {
   let arrow =
     Typ.temp(
       Arrow(Typ.temp(Atom(Int)), Typ.temp(Var(TyVar.of_written("a")))),
@@ -104,8 +104,8 @@ let bad_entry_ignored = () => {
   );
   check(
     list(string),
-    "free_variables skips BadEntry and nullary ctrs",
-    ["x"],
+    "free_variables has those of a BadEntry, and none of a nullary ctr",
+    ["x", "x"],
     ConstructorMap.free_variables(
       _ => ["x"],
       [
@@ -550,10 +550,7 @@ let constructor_map_equal_law = {
       switch (QCheck.Gen.int_range(0, 2, st)) {
       | 0 => m
       | 1 =>
-        ConstructorMap.map(
-          Option.map(~f=_ => QCheck.Gen.int_range(0, 1, st)),
-          m,
-        )
+        ConstructorMap.map_preserving(_ => QCheck.Gen.int_range(0, 1, st), m)
       | _ => map(st)
       };
     (m, other);
@@ -586,7 +583,7 @@ let tests = (
     test_case("Mark.is_syntax_error by sort", `Quick, syntax_error_sorts),
     test_case("Constraint.is_irrefutable", `Quick, irrefutable),
     test_case("BuiltinsColor.lightness", `Quick, color_lightness),
-    test_case("Sum BadEntry ignored", `Quick, bad_entry_ignored),
+    test_case("A sum's bad entries", `Quick, bad_entries),
     test_case(
       "ConstructorMap pairwise matches",
       `Quick,

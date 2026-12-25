@@ -362,7 +362,7 @@ let tests = (
       `Quick,
       () =>
       parse_and_evaluate_test(
-        "(fun (a=x : Int, b=y : Int) -> x)(?=1, b=2)",
+        "(fun (a=x : Int, b=y : Int) -> x)((?=1, b=2) : (a=Int, b=Int))",
         "let f = fun (a=x : Int, b=y : Int) -> x in f(?=1, b=2)",
       )
     ),

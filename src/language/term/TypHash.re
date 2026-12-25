@@ -1,6 +1,6 @@
 /* A Merkle hash of a type: computed from its constructor and its children's
    hashes, ignoring ids, so two copies of the same type hash alike. Each type
-   object's hash is remembered in a JS WeakMap keyed by the object itself, so
+   object's hash is remembered in a table by the object itself, so
    asking again about an object already seen is one lookup, and a type built
    from parts already seen costs only its new nodes.
 
@@ -28,8 +28,6 @@
    count, so alpha-equivalent types hash differently: a missed reuse, never a
    wrong one. An Unknown's provenance does not count; callers whose answer
    depends on it must not use this. */
-open Js_of_ocaml;
-
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
@@ -104,8 +102,13 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
-/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
-   [hash] gives None and callers compute as if there were no cache. */
+/* Each object's hash. VALID for good: names are hashed as they are, by numbers
+   that are never given again ([interned]), and ids are left out. So who keeps an
+   answer by hash has to see to two things: that the names in the types mean the
+   same wherever it is asked, and that the answer is right for types with other
+   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
+   and [hash] gives None, so that callers compute as if there were no cache. */
+let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -113,38 +116,9 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
-let table: Lazy.t(Js.Unsafe.any) =
-  lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
-
-let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
-  let v: Js.Optdef.t(option(t)) =
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "get",
-      [|Js.Unsafe.inject(ty)|],
-    );
-  Js.Optdef.to_option(v);
-};
-let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
-  ignore(
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "set",
-      [|Js.Unsafe.inject(ty), Js.Unsafe.inject(h)|],
-    ),
-  );
-  h;
-};
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  if (!on_js) {
-    None;
-  } else {
-    switch (remembered(ty)) {
-    | Some(h) => h
-    | None => remember(ty, compute(ty))
-    };
-  }
+  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
@@ -195,6 +169,13 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let+ hl = label(l);
     combine(16, [ht, hl]);
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypAbs(p, t) =>
+    let* hp = tpat(p);
+    let+ ht = hash(t);
+    combine(18, [hp, ht]);
+  | TypParamAp(a, b) => all(19, [a, b])
+  | TypTuple(ts) => all(20, ts)
+  | Deferral => Some(tag(30))
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None
@@ -215,16 +196,29 @@ and entry =
   }
 and label = (l: TermBase.Label.t): option(t) =>
   switch (l.term) {
-  | Label(name) => Some(combine(18, [of_string(name)]))
+  | Label(name) => Some(combine(27, [of_string(name)]))
   | ExplicitNonlabel => Some(tag(9))
-  | EmptyHole => Some(tag(19))
-  | Invalid(s) => Some(combine(20, [of_string(s)]))
+  | EmptyHole => Some(tag(28))
+  | Invalid(s) => Some(combine(29, [of_string(s)]))
   | MultiHole(_) => None
   }
-and tpat = (p: TermBase.TPat.t): option(t) =>
-  switch (p.term) {
-  | Var(x) => Some(combine(21, [of_tyvar(x)]))
-  | EmptyHole => Some(tag(22))
-  | Invalid(s) => Some(combine(23, [of_string(s)]))
-  | MultiHole(_) => None
-  };
+and tpat = (p: TermBase.TPat.t): option(t) => {
+  Util.OptUtil.Syntax.(
+    switch (p.term) {
+    | Var(x) => Some(combine(21, [of_tyvar(x)]))
+    | EmptyHole => Some(tag(22))
+    | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Param(head, ps) =>
+      let* hh = tpat(head);
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(24, [hh, ...hps]);
+    | Tuple(ps) =>
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(25, hps);
+    | Parens(p) =>
+      let+ hp = tpat(p);
+      combine(26, [hp]);
+    | MultiHole(_) => None
+    }
+  );
+};
