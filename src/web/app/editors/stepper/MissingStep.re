@@ -141,7 +141,7 @@ module Update = {
           full_exp: _,
           selected_id,
           open_box,
-          cached_ctx,
+          cached_ctx: _,
         }: Model.t,
         editor,
       )
@@ -265,12 +265,6 @@ module Update = {
         )
       | NoneOpen => NoneOpen
       };
-    let cached_ctx =
-      cached_ctx
-      |> {
-        let.calc ctx = ctx;
-        ctx;
-      };
     {
       next_steps: new_next_steps |> Calc.save,
       refls: refls |> Calc.save,
@@ -278,7 +272,7 @@ module Update = {
       full_exp: exp |> Calc.save,
       selected_exp: selected_exp |> Calc.save,
       selected_id: selected_id |> Calc.save,
-      cached_ctx: cached_ctx |> Calc.save,
+      cached_ctx: ctx |> Calc.save,
       open_box,
     };
   };
