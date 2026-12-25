@@ -693,6 +693,8 @@ let paren_item_typ =
   | (Defensive, Unknown(Hole(MultiHole(pieces))))
       when reads_as_items(typ.annotation, pieces) =>
     Typ.fresh(Parens(typ))
+  /* The item's own `+`s: nothing beside them could take one. */
+  | (_, Sum(_)) => typ
   /* what `paren_typ_at` does at any place that is a type's own */
   | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
   };
@@ -2017,8 +2019,14 @@ and parenthesize_sig_item =
      separates them, so a pattern at grout level or looser takes
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
+    /* The type here is what the item says, not one that elaboration added. */
     let p =
-      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      parenthesize_pat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions=true,
+        p,
+      )
       |> paren_pat_at(~parenthesization, Precedence.concave_grout);
     {
       ...item,
@@ -5327,7 +5335,17 @@ let any_to_segment =
     | _ => p
     };
   };
-  let written = any |> Any.written_apart |> Any.map_term(~f_exp, ~f_pat);
+  let f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+    switch (item.term) {
+    /* its types are its own: see parenthesize_sig_item */
+    | SigLet(_) => item
+    | SigType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => continue(item)
+    };
+  let written =
+    any |> Any.written_apart |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,
