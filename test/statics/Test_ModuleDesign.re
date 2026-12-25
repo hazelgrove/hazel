@@ -67,10 +67,7 @@ let split_error = (error: string): (string, string) =>
 
 /* Many times faster than typing the program into an editor, which only a form
    that is not in the language needs. */
-let read = (program: string): Exp.t =>
-  MenhirParser.Interface.parse_program(program)
-  |> MenhirParser.Conversion.Exp.of_menhir_ast
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
 let outcome_of = (~unread: bool, exp: Exp.t): outcome => {
   let errors =
@@ -777,10 +774,11 @@ let value_and_errors = (program: string): list(string) => {
 };
 
 /* By its name, by a name for that, and as the signature of a member. */
-let named_signature = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let named_signature =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "A module checked at a signature and at a name for it is the same",
     QCheck.make(
       QCheck.Gen.(triple(gen_members, oneof_list(ways), bool)),
       ~print=((members, (way, _), nested)) =>
@@ -864,25 +862,6 @@ let nested_in_modules = {
     );
 };
 
-/* Few programs in the quick run, and many in the slow one. */
-let laws =
-  List.concat_map(
-    [
-      (
-        "A module checked at a signature and at a name for it is the same",
-        named_signature,
-      ),
-    ],
-    ~f=((name, law)) =>
-    [
-      QCheck_alcotest.to_alcotest(~speed_level=`Quick, law(~name, ~count=20)),
-      QCheck_alcotest.to_alcotest(
-        ~speed_level=`Slow,
-        law(~name=name ++ ", more", ~count=1000),
-      ),
-    ]
-  );
-
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -898,5 +877,5 @@ let tests = (
       ++ "; let w = 1 }"
     ),
   ]
-  @ laws,
+  @ named_signature,
 );
