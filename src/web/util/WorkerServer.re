@@ -318,20 +318,20 @@ let wants_incremental = (req_value: Request.value): bool =>
 type planned = {
   expr: Language.Exp.t,
   stream: Language.IncrEval.t(Language.EvaluatorState.t),
-  same_elab: Language.IncrEval.same_elab,
+  same_program_term: Language.IncrEval.same_program_term,
 };
 let planned_reuse: ref(list(planned)) = ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
   let Request.{ expr, eval_info_map, prev } = req_value;
-  let same_elab = Language.IncrEval.same_elab();
+  let same_program_term = Language.IncrEval.same_program_term();
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
     } else {
       switch (
         Language.ReusePass.reuse_pass(
-          ~same_elab,
+          ~same_program_term,
           ~prev,
           ~eval_info=eval_info_map,
           ~env=Language.Builtins.env_init,
@@ -349,7 +349,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
       {
         expr,
         stream,
-        same_elab,
+        same_program_term,
       },
       ...List.take(planned_reuse^, 3),
     ];
@@ -385,7 +385,8 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
-      ~same_elab=?Option.map(planned, ~f=planned => planned.same_elab),
+      ~same_program_term=?
+        Option.map(planned, ~f=planned => planned.same_program_term),
       ~reuse_stream=?Option.map(planned, ~f=planned => planned.stream),
       expr,
     )

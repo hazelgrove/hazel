@@ -2,7 +2,7 @@ open Transition;
 
 let reusable_entry =
     (
-      ~same_elab: IncrEval.same_elab,
+      ~same_program_term: IncrEval.same_program_term,
       ~prev: EvaluatorState.incr_eval,
       ~eval_info: EvalInfo.t,
       ~reuse_map: IncrEval.reuse_map,
@@ -11,7 +11,7 @@ let reusable_entry =
     )
     : option(IncrEval.entry(EvaluatorState.t)) =>
   IncrEval.reuse_check(
-    ~same_elab,
+    ~same_program_term,
     ~prev,
     ~reuse_map,
     ~eval_info,
@@ -58,7 +58,7 @@ let update_reuse_map_after_effects =
 
 let rec reuse_pass_for =
         (
-          ~same_elab: IncrEval.same_elab,
+          ~same_program_term: IncrEval.same_program_term,
           ~prev: EvaluatorState.incr_eval,
           ~eval_info: EvalInfo.t,
           ~reuse_map: IncrEval.reuse_map,
@@ -66,10 +66,17 @@ let rec reuse_pass_for =
           d: DHExp.t,
         )
         : IncrEval.t(EvaluatorState.t) => {
-  let reuse_pass_for = reuse_pass_for(~same_elab, ~prev, ~eval_info);
+  let reuse_pass_for = reuse_pass_for(~same_program_term, ~prev, ~eval_info);
   let id = DHExp.rep_id(d);
   switch (
-    reusable_entry(~same_elab, ~prev, ~eval_info, ~reuse_map, ~ascribed, d)
+    reusable_entry(
+      ~same_program_term,
+      ~prev,
+      ~eval_info,
+      ~reuse_map,
+      ~ascribed,
+      d,
+    )
   ) {
   | Some(entry) => IncrEval.add_entry(id, entry, IncrEval.empty)
   | None =>
@@ -111,7 +118,7 @@ let rec reuse_pass_for =
 
 let reuse_pass =
     (
-      ~same_elab: IncrEval.same_elab=IncrEval.same_elab(),
+      ~same_program_term: IncrEval.same_program_term=IncrEval.same_program_term(),
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -119,4 +126,4 @@ let reuse_pass =
       d: DHExp.t,
     )
     : IncrEval.t(EvaluatorState.t) =>
-  reuse_pass_for(~same_elab, ~prev, ~eval_info, ~reuse_map, d);
+  reuse_pass_for(~same_program_term, ~prev, ~eval_info, ~reuse_map, d);

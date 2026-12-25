@@ -63,6 +63,9 @@ let fast_equal_typ_with_annotations: (TermBase.Typ.t, TermBase.Typ.t) => bool;
    at no part it has compared. Make a new one for each batch, as it holds on to
    what it has compared. */
 let fast_equal_with_annotations_remembering: (unit, t, t) => bool;
+/* The same for types that are compared more than once. */
+let fast_equal_typ_with_annotations_remembering:
+  (unit, TermBase.Typ.t, TermBase.Typ.t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;

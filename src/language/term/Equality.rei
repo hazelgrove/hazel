@@ -61,5 +61,8 @@ let with_annotations: equality => equality;
    batch of comparisons that overlap. Raises on settings under which an answer
    depends on where the expressions occur, such as alpha-equivalence. */
 let exp_with_annotations_remembering: (settings, Exp.t, Exp.t) => bool;
+/* The same for types, but only for whole types compared again, not for parts
+   of them. */
+let typ_with_annotations_remembering: (settings, Typ.t, Typ.t) => bool;
 let syntactic_with_annotations: equality;
 let semantic_with_annotations: equality;

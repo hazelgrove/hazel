@@ -1365,5 +1365,36 @@ let exp_with_annotations_remembering =
     && TraceParts.(equal(known, of_exp(left, a), of_exp(right, b)));
 };
 
+/* As with_annotations(equality(settings)).typ, but keeping each answer, for a
+   type that is asked about again and again. An answer is found as those in
+   `answers` are, but all those under one id are kept: the types of two
+   variables annotated with one alias have the id of its definition, and reads
+   of the two may take turns. */
+let typ_with_annotations_remembering =
+    (settings: settings): ((Typ.t, Typ.t) => bool) => {
+  if (!is_context_free(settings)) {
+    failwith("Equality: these settings have no answers to keep");
+  };
+  let eq = with_annotations(equality(settings)).typ;
+  let answers = Hashtbl.create((module Id.Key));
+  (a, b) =>
+    phys_equal(a, b)
+    || {
+      let id = IdTagged.rep_id(a);
+      let known =
+        List.find_map(
+          Hashtbl.find_multi(answers, id), ~f=((a', b', answer)) =>
+          phys_equal(a', a) && phys_equal(b', b) ? Some(answer) : None
+        );
+      switch (known) {
+      | Some(answer) => answer
+      | None =>
+        let answer = eq(a, b);
+        Hashtbl.add_multi(answers, ~key=id, ~data=(a, b, answer));
+        answer;
+      };
+    };
+};
+
 let syntactic_with_annotations = with_annotations(syntactic);
 let semantic_with_annotations = with_annotations(semantic);

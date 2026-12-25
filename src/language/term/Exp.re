@@ -74,6 +74,8 @@ let fast_equal_typ_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let fast_equal_with_annotations_remembering = () =>
   Equality.exp_with_annotations_remembering(Equality.syntactic_settings);
+let fast_equal_typ_with_annotations_remembering = () =>
+  Equality.typ_with_annotations_remembering(Equality.syntactic_settings);
 
 let temp: term => t = term => {
   term,

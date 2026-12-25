@@ -65,25 +65,32 @@ let copy_descendant_entries:
   t('state);
 let visible_ids: t('state) => list(Util.Id.t);
 let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
-let equal_provenance: (provenance, provenance) => bool;
+let equal_provenance:
+  (~same_typ: (Typ.t, Typ.t) => bool=?, provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. */
-let equal_reuse_map: (reuse_map, reuse_map) => bool;
+/* Whether an entry's reuse map, given first, is the one there is now.
+   ~same_typ compares the types of variables: by default,
+   Exp.fast_equal_typ_with_annotations; reuse_check gives one that remembers. */
+let equal_reuse_map:
+  (~same_typ: (Typ.t, Typ.t) => bool=?, reuse_map, reuse_map) => bool;
 let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* Whether an expression's elaboration is what it was. The elaboration of a
-   program contains that of every expression in it, and on the way to an edit
-   each of them is asked about, so what was compared for one is remembered for
-   those inside it. */
-type same_elab = (Exp.t, Exp.t) => bool;
+/* Whether a term of the elaborated program is what it was. The program contains
+   every expression in it, and on the way to an edit each of them is asked
+   about, so what was compared for one is remembered for those inside it. And
+   the type of a variable is asked about at every read of it. */
+type same_program_term = {
+  exp: (Exp.t, Exp.t) => bool,
+  typ: (Typ.t, Typ.t) => bool,
+};
 
 /* A new one, that remembers nothing yet: for one evaluation and the reuse pass
    before it. */
-let same_elab: unit => same_elab;
+let same_program_term: unit => same_program_term;
 
 /* The previous run's entry for an expression, if it still holds. `ascribed` is
    the type of the ascription pushed into it, if one was. To be asked
@@ -96,7 +103,7 @@ let same_elab: unit => same_elab;
    elaborated program. */
 let reuse_check:
   (
-    ~same_elab: same_elab,
+    ~same_program_term: same_program_term,
     ~prev: t('state),
     ~reuse_map: reuse_map,
     ~eval_info: EvalInfo.t,

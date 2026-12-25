@@ -170,7 +170,8 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 752 nodes on 2026-12-24: the reuse check goes through each part of an
+  /* 696 nodes on 2026-12-25: the types of variables are remembered too.
+     752 on 2026-12-24: the reuse check goes through each part of an
      elaboration once, in the reuse pass or the evaluation after it, not in
      both.
      1,322 on 2026-12-25 without that: a variable's type was compared in full
@@ -188,38 +189,50 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=1_450,
+    ~budget=830,
     rerun,
   );
 };
 
 /* The type of an annotated variable is part of what is compared to reuse an
-   expression that reads it. Every read compares it in full, in the reuse pass
-   and in the evaluation: 38,980 nodes on 2026-12-25. #3385 brings it down (to
-   about 1,400), as it remembers what one evaluation has compared. */
+   expression that reads it. It is compared in full once in each evaluation,
+   which remembers it: 806 nodes on 2026-12-25 (1,384 on 2026-12-23, once in
+   each pass), and 38,980 if every read does it. Types of two variables with
+   one alias have the same id, and here each expression reads both: neither
+   may be forgotten for the other. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
     |> String.concat(~sep=" + ");
-  let reads =
-    List.init(20, ~f=i => Printf.sprintf("let r%d = [x] in ", i))
-    |> String.concat;
-  let exp =
-    parse_exp(
-      Printf.sprintf(
-        "type T = %s in let x : T = C0(1, \"a\", [1]) in %slet k = 7 in (r19, k)",
-        constructors,
-        reads,
-      ),
-    );
-  let (_, prev, _) = work(exp);
-  let (_, _, _, rerun) =
-    work_and_nodes(~prev, replace_int_lit(~from=7, ~to_=8, exp));
+  let rerun = (~second, ~read) => {
+    let reads =
+      List.init(20, ~f=i => Printf.sprintf("let r%d = [%s] in ", i, read))
+      |> String.concat;
+    let exp =
+      parse_exp(
+        Printf.sprintf(
+          "type T = %s in let x : T = C0(1, \"a\", [1]) in %s%slet k = 7 in (r19, k)",
+          constructors,
+          second,
+          reads,
+        ),
+      );
+    let (_, prev, _) = work(exp);
+    let (_, _, _, rerun) =
+      work_and_nodes(~prev, replace_int_lit(~from=7, ~to_=8, exp));
+    rerun;
+  };
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=42_900,
-    rerun,
+    ~budget=890,
+    rerun(~second="", ~read="x"),
+  );
+  within_budget(
+    "nodes: re-run with two variables of one alias read 20 times",
+    ~what=Nodes,
+    ~budget=1_660,
+    rerun(~second="let y : T = x in ", ~read="(x, y)"),
   );
 };
 

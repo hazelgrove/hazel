@@ -95,7 +95,7 @@ let continues_delegation =
 let rec evaluate =
         // Constants
         (
-          ~same_elab: IncrEval.same_elab,
+          ~same_program_term: IncrEval.same_program_term,
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
           ~track_reuse: bool,
           ~reused_ids: Id.Map.t(unit),
@@ -127,7 +127,7 @@ let rec evaluate =
 
   let evaluate =
     evaluate(
-      ~same_elab,
+      ~same_program_term,
       ~prev,
       ~track_reuse,
       ~reused_ids,
@@ -438,7 +438,7 @@ let rec evaluate =
     } else {
       switch (
         IncrEval.reuse_check(
-          ~same_elab,
+          ~same_program_term,
           ~prev,
           ~reuse_map,
           ~eval_info,
@@ -574,7 +574,7 @@ let prepare_evaluation =
     /* the one the reuse pre-pass used, when the caller ran it: the
        evaluation asks again about every expression the pass asked about */
     (
-      ~same_elab: IncrEval.same_elab=IncrEval.same_elab(),
+      ~same_program_term: IncrEval.same_program_term=IncrEval.same_program_term(),
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
@@ -614,7 +614,7 @@ let prepare_evaluation =
             | Some(stream) => stream
             | None =>
               ReusePass.reuse_pass(
-                ~same_elab,
+                ~same_program_term,
                 ~prev,
                 ~eval_info,
                 ~env,
@@ -629,7 +629,7 @@ let prepare_evaluation =
         );
   let result =
     evaluate(
-      ~same_elab,
+      ~same_program_term,
       ~prev,
       ~track_reuse,
       ~eval_info,
@@ -685,7 +685,7 @@ type yielding_result =
 
 let start_yielding_evaluation =
     (
-      ~same_elab: option(IncrEval.same_elab)=?,
+      ~same_program_term: option(IncrEval.same_program_term)=?,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -697,7 +697,7 @@ let start_yielding_evaluation =
   let outbox = ref(IncrEval.empty_outbox);
   let (state, result) =
     prepare_evaluation(
-      ~same_elab?,
+      ~same_program_term?,
       ~prev,
       ~eval_info,
       ~env,

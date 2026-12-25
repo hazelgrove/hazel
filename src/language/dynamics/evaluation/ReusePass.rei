@@ -6,11 +6,11 @@ let update_reuse_map_after_effects:
   ) =>
   IncrEval.reuse_map;
 
-/* ~same_elab: pass it to the evaluation this pass is for too, which then need
+/* ~same_program_term: pass it to the evaluation this pass is for too, which then need
    not compare again. */
 let reuse_pass:
   (
-    ~same_elab: IncrEval.same_elab=?,
+    ~same_program_term: IncrEval.same_program_term=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),

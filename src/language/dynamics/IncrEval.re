@@ -183,9 +183,12 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
  * A type is compared as those in the program are: a result shows it as it is
  * written, so types of one meaning are not enough.
  *
- * [PERF] Every read of a variable asks this of its type, and each time the
- * type is compared in full, unless it is the same object. */
-let equal_projection = (previous: projection, now: projection): bool =>
+ * [PERF] Every read of a variable asks this of its type. So reuse_check gives
+ * a `same_typ` that remembers, and the type is compared in full once in each
+ * evaluation, however many expressions read the variable. */
+let equal_projection =
+    (~same_typ: (Typ.t, Typ.t) => bool, previous: projection, now: projection)
+    : bool =>
   switch (previous, now) {
   | (TupleIndex(n1, i1), TupleIndex(n2, i2))
   | (ListIndex(n1, i1), ListIndex(n2, i2)) => n1 == n2 && i1 == i2
@@ -193,8 +196,7 @@ let equal_projection = (previous: projection, now: projection): bool =>
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) =>
-    phys_equal(t1, t2) || Exp.fast_equal_typ_with_annotations(t1, t2)
+  | (Ascribed(t1), Ascribed(t2)) => same_typ(t1, t2)
   | (
       TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
       TupleLabel(_) |
@@ -206,10 +208,16 @@ let equal_projection = (previous: projection, now: projection): bool =>
     false
   };
 
-let equal_provenance = (a: provenance, b: provenance): bool =>
+let equal_provenance =
+    (
+      ~same_typ=Exp.fast_equal_typ_with_annotations,
+      a: provenance,
+      b: provenance,
+    )
+    : bool =>
   Id.equal(a.source, b.source)
   && equal_flag(a.flag, b.flag)
-  && List.equal(equal_projection, a.path, b.path);
+  && List.equal(equal_projection(~same_typ), a.path, b.path);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -219,8 +227,8 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
     }
   );
 
-let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
-  Maps.StringMap.equal(equal_provenance, a, b);
+let equal_reuse_map = (~same_typ=?, a: reuse_map, b: reuse_map): bool =>
+  Maps.StringMap.equal(equal_provenance(~same_typ?), a, b);
 
 /* The map for these names only. Where an expression is evaluated in its place,
  * the map has the names that the environment has: it starts with those, and
@@ -340,13 +348,19 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
-type same_elab = (Exp.t, Exp.t) => bool;
+type same_program_term = {
+  exp: (Exp.t, Exp.t) => bool,
+  typ: (Typ.t, Typ.t) => bool,
+};
 
-let same_elab: unit => same_elab = Exp.fast_equal_with_annotations_remembering;
+let same_program_term = (): same_program_term => {
+  exp: Exp.fast_equal_with_annotations_remembering(),
+  typ: Exp.fast_equal_typ_with_annotations_remembering(),
+};
 
 let reuse_check =
     (
-      ~same_elab: same_elab,
+      ~same_program_term: same_program_term,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
@@ -363,6 +377,7 @@ let reuse_check =
   let* () =
     Option.some_if(
       equal_reuse_map(
+        ~same_typ=same_program_term.typ,
         entry.prev_reuse_map,
         restrict_to_vars(reuse_map, info.names),
       ),
@@ -371,17 +386,13 @@ let reuse_check =
 
   let* () =
     Option.some_if(
-      same_elab(entry.prev_program_term, info.program_term),
+      same_program_term.exp(entry.prev_program_term, info.program_term),
       (),
     );
 
   let* () =
     Option.some_if(
-      Option.equal(
-        Exp.fast_equal_typ_with_annotations,
-        entry.prev_ascribed,
-        ascribed,
-      ),
+      Option.equal(same_program_term.typ, entry.prev_ascribed, ascribed),
       (),
     );
 

@@ -1061,6 +1061,37 @@ let tests = (
       },
     ),
     test_case(
+      "Remembered answers for types are of those types, not of their ids",
+      `Quick,
+      () => {
+        let typ = (id, name): Language.Typ.t => {
+          ...Language.Typ.fresh(List(Language.Typ.fresh(Var(name)))),
+          annotation: Language.IdTagged.IdTag.mk_internal([id]),
+        };
+        let id = Util.Id.mk();
+        let (a, a', b) = (
+          typ(id, Language.TyVar.of_written("A")),
+          typ(id, Language.TyVar.of_written("A")),
+          typ(id, Language.TyVar.of_written("B")),
+        );
+        let same = Language.Exp.fast_equal_typ_with_annotations_remembering();
+        let check_all = () => {
+          check(bool, "equal types", true, same(a, a'));
+          check(bool, "another type with the same id", false, same(a, b));
+          check(bool, "and the other way round", false, same(b, a));
+        };
+        check_all();
+        let before = Language.IdTagged.built^;
+        check_all();
+        check(
+          int,
+          "nothing is compared again",
+          0,
+          Language.IdTagged.built^ - before,
+        );
+      },
+    ),
+    test_case(
       "A malformed rule compares its pieces, not only their count",
       `Quick,
       () => {

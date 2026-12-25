@@ -59,10 +59,10 @@ let evaluate_and_limit:
   limited_result;
 
 /* ~reuse_stream: the reuse pass for this evaluation, if it was already run,
-   and ~same_elab, the one it was run with. */
+   and ~same_program_term, the one it was run with. */
 let start_yielding_evaluation:
   (
-    ~same_elab: IncrEval.same_elab=?,
+    ~same_program_term: IncrEval.same_program_term=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
