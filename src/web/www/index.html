@@ -318,12 +318,9 @@
          225 ms by StaticsDebounce), evaluation in the worker, and the
          re-renders they trigger.
 
-         With the performance HUD on, the finished list also moves to a
-         corner of the page and fades (a click dismisses it), and is logged
-         once as a table. The HUD's flag is the frame-rate HUD's: ?hud in the
-         address turns it on for that page and ?hud=off off; with neither, it
-         is on when the frame-rate HUD is showing at the first frame (its
-         #fps-hud box, which the Flags slide's `hud` switch brings up).
+         With ?hud in the address (the performance HUD's flag; ?hud=off is
+         off), the finished list also moves to a corner of the page and fades
+         (a click dismisses it), and is logged once as a table.
          test/Test_LoadTimeline.re runs this script, with the browser check's,
          against a stubbed page. -->
     <script id="load-timeline-script">
@@ -337,12 +334,7 @@
         var loading = document.querySelector("#container .loading");
         if (!el || !loading || !window.performance) return;
         var hudParam = new URLSearchParams(location.search).get("hud");
-        var hudForced = hudParam === null ? null : !/^(off|0|false|no)$/i.test(hudParam);
-        var hudOn = function () {
-          if (hudForced !== null) return hudForced;
-          var box = document.getElementById("fps-hud");
-          return !!box && box.style.display !== "none";
-        };
+        var hud = hudParam !== null && !/^(off|0|false|no)$/i.test(hudParam);
         var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
         var current = function () { return T.phases[T.phases.length - 1]; };
         var row = function (cls, name, time) {
@@ -387,7 +379,7 @@
           T.phases.push({ name: name, start: t, ms: null });
           render();
         };
-        var finish = function (hud) {
+        var finish = function () {
           if (T.done) return;
           var t = performance.now();
           close(t);
@@ -425,18 +417,17 @@
           watch.disconnect();
           /* Without the HUD the list has gone with the loading screen, and
              only window.hazelLoadTimeline is finished. */
-          var hud = hudOn();
           if (hud) {
             el.classList.add("done");
             document.body.appendChild(el);
           }
-          if (document.hidden) { finish(hud); return; }
+          if (document.hidden) { finish(); return; }
           window.hazelLoadPhase("drawing");
           var raf;
           var done = function () {
             cancelAnimationFrame(raf);
             document.removeEventListener("visibilitychange", onHidden);
-            finish(hud);
+            finish();
           };
           var onHidden = function () { if (document.hidden) done(); };
           raf = requestAnimationFrame(done);
