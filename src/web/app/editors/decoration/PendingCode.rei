@@ -1,7 +1,7 @@
 /* Which waiting code to highlight. With `visible`, a first and a last row, only
    what touches those rows. Given the same syntax and a worklist that lost some
    ids since the last call, only what was lost is placed again; beyond that it
-   looks once at each id that waits above the last visible row. */
+   compares the rows of each id that waits with those shown. */
 type to_draw = {
   /* in the order of the text */
   inactive: list(Util.Id.t),

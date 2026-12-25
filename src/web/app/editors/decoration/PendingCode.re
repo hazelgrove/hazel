@@ -103,27 +103,18 @@ let to_draw =
   let index = index_of(~syntax, pending);
   let active =
     show_active ? Places.min_elt(index.places) |> Option.map(~f=fst) : None;
-  /* In the order of the text, so nothing below the rows shown is looked at.
-     What waits above them is, but that is one comparison each. */
+  let is_visible = ((origin: Point.t, last: Point.t, _)) =>
+    switch (visible) {
+    | None => true
+    | Some((first_row, last_row)) =>
+      origin.row <= last_row && first_row <= last.row
+    };
+  /* All that waits is looked at, but that is two comparisons each */
   let places =
-    Places.to_sequence(index.places)
-    |> Sequence.map(~f=fst)
-    |> (
-      switch (visible) {
-      | None => Fun.id
-      | Some((first, last)) => (
-          places =>
-            places
-            |> Sequence.take_while(~f=((origin: Point.t, _, _)) =>
-                 origin.row <= last
-               )
-            |> Sequence.filter(~f=((_, last: Point.t, _)) =>
-                 last.row >= first
-               )
-        )
-      }
-    )
-    |> Sequence.to_list;
+    Places.fold_right(
+      index.places, ~init=[], ~f=(~key as place, ~data as (), places) =>
+      is_visible(place) ? [place, ...places] : places
+    );
   let is_active = ((origin, last, _)) =>
     switch (active) {
     | Some((o, l, _)) => Point.equals(o, origin) && Point.equals(l, last)
