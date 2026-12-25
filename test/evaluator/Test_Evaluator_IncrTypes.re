@@ -105,6 +105,21 @@ let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
     };
 };
 
+/* As the laws compare, without the known faults */
+let check_runs = (~check_entries=?, ~require_comparison, ~may_diverge, runs) =>
+  Test_Evaluator_Properties.check_incremental_runs(
+    ~step_limit=100_000,
+    ~testable=testable_as_shown,
+    ~as_compared=as_compared(~in_sample=false),
+    ~sample_as_compared=as_compared(~in_sample=true),
+    ~samples_except,
+    ~msg="Incremental eval and fresh eval agree",
+    ~require_comparison,
+    ~may_diverge,
+    ~check_entries?,
+    runs,
+  );
+
 let edit_law =
     (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) =>
   QuickAndSlow.law(
@@ -154,16 +169,10 @@ let edit_law =
         ProgramEdits.probes_of(exp, probing),
         exp,
       );
-      Test_Evaluator_Properties.check_incremental_runs(
-        ~step_limit=100_000,
-        ~testable=testable_as_shown,
-        ~as_compared=as_compared(~in_sample=false),
-        ~sample_as_compared=as_compared(~in_sample=true),
-        ~samples_except,
-        ~msg="Incremental eval and fresh eval agree",
+      check_runs(
+        ~check_entries,
         ~require_comparison,
         ~may_diverge=true,
-        ~check_entries,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
       true;
@@ -272,6 +281,12 @@ let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
     all: probe_all,
     own: [],
   };
+  /* What the laws leave out has to be all that differs. */
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edited)],
+  );
   switch (
     Test_Evaluator_Properties.check_incremental_against_fresh(
       ~testable=testable_as_shown,

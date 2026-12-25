@@ -39,16 +39,11 @@ let random_laws =
 /* The module is elaborated with an ascription around it, which its entry has
    and the program does not. */
 let tuple_type_of_module = () =>
-  switch (
-    ProgramEntries.check(
-      Test_Evaluator_Prelude.parse_exp(
-        "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
-      ),
-    )
-  ) {
-  | () => true
-  | exception _ => false
-  };
+  Test_Evaluator_Prelude.parse_exp(
+    "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+  )
+  |> ProgramEntries.differences
+  |> List.is_empty;
 
 /* Forms that the others seldom or never have */
 let forms = () =>
