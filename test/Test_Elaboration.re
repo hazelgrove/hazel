@@ -709,7 +709,7 @@ module PlainTests = {
       "A recursive definition at a type that repeats a label", `Quick, () =>
       List.iter(
         [
-          "let x : (y=?, y=?) = typfun ? -> ^x in x",
+          "let x : (y=?, y=?) = typfun ? -> x in x",
           "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
         ],
         ~f=source =>
