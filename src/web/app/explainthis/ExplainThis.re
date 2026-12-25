@@ -1867,7 +1867,7 @@ let decide =
       Prose(
         is_parameter
           ? "A type parameter must be a name, such as `a`."
-          : "Type names must begin with a capital letter",
+          : "This is not a valid type name.",
       );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)

@@ -2445,7 +2445,67 @@ and parenthesize_entry
   | Unlabeled(v) => Unlabeled(f(v))
   };
 
-let should_add_space = Token.should_add_space;
+/* Whether two tokens side by side would read as one operator and what is left
+   (`1 !: -2`, `1: -2`). `…` is no token of a program: Abbreviate writes it. */
+let run_together = (s1, s2) =>
+  Token.is_potential_operator(s1)
+  && Token.begins_with_potential_operator(s2)
+  && !String.is_prefix(s2, ~prefix="…");
+
+/* [left_sort] is the sort of the form that [s1] opens. */
+let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
+  switch () {
+  | _ when String.is_suffix(s1, ~suffix="(") => false
+  | _ when String.is_suffix(s1, ~suffix="[") => false
+  | _ when String.is_prefix(s2, ~prefix=")") => false
+  | _ when String.is_prefix(s2, ~prefix="]") => false
+  | _ when String.is_prefix(s2, ~prefix=",") => false
+  | _ when String.is_prefix(s2, ~prefix=";") => false
+  | _ when run_together(s1, s2) => true
+  | _ when String.is_prefix(s2, ~prefix=":") => false
+  | _ when String.equal(s1, ":") => false
+  | _ when String.is_suffix(s1, ~suffix=" ") => false
+  | _ when String.is_prefix(s2, ~prefix=" ") => false
+  | _ when String.is_suffix(s1, ~suffix="\n") => false
+  | _ when String.is_prefix(s2, ~prefix="\n") => false
+  | _
+      when
+        String.is_suffix(s1, ~suffix="PROJECTOR")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        String.is_suffix(s1, ~suffix=")")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        Token.is_potential_operand(s1)
+        && !Token.is_keyword_for_sort(left_sort, s1)
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _ when String.is_suffix(s1, ~suffix="…") =>
+    /* Hack case for probe projector abbreviations */
+    false
+  | _
+      when
+        String.equal(s1, ".")
+        && (
+          Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
+        ) =>
+    false
+  | _
+      when
+        String.equal(s2, ".")
+        && (
+          Token.is_quoted_label(s1)
+          || Token.is_var(s1)
+          || Token.is_ctr(s1)
+          || String.is_suffix(s1, ~suffix=")")
+        ) =>
+    false
+  | _ => true
+  };
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);
@@ -2636,7 +2696,7 @@ let concat_tight =
       seg2: Segment.t,
     )
     : Segment.t =>
-  Token.run_together(Segment.last_string(seg1), Segment.first_string(seg2))
+  run_together(Segment.last_string(seg1), Segment.first_string(seg2))
     ? concat_segment(~secondary, seg1, seg2) : list_append(seg1, seg2);
 
 /* A labeled element, `a=1`, of any sort. */

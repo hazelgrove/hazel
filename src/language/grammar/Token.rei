@@ -121,9 +121,3 @@ let is_projector_invoke: t => bool;
 let mk_projector_invoke: ProjectorKind.t => string;
 let probe_start: string;
 let probe_end: string;
-/* Whether ExpToSegment's auto-formatting puts a space between adjacent
-   tokens [s1] and [s2]; [left_sort] is the sort of the form [s1] opens. */
-/* Whether two tokens side by side would read as one operator and what is left. */
-let run_together: (string, string) => bool;
-
-let should_add_space: (~left_sort: Sort.t=?, string, string) => bool;
