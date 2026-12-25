@@ -389,26 +389,25 @@ ys|},
     },
   ),
   cast_case(
-    "casting a list of a recursive one-field tuple type to its unrolling keeps the outer cast",
-    ~expect="[?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)]",
+    "casting a list of a recursive one-field tuple type to its unrolling changes nothing",
+    ~expect="[?:(rec R -> (a=R -> Int))]",
     {|type R = (a = R -> Int) in
 let xs : [R] = [?] in
 let ys : [(a = R -> Int)] = xs in
 ys|},
   ),
   cast_case(
-    "casting a list of tuples with a recursive one-field tuple entry keeps the outer cast",
-    ~expect=
-      "[(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int), 1)]",
+    "casting a list of tuples with a recursive one-field tuple entry changes nothing",
+    ~expect="[(?:(rec R -> (a=R -> Int)), 1)]",
     {|type R = (a = R -> Int) in
 let xs : [(R, Int)] = [(?, 1)] in
 let ys : [((a = R -> Int), Int)] = xs in
 ys|},
   ),
   cast_case(
-    "nested recursive one-field tuple casts on a function do not merge and lift",
+    "nested recursive one-field tuple casts on a function lift once",
     ~expect=
-      "(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 1)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int), 1)",
+      "((a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
     {|type R = (a = R -> Int) in
 let f0 : ? -> ? = fun x -> x in
 let f1 : ? -> (R, Int) = f0 in
@@ -416,9 +415,9 @@ let f2 : ? -> ((a = R -> Int), Int) = f1 in
 f2((fun (r : R) -> 1, 1))|},
   ),
   cast_case(
-    "contravariant recursive one-field tuple casts on a higher-order function do not merge and lift",
+    "contravariant recursive one-field tuple casts on a higher-order function lift once",
     ~expect=
-      "^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 1)):(rec S -> (a=S -> ?)):(a=(rec R -> (a=R -> Int)) -> Int)",
+      "(a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
 type S = (a = S -> ?) in
 let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
@@ -429,7 +428,7 @@ f(fun (r : R) -> 1)|},
   ),
   cast_case(
     "a constructor's argument is cast to a type that says as much, unrolled",
-    ~expect="C(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int))",
+    ~expect="C(?:(a=(rec R -> (a=R -> Int)) -> Int))",
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),
@@ -441,6 +440,12 @@ let c1 : R -> S = C in
 let c2 : (a = R -> Int) -> S = (c1 : ?) in
 let v : S = (c2 : ?)(fun (r : R) -> 42) in
 case v | C(x) => x.a(x) end|},
+  ),
+  cast_case(
+    "a constructor taking a recursive one-field tuple drops a cast to unknown",
+    ~expect="C",
+    {|type R = (a = R -> Int) in type S = + C(R) in
+let f : ? -> S = C in f|},
   ),
   /* What the argument of a constructor goes through is what it would by itself. */
   cast_case(
@@ -465,8 +470,7 @@ case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
   ),
   cast_case(
     "a constructor cast from an unrolling to the recursive type",
-    ~expect=
-      "(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 42)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)).a(^^fold((fun (r:((rec R -> (a=R -> Int)))):(rec R -> (a=R -> Int)) -> 42)):(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int)):Int",
+    ~expect="42",
     {|type R = (a = R -> Int) in
 type S1 = + C((a = R -> Int) -> Int) in
 type S2 = + C(R -> Int) in
@@ -476,7 +480,7 @@ case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
   ),
   cast_case(
     "a constructor cast whose argument is then in another",
-    ~expect="D(?:(rec R -> (a=R -> Int)):(a=(rec R -> (a=R -> Int)) -> Int))",
+    ~expect="D(?:(rec R -> (a=R -> Int)))",
     {|type R = (a = R -> Int) in
 type S1 = + C(R) in
 type S2 = + C((a = R -> Int)) in
@@ -486,6 +490,62 @@ let c : S1 = C(r) in
 let y : S2 = (c : ?) in
 let d : T = case y | C(x) => D(x) end in
 ((d : ?) : T)|},
+  ),
+  cast_case(
+    "a constructor keeps what its types said of its argument",
+    ~expect=
+      "D(1):(C(a=(Nil + Cons(rec R -> (a=(Nil + Cons(R)))))) + D(String))",
+    {|type R = (a = + Nil + Cons(R)) in
+type S1 = + C(R) + D(Int) in
+type S2 = + C((a = + Nil + Cons(R))) + D(?) in
+type S3 = + C((a = + Nil + Cons(R))) + D(String) in
+let d : S1 = D(1) in
+let y : S2 = (d : ?) in
+let z : S3 = (y : ?) in
+z|},
+  ),
+  cast_case(
+    "a constructor keeps what its types said of a list in it",
+    ~expect="C([]):(+ C([Int]))",
+    {|type R = (a = + Nil + Cons(R)) in
+type S1 = + C([R]) in
+type S2 = + C([?]) in
+type S3 = + C([Int]) in
+let c : S1 = C([]) in
+let y : S2 = (c : ?) in
+let z : S3 = (y : ?) in
+z|},
+  ),
+  cast_case(
+    "a cast that lifts does not pile up on a function",
+    ~expect="^^fold(fun x:(([(a=Int)])):([(a=Int)]) -> x:[(a=Int)])",
+    {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
+let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
+let loop : (Int, [(a = Int)] -> [(a = Int)]) -> ([(a = Int)] -> [(a = Int)]) =
+  fun (n, h) -> if n == 0 then h else loop(n - 1, g(f(h))) in
+loop(5, fun x -> x)|},
+  ),
+  cast_case(
+    "a nullary constructor keeps its own variants across an open sum cast",
+    ~expect="N:(C(a=(rec R -> (a=R -> Int)) -> Int) + M)",
+    {|type R = (a = R -> Int) in
+type S1 = + C(R) + N in
+type S2 = + C((a = R -> Int)) + ? in
+type S3 = + C((a = R -> Int)) + M in
+let n : S1 = N in
+let y : S2 = (n : ?) in
+let z : S3 = (y : ?) in
+z|},
+  ),
+  cast_case(
+    "a nullary constructor keeps a function variant for equality",
+    ~expect="N == N",
+    {|type R = (a = + Nil + Cons(R)) in
+type S1 = + C(R) + D(Int -> Int) + N in
+type S2 = + C((a = + Nil + Cons(R))) + D(?) + N in
+let n : S1 = N in
+let y : S2 = (n : ?) in
+y == y|},
   ),
   /* Each unrolling makes a new instance: overrides unrolled them without end. */
   cast_case(
@@ -552,6 +612,104 @@ loop(%d)((fun x -> x, typfun a -> []))|},
       check(int, "as large after 20 rounds as after 3", size(3), size(20));
     },
   ),
+  test_case(
+    "a loop of casts with a recursive one-field tuple that is not unrolled",
+    `Quick,
+    () => {
+      let size = n => {
+        let nodes = ref(0);
+        let count = (continue, x) => {
+          incr(nodes);
+          continue(x);
+        };
+        let value =
+          parse_and_evaluate(
+            Printf.sprintf(
+              {|type R = (a = R -> Int) in
+type S = + C(R) in
+let f : (R -> S) -> (? -> S) = fun x -> x in
+let g : (? -> S) -> (R -> S) = fun x -> x in
+let p : ((R, Int) -> (R, Int)) -> ((R, ?) -> (R, ?)) = fun x -> x in
+let q : ((R, ?) -> (R, ?)) -> ((R, Int) -> (R, Int)) = fun x -> x in
+let loop = fix loop -> fun n -> fun (c, h) ->
+  if n == 0 then (c, h) else loop(n - 1)((g(f(c)), q(p(h)))) in
+loop(%d)((C, fun x -> x))|},
+              n,
+            ),
+          );
+        ignore(
+          TermBase.Exp.map_term(~f_exp=count, ~f_pat=count, value): Exp.t,
+        );
+        nodes^;
+      };
+      check(int, "as large after 20 rounds as after 3", size(3), size(20));
+    },
+  ),
+];
+
+/* A constructor says what all the types it was cast to say together. */
+let kept_type_tests = [
+  test_case(
+    "a constructor without an argument, cast to an unrolling that says less",
+    `Quick,
+    () => {
+      let own_type = last => {
+        let value =
+          parse_and_evaluate(
+            Printf.sprintf(
+              {|type R = (a = R -> Int) in
+type S1 = + N + C(Int, R) in
+type S2 = + N + C(?, (a = R -> Int)) in
+let x : S1 = N in let y : %s = (x : ?) in y|},
+              last,
+            ),
+          );
+        switch (value.term) {
+        | Constructor("N", Some(Some(ty))) => ty
+        /* Anything else is the wrong value and fails the test. */
+        | _ => failf("unexpected value: %s", Exp.show(value))
+        };
+      };
+      check(
+        bool,
+        "says all that its first type does",
+        true,
+        Typ.is_more_precise(Ctx.empty, own_type("S2"), own_type("S1")),
+      );
+    },
+  ),
+  test_case(
+    "a constructor that a hole in the later sum stands for",
+    `Quick,
+    () => {
+      let value =
+        parse_and_evaluate(
+          {|type R = (a = R) in
+type S1 = + C(?) + D(?) in
+type S2 = + D((Int, R)) + ? in
+let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
+        );
+      switch (value.term) {
+      | Ap(
+          _,
+          {
+            term:
+              Constructor("C", Some(Some({ term: Arrow(_, kept), _ }))),
+            _,
+          },
+          _,
+        ) =>
+        check(
+          bool,
+          "takes on what the later type says",
+          true,
+          Typ.is_more_precise(Ctx.empty, kept, typ("+ D((Int, ?)) + ?")),
+        )
+      /* Anything else is the wrong value and fails the test. */
+      | _ => failf("unexpected value: %s", Exp.show(value))
+      };
+    },
+  ),
 ];
 
 let tests = (
@@ -560,6 +718,7 @@ let tests = (
   @ label_tests
   @ label_value_tests
   @ row_tests
+  @ kept_type_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",

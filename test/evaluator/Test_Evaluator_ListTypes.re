@@ -157,8 +157,7 @@ let constructed = (rs): (string, string) => {
   let ty = random_ty(~depth=1, rs);
   let tys = List.init(3, ~f=_ => less(ty, rs));
   let label = below(3, rs) == 0 ? "a=" : "";
-  /* Or of a recursive tuple of one label, which lifts no value, and of its
-     unrolling, which does */
+  /* Or of a recursive tuple of one label, and of its unrolling */
   let recursive = below(4, rs) == 0;
   let printed =
     List.map(tys, ~f=ty =>
@@ -238,21 +237,9 @@ let passes = (e: Exp.t, ty: Typ.t): bool =>
     plain(e),
   );
 
-/* Whether a recursive type in `ty` is a tuple of one label. */
-let has_recursive_label: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.term_of(ty)) {
-    | Rec(_, { term: Prod([Labeled(_)]), _ }) => true
-    /* No other form is one. */
-    | _ => false
-    }
-  );
-
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
-   constructor's own type say together, though it may be of that type; where one
-   of them has a recursive tuple of one label, to what `ty` says, as they may
-   lift different values. */
+   constructor's own type say together, though it may be of that type. */
 let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
@@ -271,9 +258,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
     ) =>
     switch (ConstructorMap.get_entry(name, ctrs)) {
     | Some(Some(ty)) =>
-      let ty =
-        has_recursive_label(own) || has_recursive_label(ty)
-          ? ty : Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
+      let ty = Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
       Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
     /* It is not of the sum, or takes nothing there. */
     | Some(None)
@@ -662,13 +647,11 @@ let comes_to_an_end = (src: string): bool => {
 /* A value sent through types that are a recursive tuple of one label, or its
    unrolling, or hold one: by itself, and in a constructor of sums that hold those
    types. What it is in the end is looked at, or called if it is a function. A
-   value is lifted into such a tuple at the unrolling, and not at the recursive
-   type. No list goes to `[?]` last: it says so from there on, and one in a
-   constructor still has the type that the constructor has. */
+   value is lifted into such a tuple at both. */
 let lifted_in_constructor = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
-  let labeled = ["R", "R", "(a = R -> Int)", "(a = ? -> Int)"];
+  let field = () => one(["R", "R", "(a = R -> Int)", "(a = ? -> Int)", "?"]);
   let at = (hold, ty) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=ty);
   let (hold, values, use) =
@@ -688,9 +671,7 @@ let lifted_in_constructor = (rs): (string, string) => {
       ("Int -> %", ["(fun n -> ?)", "(fun n -> g)"], "(x : ?)(1)"),
     ]);
   let value = one(values);
-  let between = List.init(1 + below(3, rs), ~f=_ => one(["?", ...labeled]));
-  let last = one(String.equal(hold, "[%]") ? labeled : ["?", ...labeled]);
-  let tys = List.map(between @ [last], ~f=at(hold));
+  let tys = List.init(2 + below(3, rs), ~f=_ => at(hold, field()));
   let sent = (value, name) =>
     List.foldi(tys, ~init=value, ~f=(i, e, ty) =>
       f("((%s : ?) : %s)", e, name(i, ty))
@@ -709,6 +690,50 @@ let lifted_in_constructor = (rs): (string, string) => {
     before ++ f("let x = %s in %s", sent(value, (_, ty) => ty), use),
   );
 };
+
+/* A value of a sum type sent through others, which hold, in a variant that the
+   value is not of, a recursive tuple of one label or its unrolling; and the same
+   where that variant holds an `Int`, which changes nothing. */
+let beside_lifted = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
+  let value = one(["N", "D(1)", "D(?)"]);
+  let sums =
+    List.init(2 + below(3, rs), ~f=_ =>
+      (
+        one(["R", "(a = R -> Int)", "(a = ? -> Int)"]),
+        one(["D(Int)", "D(?)", "D(String)", "D(Int)", "D(?)", "?"]),
+        one(["N", "N", "N", "M"]),
+      )
+    );
+  let program = held =>
+    "type R = (a = R -> Int) in\n"
+    ++ String.concat(
+         List.mapi(sums, ~f=(i, (c, d, n)) =>
+           f("type S%d = + C(%s) + %s + %s in\n", i, held(c), d, n)
+         ),
+       )
+    ++ List.foldi(sums, ~init=value, ~f=(i, e, _) =>
+         f("((%s : ?) : S%d)", e, i)
+       );
+  (program(c => c), program(_ => "Int"));
+};
+
+/* The same but for the types of a cast that has failed around the whole */
+let same_within = (v: Exp.t, other: Exp.t): bool =>
+  switch (v.term, other.term) {
+  | (Asc(v, _), Asc(other, _)) =>
+    String.equal(
+      QCheck_Util.show_core_exp(DHExp.strip_ascriptions(v)),
+      QCheck_Util.show_core_exp(DHExp.strip_ascriptions(other)),
+    )
+  /* No cast has failed there, or one of the two has. */
+  | _ =>
+    String.equal(
+      QCheck_Util.show_core_exp(v),
+      QCheck_Util.show_core_exp(other),
+    )
+  };
 
 /* A type function sent through two types of its result, each with its variable in
    it, and applied; and the same with that type written instead, so that no cast
@@ -745,21 +770,32 @@ let instantiated = (rs): (string, string) => {
     ),
   );
 };
-let gives_the_same = ((src, other): (string, string)): bool => {
+let gives_the_same =
+    (~same=Exp.fast_equal, (src, other): (string, string)): bool => {
   let value = src =>
     Test_Evaluator_Prelude.evaluate(
       snd(StandaloneProgram.statics_and_elab(AtOnce.exp(src))),
     );
   let (v, other) = (value(src), value(other));
-  Exp.fast_equal(
-    named_as_written(plain(v)),
-    named_as_written(plain(other)),
-  )
+  same(named_as_written(plain(v)), named_as_written(plain(other)))
   || QCheck.Test.fail_reportf(
        "is: %s\nand the other: %s",
        QCheck_Util.show_core_exp(v),
        QCheck_Util.show_core_exp(other),
      );
+};
+/* The same as shown, a recursive type and its unrolling counted as one, which
+   they are: a value keeps the first that it was cast to. A list in a constructor
+   has the type that the constructor has, which may say more than what a list by
+   itself was last cast to: that is not shown. */
+let same_unrolled = (v, other) => {
+  let show = v =>
+    String.substr_replace_all(
+      QCheck_Util.show_core_exp(v),
+      ~pattern="(a=(rec R -> (a=R -> Int)) -> Int)",
+      ~with_="(rec R -> (a=R -> Int))",
+    );
+  String.equal(show(v), show(other));
 };
 let random_law = (~speed_level, ~count, ~print, ~holds, name, gen) =>
   QCheck_alcotest.to_alcotest(
@@ -1030,7 +1066,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       ~speed_level=`Quick,
       ~count=60,
       ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same,
+      ~holds=gives_the_same(~same=same_unrolled),
       "a value that may be lifted, in a constructor",
       lifted_in_constructor,
     ),
@@ -1038,15 +1074,31 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       ~speed_level=`Slow,
       ~count=1000,
       ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same,
+      ~holds=gives_the_same(~same=same_unrolled),
       "a value that may be lifted, in a constructor, more",
       lifted_in_constructor,
     ),
     random_law(
       ~speed_level=`Quick,
+      ~count=60,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same(~same=same_within),
+      "a value beside one that may be lifted",
+      beside_lifted,
+    ),
+    random_law(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~print=((src, other)) => src ++ "\nand " ++ other,
+      ~holds=gives_the_same(~same=same_within),
+      "a value beside one that may be lifted, more",
+      beside_lifted,
+    ),
+    random_law(
+      ~speed_level=`Quick,
       ~count=40,
       ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same,
+      ~holds=gives_the_same(~same=Exp.fast_equal),
       "casts to a type variable",
       instantiated,
     ),
@@ -1054,7 +1106,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       ~speed_level=`Slow,
       ~count=2000,
       ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same,
+      ~holds=gives_the_same(~same=Exp.fast_equal),
       "casts to a type variable, more",
       instantiated,
     ),

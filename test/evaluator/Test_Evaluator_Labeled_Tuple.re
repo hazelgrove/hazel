@@ -117,15 +117,15 @@ let singleton_lift_tests = [
       ),
     ],
   ),
-  /* Another name on a value that is no tuple's is an error, and a recursive
-     type that unrolls to the tuple would lift without end. */
+  /* Another name on a value that is no tuple's is an error, and a type that
+     is nothing but labels would lift without end. */
   evaluates(
-    "A cast does not lift past a wrong label or into a recursive type",
+    "A cast does not lift past a wrong label or into nothing but labels",
     [
       ("(b=1) : (a=Int)", "let v : ? = (b=1) in v : (a=Int)"),
       ("1 : rec t -> (a=t)", "let v : ? = 1 in v : rec t -> (a=t)"),
       (
-        "[] : rec t -> (x=())",
+        "(x=([] : ()))",
         "let x : (rec t -> (x=())) = if true then [] else () in x",
       ),
     ],
