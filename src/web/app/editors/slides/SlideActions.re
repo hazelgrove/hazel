@@ -336,7 +336,6 @@ let update =
         "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
       );
     if (confirmed) {
-      WorkerClient.cancel();
       let remaining =
         ListUtil.remove_nth(model.current, model.slides)
         |> Option.value(~default=model.slides);
@@ -360,7 +359,14 @@ let update =
                 current: max(model.current - 1, 0),
               },
             );
-      Updated.return(m);
+      /* A deck always has a slide. Without a name for a new one, the last
+         one stays. */
+      if (List.is_empty(m.slides)) {
+        model |> return_quiet;
+      } else {
+        WorkerClient.cancel();
+        return(m);
+      };
     } else {
       model |> return_quiet;
     };

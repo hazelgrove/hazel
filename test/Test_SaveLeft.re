@@ -586,6 +586,48 @@ let answering = (answers: list(string), f) => {
   );
 };
 
+/* Says yes to every question, but gives no name when asked for one. */
+let cancelling = f => {
+  let returning = (value): Js_of_ocaml.Js.Unsafe.any =>
+    Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(_ => value));
+  FakePage.with_props(
+    FakePage.window,
+    [
+      (
+        "confirm",
+        returning(Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._true)),
+      ),
+      (
+        "prompt",
+        returning(Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.null)),
+      ),
+    ],
+    f,
+  );
+};
+
+/* Deleting the only slide of Documentation asks for the name of a new one. */
+let last_slide_stays_without_a_new_name =
+  with_clean_store(() => {
+    let name = List.hd_exn(snd(Editors.Store.doc_defaults()));
+    SlideStore.save_meta(
+      "doc",
+      {
+        current: 0,
+        names: [name],
+      },
+    );
+    let m = open_in(Documentation);
+    let m = cancelling(() => run(m, Editors(Scratch(DeleteSlide))));
+    check(
+      list(string),
+      "the slide stays",
+      [name],
+      SlideDeck.names(deck(m)),
+    );
+    check(int, "nothing to undo", 0, List.length(m.undo_stack));
+  });
+
 /* An undo entry holds no conversation. While another mode is on screen, a
    slide's is stored under the name it had last. */
 let undo_of_a_rename_after_a_mode_switch =
@@ -1315,6 +1357,10 @@ let tests = (
     quick(
       "undo of a rename after a mode switch",
       undo_of_a_rename_after_a_mode_switch,
+    ),
+    quick(
+      "the last slide stays without a new name",
+      last_slide_stays_without_a_new_name,
     ),
     quick("undo saves only what it changes", undo_saves_only_what_changed),
     quick("an edit alone does not save", editing_does_not_save),
