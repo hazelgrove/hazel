@@ -227,58 +227,30 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let plain = (~implicit_tp: option(TPat.t), typ: Typ.t) => {
-    /* If an outermost implicit `poly` was split off, bind its variables in
-       [ctx] so occurrences in [body] don't link to an outer binder of the
-       same written name. */
-    let ctx =
-      switch (implicit_tp) {
-      | None => ctx
-      | Some(tp) =>
-        List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-          switch (TPat.tyvar_of_utpat(b)) {
-          | Some(name) => Typ.bind_named(ctx, ~name, b, Abstract)
-          | None => ctx
-          }
-        )
-      };
-    let (segment, vars) =
-      Haz3lcore.TypToSegment.typ_to_segment_shown(
-        ~settings=code_view_settings,
-        ~show=Typ.show_vars_in(~ctx, tys),
-        typ,
-      );
-    /* The click is the link's alone: a type is also shown inside things that
-       are themselves clicked, such as a row of the problems sidebar. */
-    let link = site => [
-      Attr.class_("binding-link"),
-      Attr.on_click(_ =>
-        Effect.Many([
-          Effect.Stop_propagation,
-          globals.inject_global(JumpToTileInActiveEditor(site)),
-        ])
-      ),
-    ];
-    let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-    let extras = (tile: Id.t): option(Code.extras) =>
-      switch (Id.Map.find(vars, tile)) {
-      | Some({ site: None, tag: None, _ })
-      | None => None
-      | Some({ site, tag, _ }) =>
-        Some({
-          attrs: Option.value_map(site, ~default=[], ~f=link),
-          after: Option.value_map(tag, ~default=[], ~f=after_tag),
-        })
-      };
-    CodeViewable.view_segment(~extras, ~globals, segment);
-  };
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
   CodeViewable.view_typ_with(
     ~globals,
     ~ctx,
     ~beside,
     ~show_implicit,
-    ~plain,
+    ~plain=
+      CodeViewable.view_typ_shown(
+        ~globals,
+        ~settings=code_view_settings,
+        ~ctx,
+        ~together=Option.value(together, ~default=[typ]),
+        ~link,
+      ),
     typ,
   )
   |> code_box_container;

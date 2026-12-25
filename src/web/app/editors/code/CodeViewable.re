@@ -49,6 +49,53 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
+/* Under their ids, which links go to, and their written names, which decide
+   what is tagged: Typ.bind_apart keeps neither. */
+let bind_shown = (ctx: Language.Ctx.t, tp: Language.TPat.t): Language.Ctx.t =>
+  List.fold_left(Language.TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (Language.TPat.tyvar_of_utpat(b)) {
+    | Some(name) => Language.Typ.bind_named(ctx, ~name, b, Abstract)
+    | None => ctx
+    }
+  );
+
+let view_typ_shown =
+    (
+      ~globals: Globals.t,
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t),
+      ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
+      ~implicit_tp: option(Language.TPat.t),
+      typ: Language.Typ.t,
+    )
+    : Node.t => {
+  /* If an outermost implicit `poly` was split off, bind its variables in
+     [ctx] so occurrences in [typ] don't link to an outer binder of the
+     same written name. */
+  let ctx = Option.fold(implicit_tp, ~init=ctx, ~f=bind_shown);
+  let (segment, vars) =
+    TypToSegment.typ_to_segment_shown(
+      ~settings,
+      ~show=Language.Typ.show_vars_in(~ctx, together),
+      typ,
+    );
+  let after_tag = tag => [
+    span_c("binder-tag", [Virtual_dom.Vdom.Node.text(tag)]),
+  ];
+  let extras = (tile: Id.t): option(Code.extras) =>
+    switch (Id.Map.find(vars, tile)) {
+    | Some({ site: None, tag: None, _ })
+    | None => None
+    | Some({ site, tag, _ }) =>
+      Some({
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
+    };
+  view_segment(~extras, ~globals, segment);
+};
+
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
    - with the "Implicit quantifiers" setting off, an outermost one is
@@ -131,10 +178,22 @@ let view_typ =
     ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
-      (~implicit_tp as _, typ) =>
-        typ
-        |> TypToSegment.typ_to_segment_for_view(~settings)
-        |> view_segment(~globals),
+      (~implicit_tp, plain_typ) =>
+        switch (ctx) {
+        | Some(ctx) =>
+          view_typ_shown(
+            ~globals,
+            ~settings,
+            ~ctx,
+            ~together=[typ],
+            ~implicit_tp,
+            plain_typ,
+          )
+        | None =>
+          plain_typ
+          |> TypToSegment.typ_to_segment_for_view(~settings)
+          |> view_segment(~globals)
+        },
     typ,
   );
 };

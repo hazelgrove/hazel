@@ -15,7 +15,7 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 /* [ctx]: the context that the panel shows, which [entry] is in. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
-  let view_type =
+  let view_type = (~ctx=ctx, ty) =>
     CodeViewable.view_typ(
       ~globals,
       ~settings={
@@ -35,6 +35,7 @@ let context_entry_view =
         project_tables: false,
       },
       ~ctx,
+      ty,
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
@@ -94,7 +95,8 @@ let context_entry_view =
             ),
           ]),
           div_c("seperator", [text("=")]),
-          view_type(body),
+          /* The parameters are shown beside the name, and not in the body. */
+          view_type(~ctx=CodeViewable.bind_shown(ctx, binder), body),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [
