@@ -622,14 +622,19 @@ module Expansion = {
     t => Hashtbl.find_multi(tbl, t);
   };
 
+  /* The one of them in a specific sort context, if there is one. */
+  let in_sort =
+      (sort: Sort.t, expansions: sorted_expansions)
+      : option((FormLabel.t, Direction.t)) =>
+    expansions
+    |> List.find(~f=((_, s, _, _)) => s == sort)
+    |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
+
   /* Try to get expansion for a token in a specific sort context.
      Returns None if no expansion exists for this sort. */
   let try_get =
-      (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) => {
-    expansions_of(t)
-    |> List.find(~f=((_, s, _, _)) => s == sort)
-    |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
-  };
+      (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) =>
+    in_sort(sort, expansions_of(t));
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
@@ -637,14 +642,15 @@ module Expansion = {
      This is because Rul (case rules) contains Exp/Pat operands but has no
      direct forms for things like parens. Other sorts remain strict. */
   let get = (sort: Sort.t, t: Token.t): (FormLabel.t, Direction.t) => {
-    switch (try_get(sort, t)) {
+    let expansions = expansions_of(t);
+    switch (in_sort(sort, expansions)) {
     | Some(expansion) => expansion
     | None =>
       switch (sort) {
       | Rul =>
         /* Rul context: fall back to any expansion since rules contain
            Exp/Pat operands but have no direct operand forms. */
-        switch (List.hd(expansions_of(t))) {
+        switch (List.hd(expansions)) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
         | None => ([t], Right)
         }
@@ -674,9 +680,13 @@ module Expansion = {
     if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
       parent;
     } else {
-      [local, parent, Exp]
-      |> List.find(~f=sort => Option.is_some(try_get(sort, t)))
-      |> Option.value(~default=parent);
+      switch (expansions_of(t)) {
+      | [] => parent
+      | [_, ..._] as expansions =>
+        [local, parent, Exp]
+        |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
+        |> Option.value(~default=parent)
+      };
     };
 
   /* The label of the form that a typed token opens, or is by itself, its sort,
@@ -809,11 +819,10 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
  * atomic classes stay ahead of compounds — they are forms in their own
  * right, and e.g. `()` must keep classifying as the empty-tuple operand
  * rather than as postfix ApEmpty. */
-let base_candidates = (label: FormLabel.t): list((t, Mold.t)) => {
-  let compounds =
+let base_candidates: FormLabel.t => list((t, Mold.t)) = {
+  let compounds = label =>
     compound_defs(label) |> List.map(~f=((fam, m)) => (Compound(fam), m));
-  switch (label) {
-  | [t] =>
+  let of_token = (t: Token.t) => {
     let is_backup = ((id, _): (t, Mold.t)) =>
       switch (id) {
       | TokInfix(_) => true
@@ -822,9 +831,17 @@ let base_candidates = (label: FormLabel.t): list((t, Mold.t)) => {
       };
     let (backups, atomics) =
       List.partition_tf(~f=is_backup, atomic_candidates(t));
-    atomics @ compounds @ backups;
-  | _ => compounds
+    atomics @ compounds([t]) @ backups;
   };
+  /* Memoized as atomic_candidates is: remolding asks for every tile. */
+  let tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
+    Hashtbl.create(~size=1024, (module String));
+  label =>
+    switch (label) {
+    | [t] => Hashtbl.find_or_add(tbl, t, ~default=() => of_token(t))
+    | [_, _, ..._]
+    | [] => compounds(label)
+    };
 };
 
 /* Every defined mold of a label, in candidate order */
