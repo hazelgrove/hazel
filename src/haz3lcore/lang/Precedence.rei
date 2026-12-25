@@ -38,6 +38,4 @@ let associativity: t => option(Util.Direction.t);
 /* Whether an operand between an operator of precedence `left` and one of
    precedence `right` belongs to the right one */
 let right_takes_operand: (~left: t, ~right: t) => bool;
-let of_bin_op: Operators.op_bin => t;
-/* How loosely a type binds as it is printed, so where it needs parentheses. */
-let of_typ: Typ.t => t;
+let of_bin_op: Language.Operators.op_bin => t;
