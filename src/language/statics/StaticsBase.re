@@ -1063,6 +1063,8 @@ let rec ascribe_argument =
     let (term, rewrap) = Exp.unwrap(d);
     let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
     switch (term, entries(t), entries(ty_in)) {
+    | (Parens(inner), _, _) =>
+      Parens(ascribe_argument(ctx, inner, t, ty_in)) |> rewrap
     | (Tuple(es), Entries(ts), Entries(tys))
         when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
       let tys =
