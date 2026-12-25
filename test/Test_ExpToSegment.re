@@ -2237,8 +2237,9 @@ let printed_term_prints_alike = {
   QCheck.Test.make(
     ~name="printing printed_term gives the same text",
     ~count=500,
-    QCheck_Util.arb_exp_full(),
-    exp => {
+    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    ((exp, seed)) => {
+      let exp = QCheck_Util.with_multiholes(exp, seed);
       let once = text(exp);
       let again = text(ExpToSegment.printed_term(~settings, exp));
       String.equal(once, again)
