@@ -4,15 +4,17 @@ open Haz3lcore;
 /* Incremental evaluation against evaluation from scratch after each of a few
    edits in a row, with the cache going through all the runs, and with any
    probes in the first run and in the others. An edit is of a type (a type
-   argument, an annotation, an ascription or an alias), of a label, of a number,
+   argument, an annotation, an ascription or an alias, also only from the name of
+   a module's type to what that stands for), of a label, of a number,
    or of the definitions: one is renamed, added, deleted or swapped with the
    next. What it does not touch keeps its ids, as when a person edits. The
    programs are generated as text, well typed, small, and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
    annotation gives to an expression without them, patterns of several names,
-   recursive definitions, derivation terms that quote others, modules of which
-   only a type is used, and values that are thrown away. No binder shadows
+   recursive definitions, derivation terms that quote others, functions taken
+   out of a list of labeled tuples, modules of which only a type is used, and
+   values that are thrown away. No binder shadows
    another, and a recursive call is on a smaller argument, so that every
    program terminates. A label can be written `_` or be a hole. The edit may
    well make the program ill typed. The law holds all the same. */
@@ -419,6 +421,35 @@ let gen_recursive_definition = (scope: scope, st): (scope, string) => {
   };
 };
 
+/* What a function gives that is taken out of a list of labeled tuples. It closes
+   over the argument of the call that made the list. */
+let gen_projected_definition = (scope: scope, st): (scope, string) => {
+  let t = gen_ty(0, st);
+  let made_from = percent(70, st) ? t : gen_ty(0, st);
+  let argument = gen_ty(0, st);
+  let x = fresh(scope, t);
+  let n = x ++ "n";
+  let inside = {
+    ...scope,
+    vars: [(n, made_from), ...scope.vars],
+    names: scope.names + 1,
+  };
+  let made = gen_exp(inside, Arrow(argument, t), 1, st);
+  (
+    bind(scope, x, t),
+    Printf.sprintf(
+      "let %s = case (fun %s -> [(a=%s)])(%s).a | [%sf] => %sf(%s) | _ => ? end in",
+      x,
+      n,
+      made,
+      gen_exp(scope, made_from, 0, st),
+      x,
+      x,
+      gen_exp(scope, argument, 0, st),
+    ),
+  );
+};
+
 /* `let _ = e`, mostly with `e` a variable in scope: something that is read, but
    that no result shows */
 let gen_thrown_away = (scope: scope, st): string => {
@@ -485,6 +516,8 @@ let has_quotable = (scope: scope): bool =>
 let gen_definition = (scope: scope, st): (scope, string) =>
   if (percent(20, st)) {
     gen_module_definition(scope, st);
+  } else if (percent(15, st)) {
+    gen_projected_definition(scope, st);
   } else if (percent(10, st)) {
     (scope, gen_thrown_away(scope, st) ++ " in");
   } else if (percent(25, st)) {
@@ -838,6 +871,62 @@ let rec edit_type =
   };
 };
 
+/* `exp` with one of the types that name a module's, `M.T`, written out: the one
+   numbered `index`, modulo how many there are. The program stays the same, but
+   the expression no longer names M, which a probe there captures. */
+let spell_out_type = (~index: int, exp: Exp.t): option(Exp.t) => {
+  let types = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | ModuleExp({ term: Var(m), _ }, { term: Module(items), _ }, _) =>
+      List.iter(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModType({ term: Var(name), _ }, t) =>
+          types := [((m, TyVar.written(name)), t), ...types^]
+        /* Only these give a type a name in a module, as the generator writes
+           them. */
+        | _ => ()
+        }
+      )
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  let count = ref(0);
+  let visit = (at: option(int)) => {
+    count := 0;
+    let f_typ = (continue, t: Typ.t): Typ.t => {
+      let meant =
+        switch (t.term) {
+        | ProdProjection({ term: Var(m), _ }, label) =>
+          List.find_map(types^, ~f=(((m', name), t)) =>
+            String.equal(TyVar.written(m), m')
+            && Option.equal(String.equal, Label.name(label), Some(name))
+              ? Some(t) : None
+          )
+        /* Every other type is no such name, though one may be in it. */
+        | _ => None
+        };
+      switch (meant) {
+      | None => continue(t)
+      | Some({ term, _ }) =>
+        let here = Option.equal(Int.equal, at, Some(count^));
+        count := count^ + 1;
+        here
+          ? {
+            ...t,
+            term,
+          }
+          : t;
+      };
+    };
+    Exp.map_term(~f_typ, exp);
+  };
+  ignore(visit(None));
+  count^ > 0 ? Some(visit(Some(index mod count^))) : None;
+};
+
 /* `exp` with one of its numbers, in a derivation term or not, replaced by 10:
    the one numbered `index`, modulo how many there are. With `quoted`, it is
    one in a derivation term, if there is any. */
@@ -1187,6 +1276,7 @@ let probes_of =
 
 type edit =
   | Type(int, change, place)
+  | Spell_out(int)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
   | Label(int, Label.term)
@@ -1203,6 +1293,8 @@ type edit =
 let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
+  | Spell_out(index) =>
+    spell_out_type(~index, exp) |> Option.value(~default=exp)
   | Number(index, quoted) => edit_number(~index, ~quoted, exp)
   | Label(index, label) => edit_label(~index, ~label, exp)
   | Rename(index, uses) =>
@@ -1230,6 +1322,8 @@ let show_edit =
       index,
       show_change(change),
     )
+  | Spell_out(index) =>
+    Printf.sprintf("name %d of a module's type written out", index)
   | Number(index, quoted) =>
     Printf.sprintf(
       "%s %d replaced by 10",
@@ -1270,11 +1364,12 @@ let show_probing = ({ all, own }: probing): string =>
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 4, st)) {
+    switch (QCheck.Gen.int_range(0, 5, st)) {
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
     | 2 => Delete(index)
     | 3 => Swap(index)
+    | 4 => Spell_out(index)
     | _ => Apply(index)
     };
   } else if (percent(35, st)) {
@@ -1322,14 +1417,11 @@ let testable_as_shown =
       exp,
   );
 
-let qcheck_incremental_matches_fresh_after_edits = (~count: int) =>
-  QCheck.Test.make(
-    ~name=
-      Printf.sprintf(
-        "Incremental eval agrees with fresh eval after each of a few edits, in %d programs",
-        count,
-      ),
-    ~count,
+let edit_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "Incremental eval agrees with fresh eval after each of a few edits",
     QCheck.make(
       ~print=
         ((src, edits, (before, after))) =>
@@ -1457,14 +1549,8 @@ let test_module_probe_captures = () => {
 
 let tests = (
   "Evaluator.IncrTypes",
-  [
-    QCheck_alcotest.to_alcotest(
-      qcheck_incremental_matches_fresh_after_edits(~count=200),
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Slow,
-      qcheck_incremental_matches_fresh_after_edits(~count=1000),
-    ),
+  edit_law
+  @ [
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,
