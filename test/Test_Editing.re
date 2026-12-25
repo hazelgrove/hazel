@@ -3487,6 +3487,36 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     },
   );
 
+/* One of the programs, a place in it, and one to [most] of the edits. */
+let arb_edits = (~show, ~most, edits, programs: list(string)) =>
+  QCheck.make(
+    ~print=
+      ((program, n, edits)) =>
+        Printf.sprintf(
+          "`%s`, %d right of its start: %s",
+          program,
+          n,
+          String.concat(~sep=", ", List.map(edits, ~f=show)),
+        ),
+    ~shrink=
+      ((program, n, edits)) =>
+        QCheck.Iter.map(
+          edits => (program, n, edits),
+          QCheck.Shrink.list(edits),
+        ),
+    QCheck.Gen.(
+      oneof_list(programs)
+      >>= (
+        program =>
+          triple(
+            return(program),
+            int_bound(String.length(program)),
+            list_size(int_range(1, most), oneof_list(edits)),
+          )
+      )
+    ),
+  );
+
 let edit_unfinished_form = {
   let edits = [
     Insert("x"),
@@ -3498,38 +3528,15 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let arb =
-    QCheck.make(
-      ~print=
-        ((form, n, edits)) =>
-          Printf.sprintf(
-            "`%s`, %d right of its start: %s",
-            form,
-            n,
-            String.concat(~sep=", ", List.map(edits, ~f=Action.show)),
-          ),
-      ~shrink=
-        ((form, n, edits)) =>
-          QCheck.Iter.map(
-            edits => (form, n, edits),
-            QCheck.Shrink.list(edits),
-          ),
-      QCheck.Gen.(
-        oneof_list(List.map(unfinished_forms, ~f=fst))
-        >>= (
-          form =>
-            triple(
-              return(form),
-              int_bound(String.length(form)),
-              list_size(int_range(1, 4), oneof_list(edits)),
-            )
-        )
-      ),
-    );
   QCheck.Test.make(
     ~name="Every short edit of an unfinished form has a term",
     ~count=40,
-    arb,
+    arb_edits(
+      ~show=Action.show,
+      ~most=4,
+      edits,
+      List.map(unfinished_forms, ~f=fst),
+    ),
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
