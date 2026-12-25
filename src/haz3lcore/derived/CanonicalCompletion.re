@@ -2902,9 +2902,9 @@ let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
  * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
  * Measured.Incr) stay local to the edit. an item whose completion runs
  * off its end may depend on what follows, so it is widened by its
- * successor and redone; one after a tile left open on the right is
- * re-molded (see [remolded]). parity with complete_segment_deep is
- * test-gated */
+ * successor and redone; one after an unfinished one is re-molded (see
+ * [remolded]). that it is read as what complete_segment_deep completes,
+ * after any edit of a finished program, is tested (Test_CompletionLaw) */
 
 /* each item's last completion, and what followed it (a member part's
    completion reads it). keyed by sort since items are read at the
