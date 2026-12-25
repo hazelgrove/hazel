@@ -611,7 +611,13 @@ let with_navigator = (nav: Js.Unsafe.any, f: unit => 'a): 'a => {
 let toast_tests = [
   case("link toast is an empty accessible status region", () => {
     let ninja = Js.Unsafe.obj([||]);
-    let page = Page.Model.reset();
+    let page =
+      OneLessonPage.first()
+      |> Page.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=false,
+           ~dynamics=false,
+         );
     let vdom =
       FakePage.with_props(
         FakePage.document(),
