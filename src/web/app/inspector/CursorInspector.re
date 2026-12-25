@@ -228,58 +228,30 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let plain = (~implicit_tp: option(TPat.t), typ: Typ.t) => {
-    /* If an outermost implicit `poly` was split off, bind its variables in
-       [ctx] so occurrences in [body] don't link to an outer binder of the
-       same written name. */
-    let ctx =
-      switch (implicit_tp) {
-      | None => ctx
-      | Some(tp) =>
-        List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-          switch (TPat.tyvar_of_utpat(b)) {
-          | Some(name) => Typ.bind_named(ctx, ~name, b, Abstract)
-          | None => ctx
-          }
-        )
-      };
-    let (segment, vars) =
-      Haz3lcore.TypToSegment.typ_to_segment_shown(
-        ~settings=code_view_settings,
-        ~show=Typ.show_vars_in(~ctx, tys),
-        typ,
-      );
-    /* The click is the link's alone: a type is also shown inside things that
-       are themselves clicked, such as a row of the problems sidebar. */
-    let link = site => [
-      Attr.class_("binding-link"),
-      Attr.on_click(_ =>
-        Effect.Many([
-          Effect.Stop_propagation,
-          globals.inject_global(JumpToTileInActiveEditor(site)),
-        ])
-      ),
-    ];
-    let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-    let extras = (tile: Id.t): option(Code.extras) =>
-      switch (Id.Map.find(vars, tile)) {
-      | Some({ site: None, tag: None, _ })
-      | None => None
-      | Some({ site, tag, _ }) =>
-        Some({
-          attrs: Option.value_map(site, ~default=[], ~f=link),
-          after: Option.value_map(tag, ~default=[], ~f=after_tag),
-        })
-      };
-    CodeViewable.view_segment(~extras, ~globals, segment);
-  };
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
   CodeViewable.view_typ_with(
     ~globals,
     ~ctx,
     ~beside,
     ~show_implicit,
-    ~plain,
+    ~plain=
+      CodeViewable.view_typ_shown(
+        ~globals,
+        ~settings=code_view_settings,
+        ~ctx,
+        ~together=Option.value(together, ~default=[typ]),
+        ~link,
+      ),
     typ,
   )
   |> code_box_container;
@@ -724,13 +696,36 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
            ]
            : [text("not found")],
     ]
-  /* [called] is the variable that the name means here, and no outer one. */
+  /* [called] is the variable of the `typfun` that calls [name] so. Of those
+     bound since, that is the first: another can have its name further in. */
   | TypVariableCalled({ name, called }) => [
       view_typ_name(~globals, name),
       text("is called"),
       {
         let written = TyVar.of_written(called);
-        let meant = Ctx.lookup_in_term(ctx, written);
+        let is_called = (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ in_term, kind: Called(_), _ }) =>
+            TyVar.equal(in_term, TyVar.of_written(name))
+          | TVarEntry({ kind: Singleton(_) | Abstract, _ })
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => false
+          };
+        let meant =
+          List.take_while(ctx.entries, ~f=entry => !is_called(entry))
+          |> List.rev
+          |> List.find_map(~f=(entry: Ctx.entry) =>
+               switch (entry) {
+               | TVarEntry({ name, in_term, kind: Abstract, _ })
+                   when TyVar.equal(in_term, written) =>
+                 Some(name)
+               | TVarEntry(_)
+               | VarEntry(_)
+               | ConstructorEntry(_)
+               | LivelitEntry(_) => None
+               }
+             );
         view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
       },
       text("in this definition"),
@@ -1173,7 +1168,7 @@ let exp_view =
       div_ok(
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
@@ -1186,14 +1181,14 @@ let exp_view =
     | Exp(AnaDeferralConsistent(ana)) =>
       div_ok([
         text("Expecting type"),
-        view_type(~globals, ~ctx=info.ctx, ana),
+        view_type(~globals, ~ctx=info.typ_ctx, ana),
       ])
     | Exp(Common(ok)) =>
       div_ok_or_neutral(
         ok,
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,

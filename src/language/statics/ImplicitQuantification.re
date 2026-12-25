@@ -913,7 +913,19 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
 
 let example_instantiation =
     (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
-  let as_written = name => TyVar.of_written(TyVar.written(name));
+  /* What the user can write for [name] there: a type variable of that name, or
+     what a `typfun` calls it. */
+  let rec example_for = (name: string): string =>
+    switch (
+      Ctx.lookup_in_term(ctx, TyVar.of_written(name))
+      |> Option.bind(~f=Ctx.lookup_tvar_entry(ctx))
+    ) {
+    | Some({ kind: Abstract, typ_kind: Type, _ }) => name
+    | Some({ kind: Called(called), _ }) => example_for(called)
+    /* a type function, or an alias or a module of that name */
+    | Some({ kind: Abstract | Singleton(_), _ })
+    | None => "Int"
+    };
   let rec arguments = (syn: Typ.t): option(string) =>
     switch (Typ.weak_head_normalize(ctx, syn).term) {
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
@@ -923,9 +935,7 @@ let example_instantiation =
       let examples =
         List.map(binders, ~f=binder =>
           switch (TPat.tyvars_of(binder)) {
-          | [name]
-              when Option.is_some(Ctx.lookup_in_term(ctx, as_written(name))) =>
-            TyVar.written(name)
+          | [name] => example_for(TyVar.written(name))
           /* A binder has one name, or none where it is a hole. */
           | _ => "Int"
           }
@@ -946,8 +956,50 @@ let example_instantiation =
       Option.map(path(e), ~f=e =>
         e ++ "." ++ Token.quote_label_when_necessary(label)
       )
-    /* Too long to repeat. */
-    | _ => None
+    | Parens(e)
+    | Projector(_, e) => path(e)
+    /* No name, and can be too long to repeat. */
+    | Dot(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   let name = Option.value(path(e), ~default="e");
   switch (Typ.weak_head_normalize(ctx, ana).term) {
@@ -1215,9 +1267,18 @@ let reads_the_same_without_poly =
   switch (split_implicit_poly(ty)) {
   | None => true
   | Some((tp, body)) =>
+    let bound = TPat.tyvars_of(tp);
     !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
     && List.for_all(names(tp), ~f=name =>
          Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+       )
+    /* The type function of an alias can drop or reorder the variables. */
+    && List.equal(
+         TyVar.equal,
+         List.filter(Typ.free_vars(body), ~f=x =>
+           List.mem(bound, x, ~equal=TyVar.equal)
+         ),
+         bound,
        )
     && List.for_all(beside, ~f=other =>
          switch (split_implicit_poly(other)) {
@@ -1225,7 +1286,7 @@ let reads_the_same_without_poly =
            List.equal(String.equal, names(tp), names(other_tp))
          | None => false
          }
-       )
+       );
   };
 };
 

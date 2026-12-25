@@ -2541,10 +2541,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ e = go(e);
-    let name =
-      "<"
-      ++ (Exp.get_fn_name(exp) |> Option.value(~default="anon typfun"))
-      ++ ">";
+    let name = Exp.get_fn_name(exp) |> Option.value(~default="anon typfun");
+    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
+    let name = "<" ++ name ++ ">";
     wrap(
       exp,
       [mk_form(TypFun, id, [tp])]

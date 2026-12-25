@@ -26,7 +26,8 @@
    - Beside: a constructor takes its type arguments from what stands beside it.
      So a program gives the same, and has as many marks, with a sum type that has
      parameters as with one that has none, if one of those beside each other, as
-     the sides of `==` are, says its type.
+     the sides of `==` are, says its type. It may be the argument of a function
+     that is told its type.
    - In part: a partial application applied to the rest, written in the order of
      the `_`s, by position or with their labels, is what its function is with the
      `_`s filled in. It is the same applied where it is written and by a name, and
@@ -1415,7 +1416,8 @@ let same_in_families = ((src, src'): (string, string)): verdict => {
 };
 
 /* Values of a sum type beside each other, one of which says its type, with a type
-   that has parameters and with one that has none. In the text, `$` is the type. */
+   that has parameters and with one that has none. In the text, `$` is the type,
+   and `&` that of a constructor K whose argument is a function on it. */
 let beside_each_other: Gen.t((string, string)) = {
   let* (params, use, body, plain, payloads) = {
     let pair = [
@@ -1451,10 +1453,10 @@ let beside_each_other: Gen.t((string, string)) = {
       sprintf("(case %s | true => %s | _ => %s end)", cond, e1, e2),
     ]);
   };
-  /* One that says its type, and one that need not */
-  let rec known = depth => {
+  /* One that says its type, as the variables [vars] do, and one that need not */
+  let rec known = (vars, depth) => {
     let* s = constructor;
-    let leaf = pick(["x", "f(0)", "(" ++ s ++ " : $)"]);
+    let leaf = pick(vars @ ["f(0)", "(" ++ s ++ " : $)"]);
     depth == 0
       ? leaf
       : Gen.oneof_weighted([
@@ -1462,54 +1464,54 @@ let beside_each_other: Gen.t((string, string)) = {
           (
             1,
             {
-              let* e1 = known(depth - 1);
-              let* e2 = any(depth - 1);
+              let* e1 = known(vars, depth - 1);
+              let* e2 = any(vars, depth - 1);
               branches(e1, e2);
             },
           ),
         ]);
   }
-  and any = depth =>
+  and any = (vars, depth) =>
     depth == 0
       ? constructor
       : Gen.oneof_weighted([
           (4, constructor),
-          (1, known(depth - 1)),
-          (1, Gen.map(sprintf("(let k = 1 in %s)"), any(depth - 1))),
+          (1, known(vars, depth - 1)),
+          (1, Gen.map(sprintf("(let k = 1 in %s)"), any(vars, depth - 1))),
           (
             1,
             {
-              let* e1 = any(depth - 1);
-              let* e2 = any(depth - 1);
+              let* e1 = any(vars, depth - 1);
+              let* e2 = any(vars, depth - 1);
               branches(e1, e2);
             },
           ),
         ]);
-  let known = known(2);
-  let any = any(2);
   let list = es => "[" ++ String.concat(~sep=", ", es) ++ "]";
-  let any_list = Gen.map(list, Gen.list_size(Gen.int_range(0, 2), any));
-  let known_list = {
+  let beside = vars => {
+    let known = known(vars, 2);
+    let any = any(vars, 2);
+    let any_list = Gen.map(list, Gen.list_size(Gen.int_range(0, 2), any));
+    let known_list = {
+      let* e = known;
+      let* es = Gen.list_size(Gen.int_range(0, 2), any);
+      let* es = Gen.shuffle_list([e, ...es]);
+      let* e' = any;
+      let* l = any_list;
+      pick([
+        list(es),
+        sprintf("(%s :: %s)", e', list(es)),
+        sprintf("(%s :: %s :: %s)", e', e, l),
+        sprintf("(%s :: %s)", e, l),
+        sprintf("(%s @ %s)", l, list(es)),
+        sprintf("(%s @ %s)", list(es), l),
+      ]);
+    };
     let* e = known;
-    let* es = Gen.list_size(Gen.int_range(0, 2), any);
-    let* es = Gen.shuffle_list([e, ...es]);
     let* e' = any;
-    let* l = any_list;
-    pick([
-      list(es),
-      sprintf("(%s :: %s)", e', list(es)),
-      sprintf("(%s :: %s :: %s)", e', e, l),
-      sprintf("(%s :: %s)", e, l),
-      sprintf("(%s @ %s)", l, list(es)),
-      sprintf("(%s @ %s)", list(es), l),
-    ]);
-  };
-  let* e = known;
-  let* e' = any;
-  let* l = known_list;
-  let* l' = any_list;
-  let* op = pick(["==", "==", "!="]);
-  let* use_ =
+    let* l = known_list;
+    let* l' = any_list;
+    let* op = pick(["==", "==", "!="]);
     pick([
       sprintf("%s %s %s", e, op, e'),
       sprintf("%s %s %s", e', op, e),
@@ -1522,23 +1524,61 @@ let beside_each_other: Gen.t((string, string)) = {
       sprintf("case %s | y : $ => y == x end", e'),
       sprintf("((fun (y, z) -> y == z) : ($, $) -> Bool)(%s, %s)", e', e),
     ]);
+  };
+  /* A function that says no type for its argument z, which is `$` as the head of
+     its list or a constructor beside its own says */
+  let told_function = {
+    let* e = Gen.map(sprintf("(fun z -> %s)"), beside(["z", "z", "z"]));
+    let* e' = Gen.map(sprintf("(fun z -> %s)"), beside(["z", "z", "z"]));
+    let* k = branches("k", sprintf("K(%s)", e));
+    pick([
+      sprintf("case h :: [%s] | _ :: g :: _ => g(x) | _ => h(x) end", e),
+      sprintf(
+        "case h :: %s :: [%s] | [_, _, g] => g(x) | _ => h(x) end",
+        e',
+        e,
+      ),
+      sprintf(
+        "case h :: [%s, %s] | [_, g, _] => g(x) | _ => h(x) end",
+        e,
+        e',
+      ),
+      sprintf("case [k, K(%s)] | [_, K(g)] => g(x) | _ => h(x) end", e),
+      sprintf("case K(%s) :: [k] | K(g) :: _ => g(x) | _ => h(x) end", e),
+      sprintf("case %s | K(g) => g(x) end", k),
+    ]);
+  };
+  let* use_ = Gen.oneof_weighted([(2, beside(["x"])), (1, told_function)]);
   let* payload = pick(List.take(payloads, 2));
-  let program = (def, ty) =>
+  let program = (def, ty, function_ty) => {
+    let replace = (pattern, with_, s) =>
+      String.substr_replace_all(s, ~pattern, ~with_);
     def
-    ++ String.substr_replace_all(
-         sprintf(
-           "let x : $ = S(%s) in let f : Int -> $ = fun _ -> x in %s",
-           payload,
-           use_,
-         ),
-         ~pattern="$",
-         ~with_=ty,
-       );
+    ++ (
+      sprintf(
+        "let x : $ = S(%s) in let f : Int -> $ = fun _ -> x in "
+        ^^ "let h : $ -> ? = fun y -> y == x in let k : & = K(h) in %s",
+        payload,
+        use_,
+      )
+      |> replace("&", function_ty)
+      |> replace("$", ty)
+    );
+  };
   Gen.return((
-    program(sprintf("type O = + N + S(%s) in ", plain), "O"),
     program(
-      sprintf("type O(%s) = + N + S(%s) in ", params, body),
+      sprintf("type O = + N + S(%s) in type W = + K(O -> ?) in ", plain),
+      "O",
+      "W",
+    ),
+    program(
+      sprintf(
+        "type O(%s) = + N + S(%s) in type W(w) = + K(w) in ",
+        params,
+        body,
+      ),
       "O(" ++ use ++ ")",
+      "W($ -> ?)",
     ),
   ));
 };

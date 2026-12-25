@@ -2159,6 +2159,10 @@ let y : O.I.T = ? in y|},
             ),
             /* for the parentheses and for what is in them */
             (
+              "let id : a -> a = fun x -> x in (id)(1)",
+              ["e.g. id@<Int>", "e.g. id@<Int>"],
+            ),
+            (
               "(typfun a -> fun (x : a) -> x)(1)",
               ["e.g. e@<Int>", "e.g. e@<Int>"],
             ),
@@ -2166,6 +2170,20 @@ let y : O.I.T = ? in y|},
             (
               "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
               ["e.g. f@<Int>", "e.g. f@<a>"],
+            ),
+            /* a recursive call where the typfun renames the variable */
+            (
+              "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
+              ["e.g. f@<b>"],
+            ),
+            /* a type function or module of the same name is no type variable */
+            (
+              "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              ["e.g. id@<Int>"],
+            ),
+            (
+              "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              ["e.g. id@<Int>"],
             ),
             /* no type argument helps */
             ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
