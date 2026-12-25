@@ -1610,6 +1610,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: bool=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);
