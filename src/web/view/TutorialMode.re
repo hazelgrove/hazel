@@ -40,20 +40,23 @@ module Model = {
   type persistent = Tutorial.persistent_tutorial_mode;
 
   /* Instructor mode decides what is shown and can be edited, not what is
-     saved. Hidden tests still as the lesson has them are left to the lesson,
-     so that its later changes to them are seen. */
-  let persist = (exercise: t) => {
-    let text = PersistentZipper.to_string;
+     saved. */
+  let persist = (exercise: t): persistent =>
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, editor: Editor.t)) =>
-         pos != Tutorial.HiddenTests
-         || text(editor.state.zipper)
-         != text(exercise.spec.hidden_tests.tests)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
-  };
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         (
+           switch (pos) {
+           | Tutorial.HiddenTests =>
+             PersistentZipper.persist_changed(
+               ~original=exercise.spec.hidden_tests.tests,
+               zipper,
+             )
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
+       });
 
   let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
     let saved = Tutorial.unpersist(positioned_zippers, spec);
@@ -240,11 +243,7 @@ module Update = {
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> Tutorial.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       Tutorial.map2_stitched(
         (
@@ -266,33 +265,22 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     Tutorial.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
         stitched_elabs,
         model.cells,
       );
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Tutorial.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            Tutorial.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+    EvalRequest.send(
+      requests, ~pos_of_key=Tutorial.pos_of_key, ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =
