@@ -58,26 +58,6 @@ module Model = {
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
-  /* The open scratchpad's name and program, to tell whether an action edited
-     it. Caret moves and completion suggestions change neither. */
-  let open_content: t => option((string, string)) =
-    fun
-    | Scratch(m) =>
-      List.nth(m.scratchpads, m.current)
-      |> Option.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-           (
-             sp.name,
-             switch (sp.kind) {
-             | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
-             | Drv(_) => ""
-             },
-           )
-         )
-    | Documentation(_)
-    | Exercises(_)
-    | Config(_)
-    | Tutorial(_) => None;
-
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
@@ -191,7 +171,9 @@ module Store = {
         |> ScratchMode.open_shared(~settings, "scratch", link),
       )
     | None =>
-      ShareLink.clear_unreadable();
+      if (ShareLink.in_address()) {
+        ShareLink.clear_address();
+      };
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
@@ -230,6 +212,14 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* Save before removing the link, so even an immediate reload finds
+     the scratchpad it opened. */
+  let link_followed = model =>
+    if (ShareLink.in_address()) {
+      save(model);
+      ShareLink.clear_address();
+    };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update

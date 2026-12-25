@@ -570,25 +570,16 @@ let open_shared =
       model: Model.t,
     )
     : Model.t => {
+  /* Reading stored text strips one final newline. */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          /* The newline is the one that reading stored text strips. */
-          zipper: PersistentZipper.of_text(text ++ "\n"),
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text ++ "\n")
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
+  let shared = CellEditor.Model.to_string(editor);
   let is_shared_content = (sp: Scratchpad.t) =>
     switch (sp.kind) {
-    | Code({ editor: existing, _ }) =>
-      String.equal(
-        CellEditor.Model.to_string(existing),
-        CellEditor.Model.to_string(editor),
-      )
+    | Code({ editor, _ }) =>
+      String.equal(CellEditor.Model.to_string(editor), shared)
     | Drv(_) => false
     };
   let names = Model.scratchpad_names(model);

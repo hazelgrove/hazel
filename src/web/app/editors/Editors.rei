@@ -13,7 +13,6 @@ module Model: {
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
-  let open_content: t => option((string, string));
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {
@@ -36,6 +35,7 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  let link_followed: Model.t => unit;
   /* Saves what left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
   let reset:

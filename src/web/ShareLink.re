@@ -35,39 +35,5 @@ let in_address = (): bool =>
 
 let current = (): option(t) => of_params(JsUtil.QueryParams.get_param);
 
-let has_crashed = ref(false);
-
-let clear_address = (): unit => {
-  has_crashed := false;
+let clear_address = (): unit =>
   JsUtil.QueryParams.remove_params([name_param, text_param]);
-};
-
-let may_save_on_leave = (~crashed: bool): bool => !crashed && !in_address();
-
-let clear_unreadable = (): unit =>
-  if (in_address() && Option.is_none(current())) {
-    clear_address();
-  };
-
-let save_now = (~crashed: bool, ~save: unit => unit): unit => {
-  has_crashed := has_crashed^ || crashed && in_address();
-  if (! has_crashed^ && in_address()) {
-    save();
-    clear_address();
-  };
-};
-
-let before_leaving_slide = save_now;
-
-let after_change =
-    (~crashed: bool, ~changed: unit => bool, ~save: unit => unit): unit => {
-  has_crashed := has_crashed^ || crashed && in_address();
-  if (! has_crashed^ && in_address() && changed()) {
-    save_now(~crashed, ~save);
-  };
-};
-
-let after_save = (~crashed: bool): unit =>
-  if (!crashed && in_address()) {
-    clear_address();
-  };
