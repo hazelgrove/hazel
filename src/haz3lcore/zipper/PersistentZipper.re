@@ -22,12 +22,17 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* For a cell only an instructor edits: nothing if its text is still that of
-   `original`, the exercise's own. The cell is then left to the exercise, so
-   that later changes to the exercise are seen. */
+/* For what only an instructor edits: nothing if it is still `original`, the
+   exercise's own. It is then left to the exercise, so that later changes to
+   the exercise are seen. */
+let if_changed = (~equal: ('a, 'a) => bool, ~original: 'a, x: 'a): option('a) =>
+  equal(x, original) ? None : Some(x);
+
+let same_text = (z1: Zipper.t, z2: Zipper.t): bool =>
+  String.equal(to_string(z1), to_string(z2));
+
 let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) =>
-  String.equal(to_string(zipper), to_string(original))
-    ? None : Some(persist(zipper));
+  if_changed(~equal=same_text, ~original, zipper) |> Option.map(~f=persist);
 
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as

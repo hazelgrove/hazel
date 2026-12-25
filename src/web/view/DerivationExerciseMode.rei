@@ -32,15 +32,24 @@ module Model: {
     bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
+  /* `persist` and `unpersist` are for slides, the other two for exercises. */
   let persist: t => persistent;
-  /* What a student's export holds: nothing only an instructor can edit. */
-  let students_part:
-    (persistent, ~spec: DerivationExercise.spec) => persistent;
   let unpersist:
     (
       ~settings: 'a,
       ~instructor_mode: bool,
       persistent,
+      DerivationExercise.spec
+    ) =>
+    t;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent_exercise = DerivationExercise.Saved.t;
+  let persist_exercise: t => persistent_exercise;
+  let unpersist_exercise:
+    (
+      ~settings: 'a,
+      ~instructor_mode: bool,
+      persistent_exercise,
       DerivationExercise.spec
     ) =>
     t;

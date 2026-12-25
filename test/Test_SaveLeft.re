@@ -275,8 +275,11 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
+let spec_of = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  spec_of(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -293,9 +296,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (spec_of(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -314,8 +315,12 @@ let instructor_edits = () => {
     ("mutant", `Code, in_code(HiddenBugs(0))),
     ("title", `Code, code(UpdateTitle(mark))),
     ("prompt", `Code, code(UpdatePrompt(mark))),
+    ("module name", `Code, code(UpdateModuleName(mark))),
+    ("mutant's hint", `Code, code(UpdateMutTestRep(1, [mark]))),
+    ("hidden tests' hint", `Code, code(UpdateImplGrdRep(1, [mark]))),
     ("derivation's prelude", `Derivation, in_derivation(Prelude)),
     ("derivation's goal", `Derivation, in_derivation(goal)),
+    ("derivation's title", `Derivation, derivation(UpdateTitle(mark))),
     ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
   ];
 };
@@ -352,32 +357,165 @@ let instructor_edits_survive_student_mode =
     )
   );
 
-/* Cells left as the exercise has them are left to the exercise. */
-let untouched_instructor_cells_are_not_stored =
+/* The entry of an exercise that was opened and left, and after `edit`. */
+let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
+  HazelDB.kv_clear();
+  let i = index_of_kind(kind);
+  let _: History.Model.t =
+    run_all(
+      open_in(Exercises) |> instructor_mode(true),
+      [exercise(i)] @ edit @ [exercise_after(i)],
+    );
+  ExercisesMode.Store.load_exercise(
+    ~settings=Language.CoreSettings.on,
+    ExercisesMode.Model.id_of_spec(spec_of(kind)),
+    spec_of(kind),
+    ~instructor_mode=true,
+  );
+};
+
+let entry =
+  testable(
+    ExercisesMode.Model.pp_persistent_exercise,
+    Poly.equal:
+                (
+                  ExercisesMode.Model.persistent_exercise,
+                  ExercisesMode.Model.persistent_exercise
+                ) =>
+                bool,
+  );
+
+/* What only an instructor can edit is in the entry only if it was edited. */
+let entries_hold_only_changes =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let students = (e: ExercisesMode.Model.persistent_exercise) =>
+      switch (e) {
+      | PCode(e) => ExercisesMode.Model.PCode(CodeExercise.students_part(e))
+      | PDerivation(e) => PDerivation(DerivationExercise.students_part(e))
+      | PTheorem(_) => e
+      };
+    let untouched = entry_after(`Code);
+    check(entry, "opened and left", students(untouched), untouched);
     switch (
-      ExercisesMode.Model.exercise_of_spec(
-        ~settings=Language.CoreSettings.on,
-        ~instructor_mode=true,
-        spec,
+      entry_after(
+        `Code,
+        ~edit=[
+          Editors(Exercises(Exercise(Instructor(UpdatePrompt(mark))))),
+        ],
       )
-      |> ExercisesMode.Model.persist_exercise
     ) {
-    | PCode({ editors, _ }) =>
+    | PCode(e) as edited =>
+      check(option(string), "the prompt", Some(mark), e.prompt);
       check(
-        bool,
-        "only the cells a student can edit",
-        true,
-        List.for_all(editors, ~f=((pos, _)) =>
-          CodeExercise.is_editable(pos, ~instructor_mode=false)
-        ),
-      )
+        entry,
+        "and just that",
+        students(edited),
+        PCode({
+          ...e,
+          prompt: None,
+        }),
+      );
     | PDerivation(_)
     | PTheorem(_) => fail("not a code exercise")
     };
+    let untouched = entry_after(`Derivation);
+    check(entry, "a derivation", students(untouched), untouched);
   });
+
+/* A student has answered an exercise and left it. Then the course staff correct
+   it, which is made here of an instructor's edit. */
+let corrections_are_seen =
+  with_clean_store(() => {
+    let kept = "kept";
+    let answered = kind =>
+      entry_after(
+        kind,
+        ~edit=[answer(kind), Globals(ActiveEditor(Paste(kept)))],
+      );
+    let answers = [
+      (`Code, answered(`Code)),
+      (`Derivation, answered(`Derivation)),
+    ];
+    HazelDB.kv_clear();
+    let page = open_in(Exercises) |> instructor_mode(true);
+    List.iter(
+      instructor_edits(),
+      ~f=((name, kind, edit)) => {
+        let corrected: Exercise.t =
+          switch (
+            run_all(page, [exercise(index_of_kind(kind))] @ edit).current.
+              editors
+          ) {
+          | Exercises(m) =>
+            let zipper = (e: Haz3lcore.Editor.t) => e.state.zipper;
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Code(e) => Code(CodeExercise.map(e.editors, zipper, zipper))
+            | Derivation(e) =>
+              Derivation(DerivationExercise.map(e.editors, zipper))
+            | Theorem(_) => fail("no instructor's edits to it are saved")
+            };
+          | _ => fail("not in Exercises")
+          };
+        let seen =
+          List.Assoc.find_exn(answers, kind, ~equal=Poly.equal)
+          |> ExercisesMode.Model.unpersist_exercise(
+               ~settings=Language.CoreSettings.on,
+               ~instructor_mode=false,
+               corrected,
+             )
+          |> ExercisesMode.Model.export_transitionary_module;
+        check(bool, name ++ " is corrected", true, marked(seen));
+        check(
+          bool,
+          name ++ ": the answer is kept",
+          true,
+          String.is_substring(seen, ~substring=kept),
+        );
+      },
+    );
+  });
+
+/* Entries used to hold all of an exercise. */
+let entries_of_before_are_read = () => {
+  let field = (name, value) => Sexplib.Sexp.List([Atom(name), value]);
+  let atom = s => Sexplib.Sexp.Atom(s);
+  switch (spec_of(`Code), spec_of(`Derivation)) {
+  | (Code(_), Derivation(spec)) =>
+    let old =
+      Sexplib.Sexp.List([
+        field("editors", List([])),
+        field("title", atom("T")),
+        field("hidden_bugs", List([])),
+        field("prompt", atom("P")),
+        field(
+          "point_distribution",
+          List([
+            field("test_validation", atom("1")),
+            field("mutation_testing", atom("1")),
+            field("impl_grading", atom("1")),
+          ]),
+        ),
+        field("required", atom("1")),
+        field("module_name", atom("M")),
+        field("syntax_tests", List([])),
+        field("hidden_test_hints", List([])),
+      ])
+      |> CodeExercise.persistent_state_of_sexp;
+    check(option(string), "code", Some("P"), old.prompt);
+    let old =
+      DerivationExercise.map(spec, Haz3lcore.PersistentZipper.persist)
+      |> DerivationExercise.sexp_of_persistent_state
+      |> DerivationExercise.Saved.t_of_sexp;
+    check(option(string), "derivation", Some(spec.prompt), old.prompt);
+    check(
+      int,
+      "with its trees",
+      List.length(spec.trees),
+      List.length(old.trees),
+    );
+  | _ => fail("other kinds of exercises")
+  };
+};
 
 /* A file holding everything stored, but no documentation. */
 let file_without_documentation = () => {
@@ -1101,8 +1239,13 @@ let tests = (
       instructor_edits_survive_student_mode,
     ),
     quick(
-      "untouched instructor cells are not stored",
-      untouched_instructor_cells_are_not_stored,
+      "an entry holds only an instructor's changes",
+      entries_hold_only_changes,
+    ),
+    quick("corrections of an exercise are seen", corrections_are_seen),
+    quick(
+      "entries that hold all of an exercise are read",
+      entries_of_before_are_read,
     ),
     quick(
       "Import All ends the undo history",

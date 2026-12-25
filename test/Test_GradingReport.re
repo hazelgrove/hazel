@@ -81,12 +81,17 @@ let score_of_percent_zero = () => {
   );
 };
 
+/* The submission of an exercise left as it is */
+let untouched = (spec: Web.DerivationExercise.spec) =>
+  Web.DerivationExercise.(
+    mapi(spec, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    |> persist(~spec)
+  );
+
 let drv_blank_grading = () => {
   let spec =
     Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let (earned, max) = report.overall;
   check(
     float(0.01),
@@ -120,9 +125,7 @@ let drv_all_or_nothing = () => {
    slide's content drifts from being a valid proof, these tests will fail. */
 let check_drv_slide_full_credit =
     (~name: string, spec: Web.DerivationExercise.spec, ()) => {
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let max = float_of_int(spec.max_points);
   check(score, name ++ " gets full credit", (max, max), report.overall);
 };

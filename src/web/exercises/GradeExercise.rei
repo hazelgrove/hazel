@@ -5,5 +5,5 @@ type report = {
 let score_of_verified_tree:
   (DerivationExercise.spec, DrvGrading.VerifiedTree.t) => Grading.score;
 let grade_derivation:
-  (DerivationExercise.spec, DerivationExercise.persistent_state) => report;
+  (DerivationExercise.spec, DerivationExercise.Saved.t) => report;
 let grade_theorem: (TheoremExercise.spec, 'a) => report;

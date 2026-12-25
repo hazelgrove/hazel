@@ -26,7 +26,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise =
     | PCode(CodeExerciseMode.Model.persistent)
-    | PDerivation(DerivationExerciseMode.Model.persistent)
+    | PDerivation(DerivationExerciseMode.Model.persistent_exercise)
     | PTheorem(TheoremExerciseMode.Model.persistent);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -38,7 +38,8 @@ module Model = {
   let persist_exercise = (exercise: exercise): persistent_exercise =>
     switch (exercise) {
     | Code(e) => PCode(CodeExerciseMode.Model.persist(e))
-    | Derivation(e) => PDerivation(DerivationExerciseMode.Model.persist(e))
+    | Derivation(e) =>
+      PDerivation(DerivationExerciseMode.Model.persist_exercise(e))
     | Theorem(e) => PTheorem(TheoremExerciseMode.Model.persist(e))
     };
 
@@ -70,7 +71,7 @@ module Model = {
       Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
     | (Derivation(s), PDerivation(p)) =>
       Derivation(
-        DerivationExerciseMode.Model.unpersist(
+        DerivationExerciseMode.Model.unpersist_exercise(
           ~settings,
           ~instructor_mode,
           p,
@@ -265,10 +266,9 @@ module Store = {
         : Model.persistent_exercise =>
       switch (spec, saved) {
       | _ when instructor_mode => saved
-      | (Code(spec), PCode(saved)) =>
-        PCode(CodeExercise.students_part(~spec, saved))
-      | (Derivation(spec), PDerivation(saved)) =>
-        PDerivation(DerivationExerciseMode.Model.students_part(~spec, saved))
+      | (Code(_), PCode(saved)) => PCode(CodeExercise.students_part(saved))
+      | (Derivation(_), PDerivation(saved)) =>
+        PDerivation(DerivationExercise.students_part(saved))
       /* no instructor's edits to a theorem are saved */
       | (Theorem(_), PTheorem(_)) => saved
       /* saved work of another kind than the exercise's */

@@ -107,17 +107,27 @@ type eds = p(Editor.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 
+/* What is saved of an exercise. What only an instructor can edit is there only
+   if it differs from the exercise's own (PersistentZipper.if_changed). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = {
   editors: list((pos, PersistentZipper.t)),
-  title: string,
-  hidden_bugs: list(wrong_impl(PersistentZipper.t)),
-  prompt: string,
-  point_distribution,
-  required: int,
-  module_name: string,
-  syntax_tests: list(syntax_test),
-  hidden_test_hints: list(string),
+  [@sexp.option]
+  title: option(string),
+  [@sexp.option]
+  hidden_bugs: option(list(wrong_impl(PersistentZipper.t))),
+  [@sexp.option]
+  prompt: option(string),
+  [@sexp.option]
+  point_distribution: option(point_distribution),
+  [@sexp.option]
+  required: option(int),
+  [@sexp.option]
+  module_name: option(string),
+  [@sexp.option]
+  syntax_tests: option(list(syntax_test)),
+  [@sexp.option]
+  hidden_test_hints: option(list(string)),
   // NOTE: Add new fields to record here as new instructor editable features are
   //       implemented (eg. prelude: PersistentZipper.t when adding the feature
   //       to edit the prelude). After adding these field(s), we will need to
@@ -711,13 +721,13 @@ let persist = (state: state, ~spec: spec) => {
     positioned_editors(state.eds)
     |> List.filter_map(~f=((pos, editor: Editor.t)) => {
          let zipper = editor.state.zipper;
-         let changed = original =>
+         let changed_cell = original =>
            PersistentZipper.persist_changed(~original, zipper);
          (
            switch (pos) {
-           | Prelude => changed(spec.prelude)
-           | CorrectImpl => changed(spec.correct_impl)
-           | HiddenTests => changed(spec.hidden_tests.tests)
+           | Prelude => changed_cell(spec.prelude)
+           | CorrectImpl => changed_cell(spec.correct_impl)
+           | HiddenTests => changed_cell(spec.hidden_tests.tests)
            | HiddenBugs(_) => None
            | YourTestsValidation
            | YourTestsTesting
@@ -726,38 +736,52 @@ let persist = (state: state, ~spec: spec) => {
          )
          |> Option.map(~f=persisted => (pos, persisted));
        });
-  let persistent_hidden_bugs =
-    state.eds.hidden_bugs
-    |> List.map(~f=({ impl, hint }: wrong_impl(Editor.t)) => {
-         {
-           impl: PersistentZipper.persist(impl.state.zipper),
-           hint,
-         }
-       });
+  let zipper_of = (editor: Editor.t) => editor.state.zipper;
+  let eds = map(state.eds, zipper_of, zipper_of);
+  let changed = (equal, part) =>
+    PersistentZipper.if_changed(~equal, ~original=part(spec), part(eds));
+  let same_mutant = (m1, m2) =>
+    String.equal(m1.hint, m2.hint)
+    && PersistentZipper.same_text(m1.impl, m2.impl);
   {
     editors: zippers,
-    title: state.eds.title,
-    hidden_bugs: persistent_hidden_bugs,
-    prompt: state.eds.prompt,
-    point_distribution: state.eds.point_distribution,
-    required: state.eds.your_tests.required,
-    module_name: state.eds.module_name,
-    syntax_tests: state.eds.syntax_tests,
-    hidden_test_hints: state.eds.hidden_tests.hints,
+    title: changed(String.equal, eds => eds.title),
+    hidden_bugs:
+      changed(List.equal(same_mutant), eds => eds.hidden_bugs)
+      |> Option.map(
+           ~f=
+             List.map(~f=({ impl, hint }) =>
+               {
+                 impl: PersistentZipper.persist(impl),
+                 hint,
+               }
+             ),
+         ),
+    prompt: changed(String.equal, eds => eds.prompt),
+    point_distribution: changed(Poly.equal, eds => eds.point_distribution),
+    required: changed(Int.equal, eds => eds.your_tests.required),
+    module_name: changed(String.equal, eds => eds.module_name),
+    syntax_tests: changed(Poly.equal, eds => eds.syntax_tests),
+    hidden_test_hints:
+      changed(List.equal(String.equal), eds => eds.hidden_tests.hints),
   };
 };
 
-/* What a student's export holds of saved work: the cells a student can edit,
-   and all else as the exercise has it. */
-let students_part = (saved: persistent_state, ~spec: spec): persistent_state => {
-  let editor = Editor.Model.mk(~root=Exp);
-  {
-    ...persist({ eds: map(spec, editor, editor) }, ~spec),
-    editors:
-      List.filter(saved.editors, ~f=((pos, _)) =>
-        is_editable(pos, ~instructor_mode=false)
-      ),
-  };
+/* What a student's export holds of saved work: the cells a student can edit.
+   All else is as the exercise has it. */
+let students_part = (saved: persistent_state): persistent_state => {
+  editors:
+    List.filter(saved.editors, ~f=((pos, _)) =>
+      is_editable(pos, ~instructor_mode=false)
+    ),
+  title: None,
+  hidden_bugs: None,
+  prompt: None,
+  point_distribution: None,
+  required: None,
+  module_name: None,
+  syntax_tests: None,
+  hidden_test_hints: None,
 };
 
 let unpersist =
@@ -788,40 +812,47 @@ let unpersist =
   let your_tests_tests = lookup(YourTestsValidation, spec.your_tests.tests);
   let your_impl = lookup(YourImpl, spec.your_impl);
   let hidden_bugs =
-    hidden_bugs
-    |> List.map(~f=({ impl, hint }) => {
-         let impl =
-           Editor.Model.mk(
-             PersistentZipper.unpersist(impl, ~root=Exp),
-             ~root=Exp,
-           );
+    (
+      switch (hidden_bugs) {
+      | Some(saved) =>
+        List.map(saved, ~f=({ impl, hint }) =>
+          {
+            impl: PersistentZipper.unpersist(impl, ~root=Exp),
+            hint,
+          }
+        )
+      | None => spec.hidden_bugs
+      }
+    )
+    |> List.map(~f=({ impl, hint }) =>
          {
-           impl,
+           impl: Editor.Model.mk(impl, ~root=Exp),
            hint,
-         };
-       });
+         }
+       );
   let hidden_tests_tests = lookup(HiddenTests, spec.hidden_tests.tests);
+  let or_own = (saved, own) => Option.value(saved, ~default=own);
   {
     eds: {
       id: spec.id,
-      title,
-      module_name,
-      prompt,
-      point_distribution,
+      title: or_own(title, spec.title),
+      module_name: or_own(module_name, spec.module_name),
+      prompt: or_own(prompt, spec.prompt),
+      point_distribution: or_own(point_distribution, spec.point_distribution),
       prelude,
       correct_impl,
       your_tests: {
         tests: your_tests_tests,
-        required,
+        required: or_own(required, spec.your_tests.required),
         provided: spec.your_tests.provided,
       },
       your_impl,
       hidden_bugs,
       hidden_tests: {
         tests: hidden_tests_tests,
-        hints: hidden_test_hints,
+        hints: or_own(hidden_test_hints, spec.hidden_tests.hints),
       },
-      syntax_tests,
+      syntax_tests: or_own(syntax_tests, spec.syntax_tests),
     },
   };
 };
