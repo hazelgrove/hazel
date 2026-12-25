@@ -271,7 +271,8 @@ let type_only_agrees = (what, code) =>
    beside them that it must not: lets whose variables are ascribed, in all, in
    part or not at all, also with types that are partly unknown; labeled tuples
    and fields; calls, some with a `_`; label builtins; modules with a
-   signature. Many are ill typed. */
+   signature; cases, type functions, types named inside and functions that call
+   each other. Many are ill typed. */
 let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   open QCheck.Gen;
   let sp = Printf.sprintf;
@@ -291,6 +292,9 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       "(a=Int, b=Int) -> (a=Int)",
       "[(a=Int)]",
       "T",
+      "A",
+      "A -> (a=A)",
+      "poly A -> A -> (a=A)",
     ]);
   let leaf =
     oneof_weighted([
@@ -330,15 +334,18 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map2(sp("%s(b=_, a=%s)"), name, e),
         map2(sp("%s(%s, _)"), small, e),
       ]);
+    /* Mostly with labels to take, as without them all of these are ill typed. */
+    let labels =
+      oneof_weighted([(1, e), (3, map(sp("(a=%s, b=true)"), e))]);
     let builtin =
       oneof([
-        map(sp("project_labels(%s, `a`)"), e),
-        map(sp("project_labels(%s, `b`, `a`)"), e),
-        map(sp("select_labels(%s, `a`)"), e),
-        map(sp("omit_labels(%s, `a`)"), e),
-        map(sp("omit_all_labels(%s)"), e),
-        map(sp("to_lvs(%s)"), e),
-        map(sp("select_labels(%s, _)"), e),
+        map(sp("project_labels(%s, `a`)"), labels),
+        map(sp("project_labels(%s, `b`, `a`)"), labels),
+        map(sp("select_labels(%s, `a`)"), labels),
+        map(sp("omit_labels(%s, `a`)"), labels),
+        map(sp("omit_all_labels(%s)"), labels),
+        map(sp("to_lvs(%s)"), labels),
+        map(sp("select_labels(%s, _)"), labels),
       ]);
     let module_ = {
       let* x = name;
@@ -354,6 +361,24 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         ]);
       map2(sp("(%s = { let %s = %s } in %s)", m, member), e, e);
     };
+    let mutual = {
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          "(f, g)",
+          sp("(f : %s, g : %s)", t, u),
+          sp("(f : %s, g)", t),
+          sp("(f, g) : (%s, %s)", t, u),
+        ]);
+      let* body = oneof_list(["f(1)", "g(1).a", "(f, g)"]);
+      map2(
+        (f, g) =>
+          sp("(let %s = (fun x -> %s, fun y -> %s) in %s)", pat, f, g, body),
+        small,
+        small,
+      );
+    };
     let other =
       oneof([
         map2(sp("(%s : %s)"), e, ty),
@@ -365,12 +390,18 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map3(sp("(if %s then %s else %s)"), small, small, e),
         map2(sp("[%s, %s]"), small, e),
         map(sp("M.%s"), name),
+        map3(sp("(case %s | (x : %s) => %s | y => y end)"), small, ty, e),
+        map2(sp("(case %s | (x, y) => %s | _ => x end)"), small, e),
+        map2(sp("(type T = %s in %s)"), ty, e),
+        map2(sp("(typfun A -> %s)@<%s>"), e, ty),
+        map(sp("(typfun A -> %s)"), e),
+        mutual,
       ]);
     oneof_weighted([
       (1, leaf),
       (4, let_),
       (3, call),
-      (1, builtin),
+      (2, builtin),
       (1, module_),
       (3, other),
     ]);
@@ -378,12 +409,20 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   go(size) >|= sp("type T = (a=?) in %s");
 };
 
+/* The quick tests take more programs that are small: what the pass must not leave
+   out shows in those, and half of the time goes into the few large ones. */
 let type_only_law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=25,
     ~count=100,
     "a pass for the type alone gives the full pass's type",
-    QCheck.make(~print=Fn.id, QCheck.Gen.(int_range(1, 5) >>= gen_labeled)),
+    {
+      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      QCheck.make(
+        ~print=Fn.id,
+        QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
+      );
+    },
     code =>
     switch (type_only_disagreements(AtOnce.exp(code))) {
     | [] => true
