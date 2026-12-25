@@ -2,8 +2,8 @@
 
    1. A lowercase type variable that nothing in scope binds is quantified by
       the binding whose annotation it is written in ([bound_here]):
-      - `let x : t = e`, `module x : t = e` and the line `let x : t` of a
-        signature: over those of `t`, so `let id : a -> a = …` means
+      - `let x : t = e`, `module x : t = e` and the lines `let x : t`
+        and `module x : t` of a signature: over those of `t`, so `let id : a -> a = …` means
         `let id : poly a -> a -> a = …`;
       - `let x = e`, where `e` is a function literal: over those of its header,
         which are its parameter annotations, those of the function literals it

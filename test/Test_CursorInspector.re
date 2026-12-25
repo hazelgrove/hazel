@@ -1672,6 +1672,31 @@ let tests = (
       },
     ),
     test_case(
+      "a module's name that a signature has already is a duplicate label",
+      `Quick,
+      () =>
+      switch (
+        find(
+          infos("type S = { let x : Int; module x : Int } in 1"),
+          ~f=Info.is_error,
+        )
+      ) {
+      | InfoMPat({ cls, marks, _ }) =>
+        let shown =
+          H.inner_text(
+            H.unsafe_convert_exn(Web.CursorInspector.mpat_view(cls, marks)),
+          );
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["Duplicate label:", "x"], shown),
+        );
+      | info =>
+        failf("expected a module's name, found %s", Info.class_of(info))
+      }
+    ),
+    test_case(
       "an alias's name and its whole head show one kind",
       `Quick,
       () => {

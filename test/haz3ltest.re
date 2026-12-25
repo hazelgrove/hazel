@@ -18,6 +18,7 @@ let suites =
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
+      Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,

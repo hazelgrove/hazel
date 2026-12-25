@@ -46,6 +46,9 @@ let tpat_view:
 
 let label_info_view: Language.Info.label => Virtual_dom.Vdom.Node.t;
 
+let mpat_view:
+  (Language.Cls.t, list(Language.Mark.t)) => Virtual_dom.Vdom.Node.t;
+
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
