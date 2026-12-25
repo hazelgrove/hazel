@@ -67,6 +67,10 @@
   filter: brightness(0.9);
 }
 
+.projector.statics .offside .mode:hover {
+  filter: brightness(1.2);
+}
+
 .projector.statics.indicated .offside .mode {
   opacity: 100%;
   color: var(--main-indicated);
