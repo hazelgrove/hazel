@@ -1304,7 +1304,10 @@ let types_said =
   /* What to do about it comes after the types. */
   let text =
     switch (
-      String.substr_index(text, ~pattern="; apply it to type arguments, e.g. ")
+      String.substr_index(
+        text,
+        ~pattern="; apply it to type arguments, e.g. ",
+      )
     ) {
     | Some(i) => String.prefix(text, i)
     | None => text
