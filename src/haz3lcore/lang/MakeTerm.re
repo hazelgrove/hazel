@@ -261,8 +261,8 @@ type level = Segment.SecondaryCollection.level;
 let levels: ref(Segment.SecondaryCollection.levels) =
   ref(Stdlib.Hashtbl.create(1));
 
-/* An entry counts only for the very segment it was read from: a projector has
- * the id of its syntax, so two segments can have the same first id. */
+/* No two segments of a program begin with the same id: where an edit parts the
+ * delimiters of a tile between two segments, one side gets a new one. */
 let level_of = (seg: Segment.t): level => {
   let read =
     switch (seg) {
@@ -270,8 +270,7 @@ let level_of = (seg: Segment.t): level => {
     | [] => None
     };
   switch (read) {
-  | Some(level) when phys_equal(level.seg, seg) => level
-  | Some(_)
+  | Some(level) => level
   | None => {
       seg,
       pieces: Array.of_list(seg),
