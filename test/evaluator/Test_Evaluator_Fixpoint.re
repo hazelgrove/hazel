@@ -130,7 +130,7 @@ let tests = (
     ),
     runs(
       "a label within an entry with an empty label",
-      "(1, (2, 3))",
+      "(1, (a=2, 3))",
       "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
     ),
     runs(
@@ -166,7 +166,7 @@ let tests = (
     runs(
       "labels on mutually recursive functions",
       "true",
-      {|let (even, odd) : (Int -> Bool, Int -> Bool) =
+      {|let (even, odd) : (even=Int -> Bool, odd=Int -> Bool) =
           fix (even=e, odd=o) ->
             (fun n -> if n == 0 then true else o(n - 1),
              fun n -> if n == 0 then false else e(n - 1)) in
