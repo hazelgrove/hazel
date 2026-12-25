@@ -33,7 +33,6 @@ let get_probes: t => Sample.Map.t;
 let get_theorems:
   t => list((Util.Id.t, string, Environment.t(Exp.t), Exp.t));
 let get_incr_eval: t => incr_eval;
-let add_incr_entry: (t, Util.Id.t, IncrEval.entry(t)) => t;
 let update:
   (
     EvalInfo.t,

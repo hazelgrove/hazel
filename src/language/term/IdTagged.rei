@@ -41,8 +41,9 @@ module IdTag: {
   type annotation_entry = {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
+    leading_plus: bool,
   };
-  let annotation_entry_of: t => annotation_entry;
+  let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -74,7 +75,8 @@ let replace_temp: t('a) => t('a);
 let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 /* What the nodes of a term are annotated with, in the order of a traversal.
-   `annotated` has those with a lexeme or a mask, the latest first, each with
+   `annotated` has those with a lexeme, a mask or a leading plus, the latest
+   first, each with
    the number of nodes before it. */
 type annotation_trace = {
   nodes: int,
@@ -82,9 +84,12 @@ type annotation_trace = {
 };
 let equal_annotation_trace: (annotation_trace, annotation_trace) => bool;
 let no_annotations: annotation_trace;
-let trace_node: (annotation_trace, t('a)) => annotation_trace;
+/* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
+let trace_node:
+  (~leading_plus: bool, annotation_trace, t('a)) => annotation_trace;
 /* The trace of what comes first, then of what comes after it. */
 let append_trace: (annotation_trace, annotation_trace) => annotation_trace;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
   (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, 'a, 'a) => bool;
 module FreshGrammar: {

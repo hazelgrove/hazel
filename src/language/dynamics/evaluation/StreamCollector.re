@@ -14,10 +14,7 @@ let rec collect_stream_state_for =
         : EvaluatorState.t => {
   let id = DHExp.rep_id(d);
   switch (Id.Map.find(stream.completed.entries, id)) {
-  | Some(entry) =>
-    let state = EvaluatorState.rebase(entry.state);
-    let state = EvaluatorState.add_incr_entry(state, id, entry);
-    state;
+  | Some(entry) => EvaluatorState.rebase(entry.state)
   | None =>
     switch (stream.current) {
     /* Id.invalid is shared by all Exp.temp nodes (probes off). Matching it
@@ -61,13 +58,7 @@ let collect_stream_state =
     ...state,
     incr_eval: {
       ...state.incr_eval,
-      entries:
-        Id.Map.merge_skewed(
-          state.incr_eval.entries,
-          stream.completed.entries,
-          ~combine=(~key as _, existing, _streamed) =>
-          existing
-        ),
+      entries: stream.completed.entries,
     },
   };
 };

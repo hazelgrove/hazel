@@ -32,7 +32,9 @@ type ty =
      or `?`, a hole. */
   | Labeled(list((string, ty)))
   /* a quoted expression of the derivation language */
-  | Quoted;
+  | Quoted
+  /* a sum type, always the same, that repeats a constructor */
+  | Sum_type;
 
 let rec show = (t: ty): string =>
   switch (t) {
@@ -41,6 +43,7 @@ let rec show = (t: ty): string =>
   | Bool => "Bool"
   | Param => "a"
   | Quoted => "ALFAExp"
+  | Sum_type => "(A + B + A(Int))"
   | List(t) => "[" ++ show(t) ++ "]"
   | Pair(t1, t2) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
   | Arrow(t1, t2) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
@@ -55,7 +58,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Int
   | String
   | Bool
-  | Quoted => t
+  | Quoted
+  | Sum_type => t
   | List(t) => List(instantiate(arg, t))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
   | Arrow(t1, t2) => Arrow(instantiate(arg, t1), instantiate(arg, t2))
@@ -102,7 +106,8 @@ let type_argument = (result: ty, t: ty): option(ty) =>
   | (List(Param), List(t))
   | (Pair(Param, Int), Pair(t, Int)) => Some(t)
   | (
-      Int | String | Bool | List(_) | Pair(_) | Arrow(_) | Labeled(_) | Quoted,
+      Int | String | Bool | List(_) | Pair(_) | Arrow(_) | Labeled(_) | Quoted |
+      Sum_type,
       _,
     ) =>
     None
@@ -133,7 +138,8 @@ let bind = (scope: scope, x: string, t: ty): scope => {
     | List(_)
     | Pair(_)
     | Arrow(_)
-    | Quoted => []
+    | Quoted
+    | Sum_type => []
     };
   {
     ...scope,
@@ -153,7 +159,8 @@ let fresh = (scope: scope, t: ty): string =>
   | List(_)
   | Pair(_)
   | Arrow(_)
-  | Labeled(_) => "x" ++ Int.to_string(scope.names)
+  | Labeled(_)
+  | Sum_type => "x" ++ Int.to_string(scope.names)
   };
 
 /* The generators take the random state last, as QCheck.Gen's do. */
@@ -162,7 +169,7 @@ let percent = (p, st) => QCheck.Gen.int_range(1, 100, st) <= p;
 
 let rec gen_ty = (depth, st): ty =>
   if (depth == 0) {
-    pick([Int, Int, String, Bool, Quoted], st);
+    pick([Int, Int, String, Bool, Quoted, Sum_type], st);
   } else {
     let ty = () => gen_ty(depth - 1, st);
     switch (pick([`Base, `Base, `Base, `List, `Pair, `Arrow, `Labeled], st)) {
@@ -207,6 +214,7 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
     | String => pick(["\"s\"", "\"t\""], st)
     | Bool => pick(["true", "false"], st)
     | Param => "?"
+    | Sum_type => pick(["?", "B"], st)
     | Quoted =>
       let quotable =
         List.filter_map(scope.vars, ~f=((x, t)) =>
@@ -297,7 +305,8 @@ and gen_for = (scope, t, depth, st): string =>
   | List(_)
   | Pair(_)
   | Arrow(_)
-  | Quoted => gen_exp(scope, t, depth, st)
+  | Quoted
+  | Sum_type => gen_exp(scope, t, depth, st)
   };
 
 /* `x` in a pattern, annotated with its type or not */
@@ -405,7 +414,8 @@ let gen_recursive_definition = (scope: scope, st): (scope, string) => {
       | List(_)
       | Pair(_)
       | Arrow(_)
-      | Quoted => ("", "")
+      | Quoted
+      | Sum_type => ("", "")
       };
     (
       bind_function(bind_function(scope, f1, t1), f2, t2),
@@ -696,14 +706,16 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
-/* An edit of a type: what is written in its place, or a change of the labels
-   of its fields */
+/* An edit of a type: what is written in its place, a change of the labels
+   of its fields, or one of the entries of a sum that only shows */
 type change =
   | Write(string)
   | Add_labels
   | Drop_labels
   | Rename_labels
-  | Reverse_fields;
+  | Reverse_fields
+  | Reverse_entries
+  | Change_repeated;
 
 let show_change =
   fun
@@ -711,7 +723,9 @@ let show_change =
   | Add_labels => "given labels"
   | Drop_labels => "without its labels"
   | Rename_labels => "with other labels"
-  | Reverse_fields => "with its fields reversed";
+  | Reverse_fields => "with its fields reversed"
+  | Reverse_entries => "with its entries reversed"
+  | Change_repeated => "with a repeated constructor changed";
 
 let written_changes =
   List.map(
@@ -732,6 +746,8 @@ let written_changes =
 
 let label_changes = [Add_labels, Drop_labels, Rename_labels, Reverse_fields];
 
+let sum_changes = [Reverse_entries, Change_repeated];
+
 /* `t` changed, if this is a change of it. What is not written anew keeps its
    ids. */
 let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
@@ -742,6 +758,12 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     switch (t.term) {
     | Prod(ts) => ts
     /* Only a tuple has fields, whatever other types there are. */
+    | _ => []
+    };
+  let entries =
+    switch (t.term) {
+    | Sum(entries) => entries
+    /* Only a sum has entries, whatever other types there are. */
     | _ => []
     };
   let is_labeled = (entry: TupleEntry.t(Typ.t)) =>
@@ -821,6 +843,40 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
           ...t,
           term: Prod(List.rev(fields)),
         })
+  | Reverse_entries =>
+    List.length(entries) < 2
+      ? None
+      : Some({
+          ...t,
+          term: Sum(List.rev(entries)),
+        })
+  | Change_repeated =>
+    /* The last of several entries of one constructor, which has no meaning. */
+    switch (List.rev(entries)) {
+    | [Variant(name, ann, payload), ...earlier]
+        when
+          List.exists(
+            earlier,
+            ~f=
+              fun
+              | Variant(name', _, _) => Constructor.equal(name, name')
+              | BadEntry(_) => false,
+          ) =>
+      let payload =
+        Option.is_some(payload) ? None : Some(Typ.fresh(Atom(Bool)));
+      Some({
+        ...t,
+        term:
+          Sum(
+            List.rev([
+              ConstructorMap.Variant(name, ann, payload),
+              ...earlier,
+            ]),
+          ),
+      });
+    | [Variant(_) | BadEntry(_), ..._]
+    | [] => None
+    }
   };
 };
 
@@ -892,7 +948,9 @@ let rec edit_type =
     switch (change, place) {
     | (Write(_), Any_type) => unchanged
     | (
-        Write(_) | Add_labels | Drop_labels | Rename_labels | Reverse_fields,
+        Write(_) | Add_labels | Drop_labels | Rename_labels | Reverse_fields |
+        Reverse_entries |
+        Change_repeated,
         Any_type | Annotation | Type_argument,
       ) =>
       edit_type(~index, ~change=Write("?"), ~place=Any_type, exp)
@@ -1406,7 +1464,8 @@ let gen_edit = (st): edit => {
   } else if (percent(30, st)) {
     Label(index, pick(written_labels, st));
   } else {
-    let change = pick(percent(50, st) ? written_changes : label_changes, st);
+    let change =
+      pick(pick([written_changes, label_changes, sum_changes], st), st);
     Type(index, change, pick([Any_type, Annotation, Type_argument], st));
   };
 };

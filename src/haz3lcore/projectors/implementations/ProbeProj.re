@@ -2208,11 +2208,7 @@ module SteadyValues = {
           Exp.annotation_trace(b),
         )
       };
-    below
-    && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.IdTag.annotation_entry_of(a.annotation),
-         IdTagged.IdTag.annotation_entry_of(b.annotation),
-       );
+    below && IdTagged.same_annotation_entry(a, b);
   }
   and same_entry_annotations =
       (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>

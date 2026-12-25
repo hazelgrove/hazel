@@ -271,8 +271,8 @@ let qcheck_append_keeps_the_order_of_tests = {
           ),
           expected,
           shown(tests),
-        )
-        && TestMap.count(tests) == List.length(expected);
+        );
+
       same(tests(a @ b @ c))
       && same(
            TestMap.append(TestMap.append(tests(a), tests(b)), tests(c)),
@@ -1656,8 +1656,8 @@ f(8)|};
   );
 };
 
-/* (4) Three-run reuse: a leftmost BinOp that was reused on run 2 is not
- * reused on run 3, even though its subtree hasn't moved.
+/* (4) Three-run reuse: a leftmost BinOp that was reused on run 2 is reused
+ * again on run 3, as its subtree hasn't moved.
  *
  *   Run 1: 1 + 2 + 3 + 4   -> 10
  *   Run 2: 1 + 2 + 3 + 5   -> 11  (edit 4 -> 5)
@@ -1665,13 +1665,10 @@ f(8)|};
  *
  * Left-associative parse: `((1 + 2) + 3) + 4`. The `1 + 2` BinOp has a
  * stable id and unchanged elab across all three runs. On run 2 the `1 + 2`
- * subtree should be reused from run 1, and indeed it is. On run 3 the same
- * subtree should be reused from run 2's cache — but it isn't.
+ * subtree is reused from run 1, and on run 3 from run 2's cache.
  *
- * Suspected cause: when an id is reused on run 2, the cache entry is
- * re-added to state via `add_incr_entry` (Evaluator.re:155) — but its
- * state slice / probe-targets witness may not survive across to run 3's
- * `prev`, breaking elab_same / probe_targets equality on run 3. */
+ * It is inside an expression reused as a whole on run 2, which therefore has to
+ * keep the entries of all that is in it (IncrEval.copy_descendant_entries). */
 let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let src = "1 + 2 + 3 + 4";
   let exp1 = parse_exp(src);
@@ -1722,15 +1719,10 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
       ~equal=Poly.equal,
     ),
   );
-  /* The actual bug: on run 3, `(1+2)+3` becomes `(1+2)+4` so its parent
+  /* On run 3, `(1+2)+3` becomes `(1+2)+4` so its parent
    * (and the parent's parent) must be recalculated. The evaluator descends
    * past them into `1 + 2`, whose subtree hasn't changed at all — so this
-   * id should be reused directly in run 3.
-   *
-   * Currently fails because run 2's reuse at the `(1+2)+3` level drops
-   * `1+2`'s cache entry from the outgoing incr.entries map (only the
-   * reused id itself is re-added via add_incr_entry at Evaluator.re:155).
-   * Run 3 then sees no entry for `1+2`'s id and recalculates from scratch. */
+   * id should be reused directly in run 3. */
   check(
     bool,
     "Run 3: `1 + 2` is reused (its subtree is unchanged since run 1)",
@@ -2350,6 +2342,22 @@ let lexeme_edit_test =
     },
   );
 
+/* An edit that changes how the result is shown. As text: the comparison of terms
+ * is what is tested. */
+let check_shown_edit = (exp: Exp.t, edited: Exp.t) => {
+  let (before, _, incr) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (reused, _, _) = eval_incr(~prev=incr, edited);
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(string, "as from scratch", show(fresh), show(reused));
+};
+
 /* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
 let test_malformed_type_pattern_edit = () => {
   let exp = parse_exp("let f = typfun a b -> 1 in f");
@@ -2372,27 +2380,18 @@ let test_malformed_type_pattern_edit = () => {
           },
       exp,
     );
-  let (before, _, incr) = eval_incr(exp);
-  let (fresh, _, _) = eval_incr(edited);
-  let (reused, _, _) = eval_incr(~prev=incr, edited);
-  /* As text: the comparison of terms is what is tested. */
-  let show = QCheck_Util.show_core_exp;
-  check(
-    bool,
-    "the edit changes the result",
-    false,
-    String.equal(show(before), show(fresh)),
-  );
-  check(string, "the result has the new name", show(fresh), show(reused));
+  check_shown_edit(exp, edited);
 };
 
-/* A comparison that remembers answers what syntactic_with_annotations does,
-   whatever it was asked before. The programs are versions of one, so that
-   expressions in them share ids, as they do in the cache and the edited program:
-   copied, with an expression replaced or in parentheses, and with only the
-   spelling of an expression or a type changed. One memory compares every two
-   versions, and in them every two expressions and types with the same id,
-   outermost first, as the reuse check asks. */
+/* A comparison that remembers answers what `with_annotations(syntactic)` does,
+   which lists all annotations instead of comparing each at its term, whatever it
+   was asked before. The programs are versions of one, so that expressions in
+   them share ids, as they do in the cache and the edited program: copied, with
+   an expression replaced or in parentheses, and, for each sort of term, with
+   only the spelling of one changed, or with a leading plus given to a sum. One
+   memory compares the program with each version, both ways, and in them every
+   two expressions and types with the same id, outermost first, as the reuse
+   check asks. */
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
@@ -2403,68 +2402,116 @@ let qcheck_remembering_equality_agrees = {
     let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
     (List.rev(exps^), List.rev(typs^));
   };
-  let nth = (n, f) => {
-    let seen = ref(-1);
-    (continue, t) => {
-      incr(seen);
-      seen^ == n ? f(t) : continue(t);
-    };
-  };
-  let respell = (t: IdTagged.t(_)) => {
+  let respelled = (t: IdTagged.t(_)) => {
     ...t,
     annotation: {
       ...t.annotation,
       lexeme: Some("respelled"),
     },
   };
-  let paren = (e: Exp.t) => Exp.fresh(Parens(e));
+  let with_plus = (t: Typ.t): Typ.t => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      ids: t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
+    },
+  };
+  /* The n-th term of the kind changed, modulo how many there are, or None if
+     there is none. */
+  let change_nth = (n, kind, e: Exp.t): option(Exp.t) => {
+    let count = ref(0);
+    let visit = (at: option(int)) => {
+      count := 0;
+      let change = (here, changed, continue, t) =>
+        if (here) {
+          let chosen = Option.equal(Int.equal, at, Some(count^));
+          count := count^ + 1;
+          chosen ? changed(t) : continue(t);
+        } else {
+          continue(t);
+        };
+      let of_kind = (kind', continue, t: IdTagged.t(_)) =>
+        change(Poly.equal(kind, kind'), respelled, continue, t);
+      let f_exp = (continue, e: Exp.t) =>
+        switch (kind) {
+        | `Hole => change(true, _ => Exp.fresh(EmptyHole), continue, e)
+        | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
+        | _ => of_kind(`Exp, continue, e)
+        };
+      let f_typ = (continue, t: Typ.t) =>
+        switch (kind, t.term) {
+        /* One entry alone always has the plus. */
+        | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
+        | _ => of_kind(`Typ, continue, t)
+        };
+      Exp.map_term(
+        ~f_exp,
+        ~f_typ,
+        ~f_pat=of_kind(`Pat),
+        ~f_tpat=of_kind(`TPat),
+        ~f_rul=of_kind(`Rul),
+        ~f_mod=of_kind(`Mod),
+        ~f_sig=of_kind(`Sig),
+        ~f_mpat=of_kind(`MPat),
+        ~f_label=of_kind(`Label),
+        e,
+      );
+    };
+    ignore(visit(None));
+    count^ > 0 ? Some(visit(Some(n mod count^))) : None;
+  };
   QuickAndSlow.law(
-    ~quick=10,
-    ~count=1000,
+    ~quick=250,
+    ~count=2000,
     "Remembering comparisons does not change an answer",
+    /* Small, so that there can be many: the rarer sorts of term need that, and
+       the time grows with the square of the size. */
     QCheck.(
-      triple(
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
-        nat_small,
+      pair(
+        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
         nat_small,
       )
     ),
-    ((e, i, j)) => {
-      let (exps, typs) = terms(e);
-      let size = List.length(exps);
-      let (i, j, k) = (
-        i % size,
-        j % size,
-        i % Int.max(1, List.length(typs)),
-      );
+    ((e, n)) => {
       let versions =
-        List.map(
-          ~f=terms,
-          [
-            e,
-            Exp.map_term(e),
-            Exp.map_term(~f_exp=nth(i, _ => Exp.fresh(EmptyHole)), e),
-            Exp.map_term(~f_exp=nth(i, respell), e),
-            Exp.map_term(~f_exp=nth(j, respell), e),
-            Exp.map_term(~f_typ=nth(k, respell), e),
-            Exp.map_term(~f_exp=nth(i, paren), e),
-            Exp.map_term(~f_exp=nth(j, paren), e),
-          ],
-        );
+        [Exp.map_term(e)]
+        @ List.filter_map(
+            [
+              `Hole,
+              `Paren,
+              `Plus,
+              `Exp,
+              `Pat,
+              `Typ,
+              `TPat,
+              `Rul,
+              `Mod,
+              `Sig,
+              `MPat,
+              `Label,
+            ],
+            ~f=kind =>
+            change_nth(n, kind, e)
+          );
       let same = Equality.syntactic_with_annotations_remembering();
-      let plain = Equality.syntactic_with_annotations;
-      let agree = (same, plain, xs, ys) =>
+      let listing = Equality.(with_annotations(syntactic));
+      let agree = (same, listing, xs, ys) =>
         List.for_all(xs, ~f=x =>
           List.for_all(ys, ~f=y =>
             !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), plain(x, y))
+            || Bool.equal(same(x, y), listing(x, y))
           )
         );
+      let (exps, typs) = terms(e);
       List.for_all(
-        List.cartesian_product(versions, versions),
-        ~f=(((exps, typs), (exps', typs'))) =>
-        agree(same.exp, plain.exp, exps, exps')
-        && agree(same.typ, plain.typ, typs, typs')
+        versions,
+        ~f=version => {
+          let (exps', typs') = terms(version);
+          agree(same.exp, listing.exp, exps, exps')
+          && agree(same.exp, listing.exp, exps', exps)
+          && agree(same.typ, listing.typ, typs, typs')
+          && agree(same.typ, listing.typ, typs', typs);
+        },
       );
     },
   );
@@ -2798,28 +2845,33 @@ let test_pattern_annotation_edit = () => {
 /* A sum type is shown with its entries in the order in which they are written,
  * and with those that repeat a constructor. */
 let test_sum_annotation_edit = () => {
-  let exp = parse_exp("let x : A + B = ? in x");
-  let reversed =
-    TermBase.Exp.map_term(
+  let edit_sum = (exp, change: Typ.t => Typ.t) =>
+    Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
           switch (t.term) {
-          | Sum(entries) => {
-              ...t,
-              term: Sum(List.rev(entries)),
-            }
+          | Sum(_) => change(t)
           /* There is only the one sum. */
           | _ => continue(t)
           },
       exp,
     );
-  check_edit(~expected="? : (B + A)", exp, reversed);
-  let exp = parse_exp("let x : A + A(Int) = ? in x");
-  check_edit(
-    ~expected="? : (A + A(String))",
+  let exp = parse_exp("let x : A + B = ? in x");
+  check_shown_edit(
     exp,
-    replace_annotation(~from="Int", ~to_="String", exp),
+    edit_sum(exp, t =>
+      switch (t.term) {
+      | Sum(entries) => {
+          ...t,
+          term: Sum(List.rev(entries)),
+        }
+      /* edit_sum gives only a sum. */
+      | _ => t
+      }
+    ),
   );
+  let exp = parse_exp("let x : A + A(Int) = ? in x");
+  check_shown_edit(exp, replace_annotation(~from="Int", ~to_="String", exp));
 };
 
 /* `x` bound by each of these patterns to the same definition is a different

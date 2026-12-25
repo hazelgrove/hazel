@@ -83,7 +83,7 @@ module rec Any: {
   let annotation_trace = (any: t): IdTagged.annotation_trace => {
     let acc = ref(IdTagged.no_annotations);
     let f = (continue, t: IdTagged.t(_)) => {
-      acc := IdTagged.trace_node(acc^, t);
+      acc := IdTagged.trace_node(~leading_plus=false, acc^, t);
       continue(t);
     };
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);

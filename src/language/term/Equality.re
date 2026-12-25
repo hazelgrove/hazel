@@ -39,8 +39,8 @@ let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
     (a, b) =>
       IdTagged.IdTag.(
         equal_annotation_entry(
-          annotation_entry_of(a),
-          annotation_entry_of(b),
+          annotation_entry_of(~leading_plus=false, a),
+          annotation_entry_of(~leading_plus=false, b),
         )
       ),
     d1,
@@ -116,6 +116,10 @@ type settings = {
                            compares closures by their IDs to save time
                            traversing through massive closures */
   ignore_filters: bool,
+  /* Terms of a different look are not equal: one with another lexeme, say
+     (IdTagged.same_annotation_entry). Only for a comparison that ignores no
+     wrapper: `with_annotations` serves the others, by copying both terms. */
+  compare_annotations: bool,
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
@@ -131,8 +135,8 @@ type settings = {
    on the left. PhysMemo keeps them under the term itself, not its id, and an
    answer counts only for the very two terms compared. Terms do not change, so
    it stays right. It must also be the same wherever the two occur, which is so
-   with `syntactic_settings`, the only ones used with a memory: with
-   alpha-equivalence it would depend on the binders around them. */
+   with `syntactic_with_annotations_settings`, the only ones used with a
+   memory: with alpha-equivalence it would depend on the binders around them. */
 type answers('a) = PhysMemo.t('a, ref(list(('a, bool))));
 
 type memory = {
@@ -153,10 +157,15 @@ let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
   answer;
 };
 
-/* With `memory`, each two expressions or types are compared once, and
-   annotations are compared as well (IdTagged.annotation_entry), each at its
-   term, so that one answer is for all there is to compare. That sees what
-   `with_annotations` sees if the settings pass over no term. */
+let has_leading_plus = (t: Typ.t): bool =>
+  switch (t.term) {
+  | Sum(variants) =>
+    ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+  /* airtight: a leading plus is a sum type's */
+  | _ => false
+  };
+
+/* With `memory`, each two expressions or types are compared once. */
 let equality_with =
     (
       memory: option(memory),
@@ -176,6 +185,7 @@ let equality_with =
         expand_deferred_type_args,
         closures_by_id,
         ignore_filters,
+        compare_annotations,
         ignore_unknown_provenance,
         use_expr_wildcards,
         ignore_fixpoints,
@@ -219,14 +229,8 @@ let equality_with =
     } else {
       compare();
     };
-  let same_annotation: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (a, b) =>
-    Option.is_none(memory)
-    || IdTagged.(
-         IdTag.equal_annotation_entry(
-           IdTag.annotation_entry_of(a.annotation),
-           IdTag.annotation_entry_of(b.annotation),
-         )
-       );
+  let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
+    compare_annotations && !IdTagged.same_annotation_entry(x, y);
 
   let rec exp =
           (
@@ -245,12 +249,7 @@ let equality_with =
         switch (recall(answers, e2)) {
         | Some(answer) => answer
         | None =>
-          note(
-            answers,
-            e2,
-            same_annotation(e1, e2)
-            && exp_forms(alphas_exp, alphas_typ, e1, e2),
-          )
+          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
         };
       }
     }
@@ -268,6 +267,7 @@ let equality_with =
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
+    | _ when differs(e1, e2) => false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -661,7 +661,7 @@ let equality_with =
       | None => None
       };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
-    | _ when !same_annotation(m1, m2) => None
+    | _ when differs(m1, m2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -716,7 +716,7 @@ let equality_with =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    | _ when !same_annotation(p1, p2) => None
+    | _ when differs(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -857,8 +857,7 @@ let equality_with =
           note(
             answers,
             t2,
-            same_annotation(t1, t2)
-            && typ_within(equal_to, alphas_exp, alphas_typ, t1, t2),
+            typ_within(equal_to, alphas_exp, alphas_typ, t1, t2),
           )
         };
       }
@@ -890,6 +889,7 @@ let equality_with =
           && List.is_empty(alphas_typ)
           && !TermBase.holds_other_terms(t1) =>
       true
+    | _ when differs(t1, t2) => false
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
         when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>
@@ -993,7 +993,11 @@ let equality_with =
       let equal_entries =
         sums_as_maps ? ConstructorMap.equal : ConstructorMap.equal_ordered;
       equal_objects(alphas_typ, t1, t2, () =>
-        equal_entries(typ', variants1, variants2)
+        (
+          !compare_annotations
+          || Bool.equal(has_leading_plus(t1), has_leading_plus(t2))
+        )
+        && equal_entries(typ', variants1, variants2)
       );
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
@@ -1044,7 +1048,7 @@ let equality_with =
     let any' = any(alphas_exp, alphas_typ);
     let binds_nothing = equal => equal ? Some(alphas_typ) : None;
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
-    | _ when !same_annotation(s1, s2) => None
+    | _ when differs(s1, s2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -1084,7 +1088,7 @@ let equality_with =
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
-    | _ when !same_annotation(mp1, mp2) => None
+    | _ when differs(mp1, mp2) => None
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -1156,7 +1160,7 @@ let equality_with =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
-    | _ when !same_annotation(l1, l2) => false
+    | _ when differs(l1, l2) => false
     | (
         EmptyHole | Invalid(_) | MultiHole(_),
         EmptyHole | Invalid(_) | MultiHole(_),
@@ -1195,7 +1199,7 @@ let equality_with =
       : option(Alphas.t(TyVar.t)) => {
     let tpat' = tpat(~type_alpha);
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-    | _ when !same_annotation(tp1, tp2) => None
+    | _ when differs(tp1, tp2) => None
     | (Parens(t1), _) when ignore_parens => tpat'(t1, tp2)
     | (_, Parens(t2)) when ignore_parens => tpat'(tp1, t2)
     | (Parens(t1), Parens(t2)) => tpat'(t1, t2)
@@ -1250,7 +1254,7 @@ let equality_with =
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
-    | _ when !same_annotation(r1, r2) => false
+    | _ when differs(r1, r2) => false
     | (Rules(e1, rls1), Rules(e2, rls2))
         when List.length(rls1) == List.length(rls2) =>
       exp'(e1, e2)
@@ -1370,6 +1374,7 @@ let syntactic_settings = {
   expand_deferred_type_args: false,
   closures_by_id: true,
   ignore_filters: false,
+  compare_annotations: false,
   ignore_unknown_provenance: false,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -1396,6 +1401,7 @@ let semantic_settings = {
   expand_deferred_type_args: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
   ignore_filters: true,
+  compare_annotations: false,
   ignore_unknown_provenance: true,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -1412,8 +1418,8 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
+/* In-order trace of what printing reads of annotations
+   (IdTagged.annotation_entry) across every IdTagged node of any term sort.
    Paired with structural equality (which guarantees aligned structure),
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
@@ -1426,7 +1432,7 @@ let annotation_trace: Any.t => IdTagged.annotation_trace = {
   any => {
     let acc = ref(IdTagged.no_annotations);
     let f = (continue, t: IdTagged.t(_)) => {
-      acc := IdTagged.trace_node(acc^, t);
+      acc := IdTagged.trace_node(~leading_plus=false, acc^, t);
       continue(t);
     };
     let f_typ = (continue, ty: Typ.t) => {
@@ -1437,7 +1443,13 @@ let annotation_trace: Any.t => IdTagged.annotation_trace = {
           ty,
           () => {
             acc := IdTagged.no_annotations;
-            let _ = f(continue, ty);
+            acc :=
+              IdTagged.trace_node(
+                ~leading_plus=has_leading_plus(ty),
+                acc^,
+                ty,
+              );
+            let _ = continue(ty);
             acc^;
           },
         );
@@ -1512,13 +1524,18 @@ let with_annotations = (eq: equality): equality => {
   };
 };
 
-let syntactic_with_annotations = with_annotations(syntactic);
+let syntactic_with_annotations_settings = {
+  ...syntactic_settings,
+  compare_annotations: true,
+};
+let syntactic_with_annotations =
+  equality(syntactic_with_annotations_settings);
 let syntactic_with_annotations_remembering = (): equality =>
   equality_with(
     Some({
       exps: PhysMemo.create(),
       typs: PhysMemo.create(),
     }),
-    syntactic_settings,
+    syntactic_with_annotations_settings,
   );
 let semantic_with_annotations = with_annotations(semantic);
