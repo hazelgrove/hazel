@@ -1703,6 +1703,8 @@ and uexp_to_info_map =
             m,
           );
         }
+      /* Only FreeConstructor says that nothing declares the name. Under any
+         other mark, or none, the constructor is known and has a type. */
       | _ =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
