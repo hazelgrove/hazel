@@ -792,7 +792,7 @@ let rec emit =
   let key = n.key;
   let pre = prefix(label);
   let avail = cfg.width - indent - cols(pre) - cols(suffix);
-  if (fits(u, n, avail)) {
+  if (fits(u, n, max(1, avail))) {
     Row(label, Text(lazy(flat_text(u, n))), suffix);
   } else {
     switch (n.shape) {
