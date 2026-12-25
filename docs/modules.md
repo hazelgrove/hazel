@@ -295,7 +295,7 @@ Module expansion carefully preserves tile IDs for cursor inspector integration:
 - **Curly brace + semicolon IDs** → Module expression annotation (absorbed via `adopted_ids` in MakeTerm)
 - **ModLet/ModType tile IDs** → Expanded `Let`/`TyAlias` expressions (via `IdTagged.fast_copy`)
 - **ModExp (bare expression)** → Fresh IDs (synthetic wrapper, no surface counterpart)
-- **Synthetic tuple** → Fresh IDs (no surface counterpart)
+- **Synthetic tuple** → A fresh ID, then the Module expression's, so that a member whose result is reused finishes the module (`ModuleHelpers.lower`)
 
 This ensures clicking on any part of a module shows correct type information in the cursor inspector. The Elaborator keeps inline expansion (rather than calling `ModuleHelpers.lower` and then `elaborate`) to avoid ID lookup issues — it constructs wrapper expressions directly with preserved IDs.
 
