@@ -580,31 +580,14 @@ let test_add_abbr_shifts_references = () => {
    slide-wide (jump-to-tile, cursor inspector) and a shared id would always
    resolve to the abbreviation's source (#2277). */
 let test_push_premise_fresh_ids = () => {
-  let editor_at = (eds: Web.DerivationExercise.eds, i, pos) =>
-    List.nth_exn(eds.trees, i)
-    |> Tree.nth(_, pos)
-    |> Web.DerivationExercise.Abbr.get_just
-    |> (d => d.jdmt);
-  let ids = (ed: Editor.t) =>
-    Segment.IDs.all(Zipper.zip(ed.state.zipper))
-    |> List.dedup_and_sort(~compare=Id.compare);
-  /* Tree 0 is abbreviation d0, with a probe on its conclusion; tree 1 has a
-     premise referring to it. */
-  let probed = (ed: Editor.t) => {
-    let z = ed.state.zipper;
-    let id = List.hd_exn(ids(ed));
-    Editor.Model.mk(Zipper.add_manual(id, Probe, z), ~root=ed.root);
-  };
+  let ids = (ed: Editor.t) => Segment.IDs.all(Zipper.zip(ed.state.zipper));
+  /* Tree 0 is abbreviation d0; tree 1 has a premise referring to it. */
   let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
   /* Give the abbreviation a premise too, so the copy is a tree, not a node. */
   let eds =
     Web.DerivationExercise.add_premise(eds, ~pos=Trees(0, Value), ~index=0);
   let eds =
-    Web.DerivationExercise.put_main_editor(
-      ~selection=Trees(0, Value),
-      eds,
-      probed(editor_at(eds, 0, Value)),
-    )
+    eds
     |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
     |> Web.DerivationExercise.switch_abbr(
          _,
@@ -616,8 +599,6 @@ let test_push_premise_fresh_ids = () => {
       eds,
       ~pos=Trees(1, Children(0, Value)),
     );
-  let source = editor_at(eds, 0, Value);
-  let inlined = editor_at(eds, 1, Children(0, Value));
   let tree_ids = tree =>
     Tree.flatten(tree)
     |> List.concat_map(~f=a =>
@@ -650,178 +631,129 @@ let test_push_premise_fresh_ids = () => {
       !List.mem(source_ids, id, ~equal=Id.equal)
     ),
   );
-  check(
-    string,
-    "inlined copy has the abbreviation's text",
-    Editor.Model.to_string(source),
-    Editor.Model.to_string(inlined),
-  );
-  check(
-    bool,
-    "inlined copy shares no ids with the abbreviation",
-    true,
-    List.for_all(ids(inlined), ~f=id =>
-      !List.mem(ids(source), id, ~equal=Id.equal)
-    ),
-  );
-  check(
-    bool,
-    "the probe follows the copy onto its fresh id",
-    true,
-    List.for_all(inlined.state.zipper.refractors.manuals, ~f=((id, _)) =>
-      List.mem(ids(inlined), id, ~equal=Id.equal)
-    )
-    && List.length(inlined.state.zipper.refractors.manuals) == 1,
-  );
 };
 
-/* refresh_ids renames pieces inside a projector, moves probes with their
-   pieces, and drops a probe whose piece is no longer in the segment. */
-let test_refresh_ids_projector_and_stale_probe = () => {
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold(1 + 2) + 3"));
-  check(
-    bool,
-    "the source parses to a projector piece",
-    true,
-    List.exists(Zipper.zip(z), ~f=(p: Piece.t) =>
-      switch (p) {
-      | Projector(_) => true
-      | Tile(_)
-      | Grout(_)
-      | Secondary(_) => false
-      }
-    ),
-  );
-  let ids = (z: Zipper.t) =>
-    Segment.IDs.all(Zipper.zip(z))
-    |> List.dedup_and_sort(~compare=Id.compare);
-  /* Pre-order position of an id among the segment's pieces; refresh_ids
-     keeps the shape, so a piece and its replacement share a position. */
-  let position = (z: Zipper.t, id) =>
-    List.findi(Segment.IDs.all(Zipper.zip(z)), ~f=(_, id') =>
-      Id.equal(id, id')
-    )
-    |> Option.map(~f=fst);
-  let live = List.last_exn(Segment.IDs.all(Zipper.zip(z)));
-  let z =
-    z |> Zipper.add_manual(live, Probe) |> Zipper.add_manual(Id.mk(), Probe);
-  let z' = Zipper.refresh_ids(z);
-  check(
-    bool,
-    "no id survives, including inside the projector",
-    true,
-    List.for_all(ids(z'), ~f=id => !List.mem(ids(z), id, ~equal=Id.equal)),
-  );
-  check(
-    string,
-    "text is unchanged",
-    Printer.of_zipper(z, ~holes="?"),
-    Printer.of_zipper(z', ~holes="?"),
-  );
-  check(
-    int,
-    "the live probe is kept and the stale one dropped",
-    1,
-    List.length(z'.refractors.manuals),
-  );
-  check(
-    option(int),
-    "the kept probe is on the piece that replaced the probed one",
-    position(z, live),
-    List.hd(z'.refractors.manuals)
-    |> Option.bind(~f=((id, _)) => position(z', id)),
-  );
-};
+/* Editor.Model.refresh_ids makes a copy to live beside the original: it has
+   the same text and no id in common, keeps the probes on their pieces (and
+   drops one whose piece is gone), and takes along no completion that was not
+   accepted. */
+type copy_source =
+  | Plain
+  | Selected
+  | Completing(Selection.buffer);
 
-/* An abbreviation editor can hold an unaccepted TyDi (Unparsed) or LLM
-   (Parsed) completion in its selection buffer when "Push back Abbr" runs,
-   because MapEditor bypasses Editor.Update.update. refresh_ids must drop
-   transient completion buffers rather than baking them into the copy, while
-   still preserving normal user selections. */
-let test_push_premise_drops_unaccepted_completion = () => {
-  let root = Sort.Drv(Exp);
-  let base_z = Web.DerivationExercise.zipper_of_code("$a", ~root);
-  let buffered_z =
-    Zipper.set_buffer(
-      base_z,
-      ~mode=Unparsed,
-      ~content=[
-        Piece.Secondary({
-          id: Id.mk(),
-          content: Comment("b"),
-        }),
-      ],
-    );
-  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
-  let eds =
-    Web.DerivationExercise.put_main_editor(
-      ~selection=Trees(0, Value),
-      eds,
-      Editor.Model.mk(buffered_z, ~root),
-    )
-    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
-    |> Web.DerivationExercise.switch_abbr(
-         _,
-         ~pos=Trees(1, Children(0, Value)),
-         ~index=Some(0),
-       )
-    |> Web.DerivationExercise.push_premise(
-         _,
-         ~pos=Trees(1, Children(0, Value)),
-       );
-  let editor_at = (i, pos) =>
-    List.nth_exn(eds.trees, i)
-    |> Tree.nth(_, pos)
-    |> Web.DerivationExercise.Abbr.get_just
-    |> (d => d.jdmt);
-  let source = editor_at(0, Value);
-  let inlined = editor_at(1, Children(0, Value));
-  check(
-    string,
-    "inlined copy has no unaccepted TyDi completion text",
-    Editor.Model.to_string(source),
-    Editor.Model.to_string(inlined),
-  );
-  check(
-    bool,
-    "inlined copy contains no Secondary comment from the buffer",
-    false,
-    List.exists(Zipper.zip(inlined.state.zipper), ~f=(p: Piece.t) =>
-      switch (p) {
-      | Secondary({ content: Comment(_), _ }) => true
-      | Secondary({ content: Whitespace(_), _ })
-      | Tile(_)
-      | Grout(_)
-      | Projector(_) => false
-      }
+let prop_refresh_ids =
+  QCheck.Test.make(
+    ~name="a copy: same text, fresh ids, same probes, no completion",
+    ~count=300,
+    QCheck.(
+      quad(
+        oneof_list(Sort.[Exp, Drv(Exp)]),
+        Test_ParserPieces.arb_tokens,
+        list_small(nat_small),
+        oneof_list([
+          Plain,
+          Selected,
+          Completing(Unparsed),
+          Completing(Parsed),
+        ]),
+      )
+      |> set_print(((root, tokens, probes, source)) =>
+           Printf.sprintf(
+             "%S at %s, probes %s, %s",
+             Test_ParserPieces.tokens_text(tokens),
+             Sort.show(root),
+             String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
+             switch (source) {
+             | Plain => "plain"
+             | Selected => "selected"
+             | Completing(Unparsed) => "completing a word"
+             | Completing(Parsed) => "completing code"
+             },
+           )
+         )
     ),
+    ((root, tokens, probes, source)) => {
+      let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+      let z = parse(Test_ParserPieces.tokens_text(tokens));
+      let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
+      let ids = pieces(z);
+      let piece_at = n =>
+        List.nth(ids, Int.rem(n, max(1, List.length(ids))));
+      /* The first probe is on no piece */
+      let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
+      let z =
+        List.fold(probed, ~init=z, ~f=(z, id) =>
+          Zipper.add_manual(id, Probe, z)
+        );
+      let z =
+        switch (source) {
+        | Selected => Option.value(Zipper.select(Left, z), ~default=z)
+        | Plain
+        | Completing(_) => z
+        };
+      let buffered =
+        switch (source) {
+        | Plain
+        | Selected => z
+        | Completing(mode) =>
+          let content =
+            switch (mode) {
+            | Unparsed => [
+                Piece.Secondary({
+                  id: Id.mk(),
+                  content: Comment("b"),
+                }),
+              ]
+            | Parsed => Zipper.zip(parse("+ 2"))
+            };
+          Zipper.set_buffer(z, ~mode, ~content);
+        };
+      let model = Editor.Model.mk(z, ~root);
+      let copied =
+        Editor.Model.refresh_ids({
+          ...model,
+          state: {
+            ...model.state,
+            zipper: buffered,
+          },
+        }).
+          state.
+          zipper;
+      /* A probe as the place of its piece in the program, not its id */
+      let probes_at = (z: Zipper.t) =>
+        List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+          List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
+          |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
+        )
+        |> List.sort(~compare=Poly.compare);
+      let text = Printer.of_zipper(~holes="?");
+      let shared =
+        List.filter(pieces(copied), ~f=id =>
+          List.mem(ids, id, ~equal=Id.equal)
+        );
+      if (String.(text(z) != text(copied))) {
+        QCheck.Test.fail_reportf(
+          "text: %S\ncopy: %S",
+          text(z),
+          text(copied),
+        );
+      } else if (!List.is_empty(shared)) {
+        QCheck.Test.fail_reportf("%d ids shared", List.length(shared));
+      } else if (probes_at(z) != probes_at(copied)
+                 || List.length(copied.refractors.manuals)
+                 != List.length(probes_at(z))) {
+        QCheck.Test.fail_reportf(
+          "%d probes on pieces before, %d probes after, %d of them on pieces",
+          List.length(probes_at(z)),
+          List.length(copied.refractors.manuals),
+          List.length(probes_at(copied)),
+        );
+      } else {
+        true;
+      };
+    },
   );
-  /* Parsed (LLM) completion buffers are also dropped. */
-  let parsed_base = Option.value_exn(Parser.to_zipper(~root=Exp, "1"));
-  let parsed_suggestion =
-    Option.value_exn(Parser.to_zipper(~root=Exp, "+ 2")) |> Zipper.zip;
-  let parsed_buffered =
-    Zipper.set_buffer(parsed_base, ~mode=Parsed, ~content=parsed_suggestion);
-  let parsed_copy = Zipper.refresh_ids(parsed_buffered);
-  check(
-    string,
-    "refresh_ids drops an unaccepted parsed completion buffer",
-    "1",
-    Printer.of_zipper(parsed_copy, ~holes="?"),
-  );
-  /* Normal selections are user content and must stay in the copy. */
-  let normal_sel =
-    Option.value_exn(Parser.to_zipper(~root=Exp, "1 + 2"))
-    |> Zipper.select(Left)
-    |> Option.value_exn;
-  let normal_copy = Zipper.refresh_ids(normal_sel);
-  check(
-    string,
-    "refresh_ids preserves normal selection content",
-    "1 + 2",
-    Printer.of_zipper(normal_copy, ~holes="?"),
-  );
-};
 
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
@@ -1481,16 +1413,7 @@ let tests = (
       `Quick,
       test_push_premise_fresh_ids,
     ),
-    test_case(
-      "refresh_ids covers projectors and drops stale probes",
-      `Quick,
-      test_refresh_ids_projector_and_stale_probe,
-    ),
-    test_case(
-      "push_premise drops unaccepted completion buffers",
-      `Quick,
-      test_push_premise_drops_unaccepted_completion,
-    ),
+    QCheck_alcotest.to_alcotest(~speed_level=`Quick, prop_refresh_ids),
     test_case(
       "stitch_term memo is bounded",
       `Quick,

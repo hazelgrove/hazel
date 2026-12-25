@@ -325,17 +325,13 @@ let refresh_ids = (z: t): t => {
     | Buffer(Parsed) => z |> destroy_selection |> regrout(Left)
     | Normal => z
     };
-  let seg = zip(z);
-  let seg' = Segment.IDs.replace(seg);
-  let fresh =
-    List.zip_exn(Segment.IDs.all(seg), Segment.IDs.all(seg'))
-    |> Id.Map.of_alist_reduce(~f=(id, _) => id);
+  let (seg, fresh) = Segment.IDs.replace(zip(z));
   let manuals =
     List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
       Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
     );
   {
-    ...unzip(~direction=Left, seg'),
+    ...unzip(~direction=Left, seg),
     refractors: {
       ...Refractor.init,
       manuals,
