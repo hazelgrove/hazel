@@ -80,6 +80,58 @@ let semantic = (name, txt) =>
     },
   );
 
+/* Whether a piece of a loaded program satisfies `pred`, at any depth. The hole
+   tests look at pieces, as `print_seg` shows grout as `?` too. */
+let has = (pred: Piece.t => bool, txt: string): bool => {
+  let rec go = seg =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      pred(p)
+      || (
+        switch (p) {
+        | Tile({ children, _ }) => List.exists(~f=go, children)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        }
+      )
+    );
+  go(Option.value_exn(FastParse.of_text(~root=Exp, txt)));
+};
+let is_grout = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_) => true
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+let is_hole_tile = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.is_explicit_hole(t)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* `?` in `program` loads as a tile, and `¿` as grout. */
+let hole_pieces = (name, program: string => string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let explicit = program("?");
+      check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
+      check(bool, "? gives no Grout", false, has(is_grout, explicit));
+      let implicit = program("\xc2\xbf");
+      check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
+      check(
+        bool,
+        "\xc2\xbf gives no hole tile",
+        false,
+        has(is_hole_tile, implicit),
+      );
+    },
+  );
+
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
@@ -186,51 +238,12 @@ let tests = (
         matches(false, "-0.0", "0.0");
       },
     ),
-    test_case(
-      "? lands as explicit tile, \xc2\xbf as Grout",
-      `Quick,
-      () => {
-        let has = (pred, seg) => {
-          let rec go = s =>
-            List.exists(
-              ~f=
-                (p: Piece.t) =>
-                  pred(p)
-                  || (
-                    switch (p) {
-                    | Tile({ children, _ }) => List.exists(~f=go, children)
-                    | _ => false
-                    }
-                  ),
-              s,
-            );
-          go(seg);
-        };
-        let is_grout = (p: Piece.t) =>
-          switch (p) {
-          | Grout(_) => true
-          | _ => false
-          };
-        let is_hole_tile = (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) => Tile.is_explicit_hole(t)
-          | _ => false
-          };
-        let explicit =
-          FastParse.of_text(~root=Exp, "let x = ? in x") |> Option.value_exn;
-        check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
-        check(bool, "? gives no Grout", false, has(is_grout, explicit));
-        let implicit =
-          FastParse.of_text(~root=Exp, "let x = \xc2\xbf in x")
-          |> Option.value_exn;
-        check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
-        check(
-          bool,
-          "\xc2\xbf gives no hole tile",
-          false,
-          has(is_hole_tile, implicit),
-        );
-      },
+    hole_pieces("? lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "let x = " ++ hole ++ " in x"
+    ),
+    hole_pieces(
+      "? as a module binder lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "module " ++ hole ++ " = 1 in 2"
     ),
     verbatim("binding-chain fragment", "let helper = fun x -> x * 2 in"),
     verbatim(
