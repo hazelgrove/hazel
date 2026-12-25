@@ -1018,7 +1018,7 @@ let parameterized_types_vdom_case =
         | _ => Alcotest.fail("expected ExplainThis Doc decision")
         };
       let find_info = (src: string, pred: Info.t => bool): Info.t => {
-        let info_map = info_map_of(src);
+        let info_map = statics(AtOnce.exp(src));
         let found =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             Id.equal(id, Info.id_of(info)) && pred(info)

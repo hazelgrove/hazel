@@ -118,10 +118,10 @@ let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
   };
 };
 
-/* A quick run compares a fifth of the pairs, the slow one all. */
-let enumerated = (name, pairs) => [
+/* A quick run compares one of [every] pairs, the slow one all. */
+let enumerated = (~every=5, name, pairs) => [
   test_case(name, `Quick, () =>
-    check_all(List.filteri(pairs(), ~f=(i, _) => i % 5 == 0))
+    check_all(List.filteri(pairs(), ~f=(i, _) => i % every == 0))
   ),
   test_case(name ++ ", all of them", `Slow, () => check_all(pairs())),
 ];
@@ -222,7 +222,7 @@ let permuted = (~every, params: list(string)) => {
    with. */
 let tests = (
   "Statics.TypReference",
-  enumerated("a recursion and its unrollings", () =>
+  enumerated(~every=29, "a recursion and its unrollings", () =>
     List.concat_map(
       definitions,
       ~f=definition => {
@@ -253,14 +253,14 @@ let tests = (
            );
          })
     )
-  @ enumerated("calls that permute two and three parameters", () =>
+  @ enumerated(~every=19, "calls that permute two and three parameters", () =>
       permuted(~every=1, ["a", "b"]) @ permuted(~every=97, ["a", "b", "c"])
     )
   @ [
     /* There are 5,040 orders of seven, so only the limit ends this. */
     test_case(
       "calls that permute seven parameters",
-      `Quick,
+      `Slow,
       () => {
         let params = ["a", "b", "c", "d", "e", "f", "g"];
         let define = (beside, order) =>
@@ -347,7 +347,7 @@ let tests = (
       },
     ),
   ]
-  @ enumerated("two recursions", () =>
+  @ enumerated(~every=11, "two recursions", () =>
       List.cartesian_product(definitions, definitions)
       |> List.filteri(~f=(i, _) => i % 23 == 0)
       |> List.map(~f=((d1, d2)) =>

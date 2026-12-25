@@ -2,13 +2,11 @@ open Alcotest;
 open Haz3lcore;
 open Web;
 
-/* Plain arrows leave the editor only from a bare caret at the buffer's
-   edge. With everything selected (e.g. a lone projector) the selection
-   sits at both edges, but the arrow must collapse it, not escape. */
+/* Keys leave the editor, or enter a projector or probe, only from a bare
+   caret. With something selected they collapse the selection, also where it
+   reaches the edge of the buffer (e.g. a lone projector). */
 
 let zipper = Test_TabDispatch.padding_zipper;
-
-let escapes = (side, z) => CodeEditable.escapes_at_boundary(side, z);
 
 let model_of = (z: Zipper.t): CodeEditable.Model.t =>
   CodeWithStatics.Model.mk(Editor.Model.mk(~root=Exp, z));
@@ -22,6 +20,18 @@ let plain_key = (name: string): Util.Key.t => {
   ctrl: Up,
   alt: Up,
 };
+let arrows =
+  List.map(
+    ~f=plain_key,
+    ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"],
+  );
+/* What moves to the end of the line, on a Mac and on a PC. */
+let cmd_right: Util.Key.t = {
+  ...plain_key("ArrowRight"),
+  sys: Mac,
+  meta: Down,
+};
+let pc_end = plain_key("End");
 
 let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
   switch (d) {
@@ -33,65 +43,92 @@ let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
   | Ignore => false
   };
 
-let assert_collapses_selection =
-    (label: string, z: Zipper.t, key_name: string) => {
+/* A key is to be a move that leaves nothing selected and the text as it was.
+   What it does instead, if it is not. */
+let not_collapsing = (z: Zipper.t, key: Util.Key.t): option(string) => {
+  let text = z => EditingPrelude.print_seg(Zipper.unselect_and_zip(z));
   let model = model_of(z);
-  switch (CodeEditable.View.dispatch_key(model, plain_key(key_name))) {
-  | Action(action) =>
-    let updated =
-      CodeEditable.Update.update(
-        ~settings=Settings.Model.init,
-        action,
-        model,
-      );
-    check(
-      bool,
-      label ++ " (" ++ key_name ++ ") collapses selection",
-      true,
-      Selection.is_empty(updated.model.editor.state.zipper.selection),
-    );
-  | Escape(_) =>
-    fail(label ++ " (" ++ key_name ++ ") escaped instead of collapsing")
+  switch (CodeEditable.View.dispatch_key(model, key)) {
+  | Action(Perform(Move(_)) as move) =>
+    let settings = Settings.Model.init;
+    let moved =
+      CodeEditable.Update.update(~settings, move, model).model.editor.state.
+        zipper;
+    if (!Selection.is_empty(moved.selection)) {
+      Some("keeps the selection");
+    } else if (!String.equal(text(moved), text(z))) {
+      Some("changes the text to " ++ text(moved));
+    } else {
+      None;
+    };
+  | Action(action) => Some("does " ++ CodeEditable.Update.show(action))
+  | Escape(_) => Some("leaves the editor")
   | Copy
   | Cut
   | Paste
-  | Ignore => fail(label ++ " (" ++ key_name ++ ") did not produce an action")
+  | Ignore => Some("is no move")
   };
 };
 
-let all_arrows = ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"];
+let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
+  check(bool, label ++ ": selected", false, Selection.is_empty(z.selection));
+  check(
+    option(string),
+    label ++ ", " ++ Util.Key.show(key),
+    None,
+    not_collapsing(z, key),
+  );
+};
+
+let programs = [|
+  "1 + 2",
+  "\"a\" + f(x)",
+  "case x | 1 => \"b\" | y => z end",
+  "let x = 1 in\nlet y = \"s\" in\nx",
+|];
+
+let selection_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=300,
+    "with a selection, an arrow or end of line only collapses it",
+    QCheck.pair(
+      Test_RoundtripFuzz.edits_of(programs),
+      QCheck.int_bound(1000),
+    ),
+    (((start, _, _) as case, last)) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(
+          edited(programs, ~edit=n => [wide_action_of(n)], case)
+        );
+      /* The selection that the edits left, or else a new one. */
+      let select =
+        Selection.is_empty(z.selection)
+          ? [Test_RoundtripFuzz.select_of(last)] : [];
+      let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, select);
+      QCheck.assume(!Selection.is_empty(z.selection));
+      List.for_all([cmd_right, pc_end, ...arrows], ~f=key =>
+        switch (not_collapsing(z, key)) {
+        | None => true
+        | Some(fault) =>
+          QCheck.Test.fail_reportf(
+            "%s, after %s: %s %s",
+            programs[start],
+            String.concat(
+              ~sep=", ",
+              List.map(actions @ select, ~f=Action.show),
+            ),
+            Util.Key.show(key),
+            fault,
+          )
+        }
+      );
+    },
+  );
 
 let tests = (
-  "CodeEditable.escapes_at_boundary",
+  "CodeEditable.dispatch_key",
   [
-    test_case("bare caret at the start escapes left", `Quick, () =>
-      check(bool, "left", true, escapes(Left, zipper("¦1 + 2")))
-    ),
-    test_case("bare caret at the start does not escape right", `Quick, () =>
-      check(bool, "right", false, escapes(Right, zipper("¦1 + 2")))
-    ),
-    test_case("bare caret at the end escapes right", `Quick, () =>
-      check(bool, "right", true, escapes(Right, zipper("1 + 2¦")))
-    ),
-    test_case(
-      "selected whole buffer escapes neither way",
-      `Quick,
-      () => {
-        let z = Test_Editing.perform(zipper("¦1 + 2"), [Select(All)]);
-        check(bool, "selection", true, !Selection.is_empty(z.selection));
-        check(bool, "left", false, escapes(Left, z));
-        check(bool, "right", false, escapes(Right, z));
-      },
-    ),
-    test_case(
-      "single selected token escapes neither way",
-      `Quick,
-      () => {
-        let z = Test_Editing.perform(zipper("¦1"), [Select(All)]);
-        check(bool, "left", false, escapes(Left, z));
-        check(bool, "right", false, escapes(Right, z));
-      },
-    ),
     test_case(
       "dispatch_key escapes on plain arrows at buffer boundaries",
       `Quick,
@@ -162,17 +199,16 @@ let tests = (
       },
     ),
     test_case(
-      "dispatch_key collapses a selected whole buffer on any arrow",
-      `Quick,
-      () => {
-        let z = Test_Editing.perform(zipper("¦1 + 2"), [Select(All)]);
-        check(bool, "selection", true, !Selection.is_empty(z.selection));
-        List.iter(
-          ~f=assert_collapses_selection("whole buffer", z),
-          all_arrows,
-        );
-      },
-    ),
+      "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {
+      List.iter(
+        ~f=
+          program => {
+            let z = Test_Editing.perform(zipper(program), [Select(All)]);
+            List.iter(~f=check_collapses(program, z), arrows);
+          },
+        ["¦1 + 2", "¦1"],
+      )
+    }),
     test_case(
       "dispatch_key collapses a lone selected projector on any arrow",
       `Quick,
@@ -197,10 +233,7 @@ let tests = (
           | (None, Some(_)) => false
           };
         check(bool, "no siblings around lone projector", true, no_siblings);
-        List.iter(
-          ~f=assert_collapses_selection("lone projector", z),
-          all_arrows,
-        );
+        List.iter(~f=check_collapses("lone projector", z), arrows);
       },
     ),
     test_case(
@@ -240,29 +273,10 @@ let tests = (
           );
         let (left_n, _) = Siblings.neighbors(z_right.relatives.siblings);
         check(bool, "left neighbor is TextArea", true, is_textarea(left_n));
-        check(
-          bool,
-          "selection right of TextArea is non-empty",
-          true,
-          !Selection.is_empty(z_right.selection),
-        );
-        let m_right = model_of(z_right);
-        check(
-          bool,
-          "ProjectorView.key_handoff ignores selection right of TextArea",
-          true,
-          Option.is_none(
-            ProjectorView.key_handoff(
-              m_right.editor,
-              plain_key("ArrowLeft"),
-              m_right.editor.syntax.projector_list,
-            ),
-          ),
-        );
-        assert_collapses_selection(
+        check_collapses(
           "selection right of TextArea",
           z_right,
-          "ArrowLeft",
+          plain_key("ArrowLeft"),
         );
 
         /* Bare caret immediately right of a TextArea projector still hands
@@ -305,29 +319,10 @@ let tests = (
           true,
           is_textarea(right_n),
         );
-        check(
-          bool,
-          "selection left of TextArea is non-empty",
-          true,
-          !Selection.is_empty(z_left.selection),
-        );
-        let m_left = model_of(z_left);
-        check(
-          bool,
-          "ProjectorView.key_handoff ignores selection left of TextArea",
-          true,
-          Option.is_none(
-            ProjectorView.key_handoff(
-              m_left.editor,
-              plain_key("ArrowRight"),
-              m_left.editor.syntax.projector_list,
-            ),
-          ),
-        );
-        assert_collapses_selection(
+        check_collapses(
           "selection left of TextArea",
           z_left,
-          "ArrowRight",
+          plain_key("ArrowRight"),
         );
 
         /* Bare caret immediately left of a TextArea projector still hands
@@ -367,13 +362,6 @@ let tests = (
           | Cut
           | Paste
           | Ignore => false;
-        let cmd_right: Util.Key.t = {
-          ...plain_key("ArrowRight"),
-          sys: Mac,
-          meta: Down,
-        };
-        let pc_end = plain_key("End");
-
         /* Bare caret at end of line with a manual probe on the row still
          * bounces into the probe on Cmd+Right (Mac) and End (PC). */
         let z_bare_eol =
@@ -407,40 +395,12 @@ let tests = (
         /* With a selection reaching end of line, Cmd+Right (Mac) and End
          * (PC) must collapse the selection instead of focusing the probe. */
         let z_selected = Test_Editing.perform(z_bare_eol, [Select(All)]);
-        check(
-          bool,
-          "selection on probe row is non-empty",
-          true,
-          !Selection.is_empty(z_selected.selection),
+        List.iter(
+          ~f=check_collapses("probe row", z_selected),
+          [cmd_right, pc_end],
         );
-        let assert_collapses_on = (label, key) => {
-          let model = model_of(z_selected);
-          switch (CodeEditable.View.dispatch_key(model, key)) {
-          | Action(Perform(Project(Focus(_, Probe, _)))) =>
-            fail(label ++ " focused probe instead of collapsing selection")
-          | Action(action) =>
-            let updated =
-              CodeEditable.Update.update(
-                ~settings=Settings.Model.init,
-                action,
-                model,
-              );
-            check(
-              bool,
-              label ++ " collapses selection",
-              true,
-              Selection.is_empty(updated.model.editor.state.zipper.selection),
-            );
-          | Escape(_)
-          | Copy
-          | Cut
-          | Paste
-          | Ignore => fail(label ++ " did not produce a move action")
-          };
-        };
-        assert_collapses_on("Cmd+ArrowRight on probe row", cmd_right);
-        assert_collapses_on("End on probe row", pc_end);
       },
     ),
-  ],
+  ]
+  @ selection_law,
 );

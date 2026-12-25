@@ -94,6 +94,54 @@ let action_of = (n: int): Action.t => {
   };
 };
 
+let select_of = (k: int): Action.t => {
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (k / 2 mod 4) {
+  | 0 => Select(All)
+  | 1 => Select(Resize(Local(d, ByToken)))
+  | 2 => Select(Resize(Local(d, ByChar)))
+  | _ => Select(Resize(Line(d)))
+  };
+};
+/* action_of's edits, and selecting, projecting and probing: for laws whose
+   domain includes projectors. */
+let wide_action_of = (n: int): Action.t => {
+  let k = n / 4;
+  switch (n mod 4) {
+  | 0 => select_of(k)
+  | 1 =>
+    switch (k mod 6) {
+    | 0 => Project(SetIndicated(Specific(Fold)))
+    | 1 => Project(SetIndicated(Specific(TextArea)))
+    | 2 => Project(RemoveIndicated)
+    | 3 => Probe(ToggleManual)
+    | 4 => Probe(ToggleAuto)
+    | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
+    }
+  | _ => action_of(k)
+  };
+};
+
+/* Edits of one of these programs: which, how many tokens from its end the
+   caret starts, and what each edit is drawn from. */
+let edits_of = (programs: array(string)) =>
+  QCheck.(
+    triple(
+      int_bound(Array.length(programs) - 1),
+      int_bound(24),
+      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+    )
+  );
+let edited =
+    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    : (list(Action.t), Zipper.t) => {
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+    @ List.concat_map(ns, ~f=edit);
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+  (actions, List.fold_left(~f=apply, ~init=z, actions));
+};
+
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
    goes: no part of the program, so a term has none, nor its print. */
@@ -175,21 +223,9 @@ let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
     ~count=800,
-    /* the program, how many tokens from its end the caret starts, and edits */
-    QCheck.(
-      triple(
-        int_bound(Array.length(label_programs) - 1),
-        int_bound(24),
-        list_size(Gen.int_range(1, 8), int_bound(1000000)),
-      )
-    ),
-    ((start, left, ns)) => {
-      let actions =
-        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-        @ List.concat_map(ns, ~f=label_edit);
-      let z =
-        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
-      let final = List.fold_left(~f=apply, ~init=z, actions);
+    edits_of(label_programs),
+    ((start, _, _) as case) => {
+      let (actions, final) = edited(label_programs, ~edit=label_edit, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. */

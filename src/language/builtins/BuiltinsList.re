@@ -3,8 +3,19 @@ open Fresh.Typ;
 open BuiltinsUtil;
 open BuiltinsADT;
 
-// NOTE[Matt]: All Hazel builtin functions MUST BE FIXPOINTS even if they are not recursive
-// to ensure that the environments are handled correctly.
+/* Other names for some of the builtins below, and those builtins. */
+let aliases = [
+  ("contains", "any"),
+  ("flatten", "concat"),
+  ("rev", "reverse"),
+  ("exists", "any"),
+  ("for_all", "all"),
+  ("exists2", "any2"),
+  ("for_all2", "all2"),
+  ("concat_map", "flat_map"),
+  ("split", "unzip"),
+  ("combine", "zip"),
+];
 
 let builtins =
   [
@@ -19,8 +30,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("length"),
+            fixpoint(
+              "length",
               fn(
                 Pat.var("xs"),
                 match(
@@ -40,7 +51,6 @@ let builtins =
                 None,
                 Some("length+"),
               ),
-              None,
             )
           )
         );
@@ -61,8 +71,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("map"),
+            fixpoint(
+              "map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -85,7 +95,6 @@ let builtins =
                 None,
                 Some("map+"),
               ),
-              None,
             )
           )
         );
@@ -106,8 +115,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filter"),
+            fixpoint(
+              "filter",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -138,7 +147,6 @@ let builtins =
                 None,
                 Some("filter+"),
               ),
-              None,
             )
           )
         );
@@ -165,8 +173,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_left"),
+            fixpoint(
+              "fold_left",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
@@ -194,7 +202,6 @@ let builtins =
                 None,
                 Some("fold_left+"),
               ),
-              None,
             )
           )
         );
@@ -212,8 +219,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("flat_map"),
+            fixpoint(
+              "flat_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -236,7 +243,6 @@ let builtins =
                 None,
                 Some("flat_map+"),
               ),
-              None,
             )
           )
         );
@@ -258,8 +264,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("zip"),
+            fixpoint(
+              "zip",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
@@ -292,7 +298,6 @@ let builtins =
                 None,
                 Some("zip+"),
               ),
-              None,
             )
           )
         );
@@ -313,8 +318,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("unzip"),
+            fixpoint(
+              "unzip",
               fn(
                 Pat.var("xs"),
                 match(
@@ -343,7 +348,6 @@ let builtins =
                 None,
                 Some("unzip+"),
               ),
-              None,
             )
           )
         );
@@ -361,8 +365,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("reverse"),
+            fixpoint(
+              "reverse",
               fn(
                 Pat.var("xs"),
                 match(
@@ -381,7 +385,6 @@ let builtins =
                 None,
                 Some("reverse+"),
               ),
-              None,
             )
           )
         );
@@ -400,8 +403,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("take"),
+            fixpoint(
+              "take",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
@@ -431,7 +434,6 @@ let builtins =
                 None,
                 Some("take+"),
               ),
-              None,
             )
           )
         );
@@ -449,8 +451,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("drop"),
+            fixpoint(
+              "drop",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
@@ -477,7 +479,6 @@ let builtins =
                 None,
                 Some("drop+"),
               ),
-              None,
             )
           )
         );
@@ -491,8 +492,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("range"),
+            fixpoint(
+              "range",
               fn(
                 Pat.tuple([Pat.var("start"), Pat.var("stop")]),
                 if_(
@@ -513,7 +514,6 @@ let builtins =
                 None,
                 Some("range+"),
               ),
-              None,
             )
           )
         );
@@ -532,8 +532,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("enumerate"),
+            fixpoint(
+              "enumerate",
               fn(
                 Pat.var("xs"),
                 ap(
@@ -572,7 +572,6 @@ let builtins =
                 None,
                 Some("enumerate+"),
               ),
-              None,
             )
           )
         );
@@ -593,8 +592,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("any"),
+            fixpoint(
+              "any",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -618,7 +617,6 @@ let builtins =
                 None,
                 Some("any+"),
               ),
-              None,
             )
           )
         );
@@ -639,8 +637,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("all"),
+            fixpoint(
+              "all",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -664,7 +662,6 @@ let builtins =
                 None,
                 Some("all+"),
               ),
-              None,
             )
           )
         );
@@ -686,8 +683,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("intersperse"),
+            fixpoint(
+              "intersperse",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("sep")]),
                 match(
@@ -714,7 +711,6 @@ let builtins =
                 None,
                 Some("intersperse+"),
               ),
-              None,
             )
           )
         );
@@ -732,15 +728,14 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("cons"),
+            fixpoint(
+              "cons",
               fn(
                 Pat.tuple([Pat.var("x"), Pat.var("xs")]),
                 cons(var("x"), var("xs")),
                 None,
                 Some("cons+"),
               ),
-              None,
             )
           )
         );
@@ -757,8 +752,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("head"),
+            fixpoint(
+              "head",
               fn(
                 Pat.var("xs"),
                 match(
@@ -771,7 +766,6 @@ let builtins =
                 None,
                 Some("head+"),
               ),
-              None,
             )
           )
         );
@@ -788,8 +782,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("tail"),
+            fixpoint(
+              "tail",
               fn(
                 Pat.var("xs"),
                 match(
@@ -802,7 +796,6 @@ let builtins =
                 None,
                 Some("tail+"),
               ),
-              None,
             )
           )
         );
@@ -819,8 +812,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("is_empty"),
+            fixpoint(
+              "is_empty",
               fn(
                 Pat.var("xs"),
                 match(
@@ -833,7 +826,6 @@ let builtins =
                 None,
                 Some("is_empty+"),
               ),
-              None,
             )
           )
         );
@@ -850,8 +842,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("nth"),
+            fixpoint(
+              "nth",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
@@ -878,7 +870,6 @@ let builtins =
                 None,
                 Some("nth+"),
               ),
-              None,
             )
           )
         );
@@ -905,8 +896,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_right"),
+            fixpoint(
+              "fold_right",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
@@ -933,7 +924,6 @@ let builtins =
                 None,
                 Some("fold_right+"),
               ),
-              None,
             )
           )
         );
@@ -951,15 +941,14 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("append"),
+            fixpoint(
+              "append",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 list_concat(var("xs"), var("ys")),
                 None,
                 Some("append+"),
               ),
-              None,
             )
           )
         );
@@ -976,8 +965,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("concat"),
+            fixpoint(
+              "concat",
               fn(
                 Pat.var("xss"),
                 match(
@@ -996,7 +985,6 @@ let builtins =
                 None,
                 Some("concat+"),
               ),
-              None,
             )
           )
         );
@@ -1020,8 +1008,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mapi"),
+            fixpoint(
+              "mapi",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -1069,7 +1057,6 @@ let builtins =
                 None,
                 Some("mapi+"),
               ),
-              None,
             )
           )
         );
@@ -1091,8 +1078,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filteri"),
+            fixpoint(
+              "filteri",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -1152,7 +1139,6 @@ let builtins =
                 None,
                 Some("filteri+"),
               ),
-              None,
             )
           )
         );
@@ -1170,8 +1156,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mem"),
+            fixpoint(
+              "mem",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("x")]),
                 ap(
@@ -1190,7 +1176,6 @@ let builtins =
                 None,
                 Some("mem+"),
               ),
-              None,
             )
           )
         );
@@ -1216,8 +1201,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("partition"),
+            fixpoint(
+              "partition",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1254,7 +1239,6 @@ let builtins =
                 None,
                 Some("partition+"),
               ),
-              None,
             )
           )
         );
@@ -1275,8 +1259,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("rev_append"),
+            fixpoint(
+              "rev_append",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
@@ -1296,7 +1280,6 @@ let builtins =
                 None,
                 Some("rev_append+"),
               ),
-              None,
             )
           )
         );
@@ -1329,8 +1312,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_left2"),
+            fixpoint(
+              "fold_left2",
               fn(
                 Pat.tuple([
                   Pat.var("xs"),
@@ -1371,7 +1354,6 @@ let builtins =
                 None,
                 Some("fold_left2+"),
               ),
-              None,
             )
           )
         );
@@ -1404,8 +1386,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_right2"),
+            fixpoint(
+              "fold_right2",
               fn(
                 Pat.tuple([
                   Pat.var("xs"),
@@ -1450,7 +1432,6 @@ let builtins =
                 None,
                 Some("fold_right2+"),
               ),
-              None,
             )
           )
         );
@@ -1478,8 +1459,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("map2"),
+            fixpoint(
+              "map2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("f")]),
                 match(
@@ -1516,7 +1497,6 @@ let builtins =
                 None,
                 Some("map2+"),
               ),
-              None,
             )
           )
         );
@@ -1541,8 +1521,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("all2"),
+            fixpoint(
+              "all2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
@@ -1577,7 +1557,6 @@ let builtins =
                 None,
                 Some("all2+"),
               ),
-              None,
             )
           )
         );
@@ -1602,8 +1581,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("any2"),
+            fixpoint(
+              "any2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
@@ -1641,7 +1620,6 @@ let builtins =
                 None,
                 Some("any2+"),
               ),
-              None,
             )
           )
         );
@@ -1662,8 +1640,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find"),
+            fixpoint(
+              "find",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1687,7 +1665,6 @@ let builtins =
                 None,
                 Some("find+"),
               ),
-              None,
             )
           )
         );
@@ -1708,8 +1685,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("take_while"),
+            fixpoint(
+              "take_while",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1736,7 +1713,6 @@ let builtins =
                 None,
                 Some("take_while+"),
               ),
-              None,
             )
           )
         );
@@ -1757,8 +1733,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("drop_while"),
+            fixpoint(
+              "drop_while",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1782,7 +1758,6 @@ let builtins =
                 None,
                 Some("drop_while+"),
               ),
-              None,
             )
           )
         );
@@ -1806,8 +1781,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filter_map"),
+            fixpoint(
+              "filter_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -1846,7 +1821,6 @@ let builtins =
                 None,
                 Some("filter_map+"),
               ),
-              None,
             )
           )
         );
@@ -1863,8 +1837,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("nth_opt"),
+            fixpoint(
+              "nth_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
@@ -1891,7 +1865,6 @@ let builtins =
                 None,
                 Some("nth_opt+"),
               ),
-              None,
             )
           )
         );
@@ -1912,8 +1885,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_opt"),
+            fixpoint(
+              "find_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1937,7 +1910,6 @@ let builtins =
                 None,
                 Some("find_opt+"),
               ),
-              None,
             )
           )
         );
@@ -1959,8 +1931,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_index"),
+            fixpoint(
+              "find_index",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 ap(
@@ -2005,7 +1977,6 @@ let builtins =
                 None,
                 Some("find_index+"),
               ),
-              None,
             )
           )
         );
@@ -2029,8 +2000,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_map"),
+            fixpoint(
+              "find_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -2062,7 +2033,6 @@ let builtins =
                 None,
                 Some("find_map+"),
               ),
-              None,
             )
           )
         );
@@ -2089,8 +2059,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_mapi"),
+            fixpoint(
+              "find_mapi",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -2147,7 +2117,6 @@ let builtins =
                 None,
                 Some("find_mapi+"),
               ),
-              None,
             )
           )
         );
@@ -2167,8 +2136,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("init"),
+            fixpoint(
+              "init",
               fn(
                 Pat.tuple([Pat.var("n"), Pat.var("f")]),
                 ap(
@@ -2211,7 +2180,6 @@ let builtins =
                 None,
                 Some("init+"),
               ),
-              None,
             )
           )
         );
@@ -2232,8 +2200,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("assoc"),
+            fixpoint(
+              "assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2260,7 +2228,6 @@ let builtins =
                 None,
                 Some("assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2281,8 +2248,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("assoc_opt"),
+            fixpoint(
+              "assoc_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2309,7 +2276,6 @@ let builtins =
                 None,
                 Some("assoc_opt+"),
               ),
-              None,
             )
           )
         );
@@ -2330,8 +2296,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mem_assoc"),
+            fixpoint(
+              "mem_assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2358,7 +2324,6 @@ let builtins =
                 None,
                 Some("mem_assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2379,8 +2344,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("remove_assoc"),
+            fixpoint(
+              "remove_assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2414,7 +2379,6 @@ let builtins =
                 None,
                 Some("remove_assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2443,8 +2407,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("partition_map"),
+            fixpoint(
+              "partition_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -2489,7 +2453,6 @@ let builtins =
                 None,
                 Some("partition_map+"),
               ),
-              None,
             )
           )
         );
@@ -2541,8 +2504,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("sort"),
+            fixpoint(
+              "sort",
               fn(
                 Pat.tuple([Pat.var("cmp"), Pat.var("xs")]),
                 let_(
@@ -2749,7 +2712,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("sort+"),
               ),
-              None,
             )
           )
         );
@@ -2768,8 +2730,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("slice"),
+            fixpoint(
+              "slice",
               fn(
                 Pat.tuple([
                   Pat.var("start"),
@@ -2791,7 +2753,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("slice+"),
               ),
-              None,
             )
           )
         );
@@ -2808,8 +2769,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("hd_opt"),
+            fixpoint(
+              "hd_opt",
               fn(
                 Pat.var("xs"),
                 match(
@@ -2825,7 +2786,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("hd_opt+"),
               ),
-              None,
             )
           )
         );
@@ -2842,8 +2802,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("tl_opt"),
+            fixpoint(
+              "tl_opt",
               fn(
                 Pat.var("xs"),
                 match(
@@ -2859,138 +2819,9 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("tl_opt+"),
               ),
-              None,
             )
           )
         );
-      },
-    },
-    {
-      str: {|any|}, //alias
-      name: "contains",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), bool())),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any")));
-      },
-    },
-    {
-      str: {|concat|}, //alias
-      name: "flatten",
-      arg: List(list(unknown(Internal))),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("concat")));
-      },
-    },
-    {
-      str: {|reverse|}, //alias
-      name: "rev",
-      arg: List(unknown(Internal)),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("reverse")));
-      },
-    },
-    {
-      str: {|any|}, //alias
-      name: "exists",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), bool())),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any")));
-      },
-    },
-    {
-      str: {|all|}, //alias
-      name: "for_all",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), bool())),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("all")));
-      },
-    },
-    {
-      str: {|any2|}, //alias
-      name: "exists2",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(
-            arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
-          ),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any2")));
-      },
-    },
-    {
-      str: {|all2|}, //alias
-      name: "for_all2",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(
-            arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
-          ),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("all2")));
-      },
-    },
-    {
-      str: {|flat_map|}, //alias
-      name: "concat_map",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), list(unknown(Internal)))),
-        ]),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("flat_map")));
-      },
-    },
-    {
-      str: {|unzip|}, //alias
-      name: "split",
-      arg: List(prod([unknown(Internal), unknown(Internal)])),
-      ret:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
-        ]),
-      imp: {
-        Fresh.(Exp.(var("unzip")));
-      },
-    },
-    {
-      str: {|zip|}, //alias
-      name: "combine",
-      arg:
-        Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
-        ]),
-      ret: List(prod([unknown(Internal), unknown(Internal)])),
-      imp: {
-        Fresh.(Exp.(var("zip")));
       },
     },
     {
@@ -3002,8 +2833,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("unique"),
+            fixpoint(
+              "unique",
               fn(
                 Pat.var("xs"),
                 ap(
@@ -3035,7 +2866,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 None,
               ),
-              None,
             )
           )
         );
@@ -3166,7 +2996,7 @@ let go: ([?], [?], [?]) -> [?] =
             None,
             None,
           );
-        fix_f(Pat.var("pivot_table"), fn, None);
+        fixpoint("pivot_table", fn);
       },
     },
     {
@@ -3186,8 +3016,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("group_on_key"),
+            fixpoint(
+              "group_on_key",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -3280,24 +3110,19 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("group_on_key+"),
               ),
-              None,
             )
           )
         );
       },
     },
   ]
-  // De-alias all aliases
-  |> Util.ListUtil.map_with_history((prev, curr) =>
-       switch (curr.imp) {
-       | { term: Var(v), _ } =>
-         switch (List.find(~f=b => String.equal(b.name, v), prev)) {
-         | Some(b: hazel_fn) => {
-             ...curr,
-             imp: b.imp,
-           }
-         | None => curr
-         }
-       | _ => curr
-       }
-     );
+  |> (
+    fns =>
+      fns
+      @ List.map(aliases, ~f=((name, original)) =>
+          {
+            ...List.find_exn(fns, ~f=b => String.equal(b.name, original)),
+            name,
+          }
+        )
+  );

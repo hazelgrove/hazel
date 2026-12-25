@@ -1,9 +1,5 @@
 module Model = CodeWithStatics.Model;
 
-/* Whether a plain arrow key toward `side` leaves the editor: the caret
- * is a bare caret (no selection) at the buffer's edge on that side. */
-let escapes_at_boundary: (Util.Direction.t, Haz3lcore.Zipper.t) => bool;
-
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
