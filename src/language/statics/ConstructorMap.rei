@@ -28,8 +28,18 @@ let venn_regions:
 /* Whether the sum has a hole in it, for entries not said. */
 let has_bad_entry: t('a) => bool;
 
+/* [size]: of a payload. Those of the constructors both have are met smallest
+   first, then by name, so neither the answer nor the time depends on the order
+   the constructors are written in. The entries of the meet are in the first
+   sum's order. */
 let meet:
-  (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
+  (
+    ~size: 'a => int,
+    ('a, 'a) => bool,
+    ('a, 'a) => option('a),
+    t('a),
+    t('a)
+  ) =>
   option(t('a));
 /* `syn`, with each argument refined against the one `ana` gives the same
    constructor. An unknown entry of `syn` stands for the entries only `ana`
