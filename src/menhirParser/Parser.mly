@@ -249,10 +249,29 @@ let rec has_open_asc e =
   | BinHole (e, _), (BodyAfterIn | InvalidOperand | OtherExp) -> has_open_asc e
   | _, (BodyAfterIn | InvalidOperand | OtherExp) -> false
 
+(* Whether an expression has no other form after a type: a literal, or a name
+   that begins no keyword. *)
+let same_after_typ = function
+  | Atom _ -> true
+  | Var name -> not (Language.Token.begins_word name)
+  | ParenExp _ | LivelitName _ | Constructor (_, _) | ListExp _ | TupleExp _
+  | BinExp (_, _, _) | UnOp (_, _) | Let (_, _, _) | Theorem (_, _, _)
+  | ProofObject _ | Fun (_, _, _) | ForallExp (_, _) | CaseExp (_, _)
+  | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _) | ApExp (_, _)
+  | PipelineExp (_, _) | FixF (_, _) | EmptyHole | BinHole (_, _)
+  | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _) | Test _
+  | HintedTest (_, _) | Deferral | TypFun (_, _) | Cons (_, _)
+  | ListConcat (_, _) | If (_, _, _) | InvalidExp _ | TypAp (_, _)
+  | DynamicErrorHole (_, _) | Use (_, _) | IndicationExp _ | Asc (_, _)
+  | TyAlias (_, _, _) | ModuleExp (_, _, _) | TupleExtension (_, _)
+  | Module _ -> false
+
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
-   follows as a type, `1 : Int ⧖ y`. *)
-let hole_exp e1 e2 =
-  if has_open_asc e1 then give_up () else BinHole (e1, e2)
+   follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
+   mold Menhir's reading, an expression, so again. *)
+let hole_exp ~at_start e1 e2 =
+  if has_open_asc e1 && not (at_start && same_after_typ e2) then give_up ()
+  else BinHole (e1, e2)
 
 (* The entries of a list or tuple. A body after `in` takes in the comma after
    it: `[let x = 1 in x, 2]` holds one element. *)
@@ -528,7 +547,7 @@ program:
 
 binExp:
     | e1 = exp; b = binOp; e2 = exp { bin_exp e1 b e2 }
-    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
+    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp ~at_start:($startofs = 0) e1 e2 }
 
 /* Identifiers in expression, pattern, and expression/pattern-label positions:
    type-position-only keywords (`abs`, `poly`, `rec`) lex as their own tokens
