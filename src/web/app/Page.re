@@ -38,13 +38,18 @@ module Model = {
     | Config(_) => None
     };
 
-  let with_live = (live: Globals.Live.t, page: t): t => {
-    ...page,
-    globals: {
-      ...page.globals,
-      live,
-    },
-  };
+  /* The page itself if nothing changes, so that undo gives back the very
+     state it was taken from. */
+  let with_live = (live: Globals.Live.t, page: t): t =>
+    Globals.Live.equal(live, page.globals.live)
+      ? page
+      : {
+        ...page,
+        globals: {
+          ...page.globals,
+          live,
+        },
+      };
 
   /* Keep what belongs to the live page when replacing the whole model — on
      undo/redo, import, log import, or crash recovery. The culling range is
@@ -335,14 +340,12 @@ module Update = {
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
-      Bool.equal(model.globals.live.meta_down, meta_down)
-        ? model |> return_quiet
-        : model
-          |> Model.with_live({
-               ...model.globals.live,
-               meta_down,
-             })
-          |> return_quiet
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           meta_down,
+         })
+      |> return_quiet
     | SetSettingsFilter(settings_filter) =>
       model
       |> Model.with_live({
@@ -886,6 +889,8 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
+      /* Focus can also leave for the command palette, which is outside #page:
+         the window then has no blur, and #page doesn't hear the release. */
       Attr.on_blur_js_of_ocaml(_ =>
         model.globals.live.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
