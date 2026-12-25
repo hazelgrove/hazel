@@ -1403,8 +1403,8 @@ let tests = (
       "The law reads each entry of a sum, also a second one of a name",
       `Quick,
       () => {
-        let one = read("1 : A + A((A) + a)");
-        let other = read("1 : A + A(A + a)");
+        let one = read("1 : (A + A(((A) + a)))");
+        let other = read("1 : (A + A((A + a)))");
         check(bool, "the prints", false, Law.same_read_back(one, other));
         check(bool, "equal", false, Printed.equal.exp(one, other));
         check(bool, "itself", true, Law.same_read_back(one, one));
