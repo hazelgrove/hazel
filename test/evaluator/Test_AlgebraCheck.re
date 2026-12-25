@@ -493,7 +493,7 @@ let tests = (
       "two holes may be filled differently",
       false,
       ~defs="let f = fun x : Int -> 10 / x in",
-      [("a + f(?)", "f(?) + a")],
+      [("a + f(?)", "f(?) + a"), ("f((a : ?)) + 1", "1 + f((a : ?))")],
     ),
     case(
       "Float arithmetic rounds",

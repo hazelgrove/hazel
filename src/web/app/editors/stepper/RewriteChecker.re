@@ -81,6 +81,51 @@ let has_hole = (e: Exp.t): bool => {
           | Ap(_)
           | Asc(_) => continue(p)
           },
+      ~f_typ=
+        (continue, t) =>
+          switch (Typ.term_of(t)) {
+          | Unknown(Hole(EmptyHole | MultiHole(_) | Invalid(_))) =>
+            found := true;
+            t;
+          | Unknown(SynSwitch | Internal)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => continue(t)
+          },
+      ~f_tpat=
+        (continue, tp) =>
+          switch (tp.term) {
+          | EmptyHole
+          | MultiHole(_)
+          | Invalid(_) =>
+            found := true;
+            tp;
+          | Var(_) => continue(tp)
+          },
+      ~f_label=
+        (continue, l) =>
+          switch (l.term) {
+          | EmptyHole
+          | MultiHole(_)
+          | Invalid(_) =>
+            found := true;
+            l;
+          | Label(_)
+          | ExplicitNonlabel => continue(l)
+          },
       e,
     );
   found^;
