@@ -121,6 +121,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
