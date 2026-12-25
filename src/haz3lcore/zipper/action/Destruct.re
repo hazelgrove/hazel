@@ -280,8 +280,15 @@ let go_local =
   Grout.suppressed_space := None;
   /* a projector is taken away by backspace right after it, not by deleting
      what is selected or what comes next */
+  let right_after_left_neighbor =
+    switch (chunk) {
+    | ByChar
+    | BySmart => z.caret == Outer
+    /* leaves the token the caret is in first, see delete_token */
+    | ByToken => true
+    };
   let stripped =
-    d == Left && Selection.is_empty(z.selection)
+    d == Left && Selection.is_empty(z.selection) && right_after_left_neighbor
       ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
