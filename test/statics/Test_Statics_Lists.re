@@ -31,10 +31,7 @@ let tests = (
         ),
       )
     }),
-    inconsistent_typecheck(
-      "list cons inconsistent tail",
-      {|1::["str"]|} |> parse_exp,
-    ),
+    inconsistent_typecheck("list cons inconsistent tail", {|1::["str"]|}),
     fully_consistent_typecheck(
       "list cons consistent tail",
       {|1::[2]|},
@@ -128,7 +125,6 @@ let tests = (
           Language.Id.Map.fold(
             s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
             switch (info) {
-            /* that of x, and not that of t */
             | InfoPat(
                 {
                   user_term: { term: Asc({ term: Var("x"), _ }, _), _ },
@@ -182,6 +178,86 @@ let tests = (
           "multihole element tiles inside unrefined list pattern have infos",
           2,
           atom_pat_count,
+        );
+      },
+    ),
+    test_case(
+      "unrefined cons pattern tail keeps unlabeled tuple and empty-hole expectations",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            {|let (_=x, _=y) :: [(_=a, _=b)] = (1, 2) :: [("a", "b")] in x|},
+          );
+        let s = statics(exp);
+        let tail_tuple_info =
+          Language.Id.Map.fold(
+            s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat(
+                {
+                  user_term:
+                    {
+                      term:
+                        Tuple([
+                          Labeled(_, _, { term: Var("a"), _ }),
+                          Labeled(_, _, { term: Var("b"), _ }),
+                        ]),
+                      _,
+                    },
+                  _,
+                } as info,
+              ) =>
+              Some(info)
+            | _ => acc
+            }
+          )
+          |> Option.value_exn;
+        let has_only_unlabeled =
+          switch (tail_tuple_info.ana.term) {
+          | Prod(entries) =>
+            List.for_all(
+              entries,
+              ~f=
+                fun
+                | Unlabeled(_) => true
+                | Labeled(_) => false,
+            )
+          | _ => false
+          };
+        check(
+          Alcotest.bool,
+          "tail element ana stays unlabeled (Int, Int), not (_=Int, _=Int)",
+          true,
+          has_only_unlabeled,
+        );
+        let hole_exp =
+          parse_exp(
+            {|fun (t : [?]) -> case t | (x :: xs) => x | _ => ? end|},
+          );
+        let hole_s = statics(hole_exp);
+        let xs_info =
+          Language.Id.Map.fold(
+            hole_s,
+            ~init=None,
+            ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Var("xs"), _ }, _ } as info) =>
+              Some(info)
+            | _ => acc
+            }
+          )
+          |> Option.value_exn;
+        let tail_has_empty_hole =
+          switch (xs_info.ana.term) {
+          | List({ term: Unknown(Hole(EmptyHole)), _ }) => true
+          | _ => false
+          };
+        check(
+          Alcotest.bool,
+          "xs ana keeps [?] (EmptyHole) instead of Internal",
+          true,
+          tail_has_empty_hole,
         );
       },
     ),

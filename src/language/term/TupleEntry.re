@@ -36,6 +36,31 @@ let label_unknown = (entry: t('e)): bool =>
   | NoLabel => false
   };
 
+let is_explicit_nonlabel = (entry: t('e)): bool =>
+  switch (entry) {
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _) => true
+  | Labeled(_)
+  | Unlabeled(_) => false
+  };
+
+/* An unlabeled entry and `_=` mean the same at run time; a tuple of one entry
+   needs the mark to be one. */
+let drop_explicit_nonlabel =
+    (~on_drop: 'e => 'e=Fn.id, entries: list(t('e))): list(t('e)) =>
+  switch (entries) {
+  | []
+  | [_] => entries
+  | [_, _, ..._] =>
+    List.map(
+      entries,
+      ~f=
+        fun
+        | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v) =>
+          Grammar.Unlabeled(on_drop(v))
+        | (Labeled(_) | Unlabeled(_)) as entry => entry,
+    )
+  };
+
 /* A written label with its `=`, as Labeled holds them; None if the entry has
    none */
 type slot = option((IdTagged.IdTag.t, Label.t));
@@ -565,6 +590,17 @@ let value_at_eq = (id: Id.t, entries: list(t('e))): option('e) =>
       fun
       | Grammar.Labeled(eq: IdTagged.IdTag.t, _, v) =>
         List.mem(eq.ids, id, ~equal=Id.equal) ? Some(v) : None
+      | Unlabeled(_) => None,
+    entries,
+  );
+
+/* The value of the entry whose label has the id */
+let value_at_label = (id: Id.t, entries: list(t('e))): option('e) =>
+  List.find_map(
+    ~f=
+      fun
+      | Grammar.Labeled(_, l, v) =>
+        List.mem(IdTagged.ids(l), id, ~equal=Id.equal) ? Some(v) : None
       | Unlabeled(_) => None,
     entries,
   );

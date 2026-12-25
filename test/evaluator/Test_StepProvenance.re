@@ -69,6 +69,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),

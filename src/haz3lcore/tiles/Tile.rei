@@ -32,7 +32,6 @@ let r_shard: tile => int;
 let has_end: (Util.Direction.t, tile) => bool;
 let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
-let has_concave_left_nib: t => bool;
 let to_piece: tile => piece;
 let sorted_children: t => list((Sort.t, segment));
 let contained_children: t => list((t, Base.segment, t));

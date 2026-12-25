@@ -122,7 +122,6 @@ let rec any_to_info_map =
         ~is_synswitch=false,
         ~co_ctx=CoCtx.empty,
         ~ancestors,
-        ~duplicate_bindings=[],
         ~ctx,
         ~probe_ids,
         p,
@@ -495,8 +494,20 @@ and uexp_to_info_map =
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let (entry, entry_elab, m) =
-      go(~ana=entry_ty, Exp.fresh(Exp.term_of(uexp)), m);
+    let original = Exp.fresh(Exp.term_of(uexp));
+    let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
+    /* The cursor is on [e] as written, whose marks are those of the entry.
+       They are recorded on [ids] below, and not also on the synthetic copy. */
+    let m =
+      add_info(
+        Exp.info_ids(original),
+        InfoExp({
+          ...entry,
+          marks: [],
+          warnings: [],
+        }),
+        m,
+      );
     let entry = {
       ...entry,
       user_term: uexp,
@@ -1036,7 +1047,7 @@ and uexp_to_info_map =
         switch (Typ.is_ana_atom(ana)) {
         | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
         | None =>
-          let (peek, _, _) = go(~ana=syn, e, m);
+          let (peek, _, _) = go(~ana=syn, ~only_type=true, e, Map.empty);
           Operators.replace_un_op_cls(
             op,
             None,
@@ -1385,18 +1396,33 @@ and uexp_to_info_map =
         m,
       )
     | BuiltinFun(string) =>
-      let (syn_b, marks_b) =
-        switch (Ctx.lookup_var(Builtins.ctx_init(None), string)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(string)])
-        | Some(var) => (var.typ, [])
-        };
-      add(
-        ~elab_term=BuiltinFun(string) |> rewrap,
-        ~elab_syn_ty=syn_b,
-        ~marks=marks_b,
-        ~co_ctx=CoCtx.empty,
-        m,
-      );
+      /* Only the names in Builtins.forms_init have an OCaml implementation
+         that Transition can apply. Builtins.ctx_init also types the builtins
+         written in Hazel and the constants, which are no BuiltinFun. */
+      let fn_entry =
+        VarMap.contains(Builtins.forms_init, string)
+          ? Ctx.lookup_var(Builtins.ctx_init(None), string) : None;
+      switch (fn_entry) {
+      | Some(var) =>
+        add(
+          ~elab_term=BuiltinFun(string) |> rewrap,
+          ~elab_syn_ty=var.typ,
+          ~marks=[],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      | None =>
+        /* Transition raises InvalidBuiltin on any other name. Invalid is
+           Indet there and synthesizes the same Unknown(Internal). Not Var,
+           which would resolve against an enclosing binding of that name. */
+        add(
+          ~elab_term=Invalid(string) |> rewrap,
+          ~elab_syn_ty=SynTy.unknown_internal(),
+          ~marks=[Mark.Free(string)],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      };
 
     | Dot(e1, l) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
@@ -1425,13 +1451,15 @@ and uexp_to_info_map =
         | _ => []
         };
       let ty = whnf_dot(info_e1.elab_syn_ty);
+      let holder: Mark.label_holder =
+        ModuleHelpers.names_module(e1) ? Module : Tuple;
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
         switch (l.term) {
         | Label(name) =>
           switch (Typ.project_type(ts, name)) {
           | Some(typ) => (Some(typ), [])
-          | None => (None, [LabelNotFound(name, labels_of(ts))])
+          | None => (None, [LabelNotFound(holder, name, labels_of(ts))])
           }
         | Invalid(_)
         | EmptyHole
@@ -3365,7 +3393,9 @@ and upat_to_info_map =
       // the co-ctx of the pattern's scope
       ~co_ctx,
       ~ancestors: Info.ancestors,
-      ~duplicate_bindings: list(string)=[],
+      /* The variables the whole pattern binds more than once. Not given for a
+         whole pattern, only for a part of one. */
+      ~duplicate_bindings: option(list(Var.t))=?,
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
       /* Whether this pattern is the head of a constructor application
@@ -3387,6 +3417,11 @@ and upat_to_info_map =
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
+  let duplicate_bindings =
+    switch (duplicate_bindings) {
+    | Some(names) => names
+    | None => Pat.get_duplicate_bindings(upat)
+    };
   let add =
       (
         ~user_term: Pat.t=upat,
@@ -3494,7 +3529,7 @@ and upat_to_info_map =
         ~is_synswitch=is_synswitch,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
-        ~duplicate_bindings=[],
+        ~duplicate_bindings=duplicate_bindings,
         ~ana=ana,
         ~under_ascription=false,
         ~is_ap_head=false,
@@ -3768,16 +3803,8 @@ and upat_to_info_map =
           (~only_type=only_type, ~cast_variables=cast_variables, mode) =>
         fold_patterns_with_modes(
           ~analyze=
-            (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(
-                ~only_type,
-                ~ctx,
-                ~ana,
-                ~duplicate_bindings,
-                ~cast_variables,
-                p,
-                m,
-              ),
+            (~ctx, ~ana, p, m) =>
+              go(~only_type, ~ctx, ~ana, ~cast_variables, p, m),
           ~ctx,
           ps,
           List.map(ps, ~f=_ => mode),
@@ -3871,28 +3898,24 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, _, _) as first =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined_inner =
+      let refined =
         refine_lists
           ? Typ.meet(ctx, inner_ty, hd_first.ty)
             |> Option.value(~default=inner_ty)
           : inner_ty;
+      let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
+      let refined_inner = refines ? refined : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. As in a
-         list literal, the first pass can stand in for it only under only_type. */
-      let refines = !Typ.is_more_precise(ctx, inner_ty, refined_inner);
+         list literal, the first pass can stand in for it only under only_type,
+         and both head and tail take `inner_ty` itself if nothing was
+         refined. */
       let cast_variables = cast_variables || refines;
       let (hd, hd_elab, m) =
         only_type && !refines
-          ? first
-          : go(
-              ~ctx,
-              ~ana=refines ? refined_inner : inner_ty,
-              ~cast_variables,
-              hd,
-              m,
-            );
+          ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=refined_tail, ~cast_variables, tl, m);
@@ -3954,26 +3977,18 @@ and upat_to_info_map =
           custom_statics: None,
         });
 
-      List.exists(~f=l => String.equal(name, l), duplicate_bindings)
-        ? {
-          add(
-            ~rule_ty=unknown,
-            ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
-        }
-        : add(
-            ~elab_term=
-              cast_variables && !Typ.is_unknown(ctx_typ)
-                ? ascribe_pat(ctx, upat, ctx_typ) : upat,
-            ~rule_ty=unknown,
-            ~marks=[],
-            ~ctx=Ctx.extend(ctx, entry),
-            ~constraint_=Coverage.Constraint.Truth,
-            m,
-          );
+      add(
+        ~elab_term=
+          cast_variables && !Typ.is_unknown(ctx_typ)
+            ? ascribe_pat(ctx, upat, ctx_typ) : upat,
+        ~rule_ty=unknown,
+        ~marks=
+          List.mem(duplicate_bindings, name, ~equal=String.equal)
+            ? [Mark.DuplicateVar(name, unknown)] : [],
+        ~ctx=Ctx.extend(ctx, entry),
+        ~constraint_=Coverage.Constraint.Truth,
+        m,
+      );
 
     | Tuple(ps) =>
       let expected_labels =
@@ -3996,8 +4011,6 @@ and upat_to_info_map =
           | None => inferred
           }
         );
-      let all_duplicate_bindings =
-        duplicate_bindings @ Pat.get_duplicate_bindings(Pat.fresh(term));
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(
           TupleEntry.get_label,
@@ -4018,7 +4031,6 @@ and upat_to_info_map =
               go(
                 ~ctx,
                 ~ana=TupleEntry.value(ana),
-                ~duplicate_bindings=all_duplicate_bindings,
                 TupleEntry.value(entry),
                 m,
               );
@@ -4149,8 +4161,7 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) =
-        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -4163,8 +4174,7 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) =
-        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -4220,7 +4230,16 @@ and upat_to_info_map =
           }
         | None => Arrow(syn, ana) |> Typ.temp
         };
-      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
+      /* The head binds nothing, so a variable there repeats none. */
+      let (fn', fn_elab, m) =
+        go(
+          ~ctx,
+          ~duplicate_bindings=[],
+          ~ana=fn_ana,
+          ~is_ap_head=true,
+          fn,
+          m,
+        );
       let m = {
         switch (ctr) {
         | Some(_) => m
@@ -4885,10 +4904,25 @@ and resolved_utyp_to_info_map =
       | MayBeTuple
       | NoTuple => None
       };
-    let labels =
-      Option.map(entries, ~f=ts =>
-        List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-      );
+    let fields =
+      Option.map(entries, ~f=List.filter_map(~f=Typ.match_tup_label));
+    let labels = Option.map(fields, ~f=List.map(~f=fst));
+    let labels_to_apply =
+      switch (expects) {
+      | TypeExpected
+      | ProductExpected =>
+        Option.value(fields, ~default=[])
+        |> List.filter_map(~f=((name, ty)) =>
+             switch (Kinding.kind_of_typ(ctx, ty)) {
+             | Arrow(_) => Some(name)
+             | Unknown
+             | Type => None
+             }
+           )
+      | AnyKindExpected
+      | ConstructorExpected(_)
+      | VariantExpected(_) => []
+      };
     let marks =
       switch (label.term) {
       | Label(name) =>
@@ -4912,6 +4946,7 @@ and resolved_utyp_to_info_map =
         ~ancestors=ancestors_inclusive,
         ~marks,
         ~dot_labels=Option.value(labels, ~default=[]),
+        ~labels_to_apply,
         label,
         m,
       )
@@ -5664,6 +5699,7 @@ and label_to_info_map =
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
       ~dot_labels: list(string)=[],
+      ~labels_to_apply: list(string)=[],
       l: Label.t,
       m: Map.t,
     )
@@ -5710,6 +5746,7 @@ and label_to_info_map =
       ancestors,
       marks: marks @ context_marks,
       dot_labels,
+      labels_to_apply,
     });
   switch (l.term) {
   /* The multihole shares the ids of the term it holds, whose info owns
