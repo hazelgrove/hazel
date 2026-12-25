@@ -324,10 +324,12 @@ let unmarked_undeclared =
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
     | Sum(variants) =>
-      List.iter(variants, ~f=
-        fun
-        | Variant(name, _, _) => declared := Set.add(declared^, name)
-        | BadEntry(_) => ()
+      List.iter(
+        variants,
+        ~f=
+          fun
+          | Variant(name, _, _) => declared := Set.add(declared^, name)
+          | BadEntry(_) => (),
       )
     /* only sums declare constructors */
     | _ => ()
