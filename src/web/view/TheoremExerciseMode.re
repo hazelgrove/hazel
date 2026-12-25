@@ -343,11 +343,7 @@ module Update = {
       |> EditorUtil.append_exp(_, just_theorem_term);
 
     // Worker Setup
-    let worker_request: ref(list((string, WorkerServer.Request.value))) =
-      ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request := worker_request^ @ [(pos, req_value)];
-    };
+    let requests = EvalRequest.mk();
 
     // Calculate each cell
     let cells: Model.cells =
@@ -359,7 +355,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("prelude")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "prelude")),
                ~stitch=_ =>
                just_prelude_term
              ),
@@ -370,7 +366,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("lemmas")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "lemmas")),
                ~stitch=_ =>
                stitched_scratch
              ),
@@ -381,7 +377,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("theorem")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
                ~stitch=_ =>
                stitched_theorem
              ),
@@ -396,7 +392,7 @@ module Update = {
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
       | _ => failwith("invalid key")
       };
-    EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
+    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
 
     {
       ...model,

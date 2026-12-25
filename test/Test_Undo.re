@@ -1364,23 +1364,10 @@ let tests = (
     test_case(
       "undo and redo on the Shortcuts config slide restore shortcut_overrides",
       `Quick,
-      () => {
+      () =>
+      with_stub_worker((~step, ~reply) => {
         let overrides_t = list(pair(string, option(string)));
-        let deliver_result = (result: Language.Exp.t): Page.Update.t =>
-          Editors(
-            Configuration(
-              CellAction(
-                ResultAction(
-                  UpdateResult(
-                    ResultOk({
-                      result,
-                      state: Language.EvaluatorState.empty,
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          );
+        let answer = (v, m) => reply(m, in_flight().request_id, v);
         let v0 = shortcuts_value(Bound([Meta], "z"));
         let v1 = shortcuts_value(Unbound);
         let o0 = ShortcutConfiguration.overrides_of_value(v0);
@@ -1399,15 +1386,9 @@ let tests = (
         );
         let m0 =
           mk_model()
-          |> (m => apply_with_scheduled(m, Editors(ShowConfig(Shortcuts))))
-          |> (
-            m =>
-              apply_with_scheduled(
-                m,
-                MakeActive(Configuration(Cell(MainEditor))),
-              )
-          )
-          |> (m => apply_with_scheduled(m, deliver_result(v0)));
+          |> step(_, Editors(ShowConfig(Shortcuts)))
+          |> step(_, MakeActive(Configuration(Cell(MainEditor))))
+          |> answer(v0);
         check(
           overrides_t,
           "initial evaluation sets shortcut_overrides",
@@ -1415,10 +1396,7 @@ let tests = (
           m0.current.globals.settings.shortcut_overrides,
         );
         let undo0 = undo_len(m0);
-        let m1 =
-          m0
-          |> (m => apply_with_scheduled(m, insert(" ")))
-          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+        let m1 = m0 |> step(_, insert("1")) |> answer(v1);
         check(
           int,
           "edit + evaluation pushed only one undo entry",
@@ -1431,14 +1409,14 @@ let tests = (
           o1,
           m1.current.globals.settings.shortcut_overrides,
         );
-        let m2 = apply_with_scheduled(m1, undo) |> calculate_with_scheduled;
+        let m2 = step(m1, undo);
         check(
           overrides_t,
           "undo restores pre-edit shortcut_overrides",
           o0,
           m2.current.globals.settings.shortcut_overrides,
         );
-        let m3 = apply_with_scheduled(m2, redo) |> calculate_with_scheduled;
+        let m3 = step(m2, redo);
         check(
           overrides_t,
           "redo restores post-edit shortcut_overrides",
@@ -1448,26 +1426,21 @@ let tests = (
         /* ResetCurrent on the Shortcuts slide is also historic and must
            restore the pre-reset overrides on undo. */
         let m4 =
-          m0
-          |> (
-            m =>
-              apply_with_scheduled(m, Editors(Configuration(ResetCurrent)))
-          )
-          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+          m0 |> step(_, Editors(Configuration(ResetCurrent))) |> answer(v1);
         check(
           overrides_t,
           "post-reset evaluation updated shortcut_overrides",
           o1,
           m4.current.globals.settings.shortcut_overrides,
         );
-        let m5 = apply_with_scheduled(m4, undo) |> calculate_with_scheduled;
+        let m5 = step(m4, undo);
         check(
           overrides_t,
           "undo of ResetCurrent restores pre-reset shortcut_overrides",
           o0,
           m5.current.globals.settings.shortcut_overrides,
         );
-      },
+      })
     ),
     test_case(
       "settings persistence drops a hovered id and retains Highlight All",

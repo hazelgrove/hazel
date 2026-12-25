@@ -22,8 +22,8 @@ let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
 /* Runs the function on the in-flight request if it still has this id. */
 let with_latest: (int, latest => unit) => unit;
 let cancel: unit => unit;
-/* The number that the next request will have. */
-let upcoming_request: unit => int;
+/* A number for a new request. */
+let new_request_id: unit => int;
 /* Whether the page has cancelled since this request. */
 let is_abandoned: int => bool;
 let worker_ref:
@@ -50,6 +50,7 @@ let supersede:
   (WorkerServer.Request.batch, callbacks);
 let request:
   (
+    ~request_id: int,
     WorkerServer.Request.batch,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,

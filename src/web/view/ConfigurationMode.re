@@ -483,13 +483,7 @@ module Update = {
         schedule_action(RefreshStatics)
       );
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
-    let worker_request = ref([]);
-    let queue_worker =
-      Some(
-        (req_value: WorkerServer.Request.value) => {
-          worker_request := worker_request^ @ [("", req_value)]
-        },
-      );
+    let requests = EvalRequest.mk();
     let new_ed =
       CellEditor.Update.calculate(
         ~settings,
@@ -498,13 +492,13 @@ module Update = {
         ~statics_mode,
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
-        ~queue_worker,
+        ~queue_worker=Some(EvalRequest.queue(requests, "")),
         ~stitch=Fn.id,
         ed,
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
-    EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
+    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
     let model = {
       ...model,
       configs:

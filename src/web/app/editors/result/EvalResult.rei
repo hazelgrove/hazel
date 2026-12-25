@@ -22,7 +22,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
-    asked: int,
+    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -67,7 +67,7 @@ module Update: {
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~is_edited: bool,
       ~pinned: option(list(Language.Id.t)),
       Haz3lcore.CachedStatics.t,

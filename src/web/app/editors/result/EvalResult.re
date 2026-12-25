@@ -31,8 +31,9 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
-    /* the number of the last request for this result (WorkerClient) */
-    asked: int,
+    /* the number of the last request for this result (EvalRequest), if it was
+       to be evaluated */
+    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -55,7 +56,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
-    asked: 0,
+    asked: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -84,7 +85,7 @@ module Model = {
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
-        asked: 0,
+        asked: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -138,12 +139,13 @@ module Model = {
   /* An answer can come to a state that did not ask for it: the page has gone
      back to an earlier state meanwhile (undo), or on to a later one. */
   let takes_answer = (request_id: int, model: t): bool =>
-    request_id == model.asked;
+    Option.equal(Int.equal, Some(request_id), model.asked);
 
   /* It waits for a request that will not be answered, as a state that undo
      restores can. */
   let must_ask_again = (model: t): bool =>
-    eval_is_pending(model) && WorkerClient.is_abandoned(model.asked);
+    eval_is_pending(model)
+    && Option.exists(model.asked, ~f=WorkerClient.is_abandoned);
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -277,7 +279,7 @@ module Update = {
   let calculate =
       (
         ~settings: CoreSettings.t,
-        ~queue_worker: option(WorkerServer.Request.value => unit),
+        ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
@@ -355,6 +357,7 @@ module Update = {
           statics.info_map,
         )
       );
+    let asked = ref(asked);
     let result =
       result
       |> {
@@ -365,14 +368,19 @@ module Update = {
         and.calc _ = pinned;
         switch (queue_worker) {
         // Dynamics is off:
-        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when !settings.dynamics =>
+          asked := None;
+          ProgramResult.awaiting_worker_ack;
         // Using the webworker:
         | Some(queue_worker) =>
-          queue_worker({
-            expr: elab,
-            eval_info_map: Lazy.force(eval_info_map),
-            prev: prev_incr,
-          });
+          asked :=
+            Some(
+              queue_worker({
+                expr: elab,
+                eval_info_map: Lazy.force(eval_info_map),
+                prev: prev_incr,
+              }),
+            );
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
@@ -393,18 +401,6 @@ module Update = {
           | Error(e) => ProgramResult.ResultFail(e)
           }
         };
-      };
-
-    /* The request just queued is in the next one sent. */
-    let asked =
-      switch (result) {
-      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
-        WorkerClient.upcoming_request()
-      | NewValue(
-          ProgramResult.ResultPending(Evaluating) | ResultOk(_) |
-          ResultFail(_),
-        )
-      | OldValue(_) => asked
       };
 
     let streaming_outbox =
@@ -599,7 +595,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
-        asked,
+        asked: asked^,
         display,
         theorems,
       }: Model.t

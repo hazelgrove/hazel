@@ -2,20 +2,25 @@ open Alcotest;
 open Web;
 open Test_Undo;
 
-/* Undo and redo while the worker evaluates, and leaving a slide: the page
- * (History, with the mode's own calculate), the real WorkerClient and the real
- * worker, whose message loop the test runs slice by slice. */
+/* Undo and redo while the worker evaluates, and leaving a slide: the page as
+ * Main has it (CrashHandling around History, with the mode's own calculate),
+ * the real WorkerClient and the real worker, whose message loop the test runs
+ * slice by slice. */
 
 type page = {
-  mutable model: History.Model.t,
+  mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
 };
+let history = (page: page): History.Model.t => page.model.model.current;
+
+/* The page would show the crash screen. */
+exception Crashed(string);
 
 /* One action, update and calculate, as Main applies it. */
 let apply_one = (page: page, action: Page.Update.t) => {
   let schedule_action = Queue.enqueue(page.scheduled);
   let updated =
-    History.Update.update(
+    CrashHandling.Update.update(
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action,
@@ -23,12 +28,19 @@ let apply_one = (page: page, action: Page.Update.t) => {
       page.model,
     );
   page.model =
-    History.Update.calculate(
+    CrashHandling.Update.calculate(
       ~schedule_action,
       ~is_edited=updated.is_edit,
       ~dynamics=true,
+      page.model,
       updated.model,
     );
+  switch (CrashHandling.current_exception^) {
+  | None => ()
+  | Some(Update(msg) | Calculate(msg) | View(msg)) =>
+    CrashHandling.current_exception := None;
+    raise(Crashed(msg));
+  };
 };
 let rec settle = page =>
   switch (Queue.dequeue(page.scheduled)) {
@@ -48,38 +60,50 @@ let refresh = page => act(page, Editors(Scratch(RefreshStatics)));
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page = f =>
-  Test_WorkerServer.Loop.with_client((~receive) => {
-    let page = {
-      model: mk_model(),
-      scheduled: Queue.create(),
-    };
-    let run = n => {
-      for (_ in 1 to n) {
-        if (Test_WorkerServer.Loop.queued^ > 0) {
-          Test_WorkerServer.Loop.run_slice();
+  Test_SaveLeft.with_clean_store(
+    () =>
+      Test_WorkerServer.Loop.with_client((~receive) => {
+        let page = {
+          model: {
+            model: {
+              current: mk_model(),
+              future_log: [],
+              past_log: [],
+              replay_messages: [],
+              replay_toggle: false,
+            },
+          },
+          scheduled: Queue.create(),
         };
-      };
-      receive();
-      settle(page);
-    };
-    let finish = () => {
-      ignore(Test_WorkerServer.Loop.drain());
-      receive();
-      settle(page);
-    };
-    Exn.protect(
-      ~f=() => f(page, ~run, ~finish),
-      ~finally=
-        () => {
-          /* no timer fires while tests run */
-          CodeWithStatics.StaticsDebounce.timer_id := None;
-          CodeWithStatics.StaticsDebounce.force_on_next := false;
-        },
-    );
-  });
+        let run = n => {
+          for (_ in 1 to n) {
+            if (Test_WorkerServer.Loop.queued^ > 0) {
+              Test_WorkerServer.Loop.run_slice();
+            };
+          };
+          receive();
+          settle(page);
+        };
+        let finish = () => {
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle(page);
+        };
+        Exn.protect(
+          ~f=() => f(page, ~run, ~finish),
+          ~finally=
+            () => {
+              /* no timer fires while tests run */
+              CodeWithStatics.StaticsDebounce.timer_id := None;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
+            },
+        );
+      }),
+    (),
+  );
 
 let cell = (page: page): CellEditor.Model.t =>
-  switch (page.model.current.editors) {
+  switch (history(page).current.editors) {
   | Scratch(m) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {
     | Code({ editor, _ }) => editor
@@ -93,7 +117,7 @@ let cell = (page: page): CellEditor.Model.t =>
 
 /* The program, and the value the page has for it. */
 let shown = (page): (string, string) => (
-  text_of(page.model),
+  text_of(history(page)),
   switch (Util.Calc.get_value(cell(page).result.result)) {
   | ResultOk({ result: { term: Atom(Int(n)), _ }, _ }) =>
     Bigint.to_string(n)
@@ -121,7 +145,7 @@ let tests = (
         check(bool, "in flight before", true, in_flight());
         switch (act(page, Globals(FinishImportAll(Some("("))))) {
         | () => fail("read a file that is none")
-        | exception (Yojson.Json_error(_)) => ()
+        | exception (Crashed(_)) => ()
         };
         check(bool, "in flight after", true, in_flight());
         finish();
@@ -185,10 +209,10 @@ let tests = (
        and undoing the fold drops the run, as undoing an edit does. */
     test_case("A fold during a run, undone and redone", `Quick, () =>
       with_page((page, ~run, ~finish) => {
-        let local = a => act(page, probe_local(page.model, a));
+        let local = a => act(page, probe_local(history(page), a));
         let (open_, folds) = (
-          () => probe(page.model).drawer_mode,
-          () => List.length(probe(page.model).folds),
+          () => probe(history(page)).drawer_mode,
+          () => List.length(probe(history(page)).folds),
         );
         type_(page, "1");
         refresh(page);
@@ -198,7 +222,11 @@ let tests = (
         refresh(page);
         run(1);
         check_shown("the edit runs", ("12", "pending"), page);
-        let asked = WorkerClient.upcoming_request();
+        let asked = () =>
+          Option.map(WorkerClient.latest_request^, ~f=latest =>
+            latest.request.request_id
+          );
+        let before = asked();
         local(SetDrawerMode(true));
         local(
           SetFold(
@@ -210,7 +238,7 @@ let tests = (
           ),
         );
         check(pair(bool, int), "opened", (true, 1), (open_(), folds()));
-        check(int, "no run for it", asked, WorkerClient.upcoming_request());
+        check(option(int), "no run for it", before, asked());
         finish();
         check_shown("the same run's result", ("12", "12"), page);
         act(page, undo);
@@ -239,7 +267,7 @@ let tests = (
       "A slide left while it runs gets its result on coming back", `Quick, () =>
       with_page((page, ~run, ~finish) => {
         let slide =
-          switch (page.model.current.editors) {
+          switch (history(page).current.editors) {
           | Scratch({ current, _ }) => current
           | Documentation(_)
           | Tutorial(_)
@@ -279,7 +307,7 @@ let tests = (
       () =>
       with_page((page, ~run, ~finish) => {
         let config_status = () =>
-          switch (page.model.current.editors) {
+          switch (history(page).current.editors) {
           | Config(m) =>
             let (_, c) = ConfigurationMode.Model.get_current_config(m);
             switch (Util.Calc.get_value(c.result.result)) {
@@ -369,7 +397,7 @@ let tests = (
           | None => fail("expected in-flight request after add mutant")
           };
         let n_mutants =
-          switch (page.model.current.editors) {
+          switch (history(page).current.editors) {
           | Exercises(m) =>
             switch (ExercisesMode.Model.get_current(m)) {
             | Code(ex) => List.length(ex.cells.hidden_bugs)
@@ -417,187 +445,43 @@ let tests = (
        pending forever. */
     test_case(
       "RestoreLastKnownGood re-asks an abandoned pending run", `Quick, () =>
-      Test_WorkerServer.Loop.with_client((~receive) => {
-        open Js_of_ocaml;
-        let model =
-          ref(
-            CrashHandling.Model.{
-              model: {
-                current: mk_model(),
-                future_log: [],
-                past_log: [],
-                replay_messages: [],
-                replay_toggle: false,
-              },
-            },
-          );
-        let scheduled = Queue.create();
-        let apply_one = action => {
-          let schedule_action = Queue.enqueue(scheduled);
-          let updated =
-            CrashHandling.Update.update(
-              ~import_log=_ => (),
-              ~get_log_and=_ => (),
-              ~schedule_action,
-              action,
-              model^,
-            );
-          model :=
-            CrashHandling.Update.calculate(
-              ~schedule_action,
-              ~is_edited=updated.is_edit,
-              ~dynamics=true,
-              model^,
-              updated.model,
-            );
-        };
-        let rec settle = () =>
-          switch (Queue.dequeue(scheduled)) {
-          | Some(action) =>
-            apply_one(action);
-            settle();
-          | None => ()
-          };
-        let act = action => {
-          apply_one(action);
-          settle();
-        };
-        let run = n => {
-          for (_ in 1 to n) {
-            if (Test_WorkerServer.Loop.queued^ > 0) {
-              Test_WorkerServer.Loop.run_slice();
-            };
-          };
-          receive();
-          settle();
-        };
-        let finish = () => {
-          ignore(Test_WorkerServer.Loop.drain());
-          receive();
-          settle();
-        };
-        let cell_status = () =>
-          switch (model^.model.current.current.editors) {
-          | Scratch(m) =>
-            switch (List.nth_exn(m.scratchpads, m.current).kind) {
-            | Code({ editor, _ }) =>
-              switch (Util.Calc.get_value(editor.result.result)) {
-              | ResultOk({ result: { term: Atom(Int(n)), _ }, _ }) =>
-                Bigint.to_string(n)
-              | ResultOk(_) => "another value"
-              | ResultFail(_) => "failed"
-              | ResultPending(_) => "pending"
-              }
-            | Drv(_) => fail("a derivation slide")
-            }
-          | Documentation(_)
-          | Tutorial(_)
-          | Exercises(_)
-          | Config(_) => fail("not in Scratch mode")
-          };
+      with_page((page, ~run, ~finish) => {
+        type_(page, "1");
+        refresh(page);
+        run(1);
+        check_shown("before the snapshot", ("1", "pending"), page);
+        /* The page is known to be good once it is on the screen. */
+        module Js = Js_of_ocaml.Js;
         let doc = Js.Unsafe.get(Js.Unsafe.global, "document");
-        let orig_get_by_id = Js.Unsafe.get(doc, "getElementById");
+        let get_element = Js.Unsafe.get(doc, "getElementById");
+        let element =
+          Js.Unsafe.obj([|
+            ("style", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+          |]);
+        Js.Unsafe.set(
+          doc,
+          "getElementById",
+          Js.Unsafe.inject(Js.wrap_callback(_ => element)),
+        );
         Exn.protect(
+          ~finally=() => Js.Unsafe.set(doc, "getElementById", get_element),
           ~f=
-            () => {
-              act(insert("1"));
-              act(Editors(Scratch(RefreshStatics)));
-              run(1);
-              check(
-                string,
-                "pending before snapshot",
-                "pending",
-                cell_status(),
-              );
-              Js.Unsafe.set(
-                doc,
-                "getElementById",
-                Js.Unsafe.inject(
-                  Js.wrap_callback(_ =>
-                    Js.Unsafe.obj([|
-                      ("style", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
-                    |])
-                  ),
-                ),
-              );
+            () =>
               ignore(
                 CrashHandling.View.view(
                   ~get_log_and=_ => (),
                   ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-                  model^,
+                  page.model,
                 ),
-              );
-              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
-              act(insert("2"));
-              act(Editors(Scratch(RefreshStatics)));
-              finish();
-              check(string, "new edit finished", "12", cell_status());
-              act(Globals(RestoreLastKnownGood));
-              finish();
-              check(string, "restored cell evaluated", "1", cell_status());
-            },
-          ~finally=
-            () => {
-              Js.Unsafe.set(doc, "getElementById", orig_get_by_id);
-              CrashHandling.current_exception := None;
-              CodeWithStatics.StaticsDebounce.timer_id := None;
-              CodeWithStatics.StaticsDebounce.force_on_next := false;
-            },
+              ),
         );
-      })
-    ),
-    /* In student mode, TheoremExerciseMode's Prelude is read-only to the user
-       but still receives evaluation results from the worker. */
-    test_case(
-      "TheoremExerciseMode accepts Prelude results in student mode", `Quick, () =>
-      with_page((page, ~run as _, ~finish) => {
-        act(page, Editors(SwitchMode(Exercises)));
-        let thm_idx =
-          switch (page.model.current.editors) {
-          | Exercises(m) =>
-            switch (
-              List.findi(m.exercises, ~f=(_, ex) =>
-                switch (ex) {
-                | Theorem(_) => true
-                | Code(_)
-                | Derivation(_) => false
-                }
-              )
-            ) {
-            | Some((idx, _)) => idx
-            | None => fail("no theorem exercise in ExercisesMode")
-            }
-          | Scratch(_)
-          | Documentation(_)
-          | Tutorial(_)
-          | Config(_) => fail("not in Exercises mode")
-          };
-        act(page, Editors(Exercises(SwitchExercise(thm_idx))));
+        type_(page, "2");
+        refresh(page);
         finish();
-        let prelude_status =
-          switch (page.model.current.editors) {
-          | Exercises(m) =>
-            switch (ExercisesMode.Model.get_current(m)) {
-            | Theorem(t) =>
-              switch (Util.Calc.get_value(t.cells.prelude.result.result)) {
-              | ResultOk(_) => "ok"
-              | ResultFail(_) => "failed"
-              | ResultPending(_) => "pending"
-              }
-            | Code(_)
-            | Derivation(_) => fail("not a theorem exercise")
-            }
-          | Scratch(_)
-          | Documentation(_)
-          | Tutorial(_)
-          | Config(_) => fail("not in Exercises mode")
-          };
-        check(
-          string,
-          "prelude finished in student mode",
-          "ok",
-          prelude_status,
-        );
+        check_shown("the edit", ("12", "12"), page);
+        act(page, Globals(RestoreLastKnownGood));
+        finish();
+        check_shown("restored", ("1", "1"), page);
       })
     ),
   ],

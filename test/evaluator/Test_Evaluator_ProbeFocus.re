@@ -392,7 +392,13 @@ let cell_calculate =
     ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=Some(request => queued := [request, ...queued^]),
+    ~queue_worker=
+      Some(
+        request => {
+          queued := [request, ...queued^];
+          0;
+        },
+      ),
     ~stitch=Fn.id,
     cell,
   );

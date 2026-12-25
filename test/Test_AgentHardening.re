@@ -213,7 +213,13 @@ let tests = (
             ~settings,
             ~is_edited=true,
             ~statics_mode,
-            ~queue_worker=Some(r => requests := [r, ...requests^]),
+            ~queue_worker=
+              Some(
+                r => {
+                  requests := [r, ...requests^];
+                  0;
+                },
+              ),
             ~stitch=x => x,
             {
               ...ce,
