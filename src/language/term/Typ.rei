@@ -247,13 +247,13 @@ let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
-   tuple) as an abstract type parameter. With [site] (off by default) it is a
-   binder of the program, a `typfun`'s, named by its site as [bind_tvar] names
-   one; otherwise it is one of a type's own (`poly`, `rec`, `abs`), which keeps
+   tuple) as an abstract type parameter. With [site] it is a binder of
+   the program, a `typfun`'s, named by its site as [bind_tvar] names one;
+   without, it is one of a type's own (`poly`, `rec`, `abs`, a parameter), which keeps
    the name it is written with, unless ctx binds that: then it is a renaming.
    With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
-  (~site: bool=?, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+  (~site: bool, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */

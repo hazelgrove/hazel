@@ -860,7 +860,7 @@ let bind_tvar =
 };
 
 let rec bind_tpat_abstract =
-        (~site=false, ~skip_base=false, ctx: Ctx.t, tp: TPat.t)
+        (~site: bool, ~skip_base=false, ctx: Ctx.t, tp: TPat.t)
         : (Ctx.t, TPat.t) => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
@@ -1642,7 +1642,7 @@ let resolved_exps:
 
 let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
-    let (ctx, tp) = bind_tpat_abstract(ctx, tp);
+    let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
     (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
@@ -1702,7 +1702,7 @@ and resolve_vars_in_decl =
     keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
   let (def_ctx, params) =
     List.fold_map(params, ~init=ctx, ~f=(ctx, p) =>
-      bind_tpat_abstract(ctx, p)
+      bind_tpat_abstract(~site=false, ctx, p)
     );
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {

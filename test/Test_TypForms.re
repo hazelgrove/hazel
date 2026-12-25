@@ -799,7 +799,7 @@ let shape_tests = [
           check(bool, n, true, String.length(TPat.show_cls(cls)) > 0);
           ignore(Typ.pretty_print_tvar(p): string);
           ignore(Typ.bind_apart(ctx(), p): Ctx.t);
-          ignore(Typ.bind_tpat_abstract(ctx(), p));
+          ignore(Typ.bind_tpat_abstract(~site=false, ctx(), p));
         },
       );
     },
