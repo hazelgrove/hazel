@@ -15,7 +15,8 @@ let observe = (slide: Slide.t) =>
       | Evaluation(_) => false
       },
     )
-  | _ => Alcotest.fail("expected an open code slide")
+  | (false, Drv(_))
+  | (true, Code(_) | Drv(_)) => Alcotest.fail("expected an open code slide")
   };
 
 let make_slide = (i, (source, stepper, n)) => {
@@ -107,7 +108,10 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   switch (page.editors, documentation) {
   | (Scratch(loaded), false)
   | (Documentation(loaded), true) => check(loaded)
-  | _ => QCheck.Test.fail_report("changed mode")
+  | (Scratch(_), true)
+  | (Documentation(_), false)
+  | (Tutorial(_) | Exercises(_) | Config(_), _) =>
+    QCheck.Test.fail_report("changed mode")
   };
   /* Export from the store with all but the selected slide still dormant. */
   let data =

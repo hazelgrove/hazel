@@ -107,7 +107,8 @@ module Selection = {
     switch (selection, scratchpad.kind) {
     | (Drv(sel), Drv(m)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, m)
-    | _ => None
+    | (Drv(_), Code(_))
+    | (Cell(_) | TextBox, Code(_) | Drv(_)) => None
     };
   };
 };
@@ -139,7 +140,8 @@ module View = {
           ~selected=
             switch (selected) {
             | Some(Selection.Cell(s)) => Some(s)
-            | _ => None
+            | Some(Drv(_) | TextBox)
+            | None => None
             },
           ~mode=Editable,
           ~locked=false,
@@ -157,7 +159,8 @@ module View = {
         ~selection=
           switch (selected) {
           | Some(Selection.Drv(s)) => Some(s)
-          | _ => None
+          | Some(Cell(_) | TextBox)
+          | None => None
           },
         ~scratch_mode=true,
         m,
