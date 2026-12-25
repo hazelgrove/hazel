@@ -142,7 +142,13 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     | _ => snd(within(Pat.rep_id(p), () => not_run(continue, p)))
     };
   ignore(
-    Exp.map_term(~f_exp, ~f_pat, ~f_typ=(_, _) => Typ.temp(Unknown(Internal)), ~f_label=not_run, elab),
+    Exp.map_term(
+      ~f_exp,
+      ~f_pat,
+      ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
+      ~f_label=not_run,
+      elab,
+    ),
   );
   List.rev(found^);
 };
