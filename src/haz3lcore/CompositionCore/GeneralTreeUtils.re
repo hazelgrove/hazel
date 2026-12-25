@@ -219,10 +219,7 @@ let binders_of = (~params: bool, pat: Info.t): Binding.s =>
   };
 
 /* A binder before an edit of its pattern, if there was one, and after. */
-type renaming = {
-  old: option(Binding.t),
-  by: Binding.t,
-};
+type renaming = (option(Binding.t), Binding.t);
 
 /* Writes the new names at the uses that BEFORE, the statics of the program
    before the edit, records for the old binders. The uses keep their ids. */
@@ -230,7 +227,7 @@ let rename_uses =
     (~before: Statics.Map.t, renamings: list(renaming), z: Zipper.t)
     : Zipper.t => {
   let names =
-    List.fold(renamings, ~init=Id.Map.empty, ~f=(names, { old, by }) =>
+    List.fold(renamings, ~init=Id.Map.empty, ~f=(names, (old, by)) =>
       switch (old) {
       | Some(old) when !String.equal(old.name, by.name) =>
         Statics.Map.ids_referencing_binding(before, old.id)
@@ -264,7 +261,7 @@ let rename_uses =
   Id.Map.is_empty(names) ? z : Zipper.MapPiece.go(updater, z);
 };
 
-let refusal = ({ old, by }: renaming, reason: string): string => {
+let refusal = ((old, by): renaming, reason: string): string => {
   let old =
     Option.value_map(old, ~default="a hole", ~f=(old: Binding.t) =>
       "\"" ++ old.name ++ "\""
@@ -309,7 +306,7 @@ let member_refusal =
       ~after: Statics.Map.t,
       ~others: list(string),
       ~exported: Binding.s,
-      { old, by } as renaming: renaming,
+      (old, by) as renaming: renaming,
     )
     : option(string) => {
   let old_name = Option.map(old, ~f=(old: Binding.t) => old.name);
@@ -359,7 +356,7 @@ let capture =
     (
       ~before: Statics.Map.t,
       ~after: Statics.Map.t,
-      { old, by } as renaming: renaming,
+      (old, by) as renaming: renaming,
     )
     : option(string) => {
   let uses_before =

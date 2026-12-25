@@ -1298,13 +1298,6 @@ module Local = {
                 ),
               );
             | Some(renamings) =>
-              let renamings =
-                List.map(renamings, ~f=((old, by)) =>
-                  GeneralTreeUtils.{
-                    old,
-                    by,
-                  }
-                );
               let exported_by = GeneralTreeUtils.binders_of(~params=false);
               let other_members = () =>
                 HighLevelNodeMap.siblings_of(initial_node_map, initial_node)

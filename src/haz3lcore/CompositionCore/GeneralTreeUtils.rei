@@ -10,10 +10,7 @@ let subtree_of:
 /* The names a pattern binds, and where. PARAMS: a function's parameters too. */
 let binders_of: (~params: bool, Language.Statics.Info.t) => Language.Binding.s;
 /* A binder before an edit of its pattern, if there was one, and after. */
-type renaming = {
-  old: option(Language.Binding.t),
-  by: Language.Binding.t,
-};
+type renaming = (option(Language.Binding.t), Language.Binding.t);
 /* Writes the new names at the uses of the old binders, which are those in the
    statics from before the edit. */
 let rename_uses:
