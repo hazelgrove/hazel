@@ -413,6 +413,16 @@ let replay_regressions = (
         Insert(" "),
       ],
     ),
+    actions_case(
+      "foreign op inserted inside closed typ brackets",
+      [
+        Insert(":"),
+        Insert("["),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("*"),
+      ],
+    ),
   ],
 );
 

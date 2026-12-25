@@ -41,9 +41,12 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
       } else {
         /* Shared-label forms swap under completion + reparse (orphan-)
            Parens vs the Ap args tile; prefix vs binary -), so any two
-           DEFINED molds of the label are equivalent. Undefined tokens
-           compare by nib shape — the Any fallback is not a defined
-           mold, so a stranded : rebuilt with it still fails. */
+           DEFINED molds of the label are equivalent. A foreign operator
+           inserted inside a closed delimiter (e.g. `?:[?*?]`) carries
+           the Any fallback in `a` while the printer rebuilds its defined
+           mold in `b`; allow that upgrade at matching fixity, while
+           still failing when a defined mold in `a` downgrades to the Any
+           fallback in `b`. Undefined tokens compare by nib shape. */
         let base = Form.base_molds(Tile.label(ta));
         let shape_eq = () => {
           let (la, ra) = ma.nibs;
@@ -51,10 +54,25 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
           Nib.Shape.equal(la.shape, lb.shape)
           && Nib.Shape.equal(ra.shape, rb.shape);
         };
+        let same_fixity = () => {
+          let (la, ra) = ma.nibs;
+          let (lb, rb) = mb.nibs;
+          let is_concave = (
+            fun
+            | Nib.Shape.Concave(_) => true
+            | Convex => false
+          );
+          Bool.equal(is_concave(la.shape), is_concave(lb.shape))
+          && Bool.equal(is_concave(ra.shape), is_concave(rb.shape));
+        };
         switch (base) {
         | [] => shape_eq()
         | _ =>
-          List.mem(base, ma, ~equal=Mold.equal)
+          (
+            List.mem(base, ma, ~equal=Mold.equal)
+            || Sort.equal(ma.out, Sort.Any)
+            && same_fixity()
+          )
           && List.mem(base, mb, ~equal=Mold.equal)
           || shape_eq()
         };
