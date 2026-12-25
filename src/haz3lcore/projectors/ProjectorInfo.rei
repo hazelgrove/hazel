@@ -1,7 +1,11 @@
 let seg_settings:
   (~inline: bool, ~show_implicit_quantifiers: bool) => ExpToSegment.Settings.t;
-/* What a projector converts with, with the "Implicit quantifiers" setting
-   on and off. */
+/* What projectors show terms and types with, with the "Implicit quantifiers"
+   setting on or off, each type by what it is called where a ctx is in scope:
+   that of the projected term in [mk_info]. */
+let utility_in:
+  (~show_implicit_quantifiers: bool, Language.Ctx.t) => ProjectorBase.utility;
+/* The two where only what is in scope everywhere is. */
 let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
 /* The pinned span's step interval, when a sample resolves it. */

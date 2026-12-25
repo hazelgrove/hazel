@@ -22,6 +22,12 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
+    called: list(called),
+  }
+  /* A name a type was written by, and the arguments given to it. */
+  and called = {
+    name: Grammar.typ_t(t),
+    args: list(Grammar.typ_t(t)),
   };
   let fresh: unit => t;
   let temp: unit => t;
@@ -72,12 +78,11 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
+let called: t('a) => list(IdTag.called);
+let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
-let with_annotation_trace:
-  (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
-  bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);

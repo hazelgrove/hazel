@@ -47,7 +47,8 @@ A module that is checked against a signature has the members that the signature
 declares:
 
 - Each value has the declared type, and each type member the declared definition.
-  An error in a member is shown at its definition.
+  An error in a member is shown at its definition. The type of a member that
+  differs is unknown to the members after it, so none is marked for the same error.
 - A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
@@ -108,7 +109,9 @@ name, and the type if there is none.
 A member's type is shown by the path: after
 `module M = { type T = Bool; let x : T = true }`, `M.x` has type `M.T`. Where the
 scope of `M` ends, or of a type alias a path starts at, the path is replaced by
-what it stands for, so a type never names what is not in scope.
+what it stands for, so a type never names what is not in scope. A name is shown
+only where it can be read as the type: beside `type T = Bool`,
+`{ let x : T; type T = Int }` is shown as `{ let x : Bool; type T = Int }`.
 
 ## Running
 
@@ -192,3 +195,4 @@ one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `Modul
 and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
 module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 `Ascriptions.re`; which modules go through `?` is decided in `StaticsBase.at_unknown`.
+What a type is called where it is shown is `Naming.called_here`.

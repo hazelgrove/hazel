@@ -2184,9 +2184,9 @@ module SteadyValues = {
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
-  /* As Equality.syntactic_with_annotations, whose traces of all annotations
-     took ten times as long as the rest on a large table. The forms of a table
-     are gone through here; anything else is left to the traces. */
+  /* As Equality.syntactic_with_annotations, which took ten times as long
+     for the annotations as for the rest on a large table. The forms of a table
+     are gone through here; anything else is left to it. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
     let all = (same, xs, ys) =>
       switch (List.for_all2(xs, ys, ~f=same)) {
@@ -2200,12 +2200,7 @@ module SteadyValues = {
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        List.equal(
-          IdTagged.IdTag.equal_annotation_entry,
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
     below
     && IdTagged.IdTag.equal_annotation_entry(
@@ -2218,11 +2213,7 @@ module SteadyValues = {
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      List.equal(
-        IdTagged.IdTag.equal_annotation_entry,
-        Equality.annotation_trace(Label(l)),
-        Equality.annotation_trace(Label(m)),
-      )
+      Equality.same_annotations(Label(l), Label(m))
       && same_annotations(x, y)
     | (Unlabeled(_), Labeled(_))
     | (Labeled(_), Unlabeled(_)) => false

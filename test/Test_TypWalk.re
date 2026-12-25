@@ -14,9 +14,9 @@ open Language;
 /* How often a type made by [t] was looked at, by whatever goes through it: its
    term is read from the object each time. */
 let looks = ref(0);
-let t = (term: Typ.term): Typ.t => {
+let t = (~called=[], term: Typ.term): Typ.t => {
   open Js_of_ocaml;
-  let ty = Typ.temp(term);
+  let ty = IdTagged.with_called(called, Typ.temp(term));
   ignore(
     Js.Unsafe.meth_call(
       Js.Unsafe.get(Js.Unsafe.global, "Object"),
@@ -66,9 +66,62 @@ let signature = (n: int, leaf: Typ.t): Typ.t =>
       t(Sig(Closed(ClosedSig.of_items([member("a"), member("b")]))));
     },
   );
+/* The same, where the members are of a type the signature declares. */
+let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(
+    List.init(n, ~f=Fn.id),
+    ~init=leaf,
+    ~f=(ty, _) => {
+      let own =
+        t(
+          TypeMember({
+            up: 0,
+            root: TypeRoot("T"),
+            path: [],
+          }),
+        );
+      let both = t(Prod([Unlabeled(own), Unlabeled(ty)]));
+      let member = x =>
+        Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
+      let declared =
+        Sig.temp(
+          SigType(Var(TyVar.of_written("T")) |> TPat.fresh, t(Atom(Int))),
+        );
+      t(
+        Sig(
+          Closed(ClosedSig.of_items([declared, member("a"), member("b")])),
+        ),
+      );
+    },
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
+  );
+/* `Tag(R)` for the one before, where `type Tag(a) = (Int, a, a)`: what a name
+   was applied to is held by the name too. */
+let named = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+    t(
+      ~called=[
+        {
+          name: Var(TyVar.of_written("Tag")) |> Typ.temp,
+          args: [ty],
+        },
+      ],
+      Prod([Unlabeled(int_ty()), Unlabeled(ty), Unlabeled(ty)]),
+    )
+  );
+/* `Tag(R)` where `type Tag(a) = Int`: only the name holds it. */
+let discarded = (n: int, leaf: Typ.t): Typ.t =>
+  t(
+    ~called=[
+      {
+        name: Var(TyVar.of_written("Tag")) |> Typ.temp,
+        args: [doubled(n, leaf)],
+      },
+    ],
+    Atom(Int),
   );
 /* `rec R -> + A(R1) + B(R2) + C(R)`, of the two before it. */
 let recursive = (n: int, leaf: Typ.t): Typ.t => {
@@ -236,6 +289,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
+  ("names shown", ty => ignore(Naming.called_here(bound, ty))),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
@@ -388,6 +442,10 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ("equality", (a, b) => ignore(Typ.fast_equal(a, b))),
   ("equality as written", (a, b) => ignore(Typ.equal(a, b))),
   (
+    "equality with names",
+    (a, b) => ignore(Typ.equal_with_annotations(a, b)),
+  ),
+  (
     "equality up to names",
     (a, b) => ignore(Typ.equal_up_to_aliases(bound, a, b)),
   ),
@@ -423,9 +481,61 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
     (a, b) => {
       let exp = ty => Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh;
       ignore(Exp.fast_equal(exp(a), exp(b)));
+      ignore(Exp.fast_equal_with_annotations(exp(a), exp(b)));
     },
   ),
 ];
+
+/* `(B1.T, …, Bn.T)` where each `Bi` is hidden by another, and so many other
+   modules are in scope. */
+let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
+  let module_of = (ty: Typ.t): Typ.t =>
+    t(
+      Sig(
+        Closed(
+          ClosedSig.of_items([
+            Sig.temp(SigType(TPat.temp(Var(TyVar.of_written("T"))), ty)),
+          ]),
+        ),
+      ),
+    );
+  let bind = (ctx, name, typ) =>
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name,
+        id: Id.invalid,
+        typ,
+        custom_statics: None,
+      }),
+    );
+  let names = prefix =>
+    List.init(n, ~f=i =>
+      TyVar.at(prefix ++ Int.to_string(i), Binder(Id.mk()))
+    );
+  let hidden = names("B");
+  let bind_all = (ty, ctx, names) =>
+    List.fold(names, ~init=ctx, ~f=(ctx, name) =>
+      bind(ctx, name, module_of(ty()))
+    );
+  let ctx =
+    [
+      (int_ty, hidden),
+      (int_ty, names("M")),
+      (() => t(Atom(Bool)), names("B")),
+    ]
+    |> List.fold(~init=Ctx.empty, ~f=(ctx, (ty, names)) =>
+         bind_all(ty, ctx, names)
+       );
+  let path = name =>
+    t(
+      ProdProjection(t(Var(name)), IdTagged.FreshGrammar.Label.label("T")),
+    );
+  (
+    ctx,
+    t(Prod(List.map(hidden, ~f=name => Grammar.Unlabeled(path(name))))),
+  );
+};
 
 /* Once under each binder: a resolved name is apart from those around it. */
 let resolved =
@@ -438,6 +548,19 @@ let resolved =
     )
   )
   @ [
+    at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
+      ignore(Naming.called_here(bound, signature_of_type(n, var())))
+    ),
+    at_once(
+      ~count=looks,
+      ~n=20,
+      ~growth=3,
+      "names shown, hidden paths among modules",
+      n => {
+        let (ctx, ty) = hidden_paths(n);
+        ignore(Naming.called_here(ctx, ty));
+      },
+    ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
         Typ.to_member_refs(
@@ -520,6 +643,8 @@ let shapes = [
   ("labeled", labeled),
   ("signatures", signature),
   ("functions", functions),
+  ("named", named),
+  ("discarded", discarded),
   ("recursive", recursive),
   ("applications", applications),
   ("a family", family(doubled)),

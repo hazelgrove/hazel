@@ -25,7 +25,7 @@ CASES = [
     ('incompatible_member', 'module M : {let x : Bool} = {let x = 1} in M.x', '1',
      'Expecting type Bool but got inconsistent type Int'),
     ('shadowed_path', 'module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)', 'x',
-     'Expecting type M.T but got inconsistent type M~OUTER.T'),
+     'Expecting type M.T but got inconsistent type Int'),
 ]
 
 class ModuleDiagnostics(unittest.TestCase):
@@ -62,9 +62,6 @@ class ModuleDiagnostics(unittest.TestCase):
                 result, _ = self.analyze(source)
                 self.assertEqual(result.returncode, 124)
                 messages = re.findall(r'^error: (.*)$', result.stderr, re.M)
-                # Only this fixture has one tagged binding; preserve its distinction
-                # from the untagged inner M, rather than stripping all identities.
-                messages = [re.sub(r'M~[a-zA-Z0-9]+\.', 'M~OUTER.', m) for m in messages]
                 self.assertEqual(messages, [message])
                 self.assertIn('Found 1 static error:', result.stderr)
 

@@ -6,13 +6,18 @@ type t = {
 };
 
 let prepare =
-    (~settings: ExpToSegment.Settings.t, ~ctx: option(Ctx.t)=?, typ: Typ.t) => {
+    (
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx as ctx_opt: option(Ctx.t)=?,
+      typ: Typ.t,
+    ) => {
+  let ctx = Option.value(ctx_opt, ~default=ExpToSegment.in_scope_everywhere);
   /* Applying a type function can leave an implicit `poly` outermost, so that
      is asked of the type as displayed. */
-  let shown = Typ.as_displayed(typ);
+  let shown = typ |> Naming.called_applied(ctx) |> Typ.as_displayed;
   let hides_poly =
     !settings.show_implicit_quantifiers
-    && Option.exists(ctx, ~f=ctx =>
+    && Option.exists(ctx_opt, ~f=ctx =>
          ImplicitQuantification.reads_the_same_without_poly(
            ctx,
            ~beside=[],
@@ -72,8 +77,8 @@ let typ_to_segment =
   prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_for_view =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  typ_to_segment(~settings, Typ.as_shown(typ));
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  typ_to_segment(~settings, ~ctx?, Typ.as_shown(typ));
 
 let typ_to_segment_shown =
     (

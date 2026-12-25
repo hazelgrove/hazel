@@ -4185,13 +4185,22 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+let in_scope_everywhere = Builtins.ctx_init(Some(Int));
+
 let exp_to_segment =
-    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~ctx=in_scope_everywhere,
+      exp: Exp.t,
+    )
+    : Segment.t => {
   let exp =
     settings.show_implicit_quantifiers
       ? exp : ImplicitQuantification.strip_exp(exp);
   let exp =
     exp
+    |> Naming.exp(ctx)
     |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
@@ -4207,12 +4216,19 @@ let exp_to_segment =
 };
 
 let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~ctx=in_scope_everywhere,
+      any: Any.t,
+    )
+    : Segment.t => {
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
   let any =
     any
+    |> Naming.any(ctx)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,

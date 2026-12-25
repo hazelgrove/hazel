@@ -131,10 +131,16 @@ let view_typ =
     ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
-      (~implicit_tp as _, typ) =>
+      (~implicit_tp, typ) => {
+        /* The names in the type are read under the `poly` split off. */
+        let ctx =
+          Option.map(ctx, ~f=ctx =>
+            Option.fold(implicit_tp, ~init=ctx, ~f=Language.Typ.bind_shown)
+          );
         typ
-        |> TypToSegment.typ_to_segment_for_view(~settings)
-        |> view_segment(~globals),
+        |> TypToSegment.typ_to_segment_for_view(~settings, ~ctx?)
+        |> view_segment(~globals);
+      },
     typ,
   );
 };

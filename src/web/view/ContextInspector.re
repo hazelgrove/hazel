@@ -12,12 +12,14 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-/* [ctx]: the context that the panel shows, which [entry] is in. */
+/* [ctx]: the context that the panel shows, which [entry] is in: it
+   says what the types in it are called. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
-  let view_type =
+  let view_type = (~ctx) =>
     CodeViewable.view_typ(
       ~globals,
+      ~ctx,
       ~settings={
         secondary: AutoFormat,
         parenthesization: Defensive,
@@ -34,7 +36,6 @@ let context_entry_view =
         show_implicit_quantifiers: true,
         project_tables: false,
       },
-      ~ctx,
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
@@ -55,6 +56,7 @@ let context_entry_view =
       ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
       : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
     | Abstract
     | Called(_) => [
@@ -94,13 +96,13 @@ let context_entry_view =
             ),
           ]),
           div_c("seperator", [text("=")]),
-          view_type(body),
+          view_type(~ctx=Language.Typ.bind_shown(ctx, binder), body),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -117,7 +119,7 @@ let context_entry_view =
       [
         div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
-        view_type(typ),
+        view_type(~ctx, typ),
       ],
     )
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
@@ -132,7 +134,7 @@ let context_entry_view =
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
-        view_type(expansion_t),
+        view_type(~ctx, expansion_t),
       ],
     )
   };
