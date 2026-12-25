@@ -82,16 +82,19 @@ let starter_lessons = [
   "Probes / Task - Crop Plotter",
 ];
 
+/* The lessons are parsed when a case runs, not when this module loads: see
+   Test_TutorialText. */
 let starter_cases =
-  TutorialText.all()
-  |> List.filter(~f=(spec: Tutorial.spec) =>
-       List.mem(starter_lessons, spec.title, ~equal=String.equal)
-     )
-  |> List.map(~f=(spec: Tutorial.spec) =>
+  starter_lessons
+  |> List.map(~f=title =>
        test_case(
-         spec.title ++ " starter fails a hidden test",
+         title ++ " starter fails a hidden test",
          `Quick,
          () => {
+           let spec =
+             List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
+               String.equal(spec.title, title)
+             );
            let results = test_results_with(spec, spec.your_impl);
            check(bool, "has tests", true, results.total > 0);
            check(

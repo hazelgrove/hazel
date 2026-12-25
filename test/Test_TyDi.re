@@ -1087,8 +1087,10 @@ let fast_typing_tests = {
             let move = (dir, m) =>
               Fn.apply_n_times(
                 ~n=String.length(" = 1 in g"),
+                /* Deferred: nothing here has the timer running, without which
+                   a move takes the edit's refresh to be lost. */
                 step(
-                  ~statics_mode=Normal,
+                  ~statics_mode=Defer,
                   Perform(Move(Local(dir, ByChar))),
                 ),
                 m,
