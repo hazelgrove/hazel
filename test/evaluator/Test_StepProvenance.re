@@ -35,6 +35,7 @@ let tests = (
           TypFunAp(["a"]),
           BuiltinAp("string_length"),
           LetBind(["x"]),
+          TheoremBind(["p"]),
           CaseApply([]),
           Conditional(true),
           BinOp(Operators.Int(Operators.Plus)),
