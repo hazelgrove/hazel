@@ -2012,7 +2012,6 @@ and uexp_to_info_map =
         ~elab_syn_ty,
         ~marks=marks @ extra_arg,
         ~mark_mismatch=List.is_empty(extra_arg),
-        ~settles=List.is_empty(extra_arg),
         ~co_ctx=fn.co_ctx,
         ~probe_targets=fn.probe_targets,
         m,

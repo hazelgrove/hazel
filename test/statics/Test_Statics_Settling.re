@@ -1296,6 +1296,16 @@ let tests = (
       "Constructor None takes no argument",
     ),
     marked_once(
+      "A nullary constructor given too many types and applied is not marked for the argument",
+      "None@<Int, Int>(3)",
+      "?",
+    ),
+    marked_once(
+      "A module of a constructor's looks, given a type and applied, is no function",
+      "module M = typfun a -> 1 in M@<Int>(3)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
       "A nullary constructor in parentheses, partially applied, is marked once",
       "let x : + U = (U)(_) in 1",
       "Constructor U takes no argument",
