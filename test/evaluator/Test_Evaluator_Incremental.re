@@ -1808,6 +1808,65 @@ let test_cast_partial_application_reuse = () => {
   check(dhexp_typ, "an edit of the argument given counts", expected, r3);
 };
 
+/* Applying a cast partial application (`let g : Int -> Int = f(0, _)`) must
+ * not re-evaluate the already-evaluated DeferredAp and its captured arguments
+ * on every call (regressing 10-partial-application.hzt after an edit from 219
+ * to 245 incremental steps and re-walking captured values linearly). */
+let test_annotated_partial_application_no_reeval = () => {
+  let exp =
+    parse_exp(
+      {|let max = fun (a : Int, b : Int) -> if a > b then a else b in
+let non_negative : Int -> Int = max(0, _) in
+non_negative(5)|},
+    );
+  let edited = replace_int_lit(~from=5, ~to_=6, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (elab, eval_info) = StandaloneProgram.prepare(edited);
+  let ((result, _), incr_steps) =
+    Evaluator.evaluate_counting_work(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    );
+  check(dhexp_typ, "edited result", parse_exp("6"), result);
+  check(
+    bool,
+    Printf.sprintf(
+      "incremental steps (%d) should not exceed dev's 219",
+      incr_steps,
+    ),
+    true,
+    incr_steps <= 219,
+  );
+  let edited_captured = replace_int_lit(~from=0, ~to_=10, exp);
+  let (expected, _, _) = eval_incr(edited_captured);
+  let (r3, _, _) = eval_incr(~prev, edited_captured);
+  check(dhexp_typ, "editing captured arg still propagates", expected, r3);
+  /* The cast overhead on a partial application must not grow with the size
+     of its captured arguments. */
+  let call_steps = (~annot, ~n) => {
+    let xs = String.concat(~sep=", ", List.init(n, ~f=Int.to_string));
+    let src =
+      Printf.sprintf(
+        "let f = fun (xs : [Int], y : Int) -> y in let g%s = f([%s], _) in g(1) + g(2)",
+        annot,
+        xs,
+      );
+    let (elab, eval_info) = StandaloneProgram.prepare(parse_exp(src));
+    Evaluator.evaluate_counting_work(~eval_info, ~env=Builtins.env_init, elab)
+    |> snd;
+  };
+  let overhead = n =>
+    call_steps(~annot=" : Int -> Int", ~n) - call_steps(~annot="", ~n);
+  check(
+    int,
+    "cast overhead is independent of captured list size",
+    overhead(2),
+    overhead(20),
+  );
+};
+
 /* So is a constructor that is bound to a name, at type arguments or not. */
 let test_cast_constructor_reuse = () =>
   List.iter(
@@ -3480,6 +3539,11 @@ let tests = (
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
+    ),
+    test_case(
+      "Calling an annotated partial application does not re-evaluate it",
+      `Quick,
+      test_annotated_partial_application_no_reeval,
     ),
     test_case(
       "What uses a constructor bound to a name is reused",
