@@ -722,6 +722,9 @@ let through_unknown_ways_before = [
   "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
   "let m = (if true then ($ : ?) else (0 : ?)) in ",
   "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => (0 : ?) end in ",
+  /* beside a member that is left out */
+  "let q = { module I = $; let k = 3 } in let r : { module I : ? } = q in let m = r.I in ",
+  "let r : { module I : ? } = { let k = 3; module I = $ } in let m = r.I in ",
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [
@@ -809,11 +812,11 @@ let without_hole = ({ before, after, use, _ }) =>
   );
 
 /* What a program without errors evaluates to and steps to, which is the same. */
-let result_of = (program: string): option(string) => {
+let result_of = (~although_marked=false, program: string): option(string) => {
   let source = parse_exp(program);
   switch (errors(source)) {
-  | [_, ..._] => None
-  | [] =>
+  | [_, ..._] when !although_marked => None
+  | _ =>
     let exp = elaborate(source);
     let evaluated = printed_with_ascriptions(evaluate(exp));
     switch (full_small_step_reduction(exp)) {
@@ -880,28 +883,41 @@ let filled_gives_the_same = drawn => {
 /* A hole that an item binds can still bind any member, as an item in the place of a
    hole item can: a program gives the same with either. */
 let holes_in_items = [
-  "let ? = 20",
-  "let (?, _) = (20, 1)",
-  "module ? = { let z = 20 }",
-  "type (?) = Int",
-  "type ?(a) = Int",
+  ("let ? = 20", `Unmarked),
+  ("let (?, _) = (20, 1)", `Unmarked),
+  ("module ? = { let z = 20 }", `Unmarked),
+  ("type (?) = Int", `Unmarked),
+  /* What has parameters is to have a name, and runs without one. */
+  ("type ?(a) = Int", `Marked),
 ];
 let binds_a_hole_as_a_hole_item = drawn => {
   let program = with_hole_filled(drawn, "?");
   let result = result_of(program);
   List.iter(
     holes_in_items,
-    ~f=item => {
+    ~f=((item, marked)) => {
       let bound = with_hole_filled(drawn, item);
       if (Option.is_some(result)) {
         incr(laws_said);
       };
-      check(
-        option(string),
-        program ++ ", and " ++ bound,
-        result,
-        result_of(bound),
-      );
+      switch (result, marked) {
+      /* The question is wrong, which its other marks do not say. */
+      | (None, `Marked) => ()
+      | (_, `Marked | `Unmarked) =>
+        check(
+          option(string),
+          program ++ ", and " ++ bound,
+          result,
+          result_of(
+            ~although_marked=
+              switch (marked) {
+              | `Marked => true
+              | `Unmarked => false
+              },
+            bound,
+          ),
+        )
+      };
     },
   );
   true;
@@ -1155,6 +1171,200 @@ let prints_as_it_reads = ((ds, ds', in_module)) => {
   true;
 };
 
+/* A module with members that its signature does not list, the signature, and the
+   module that has only those listed. The members left out are used by others, in
+   values and in types, and some modules in it have them as well. */
+type wide = {
+  signature: string,
+  wide: string,
+  exact: string,
+};
+
+let gen_wide: Gen.t(wide) = {
+  open Gen;
+  /* Of a scope's values: the text, the type and what it is. Of its types: the
+     name and the type. */
+  let gen_value = values => {
+    let* (ty, v) = oneof_list([(Int, "1"), (Int, "2"), (Bool, "true")]);
+    oneof_weighted(
+      [(1, return((v, ty, v)))]
+      @ (List.is_empty(values) ? [] : [(3, oneof_list(values))]),
+    );
+  };
+  let in_braces = items =>
+    switch (List.filter_opt(items)) {
+    /* `{ }` has a hole. */
+    | [] => "{}"
+    | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
+    };
+  let rec gen_module = (~depth, values, types) => {
+    let* n = int_range(1, 5);
+    /* One at least is left out. */
+    let* left_out_at = int_bound(n - 1);
+    let rec go = (i, values, types, own) =>
+      if (i == n) {
+        return(List.rev(own));
+      } else {
+        let name = kind => kind ++ Int.to_string(depth) ++ Int.to_string(i);
+        let* is_left_out = i == left_out_at ? return(true) : bool;
+        let listed = text => is_left_out ? None : Some(text);
+        let* kind =
+          oneof_weighted([
+            (4, return(`Value)),
+            (2, return(`Type)),
+            (depth > 0 ? 2 : 0, return(`Module)),
+            /* A name bound again: the last counts. */
+            (1, return(`Twice)),
+          ]);
+        switch (kind) {
+        | (`Value | `Twice) as kind =>
+          let x = name("x");
+          let* (text, ty, v) = gen_value(values);
+          /* At a type in scope that is the value's, if there is one. */
+          let* at =
+            oneof_list([
+              "",
+              ...List.filter_map(types, ~f=((name, ty')) =>
+                   Poly.equal(ty, ty') ? Some(" : " ++ name) : None
+                 ),
+            ]);
+          let before =
+            switch (kind) {
+            | `Twice => "let " ++ x ++ " = (3, true); "
+            | `Value => ""
+            };
+          go(
+            i + 1,
+            [(x, ty, v), ...values],
+            types,
+            [
+              (
+                listed("let " ++ x ++ " : " ++ ty_text(ty)),
+                Some(before ++ "let " ++ x ++ at ++ " = " ++ text),
+                listed("let " ++ x ++ " = " ++ v),
+              ),
+              ...own,
+            ],
+          );
+        | `Type =>
+          let t = name("T");
+          let* ty = oneof_list([Int, Bool]);
+          let text = "type " ++ t ++ " = " ++ ty_text(ty);
+          go(
+            i + 1,
+            values,
+            [(t, ty), ...types],
+            [(listed(text), Some(text), listed(text)), ...own],
+          );
+        | `Module =>
+          let m = name("M");
+          let* (inner: wide) = gen_module(~depth=depth - 1, values, types);
+          go(
+            i + 1,
+            values,
+            types,
+            [
+              (
+                listed("module " ++ m ++ " : " ++ inner.signature),
+                Some("module " ++ m ++ " = " ++ inner.wide),
+                listed("module " ++ m ++ " = " ++ inner.exact),
+              ),
+              ...own,
+            ],
+          );
+        };
+      };
+    let+ items = go(0, values, types, []);
+    {
+      signature: in_braces(List.map(items, ~f=((s, _, _)) => s)),
+      wide: in_braces(List.map(items, ~f=((_, w, _)) => w)),
+      exact: in_braces(List.map(items, ~f=((_, _, e)) => e)),
+    };
+  };
+  gen_module(~depth=1, [], []);
+};
+
+/* Programs with a module `$` that is written out, where `S` is expected. */
+let literal_at = [
+  "let r : S = $ in r",
+  "module R : S = $ in R",
+  "($ : S)",
+  "let r : S = (($)) in r",
+  "(fun (m : S) -> m)($)",
+  "let r : [S] = [$, $] in r",
+  "let r : S = if false then $ else $ in r",
+  "let f : Int -> S = fun n -> $ in f(0)",
+  "let r : (S, Int) = ($, 1) in r",
+  "let r : S = (let k = 1 in $) in r",
+];
+/* With a variable `w` for the module, at which `S` is written, */
+let written_at = [
+  "let r : S = w in r",
+  "module R : S = w in R",
+  "(w : S)",
+  "let r : S = ((w)) in r",
+  "(fun (m : S) -> m)((w : S))",
+  "let r : [S] = [(w : S)] in r",
+  "module P = { module I = w } in let r : S = P.I in r",
+  "let f = fun (n : Int) -> w in (f(0) : S)",
+  "let p = { module I = w } in let r : { module I : S } = p in r.I",
+  "module R : { module I : S } = { module I = w } in R.I",
+];
+/* and at which it is not. */
+let not_written_at = [
+  "(fun (m : S) -> m)(w)",
+  "let r : [S] = [w] in r",
+  "let r : S = if true then w else w in r",
+  "let f : Int -> S = fun n -> w in f(0)",
+  "let r : (S, Int) = (w, 1) in r",
+  "(fun (m : { module I : S }) -> m)({ module I = w })",
+];
+
+let gen_wide_use = {
+  open Gen;
+  let* wide = gen_wide;
+  let* by_name = bool;
+  let use = (program, m) => {
+    let program = String.substr_replace_all(program, ~pattern="$", ~with_=m);
+    by_name
+      ? "type S = " ++ wide.signature ++ " in " ++ program
+      : String.substr_replace_all(
+          program,
+          ~pattern="S",
+          ~with_=wide.signature,
+        );
+  };
+  let bound = (program, m) => use("let w = $ in " ++ program, m);
+  let* literal = oneof_list(literal_at);
+  let* written = oneof_list(written_at);
+  let+ not_written = oneof_list(not_written_at);
+  (wide, use(literal), bound(written), bound(not_written));
+};
+
+let members_left_out = ((wide, literal, written, not_written)) => {
+  List.iter(
+    [literal, written],
+    ~f=program => {
+      let expected = result_of(program(wide.exact));
+      check(bool, program(wide.exact), true, Option.is_some(expected));
+      incr(laws_said);
+      check(
+        option(string),
+        program(wide.wide) ++ ", and " ++ program(wide.exact),
+        expected,
+        result_of(program(wide.wide)),
+      );
+    },
+  );
+  check(
+    bool,
+    "an error in " ++ not_written(wide.wide),
+    true,
+    !List.is_empty(errors(parse_exp(not_written(wide.wide)))),
+  );
+  true;
+};
+
 /* A law of which at least [enough] of what it draws has to say something. */
 let law = (~count, ~enough, ~print, name, gen, holds) => {
   let (name, speed, run) =
@@ -1316,6 +1526,23 @@ let tests = (
         Gen.bool,
       ),
       prints_as_it_reads,
+    ),
+    law(
+      "Members that a signature leaves out change nothing, and are an error where it is not written",
+      ~count=150,
+      ~enough=300,
+      ~print=
+        ((wide, literal, written, not_written)) =>
+          String.concat(
+            ~sep="\n",
+            [
+              literal(wide.wide),
+              written(wide.wide),
+              not_written(wide.wide),
+            ],
+          ),
+      gen_wide_use,
+      members_left_out,
     ),
     law(
       "A module without a hole gives through ? what it gives directly",

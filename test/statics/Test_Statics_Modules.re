@@ -1501,24 +1501,6 @@ let test_sig_lowercase_nested =
 
 /* ===== SIGNATURE MISMATCH MARKS ===== */
 
-let test_extra_member_mark =
-  has_mark_test(
-    "Extra member is reported as an extra member",
-    {|let m : { let x : Int } = { let x = 1; let y = 2 } in m|},
-    fun
-    | Language.Mark.ModuleExtraMembers(["y"]) => true
-    | _ => false,
-  );
-
-let test_extra_type_member_mark =
-  has_mark_test(
-    "Extra type member is reported as an extra member",
-    {|let m : { let x : Int } = { type T = Int; let x = 1 } in m|},
-    fun
-    | Language.Mark.ModuleExtraMembers(["T"]) => true
-    | _ => false,
-  );
-
 let test_missing_member_mark =
   has_mark_test(
     "Missing member is reported as a missing member",
@@ -1530,7 +1512,7 @@ let test_missing_member_mark =
 
 /* A member whose pattern takes no type from the signature, like a
    constructor pattern's, is checked only by the module as a whole: its
-   mismatch is reported there beside any missing or extra members. */
+   mismatch is reported there beside any missing members. */
 let mismatch_beside_test = (name, source, other: Language.Mark.t => bool) =>
   Alcotest.test_case(
     name,
@@ -1557,11 +1539,11 @@ let mismatch_beside_test = (name, source, other: Language.Mark.t => bool) =>
   );
 
 let test_unchecked_member_mismatch_beside_extra =
-  mismatch_beside_test(
-    "A constructor-pattern member that does not fit is reported beside an extra member",
+  has_mark_test(
+    "A constructor-pattern member that does not fit is reported though an extra member is left out",
     {|type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true|},
     fun
-    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | Language.Mark.ExpectationMismatch(_) => true
     | _ => false,
   );
 
@@ -1575,35 +1557,20 @@ let test_unchecked_member_mismatch_beside_missing =
   );
 
 let test_conflicting_list_member_mismatch_beside_extra =
-  mismatch_beside_test(
-    "A list-pattern member the signature types differently is reported beside an extra member",
+  has_mark_test(
+    "A list-pattern member the signature types differently is reported though an extra member is left out",
     {|let m : { let a : Int; let b : Bool } = { let [a, b] = [1, 2]; let z = 3 } in m.b && true|},
     fun
-    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | Language.Mark.ExpectationMismatch(_) => true
     | _ => false,
   );
 
 let test_unchecked_member_fits_beside_extra =
-  Alcotest.test_case(
-    "A constructor-pattern member that fits leaves only the extra member reported",
-    `Quick,
-    ()
-    /* A node is listed once per id it has, so marks repeat. */
-    =>
-      Alcotest.(check(list(string)))(
-        "only the extra-member mark",
-        [Language.Mark.show(ModuleExtraMembers(["z"]))],
-        List.dedup_and_sort(
-          ~compare=String.compare,
-          List.map(
-            ~f=Language.Mark.show,
-            marks_of(
-              {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x && true|},
-            ),
-          ),
-        ),
-      )
-    );
+  fully_consistent_typecheck(
+    "A constructor-pattern member that fits beside an extra member leaves nothing marked",
+    {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x|},
+    Some(bool()),
+  );
 
 let test_type_member_mismatch_mark =
   has_mark_test(
@@ -1789,27 +1756,34 @@ let test_modules_and_labeled_tuples_are_distinct =
     )
   );
 
-/* ===== EXTRA MEMBERS ARE AN ERROR ===== */
-let test_extra_member_rejected =
-  inconsistent_typecheck(
-    "Extra module member is rejected by an exact signature",
+/* ===== MEMBERS THAT A SIGNATURE DOES NOT LIST ===== */
+let test_width_empty_sig =
+  fully_consistent_typecheck(
+    "An empty signature leaves out all members",
     {|let annotated : {} = { let x = 1 } in annotated|},
+    Some(sig_([])),
   );
 
-let test_sig_too_narrow_rejected =
-  inconsistent_typecheck(
-    "Signature narrower than module is rejected",
+let test_width_narrower_sig =
+  fully_consistent_typecheck(
+    "A signature with fewer members than the module leaves out the rest",
     {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|},
+    Some(sig_([val_("x", int()), val_("y", bool())])),
   );
 
-/* Known bug (#2544): a hole-named member should match `y`. */
+let test_width_extra_type_member =
+  fully_consistent_typecheck(
+    "A type member is left out, and a member it types is kept",
+    {|let m : { let x : Int } = { type T = Int; let x : T = 1 } in m|},
+    Some(sig_([val_("x", int())])),
+  );
+
+/* Known bug (#2544): a hole-named member should match `y`, which is left out. */
 let test_hole_named_member_matches_any =
-  single_mark_test(
-    "A signature member named by a hole does not yet match a module member",
-    {|let m : { let ? : ? } = { let y = 1 } in m|},
-    fun
-    | Language.Mark.ModuleExtraMembers(["y"]) => true
-    | _ => false,
+  fully_consistent_typecheck(
+    "A signature member named by a hole gives a module member no error",
+    {|let m : { let ? : ? } = { let y = 1 } in 0|},
+    Some(int()),
   );
 
 /* A hole-typed member is still a required member */
@@ -3260,7 +3234,7 @@ let test_outer_alias_member_keeps_its_name =
       Alcotest.check(
         Alcotest.option(testable_typ),
         "body type, its names replaced by what they mean",
-        Some(expected_typ(sig_([type_("T", int()), val_("x", bool())]))),
+        Some(expected_typ(sig_([val_("x", bool())]))),
         body_ty,
       );
     },
@@ -4587,11 +4561,10 @@ let test_module_sig_names_type_in_scope =
   );
 
 /* The signature's [T] is the outer one, Int, not the module's own [T],
-   Bool, so [x] matches it: only the item the signature does not declare
-   is reported, on the two nodes that report it with no outer [T] either. */
+   Bool, so [x] matches it. */
 let test_sig_annotation_not_captured_by_module_item =
   reports_errors(
-    1,
+    0,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
@@ -4610,17 +4583,16 @@ let test_module_sig_of_variable_checked =
     {|type T = Int in let m = { let x = true } in module M : { let x : T } = m in M.x + 1|},
   );
 
-/* Of the two below, the module's own type is reported, at its name. */
 let test_module_sig_not_captured_by_own_type =
   reports_errors(
-    1,
+    0,
     "A module's signature does not name the module's own type",
     {|type T = Int in module M : { let x : T } = { type T = Bool; let x = 1 } in M.x + 1|},
   );
 
 let test_module_sig_checked_beside_own_type =
   reports_errors(
-    2,
+    1,
     "A module's member is checked at the type its signature names, not at the module's own",
     {|type T = Int in module M : { let x : T } = { type T = Bool; let x = true } in M.x + 1|},
   );
@@ -5375,8 +5347,6 @@ let tests = (
     test_sig_module_member_binder_type,
     test_sig_lowercase_nested,
     /* Signature mismatch marks */
-    test_extra_member_mark,
-    test_extra_type_member_mark,
     test_missing_member_mark,
     test_unchecked_member_mismatch_beside_extra,
     test_unchecked_member_mismatch_beside_missing,
@@ -5451,9 +5421,10 @@ let tests = (
     test_error_sequential_type,
     /* Signatures are distinct from labeled tuple types */
     test_modules_and_labeled_tuples_are_distinct,
-    /* Extra members are an error */
-    test_extra_member_rejected,
-    test_sig_too_narrow_rejected,
+    /* Members that a signature does not list */
+    test_width_empty_sig,
+    test_width_narrower_sig,
+    test_width_extra_type_member,
     test_label_mismatch_hole,
     test_hole_named_member_matches_any,
     /* Module keyword tests */

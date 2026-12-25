@@ -2568,6 +2568,102 @@ let check_added_probe = (src, ()) => {
   );
 };
 
+/* [exp] with the `let` items of these names left out of its signatures and, unless
+   it is one of those only, its modules, and every other id kept, as an edit does. */
+let without_items =
+    (~signatures_only, names: list(string), exp: Exp.t): Exp.t => {
+  let is_kept = name => !List.mem(names, name, ~equal=String.equal);
+  TermBase.Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Module(items) when !signatures_only =>
+          continue({
+            ...e,
+            term:
+              Module(
+                List.filter(items, ~f=item =>
+                  List.for_all(Mod.labels(item), ~f=is_kept)
+                ),
+              ),
+          })
+        | _ => continue(e)
+        },
+    ~f_typ=
+      (continue, ty) =>
+        switch (ty.term) {
+        | Sig(Open(items)) =>
+          continue({
+            ...ty,
+            term:
+              Sig(
+                Open(
+                  List.filter(items, ~f=item =>
+                    switch (Sig.member_of_item(item)) {
+                    | Some(Val(name, _)) => is_kept(name)
+                    | Some(TypeManifest(_))
+                    | None => true
+                    }
+                  ),
+                ),
+              ),
+          })
+        | _ => continue(ty)
+        },
+    exp,
+  );
+};
+
+/* The value of a program, and after an edit, each way: from nothing, and from
+   what the run before the edit has left. */
+let test_members_left_out = (~signatures_only=false, name, ~items, program) =>
+  test_case(
+    "An edit of members that a signature leaves out: " ++ name,
+    `Quick,
+    () => {
+      let with_items = parse_exp(program);
+      let without = without_items(~signatures_only, items, with_items);
+      check(bool, "edited", false, Exp.fast_equal(with_items, without));
+      List.iter(
+        [(with_items, without), (without, with_items)],
+        ~f=((before, after)) => {
+          let (afresh, _, _) = eval_incr(after);
+          let (_, _, prev) = eval_incr(before);
+          let (again, _, _) = eval_incr(~prev, after);
+          check(
+            string,
+            program,
+            printed_with_ascriptions(afresh),
+            printed_with_ascriptions(again),
+          );
+        },
+      );
+    },
+  );
+let members_left_out = [
+  test_members_left_out(
+    "of a module written out",
+    ~items=["h"],
+    "module M : { let x : Int } = { let h = 1; let x = 2 } in (M, M.x + 1)",
+  ),
+  test_members_left_out(
+    "of a variable",
+    ~items=["h"],
+    "let m = { let h = 1; let x = 2 } in let a : { let x : Int } = m in (m, a, a.x + 1)",
+  ),
+  test_members_left_out(
+    "of a module inside",
+    ~items=["h"],
+    "let m = { module I = { let h = 1; let x = 2 } } in (m : { module I : { let x : Int } }).I",
+  ),
+  test_members_left_out(
+    "of the signature",
+    ~signatures_only=true,
+    ~items=["k"],
+    "module M : { let k : Int; let x : Int } = { let k = 1; let x = 2 } in (M, M.x)",
+  ),
+];
+
 let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
@@ -2919,5 +3015,6 @@ let tests = (
       `Quick,
       check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
-  ],
+  ]
+  @ members_left_out,
 );

@@ -43,15 +43,51 @@ The items of a signature are `let x : typ`, `type T = typ` and
 member without a type has type `?`. A signature declares a name once; values and
 modules share their names, and types have names of their own.
 
-A module that is checked against a signature has exactly the members that the
-signature declares:
+A module that is checked against a signature has the members that the signature
+declares:
 
 - Each value has the declared type, and each type member the declared definition.
   An error in a member is shown at its definition.
-- A missing member is an error at the module, an extra one at its name. There is
-  no subtyping: to leave members out, write a signature without them.
+- A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
+
+### Members a signature does not list
+
+A module may have more members than the signature in two cases. The others are then
+left out, values and types alike:
+
+1. **A module that is written out**, wherever it is checked: nothing else can use
+   them.
+2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
+   `module M : S = m`, the last two also as items.
+
+```
+let a : { let x : Int } = { let h = 1; let x = h } in a.x                 -- 1
+let a : { let x : Int } = { let h = 1; let x = h } in a.h                 -- error: no member h
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
+let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x               -- 2
+let m = { let h = 1; let x = 2 } in
+let f = fun (m : { let x : Int }) -> m.x in f(m)                          -- error at m
+```
+
+Everywhere else the members are exactly the signature's. There is no subtyping, so
+no member is dropped unseen: the error says to write the signature at the module.
+
+- The module's own body can use a member that is left out, and errors in it still
+  show. The type of a member that is kept may mention a type that is left out.
+- Signatures inside `S` do the same for the modules inside `m`, but not through a
+  tuple, a list or a recursive type.
+- A module inside one that is written out may have a wider signature of its own, as
+  `I` in `f({ module I : { let h : Int; let x : Int } = m; let y = I.h })`. The items
+  after it can use all its members, and the signature that is expected of the module
+  around it leaves out the others. It does not matter where that signature is written.
+- Nothing is said of the members that are kept: a hole in a module that is one of
+  them may still become any member of it, as before.
+- The signature is written at the expression itself, through parentheses only. In
+  `let a : S = if c then m else n`, `let a : S = (let k = 1 in m)` and
+  `let (a : S, b) = (m, 1)` it is not written at `m`: write `(m : S)` there.
+- A hole item in the signature could declare any member, so with one all are kept.
 
 ## Paths
 
@@ -136,7 +172,6 @@ change the result.
 - **Second names.** After `module N = M`, `N.T` and `M.T` are one type because both
   definitions are visible, not because `N` is known to be `M`. Hidden types will need
   that.
-- **Leaving out extra members** by an annotation.
 - `open` and `include` (issues #2260, #2261).
 
 ## For developers

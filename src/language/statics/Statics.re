@@ -95,6 +95,9 @@ type let_binding = {
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
   is_rec: bool,
+  /* Whether the definition was checked against what a signature around it
+     expects. */
+  is_checked: bool,
 };
 
 /* A binding completed once its scope is analyzed: see `let_finish`. */
@@ -380,6 +383,9 @@ and uexp_to_info_map =
          a definition than the final one (see Let). Leaving this out is always
          right, and only costs time. */
       ~only_type=false,
+      /* Whether ana is written at UEXP, as S is in `(UEXP : S)`. Then a module
+         may have more members than S (ModuleHelpers.at_written_signature). */
+      ~ana_written=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       /* What the let that [uexp] is the definition of quantifies it over, and
@@ -396,6 +402,7 @@ and uexp_to_info_map =
   let go =
     uexp_to_info_map_core(
       ~is_in_filter,
+      ~ana_written,
       ~only_type,
       ~ancestors,
       ~probe_ids,
@@ -458,6 +465,7 @@ and uexp_to_info_map_core =
     (
       ~ctx: Ctx.t,
       ~ana=syn,
+      ~ana_written=false,
       ~is_in_filter=false,
       ~is_ap_head=false,
       ~only_type: bool,
@@ -497,10 +505,25 @@ and uexp_to_info_map_core =
         ~refined_by_ana=false,
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
+        /* Whether members that ana does not list are left out. */
+        ~leaves_out=ana_written,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
+    let coerced =
+      leaves_out && Option.is_none(met)
+        ? ModuleHelpers.at_written_signature(ctx, ~ana, elab_syn_ty) : None;
+    let (elab_term, elab_syn_ty, syn_ty, met) =
+      switch (coerced) {
+      | Some(kept) => (
+          ModuleHelpers.leave_out(ctx, ~kept, elab_term, elab_syn_ty),
+          kept,
+          kept,
+          Typ.meet(ctx, ana, kept),
+        )
+      | None => (elab_term, elab_syn_ty, syn_ty, met)
+      };
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
     let marks =
@@ -575,6 +598,11 @@ and uexp_to_info_map_core =
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
+  /* Whether [add] finds that an expression of type [ty] fits ana. */
+  let fits = (~leaves_out=ana_written, ty) =>
+    Typ.is_consistent(ctx, ana, ty)
+    || leaves_out
+    && Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, ty));
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -587,6 +615,7 @@ and uexp_to_info_map_core =
         ~is_in_filter=is_in_filter,
         ~is_ap_head=false,
         ~only_type=only_type,
+        ~ana_written=false,
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
         ~scope=scope,
@@ -601,6 +630,7 @@ and uexp_to_info_map_core =
       ~is_in_filter,
       ~is_ap_head,
       ~only_type,
+      ~ana_written,
       ~ancestors,
       ~probe_ids,
       ~own_tvars,
@@ -668,7 +698,15 @@ and uexp_to_info_map_core =
         m,
       )
       : (let_binding, Map.t) => {
-    let go = go(~ancestors);
+    let is_ascribed =
+      switch (Pat.strip_wrappers(p).term) {
+      | Asc(_) => true
+      /* No other pattern is a type written at the definition as a whole. */
+      | _ => false
+      };
+    /* A signature that is written at a module is written at those in it. */
+    let around_is_written = ana_written && Option.is_some(ana_pat);
+    let go = go(~ancestors, ~ana_written=is_ascribed || around_is_written);
     /* `let x : a -> a = …` quantifies the annotation over `a`, and
        `let f = fun (x : a) -> …` the definition. */
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
@@ -707,6 +745,22 @@ and uexp_to_info_map_core =
       };
     let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
     let p_syn_ty = Typ.leave_scope(~inner=p_syn.ctx, ~outer=ctx, p_syn.ty);
+    /* A module in one that is written out may itself be ascribed a signature with
+       more members than the one around expects of it. It has them in the body
+       around it, which leaves them out. */
+    let ana_pat =
+      Option.filter(ana_pat, ~f=expected =>
+        !is_ascribed
+        || Typ.is_consistent(ctx, expected, p_syn_ty)
+        || Option.is_none(
+             ModuleHelpers.at_written_signature(
+               ~is_inside=true,
+               ctx,
+               ~ana=expected,
+               p_syn_ty,
+             ),
+           )
+      );
     let def_ana =
       switch (ana_pat) {
       | None => p_syn_ty
@@ -971,6 +1025,7 @@ and uexp_to_info_map_core =
         ty_p,
         ctx_scope: p_scope.ctx,
         is_rec,
+        is_checked: Option.is_some(ana_pat),
       },
       m,
     );
@@ -1347,7 +1402,8 @@ and uexp_to_info_map_core =
           m,
         );
       let scope = ImplicitQuantification.annotate(ctx, t2, e);
-      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, ~scope, e, m);
+      let (e, e_elab, m) =
+        go(~ana=t_ty, ~ana_written=true, ~ctx=t.ctx, ~scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
@@ -1355,7 +1411,7 @@ and uexp_to_info_map_core =
          on the part of the written type that does not fit. Whether it fits
          is decided on the desugared type, which meets at least as much as
          the written one, so a misfit always has a written part. */
-      let misfit = !Typ.is_consistent(ctx, ana, t_ty);
+      let misfit = !fits(t_ty);
       let (marked_in_type, m) =
         misfit
           ? MisfitAscription.mark(ctx, ~ann=t.user_term, ~ana, m)
@@ -1674,7 +1730,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1685,7 +1741,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -3047,7 +3103,16 @@ and uexp_to_info_map_core =
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
       let (body, body_elab, m) =
-        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
+        go(
+          ~ctx=ctx_body,
+          ~ana=mode_body,
+          /* What stands under an added `typfun` is written at the signature. */
+          ~ana_written=
+            ana_written && ImplicitQuantification.is_implicit_tpat(utpat),
+          ~chain,
+          body,
+          m,
+        );
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
@@ -3494,15 +3559,11 @@ and uexp_to_info_map_core =
         )
       };
     | Module(items) =>
-      let ana_items =
-        Typ.head_sig(ctx, ana)
-        |> Option.map(~f=s => ClosedSig.items(Sig.closed(s)));
-      /* What the signature expects of each member, read on its own. */
-      let expected =
-        Typ.as_sig(ctx, ana)
-        |> Option.value_map(~default=[], ~f=items =>
-             Sig.members(ClosedSig.items(items))
-           );
+      /* What the signature expects of each member, read on its own, so missing
+         items assumed for a hole carry their resolved types rather than leaves
+         that the module's own items could rebind. */
+      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
+      let expected = Option.value_map(ana_items, ~default=[], ~f=Sig.members);
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
@@ -3586,12 +3647,14 @@ and uexp_to_info_map_core =
             ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
             expectation,
           );
-        let checked =
-          Option.value_map(
-            expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-            List.map(~f=Mod.label(item), e.names)
-          );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let checked =
+          expectation
+          |> Option.filter(~f=_ => b.is_checked)
+          |> Option.value_map(
+               ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
+               List.map(~f=Mod.label(item), e.names)
+             );
         let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -3990,25 +4053,30 @@ and uexp_to_info_map_core =
       let have_items = ModuleHelpers.exports(c.members);
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
-      /* [syn_items] are the members with what is marked in one, or not known of
-         one, as the signature has it. */
-      let (syn_items, marks, fits_without_marked, m) =
+      /* [kept_items] are the members that the signature leaves the module, and
+         [syn_items] those with what is marked in one, or not known of one, as
+         the signature has it. */
+      let (kept_items, syn_items, marks, fits_without_marked) =
         switch (ana_items) {
-        | None => (have_items, [], false, m)
+        | None => (have_items, have_items, [], false)
         | Some(ana_items) =>
+          /* Nothing else can use the other members of a module that is written
+             out here. */
+          let listed_items =
+            ModuleHelpers.without_extra_members(~ana_items, have_items);
           /* A hole among the items may bind the missing members: assume
              them. */
-          let (have_items, missing_marks) =
-            switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
-            | [] => (have_items, [])
+          let (assumed_items, missing_marks) =
+            switch (ModuleHelpers.missing_items(~ana_items, listed_items)) {
+            | [] => (listed_items, [])
             | missing when Mod.has_hole_item(items) => (
-                have_items @ missing,
+                listed_items @ missing,
                 [],
               )
             | missing =>
               let ms = Sig.members(missing);
               (
-                have_items,
+                listed_items,
                 [
                   Mark.ModuleMissingMembers(
                     Sig.value_names(ms) @ Sig.type_names(ms),
@@ -4016,41 +4084,52 @@ and uexp_to_info_map_core =
                 ],
               );
             };
-          let (extra_marks, m) =
-            ModuleHelpers.mark_extra_members(
-              items,
-              ModuleHelpers.extra_members(~ana_items, have_items),
-              m,
-            );
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected,
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
-              have_items,
+              assumed_items,
             );
-          /* The module with its marked members put right: the extra ones
-             left out and the missing ones as the signature declares them. */
-          let without_marked =
-            ModuleHelpers.declared_items(~ana_items, sealed)
-            @ ModuleHelpers.missing_items(~ana_items, sealed);
+          /* The module with the missing members as the signature declares
+             them. */
+          let with_missing =
+            sealed @ ModuleHelpers.missing_items(~ana_items, sealed);
+          /* A cast that leaves out members leaves out the holes too, so it is to
+             the members assumed as well. */
+          let kept_items =
+            phys_equal(listed_items, have_items) ? have_items : assumed_items;
           (
+            kept_items,
             sealed,
-            missing_marks @ extra_marks,
-            Typ.is_consistent(ctx, ana, as_sig(without_marked)),
-            m,
+            missing_marks,
+            fits(~leaves_out=true, as_sig(with_missing)),
           );
         };
+      let elab = Module(c.items) |> rewrap;
+      let kept_ty = as_sig(kept_items);
       add(
-        ~elab_term=Module(c.items) |> rewrap,
+        /* The cast leaves out the members as the program runs. */
+        ~elab_term=
+          phys_equal(kept_items, have_items)
+            ? elab
+            : ModuleHelpers.leave_out(
+                ctx,
+                ~kept=kept_ty,
+                elab,
+                as_sig(have_items),
+              ),
         /* Each member is typed outside the module (see [export]). */
-        ~elab_syn_ty=as_sig(have_items),
+        ~elab_syn_ty=kept_ty,
         ~syn_ty=as_sig(syn_items),
         ~marks,
         /* What is marked in it, or a hole that may be what it lacks, may be all
            that keeps it from fitting. */
         ~mark_mismatch=!fits_without_marked,
+        /* Those of a module in it that is ascribed more than ana lists, too
+           (let_binding). */
+        ~leaves_out=true,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
         m,

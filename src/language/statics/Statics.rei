@@ -6,6 +6,7 @@ let uexp_to_info_map:
     ~is_in_filter: bool=?,
     ~is_ap_head: bool=?,
     ~only_type: bool=?,
+    ~ana_written: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     /* For ImplicitQuantification.wrap_exp: what the `let` that the term

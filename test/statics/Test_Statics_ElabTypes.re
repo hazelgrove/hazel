@@ -97,6 +97,30 @@ and element = (ty: found): found =>
   | _ => None
   };
 
+/* What a value of type [from] is of after a cast to [ty]. A cast that only leaves
+   members out of a module says nothing of the others (ModuleHelpers.leave_out),
+   and they are of the types they were. */
+let rec after_cast = (~from: found, ty: Typ.t): Typ.t =>
+  switch (ty.term, Option.map(from, ~f=head)) {
+  | (Sig(s), Some(Sig(from))) =>
+    let from = Typ.sig_members(from);
+    let items =
+      List.map(Typ.resolved_items(s), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(Val(x, ty)) =>
+          let from = Sig.find_value(from, x);
+          let ty =
+            Typ.is_syn_switch(ty)
+              ? Option.value(from, ~default=ty) : after_cast(~from, ty);
+          Sig.map_typ(_ => ty, item);
+        | Some(TypeManifest(_))
+        | None => item
+        }
+      );
+    Sig(Closed(ClosedSig.of_items(items))) |> temp;
+  | _ => ty
+  };
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -124,8 +148,8 @@ let rec type_of =
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(e, ty) =>
-      ignore(go(e));
-      Some(ty);
+      let from = go(e);
+      Some(after_cast(~from, ty));
     | Parens(e)
     | Projector(_, e) => go(e)
     | Tuple(entries) =>
@@ -1282,6 +1306,39 @@ let labels_of_the_type_only =
     )
   );
 
+/* A module is cast where members are left out. */
+let members_left_out =
+  Alcotest.(
+    test_case(
+      "a module with members that its signature does not list", `Quick, () =>
+      List.iter(
+        [
+          "let a : { let x : Int } = { type T = Int; let h = 1; let x : T = h } in a.x",
+          "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = 2 }; let y = 3 } in A",
+          "(fun (m : { let x : Int }) -> m)({ let h = 1; let x = 2 })",
+          "let w = { let h = 1; let x = 2 } in let a : { let x : Int } = w in (w : { let h : Int })",
+          "let w = { module I = { let h = 1; let x = 2 } } in ((w) : { module I : { let x : Int } })",
+          "let w = { let h = 1; let x = 2 } in module A : { module I : { let x : Int } } = { module I = w } in A",
+          "let m = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in let a : { module P : ? } = m in a.P",
+          "let a : { module P : { let x : Int } } = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in a.P",
+          "(fun (a : { module I : { let x : Int } }) -> a)({ module I : { let h : Int; let x : Int } = { let h = 1; let x = 2 } })",
+          "let a : { let empty : [Int] } = { let empty = []; let h = 1 } in a",
+          /* With an error, */
+          "let a : { let x : Int } = { let h = 1; let x = true } in a",
+          "let a : { let x : Int } = { let h = 1 } in a",
+          "let w = { let h = 1; let x = 2 } in (fun (m : { let x : Int }) -> m)(w)",
+          /* and with a hole. */
+          "let a : { let x : Int; let y : Int } = { let h = 1; let ? = 2; let x = 3 } in a",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 /* A sum type that repeats a constructor, which is an error, is the type it is. */
 let repeated_constructor =
   Alcotest.(
@@ -1324,6 +1381,7 @@ let tests = (
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
+    members_left_out,
     repeated_constructor,
     slides,
     elaborations(

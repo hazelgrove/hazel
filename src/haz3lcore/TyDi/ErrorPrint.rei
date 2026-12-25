@@ -13,7 +13,11 @@ let member_not_found_parts:
 let type_member_mismatch_parts:
   (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
 let module_missing_members_parts: list(string) => list(part);
-let module_extra_members_parts: list(string) => list(part);
+/* Whether a module of type [syn] fits [ana] once that is written at it, and what
+   an error then adds to say so. */
+let fits_at_written_signature:
+  (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => bool;
+let write_signature: string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
