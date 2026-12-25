@@ -39,7 +39,7 @@ type tok = {
 /* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
    can not disagree with the parse. */
 let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset_delims();
+  MenhirParser.Lexer.reset();
   let lexbuf = Lexing.from_string(src);
   let toks = ref([]);
   let prev_end = ref(0);
