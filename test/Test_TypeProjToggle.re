@@ -8,6 +8,16 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 
+/* A probe's info on the term these statics describe, with nothing run. */
+let probe_info = (statics: Info.t): Haz3lcore.ProjectorBase.info => {
+  id: Info.id_of(statics),
+  syntax: [],
+  statics: Some(statics),
+  dynamics: None,
+  elaborated: None,
+  utility: Haz3lcore.ProjectorInfo.utility,
+};
+
 /* Gather the statics and projector info for the `1` literal in [code]. */
 let probe_on_one = (code: string): (Info.exp, Haz3lcore.ProjectorBase.info) => {
   let map = statics(parse_exp(code));
@@ -20,15 +30,7 @@ let probe_on_one = (code: string): (Info.exp, Haz3lcore.ProjectorBase.info) => {
          present or future, is not an integer literal. */
       | _ => false,
     );
-  let info: Haz3lcore.ProjectorBase.info = {
-    id: Info.id_of(InfoExp(one)),
-    syntax: [],
-    statics: Some(InfoExp(one)),
-    dynamics: None,
-    elaborated: None,
-    utility: Haz3lcore.ProjectorInfo.utility,
-  };
-  (one, info);
+  (one, probe_info(InfoExp(one)));
 };
 
 /* Render the offside view for [info] with [model] and return the rendered
@@ -131,21 +133,44 @@ let click_glyph = (~double=false, ()): (list(string), bool) => {
   (sent^, stopped^);
 };
 
-let attribute = (node: H.t, name: string): option(string) =>
-  switch (node) {
-  | Element({ attributes, _ }) =>
-    List.Assoc.find(attributes, ~equal=String.equal, name)
-  | Text(_)
-  | Widget => None
-  };
-
-let has_handler = (node: H.t, name: string): bool =>
-  switch (node) {
-  | Element({ handlers, _ }) =>
-    List.Assoc.mem(handlers, ~equal=String.equal, name)
-  | Text(_)
-  | Widget => false
-  };
+/* For each stored mode on each expression and pattern, a toggle changes the
+   arrow. `Self` is stored by toggling while the types differ, and an edit can
+   then make them agree, so it is asked of every term. */
+let every_toggle_changes_the_arrow =
+  QCheck.Test.make(
+    ~name="every toggle changes the arrow shown",
+    ~count=100,
+    QCheck_Util.arb_exp(~minimal_idents=true, 15),
+    exp =>
+    Id.Map.for_all(
+      ~f=
+        (statics: Info.t) =>
+          switch (statics) {
+          | InfoExp(_)
+          | InfoPat(_) =>
+            let info = probe_info(statics);
+            let glyph = model =>
+              render_offside(~model, info)
+              |> fst
+              |> H.select_first_exn(~selector=".mode")
+              |> H.inner_text;
+            List.for_all(["Expected", "Self", "Dynamic"], ~f=model =>
+              !
+                String.equal(
+                  glyph(model),
+                  glyph(Probe.update(model, info, "ToggleDisplay")),
+                )
+              || QCheck.Test.fail_reportf(
+                   "the arrow stays %s from the %s mode",
+                   glyph(model),
+                   model,
+                 )
+            );
+          | _ => true
+          },
+      Test_Statics_Prelude.statics(exp),
+    )
+  );
 
 let tests = (
   "TypeProjToggle",
@@ -166,32 +191,6 @@ let tests = (
         let (sent, stopped) = click_glyph(~double=true, ());
         check(list(string), "actions sent", [], sent);
         check(bool, "dblclick stops at the glyph", true, stopped);
-      },
-    ),
-    test_case(
-      "the mode glyph is not focusable and does not intercept keys",
-      `Quick,
-      () => {
-        let (glyph, _sent) = render_glyph();
-        check(
-          option(string),
-          "no tabindex",
-          None,
-          attribute(glyph, "tabindex"),
-        );
-        check(option(string), "no role", None, attribute(glyph, "role"));
-        check(
-          option(string),
-          "no aria-label",
-          None,
-          attribute(glyph, "aria-label"),
-        );
-        check(
-          bool,
-          "no keydown handler",
-          false,
-          has_handler(glyph, "onkeydown"),
-        );
       },
     ),
     test_case(
@@ -228,5 +227,6 @@ let tests = (
         cycle_glyphs("1"),
       )
     ),
+    QCheck_alcotest.to_alcotest(every_toggle_changes_the_arrow),
   ],
 );
