@@ -7,14 +7,13 @@
 #|_|    |__|  |_||_____||_____||_____||_____|  |__|  #
 
 # Some kinds of syntax have dedicated GUIs.          #
-# The menu at the bottom left shows which GUIs       #
-# (if any) are applicable to the current term        #
-# indicated by the caret.                            #
+# Right-click a term to see which GUIs apply to it.  #
 
-# A. A fold projector collapse a term, replacing     #
-#    it with `...` until it is expanded again.       #
+# A. A fold projector collapses a term, replacing    #
+#    it with `⋱` until it is expanded again.         #
 #    Terms can be projected using alt/option-f.      #
-#    Clicking a fold toggles a hover term display.   #
+#    Double-clicking a selected fold toggles a hover #
+#    term display.                                   #
 
 let fold = ^^fold((
   ("Well",
@@ -28,7 +27,7 @@ let fold = ^^fold((
 
 # B. Projectors applying to specific data literals.  #
 #    These can be applied using alt/option-l.        #
-#    Three base types literals use inline views:     #
+#    Literals of three base types use inline views:  #
 
 let guard: Bool = ^^check(true) in
 let phase: Int = ^^slider(44) in
@@ -42,7 +41,7 @@ let card: (+Spades, +Jack) = ^^card((Spades, Jack)) in
 
 let (a:Int, f: Bool) = ^^check(true), ^^slider(28) in
 
-# The String base type get a multiline view:         #
+# The String base type gets a multiline view:        #
 
 let _ = ^^text("") in
 let __ = ^^text("\n") in
@@ -55,7 +54,8 @@ let ______ = ^^text("a\n shift\n   malicious")in
 
 let box: Int = ^^text("\nmalicious") in
 
-# The bottom toggle or backspace removes projectors. #
+# Backspace, or Remove in the right-click menu,      #
+# removes a projector.                               #
 # Projectors are preserved on in-editor copy/paste   #
 # and are persisted as ^^projector_name(data) when   #
 # pasted externally; pasting this here projects it.  #

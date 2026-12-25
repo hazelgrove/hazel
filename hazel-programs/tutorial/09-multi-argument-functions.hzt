@@ -5,7 +5,7 @@ Basics / Multi-Argument Functions
 show_report version=8 id=a0000007-0007-0007-0007-000000000007
 
 @prompt
-Hazel does NOT support currying but supports multi-argument functions via tuples:
+A Hazel function takes one argument, which can be a tuple. Functions of several arguments are usually written this way:
 
 ```hazelnoeval
 fun (x, y) -> x + y

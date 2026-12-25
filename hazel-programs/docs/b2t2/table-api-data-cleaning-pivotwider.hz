@@ -16,7 +16,7 @@ let distinct =
     | [] => []
     | (x :: xs) =>
       let seen = distinct(xs) in
-      if mem(xs, x) then xs else x :: xs
+      if mem(seen, x) then seen else x :: seen
     end in
 let pivot_wider =
   fun (t1, c1, c2) ->
@@ -98,11 +98,13 @@ let students : [Student] = (
     ("Eve", 13, "red")
   ]
 ) in
-# We are not flattening the rows in this to coallesce the sparseness #
+# We are not flattening the rows in this to coalesce the sparseness #
 test
   pivot_wider(students, "name", "age")
   == [
     (favorite_color="blue", `Bob`=Some(12), `Alice`=None, `Eve`=None),
     (favorite_color="green", `Bob`=None, `Alice`=Some(17), `Eve`=None),
     (favorite_color="red", `Bob`=None, `Alice`=None, `Eve`=Some(13))
-  ] end
+  ] end;
+# distinct keeps one of each value #
+test distinct([1, 2, 1, 1]) == [2, 1] end

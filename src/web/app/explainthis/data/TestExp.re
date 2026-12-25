@@ -25,7 +25,7 @@ let test_exp = (~body_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "If the [*body*](%s) of the test evaluates to `true`, the test passes. Otherwise, the test fails.",
+      "If the [*body*](%s) of the test evaluates to `true`, the test passes. If it evaluates to `false`, the test fails. If it cannot be evaluated, for instance because of a hole, it does neither.",
       Id.to_string(body_id),
     ),
   examples: [test_true_ex, test_false_ex],

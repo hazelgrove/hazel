@@ -33,7 +33,11 @@ let tuple_exp_id: form_id = TupleExp;
 let tuple_exp_comma = comma_exp();
 let tuple_exp_form = [exp("e1"), tuple_exp_comma, space(), exp("…")];
 let tuple_exp_explanation = (~n: int): string =>
-  sprintf("The tuple has %d elements.", n);
+  switch (n) {
+  | 0 => "`()` is the only value of the type `()`. It carries no information."
+  | 1 => "The tuple has 1 element."
+  | _ => sprintf("The tuple has %d elements.", n)
+  };
 let tuple_exp = (~n: int): form => {
   id: tuple_exp_id,
   syntactic_form: tuple_exp_form,

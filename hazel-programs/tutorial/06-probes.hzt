@@ -28,10 +28,9 @@ Large values may be abbreviated in the probe sample. If a probe sample appears t
 
 The code below defines a function `add_tax` that adds a 50% tax to a price. It is then applied to a list of three prices using `map`.
 
-1. **Add a probe** on `price` inside the function body to see the three input values.
+1. **Add a probe** on the parameter `price` in `fun price` to see the three input values.
 The probe sample will show `...` because there are multiple values. **Double-click** the `...` to expand and see all three probe samples.
 2. **Add a probe** on the full body expression `price +. price *. 0.5` — to do this, right-click or place your cursor on the `+.` operator (which is the root of the expression) and select "Add probe".
-**Note:** you cannot drag-select a block of code and then add a probe; the probe attaches to the expression at the cursor position.
 3. **Add a probe** on `totals` to see the final result list.
 Try **Shift+click and drag** on the probe sample to resize it and see the full value.
 
@@ -55,12 +54,14 @@ map([10, 20], f)
 Probing `x + 1` shows probe samples: `11`, `21`
 
 @code
-let add_tax = fun price -> price +. price *. 0.5 in
+let add_tax = fun price ->
+  price +. price *. 0.5 in
 let totals = map([3.0, 7.0, 5.0], add_tax) in
 totals
 
 @solution
-let add_tax = fun price -> ^^probe(^^probe(price) +. price *. 0.5) in
+let add_tax = fun ^^probe(price) ->
+  ^^probe(price +. price *. 0.5) in
 let totals = map([3.0, 7.0, 5.0], add_tax) in
 ^^probe(totals)
 

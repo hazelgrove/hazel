@@ -14,7 +14,7 @@ let gradebook : [GradebookEntry] = [
   ("Eve", 13, 7, 9, 84, 8, 8, 77)
 ] in
 let quiz_col_names =
-  range(1, 5)
+  range(1, 4)
   |> map(_, fun i -> "quiz" ++ string_of_int(i)) in
 let sum = fold_left(_, int_plus, 0) in
 map(

@@ -775,6 +775,138 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* What the sidebar says about the sub-term of `src` that prints as `at`. Links
+   carry fresh ids, so each is rewritten to the text of the term it points to. */
+let explanation_of = (src: string, at: string): option(string) => {
+  let info_map = info_map_of(src);
+  let resolve_links = (msg: string): string =>
+    Id.Map.fold(info_map, ~init=msg, ~f=(~key as id, ~data as _, msg) =>
+      String.substr_replace_all(
+        msg,
+        ~pattern=Id.to_string(id),
+        ~with_=canonical_id(info_map, id),
+      )
+    );
+  Id.Map.data(info_map)
+  |> List.find_map(~f=(info: Info.t) =>
+       switch (Info.any_of(info)) {
+       | Some(any) when String.equal(print_any(any), at) =>
+         switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+         | ET.Prose(msg)
+         | ET.Markdown(msg) => Some(msg)
+         | ET.Doc(d) => Some(resolve_links(d.explanation))
+         | ET.NoDoc
+         | ET.DrvSyntax(_) => None
+         }
+       | _ => None
+       }
+     );
+};
+
+/* (name, program, sub-term, explanation) */
+let explanations = [
+  (
+    "unit value",
+    "()",
+    "()",
+    "`()` is the only value of the type `()`. It carries no information.",
+  ),
+  (
+    "pattern hole",
+    "fun ? -> 1",
+    "?",
+    "This pattern is still empty. Until it is filled, it is not known whether a value matches it, so evaluation stops here.",
+  ),
+  (
+    "function of a pattern hole",
+    "fun ? -> 1",
+    "fun ? -> 1",
+    "This [*argument pattern*](?) is still empty. Until it is filled, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](1) is not evaluated.",
+  ),
+  (
+    "let of a pattern hole",
+    "let ? = 1 in 2",
+    "let ? = 1 in 2",
+    "This [*pattern*](?) is still empty. Until it is filled, it is not known whether the value of the [*definition*](1) matches it, so evaluation stops here and the body is not evaluated.",
+  ),
+  (
+    "bare `_` in a type",
+    "let x : (_, Int) = 1 in x",
+    "_",
+    "Not a type or type operator",
+  ),
+  (
+    "type extension",
+    "let x : (a=Int) ... (b=Int) = ? in x",
+    "(a=Int) ... (b=Int)",
+    "Combines two tuple types. Entries of the second replace entries of the first with the same label.",
+  ),
+  (
+    "float pattern",
+    "fun 1.5 -> 2",
+    "1.5",
+    "Only expressions with value `1.5` match the *`1.5` pattern*.",
+  ),
+  (
+    "function of a float pattern",
+    "fun 1.5 -> 2",
+    "fun 1.5 -> 2",
+    "The only value that matches the [*argument pattern*](1.5) is `1.5`. When applied to an argument which matches the [*argument pattern*](1.5), evaluates to the function [*body*](2).",
+  ),
+  (
+    "let of a float pattern",
+    "let 1.5 = 1.5 in 2",
+    "let 1.5 = 1.5 in 2",
+    "The only value for the [*definition*](1.5) that matches the [*pattern*](1.5) is `1.5`. The [*definition*](1.5) can't be referenced in the [*body*](2).",
+  ),
+  (
+    "string pattern",
+    {|fun "a" -> 2|},
+    {|"a"|},
+    {|Only expressions with value `"a"` match the *`"a"` pattern*.|},
+  ),
+  (
+    "function of a string pattern",
+    {|fun "a" -> 2|},
+    {|fun "a" -> 2|},
+    {|The only value that matches the [*argument pattern*]("a") is `"a"`. When applied to an argument which matches the [*argument pattern*]("a"), evaluates to the function [*body*](2).|},
+  ),
+  (
+    "let of a string pattern",
+    {|let "a" = "a" in 2|},
+    {|let "a" = "a" in 2|},
+    {|The only value for the [*definition*]("a") that matches the [*pattern*]("a") is `"a"`. The [*definition*]("a") can't be referenced in the [*body*](2).|},
+  ),
+  /* A projected term is explained like the term inside it. */
+  (
+    "folded pattern",
+    "fun ^^fold(1.5) -> 2",
+    "^^fold(1.5)",
+    "Only expressions with value `1.5` match the *`1.5` pattern*.",
+  ),
+  (
+    "function of a folded pattern",
+    "fun ^^fold(1.5) -> 2",
+    "fun ^^fold(1.5) -> 2",
+    "The only value that matches the [*argument pattern*](1.5) is `1.5`. When applied to an argument which matches the [*argument pattern*](1.5), evaluates to the function [*body*](2).",
+  ),
+  (
+    "folded type",
+    "let x : (^^fold(_), Int) = 1 in x",
+    "^^fold(_)",
+    "Not a type or type operator",
+  ),
+];
+
+let explanation_case = ((name, src, at, expected)) =>
+  Alcotest.test_case("explanation of a " ++ name, `Quick, () =>
+    Alcotest.(check(option(string)))(
+      name,
+      Some(expected),
+      explanation_of(src, at),
+    )
+  );
+
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
    the highlight setting names one, and harvests nothing when highlighting is
    off or the sidebar is collapsed. */
@@ -1088,6 +1220,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
-    ...List.map(~f=golden_case, corpus),
+    ...List.map(~f=golden_case, corpus)
+       @ List.map(~f=explanation_case, explanations),
   ],
 );

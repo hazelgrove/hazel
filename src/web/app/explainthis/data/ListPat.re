@@ -12,8 +12,9 @@ let listlit_pat = (~n: int): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Only expressions that are lists with %d-elements where each element matches the corresponding element pattern match this *list literal pattern*.",
+      "Only expressions that are lists with %d %s where each element matches the corresponding element pattern match this *list literal pattern*.",
       n,
+      n == 1 ? "element" : "elements",
     ),
   examples: [],
 };

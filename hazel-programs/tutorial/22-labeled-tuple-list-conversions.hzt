@@ -51,12 +51,12 @@ Implement the function:
 update_entry : (?, String -> Bool, (? -> ?)) -> ?
 ```
 
-`update_entry(tuple, label_predicate, update_fn)`:
-- `tuple` — a labeled tuple (typed as `?`).
+`update_entry(t, label_predicate, fn)`:
+- `t` — a labeled tuple (typed as `?`).
 - `label_predicate` — a function `String -> Bool` that determines which labels should be updated.
-- `update_fn` — a function `? -> ?` applied to the values of all matching entries.
+- `fn` — a function `? -> ?` applied to the values of all matching entries.
 
-Apply `update_fn` to every value whose label satisfies `label_predicate`.
+Apply `fn` to every value whose label satisfies `label_predicate`.
 
 **Example:**
 ```hazelnostatics

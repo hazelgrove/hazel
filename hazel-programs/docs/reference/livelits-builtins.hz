@@ -7,8 +7,8 @@
 # The context inspector shows which livelits are available and their elaboration type. #
 
 # Each livelit maintains an internal model, which is not generally something the #
-# programmer should need to look at. You can see the internal model by toggling #
-# the livelit projector off (bottom right corner of Hazel). #
+# programmer should need to look at. You can see the internal model #
+# by choosing Remove Livelit in the right-click menu. #
 
 # Built-in Livelits: #
 # Currently, all livelits are built in: #
@@ -27,4 +27,12 @@ let slider_val = ^^livelit(^slider(85)) in
 #                if value > 70 then "happy"                     #
 #                otherwise "neutral"                            #
 # Internal Model: Int                                           #
-let current_mood = ^^livelit(^emotion(0)) in¿
+let current_mood = ^^livelit(^emotion(0)) in
+
+# 3. ^js #
+# Elaboration Type: String                                      #
+# Elaboration: Runs the JavaScript you type when you press      #
+#              Compute, and gives the result as a String.       #
+# Internal Model: (String, String), the code and its result     #
+
+let js_result = ^^livelit(^js("1 + 1", "")) in¿
