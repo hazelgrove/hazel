@@ -1859,7 +1859,7 @@ let builtins =
            end|},
       name: "nth_opt",
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -1908,7 +1908,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -1955,7 +1955,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2023,9 +2023,9 @@ let builtins =
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), Option.applied)),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2082,10 +2082,10 @@ let builtins =
         Prod([
           Unlabeled(list(unknown(Internal))),
           Unlabeled(
-            arrow(prod([int(), unknown(Internal)]), unknown(Internal)),
+            arrow(prod([int(), unknown(Internal)]), Option.applied),
           ),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2277,7 +2277,7 @@ let builtins =
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
           Unlabeled(unknown(Internal)),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2425,15 +2425,15 @@ let builtins =
              | [] => ([], [])
              | x :: xs => let (lefts, rights) = partition_map(xs, f) in
                case f(x)
-               | Left(y) => (y :: lefts, rights)
-               | Right(y) => (lefts, y :: rights)
+               | L(y) => (y :: lefts, rights)
+               | R(y) => (lefts, y :: rights)
              end
            end|},
       name: "partition_map",
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), Either.applied)),
         ]),
       ret:
         Prod([
@@ -2533,7 +2533,7 @@ let go: ([?], [?], [?]) -> [?] =
       arg:
         Prod([
           Unlabeled(
-            arrow(prod([unknown(Internal), unknown(Internal)]), Ord.t),
+            arrow(prod([unknown(Internal), unknown(Internal)]), Ord.named),
           ),
           Unlabeled(list(unknown(Internal))),
         ]),
@@ -2804,7 +2804,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "hd_opt",
       arg: List(unknown(Internal)),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2838,7 +2838,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "tl_opt",
       arg: List(unknown(Internal)),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
