@@ -6,7 +6,7 @@ module Fresh = IdTagged.FreshGrammar;
 open Fresh.Typ;
 open Fresh;
 
-let numeric_constants =
+let numeric_constants = () =>
   Fresh.Exp.[
     {
       name: "infinity",
@@ -36,12 +36,12 @@ let numeric_constants =
     {
       name: "max_sint",
       typ: Atom(SInt),
-      imp: sint(Int.max_value),
+      imp: sint(SInt.max_value()),
     },
     {
       name: "min_sint",
       typ: Atom(SInt),
-      imp: sint(Int.min_value),
+      imp: sint(SInt.min_value()),
     },
   ];
 

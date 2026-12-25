@@ -120,26 +120,24 @@ type bad_literal =
 let replace_literal =
     (lit: Atom.t, ana: option(Atom.cls), use_mode: option(mode))
     : result(Atom.t, bad_literal) => {
+  let sint = (n): result(Atom.t, bad_literal) =>
+    switch (SInt.of_bigint(n)) {
+    | Some(i) => Ok(SInt(i))
+    | None => Error(BadInt(Bigint.to_string(n)))
+    };
   switch (lit, ana, use_mode) {
+  | (SInt(n), _, _) =>
+    SInt.contains(n) ? Ok(lit) : Error(BadInt(Int.to_string(n)))
   | (_, None, None) => Ok(lit)
   | (Int(n), Some(Int), _) => Ok(Int(n))
   | (Int(n), Some(Nat), _) => Ok(Nat(n))
   | (Int(n), Some(Float), _) => Ok(Float({ f: Bigint.to_float(n) }))
-  | (Int(n), Some(SInt), _) =>
-    switch (Bigint.to_int(n)) {
-    | Some(i) => Ok(SInt(i))
-    | None => Error(BadInt(Bigint.to_string(n)))
-    }
+  | (Int(n), Some(SInt), _) => sint(n)
   | (Int(n), _, Some(Int)) => Ok(Int(n))
   | (Int(n), _, Some(Nat)) => Ok(Nat(n))
   | (Int(n), _, Some(Float)) => Ok(Float({ f: Bigint.to_float(n) }))
-  | (Int(n), _, Some(SInt)) =>
-    switch (Bigint.to_int(n)) {
-    | Some(i) => Ok(SInt(i))
-    | None => Error(BadInt(Bigint.to_string(n)))
-    }
+  | (Int(n), _, Some(SInt)) => sint(n)
   | (Int(n), Some(Bool | String), None) => Ok(Int(n))
-  | (SInt(n), _, _) => Ok(SInt(n))
   | (Float(n), _, _) => Ok(Float(n))
   | (Bool(b), _, _) => Ok(Bool(b))
   | (String(s), _, _) => Ok(String(s))
@@ -290,7 +288,7 @@ let semantics_of_un_op = (op: op_un): un_semantics =>
   switch (op) {
   | Int(Minus) => Defined(Int, Int, just(Bigint.neg))
   | Float(Minus) => Defined(Float, Float, just(x => -. x))
-  | SInt(Minus) => Defined(SInt, SInt, just(x => - x))
+  | SInt(Minus) => Defined(SInt, SInt, just(x => SInt.wrap(- x)))
   | Nat(Minus) => Undefined("Cannot negate a natural number")
   | Bool(Not) => Defined(Bool, Bool, just(x => !x))
   };
@@ -317,7 +315,7 @@ let sint_power = (x, y) =>
   if (y < 0) {
     Error(InvalidOperationError.NegativeExponent);
   } else {
-    Ok(IntUtil.ipow(x, y));
+    Ok(SInt.wrap(IntUtil.ipow(x, y)));
   };
 let int_divide = (x, y) =>
   if (Bigint.equal(y, Bigint.zero)) {
@@ -329,7 +327,7 @@ let sint_divide = (x, y) =>
   if (y == 0) {
     Error(InvalidOperationError.DivideByZero);
   } else {
-    Ok(x / y);
+    Ok(SInt.wrap(x / y));
   };
 
 let semantics_of_bin_op = (op: op_bin): bin_semantics =>
@@ -344,9 +342,9 @@ let semantics_of_bin_op = (op: op_bin): bin_semantics =>
   | Int(GreaterThan) => Defined(Int, Int, Bool, just((>)))
   | Int(GreaterThanOrEqual) => Defined(Int, Int, Bool, just((>=)))
 
-  | SInt(Plus) => Defined(SInt, SInt, SInt, just((+)))
-  | SInt(Minus) => Defined(SInt, SInt, SInt, just((-)))
-  | SInt(Times) => Defined(SInt, SInt, SInt, just(( * )))
+  | SInt(Plus) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x + y)))
+  | SInt(Minus) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x - y)))
+  | SInt(Times) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x * y)))
   | SInt(Power) => Defined(SInt, SInt, SInt, sint_power)
   | SInt(Divide) => Defined(SInt, SInt, SInt, sint_divide)
   | SInt(LessThan) => Defined(SInt, SInt, Bool, just((<)))

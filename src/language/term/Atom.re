@@ -170,7 +170,7 @@ let convert =
   switch (from, to_) {
   | (Int, Int) => Ok(v)
   | (Int, SInt) =>
-    switch (Bigint.to_int(v)) {
+    switch (SInt.of_bigint(v)) {
     | Some(i) => Ok(i)
     | None => Error(InvalidOperationError.IntegerTooBig)
     }
@@ -190,7 +190,7 @@ let convert =
 
   | (Nat, Nat) => Ok(v)
   | (Nat, SInt) =>
-    switch (Bigint.to_int(v)) {
+    switch (SInt.of_bigint(v)) {
     | Some(i) => Ok(i)
     | None => Error(InvalidOperationError.IntegerTooBig)
     }
@@ -200,7 +200,7 @@ let convert =
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) => Ok(int_of_float(v))
+  | (Float, SInt) => Ok(SInt.wrap(int_of_float(v)))
   | (Float, Int) => Ok(Bigint.of_float(v))
   | (Float, Nat) =>
     Float.(v < 0.0)
@@ -217,7 +217,7 @@ let convert =
 
   | (String, String) => Ok(v)
   | (String, SInt) =>
-    switch (int_of_string_opt(v)) {
+    switch (int_of_string_opt(v) |> Option.filter(~f=SInt.contains)) {
     | Some(i) => Ok(i)
     | None => Error(InvalidOperationError.InvalidOfString)
     }

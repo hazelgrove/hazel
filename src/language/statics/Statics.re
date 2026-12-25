@@ -5933,7 +5933,7 @@ let by_key =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
+    ((ana, ctx, e, probe_ids, _max_sint)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
       FloatLitBits.has_signed_zero(bits)
@@ -5957,7 +5957,7 @@ let mk =
     ? switch (
         {
           missed := false;
-          by_key((ana, ctx, exp, probe_ids));
+          by_key((ana, ctx, exp, probe_ids, SInt.max_value()));
         }
       ) {
       | NoSignedZero(m, elab) => (m, elab)

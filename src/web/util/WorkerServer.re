@@ -222,7 +222,7 @@ let evaluate_sync = (req_value: Request.value): Response.value => {
     Language.Evaluator.evaluate(
       ~prev,
       ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for_evaluator(),
       expr,
     )
   ) {
@@ -332,7 +332,7 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for_evaluator(),
       expr,
     )
   ) {

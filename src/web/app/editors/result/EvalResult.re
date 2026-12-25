@@ -539,7 +539,7 @@ module Update = {
               OldValue(
                 SemanticCtx.of_ctx_and_env(
                   Builtins.ctx_init(None),
-                  Builtins.env_init,
+                  Builtins.env_for_evaluator(),
                 ),
               ),
             elab,

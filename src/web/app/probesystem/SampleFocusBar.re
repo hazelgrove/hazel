@@ -32,7 +32,7 @@ let get_fn_info =
        * Skip for built-in names: their FixF patterns create context entries
        * with fresh IDs that aren't navigable tiles in the user's zipper. */
       let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
+        if (Option.is_some(Environment.lookup(Builtins.env_for_evaluator(), name))) {
           None;
         } else {
           Statics.Map.lookup(fn_id, info_map)
@@ -106,7 +106,7 @@ let is_builtin_stack_name = (stack_name: option(string)): bool =>
   Option.exists(stack_name, ~f=n =>
     Option.is_some(
       Environment.lookup(
-        Builtins.env_init,
+        Builtins.env_for_evaluator(),
         String.chop_suffix_if_exists(n, ~suffix="+"),
       ),
     )

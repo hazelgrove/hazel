@@ -1,9 +1,95 @@
 open Alcotest;
 open Language;
 
+let with_max = (max, f) => {
+  let old = SInt.max_value();
+  SInt.set_max_value(max);
+  Exn.protect(~f, ~finally=() => SInt.set_max_value(old));
+};
+
+/* The same ids under two engines exercise the statics cache as well as
+   the expected-type and use-mode paths through literal elaboration. */
+let in_range =
+  QuickAndSlow.law(
+    ~quick=16,
+    ~count=400,
+    "Every SInt in an elaborated program fits its evaluator",
+    QCheck.pair(
+      QCheck.make(~print=Bigint.to_string, MenhirParser.AST.gen_integer_boundary),
+      QCheck_Util.arb_exp(~minimal_idents=true, 8),
+    ),
+    ((n, body)) => {
+      module F = IdTagged.FreshGrammar;
+      let input =
+        F.Exp.let_(
+          F.Pat.big_int(n),
+          F.Exp.asc(F.Exp.big_int(n), F.Typ.sint()),
+          body,
+        );
+      let ctx = Builtins.ctx_init(Some(SInt));
+      let fits = max =>
+        with_max(max, () => {
+          let (_, elab) = Statics.mk(CoreSettings.on, ctx, input);
+          let visit = i =>
+            if (i > max || i < - max - 1) {
+              QCheck.Test.fail_reportf("SInt %d outside [%d,%d]", i, - max - 1, max);
+            };
+          let f_exp = (continue, e: Exp.t) => {
+            switch (e.term) {
+            | Atom(SInt(i)) => visit(i)
+            | _ => ()
+            };
+            continue(e);
+          };
+          let f_pat = (continue, p: Pat.t) => {
+            switch (p.term) {
+            | Atom(SInt(i)) => visit(i)
+            | _ => ()
+            };
+            continue(p);
+          };
+          ignore(Exp.map_term(~f_exp, ~f_pat, elab));
+          true;
+        });
+      fits(Int.max_value) && fits(Int.max_value lsr 1);
+    },
+  );
+
+let limits =
+  test_case("Changing evaluator refreshes literals, limits and local arithmetic", `Quick, () => {
+    let narrow = Int.max_value lsr 1;
+    let e = IdTagged.FreshGrammar.Exp.int(narrow + 1);
+    let ctx = Builtins.ctx_init(Some(SInt));
+    let elaborate = () => Statics.mk(CoreSettings.on, ctx, e);
+    with_max(narrow, () => {
+      let (m, elab) = elaborate();
+      check(bool, "literal marked", true, !List.is_empty(Statics.Map.error_ids(m)));
+      switch (elab.term) {
+      | Invalid(_) => ()
+      | _ => fail("out-of-range literal went through")
+      };
+      let program = Test_Evaluator_Prelude.parse_exp("use SInt in (max_sint + 1, min_sint - 1)");
+      let (_, expr) = Statics.mk(CoreSettings.on, ctx, program);
+      let (value, _) = Evaluator.evaluate(~env=Builtins.env_for_evaluator(), expr);
+      check(
+        Test_Evaluator_Prelude.testable_exp(),
+        "local evaluation wraps at worker bounds",
+        IdTagged.FreshGrammar.Exp.(tuple([sint(- narrow - 1), sint(narrow)])),
+        value,
+      );
+    });
+    let (m, elab) = elaborate();
+    check(bool, "mark removed", true, List.is_empty(Statics.Map.error_ids(m)));
+    switch (elab.term) {
+    | Atom(SInt(i)) => check(int, "literal after fallback", narrow + 1, i)
+    | _ => fail("valid literal stayed invalid after fallback")
+    };
+  });
+
 let tests = (
   "Operators",
-  [
+  in_range @ [
+    limits,
     test_case(
       "numeric_bin_op: numeric classes lift op_bin_num",
       `Quick,
