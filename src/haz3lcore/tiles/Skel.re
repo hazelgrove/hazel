@@ -89,7 +89,7 @@ module Stacks = {
       let prec =
         switch (sort) {
         | Mod
-        | Sig => Precedence.mod_seq
+        | Sig => Language.Precedence.mod_seq
         | Drv(_)
         | Any
         | Pat
@@ -98,7 +98,7 @@ module Stacks = {
         | Rul
         | Exp
         | MPat
-        | Label => Precedence.concave_grout
+        | Label => Language.Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
@@ -109,16 +109,17 @@ module Stacks = {
 
   /* Whether PREC, the left precedence of an incoming operator, leaves alone
      the chain on top of the shunted stack, whose right shape is R. */
-  let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
+  let stops_at = (~prec: option(Language.Precedence.t), r: Nib.Shape.t): bool =>
     switch (prec, r) {
     | (Some(prec), Concave(prec')) =>
-      Precedence.right_takes_operand(~left=prec', ~right=prec)
+      Language.Precedence.right_takes_operand(~left=prec', ~right=prec)
     | (None, _)
     | (_, Convex) => false
     };
 
   let rec push_output =
-          (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
+          (~sort: Sort.t, ~prec: option(Language.Precedence.t)=?, stacks: t)
+          : t => {
     switch (stacks.shunted) {
     | [] => stacks
     | [(_, last), ..._] =>
