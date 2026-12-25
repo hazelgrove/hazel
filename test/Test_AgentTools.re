@@ -4376,6 +4376,39 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
+      "a variable whose definition reads an outer one of its name", `Quick, () =>
+      check_rendered(
+        "rename_shadowing_binding",
+        "let x = 1 in let y = x + 1 in y * 2",
+        apply_and_render(
+          "let x = 1 in let x = x + 1 in x * 2",
+          Update(Pattern, "x#2", "y"),
+        ),
+      )
+    ),
+    test_case(
+      "a recursive function is renamed in its definition too", `Quick, () =>
+      check_rendered(
+        "rename_recursive_function",
+        "let g : Int -> Int = fun x -> if x < 1 then 0 else g(x - 1) in g(3)",
+        apply_and_render(
+          "let f : Int -> Int = fun x -> if x < 1 then 0 else f(x - 1) in f(3)",
+          Update(Pattern, "f", "g : Int -> Int"),
+        ),
+      )
+    ),
+    test_case(
+      "a recursive type alias is renamed in its definition too", `Quick, () =>
+      check_rendered(
+        "rename_recursive_type_alias",
+        "type U = +A +B(U) in let a : U = B(A) in a",
+        apply_and_render(
+          "type T = +A +B(T) in let a : T = B(A) in a",
+          Update(Pattern, "T", "U"),
+        ),
+      )
+    ),
+    test_case(
       "rename to a name shadowed later in scope is rejected", `Quick, ()
       /* Renaming x -> y would make the rewritten use of x in [x + y] be
          captured by the inner [let y = 2]; statics would not flag this. */
