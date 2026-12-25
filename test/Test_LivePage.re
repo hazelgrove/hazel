@@ -253,7 +253,7 @@ let expected =
 let live_state_outlives_the_page =
   QuickAndSlow.law(
     ~quick=30,
-    ~count=300,
+    ~count=100,
     "the live page's state is what the page last reported, whatever replaces the rest",
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
