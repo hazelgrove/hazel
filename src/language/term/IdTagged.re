@@ -141,7 +141,7 @@ module IdTag = {
     leading_plus: bool,
   };
 
-  let annotation_entry_of = (~leading_plus=false, ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((id, m: incomplete_mask)) =>
@@ -286,7 +286,7 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
 
 type annotation_entry = IdTag.annotation_entry;
 
-let annotation_entry_of = (~leading_plus=false, t: t(_)): annotation_entry =>
+let annotation_entry_of = (~leading_plus, t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(~leading_plus, t.annotation);
 
 /* Whether the entries of two nodes are equal, but for leading_plus, for which

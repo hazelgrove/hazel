@@ -39,8 +39,8 @@ let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
     (a, b) =>
       IdTagged.IdTag.(
         equal_annotation_entry(
-          annotation_entry_of(a),
-          annotation_entry_of(b),
+          annotation_entry_of(~leading_plus=false, a),
+          annotation_entry_of(~leading_plus=false, b),
         )
       ),
     d1,
@@ -1311,7 +1311,7 @@ let ignoring_ascriptions =
 let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
   let acc = ref([]);
   let f = (continue, t: IdTagged.t(_)) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    acc := [IdTagged.annotation_entry_of(~leading_plus=false, t), ...acc^];
     continue(t);
   };
   let f_typ = (continue, t: Typ.t) => {

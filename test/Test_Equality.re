@@ -941,30 +941,82 @@ let tests = (
       QCheck.Test.make(
         ~name="the syntactic equality sees the annotations that a trace lists",
         ~count=300,
-        QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.nat_small),
-        ((e, n)) => {
-          /* [e] afresh, with a lexeme on the node that is n-th, or the last */
-          let copy = (~marked) => {
-            let count = ref(0);
-            let f = (continue, t: IdTagged.t(_)) => {
-              let here = Option.equal(Int.equal, marked, Some(count^));
-              incr(count);
-              let t: IdTagged.t(_) = continue(t);
-              here
-                ? {
-                  ...t,
-                  annotation: {
+        QCheck.(
+          triple(
+            QCheck_Util.arb_exp_full(),
+            nat_small,
+            make(Gen.oneof_list([`Lexeme, `Mask, `Leading_plus])),
+          )
+        ),
+        ((e, n, mark)) => {
+          let marked = (t: IdTagged.t(_)): IdTagged.t(_) => {
+            let ids = t.annotation.ids;
+            {
+              ...t,
+              annotation:
+                switch (mark) {
+                | `Lexeme => {
                     ...t.annotation,
                     lexeme: Some("marked"),
-                  },
-                }
-                : t;
+                  }
+                | `Mask => {
+                    ...t.annotation,
+                    incomplete: [
+                      (
+                        List.hd_exn(ids),
+                        {
+                          present: [0],
+                          prefixes: [],
+                        },
+                      ),
+                    ],
+                  }
+                /* more ids than variants, or one */
+                | `Leading_plus => {
+                    ...t.annotation,
+                    ids:
+                      List.length(ids) > 1
+                        ? [List.hd_exn(ids)]
+                        : ids @ List.init(30, ~f=_ => Util.Id.mk()),
+                  }
+                },
             };
+          };
+          /* [e] afresh, with the mark on the node that is n-th of those that
+             can have it */
+          let copy = (~at) => {
+            let count = ref(0);
+            let go = (~can, continue, t: IdTagged.t(_)) => {
+              let here = can && Option.equal(Int.equal, at, Some(count^));
+              if (can) {
+                incr(count);
+              };
+              let t: IdTagged.t(_) = continue(t);
+              here ? marked(t) : t;
+            };
+            let any_node =
+              switch (mark) {
+              | `Lexeme
+              | `Mask => true
+              | `Leading_plus => false
+              };
+            let f = (continue, t) => go(~can=any_node, continue, t);
+            let f_typ = (continue, t: Language.Typ.t) =>
+              go(
+                ~can=
+                  switch (t.term) {
+                  | Sum([_, _, ..._]) => true
+                  /* a sum of one variant always has the plus */
+                  | _ => any_node
+                  },
+                continue,
+                t,
+              );
             let e =
               Language.Exp.map_term(
                 ~f_exp=f,
                 ~f_pat=f,
-                ~f_typ=f,
+                ~f_typ,
                 ~f_tpat=f,
                 ~f_rul=f,
                 ~f_mod=f,
@@ -975,14 +1027,15 @@ let tests = (
               );
             (e, count^);
           };
-          let (plain, count) = copy(~marked=None);
-          let (marked, _) = copy(~marked=Some(min(n, count - 1)));
+          let (plain, count) = copy(~at=None);
+          let at = n mod max(1, count);
+          let (marked, _) = copy(~at=Some(at));
           let eq = Equality.syntactic_with_annotations.exp;
           let by_trace = Equality.(with_annotations(syntactic)).exp;
           /* not every mark is kept: a sum's constructor has no node */
           eq(e, plain)
           && Bool.equal(eq(e, marked), by_trace(e, marked))
-          && (min(n, count - 1) > 0 || !eq(e, marked));
+          && (!Poly.equal(mark, `Lexeme) || at > 0 || !eq(e, marked));
         },
       ),
     ),
