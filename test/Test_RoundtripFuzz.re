@@ -326,6 +326,10 @@ let typed_regressions = (
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
     typed_case(
+      "a list of three type parameters that is a hole",
+      "typfun (B w(x, ?, y)) -> z",
+    ),
+    typed_case(
       "rules in the pattern of a rule",
       "case 1 | _ | _ => m => 1 end",
     ),
@@ -822,14 +826,7 @@ module Written = {
   /* Forms that end with a delimiter, and those that go on with an operand. */
   let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
-    | Pat => [|
-        (["(", ")"], [Pat]),
-        (["A (", ")"], [Pat]),
-        /* A rule outside of a `case`. It is in parentheses, as is what comes
-           after its `=>`: a hole keeps one operator, and with a rule for one
-           of its pieces, `_ | _ => x, y, z` has two commas. */
-        (["( _ |", "=> (", ") )"], [Pat, Pat]),
-      |]
+    | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
     | Typ => [|
         (["(", ")"], [Typ]),
         (["[", "]"], [Typ]),
@@ -883,7 +880,8 @@ module Written = {
   };
   let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
     switch (sort) {
-    | Pat => [|(["-"], [])|]
+    /* a rule outside of a `case` */
+    | Pat => [|(["-"], []), (["_ |", "=>"], [Pat])|]
     | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
     /* as above */
     | _ => [|
@@ -920,12 +918,8 @@ module Written = {
       } else {
         let operators =
           switch (sort) {
-          /* An `=` ends a binder. A hole keeps one operator, and three
-             binders have two commas. */
-          | TPat =>
-            Array.filter(operators, ~f=op =>
-              !List.mem(["=", ","], op, ~equal=String.equal)
-            )
+          /* An `=` ends a binder. */
+          | TPat => Array.filter(operators, ~f=op => !String.equal(op, "="))
           | _ => operators
           };
         let* operator =
