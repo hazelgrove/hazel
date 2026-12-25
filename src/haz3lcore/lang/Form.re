@@ -683,7 +683,10 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
 /* Memoized per token: accessors derive Tok molds on every read, and
  * the predicate scan above is the expensive part. Cleared when full:
  * typing a token makes each of its prefixes a token too, so the tokens
- * seen in a session grow without bound, far beyond those in the program. */
+ * seen in a session grow without bound, far beyond those in the program.
+ * Plain Hashtbl rather than Core.Memo.general(~cache_size_bound):
+ * bounded Core.Memo updates a Hash_queue LRU list on every hit, which
+ * is measurably slower here because mold_of calls this on every Tok read. */
 let atomic_candidates_bound = 10_000;
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
