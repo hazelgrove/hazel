@@ -2048,51 +2048,66 @@ let is_arg_bundle = (ty: t): bool =>
   | Sum(_) => false
   };
 
-/* How many levels of [ty] to show, if it is to be cut. Parens and
-   multi-argument bundles are neither a level nor a part, so that a type is cut
-   the same with parens and without, and a multi-argument application keeps its
-   arity. */
-let shown_levels = (ty: t): option(int) => {
-  let rec parts = ty =>
-    List.concat_map(
-      TypWalk.parts(ty),
-      ~f=child => {
-        let child = strip_wrappers(child);
-        is_arg_bundle(child) ? parts(child) : [child];
-      },
-    );
-  let ty = strip_wrappers(ty);
-  let is_within = limit => {
-    let written = ref(0);
-    let rec go = ty => {
-      incr(written);
-      written^ <= limit && List.for_all(parts(ty), ~f=go);
-    };
-    go(ty);
-  };
-  let objects = () => {
-    let seen = ObjectTable.create();
-    let count = ref(0);
-    let rec go = ty =>
+/* The types [ty] is made of, itself included, one object once, however often it
+   is held, counted no further than [limit].
+
+   What goes through a type below a growing call has to take each object once
+   too. An argument that doubles at each step, `P((a, a))`, is one object more
+   at each, and too much to walk through as a tree after a few. */
+let size_up_to = (~parts=parts, limit: int, ty: t): int => {
+  let count = ref(0);
+  let seen = ObjectTable.create();
+  let rec go = ty =>
+    if (count^ < limit) {
       ObjectTable.find_or_add(
         seen,
         ty,
         () => {
-          incr(count);
+          count := count^ + 1;
           List.iter(parts(ty), ~f=go);
         },
       );
-    go(ty);
-    count^;
+    };
+  go(ty);
+  count^;
+};
+
+/* What [ty] is made of as it is shown. Parens and multi-argument bundles are
+   neither a level nor a part, so that a type is cut the same with parens and
+   without, and a multi-argument application keeps its arity. */
+let rec shown_parts = (ty: t): list(t) =>
+  List.concat_map(
+    parts(ty),
+    ~f=child => {
+      let child = strip_wrappers(child);
+      is_arg_bundle(child) ? shown_parts(child) : [child];
+    },
+  );
+
+/* Whether [ty] has at most [limit] parts written out, at every place that holds
+   one. Looks at no more than that many. */
+let is_written_within = (limit: int, ty: t): bool => {
+  let written = ref(0);
+  let rec go = ty => {
+    incr(written);
+    written^ <= limit && List.for_all(shown_parts(ty), ~f=go);
   };
-  if (is_within(max_shown) || is_within(max_unfolding * objects())) {
+  go(strip_wrappers(ty));
+};
+
+/* How many levels of [ty] to show, if it is to be cut. */
+let shown_levels = (ty: t): option(int) => {
+  let ty = strip_wrappers(ty);
+  let objects = () => size_up_to(~parts=shown_parts, Int.max_value, ty);
+  if (is_written_within(max_shown, ty)
+      || is_written_within(max_unfolding * objects(), ty)) {
     None;
   } else {
     /* Ends, as there are more than [max_shown] parts. */
     let rec levels = (n, written, level: list(t)) => {
       let written = written + List.length(level);
       written > max_shown
-        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=parts));
+        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=shown_parts));
     };
     /* At least the form of the type itself. */
     Some(max(1, levels(0, 0, [ty])));
@@ -3928,30 +3943,6 @@ let without_idle_calls = (used: usage, fn: t): t =>
   /* Only a `rec` calls itself. */
   | _ => fn
   };
-
-/* The types [ty] is made of, itself included, one object once, however often it
-   is held, counted no further than [limit].
-
-   What goes through a type below a growing call has to take each object once
-   too. An argument that doubles at each step, `P((a, a))`, is one object more
-   at each, and too much to walk through as a tree after a few. */
-let size_up_to = (limit: int, ty: t): int => {
-  let count = ref(0);
-  let seen = ObjectTable.create();
-  let rec go = ty =>
-    if (count^ < limit) {
-      ObjectTable.find_or_add(
-        seen,
-        ty,
-        () => {
-          count := count^ + 1;
-          List.iter(parts(ty), ~f=go);
-        },
-      );
-    };
-  go(ty);
-  count^;
-};
 
 /* The most work a meet does below a recursive function called again in another
    pair: all that TypWalk.work counts, which is types met, gone through,
@@ -5898,17 +5889,8 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
 let pretty_print = (ty: t): string =>
   print_written(written_apart(cut_to_show(ty)));
 
-/* Written out at every place that holds it, a type of a few objects can be a text
-   without end. */
-let max_short = 200;
-let pretty_print_short = (ty: t): string => {
-  let written = ref(0);
-  let rec is_short = ty => {
-    written := written^ + 1;
-    written^ <= max_short && List.for_all(parts(ty), ~f=is_short);
-  };
-  is_short(ty) ? pretty_print(ty) : "…";
-};
+let pretty_print_short = (ty: t): string =>
+  is_written_within(max_shown, ty) ? pretty_print(ty) : "…";
 
 let as_shown = (ty: t): t =>
   map_term(
