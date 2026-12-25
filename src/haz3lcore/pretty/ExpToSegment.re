@@ -3365,18 +3365,23 @@ let hole_pieces =
   switch (op_lexeme(ann), segs) {
   | (Some(op), [x]) =>
     concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
-  | (Some(op), [l, r]) => l @ [op_tile(rep_id, sort, op)] @ r
+  /* the operator between each two pieces: `x, y, z` */
+  | (Some(op), [first, ...rest]) =>
+    first
+    @ List.fold_right(
+        List.zip_exn(PadIds.pad_ids(List.length(rest), ann.ids), rest),
+        ~init=[],
+        ~f=((id, piece), after) =>
+        [op_tile(id, sort, op)] @ piece @ after
+      )
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
      the piece. */
   | (None, [x]) when sort == TPat => [
       mk_form(~secondary, ~sort, Parens, rep_id, [x]),
     ]
-  /* no operator (one has one operand or two: see MakeTerm.lone_op) */
   | (None, _)
-  | (Some(_), [])
-  | (Some(_), [_, _, _, ..._]) =>
-    join_hole_pieces(~secondary, ann.ids, pieces, segs)
+  | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };
 
