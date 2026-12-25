@@ -7063,8 +7063,12 @@ let match_synswitch = (t1: t, t2: t): t =>
   match_with(~filled=TypWalk.visits(), t1, t2);
 
 /* [met], the meet of [a] and [b], by the names that both were written by. */
-let rec shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
-  if (is_unknown(a) || is_unknown(b) || equal_with_annotations(a, b)) {
+let rec shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
+  /* Without how a token was spelled, which `::` does not keep. */
+  let written = ty => all_ids_temp(strip_wrappers(ty));
+  if (is_unknown(a)
+      || is_unknown(b)
+      || equal_with_annotations(written(a), written(b))) {
     met;
   } else {
     /* A normal form has the names of all its parts. */
@@ -7073,7 +7077,8 @@ let rec shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
     /* A recursive type can be unfolded further in one, its parts elsewhere. */
     equal_up_to_aliases(ctx, ty, met)
       ? ty : with_shared(ctx, a, b, normalize(ctx, met));
-  }
+  };
+}
 /* Two normal forms, part by part. */
 and together = (~visits, ctx: Ctx.t, a: t, b: t): t => {
   let (a, b) = (strip_wrappers(a), strip_wrappers(b));

@@ -1522,10 +1522,25 @@ let meeting_law = (~count, ~unknown, name, holds) =>
     ),
   );
 
+/* [ty] without the parentheses it was written in: they are no part of what it
+   is called, and stay or go by where it was taken from. */
+let without_parens: Typ.t => Typ.t =
+  Typ.map_term(~f_typ=(continue, ty) =>
+    switch (ty.term) {
+    | Parens(ty) => continue(ty)
+    /* Only parentheses are dropped. */
+    | _ => continue(ty)
+    }
+  );
+
 let same_in_all_ways = meeting => {
   let shown =
-    List.map(meeting.ways, ~f=way =>
-      (way, named_as(source_of_way(meeting, way)))
+    List.map(
+      meeting.ways,
+      ~f=way => {
+        let (ctx, ty) = last(source_of_way(meeting, way));
+        (way, (shown(ctx, without_parens(ty)), note(ctx, ty)));
+      },
     );
   let (first, (ty, said)) = List.hd_exn(shown);
   List.for_all(shown, ~f=((way, (ty', said'))) =>
