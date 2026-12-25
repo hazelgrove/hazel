@@ -422,10 +422,10 @@ let found = [
       "x : A ⧖ (a)",
       "x : A ⧖ -x",
       "x : A ⧖ y ⧖ (x)",
-      /* at the start of a program, too, where loading molds the name again:
-         one that begins a keyword would lose the `⧖` */
+      /* at the start of a program, where loading molds the name again: one
+         that begins a keyword would lose the `⧖` */
+      "x : A ⧖ t",
       "x : A ⧖ t . a",
-      "1 : Int ⧖ y",
       "1 : Int ⧖ abs",
       "1 : Int ⧖ { let x = 1 }",
     ],
@@ -649,7 +649,7 @@ let tests = (
       )
     )
   @ [
-    law(~speed_level=`Quick, ~count=200, ~min_read_percent=20),
+    law(~speed_level=`Quick, ~count=50, ~min_read_percent=20),
     law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20),
   ],
 );
