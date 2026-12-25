@@ -8,11 +8,12 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
+/* The few programs that a quick test has time for find next to nothing: the
+   quick tests are the examples below. */
 let typed_invalid_forms =
-  QuickAndSlow.law(
-    ~quick=20,
+  QCheck.Test.make(
+    ~name="ReadBack: typed invalid input prints stably and reads back",
     ~count=200,
-    "ReadBack: typed invalid input prints stably and reads back",
     QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ((exp, seed)) => {
       let text = Typed.text(seed, exp);
@@ -1000,7 +1001,7 @@ let invalid_input_tests = (
         );
       },
     ),
-    ...typed_invalid_forms,
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, typed_invalid_forms),
   ],
 );
 
