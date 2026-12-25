@@ -98,29 +98,17 @@ let action_of = (n: int): Action.t => {
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
    goes: no part of the program, so a term has none, nor its print. */
-let print_g = (seg: Segment.t): string => {
-  let owes_none = (p: Piece.t) =>
-    switch (p) {
-    | Grout(g) =>
-      Piece.Grout({
-        ...g,
-        spaces: 0,
-      })
-    | Tile(_)
-    | Secondary(_)
-    | Projector(_) => p
-    };
-  Segment.map_deep(List.map(~f=owes_none), seg)
+let print_g = (seg: Segment.t): string =>
+  Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
-};
 
 let roundtrips = (seg: Segment.t): bool => {
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let (completed, records) = CanonicalCompletion.for_make_term(seg);
+  let masks = CanonicalCompletion.masks_of_records(records);
+  let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
-    Segment.deep_tile_complete(result.completed_seg)
+    Segment.deep_tile_complete(completed)
     && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
@@ -130,7 +118,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ String.escaped(Printer.of_segment(~holes="?", ~refractors=[], s))
       ++ "\"";
     let why =
-      (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
+      (Segment.deep_tile_complete(completed) ? "" : " INCOMPLETE")
       ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
@@ -638,6 +626,17 @@ let replay_regressions = (
         Move(Local(Left, ByChar)),
         Move(Local(Left, ByChar)),
         Destruct(Local(Left, ByChar)),
+      ],
+    ),
+    actions_case(
+      "a space that a hole owes, in a completion without the hole",
+      [
+        Insert(":"),
+        Insert("-"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("*"),
+        Insert(" "),
       ],
     ),
   ],

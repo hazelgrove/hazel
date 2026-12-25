@@ -1712,6 +1712,24 @@ let rec map_deep = (f: t => t, seg: t): t =>
        }
      );
 
+/* The segment, its holes owing no spaces (see Grout.t) */
+let without_owed_spaces: t => t =
+  map_deep(
+    List.map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Grout({ spaces, _ } as g) when spaces > 0 =>
+        Piece.Grout({
+          ...g,
+          spaces: 0,
+        })
+      | Grout(_)
+      | Tile(_)
+      | Projector(_)
+      | Secondary(_) => p
+      }
+    ),
+  );
+
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
 let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
