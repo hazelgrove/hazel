@@ -60,10 +60,29 @@ let tuples = (n: int): list(list(string)) => {
     |> (!)
   );
 };
+/* Each of these with each of as many labels, up to three. Of the pairs of three,
+   up to 46,656, only one in [every], but each tuple is in some. */
+let each_pair = (~every, tuples: int => list(list(string)), check) =>
+  List.iter(
+    [1, 2, 3],
+    ~f=n => {
+      let every = n == 3 ? every : 1;
+      let tuples = tuples(n);
+      List.iteri(tuples, ~f=(i, places) =>
+        List.iteri(tuples, ~f=(j, entries) =>
+          if ((i + j) % every == 0) {
+            check(places, entries);
+          }
+        )
+      );
+    },
+  );
 let written = String.concat(~sep=", ");
 
-let line_up_all = (places: list(string), entries: list(string)) =>
+let line_up_all =
+    (~shared_holes=?, places: list(string), entries: list(string)) =>
   TupleEntry.line_up_all(
+    ~shared_holes?,
     List.map(places, ~f=place),
     List.map(entries, ~f=entry),
   );
@@ -74,7 +93,7 @@ let may_fit = (places, entries) =>
   | Misfit => false
   };
 
-let arrange_finds_what_fits = () => {
+let arrange_finds_what_fits = every => {
   let rec insert = (x, xs) =>
     switch (xs) {
     | [] => [[x]]
@@ -110,16 +129,12 @@ let arrange_finds_what_fits = () => {
       fails("though it may fit in another order");
     };
   };
-  List.iter([1, 2, 3], ~f=n =>
-    List.iter(tuples(n), ~f=places =>
-      List.iter(tuples(n), ~f=check(places))
-    )
-  );
+  each_pair(~every, tuples, check);
 };
 
 /* Where nothing fits as a whole, as many entries have a place that fits as in
    any order: what is wrong with one label is not said of the others too. */
-let arrange_fits_as_many_as_can = () => {
+let arrange_fits_as_many_as_can = every => {
   let fitting = (places, entries) =>
     List.count(List.zip_exn(places, entries), ~f=((p, e)) =>
       TupleEntry.may_line_up(place(p), entry(e))
@@ -135,33 +150,29 @@ let arrange_fits_as_many_as_can = () => {
     };
   /* a name of the places that no entry has */
   let other_name = List.map(~f=l => String.equal(l, "a") ? "c" : l);
-  List.iter([1, 2, 3], ~f=n =>
-    List.iter(tuples(n), ~f=places =>
-      List.iter(
-        tuples(n),
-        ~f=entries => {
-          let check = places => {
-            let arranged =
-              arrange(places, List.map(entries, ~f=l => (l, l)));
-            let most =
-              List.map(orders(entries), ~f=fitting(places))
-              |> List.fold(~init=0, ~f=Int.max);
-            if (fitting(places, arranged) < most) {
-              failf(
-                "(%s) at (%s) goes to (%s), where %d fit, not %d",
-                written(entries),
-                written(places),
-                written(arranged),
-                fitting(places, arranged),
-                most,
-              );
-            };
-          };
-          check(places);
-          check(other_name(places));
-        },
-      )
-    )
+  each_pair(
+    ~every,
+    tuples,
+    (places, entries) => {
+      let check = places => {
+        let arranged = arrange(places, List.map(entries, ~f=l => (l, l)));
+        let most =
+          List.map(orders(entries), ~f=fitting(places))
+          |> List.fold(~init=0, ~f=Int.max);
+        if (fitting(places, arranged) < most) {
+          failf(
+            "(%s) at (%s) goes to (%s), where %d fit, not %d",
+            written(entries),
+            written(places),
+            written(arranged),
+            fitting(places, arranged),
+            most,
+          );
+        };
+      };
+      check(places);
+      check(other_name(places));
+    },
   );
 };
 
@@ -238,15 +249,9 @@ let arranged_again = (places, entries): option(string) => {
     )
   };
 };
-let arrange_once_is_enough = () =>
-  List.iter([1, 2, 3], ~f=n =>
-    List.iter(all_tuples(n), ~f=places =>
-      List.iter(all_tuples(n), ~f=entries =>
-        Option.iter(arranged_again(places, entries), ~f=why =>
-          failf("%s", why)
-        )
-      )
-    )
+let arrange_once_is_enough = every =>
+  each_pair(~every, all_tuples, (places, entries) =>
+    Option.iter(arranged_again(places, entries), ~f=why => failf("%s", why))
   );
 let random_arrange_once_is_enough = {
   open QCheck;
@@ -283,8 +288,9 @@ let random_arrange_once_is_enough = {
 };
 
 /* Filling the label holes changes no answer but "not known yet", and that one
-   is given only where some fill fits. */
-let fills_keep_the_answer = () => {
+   is given only where some fill fits. With `shared_holes`, two holes at one
+   place are filled alike. */
+let fills_keep_the_answer = (~shared_holes, every) => {
   let rec fills = (used, labels) =>
     switch (labels) {
     | [] => [[]]
@@ -301,7 +307,18 @@ let fills_keep_the_answer = () => {
   let fills = labels =>
     fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
   let check = (places, entries) => {
-    let filled = List.cartesian_product(fills(places), fills(entries));
+    let filled =
+      List.cartesian_product(fills(places), fills(entries))
+      |> List.filter(~f=((places', entries')) =>
+           !shared_holes
+           || List.for_all2_exn(
+                List.zip_exn(places, entries),
+                List.zip_exn(places', entries'),
+                ~f=((l1, l2), (l1', l2')) =>
+                !(String.equal(l1, "?") && String.equal(l2, "?"))
+                || String.equal(l1', l2')
+              )
+         );
     let fails = (places', entries') =>
       failf(
         "(%s) at (%s) lines up otherwise as (%s) at (%s)",
@@ -316,7 +333,7 @@ let fills_keep_the_answer = () => {
       | Misfit => false
       | MayFit(_) => failf("a hole is left")
       };
-    switch (line_up_all(places, entries)) {
+    switch (line_up_all(~shared_holes, places, entries)) {
     | Fit(_) =>
       List.find(filled, ~f=fill => !all_known(fill))
       |> Option.iter(~f=((ps, es)) => fails(ps, es))
@@ -334,12 +351,41 @@ let fills_keep_the_answer = () => {
       }
     };
   };
-  List.iter([1, 2, 3], ~f=n =>
-    List.iter(tuples(n), ~f=places =>
-      List.iter(tuples(n), ~f=check(places))
-    )
-  );
+  each_pair(~every, tuples, check);
 };
+
+/* Laws of all small tuples: a quick run tries a fifth of the largest ones */
+let laws_of_small_tuples =
+  List.concat_map(
+    [
+      (
+        "Entries fit as arranged if they do in any order",
+        arrange_finds_what_fits,
+      ),
+      (
+        "Arranging gives a place that fits to as many entries as any order",
+        arrange_fits_as_many_as_can,
+      ),
+      (
+        "Entries arranged stay as they are: all small tuples",
+        arrange_once_is_enough,
+      ),
+      /* 2782/F88 */
+      (
+        "Whether entries fit does not change as their label holes are filled",
+        fills_keep_the_answer(~shared_holes=false),
+      ),
+      (
+        "Nor where two holes at one place are one hole",
+        fills_keep_the_answer(~shared_holes=true),
+      ),
+    ],
+    ~f=((name, law)) =>
+    [
+      test_case(name, `Quick, () => law(5)),
+      test_case(name ++ ", every pair", `Slow, () => law(1)),
+    ]
+  );
 
 let tests = (
   "LabeledTuple",
@@ -445,16 +491,6 @@ let tests = (
       ["", "a"],
       [1, 2],
     ),
-    test_case(
-      "Entries fit as arranged if they do in any order",
-      `Quick,
-      arrange_finds_what_fits,
-    ),
-    test_case(
-      "Arranging gives a place that fits to as many entries as any order",
-      `Quick,
-      arrange_fits_as_many_as_can,
-    ),
     /* 2782/F114 */
     test_arrange(
       "Of a repeated label, the entry at its place stays there",
@@ -462,18 +498,7 @@ let tests = (
       ["a", "a"],
       [1, 2],
     ),
-    test_case(
-      "Entries arranged stay as they are: all small tuples",
-      `Quick,
-      arrange_once_is_enough,
-    ),
     QCheck_alcotest.to_alcotest(random_arrange_once_is_enough),
-    /* 2782/F88 */
-    test_case(
-      "Whether entries fit does not change as their label holes are filled",
-      `Quick,
-      fills_keep_the_answer,
-    ),
     test_case(
       "extension: repeated label in e2, last binding wins",
       `Quick,
@@ -550,5 +575,6 @@ let tests = (
         ),
       )
     ),
-  ],
+  ]
+  @ laws_of_small_tuples,
 );
