@@ -332,5 +332,24 @@ let tests = (
         )
       )
     ),
+    test_case(
+      "A derivation term reads the variables that it quotes", `Quick, () =>
+      List.iter(
+        [
+          "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+          "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+        ],
+        ~f=src => {
+          let elaborated = elaborate(parse_exp(src));
+          check(
+            dhexp_typ,
+            src,
+            evaluate(elaborated),
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
   ],
 );

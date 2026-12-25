@@ -41,6 +41,9 @@ module rec Any: {
   let annotation_trace: t => list(IdTagged.annotation_entry);
 
   let sort: t => DrvSort.t;
+
+  /* The names of all sorts that are quoted in it, `$x` */
+  let quoted_names: t => list(Var.t);
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -88,6 +91,45 @@ module rec Any: {
     };
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
     acc^;
+  };
+
+  let quoted_names = (any: t): list(Var.t) => {
+    let names = ref([]);
+    let quote = x => names := [x, ...names^];
+    let f_exp = (continue, e: exp_t) => {
+      switch (e.term) {
+      | Quote(x) => quote(x)
+      /* No other form is a name that is quoted. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    let f_pat = (continue, p: pat_t) => {
+      switch (p.term) {
+      | Quote(x) => quote(x)
+      /* No other form is a name that is quoted. */
+      | _ => ()
+      };
+      continue(p);
+    };
+    let f_typ = (continue, t: typ_t) => {
+      switch (t.term) {
+      | Quote(x) => quote(x)
+      /* No other form is a name that is quoted. */
+      | _ => ()
+      };
+      continue(t);
+    };
+    let f_tpat = (continue, tp: tpat_t) => {
+      switch (tp.term) {
+      | Quote(x) => quote(x)
+      /* No other form is a name that is quoted. */
+      | _ => ()
+      };
+      continue(tp);
+    };
+    let _: t = map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, any);
+    names^;
   };
 
   let sort = (any: t): DrvSort.t =>
