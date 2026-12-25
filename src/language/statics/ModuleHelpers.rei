@@ -14,8 +14,6 @@ let single_bound_var: Pat.t => option(Var.t);
 let type_exports_alias_type: list((Var.t, Typ.t)) => option(Typ.t);
 let collect_type_exports: (Ctx.t, list(Mod.t)) => list((Var.t, Typ.t));
 let lower: (~ana: Typ.t=?, list(Mod.t)) => lowered;
-/* The part of a pattern that binds the name, without its annotation. */
-let pat_for_bound_name: (Var.t, Pat.t) => Pat.t;
 let reclassify_expanded_module_items:
   (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
 let module_actual_type:
@@ -25,3 +23,5 @@ let moduleexp_elab: (~def_elab_direct: Exp.t, Exp.t) => Exp.t;
 /* Whether an expression of a tuple type is a module: one written out, or its
    name. */
 let names_module: Exp.t => bool;
+/* The part of a pattern that binds the name, without its annotation. */
+let pat_for_bound_name: (Var.t, Pat.t) => Pat.t;
