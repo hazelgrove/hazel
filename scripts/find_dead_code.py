@@ -133,7 +133,10 @@ INDEX_OWNERS = [
     ("src/menhirParser/", "src/menhirParser/.menhirParser.objs/cctx.ocaml-index"),
     ("src/CLI/", "src/CLI/.cli.eobjs/cctx.ocaml-index"),
     ("src/web/", "src/web/.web.objs/cctx.ocaml-index"),
-    ("test/", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/haz3ltest.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/perf_budgets.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/runner_standin.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/", "test/.hazelTests.objs/cctx.ocaml-index"),
 ]
 
 
