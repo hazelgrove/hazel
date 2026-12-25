@@ -219,10 +219,115 @@ let kids_of_tiles = (tiles: tiles) =>
   |> Aba.map_a(kids_of_tile)
   |> Aba.join(Fn.id, kid => [kid])
   |> List.concat;
+/* Shard provenance from canonical completion: tile id -> shard mask
+ * (physically present indices + partially-typed prefixes). Empty
+ * unless parsing a canonically completed segment. Ownership: only
+ * go_impl may write it (set before the descent and left in place until
+ * the next go_impl; it is not reset after, so for_projection, which does
+ * not call go_impl, sees whatever the last parse left, and a memo hit on
+ * of_semantic_source skips go_impl and leaves it from an earlier parse);
+ * everything else reads via get_incomplete. Not
+ * exception-safe: a raise mid-descent leaks the mask into the next
+ * parse, like the file's other accumulator refs. */
+let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
+  ref(Id.Map.empty);
+
+/* The subset of this term's tiles that were completed, with their
+ * originally-present shards, for the annotation. */
+let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
+  Id.Map.is_empty(shard_masks^)
+    ? []
+    : ids
+      |> List.filter_map(~f=id =>
+           Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
+         );
+
+/* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
+   sum) are a node the fallback makes up, so they follow the id rule at
+   IdTagged.derived: an id derived from the paren tile's, distinct from the
+   hole's (statics keys its info by id), printed under the paren tile's id.
+   They carry its incomplete mask under that id, so a `)` not yet typed
+   isn't printed. */
+let hole_parens_id = (paren_tile_id: Id.t): Id.t =>
+  Id.derive(~salt="hole-parens", paren_tile_id);
+
+let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
+  ...IdTagged.IdTag.mk_internal([hole_parens_id(id)]),
+  incomplete: get_incomplete([id]),
+};
+
 let kids_of_unsorted =
   fun
   | Op(tiles) => kids_of_tiles(tiles)
   | Pre(tiles, r) => kids_of_tiles(tiles) @ [r]
+  /* A one-argument application that falls back to a hole keeps its parens
+     as a Parens node around the argument: the bare kids alone would print as
+     `b c`, losing the `( )` tile (`x:a b(c) + 1` strands the type `b(c)` in
+     expression position, where it has no form). */
+  | Post(l, ([(id, (F(Compound(Parens | Ap)), [kid]))], [])) => {
+      let annotation = hole_parens_annotation(id);
+      let kid: Any.t =
+        switch (kid) {
+        | Exp(e) =>
+          Exp({
+            annotation,
+            term: Parens(e),
+          })
+        | Pat(p) =>
+          Pat({
+            annotation,
+            term: Parens(p),
+          })
+        | Typ(t) =>
+          Typ({
+            annotation,
+            term: Parens(t),
+          })
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => kid
+        };
+      [l, kid];
+    }
+  /* `f()` falling back to a hole: the `()` has no kid, so keep it as a unit
+     in the head's sort (`?:1() l]` would otherwise print as `?:1 l]`). */
+  | Post(l, ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) => {
+      let annotation = hole_parens_annotation(id);
+      [
+        l,
+        switch (l) {
+        | Pat(_) =>
+          Pat({
+            annotation,
+            term: Tuple([]),
+          })
+        | Typ(_) =>
+          Typ({
+            annotation,
+            term: Prod([]),
+          })
+        /* the other sorts have no unit of their own */
+        | Exp(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) =>
+          Exp({
+            annotation,
+            term: Tuple([]),
+          })
+        },
+      ];
+    }
   | Post(l, tiles) => [l] @ kids_of_tiles(tiles)
   | Bin(l, tiles, r) => [l] @ kids_of_tiles(tiles) @ [r];
 
@@ -279,29 +384,6 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
     |> Option.value(~default=IdTagged.IdTag.empty_secondary)
   | [] => IdTagged.IdTag.empty_secondary
   };
-
-/* Shard provenance from canonical completion: tile id -> shard mask
- * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. OWNERSHIP: only
- * go_impl may write it (set before the descent and left in place until
- * the next go_impl; it is not reset after, so for_projection, which does
- * not call go_impl, sees whatever the last parse left, and a memo hit on
- * of_semantic_source skips go_impl and leaves it from an earlier parse);
- * everything else reads via get_incomplete. Not
- * exception-safe: a raise mid-descent leaks the mask into the next
- * parse, like the file's other accumulator refs. */
-let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
-  ref(Id.Map.empty);
-
-/* The subset of this term's tiles that were completed, with their
- * originally-present shards, for the annotation. */
-let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
-  Id.Map.is_empty(shard_masks^)
-    ? []
-    : ids
-      |> List.filter_map(~f=id =>
-           Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
-         );
 
 /* Surface spelling of the token a *_term branch just parsed, when its
  * canonical print differs (int/float spellings, hole tokens). Set only
@@ -476,8 +558,9 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     }
   /* Constructor applications in sum type definitions are implemented as having type sort;
      until they are reimplemented as their own sort, we must prevent these from being parsed
-     into types, where they can go on to mess with statics. Thus we let them fall through to
-     be parsed as multiholes, and then recognize them when we parse sum type definitions */
+     into types, where they can go on to mess with statics. So typ_term reads one as a hole
+     of the constructor and its parenthesized argument (its Post case), and it is recognized
+     here, when a sum type definition is parsed. */
   | {
       term:
         Unknown(
@@ -488,22 +571,38 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ(u),
+              Typ({
+                term: Parens(u),
+                annotation: { ids: [paren_id], incomplete, _ },
+              }),
             ]),
           ),
         ),
-      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
-    } =>
+      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+    }
+      /* Only a postfix has the derived id. In `A !!! (Int)` the parens
+         belong to the right operand and the operator must survive. */
+      when Id.equal(paren_id, hole_parens_id(ap_id)) =>
     /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping */
+       and outer after (trailing space on the whole application) for round-tripping.
+       An argument whose `)` is still to be typed carries the parens' mask, so
+       the application prints without one. */
     Variant(
       TyVar.written(ctr),
       {
-        ids: ids_ctr @ ids_ap,
+        ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
-      Some(u),
+      Some({
+        ...u,
+        annotation: {
+          ...u.annotation,
+          incomplete: u.annotation.incomplete @ incomplete,
+        },
+      }),
     )
+  /* Only a name or its application declares a constructor. Keep any
+     other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
@@ -640,13 +739,6 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | [] => false
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
-
-/* Is this kid a constructor-named type variable? (the head of a
-   potential sum-type constructor application) */
-let is_ctr_headed: Any.t => bool =
-  fun
-  | Typ({ term: Var(name), _ }) => Token.is_ctr(TyVar.written(name))
-  | _ => false;
 
 let is_exp_kid: Any.t => bool =
   fun
@@ -1644,13 +1736,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
          type application. */
       | _ => ret(hole(tm))
       }
-    | ([(id, (F(Compound(Parens | Ap)), [kid]))], [])
-        when !List.is_empty(get_incomplete([id])) || !is_ctr_headed(l) =>
-      /* Keep the parens tile as a juxtaposed kid so it reprints
-         (hole() would drop it) — except for constructor-headed
-         post-parens (`A(Int)`), which must fall through bare: sum-type
-         parsing reads the MultiHole shape for ctor aps, and a Parens
-         node there prints as A((Int)). */
+    | ([(id, (F(Compound(Parens | Ap)), [kid]))], []) =>
+      /* An application still to be closed, or one of or to a stranded
+         term. Keep the parens tile as a juxtaposed kid so it reprints (hole()
+         would drop it, and `A(y)` would print as `A y`). parse_sum_term reads
+         an unclosed `A(Int` in a sum from this shape. */
       let t =
         switch (l) {
         | Typ(t) => t
@@ -1668,10 +1758,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             MultiHole([
               Typ(t),
               Typ({
-                annotation: {
-                  ...IdTagged.IdTag.mk_internal([id]),
-                  incomplete: get_incomplete([id]),
-                },
+                annotation: hole_parens_annotation(id),
                 term: Parens(arg),
               }),
             ]),
