@@ -497,7 +497,7 @@ let go =
         | Some(focus) => focus(id)
         | None => ()
         };
-        let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
+        let z = Option.value(~default=z, Move.jump_to_tile(z, id));
         /* pending_probe_cursor so sample focus follows the newly focused probe
            (a click's later Capture overrides with the specific sample) */
         let z =

@@ -280,7 +280,9 @@ let view =
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
     )
     : Node.t => {
-  let cursor_id = Option.map(cursor.info, ~f=Language.Info.id_of);
+  /* What the inspector describes: for a projection with a wrong label that is
+     the label, which has the problem. */
+  let cursor_id = Option.map(cursor.inspected, ~f=Language.Info.id_of);
   let problems_settings = globals.settings.sidebar.problems;
   let group_has_problems = (g: problem_group) =>
     List.exists(

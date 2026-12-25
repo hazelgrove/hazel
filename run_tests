@@ -33,9 +33,8 @@ done
 # For run_node.sh, which otherwise shows nothing from a shard that passed.
 export SHOW_SKIPS="$show_skips"
 
-# Build the JS and the idb stub by explicit path: `dune build test` only builds
-# the @default alias, and idb_stub.js reaches _build solely as a dep of the
-# @runtest/@test-quick alias rules, so it would otherwise be missing here.
+# Only what this script runs: `dune build test` would also link the performance
+# budgets.
 dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
 
 if [ "$show_skips" -eq 1 ]; then
