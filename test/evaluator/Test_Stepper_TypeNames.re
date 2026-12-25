@@ -212,7 +212,7 @@ let program = (random): string => {
     | _ =>
       below(2) == 0
         ? with_poly_argument(~less, ~small, scope, ty)
-        : copy(~less, ~small, scope, ty)
+        : recursive(~less, ~small, scope, ty)
     };
   }
   /* A type function of a value, called where it is written or by name. */
@@ -319,8 +319,10 @@ let program = (random): string => {
       small(scope, PolyId),
     );
   }
-  /* A type function that calls itself. */
-  and copy = (~less, ~small, scope, ty) => {
+  /* A type function that calls itself: to copy a list, or to put each element
+     there twice, or beside a call at another type, or the other way around, on
+     what it has so far. */
+  and recursive = (~less, ~small, scope, ty) => {
     let (f, l, n, m) = (
       value_name(),
       value_name(),
@@ -328,19 +330,49 @@ let program = (random): string => {
       type_name(),
     );
     let (ty_arg, arg_written) = written_type(scope);
+    let list = () => small(scope, L(ty_arg));
+    let again = Printf.sprintf("%s@<%s>(t)", f, m);
+    let (takes, pattern, nil, cons, arg) =
+      switch (below(4)) {
+      | 0 => (
+          Printf.sprintf("(L(%s), L(%s))", n, n),
+          "(l, k)",
+          "k",
+          Printf.sprintf("%s@<%s>((t, Cons(h, k)))", f, m),
+          Printf.sprintf("(%s, %s)", list(), list()),
+        )
+      | kind => (
+          Printf.sprintf("L(%s)", n),
+          "l",
+          "Nil",
+          switch (kind) {
+          | 1 => Printf.sprintf("Cons(h, Cons(h, %s))", again)
+          | 2 =>
+            Printf.sprintf(
+              "(let _ = %s@<(%s, Int)>(Nil) in Cons(h, %s))",
+              f,
+              m,
+              again,
+            )
+          | _ => Printf.sprintf("Cons(h, %s)", again)
+          },
+          list(),
+        )
+      };
     Printf.sprintf(
-      "(let %s : poly %s -> L(%s) -> L(%s) = typfun %s -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, %s@<%s>(t)) end in let %s = %s@<%s>(%s) in %s)",
+      "(let %s : poly %s -> %s -> L(%s) = typfun %s -> fun %s -> case l | Nil => %s | Cons(h, t) => %s end in let %s = %s@<%s>(%s) in %s)",
       f,
       n,
-      n,
+      takes,
       n,
       m,
-      f,
-      m,
+      pattern,
+      nil,
+      cons,
       l,
       f,
       arg_written,
-      small(scope, L(ty_arg)),
+      arg,
       less(with_value(scope, l, L(ty_arg)), ty),
     );
   };

@@ -229,6 +229,14 @@ module Map = {
     | _ => None
     };
 
+  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
+    switch (lookup_typ(Typ.rep_id(ty), m)) {
+    | Some({ user_term, typ_kind, _ }) when phys_equal(user_term, ty) =>
+      Some(typ_kind)
+    | Some(_)
+    | None => None
+    };
+
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)

@@ -421,11 +421,13 @@ let pattern_equivalence_undecided_test =
     )
   );
 
-/* A type to write in a program, and two values of it. `aliases` declares the
-   aliases that `typ` and the values use, innermost first. */
+/* A type to write in a program, and two values of it. */
 type aliased = {
-  aliases: string,
-  typ: string,
+  /* The aliases that `typ` and later ones of these use, each with what it
+     stands for. */
+  aliases: list((string, string)),
+  /* As it is written where each alias has this before its name. */
+  typ: string => string,
   value: string,
   other: string,
 };
@@ -438,8 +440,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     map(
       n =>
         {
-          aliases: "",
-          typ: "Int",
+          aliases: [],
+          typ: _ => "Int",
           value: Int.to_string(n),
           other: Int.to_string(n + 1),
         },
@@ -447,8 +449,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     );
   let string =
     return({
-      aliases: "",
-      typ: "String",
+      aliases: [],
+      typ: _ => "String",
       value: {|"a"|},
       other: {|"b"|},
     });
@@ -457,15 +459,15 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
   } else {
     let named = t => {
       ...t,
-      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
-      typ: "T" ++ path,
+      aliases: t.aliases @ [("T" ++ path, t.typ(""))],
+      typ: before => before ++ "T" ++ path,
     };
     let list =
       map(
         t =>
           {
             ...t,
-            typ: "[" ++ t.typ ++ "]",
+            typ: before => "[" ++ t.typ(before) ++ "]",
             value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
             other: "[" ++ t.other ++ "]",
           },
@@ -475,8 +477,9 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       map2(
         (t, u) =>
           {
-            aliases: t.aliases ++ u.aliases,
-            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            aliases: t.aliases @ u.aliases,
+            typ: before =>
+              "(" ++ t.typ(before) ++ ", " ++ u.typ(before) ++ ")",
             value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
             other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
           },
@@ -489,7 +492,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
         t =>
           named({
             ...t,
-            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            typ: before =>
+              "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ(before) ++ ")",
             value: "B" ++ path ++ "(" ++ t.value ++ ")",
             other: "A" ++ path,
           }),
@@ -497,6 +501,38 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       );
     oneof([sum, map(named, part(0)), map(named, list), pair]);
   };
+};
+
+/* The two values, as the branches of an `if`: one of unknown type, and one
+   known by the aliases, which are declared one after another or in a module.
+   Those of a module bring no constructors into scope, so there the first is
+   given its type before that is forgotten. */
+let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
+  let types =
+    List.map(aliases, ~f=((t, def)) => "type " ++ t ++ " = " ++ def);
+  let (declared, typ, value) =
+    if (in_module) {
+      let typ = typ("M.");
+      (
+        "module M = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
+        typ,
+        "(" ++ value ++ " : " ++ typ ++ ")",
+      );
+    } else {
+      (
+        String.concat(List.map(types, ~f=t => t ++ " in\n")),
+        typ(""),
+        value,
+      );
+    };
+  declared
+  ++ "let known : "
+  ++ typ
+  ++ " = "
+  ++ other
+  ++ " in\nlet unknown : ? = "
+  ++ value
+  ++ " in\nif true then unknown else known";
 };
 
 /* A branch of unknown type is cast to the type the branches meet at, which
@@ -507,25 +543,16 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
 let qcheck_cast_to_alias_test =
   QCheck.Test.make(
     ~name="A branch cast to a type alias gives the branch's value",
-    ~count=60,
+    ~count=120,
     QCheck.make(
-      ~print=
-        ({ aliases, typ, value, other }) =>
-          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
-      gen_aliased(~path="", 3),
+      ~print=((in_module, t)) => cast_to_alias(~in_module, t),
+      QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
     ),
-    ({ aliases, typ, value, other }) => {
+    ((in_module, t)) => {
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
-        value,
-        aliases
-        ++ "let known : "
-        ++ typ
-        ++ " = "
-        ++ other
-        ++ " in\nlet unknown : ? = "
-        ++ value
-        ++ " in\nif true then unknown else known",
+        t.value,
+        cast_to_alias(~in_module, t),
       );
       true;
     },
