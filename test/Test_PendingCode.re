@@ -161,7 +161,15 @@ let batches =
 
 /* The ids that wait, less all that a batch's entries hold: the definition */
 let less = (batch: EvaluatorState.incr_eval, waiting: EvalWorklist.t) => {
-  let gone = IncrEval.visible_ids(batch) |> Id.Set.of_list;
+  let gone = ref(Id.Set.empty);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    gone := List.fold_left(IdTagged.ids(e), ~init=gone^, ~f=Id.Set.add);
+    continue(e);
+  };
+  Id.Map.iter(batch.entries, ~f=entry =>
+    ignore(TermBase.Exp.map_term(~f_exp, entry.prev_elab))
+  );
+  let gone = gone^;
   Id.Map.filter_keys(waiting, ~f=id => !Id.Set.mem(gone, id));
 };
 

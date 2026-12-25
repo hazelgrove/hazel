@@ -172,7 +172,8 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
  * square of its length, in each batch.
  *
  * It relies on an entry coming no later than those around it, as evaluation
- * gives them. */
+ * gives them. All ids of a node count: a module's is the second one of the tuple
+ * after its last member (ModuleHelpers.lower). */
 let newly_finished_ids =
     (~finished: t('state), stream: t('state)): list(Id.t) => {
   let acc = ref([]);
@@ -183,7 +184,7 @@ let newly_finished_ids =
       acc := [root_id, ...acc^];
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
-        acc := [id, ...acc^];
+        acc := List.rev_append(IdTagged.ids(e), acc^);
         /* the root's own id may be on more than one node, or wrapped in
          * implicit casts (EvalInfo.with_elab_ids) whose own entry shares this
          * prev_elab and stops at root_id */

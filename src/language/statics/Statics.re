@@ -3086,7 +3086,11 @@ and uexp_to_info_map =
          using the expanded body's type, which ana would settle. */
       let actual_ty =
         ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
-      let module_elab = ModuleHelpers.module_elab(expanded_elab);
+      let module_elab =
+        ModuleHelpers.module_elab(
+          ~module_exp_id=Exp.rep_id(uexp),
+          expanded_elab,
+        );
       add(
         ~elab_term=module_elab,
         ~elab_syn_ty=actual_ty,
