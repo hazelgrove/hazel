@@ -1852,52 +1852,39 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
       | Some(Called(_))
       | None => Unknown(Hole(Invalid(TyVar.written(entry.name)))) |> temp
       };
-    let refresh_typ = ty =>
+    /* What TY becomes, if it mentions the name. */
+    let refreshed = ty =>
       mentions_typ(ty)
-        ? subst(meant, Var(entry.name) |> TPat.fresh, ty) : ty;
-    let refresh = (e: Ctx.tvar_entry): Ctx.tvar_entry =>
-      switch (e.kind) {
-      | Singleton(ty) when mentions(e.kind) => {
-          ...e,
-          kind: Singleton(refresh_typ(ty)),
-        }
-      | Singleton(_)
+        ? Some(subst(meant, Var(entry.name) |> TPat.fresh, ty)) : None;
+    let refreshed_kind: Ctx.kind => option(t) =
+      fun
+      | Singleton(ty) => refreshed(ty)
       | Abstract
-      | Called(_) => e
-      };
-    let (_, entries) =
-      List.fold_map(
-        ctx.entries, ~init=shadows_alias, ~f=(since_shadowed, e: Ctx.entry) =>
+      | Called(_) => None;
+    let ctx =
+      Ctx.retype(ctx, ~init=shadows_alias, ~f=(since_shadowed, e) =>
         switch (e) {
         | TVarEntry(t) => (
             since_shadowed && !TyVar.equal(t.name, entry.name),
-            mentions(t.kind) ? Ctx.TVarEntry(refresh(t)) : e,
+            refreshed_kind(t.kind),
           )
-        | VarEntry(v) when since_shadowed && mentions_typ(v.typ) => (
+        | VarEntry({ typ, _ })
+        | ConstructorEntry({ typ, _ }) => (
             since_shadowed,
-            VarEntry({
-              ...v,
-              typ: refresh_typ(v.typ),
-            }),
+            since_shadowed ? refreshed(typ) : None,
           )
-        | ConstructorEntry(c) when since_shadowed && mentions_typ(c.typ) => (
-            since_shadowed,
-            ConstructorEntry({
-              ...c,
-              typ: refresh_typ(c.typ),
-            }),
-          )
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | LivelitEntry(_) => (since_shadowed, e)
+        | LivelitEntry(_) => (since_shadowed, None)
         }
       );
     Ctx.extend_tvar(
-      {
-        ...ctx,
-        entries,
+      ctx,
+      switch (refreshed_kind(entry.kind)) {
+      | Some(ty) => {
+          ...entry,
+          kind: Singleton(ty),
+        }
+      | None => entry
       },
-      refresh(entry),
     );
   };
 };
