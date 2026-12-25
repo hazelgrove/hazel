@@ -1,11 +1,12 @@
 open Alcotest;
+open Language;
 open Haz3lcore;
 
 /* Incremental evaluation against evaluation from scratch, over every
    program in the slide corpus: after each of a few random edits (ProgramEdits),
    the edited program evaluated both ways must agree. Programs that do not
-   evaluate to a value within the step limit are skipped; enough must be
-   compared for the test to mean something. */
+   evaluate to a value within the step limit are skipped, and edits that
+   change nothing; enough must be compared for the test to mean something. */
 
 let edits_per_program = 3;
 let min_compared = 120;
@@ -36,20 +37,24 @@ let tests = (
               let exp = MakeTerm.go(seg).term;
               for (_ in 1 to edits_per_program) {
                 let edit = ProgramEdits.gen(st);
-                Test_Evaluator_Properties.check_incremental_against_fresh(
-                  ~step_limit=200000,
-                  ~compared,
-                  ~testable=Test_Evaluator_Properties.testable_core_exp,
-                  ~msg=
-                    Printf.sprintf(
-                      "%s, %s: incremental and fresh agree",
-                      Filename.basename(path),
-                      ProgramEdits.show(edit),
-                    ),
-                  ~require_comparison=false,
-                  exp,
-                  ProgramEdits.apply(edit, exp),
-                );
+                let edited = ProgramEdits.apply(edit, exp);
+                /* Many programs have no place for some edits. */
+                if (!Exp.fast_equal_with_annotations(exp, edited)) {
+                  Test_Evaluator_Properties.check_incremental_against_fresh(
+                    ~step_limit=200000,
+                    ~compared,
+                    ~testable=Test_Evaluator_Properties.testable_core_exp,
+                    ~msg=
+                      Printf.sprintf(
+                        "%s, %s: incremental and fresh agree",
+                        Filename.basename(path),
+                        ProgramEdits.show(edit),
+                      ),
+                    ~require_comparison=false,
+                    exp,
+                    edited,
+                  );
+                };
               };
             };
           },
