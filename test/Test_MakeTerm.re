@@ -167,6 +167,28 @@ let masks_end_with_parse = () => {
   };
 };
 
+/* A parse that raises ends as one that returns: the unfinished tiles it was
+   told of do not reach a projector's syntax parsed after it */
+let masks_end_with_failed_parse = () => {
+  let seg = Haz3lcore.Parser.to_segment(~root=Exp, "(1)") |> Option.value_exn;
+  let mask: Language.IdTagged.IdTag.incomplete_mask = {
+    present: [0],
+    prefixes: [],
+  };
+  let masks =
+    Haz3lcore.Id.Map.singleton(Haz3lcore.Piece.id(List.hd_exn(seg)), mask);
+  /* No pieces have no skeleton */
+  switch (Haz3lcore.MakeTerm.go_impl(~masks, [])) {
+  | exception Haz3lcore.Skel.Nonconvex_segment => ()
+  | _ => Alcotest.fail("expected the parse to raise")
+  };
+  switch (Haz3lcore.MakeTerm.for_projection(seg)) {
+  | Some(Exp(e)) =>
+    check(int, "after it", 0, List.length(e.annotation.incomplete))
+  | _ => Alcotest.fail("expected an expression")
+  };
+};
+
 /* The secondary map of a whole-program parse ends with it: a projector's
    unpadded syntax parsed afterward must not inherit surrounding whitespace
    from the enclosing parse. */
@@ -924,6 +946,11 @@ let tests =
         "The masks of a parse end with it",
         `Quick,
         masks_end_with_parse,
+      ),
+      test_case(
+        "The masks of a parse that raises end with it",
+        `Quick,
+        masks_end_with_failed_parse,
       ),
       test_case(
         "The secondary of a parse ends with it",
