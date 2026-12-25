@@ -156,11 +156,7 @@
 
 /* A context menu opened inside a proof (in a case pattern, the induction
  * scrutinee or a rewrite box) shares the proof's stacking context with the
- * raised rows above, so it and its backdrop have to clear them too. */
-.cell-result .context-menu-backdrop {
-  z-index: calc(var(--proof-step-panel-z) + 1);
-}
-
+ * raised rows above, so it has to clear them too. */
 .cell-result .context-menu {
   z-index: calc(var(--proof-step-panel-z) + 2);
 }

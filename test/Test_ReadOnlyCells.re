@@ -981,8 +981,114 @@ module Probes = {
     check(string, "read-only", "passes", left(~mode=ReadOnly));
   };
 
+  /* An open context menu must not render a full-screen backdrop inside the
+     selected editor: clicks aimed at another cell would hit that backdrop and
+     bubble into the old cell's pointerdown handler, re-opening the wrong cell's
+     menu. Scroll-close is handled by ContextMenuListener on #main instead. */
+  let context_menu_has_no_backdrop = () => {
+    let base = eval_cell("let a = 1 in a");
+    List.iter(
+      ~f=
+        ((label, mode)) => {
+          let opened =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode,
+              MainEditor(ContextMenu(Util.Menu.Open)),
+              base,
+            ).
+              model;
+          let node = view(~mode, ~did=ignore, opened);
+          check(
+            int,
+            label ++ ": context menu is rendered",
+            1,
+            List.length(H.select(node, ~selector="#editor-context-menu")),
+          );
+          check(
+            int,
+            label ++ ": no full-screen backdrop inside selected editor",
+            0,
+            List.length(H.select(node, ~selector=".context-menu-backdrop")),
+          );
+        },
+      [("editable", CellEditor.Update.Editable), ("read-only", ReadOnly)],
+    );
+  };
+
+  /* Native HTML input projectors (checkbox, slider, textarea) must not remain
+     editable in a read-only cell: otherwise users can visually uncheck, drag,
+     or type into them while parent silently drops the updates, leaving the
+     rendered code diverged from the program. */
+  let native_input_projectors_are_read_only = () => {
+    let inputs_cell =
+      eval_cell(
+        "let a = ^^check(true) in let b = ^^slider(50) in let c = ^^text(\"hello\") in 1",
+      );
+    ProjectorView.ViewCache.clear();
+    let ed = view(~mode=Editable, ~did=ignore, inputs_cell);
+    ProjectorView.ViewCache.clear();
+    let ro = view(~mode=ReadOnly, ~did=ignore, inputs_cell);
+    let check_input = (name, ~event, ~selector, ~ro_selector) => {
+      let ed_el = H.select_first_exn(ed, ~selector);
+      let ro_el = H.select_first_exn(ro, ~selector);
+      check(
+        bool,
+        name ++ ": editable handles " ++ event,
+        true,
+        handles(ed_el, event),
+      );
+      check(
+        int,
+        name ++ ": editable is not disabled/readonly",
+        0,
+        List.length(H.select(ed, ~selector=ro_selector)),
+      );
+      check(
+        bool,
+        name ++ ": read-only omits " ++ event,
+        false,
+        handles(ro_el, event),
+      );
+      check(
+        int,
+        name ++ ": read-only is disabled/readonly",
+        1,
+        List.length(H.select(ro, ~selector=ro_selector)),
+      );
+    };
+    check_input(
+      "checkbox",
+      ~event="onclick",
+      ~selector="input[type=checkbox]",
+      ~ro_selector="input[type=checkbox][disabled]",
+    );
+    check_input(
+      "slider",
+      ~event="oninput",
+      ~selector="input[type=range]",
+      ~ro_selector="input[type=range][disabled]",
+    );
+    check_input(
+      "textarea",
+      ~event="oninput",
+      ~selector="textarea.text-projector-input",
+      ~ro_selector="textarea.text-projector-input[readonly]",
+    );
+  };
+
   let tests = [
     test_case("the caret passes a projector", `Quick, passes_projector),
+    test_case(
+      "an open context menu renders no backdrop inside the editor",
+      `Quick,
+      context_menu_has_no_backdrop,
+    ),
+    test_case(
+      "native input projectors are disabled or readonly in a read-only cell",
+      `Quick,
+      native_input_projectors_are_read_only,
+    ),
     test_case(
       "a read-only cell's probes take nothing",
       `Quick,
