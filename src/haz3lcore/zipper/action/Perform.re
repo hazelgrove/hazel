@@ -587,8 +587,7 @@ let rec go =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Move.pre_unselect(Local(d, ByChar), z))
-  | Unselect(None) => Ok(Move.unselect_at_focus(z))
+  | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>

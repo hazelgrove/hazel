@@ -4152,7 +4152,7 @@ let wrap_selection_tests = [
       mk({|¦x|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("(")]
-      @ [Action.Unselect(None)]
+      @ [Action.Unselect]
       @ string_to_ltr_actions(" + z"),
     ~goal={|(x + z¦)|},
   ),
@@ -4882,16 +4882,6 @@ let char_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Move(Local(Right, ByChar))],
     ~goal={|hell¦o|},
   ),
-  test(
-    ~name="Unselect left from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Left))],
-    ~goal={|he¦llo|},
-  ),
-  test(
-    ~name="Unselect right from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Right))],
-    ~goal={|hell¦o|},
-  ),
   /* H. Destruct over char selections */
   test_case(
     "Deleting by word deletes a selection as deleting by character does",
@@ -5262,23 +5252,7 @@ let char_selection_tests = [
   test(
     ~name="Unselect inside a word, then type",
     ~acts=
-      mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect(None), Insert("7")],
-    ~goal={|let ab7¦x = 1 in 2|},
-  ),
-  test(
-    ~name="Unselect to the left inside a word, then type",
-    ~acts=
-      mk({|let a¦bx = 1 in 2|})
-      @ sel_r(1)
-      @ [Unselect(Some(Left)), Insert("7")],
-    ~goal={|let a7¦bx = 1 in 2|},
-  ),
-  test(
-    ~name="Unselect to the right inside a word, then type",
-    ~acts=
-      mk({|let a¦bx = 1 in 2|})
-      @ sel_r(1)
-      @ [Unselect(Some(Right)), Insert("7")],
+      mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect, Insert("7")],
     ~goal={|let ab7¦x = 1 in 2|},
   ),
   test_case(
@@ -6766,7 +6740,7 @@ let inner_destruct_tests = [
       mk({|abcd¦|})
       @ mv_l(1)
       @ sel_l(1)
-      @ [Insert("("), Unselect(None)]
+      @ [Insert("("), Unselect]
       @ string_to_ltr_actions("+1"),
     ~goal={|ab(c+1¦)~d|},
   ),
