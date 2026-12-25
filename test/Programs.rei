@@ -37,8 +37,6 @@ type options = {
   quotations: bool,
   /* a member of a module can have the name of the only field of its value */
   own_label: bool,
-  /* a module as the value of a labeled type */
-  labeled_modules: bool,
   /* the type that a module defines is used after it, as `M.T` */
   module_types: bool,
   /* `case` on any expression, not only on a variable for its value */

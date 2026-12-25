@@ -6,7 +6,6 @@ type options = {
   stuck: bool,
   quotations: bool,
   own_label: bool,
-  labeled_modules: bool,
   module_types: bool,
   bare_scrutinees: bool,
   size: int,
@@ -16,7 +15,6 @@ let running = {
   stuck: false,
   quotations: true,
   own_label: true,
-  labeled_modules: true,
   module_types: true,
   bare_scrutinees: true,
   size: 5,
@@ -512,8 +510,7 @@ and gen_intro = (scope, t, fuel, st): string => {
   /* A module has that type too. */
   | Labeled(fields)
       when
-        scope.options.labeled_modules
-        && percent(25, st)
+        percent(25, st)
         && List.for_all(fields, ~f=((label, t)) =>
              switch (label, t) {
              | ("_" | "?", _) => false

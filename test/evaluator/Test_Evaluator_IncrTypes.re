@@ -62,6 +62,39 @@ let rec as_compared = (~in_sample: bool, e: Exp.t): Exp.t => {
   arguments_ascribed ? e : Exp.map_term(~f_exp, e);
 };
 
+/* Whether the laws compare the samples at a module that is put into a labeled
+   entry, for a type that has the label. Not while there is the fault "a probed
+   module that gets a label has a sample too many", pinned below: an edit does
+   that at about one in 16000 programs. */
+let labeled_modules_sampled = false;
+let samples_except = (elab: Exp.t): Id.Set.t => {
+  let found = ref(Id.Set.empty);
+  let note = (e: Exp.t) =>
+    found := List.fold(IdTagged.ids(e), ~init=found^, ~f=Id.Set.add);
+  let rec is_module = (e: Exp.t) =>
+    switch (e.term) {
+    | Module(_) =>
+      note(e);
+      true;
+    | Asc(e, _)
+    | Parens(e) => is_module(e)
+    /* No other form is a module as it is written. */
+    | _ => false
+    };
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    switch (e.term) {
+    | Tuple([Labeled(_, _, value)]) when is_module(value) => note(e)
+    /* Only the entry of one label is made for a value without it. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  if (!labeled_modules_sampled) {
+    ignore(Exp.map_term(~f_exp, elab));
+  };
+  found^;
+};
+
 let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>
   QuickAndSlow.law(
     ~quick,
@@ -115,6 +148,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>
         ~testable=testable_as_shown,
         ~as_compared=as_compared(~in_sample=false),
         ~sample_as_compared=as_compared(~in_sample=true),
+        ~samples_except,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison,
         ~may_diverge=true,
@@ -203,11 +237,10 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* Without the fault below of a module that gets a label, and without that of
-   Test_Evaluator_ProgramEntries: each run compares the entries too. */
+/* Without the fault of Test_Evaluator_ProgramEntries: each run compares the
+   entries too. */
 let programs: Programs.options = {
   ...Programs.running,
-  labeled_modules: false,
   module_types: false,
 };
 
@@ -244,7 +277,8 @@ let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
 };
 
 /* The type that is edited puts a labeled entry around the module, which was
-   evaluated already: its probe keeps the sample of that and gets another. */
+   evaluated already: its probe keeps the sample of that and gets another. See
+   `labeled_modules_sampled`. */
 let probed_module_is_labeled = () => {
   let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
   let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
