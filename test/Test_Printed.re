@@ -82,7 +82,9 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* The first is the one test that takes every form of term through `form`. */
+/* The first is the one test meant to take every form of term through `form`.
+   Only its full run draws nearly all of them: the 50 terms of the quick one
+   miss some, such as sum and tuple types. */
 let normal_form_tests =
   QuickAndSlow.law(
     ~quick=50,
