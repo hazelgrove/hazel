@@ -170,7 +170,9 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 752 nodes on 2026-12-24: the reuse check goes through each part of an
+  /* 603 nodes on 2026-12-25: no reuse pass before the evaluation, which made
+     them too.
+     752 nodes on 2026-12-24: the reuse check goes through each part of an
      elaboration once, in the reuse pass or the evaluation after it, not in
      both.
      1,112 on 2026-12-23: a variable's type is compared in full once in
@@ -186,7 +188,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=830,
+    ~budget=663,
     rerun,
   );
 };
@@ -194,8 +196,8 @@ let nodes_test = () => {
 /* The type of an annotated variable is part of what is compared to reuse an
    expression that reads it. It is compared in full once in each pass over the
    program, which test_equal_types_become_one checks: comparing builds no
-   nodes, so this count, 324 on 2026-12-25, says nothing of it. It says that
-   the reads are reused. */
+   nodes, so this count, 249 on 2026-12-25 (324 with a reuse pass before the
+   evaluation), says nothing of it. It says that the reads are reused. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -217,7 +219,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=356,
+    ~budget=273,
     rerun,
   );
 };
