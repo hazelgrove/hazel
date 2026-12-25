@@ -105,7 +105,8 @@ let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
     };
 };
 
-let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>
+let edit_law =
+    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) =>
   QuickAndSlow.law(
     ~quick,
     ~count,
@@ -162,6 +163,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) =>
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison,
         ~may_diverge=true,
+        ~check_entries,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
       true;
@@ -328,6 +330,19 @@ let tests = (
         stuck: true,
       }),
       "with shadowing and stuck parts",
+    )
+  /* An ascription of a module's type reads the module, and one that is written
+     out no longer does. Without the entries, for the same fault. */
+  @ edit_law(
+      ~check_entries=false,
+      ~quick=2,
+      ~count=400,
+      ~require_comparison=true,
+      Programs.arb({
+        ...programs,
+        module_types: true,
+      }),
+      "with types of modules",
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(

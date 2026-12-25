@@ -605,6 +605,7 @@ let check_incremental_runs =
          not end: then neither way may come to a result, and the programs after
          it are not run. */
       ~may_diverge=false,
+      ~check_entries=true,
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -626,7 +627,9 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      ProgramEntries.check(exp);
+      if (check_entries) {
+        ProgramEntries.check(exp);
+      };
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* `prev` is the cache of the run before, if there was one. */
