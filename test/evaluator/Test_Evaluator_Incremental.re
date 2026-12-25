@@ -1087,6 +1087,17 @@ r + go(0)|};
     true,
     directly_reused(Exp.rep_id(nth_top_level_rhs(2, exp2)), plan2),
   );
+  /* After an edit in the let too, only the function is left to reuse. */
+  let exp3 = replace_int_lit(~from=3, ~to_=4, exp2);
+  let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr1, exp3);
+  check(dhexp_typ, "result after both edits", parse_exp("211"), r3);
+  let inner = nth_top_level_rhs(1, exp3) |> Exp.strip_wrappers;
+  check(
+    bool,
+    "the inner go is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, inner)), plan3),
+  );
 };
 
 /* Statics-level invariant: the values of an elaborated Tuple's labeled
@@ -1808,36 +1819,64 @@ let test_cast_partial_application_reuse = () => {
   check(dhexp_typ, "an edit of the argument given counts", expected, r3);
 };
 
-/* Statics puts a cast around a partial application, with an id of its own. The
- * entry there is of the cast as the program has it, so it names what the
- * application reads, and not the module of the type alias around it. */
-let test_cast_has_the_entry_of_its_term = () => {
-  let exp =
-    parse_exp(
-      "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
-    );
-  let (elab, eval_info) = StandaloneProgram.prepare(exp);
-  let cast = ref(None);
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Asc({ term: DeferredAp(_), _ }, _) => cast := Some(Exp.rep_id(e))
-    /* only the cast around the application is asked about */
-    | _ => ()
-    };
-    continue(e);
-  };
-  ignore(Exp.map_term(~f_exp, elab));
-  switch (Option.bind(cast^, ~f=id => EvalInfo.find_opt(id, eval_info))) {
-  | None => fail("no entry for a cast around the application")
-  | Some(entry) =>
-    check(
-      list(string),
-      "the variables of the partial application",
-      ["f"],
-      List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
-    )
-  };
-};
+/* Statics puts a cast around some expressions, with an id of its own. The entry
+ * there is of the cast as the program has it, so it names what the expression
+ * reads, and not the module of a type alias around it. */
+let test_cast_has_the_entry_of_its_term = () =>
+  List.iter(
+    [
+      (
+        "defined",
+        "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+        ["f"],
+      ),
+      (
+        "not defined",
+        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, 3)",
+        ["f"],
+      ),
+      (
+        "of unknown type, as an argument",
+        "let v : ? = 1 in let f = fun x : (a=Int) -> x in f(v)",
+        ["v"],
+      ),
+      ("of another type than expected", "let v = 1 in v + true", []),
+    ],
+    ~f=((what, src, reads)) => {
+      let (elab, eval_info) = StandaloneProgram.prepare(parse_exp(src));
+      let cast = ref(None);
+      let f_exp = (continue, e: Exp.t) => {
+        switch (e.term) {
+        | Asc({ term: DeferredAp(_) | Var("v") | Atom(Bool(_)), _ }, _) =>
+          cast := Some(e)
+        /* only the cast around these is asked about */
+        | _ => ()
+        };
+        continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, elab));
+      switch (cast^) {
+      | None => failf("%s: no cast in the program", what)
+      | Some(cast) =>
+        switch (EvalInfo.find_opt(Exp.rep_id(cast), eval_info)) {
+        | None => failf("%s: no entry for the cast", what)
+        | Some(entry) =>
+          check(
+            bool,
+            what ++ ": the entry is of the cast",
+            true,
+            Exp.fast_equal_with_annotations(entry.elab_term, cast),
+          );
+          check(
+            list(string),
+            what ++ ": what it reads",
+            reads,
+            List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
+          );
+        }
+      };
+    },
+  );
 
 /* Regression test: builtins must participate in reuse.
  *
@@ -2144,6 +2183,69 @@ let test_type_function_env_edit = () => {
   check_edit(~expected="17", exp, replace_int_lit(~from=1, ~to_=5, exp));
 };
 
+let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let typ = (s: string): Typ.t =>
+    switch (parse_exp("? : " ++ s).term) {
+    | Asc(_, t) => t
+    /* An ascription was written, so any other form means that the test's
+       type does not parse. */
+    | _ => failwith("replace_annotation: not a type: " ++ s)
+    };
+  let (from, to_) = (typ(from), typ(to_));
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        Typ.fast_equal(t, from)
+          ? {
+            ...t,
+            term: to_.term,
+          }
+          : continue(t),
+    exp,
+  );
+};
+
+/* A type function applied at another type, and one that reads a variable which
+ * another definition shadows where it is applied */
+let test_type_functions_after_edit = () => {
+  let shadowed =
+    parse_exp(
+      "let x = 1 in let f = typfun a -> x + 2 in let x = 100 in f@<Int>",
+    );
+  check_edit(
+    ~expected="7",
+    shadowed,
+    replace_int_lit(~from=1, ~to_=5, shadowed),
+  );
+  List.iter(
+    [
+      ("let id = typfun a -> fun x : a -> x in id@<Int>(3)", "true"),
+      (
+        "let id = typfun a -> fun x : a -> x in if id@<Int>(3) then 7 else 8",
+        "7",
+      ),
+    ],
+    ~f=((src, expected)) => {
+      let exp = parse_exp(src);
+      let to_true = (continue, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Atom(Int(n)) when Bigint.equal(n, Bigint.of_int(3)) => {
+            ...e,
+            term: Atom(Bool(true)),
+          }
+        /* Only the argument changes, whatever other forms exist. */
+        | _ => continue(e)
+        };
+      check_edit(
+        ~expected,
+        exp,
+        replace_annotation(~from="Int", ~to_="Bool", exp)
+        |> Exp.map_term(~f_exp=to_true),
+      );
+    },
+  );
+};
+
 /* Applying a function through an ascription evaluates the function's value
  * once more, at the application. It is `h`'s inner function, whose `n` is
  * the argument of `h`, not the outer `n` in scope at the application. */
@@ -2168,27 +2270,6 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
 };
 
 /* Replaces the annotation written `from` by `to_`, keeping its id. */
-let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
-  let typ = (s: string): Typ.t =>
-    switch (parse_exp("? : " ++ s).term) {
-    | Asc(_, t) => t
-    /* An ascription was written, so any other form means that the test's
-       type does not parse. */
-    | _ => failwith("replace_annotation: not a type: " ++ s)
-    };
-  let (from, to_) = (typ(from), typ(to_));
-  TermBase.Exp.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        Typ.fast_equal(t, from)
-          ? {
-            ...t,
-            term: to_.term,
-          }
-          : continue(t),
-    exp,
-  );
-};
 
 /* An ascription is pushed into the expression it is on: `y::[y]` is
  * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
@@ -3229,6 +3310,11 @@ let tests = (
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    test_case(
+      "Type functions after an edit of what they are applied to or read",
+      `Quick,
+      test_type_functions_after_edit,
+    ),
     test_case(
       "Editing a type argument re-evaluates the type function's body",
       `Quick,

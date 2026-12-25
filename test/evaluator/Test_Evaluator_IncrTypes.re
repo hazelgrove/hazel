@@ -1,9 +1,12 @@
 open Language;
 open Haz3lcore;
 
-/* Incremental evaluation against evaluation from scratch after an edit of a
-   type (a type argument, an annotation, an ascription or an alias), of a label
-   or of a number, and with any probes in the two runs. The
+/* Incremental evaluation against evaluation from scratch after each of a few
+   edits in a row, with the cache going through all the runs, and with any
+   probes in the first run and in the others. An edit is of a type (a type
+   argument, an annotation, an ascription or an alias), of a label, of a number,
+   or of the definitions: one is renamed, added, deleted or swapped with the
+   next. What it does not touch keeps its ids, as when a person edits. The
    programs are generated as text, well typed, small, and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
@@ -764,7 +767,9 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
    definition itself does not show it. */
 type place =
   | Any_type
-  | Annotation;
+  | Annotation
+  /* of a type application */
+  | Type_argument;
 
 /* `exp` with one of its types changed: of those that are in this place and
    that this is a change of, the one numbered `index`, modulo how many there
@@ -803,6 +808,19 @@ let rec edit_type =
     switch (place) {
     | Any_type => TermBase.Exp.map_term(~f_typ, exp)
     | Annotation => definitions(exp)
+    | Type_argument =>
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | TypAp(f, t) => {
+            ...e,
+            term: TypAp(f, TermBase.Typ.map_term(~f_typ, t)),
+          }
+        /* No other form applies a type function. */
+        | _ => e
+        };
+      };
+      TermBase.Exp.map_term(~f_exp, exp);
     };
   };
   let unchanged = visit(None);
@@ -813,7 +831,7 @@ let rec edit_type =
     | (Write(_), Any_type) => unchanged
     | (
         Write(_) | Add_labels | Drop_labels | Rename_labels | Reverse_fields,
-        Any_type | Annotation,
+        Any_type | Annotation | Type_argument,
       ) =>
       edit_type(~index, ~change=Write("?"), ~place=Any_type, exp)
     };
@@ -910,6 +928,197 @@ let edit_label = (~index: int, ~label: Label.term, exp: Exp.t): Exp.t => {
     : edit_type(~index, ~change=Add_labels, ~place=Any_type, exp);
 };
 
+/* Edits of the definitions, each from a program to the edited program, or None
+   if there is nothing in it to edit so. `index` tells which of the places it
+   is, modulo how many there are. */
+
+/* `exp` with one of the expressions that `change` applies to changed */
+let change_one =
+    (~index: int, change: Exp.t => option(Exp.t), exp: Exp.t): option(Exp.t) => {
+  let count = ref(0);
+  let visit = (at: option(int)) => {
+    count := 0;
+    let f_exp = (continue, e: Exp.t) =>
+      switch (change(e)) {
+      | None => continue(e)
+      | Some(changed) =>
+        let here = Option.equal(Int.equal, at, Some(count^));
+        count := count^ + 1;
+        here ? changed : continue(e);
+      };
+    Exp.map_term(~f_exp, exp);
+  };
+  ignore(visit(None));
+  count^ > 0 ? Some(visit(Some(index mod count^))) : None;
+};
+
+/* The names of the variables that patterns in `exp` bind, each once */
+let bound_names = (exp: Exp.t): list(string) => {
+  let names = ref([]);
+  let f_pat = (continue, p: Pat.t) => {
+    switch (p.term) {
+    | Var(x) when !List.mem(names^, x, ~equal=String.equal) =>
+      names := [x, ...names^]
+    /* Every other form binds through the variables in it, if at all. */
+    | _ => ()
+    };
+    continue(p);
+  };
+  ignore(Exp.map_term(~f_pat, exp));
+  List.rev(names^);
+};
+
+let nth_name = (~index: int, exp: Exp.t): option(string) =>
+  switch (bound_names(exp)) {
+  | [] => None
+  | names => List.nth(names, index mod List.length(names))
+  };
+
+/* A variable renamed to a name that is new, with its uses, in quotations too,
+   or only where it is bound. A program in which two variables have the name gets
+   both renamed. */
+let rename_variable = (~index: int, ~uses: bool, exp: Exp.t): option(Exp.t) =>
+  nth_name(~index, exp)
+  |> Option.map(~f=from => {
+       let to_ = from ++ "r";
+       let is = String.equal(from);
+       let f_pat = (continue, p: Pat.t): Pat.t =>
+         switch (p.term) {
+         | Var(x) when is(x) => {
+             ...p,
+             term: Var(to_),
+           }
+         /* Only this name changes, whatever forms there are. */
+         | _ => continue(p)
+         };
+       let f_drv = (continue, e: Drv.Exp.t): Drv.Exp.t =>
+         switch (e.term) {
+         | Quote(x) when uses && is(x) => {
+             ...e,
+             term: Quote(to_),
+           }
+         | _ => continue(e)
+         };
+       let f_exp = (continue, e: Exp.t): Exp.t =>
+         switch (e.term) {
+         | Var(x) when uses && is(x) => {
+             ...e,
+             term: Var(to_),
+           }
+         | DrvQuote(drv, sort) => {
+             ...e,
+             term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
+           }
+         | _ => continue(e)
+         };
+       Exp.map_term(~f_pat, ~f_exp, exp);
+     });
+
+/* If `e` is a definition with what follows it: how to put something else after
+   the definition, and what follows. */
+let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
+  let followed_by = (term: Exp.t => Exp.term, body) =>
+    Some((
+      body => {
+        ...e,
+        term: term(body),
+      },
+      body,
+    ));
+  switch (e.term) {
+  | Let(p, def, body) => followed_by(body => Let(p, def, body), body)
+  | TyAlias(p, t, body) => followed_by(body => TyAlias(p, t, body), body)
+  | ModuleExp(p, def, body) =>
+    followed_by(body => ModuleExp(p, def, body), body)
+  /* The generated programs have no other definitions. */
+  | _ => None
+  };
+};
+
+/* A number defined after some definition, under a new name or, with `shadows`,
+   under one that is already bound somewhere, which it then may shadow */
+let add_definition = (~index: int, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
+  let name =
+    (shadows ? nth_name(~index, exp) : None)
+    |> Option.value(
+         ~default=
+           "n" ++ Int.to_string(List.length(bound_names(exp))) ++ "new",
+       );
+  let added = body =>
+    Exp.fresh(
+      Let(
+        Pat.fresh(Var(name)),
+        Exp.fresh(Atom(Int(Bigint.of_int(5)))),
+        body,
+      ),
+    );
+  change_one(
+    ~index,
+    e =>
+      definition(e)
+      |> Option.map(~f=((followed_by, body)) => followed_by(added(body))),
+    exp,
+  );
+};
+
+/* A definition is taken out, not what uses it. */
+let delete_definition = (~index: int, exp: Exp.t): option(Exp.t) =>
+  change_one(~index, e => definition(e) |> Option.map(~f=snd), exp);
+
+/* Two definitions one after the other change places. */
+let swap_definitions = (~index: int, exp: Exp.t): option(Exp.t) =>
+  change_one(
+    ~index,
+    e =>
+      switch (definition(e)) {
+      | None => None
+      | Some((first, body)) =>
+        definition(body)
+        |> Option.map(~f=((second, rest)) => second(first(rest)))
+      },
+    exp,
+  );
+
+/* A type function that is applied to a type and then to a value is applied to
+   another type and a value of it. */
+let apply_at_another_type = (~index: int, exp: Exp.t): option(Exp.t) => {
+  let typ = (term: Typ.term, t: Typ.t): Typ.t => {
+    ...t,
+    term,
+  };
+  let (t', arg'): (Typ.term, Exp.term) =
+    switch (index mod 3) {
+    | 0 => (Atom(Int), Atom(Int(Bigint.of_int(10))))
+    | 1 => (Atom(Bool), Atom(Bool(true)))
+    | _ => (Atom(String), Atom(String("s")))
+    };
+  change_one(
+    ~index=index / 3,
+    (e: Exp.t) =>
+      switch (e.term) {
+      | Ap(dir, { term: TypAp(f, t), _ } as fn, arg) =>
+        Some({
+          ...e,
+          term:
+            Ap(
+              dir,
+              {
+                ...fn,
+                term: TypAp(f, typ(t', t)),
+              },
+              {
+                ...arg,
+                term: arg',
+              },
+            ),
+        })
+      /* Only such an application is edited, whatever forms there are. */
+      | _ => None
+      },
+    exp,
+  );
+};
+
 /* Where a probe of its own is: anywhere, or at a module or an ascription of a
    module's type, if there is one. There it captures more than the expression
    reads. */
@@ -980,13 +1189,32 @@ type edit =
   | Type(int, change, place)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
-  | Label(int, Label.term);
+  | Label(int, Label.term)
+  /* and whether its uses are renamed too */
+  | Rename(int, bool)
+  /* and whether it can shadow another */
+  | Add(int, bool)
+  | Delete(int)
+  | Swap(int)
+  | Apply(int);
 
+/* An edit that does not apply leaves the program as it is, which is a run too:
+   nothing changed, and all is in the cache. */
 let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
   | Number(index, quoted) => edit_number(~index, ~quoted, exp)
   | Label(index, label) => edit_label(~index, ~label, exp)
+  | Rename(index, uses) =>
+    rename_variable(~index, ~uses, exp) |> Option.value(~default=exp)
+  | Add(index, shadows) =>
+    add_definition(~index, ~shadows, exp) |> Option.value(~default=exp)
+  | Delete(index) =>
+    delete_definition(~index, exp) |> Option.value(~default=exp)
+  | Swap(index) =>
+    swap_definitions(~index, exp) |> Option.value(~default=exp)
+  | Apply(index) =>
+    apply_at_another_type(~index, exp) |> Option.value(~default=exp)
   };
 
 let show_edit =
@@ -997,6 +1225,7 @@ let show_edit =
       switch (place) {
       | Any_type => "type"
       | Annotation => "annotation"
+      | Type_argument => "type argument"
       },
       index,
       show_change(change),
@@ -1008,7 +1237,23 @@ let show_edit =
       index,
     )
   | Label(index, label) =>
-    Printf.sprintf("label %d replaced by %s", index, Label.show_term(label));
+    Printf.sprintf("label %d replaced by %s", index, Label.show_term(label))
+  | Rename(index, uses) =>
+    Printf.sprintf(
+      "variable %d renamed%s",
+      index,
+      uses ? "" : " where it is bound",
+    )
+  | Add(index, shadows) =>
+    Printf.sprintf(
+      "a definition added after %d%s",
+      index,
+      shadows ? ", of a name in use" : "",
+    )
+  | Delete(index) => Printf.sprintf("definition %d deleted", index)
+  | Swap(index) =>
+    Printf.sprintf("definition %d swapped with the next", index)
+  | Apply(index) => Printf.sprintf("application %d at another type", index);
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
@@ -1024,18 +1269,26 @@ let show_probing = ({ all, own }: probing): string =>
 
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
-  if (percent(35, st)) {
+  if (percent(50, st)) {
+    switch (QCheck.Gen.int_range(0, 4, st)) {
+    | 0 => Rename(index, percent(70, st))
+    | 1 => Add(index, percent(60, st))
+    | 2 => Delete(index)
+    | 3 => Swap(index)
+    | _ => Apply(index)
+    };
+  } else if (percent(35, st)) {
     Number(index, percent(50, st));
   } else if (percent(30, st)) {
     Label(index, pick(written_labels, st));
   } else {
     let change = pick(percent(50, st) ? written_changes : label_changes, st);
-    Type(index, change, pick([Any_type, Annotation], st));
+    Type(index, change, pick([Any_type, Annotation, Type_argument], st));
   };
 };
 
 /* Results compared as they are shown: `_=1` is not `1`, nor is a label hole a
-   malformed label. */
+   malformed label, and a function has its name. */
 let testable_as_shown =
   Alcotest.testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
@@ -1043,48 +1296,58 @@ let testable_as_shown =
       equality({
         ...semantic_settings,
         ignore_explicit_unlabelling: false,
+        ignore_function_names: false,
         ignore_unknown_provenance: false,
       })
     ).
       exp,
   );
 
-let qcheck_incremental_matches_fresh_after_edit =
+let qcheck_incremental_matches_fresh_after_edits =
   QCheck.Test.make(
-    ~name=
-      "Incremental eval agrees with fresh eval after an edit of a type, label or number",
+    ~name="Incremental eval agrees with fresh eval after each of a few edits",
     ~count=400,
     QCheck.make(
       ~print=
-        ((src, edit, (before, after))) =>
+        ((src, edits, (before, after))) =>
           Printf.sprintf(
             "%s\nwith %s; %s, then %s",
             src,
-            show_edit(edit),
+            String.concat(~sep=", then ", List.map(edits, ~f=show_edit)),
             show_probing(before),
             show_probing(after),
           ),
+      ~shrink=QCheck.Shrink.(triple(nil, list, nil)),
       QCheck.Gen.triple(
         gen_program,
-        gen_edit,
+        st => List.init(pick([1, 1, 2, 4], st), ~f=_ => gen_edit(st)),
         st => {
           let before = gen_probing(st);
           (before, percent(60, st) ? before : gen_probing(st));
         },
       ),
     ),
-    ((src, edit, (before, after))) => {
+    ((src, edits, (before, after))) => {
       let exp = parse(src);
-      Test_Evaluator_Properties.check_incremental_against_fresh(
+      let edited =
+        List.folding_map(
+          edits,
+          ~init=exp,
+          ~f=(exp, edit) => {
+            let edited = apply_edit(edit, exp);
+            (edited, edited);
+          },
+        );
+      Test_Evaluator_Properties.check_incremental_runs(
         ~step_limit=100_000,
         ~testable=testable_as_shown,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
         ~may_diverge=true,
-        ~probes_before=probes_of(exp, before),
-        ~probes_after=probes_of(exp, after),
-        exp,
-        apply_edit(edit, exp),
+        [
+          (probes_of(exp, before), exp),
+          ...List.map(edited, ~f=exp => (probes_of(exp, after), exp)),
+        ],
       );
       true;
     },
@@ -1172,7 +1435,7 @@ let test_module_probe_captures = () => {
 let tests = (
   "Evaluator.IncrTypes",
   [
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
+    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edits),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,
