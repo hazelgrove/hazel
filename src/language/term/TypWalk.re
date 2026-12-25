@@ -124,9 +124,9 @@ let types_in = (ty: t): list(t) =>
   | Sig(_) => parts(ty)
   };
 
-/* The free variables of [ty] that are in its [parts], each once. They are kept for each object of the
-   forms that can hold one twice, so what substitutes for a variable can leave alone
-   the parts it is not in. */
+/* The free variables of [ty] that are in its [parts], each once. They are kept
+   for each object of the forms that can hold one twice, so what substitutes for a
+   variable can leave alone the parts it is not in. */
 let free_vars_by = (parts: t => list(t)): (t => list(TyVar.t)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
