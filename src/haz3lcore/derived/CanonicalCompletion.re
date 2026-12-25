@@ -3387,6 +3387,38 @@ and complete_members =
   };
 }
 
+/* [item] after an unfinished form, which molded it into its slot. Completion
+   of the whole re-molds the level once its tiles are complete, and only then
+   ends the members whose slots are left open: an operator before a member may
+   first be read as one there */
+and complete_opened =
+    (~line, ~sort, ~follows, item: Segment.t): completion_result =>
+  if (List.is_empty(Segment.incomplete_tiles_deep(item))) {
+    remolded_item(~sort, item)
+    |> Option.value(~default=item)
+    |> complete_item(~line, ~sort, ~follows);
+  } else {
+    let r = complete_item(~line, ~sort, ~follows, item);
+    switch (remolded(~sort, r.completed_seg)) {
+    | None => r
+    | Some(seg) =>
+      let ended = complete_item_uncached(~line, ~sort, ~follows, seg);
+      let shard_records = r.shard_records @ ended.shard_records;
+      {
+        completed_seg: ended.completed_seg,
+        shard_records,
+        insertions:
+          List.is_empty(ended.shard_records)
+            ? r.insertions
+            : derive_insertions(
+                ~original=item,
+                ~records=shard_records,
+                ended.completed_seg,
+              ),
+      };
+    };
+  }
+
 /* a level's slices completed one by one. Edge grout is cut debris only at
    a cut: the level's own ends keep theirs (a missing body at the end of
    the program is real). [opened]: an earlier block had an unfinished form at
@@ -3500,23 +3532,10 @@ and complete_slices =
       (~attempt, ~wrong, ~with_next, rest: list(unit_))
       : list(completion_result) => {
     let { block, follows, line, first, opened, cut } = attempt;
-    let r = complete_item(~line, ~sort, ~follows, block);
-    /* a complete item comes back as it is, one completed as completion
-       read it alone */
     let r =
-      switch (
-        opened
-          ? List.is_empty(r.shard_records)
-              ? remolded_item(~sort, block)
-              : remolded(~sort, r.completed_seg)
-          : None
-      ) {
-      | Some(completed_seg) => {
-          ...r,
-          completed_seg,
-        }
-      | None => r
-      };
+      opened
+        ? complete_opened(~line, ~sort, ~follows, block)
+        : complete_item(~line, ~sort, ~follows, block);
     let last = List.is_empty(rest);
     /* a member part's end is its `;`, not a cut */
     let completed_seg =

@@ -799,6 +799,18 @@ let cut_case = ((name, root, tokens, want)) =>
     )
   );
 
+/* the `1 +` that a new `let` above it took into its pattern ends at the next
+   member, though it is an operator before a member only once it is read as an
+   expression again */
+let opened_case =
+  test_case("a member's name typed above an open operator", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a\n1 + let b = 2;"),
+      "let a = ?;\n1 + ?; let b = 2;?",
+    )
+  );
+
 /* a space typed where the editor puts a grout is owed until the grout goes,
    here for a `=`. A program is read after every key, and the completion of
    `type T` has no use for the grout */
@@ -876,7 +888,7 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
-  @ [member_two_case, owed_space]
+  @ [member_two_case, opened_case, owed_space]
   @ law
   @ one_edit_law
   @ kept_law,
