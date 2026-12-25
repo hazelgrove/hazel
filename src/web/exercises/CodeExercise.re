@@ -705,30 +705,26 @@ let blank_spec =
 };
 
 /* Instructor mode decides what is shown and can be edited, not what is
-   saved. Instructor-only cells still as the exercise has them are left to the
-   exercise, so that its later changes to them are seen. Mutants are saved in
-   `hidden_bugs`. */
+   saved. Mutants are saved in `hidden_bugs`. */
 let persist = (state: state, ~spec: spec) => {
-  let unchanged = (editor: Editor.t, original) =>
-    String.equal(
-      PersistentZipper.to_string(editor.state.zipper),
-      PersistentZipper.to_string(original),
-    );
   let zippers =
     positioned_editors(state.eds)
-    |> List.filter(~f=((pos, editor)) =>
-         switch (pos) {
-         | Prelude => !unchanged(editor, spec.prelude)
-         | CorrectImpl => !unchanged(editor, spec.correct_impl)
-         | HiddenTests => !unchanged(editor, spec.hidden_tests.tests)
-         | HiddenBugs(_) => false
-         | YourTestsValidation
-         | YourTestsTesting
-         | YourImpl => true
-         }
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) => {
-         (pos, PersistentZipper.persist(editor.state.zipper))
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         let changed = original =>
+           PersistentZipper.persist_changed(~original, zipper);
+         (
+           switch (pos) {
+           | Prelude => changed(spec.prelude)
+           | CorrectImpl => changed(spec.correct_impl)
+           | HiddenTests => changed(spec.hidden_tests.tests)
+           | HiddenBugs(_) => None
+           | YourTestsValidation
+           | YourTestsTesting
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
        });
   let persistent_hidden_bugs =
     state.eds.hidden_bugs
