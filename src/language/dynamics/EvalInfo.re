@@ -53,107 +53,25 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* The term with this id in `d`, after what statics puts around it: casts, and
-   the fixpoint of a definition that has one. None if `d` is something else: the
-   elaboration of `type T = Int in e` is that of `e`, whose entry is another. */
-let rec casts_and_term = (id: Id.t, d: Exp.t): option(list(Exp.t)) =>
-  Id.equal(Exp.rep_id(d), id)
-    ? Some([d])
-    : (
-      switch (d.term) {
-      | Asc(inner, _)
-      | FixF(_, inner, _) =>
-        casts_and_term(id, inner) |> Option.map(~f=List.cons(d))
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | Let(_)
-      | Theorem(_)
-      | ProofObject(_)
-      | Forall(_)
-      | TyAlias(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Closure(_)
-      | Parens(_)
-      | Projector(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Module(_)
-      | ModuleExp(_) => None
-      }
-    );
-
-/* What the program runs at the id of a term is that term, without the casts
-   that its elab_term has around it. Each of those has an id of its own, and
-   its entry there. Else what is bound to a partial application, which has a
-   cast around it, would count as new in each run. */
-let with_casts = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
-  Id.Map.fold(statics, ~init=statics, ~f=(~key, ~data as entry, statics) =>
-    switch (casts_and_term(key, entry.elab_term)) {
-    | None
-    | Some([_]) => statics
-    | Some(terms) =>
-      List.fold(
-        terms,
-        ~init=statics,
-        ~f=(statics, elab_term) => {
-          let id = Exp.rep_id(elab_term);
-          Id.equal(id, key) || !Id.Map.mem(statics, id)
-            ? Id.Map.set(
-                statics,
-                ~key=id,
-                ~data={
-                  ...entry,
-                  elab_term,
-                },
-              )
-            : statics;
-        },
-      )
-    }
-  );
-
+/* Copies what statics says of the program (Info.program). */
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  statics:
+  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, elab_term) => {
+    elab_term,
+    co_ctx,
+    probe_targets:
+      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+  };
+  let with_inserted = ref([]);
+  let statics =
     Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoExp({ elab_term, elab_in_program, co_ctx, probe_targets, _ }) =>
-        Some({
-          elab_term: Option.value(elab_in_program, ~default=elab_term),
-          co_ctx,
-          probe_targets:
-            probe_all
-              ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
-        })
+      | Info.InfoExp({ program, _ }) =>
+        if (!List.is_empty(program.inserted)) {
+          with_inserted := [program, ...with_inserted^];
+        };
+        Some(entry_of(program, program.program_term));
       | InfoDrv(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -164,7 +82,15 @@ let of_info_map =
       | InfoLabel(_)
       | Secondary(_) => None
       }
-    )
-    |> with_casts,
-  targets,
+    );
+  let statics =
+    List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>
+      List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
+        Id.Map.set(statics, ~key=Exp.rep_id(e), ~data=entry_of(program, e))
+      )
+    );
+  {
+    statics,
+    targets,
+  };
 };

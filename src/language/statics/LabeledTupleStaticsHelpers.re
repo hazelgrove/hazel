@@ -749,20 +749,24 @@ let partial_application =
 };
 
 let ascribe_partial_application =
-    (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): Exp.t => {
+    (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): list(Exp.t) => {
   let from = (ty: Typ.t) => Arrow(ty, ty_out) |> Typ.temp;
   switch (takes) {
-  | None => d
+  | None => []
   | Some(takes) =>
     let own =
       asks_for_labels(ctx, takes)
-        ? IdTagged.derived(
+        ? [
+          IdTagged.derived(
             ~salt="partial-application-type",
             Exp.rep_id(d),
             Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
-          )
-        : d;
-    StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
+          ),
+        ]
+        : [];
+    StaticsBase.(
+      add_cast(ascribe(ctx, Some(from(left)), _, from(takes)), d, own)
+    );
   };
 };
 

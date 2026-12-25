@@ -44,13 +44,29 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 
+/* What the elaborated program has at the id of an expression. Where no rule
+   above it changed that, it is the same as in the expression's own Info. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t, /* The expression with this id there */
+  /* The casts and the fixpoint that statics put around it, outermost first.
+     Each has an id of its own that is in no syntax. So it has no Info, which
+     the lists of errors and the cursor would come upon, but is kept here. */
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
+};
+
+/* user_term, elab_term, co_ctx and probe_targets are of the expression as it
+   is written, on its own: the inspector, the rules for what is around it,
+   renaming and warnings read those. `program` is for what starts from the
+   program that runs: EvalInfo gives it to the evaluator, whose cache compares
+   it. Statics.in_program keeps it true. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
-  /* The expression that the elaborated program has at this id, where a rule made
-     that another than elab_term after this Info (Statics.in_program) */
-  elab_in_program: option(Exp.t),
+  program,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
   ana: Typ.t, /* Parental type expectations  */
@@ -58,7 +74,7 @@ type exp = {
   syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
-  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
+  probe_targets: SubexpProbeTargets.t, /* The probes inside, and what they capture */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
