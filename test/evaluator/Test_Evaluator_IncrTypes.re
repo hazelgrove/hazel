@@ -1291,7 +1291,26 @@ let gen_edit = (st): edit => {
    malformed label, and a function has its name. */
 let testable_as_shown =
   Alcotest.testable(
-    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+    Fmt.using(
+      e => {
+        /* The text of a function does not have its name. */
+        let names = ref([]);
+        let f_exp = (continue, e: Exp.t) => {
+          switch (e.term) {
+          | Fun(_, _, _, Some(name))
+          | TypFun(_, _, Some(name)) => names := [name, ...names^]
+          /* No other form has a name that its text does not show. */
+          | _ => ()
+          };
+          continue(e);
+        };
+        ignore(Exp.map_term(~f_exp, e));
+        QCheck_Util.show_core_exp(e)
+        ++ " with functions named "
+        ++ String.concat(~sep=", ", List.rev(names^));
+      },
+      Fmt.string,
+    ),
     Equality.(
       equality({
         ...semantic_settings,
@@ -1303,10 +1322,14 @@ let testable_as_shown =
       exp,
   );
 
-let qcheck_incremental_matches_fresh_after_edits =
+let qcheck_incremental_matches_fresh_after_edits = (~count: int) =>
   QCheck.Test.make(
-    ~name="Incremental eval agrees with fresh eval after each of a few edits",
-    ~count=400,
+    ~name=
+      Printf.sprintf(
+        "Incremental eval agrees with fresh eval after each of a few edits, in %d programs",
+        count,
+      ),
+    ~count,
     QCheck.make(
       ~print=
         ((src, edits, (before, after))) =>
@@ -1435,7 +1458,13 @@ let test_module_probe_captures = () => {
 let tests = (
   "Evaluator.IncrTypes",
   [
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edits),
+    QCheck_alcotest.to_alcotest(
+      qcheck_incremental_matches_fresh_after_edits(~count=200),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      qcheck_incremental_matches_fresh_after_edits(~count=1000),
+    ),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,
