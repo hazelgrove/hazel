@@ -695,13 +695,36 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
            ]
            : [text("not found")],
     ]
-  /* [called] is the variable that the name means here, and no outer one. */
+  /* [called] is the variable of the `typfun` that calls [name] so. Of those
+     bound since, that is the first: another can have its name further in. */
   | TypVariableCalled({ name, called }) => [
       view_typ_name(~globals, name),
       text("is called"),
       {
         let written = TyVar.of_written(called);
-        let meant = Ctx.lookup_in_term(ctx, written);
+        let is_called = (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ in_term, kind: Called(_), _ }) =>
+            TyVar.equal(in_term, TyVar.of_written(name))
+          | TVarEntry({ kind: Singleton(_) | Abstract, _ })
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => false
+          };
+        let meant =
+          List.take_while(ctx.entries, ~f=entry => !is_called(entry))
+          |> List.rev
+          |> List.find_map(~f=(entry: Ctx.entry) =>
+               switch (entry) {
+               | TVarEntry({ name, in_term, kind: Abstract, _ })
+                   when TyVar.equal(in_term, written) =>
+                 Some(name)
+               | TVarEntry(_)
+               | VarEntry(_)
+               | ConstructorEntry(_)
+               | LivelitEntry(_) => None
+               }
+             );
         view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
       },
       text("in this definition"),
