@@ -94,7 +94,6 @@ module View = {
           Attr.classes([
             "code",
             "line-numbers",
-            selected ? "line-numbers-selected" : "",
           ]),
         ],
         [

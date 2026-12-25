@@ -33,7 +33,7 @@
 }
 
 .line-numbers {
-  background-color: var(--ui-bkg);
+  background-color: var(--cell-bkg);
   left: 0;
   position: sticky;
   display: flex;
@@ -43,26 +43,8 @@
   text-align: right;
   justify-content: flex-end;
   z-index: var(--line-number-z);
-  border-top: 2px solid var(--ui-bkg);
-  border-bottom: 2px solid var(--ui-bkg);
-}
-
-/* The default background color for Documentation, Scratch and Configuration, when not selected, is still cell-active, not --ui-bkg */
-:is(#main.Documentation, #main.Scratch, #main.Configuration):not(.Derivations)
-  .line-numbers {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
-}
-
-/* Selecting a cell's result, stepper or theorem proof highlights the whole cell
-   in --cell-active (cell.css), so the gutter matches even when the main editor
-   is not itself selected. */
-.line-numbers.line-numbers-selected,
-:is(#main.Exercises, #main.Derivations)
-  .cell:has(.code-editor.selected)
-  .line-numbers {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
+  border-top: 2px solid var(--cell-bkg);
+  border-bottom: 2px solid var(--cell-bkg);
 }
 
 .code .code-text.line-numbers-text :not(.line-numbers-bold) {
