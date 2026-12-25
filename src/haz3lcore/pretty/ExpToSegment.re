@@ -2019,13 +2019,35 @@ and parenthesize_sig_item =
      separates them, so a pattern at grout level or looser takes
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
-    /* The type here is what the item says, not one that elaboration added. */
-    let p =
+    /* The type here is what the item says, not one that elaboration added,
+       and it ends where the item does, as that of a `type` item. */
+    let parenthesize_pat =
       parenthesize_pat(
         ~parenthesization,
         ~show_filters,
         ~show_ascriptions=true,
-        p,
+      );
+    let p: Pat.t =
+      (
+        switch (p.term) {
+        | Asc(named, t) => {
+            ...p,
+            term:
+              Asc(
+                parenthesize_pat(named)
+                |> paren_pat_assoc_at(~parenthesization, Precedence.asc),
+                parenthesize_typ(
+                  ~parenthesization,
+                  ~show_filters,
+                  ~show_ascriptions,
+                  t,
+                )
+                |> paren_item_typ(~parenthesization),
+              ),
+          }
+        /* no other pattern ends in a type of its own */
+        | _ => parenthesize_pat(p)
+        }
       )
       |> paren_pat_at(~parenthesization, Precedence.concave_grout);
     {
