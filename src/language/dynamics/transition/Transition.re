@@ -235,6 +235,12 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
+/* The environment in which a closed fixpoint's body runs: the same at every
+   recursive call. Kept for the FixF node, as each lookup of the fixpoint's
+   name gives that node a new id. */
+let unwrapped_envs: PhysMemo.t(Exp.term, Environment.t(Exp.t)) =
+  PhysMemo.create();
+
 module Transition = (EV: EV_MODE) => {
   open EV;
   open DHExp;
@@ -668,21 +674,30 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
-      let env' =
-        switch (Pat.is_var(dp)) {
-        | Some(v) => [
-            (v, FixF(Var(v) |> Pat.fresh, d1, fix_env) |> rewrap),
-          ]
-        | None =>
-          // If the pattern is not a single variable, we need to unpack the results of inner evaulations
-          List.map(
-            ~f=
-              (Binding.{ name: v, id: _ }) =>
-                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
-            Pat.bindings(dp),
+      let bind_self =
+        Environment.add_bindings(
+          _,
+          switch (Pat.is_var(dp)) {
+          | Some(v) => [(v, d)]
+          | None =>
+            // If the pattern is not a single variable, we need to unpack the results of inner evaulations
+            List.map(
+              ~f=(Binding.{ name: v, id: _ }) => (v, let_(dp, d, var(v))),
+              Pat.bindings(dp),
+            )
+          },
+        );
+      /* The body runs where the fixpoint was closed, not where it was looked
+         up: a recursive call (or a builtin) must not see the caller's
+         bindings. Only substitution mode leaves fixpoints unclosed. */
+      let env'' =
+        switch (fix_env) {
+        | Some(closed) =>
+          PhysMemo.find_or_add(unwrapped_envs, term, ~compute=() =>
+            bind_self(closed)
           )
+        | None => bind_self(env)
         };
-      let env'' = Environment.add_bindings(env, env');
       Step({
         expr: subst_env(env'', d1),
         side_effects: [
