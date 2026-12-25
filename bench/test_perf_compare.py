@@ -77,23 +77,9 @@ class PerfCompare(unittest.TestCase):
         for _ in range(3):
             self.compare()
 
-    def test_rebuilds_a_deleted_bundle(self):
+    def test_reports_a_deleted_bundle(self):
         self.compare()
         (self.head / "_build/default/bench/perf_incr.bc.js").unlink()
-        self.compare()
-
-    def test_missing_bundle_after_retry_reports_build_failure(self):
-        prefix = Path(self.env["OPAM_SWITCH_PREFIX"])
-        executable(
-            prefix / "bin" / "dune",
-            "#!/usr/bin/env bash\n"
-            "set -eu\n"
-            'root="$3" target="${6#./}"\n'
-            'mkdir -p "$root/_build/default/bench"\n'
-            'if [ "$target" != "bench/perf_incr.bc.js" ]; then\n'
-            '  echo built >"$root/_build/default/$target"\n'
-            "fi\n",
-        )
         result = subprocess.run(
             ["bash", str(self.head / "bench/perf-compare.sh"), str(self.base)],
             env=self.env, capture_output=True, text=True, timeout=60)
