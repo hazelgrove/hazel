@@ -221,28 +221,22 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    them (a multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
-/* When `name` is bound in ctx, the renaming of it to bind it under
-   instead, the first ctx does not bind (`TyVar.fresh`). No written name
-   refers to a renaming, so it captures nothing in the binder's scope.
-   None when the name binds as written. */
-let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
-
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
-   [kind]. Every binder statics reads binds through here, or through
-   bind_named once it is named: when [name] is bound in ctx the binder is
-   renamed (unshadow), so it captures nothing. Returns ctx extended, and
-   the name and pattern it is bound as, which are what the scope's types
-   name it by. */
+   [kind]. Every binder in a program binds through here, or through bind_named
+   once it is named: it is named by its site, the id of [tp], so no type naming
+   another binding of its written name comes to mean this one, and no type
+   naming this one comes to mean another. A name it was given before it keeps;
+   inside another copy of the binder it is renamed. Returns ctx extended, and
+   the name and pattern it is bound as, which are what the scope's types name
+   it by. */
 let bind_tvar:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) =>
   (Ctx.t, TyVar.t, TPat.t);
 
-/* ctx extended with [tp] bound as [name], a binder that is already named
-   apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
-   renamed it, and the types in its scope, as bind_tvar would. It is not
-   renamed again, since its scope already names it [name]. What still calls it
-   as the term does is the expression of a ProofOf type, which resolve_vars
-   leaves: there it has its written name. */
+/* ctx extended with [tp] bound as [name], a binder that is already named: by
+   bind_tvar in this ctx, or by resolve_vars, which names it, and the types in
+   its scope, apart from ctx. What of the program is in its scope and not yet
+   resolved, as the body of a type alias, calls it by its written name. */
 let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
@@ -253,9 +247,13 @@ let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
-   tuple) as an abstract type parameter through [bind_tvar]. */
+   tuple) as an abstract type parameter. With [site] (off by default) it is a
+   binder of the program, a `typfun`'s, named by its site as [bind_tvar] names
+   one; otherwise it is one of a type's own (`poly`, `rec`, `abs`), which keeps
+   the name it is written with, unless ctx binds that: then it is a renaming.
+   With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
-  (~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+  (~site: bool=?, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */
@@ -269,13 +267,13 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
-   very name (Ctx.lookup_in_term), be it one the user wrote or one elaboration
-   renamed. A binder inside ty whose name is bound is renamed by `unshadow`,
-   as statics binds it, and so is a signature's type member. A name ctx does
-   not bind is left as written. The expression of a ProofOf type is resolved when statics
-   checks it. [on_line] is first given each `let` line of a signature, where the
-   ctx is in scope that it is read in: a type that the user wrote is resolved
-   by ImplicitQuantification.resolve_written. */
+   name (Ctx.lookup_in_term). A binder inside ty whose name is bound is renamed
+   ([bind_tpat_abstract]); a signature's type members keep their names, which
+   are its labels. A name ctx does not bind is left as written, as is one that
+   the expression of a ProofOf type binds itself. [on_line] is first given each
+   `let` line of a signature, and each `module` line as if it were one, where the ctx is in scope that it is read in: a
+   type that the user wrote is resolved by
+   ImplicitQuantification.resolve_written. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */
@@ -360,10 +358,10 @@ let written_apart_by:
 /* The type with its type variables printed apart (see written_apart_by). */
 let written_apart: t => t;
 
-/* ctx extended with alias [name], of id [id], for [ty], for a name that
-   cannot be renamed apart, a module's: the types in ctx that mention
-   [name] are rewritten to what it meant before, so they keep their
-   meaning. Every other binder binds through bind_tvar. */
+/* ctx extended with alias [name], of id [id], for [ty], for a name that has no
+   site, a module's: the types in ctx that mention [name] are rewritten to what
+   it meant before, so they keep their meaning. Every other binder binds
+   through bind_tvar. */
 let extend_alias: (Ctx.t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, t) => Ctx.t;
 
 /* Whether [ty] is a loop: a recursive type that reduces only to itself, so

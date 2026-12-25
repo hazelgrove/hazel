@@ -298,6 +298,14 @@ let nested_in_type = (binding: string => string, n: int): string => {
 let nested_proof_types =
   nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
 
+/* As nested proof types, but each expression declares a type of its own, so
+   what is in it is read in another scope at every level, and resolved again
+   (Typ.resolve_vars_in_exp). */
+let nested_proof_types_with_types =
+  nested_in_type(
+    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+  );
+
 /* The type is a hole that holds the expression. Only a form that no type has
    can stand there: the `(...)` of `Int (...)` are a type application's. */
 let nested_type_holes =
@@ -448,6 +456,13 @@ let all: list(t) = [
     text: nested_ascribed,
     edit_after: middle_lit,
     largest: 16,
+  },
+  {
+    name: "nested proof types with types",
+    text: nested_proof_types_with_types,
+    edit_after: middle_lit,
+    /* Its slow parse (see `statics_only`) leaves no time for more. */
+    largest: 4,
   },
   {
     name: "nested type holes",
