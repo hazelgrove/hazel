@@ -307,6 +307,34 @@ let tests = (
       },
     ),
     test_case(
+      "A float spelled as a name keeps its parentheses after a dot", `Quick, () =>
+      List.iter(
+        [
+          ("t. (infinity)", Float.infinity),
+          ("t. (nan)", Float.nan),
+          ("t. (neg_infinity)", Float.neg_infinity),
+          ("t. 1.5", 1.5),
+        ],
+        ~f=((expected, f)) =>
+        IdTagged.FreshGrammar.(
+          check(
+            string,
+            expected,
+            expected,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                Exp.dot(
+                  Exp.var("t"),
+                  Label.multi_hole([Exp(Exp.float(f))]),
+                ),
+              ),
+            ),
+          )
+        )
+      )
+    ),
+    test_case(
       "A chain of arrows is printed in linear time",
       `Quick,
       () => {
