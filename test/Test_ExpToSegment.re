@@ -51,6 +51,33 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
   equivalent_to_make_term(expr_serialized);
 };
 
+let same_but_parens =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+    }).
+      exp
+  );
+
+/* Each input's Defensive print is [expected], and so is the print of what
+   that reads back as. */
+let prints_stably = (cases: list((string, string))) => {
+  let print = (input: string) =>
+    switch (Parser.to_term(input, ~root=Exp)) {
+    | Some(e) => print_seg(exp_to_segment(e))
+    | None => Alcotest.fail("Failed to parse: " ++ input)
+    };
+  List.iter(
+    ~f=
+      ((input, expected)) => {
+        check(string, "first print: " ++ input, expected, print(input));
+        check(string, "second print: " ++ input, expected, print(expected));
+      },
+    cases,
+  );
+};
+
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
@@ -1011,6 +1038,226 @@ let tests = (
         "(``=Int) ... (`label with spaces`=String)",
       )
     }),
+    /* #2989: a parenthesized multihole is already delimited, so Defensive
+       printing must not wrap it again (which grew a layer per print). */
+    test_case("Parenthesized multiholes print stably", `Quick, () =>
+      prints_stably([
+        ("let x = (1 2) in x", "let x = (1  2) in x"),
+        ("let x = 1 2 in x", "let x = (1  2) in x"),
+        ("let (a b) = 1 in a", "let (a  b) = 1 in a"),
+        ("1 : (Int Int)", "1:(Int  Int)"),
+        ("f(1 2)", "f((1  2))"),
+        ("1 : (+A + B)", "1:(+ A + B)"),
+        ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
+      ])
+    ),
+    /* What follows a dot, if not a label, reads as a multihole around that
+       one term, which prints with no operator to delimit. */
+    test_case("Non-labels after a dot print stably", `Quick, () =>
+      prints_stably([
+        ("x.(1)", "x. (1)"),
+        ("x.(1 + 2)", "x. (1 + 2)"),
+        ("x.[1]", "x. [1]"),
+      ])
+    ),
+    /* Built rather than parsed, since the text would hold the parentheses. */
+    test_case(
+      "Nested type extensions keep their nesting",
+      `Quick,
+      () => {
+        let var = x => Typ.fresh(Var(TyVar.of_written(x)));
+        let ext = (t1, t2) => Typ.fresh(ProdExtension(t1, t2));
+        let arrow = (t1, t2) => Typ.fresh(Arrow(t1, t2));
+        let menhir_parse = (s: string): Exp.t =>
+          Grammar.map_exp_annotation(
+            _ => IdTagged.IdTag.temp(),
+            MenhirParser.Conversion.Exp.of_menhir_ast(
+              MenhirParser.Interface.parse_program(s),
+            ),
+          );
+        let check_stable = (name, expected, exp) => {
+          let once = print_seg(exp_to_segment(exp));
+          check(string, name, expected, once);
+          switch (Parser.to_term(once, ~root=Exp)) {
+          | Some(reread) =>
+            check(
+              bool,
+              name ++ ", MakeTerm read back",
+              true,
+              same_but_parens(exp, reread),
+            );
+            check(
+              string,
+              name ++ ", MakeTerm second print",
+              once,
+              print_seg(exp_to_segment(reread)),
+            );
+          | None => Alcotest.fail("Failed to parse: " ++ once)
+          };
+          (once, menhir_parse(once));
+        };
+        let (a, b, c) = (var("A"), var("B"), var("C"));
+        let cases = [
+          ("nested to the left", "(A ... B) ... C", ext(ext(a, b), c)),
+          ("nested to the right", "A ... (B ... C)", ext(a, ext(b, c))),
+          (
+            "arrow on left of extension",
+            "(A -> B) ... C",
+            ext(arrow(a, b), c),
+          ),
+          (
+            "arrow on right of extension",
+            "A ... (B -> C)",
+            ext(a, arrow(b, c)),
+          ),
+          (
+            "extension on left of arrow",
+            "(A ... B) -> C",
+            arrow(ext(a, b), c),
+          ),
+          (
+            "extension on right of arrow",
+            "A -> (B ... C)",
+            arrow(a, ext(b, c)),
+          ),
+        ];
+        List.iter(
+          cases,
+          ~f=((name, expected_typ, t)) => {
+            /* In an ascription, Menhir binds `:` tighter than `...`
+               (a separate Parser.mly issue), so check MakeTerm here and
+               both parsers in a type alias below. */
+            let asc = Exp.fresh(Asc(Exp.fresh(Var("x")), t));
+            let once = print_seg(exp_to_segment(asc));
+            check(string, name ++ " (asc)", "x:" ++ expected_typ, once);
+            switch (Parser.to_term(once, ~root=Exp)) {
+            | Some(reread) =>
+              check(
+                bool,
+                name ++ " (asc), MakeTerm read back",
+                true,
+                same_but_parens(asc, reread),
+              );
+              check(
+                string,
+                name ++ " (asc), second print",
+                once,
+                print_seg(exp_to_segment(reread)),
+              );
+            | None => Alcotest.fail("Failed to parse: " ++ once)
+            };
+            let alias =
+              Exp.fresh(
+                TyAlias(
+                  TPat.fresh(Var(TyVar.of_written("R"))),
+                  t,
+                  Exp.fresh(Atom(Int(Bigint.of_int(1)))),
+                ),
+              );
+            let (alias_once, mh) =
+              check_stable(
+                name ++ " (alias)",
+                "type R = " ++ expected_typ ++ " in 1",
+                alias,
+              );
+            check(
+              bool,
+              name ++ " (alias), Menhir read back",
+              true,
+              same_but_parens(alias, mh),
+            );
+            check(
+              string,
+              name ++ " (alias), Menhir second print",
+              alias_once,
+              print_seg(exp_to_segment(mh)),
+            );
+          },
+        );
+      },
+    ),
+    /* A multihole around one term prints as that term, so in every sort it
+       takes that term's parentheses and no others. */
+    test_case(
+      "Multiholes around one term take its parentheses",
+      `Quick,
+      () => {
+        let check_print = (expected, exp) =>
+          check(string, expected, expected, print_seg(exp_to_segment(exp)));
+
+        let x = Exp.fresh(Var("x"));
+        let int = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+        let one = e => Exp.fresh(MultiHole([Exp(e)]));
+        let times = e => Exp.fresh(BinOp(Int(Times), e, int(3)));
+        check_print("x * 3", times(one(x)));
+        check_print(
+          "(1 + 2) * 3",
+          times(one(Exp.fresh(BinOp(Int(Plus), int(1), int(2))))),
+        );
+
+        let var = x => Pat.fresh(Var(x));
+        let one = p => Pat.fresh(MultiHole([Pat(p)]));
+        let cons = (p1, p2) => Pat.fresh(Cons(p1, p2));
+        let bind = p => Exp.fresh(Let(p, x, x));
+        check_print(
+          "let a:: b = x in x",
+          bind(cons(one(var("a")), var("b"))),
+        );
+        check_print(
+          "let (a:: b):: c = x in x",
+          bind(cons(one(cons(var("a"), var("b"))), var("c"))),
+        );
+
+        let var = x => Typ.fresh(Var(TyVar.of_written(x)));
+        let multihole = xs => Typ.fresh(Unknown(Hole(MultiHole(xs))));
+        let arrow = (t1, t2) => Typ.fresh(Arrow(t1, t2));
+        let from = t => Exp.fresh(Asc(x, arrow(t, var("C"))));
+        check_print("x:A -> C", from(multihole([Typ(var("A"))])));
+        check_print(
+          "x:(A -> B) -> C",
+          from(multihole([Typ(arrow(var("A"), var("B")))])),
+        );
+        check_print(
+          "x:(A  B) -> C",
+          from(multihole([Typ(var("A")), Typ(var("B"))])),
+        );
+        /* A type pattern has no precedence of its own, and a stranded prefix
+           operator is not part of the one term. */
+        check_print(
+          "x:(t) -> C",
+          from(
+            multihole([TPat(TPat.fresh(Var(TyVar.of_written("t"))))]),
+          ),
+        );
+        let stranded = multihole([Typ(var("A"))]);
+        check_print(
+          "x:(-A) -> C",
+          from({
+            ...stranded,
+            annotation: {
+              ...stranded.annotation,
+              lexeme: Some("-"),
+            },
+          }),
+        );
+      },
+    ),
+    /* A pattern's annotation is parenthesized only where its type would
+       otherwise run into what follows: a fun's `->` is an arrow's token. */
+    test_case("Pattern annotations print stably", `Quick, () =>
+      prints_stably([
+        ("let x : Int = 1 in x", "let x:Int = 1 in x"),
+        ("let x : (Int) = 1 in x", "let x:(Int) = 1 in x"),
+        ("let x : [Int] = [] in x", "let x:[Int] = [] in x"),
+        ("let x : (Int, Int) = y in x", "let x:(Int, Int) = y in x"),
+        ("let x : (Int Int) = 1 in x", "let x:(Int  Int) = 1 in x"),
+        ("let x : (+A + B) = A in x", "let x:(+ A + B) = A in x"),
+        ("let f : Int -> Int = g in f", "let f:(Int -> Int) = g in f"),
+        ("fun x : Int -> x", "fun x:Int -> x"),
+        ("fun f : (Int -> Int) -> f", "fun f:(Int -> Int) -> f"),
+        ("fun f : (poly t -> t) -> f", "fun f:(poly t -> t) -> f"),
+      ])
+    ),
     test_case("Singleton unlabeled tuple", `Quick, () =>
       check(
         string,
@@ -2279,10 +2526,66 @@ let arb_perturbed_fixpoint =
     },
   );
 
+/* A print holds every pair of parentheses it needs, so printing what it
+   reads back as adds none. Read with to_zipper because Parser.to_term
+   parses long text in pieces, which can part a function from its argument. */
+let reread_stably = (exp: Exp.t): Exp.t => {
+  let once = print_seg(exp_to_segment(exp));
+  switch (Parser.to_zipper(once, ~root=Exp)) {
+  | None => QCheck.Test.fail_reportf("Does not parse: %s", once)
+  | Some(z) =>
+    let reread = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let twice = print_seg(exp_to_segment(reread));
+    String.equal(once, twice)
+      ? reread
+      : QCheck.Test.fail_reportf("Prints: %s\nthen:   %s", once, twice);
+  };
+};
+
+let arb_exp_print_stable =
+  QCheck.Test.make(
+    ~name="ExpToSegment: Defensive print is stable on generated exps",
+    ~count=200,
+    QCheck_Util.arb_exp(~minimal_idents=true, 7),
+    exp => {
+      let _: Exp.t = reread_stably(exp);
+      true;
+    },
+  );
+
+/* arb_exp never ascribes an expression, so ascribe both here: a pattern,
+   before a `->`, and an expression. */
+let arb_typ_print_stable =
+  QCheck.Test.make(
+    ~name="ExpToSegment: Defensive print is stable on ascribed types",
+    ~count=200,
+    QCheck_Util.arb_typ(~minimal_idents=true, 7),
+    typ => {
+      let x = Pat.fresh(Var("x"));
+      let exp =
+        Exp.fresh(
+          Fun(
+            Pat.fresh(Asc(x, typ)),
+            Exp.fresh(Asc(Exp.fresh(Var("x")), typ)),
+            None,
+            None,
+          ),
+        );
+      let reread = reread_stably(exp);
+      same_but_parens(exp, reread)
+      || QCheck.Test.fail_reportf(
+           "Reads back as a different term: %s",
+           print_seg(exp_to_segment(exp)),
+         );
+    },
+  );
+
 let property_tests = (
   "Round-Trip: Property",
   [
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_print_stable),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_typ_print_stable),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
   ],
 );

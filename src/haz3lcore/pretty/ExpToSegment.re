@@ -323,13 +323,12 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Let(_)
   | Theorem(_) => Precedence.let_
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | MultiHole(_) => Precedence.min
+  | MultiHole(xs) => external_precedence_multihole(exp.annotation, xs)
   | ModuleExp(_) => Precedence.let_
   };
-};
+}
 
-let external_precedence_pat = (dp: Pat.t) =>
+and external_precedence_pat = (dp: Pat.t): Precedence.t =>
   switch (DHPat.term_of(dp)) {
   // Indivisible forms never need parentheses around them
   | EmptyHole
@@ -352,11 +351,10 @@ let external_precedence_pat = (dp: Pat.t) =>
   | Tuple([]) => Precedence.max // the atomic () token (#2296)
   | Tuple(_) => Precedence.comma
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | MultiHole(_) => Precedence.min
-  };
+  | MultiHole(xs) => external_precedence_multihole(dp.annotation, xs)
+  }
 
-let external_precedence_typ = (tp: Typ.t) =>
+and external_precedence_typ = (tp: Typ.t): Precedence.t =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
@@ -389,9 +387,39 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Rec(_, _) => Precedence.let_
   | Poly(_, _) => Precedence.let_
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
+  | Unknown(Hole(MultiHole(xs))) =>
+    external_precedence_multihole(tp.annotation, xs)
   | Sig(_) => Precedence.min
+  }
+
+/* A multihole around one term prints as that term, unless it recorded a
+   stranded prefix operator. Any other is min because we don't know the precedence of the
+   `⟩?⟨`s. */
+and external_precedence_multihole =
+    (ann: IdTagged.IdTag.t, xs: list(Any.t)): Precedence.t =>
+  switch (xs) {
+  | [x] when Option.is_none(op_lexeme(ann)) => external_precedence_any(x)
+  | []
+  | [_, ..._] => Precedence.min
+  }
+
+and external_precedence_any = (any: Any.t): Precedence.t =>
+  switch (any) {
+  | Exp(e) => external_precedence(e)
+  | Pat(p) => external_precedence_pat(p)
+  | Typ(t) => external_precedence_typ(t)
+  /* A label is one token, or a malformed one's multihole */
+  | Label({ term: MultiHole(xs), annotation }) =>
+    external_precedence_multihole(annotation, xs)
+  | Label({ term: Invalid(_) | EmptyHole | Label(_) | ExplicitNonlabel, _ }) => Precedence.max
+  /* No precedence is defined for these sorts, so assume the loosest. */
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => Precedence.min
   };
 
 /* Conditional parenthesization helpers.
@@ -815,8 +843,9 @@ let rec parenthesize =
   | HintedTest(e, hint) =>
     HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
   | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
+    /* Already parenthesized: paren_at(min) here would add a layer around
+       every min-precedence e, i.e. multiholes (#2989). */
+    Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2) =>
@@ -963,11 +992,9 @@ and parenthesize_pat =
   // Other forms
   | Wild => pat
   | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
+    /* Already parenthesized: paren_pat_at(min) here would add a layer around
+       every min-precedence p, i.e. multiholes (#2989). */
+    Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
@@ -1046,9 +1073,12 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
+    /* The annotation may be followed by a binder's `->`, as in
+       `fun f : (Int -> Int) -> f`, which a bare arrow type would take as
+       its own. So this is an operand of an arrow, not of the `:`. */
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      parenthesize_typ(t) |> paren_typ_at(Precedence.type_arrow),
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
@@ -1092,11 +1122,9 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+    /* Already parenthesized: paren_typ_at(min) here would add a layer around
+       every min-precedence t, i.e. multiholes and sums (#2989). */
+    Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
@@ -1158,11 +1186,18 @@ and parenthesize_typ =
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.plus),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.plus),
-    )
-    |> rewrap
+    /* MakeTerm groups extensions to the right and binds arrows tighter.
+       Menhir does the opposite. A projection can stay bare in an
+       extension in either parser. */
+    let operand = t => {
+      let t = parenthesize_typ(t);
+      switch (t.term) {
+      | ProdProjection(_) => t
+      /* All other operands follow the tighter arrow threshold. */
+      | _ => paren_typ_at(Precedence.type_arrow, t)
+      };
+    };
+    ProdExtension(operand(t1), operand(t2)) |> rewrap;
   | Rec(tp, t) =>
     Rec(
       tp,

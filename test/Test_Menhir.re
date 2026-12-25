@@ -535,6 +535,18 @@ let tests =
         "fun a : Int -> a",
       ),
       menhir_maketerm_equivalent_test(
+        "fun with bare Void ascription",
+        "fun a : Void -> a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "fun with one-label tuple ascription",
+        "fun a : (l=Int) -> a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "fun with projected arrow ascription",
+        "fun f : ^^fold(Int -> Int) -> f",
+      ),
+      menhir_maketerm_equivalent_test(
         "fun with parenthesized arrow ascription",
         "fun f : (Int -> Int) -> f(1)",
       ),
