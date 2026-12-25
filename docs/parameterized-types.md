@@ -621,10 +621,13 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 
 A type function that gives a labeled tuple is one at its arguments: with
 `type Box(a) = (x = a)`, a lone `1` at `Box(Int)` is lifted into `(x = 1)`. A
-recursive type that unrolls to a labeled tuple is one where a tuple is taken
-apart: at `.`, at `...` and by a pattern. But nothing is lifted into it: with
-`type B(a) = (v = [B(a)])`, `(v = [])` is a `B(Int)` and `[]` is not, as
-lifting into `type R = (x = R)` would have no end.
+recursive type that unrolls to a labeled tuple is one everywhere: where a tuple
+is taken apart, at `.`, at `...` and by a pattern, and where a value is lifted.
+With `type B(a) = (v = [B(a)])`, `[]` is lifted into `(v = [])` at `B(Int)`. So
+a type and its unrolling, which are equal, take the same values and give the same
+results, and two casts can be one to the meet of their types. Nothing is lifted
+into a type that is nothing but labels, such as `type R = (x = R)`: that would
+have no end, and the type has no values.
 
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry

@@ -1,6 +1,7 @@
 /* 2254/F204. A recursive labeled tuple is a tuple wherever a tuple is
-   expected: at a projection and at an extension. But no single value or
-   pattern is lifted into one of one label (2782): that need not end. */
+   expected: at a projection, at an extension, and where a single value or
+   pattern is lifted into one of one label, unless it is nothing but labels:
+   that would not end. */
 
 let evaluates_to = Test_Statics_EmbeddedTypes.evaluates_to;
 
@@ -82,17 +83,29 @@ let tests = (
       nest
       ++ "let b : B(Int) = (v = [(v = [])]) in case b.v | [_] => 1 | _ => 2 end",
     ),
-    one_error(
-      "no value is lifted into it",
+    evaluates_to(
+      "a value is lifted into it",
+      "1",
       nest ++ "let b : B(Int) = [] in case b.v | [] => 1 | _ => 2 end",
     ),
-    one_error(
-      "nor into one without parameters",
+    evaluates_to(
+      "and into one without parameters",
+      "[]",
       kids ++ "let r : R = [] in r.kids",
     ),
-    with_errors(
-      2,
-      "nor a pattern",
+    evaluates_to(
+      "and at each level",
+      "[(v = []), (v = [(v = [])])]",
+      nest ++ "let b : B(Int) = [[], [[]]] in b.v",
+    ),
+    evaluates_to(
+      "and where its type is not known",
+      "(v = [(v = [])])",
+      nest ++ "let u : ? = [[]] in (u : B(Int))",
+    ),
+    evaluates_to(
+      "and a pattern",
+      "1",
       nest ++ "let b : B(Int) = (v = []) in case b | [] => 1 | _ :: _ => 2 end",
     ),
     evaluates_to(
