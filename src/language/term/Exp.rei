@@ -80,11 +80,11 @@ let deferral_number: t => option(int);
 /* The arguments of a partial application with a number for each deferral: in the
    order they are in, unless they have theirs */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
-let get_num_of_functions: t => option(int);
 /* How many functions a let without the function sugar defines, if it is
    function-shaped: a function for each variable of its pattern. Only then can
    the let be recursive. */
 let get_num_of_defined_functions: (Pat.t, t) => option(int);
+let get_num_of_functions: t => option(int);
 let replace_all_ids:
   (
     ~f_mod:
