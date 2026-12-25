@@ -134,7 +134,10 @@ module Typed = {
              chance, and a quote there has to open it. */
           is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
             ? insert_at(
-                List.nth_exn(after_strings, int(List.length(after_strings))),
+                List.nth_exn(
+                  after_strings,
+                  int(List.length(after_strings)),
+                ),
                 {
                   gap: "",
                   text: stray,

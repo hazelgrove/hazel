@@ -2375,6 +2375,10 @@ let roundtrip_defensive_paren_tests = (
   [
     roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
     roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
+    /* What can't be a label is molded with what is around it. */
+    roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
+    roundtrip_test("Number as a label in a pattern", "fun (3=x) -> x"),
+    roundtrip_test("String as a label in a pattern", {|fun ("s"=x) -> x|}),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
     roundtrip_test({|Rec type after ascription|}, {|1 : rec t -> t|}),
@@ -3080,6 +3084,34 @@ let roundtrip_projector_tests = (
   ],
 );
 
+/* Reading a segment and printing the term exactly gives the segment again. */
+let exact_print_is_identity = (seg: Segment.t): bool => {
+  let term = MakeTerm.go(seg).term;
+  let seg2 = exp_to_segment_roundtrip(term);
+  let holds = (what: string, held: bool) =>
+    held
+    || QCheck.Test.fail_reportf(
+         "%s differ.\nRead: %s\nPrinted back: %s",
+         what,
+         print_seg(seg),
+         print_seg(seg2),
+       );
+  holds("The texts", String.equal(print_seg(seg), print_seg(seg2)))
+  && holds(
+       "The tile ids",
+       List.equal(String.equal, tile_ids(seg), tile_ids(seg2)),
+     )
+  && holds("The segments", Segment.equiv_mod_grout(seg, seg2))
+  /* P3 closure: reparsing the print gives the same term */
+  && holds(
+       "The terms read from the two",
+       Language.Exp.fast_equal_with_annotations(
+         term,
+         MakeTerm.go(seg2).term,
+       ),
+     );
+};
+
 /* P2: segment fixpoint. Render a generated exp to text, parse it to a
    parser-canonical segment, and check MakeTerm . PreserveExact-print is
    the identity on it: text always; tile ids only for hole-free renders
@@ -3102,17 +3134,7 @@ let arb_segment_fixpoint =
       /* The reader turns an exception into None. */
       | None =>
         QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
-      | Some(seg) =>
-        let term = MakeTerm.go(seg).term;
-        let seg2 = exp_to_segment_roundtrip(term);
-        String.equal(print_seg(seg), print_seg(seg2))
-        && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
-        && Segment.equiv_mod_grout(seg, seg2)
-        /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_annotations(
-             term,
-             MakeTerm.go(seg2).term,
-           );
+      | Some(seg) => exact_print_is_identity(seg)
       };
     },
   );
@@ -3174,31 +3196,7 @@ let arb_perturbed_fixpoint =
       switch (Parser.to_segment(text, ~root=Exp)) {
       | None =>
         QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
-      | Some(seg) =>
-        let term = MakeTerm.go(seg).term;
-        let seg2 = exp_to_segment_roundtrip(term);
-        let holds = (what: string, held: bool) =>
-          held
-          || QCheck.Test.fail_reportf(
-               "%s differ.\nRead: %s\nPrinted back: %s",
-               what,
-               print_seg(seg),
-               print_seg(seg2),
-             );
-        holds("The texts", String.equal(print_seg(seg), print_seg(seg2)))
-        && holds(
-             "The tile ids",
-             List.equal(String.equal, tile_ids(seg), tile_ids(seg2)),
-           )
-        && holds("The segments", Segment.equiv_mod_grout(seg, seg2))
-        /* P3 closure: reparsing the print gives the same term */
-        && holds(
-             "The terms read from the two",
-             Language.Exp.fast_equal_with_annotations(
-               term,
-               MakeTerm.go(seg2).term,
-             ),
-           );
+      | Some(seg) => exact_print_is_identity(seg)
       };
     },
   );
