@@ -257,8 +257,30 @@ module Gen = {
     };
   };
 
-  /* The declaration, and the scope after it. */
-  let decl = (~pool, env, rs): (decl, env) => {
+  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
+     it is written with, and the rest is unknown. */
+  let loop = (name, rs): decl => {
+    let (params, abs) = (
+      params(int_bound(2, rs), rs),
+      params(int_bound(2, rs), rs),
+    );
+    let under = t => List.is_empty(abs) ? t : Abs(abs, t);
+    let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    {
+      name,
+      params,
+      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind: arrows(params, arrows(abs, Unknown)),
+    };
+  };
+
+  /* The declaration, and the scope after it. No type is made for a kind that is
+     not known, so nothing uses a loop. */
+  let decl = (~pool, env, rs): (decl, env) =>
+    if (!env.wild && one_in(8, rs)) {
+      let d = loop(name(~pool, ~fresh="N", env, rs), rs);
+      (d, bind(d.name, d.kind, env));
+    } else {
     let result = kind(rs);
     let params = params(int_bound(2, rs), rs);
     let kind = TypKind.arrows(proper(params), result);
@@ -277,7 +299,7 @@ module Gen = {
       },
       bind(name, kind, env),
     );
-  };
+    };
 
   let item = (env, rs): (item, env) =>
     switch (int_bound(4, rs)) {
