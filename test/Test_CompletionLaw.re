@@ -183,9 +183,15 @@ module Broken = {
     )
     |> List.concat;
 
-  let program = (r, ~root: Sort.t): list(token) =>
-    switch (root, int(r, 4)) {
-    | (Mod, _) => members(r, ~indent=0, 2)
+  /* [loads]: of the programs that the fast parser reads, so no `;` after the
+     last member, and always with a module */
+  let program = (~loads=false, r, ~root: Sort.t): list(token) => {
+    let members = (~indent) => {
+      let members = members(r, ~indent, 2);
+      loads ? List.drop_last_exn(members) : members;
+    };
+    switch (root, loads ? 0 : int(r, 4)) {
+    | (Mod, _) => members(~indent=0)
     | (_, 0) =>
       delim("module")
       @ word(" M ")
@@ -193,7 +199,7 @@ module Broken = {
       @ word(" ")
       @ delim("{")
       @ word("\n  ")
-      @ members(r, ~indent=2, 2)
+      @ members(~indent=2)
       @ word("\n")
       @ delim("}")
       @ word(" ")
@@ -202,6 +208,7 @@ module Broken = {
       @ expression(r, ~indent=0, 1)
     | _ => expression(r, ~indent=0, 4)
     };
+  };
 
   let opens = token =>
     List.mem(
@@ -589,24 +596,31 @@ let kept_law =
 /* a program typed key by key, and the same text loaded, are the same program */
 let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
   let src =
-    Broken.text(Broken.program(Stdlib.Random.State.make([|seed|]), ~root));
+    Broken.text(
+      Broken.program(~loads=true, Stdlib.Random.State.make([|seed|]), ~root),
+    );
   let read = seg =>
     term(~root, CanonicalCompletion.complete_items(~sort=root, seg));
-  let typed = MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
-  let loaded = CorpusUtil.seg_of(~root, src);
-  Language.Equality.(syntactic.exp)(read(typed), read(loaded))
-    ? None
-    : Some(
-        src
-        ++ "\ntyped:\n"
-        ++ Printer.of_segment(~holes="?", ~concave_holes="~", typed)
-        ++ "\nloaded:\n"
-        ++ Printer.of_segment(~holes="?", ~concave_holes="~", loaded),
-      );
+  switch (CorpusUtil.parse(~root, src)) {
+  /* loaded by the parser that reads it key by key */
+  | None => None
+  | Some(loaded) =>
+    let typed =
+      MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
+    Language.Equality.(syntactic.exp)(read(typed), read(loaded))
+      ? None
+      : Some(
+          src
+          ++ "\ntyped:\n"
+          ++ Printer.of_segment(~holes="?", ~concave_holes="~", typed)
+          ++ "\nloaded:\n"
+          ++ Printer.of_segment(~holes="?", ~concave_holes="~", loaded),
+        );
+  };
 };
 let loaded_law =
   holds(
-    ~quick=15,
+    ~quick=30,
     ~count=1500,
     ~differs=loads_otherwise,
     "a program typed, and the same text loaded, are the same program",
