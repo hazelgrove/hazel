@@ -1260,15 +1260,15 @@ let fast_typing_tests = {
       test_case(
         "does not rebuild syntax when no suggestion is possible on late statics",
         `Quick,
-        () =>
-        List.iter(
+        () => {
           /* After a space, on an exact match, and on a token too short. */
-
-            [
-              "let geo = 1 in geo + ",
-              "let geo = 1 in geo",
-              "let geo = 1 in g",
-            ],
+          let programs = [
+            "let geo = 1 in geo + ",
+            "let geo = 1 in geo",
+            "let geo = 1 in g",
+          ];
+          List.iter(
+            programs,
             ~f=program => {
               let before = mk_cws() |> type_fast(program);
               let after = refresh_statics(before);
@@ -1285,7 +1285,8 @@ let fast_typing_tests = {
                 ),
               );
             },
-          )
+          );
+        },
       ),
       test_case(
         "Editor.Update.calculate default statics_fresh refreshes completion",
