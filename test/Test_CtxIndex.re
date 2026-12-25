@@ -634,6 +634,36 @@ let between_tests = [
         false,
         same([VarEntry(x)], [var("x")]),
       );
+      /* Different extension lengths with a matching newest entry must not
+         step into the shared tail (which may contain livelits with
+         functions). */
+      let livelit = List.hd_exn(Livelit.livelits);
+      let livelit_copy = {
+        ...livelit,
+        expand: e => livelit.expand(e),
+      };
+      let with_livelit = Ctx.extend(ctx, Ctx.LivelitEntry(livelit));
+      check(
+        bool,
+        "different lengths with matching newest entry and shared livelit",
+        false,
+        Ctx.same_entries(
+          extend_all(with_livelit, [VarEntry(x)]),
+          extend_all(
+            with_livelit,
+            [Ctx.LivelitEntry(livelit_copy), VarEntry(x)],
+          ),
+        ),
+      );
+      check(
+        bool,
+        "base vs one more livelit",
+        false,
+        Ctx.same_entries(
+          with_livelit,
+          Ctx.extend(with_livelit, Ctx.LivelitEntry(livelit_copy)),
+        ),
+      );
     },
   ),
 ];

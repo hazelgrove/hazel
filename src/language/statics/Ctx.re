@@ -694,7 +694,7 @@ let same_entries = (a: t, b: t): bool => {
       | (_, []) => false
       }
     );
-  same(a.entries, b.entries);
+  a.size == b.size && same(a.entries, b.entries);
 };
 
 /* Removes shadowed variables from the context. A type variable is shadowed
