@@ -949,6 +949,24 @@ let tests = (
           )
         ),
         ((e, n, mark)) => {
+          let e =
+            switch (mark) {
+            | `Lexeme
+            | `Mask => e
+            /* few expressions have a sum type of their own */
+            | `Leading_plus =>
+              let variant = name =>
+                Language.ConstructorMap.Variant(
+                  name,
+                  Language.ConstructorMap.empty_variant_ann,
+                  None,
+                );
+              Exp.ty_alias(
+                TPat.var("S"),
+                Typ.sum([variant("A"), variant("B")]),
+                e,
+              );
+            };
           let marked = (t: IdTagged.t(_)): IdTagged.t(_) => {
             let ids = t.annotation.ids;
             {
