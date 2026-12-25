@@ -581,6 +581,7 @@ let non_expressions: list((string, Any.t)) =
     ("a module item", Mod(Mod.empty_hole())),
     ("a signature item", Sig(Sig.empty_hole())),
     ("a module pattern", MPat(MPat.var("M"))),
+    ("a label", Label(Label.label("l"))),
     ("a derivation", Drv(DrvGrammar.placeholder())),
     ("an unsorted term", Any()),
   ];
