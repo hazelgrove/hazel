@@ -460,15 +460,17 @@ let tests = (
       () => {
         let m = mk_model();
         let globals = m.current.globals;
-        let spec = List.hd_exn(TutorialSettings.lessons);
+        let spec = Lazy.force(List.hd_exn(TutorialSettings.lessons).spec);
         let editors: Editors.Model.t =
           Tutorial({
             current: 0,
             exercises: [
-              TutorialMode.Model.of_spec(
-                ~settings=globals.settings.core,
-                ~instructor_mode=false,
-                spec,
+              TutorialsMode.Exercise.of_model(
+                TutorialMode.Model.of_spec(
+                  ~settings=globals.settings.core,
+                  ~instructor_mode=false,
+                  spec,
+                ),
               ),
             ],
           });
@@ -480,7 +482,7 @@ let tests = (
         let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
         let ex =
           in_mode(
-            ~tutorial=m => List.hd_exn(m.exercises),
+            ~tutorial=TutorialsMode.Model.get_current,
             History.slim(page).editors,
           );
         check(
@@ -516,7 +518,7 @@ let tests = (
           TutorialMode.Model.of_spec(
             ~settings=m.current.globals.settings.core,
             ~instructor_mode=false,
-            List.hd_exn(TutorialSettings.lessons),
+            Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
           );
         let test_map: Language.TestMap.t = [
           (
@@ -556,7 +558,10 @@ let tests = (
         let editors: Editors.Model.t =
           Tutorial({
             current: 0,
-            exercises: [lesson, finished],
+            exercises: [
+              TutorialsMode.Exercise.of_model(lesson),
+              TutorialsMode.Exercise.of_model(finished),
+            ],
           });
         let old =
           History.slim(
@@ -571,7 +576,9 @@ let tests = (
           in_mode(
             ~tutorial=
               m =>
-                List.map(m.exercises, ~f=TutorialMode.Model.all_tests_passed),
+                List.map(m.exercises, ~f=(e: TutorialsMode.Exercise.t) =>
+                  TutorialMode.Model.all_tests_passed(Lazy.force(e.model))
+                ),
             old.editors,
           );
         check(list(bool), "check marks", [false, true], marks);

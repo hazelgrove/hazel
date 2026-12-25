@@ -108,9 +108,30 @@ module Update = {
       ),
   };
 
+  /* The actions that ask statics what the term at the caret, or a probed one,
+   * is. Typing asks too, and makes do with what it has: it is what statics
+   * waits for. */
+  let reads_term_info = (action: Action.t): bool =>
+    switch (action) {
+    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Introduce
+    | Select(Term(Current) | Smart(_))
+    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Buffer(Set(TyDi)) => true
+    | _ => false
+    };
+
+  let with_current_statics = (model: Model.t): Model.t => {
+    ...model,
+    statics:
+      CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
-    let perform = (action: Action.t, model: Model.t) =>
+    let perform = (action: Action.t, model: Model.t) => {
+      let model =
+        reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -179,6 +200,7 @@ module Update = {
       |> pin_step(model)
       |> model_step(action, model)
       |> text_step(action, model);
+    };
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
@@ -196,6 +218,15 @@ module Update = {
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
+      /* the menu offers what can be done with the term at the caret */
+      let opens =
+        switch (action) {
+        | Open => true
+        /* the right click */
+        | Toggle => !Model.context_menu_is_open(model)
+        | _ => false
+        };
+      let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,
@@ -658,6 +689,9 @@ module View = {
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
+        /* for a caller whose `inject` drops edits. Not the class read-only, which
+           turns on the browser's text selection beside Hazel's own */
+        ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
@@ -903,12 +937,13 @@ module View = {
     let code_view =
       CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
 
-    let loc = (e: Pointer.Event.t) =>
-      FontMetrics.get_goal(
+    let loc_and_side = (e: Pointer.Event.t) =>
+      FontMetrics.get_goal_and_side(
         ~font_metrics=globals.font_metrics,
         container_target(e.current_target),
         e.loc,
       );
+    let loc = e => fst(loc_and_side(e));
 
     /* Pointer modifier → optional chunkiness override for
      * Select(Resize(Point(...))). Alt on Mac / Ctrl on PC swaps to the
@@ -1008,6 +1043,7 @@ module View = {
         MouseState.pointerdown(loc(mouse));
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
+        let side = snd(loc_and_side(mouse));
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
@@ -1018,8 +1054,8 @@ module View = {
             signal(MakeActive),
             inject(Perform(Move(Point(loc(mouse), None)))),
           ]);
-        | 2 => inject(Perform(Select(Smart(2))))
-        | 3 => inject(Perform(Select(Smart(3))))
+        | 2 => inject(Perform(Select(Smart(2, side))))
+        | 3 => inject(Perform(Select(Smart(3, side))))
         | _ => failwith("THEN PERISH")
         };
       | _ => Effect.Ignore
@@ -1233,7 +1269,7 @@ module View = {
           @ (
             switch (edit_mode) {
             | ReadOnly => ["read-only"]
-            | Editable(_) => []
+            | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
           @ (display_line_numbers ? ["has-line-numbers"] : []),

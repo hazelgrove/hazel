@@ -10,9 +10,7 @@ module Model: {
     t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
-  let persist:
-    (t, ~instructor_mode: bool) =>
-    list((Tutorial.pos, Haz3lcore.PersistentZipper.t));
+  let persist: t => list((Tutorial.pos, Haz3lcore.PersistentZipper.t));
   let unpersist:
     (
       ~instructor_mode: bool,

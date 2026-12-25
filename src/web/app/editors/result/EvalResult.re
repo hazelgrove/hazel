@@ -344,10 +344,12 @@ module Update = {
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -363,7 +365,7 @@ module Update = {
         | Some(queue_worker) =>
           queue_worker({
             expr: elab,
-            eval_info_map,
+            eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
           });
           ProgramResult.awaiting_worker_ack;
@@ -372,7 +374,7 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map,
+              eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
             })
           ) {
@@ -429,7 +431,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )

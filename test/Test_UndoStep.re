@@ -404,10 +404,12 @@ let tests = (
           Tutorial({
             current: 0,
             exercises: [
-              TutorialMode.Model.of_spec(
-                ~settings,
-                ~instructor_mode=false,
-                List.hd_exn(TutorialSettings.lessons),
+              TutorialsMode.Exercise.of_model(
+                TutorialMode.Model.of_spec(
+                  ~settings,
+                  ~instructor_mode=false,
+                  Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
+                ),
               ),
             ],
           }),

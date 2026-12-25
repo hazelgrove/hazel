@@ -4,9 +4,9 @@ exception Invalid_mold;
 exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
-let label: t => Label.t;
+let label: t => FormLabel.t;
 let mold: t => Mold.t;
-let has_label: (t, Label.t) => bool;
+let has_label: (t, FormLabel.t) => bool;
 let arity: t => int;
 let token: (t, int) => Token.t;
 let single_token: t => option(Token.t);
@@ -32,7 +32,6 @@ let r_shard: tile => int;
 let has_end: (Util.Direction.t, tile) => bool;
 let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
-let has_concave_left_nib: t => bool;
 let to_piece: tile => piece;
 /* The tile with these children: the tile itself when each is the same object
    as the child it has. */

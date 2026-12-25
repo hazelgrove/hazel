@@ -91,11 +91,15 @@ let code_exercise =
 /* One that sets Auto Probe when it is opened. */
 let probes_lesson =
   lazy(
-    List.findi_exn(TutorialSettings.lessons, ~f=(_, l) =>
-      Tutorial.is_probes_lesson(l)
-      && Option.is_some(
-           TutorialProbeConfig.of_slide(l.module_name).initial.autoprobe,
-         )
+    List.findi_exn(
+      TutorialSettings.lessons,
+      ~f=(_, l: TutorialText.lesson) => {
+        let spec = Lazy.force(l.spec);
+        Tutorial.is_probes_lesson(spec)
+        && Option.is_some(
+             TutorialProbeConfig.of_slide(spec.module_name).initial.autoprobe,
+           );
+      },
     )
     |> fst
   );
