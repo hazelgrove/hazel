@@ -50,39 +50,75 @@ let forms = () =>
     ProgramEntries.check(~what=src, Test_Evaluator_Prelude.parse_exp(src))
   );
 
-let corpus = () => {
-  let files =
-    List.concat_map(
-      ["hazel-programs", "../hazel-programs"],
-      ~f=ParsedCorpus.find_hz,
+let check_file = (path: string) => {
+  let text =
+    ParsedCorpus.normalize(
+      Stdlib.In_channel.(with_open_bin(path, input_all)),
     );
-  Alcotest.(check(bool, "there are programs", false, List.is_empty(files)));
-  List.iter(
-    files,
-    ~f=path => {
-      let text =
-        ParsedCorpus.normalize(
-          Stdlib.In_channel.(with_open_bin(path, input_all)),
-        );
-      /* FastParse does not know every form, and the other parser is slow. */
-      let segment =
-        switch (
-          FastParse.of_text(
-            ~materialize=Triggers.invoked_projector,
-            ~root=Exp,
-            text,
-          )
-        ) {
-        | Some(_) as segment => segment
-        | None => ParsedCorpus.to_segment(~root=Exp, text)
-        };
-      switch (segment) {
-      | None => Alcotest.failf("%s does not parse", path)
-      | Some(segment) =>
-        ProgramEntries.check(~what=path, MakeTerm.go(segment).term)
-      };
-    },
+  /* FastParse does not know every form, and the other parser is slow. */
+  let segment =
+    switch (
+      FastParse.of_text(
+        ~materialize=Triggers.invoked_projector,
+        ~root=Exp,
+        text,
+      )
+    ) {
+    | Some(_) as segment => segment
+    | None => ParsedCorpus.to_segment(~root=Exp, text)
+    };
+  switch (segment) {
+  | None => Alcotest.failf("%s does not parse", path)
+  | Some(segment) =>
+    ProgramEntries.check(~what=path, MakeTerm.go(segment).term)
+  };
+};
+
+let all_programs = () =>
+  List.concat_map(
+    ["hazel-programs", "../hazel-programs"],
+    ~f=ParsedCorpus.find_hz,
   );
+
+/* The reference slides, which have modules, labels and type functions, and some
+   larger programs with these. A case each: together they take too long for one
+   quick case. */
+let quick_programs =
+  List.map(
+    ~f=
+      name =>
+        Alcotest.test_case(
+          name,
+          `Quick,
+          () => {
+            let is_it = String.is_suffix(~suffix="hazel-programs/" ++ name);
+            switch (List.filter(all_programs(), ~f=is_it)) {
+            | [] => Alcotest.failf("there is no %s", name)
+            | paths => List.iter(paths, ~f=check_file)
+            };
+          },
+        ),
+    [
+      "docs/reference/adts.hz",
+      "docs/reference/basic-reference.hz",
+      "docs/reference/cards.hz",
+      "docs/reference/livelits-builtins.hz",
+      "docs/reference/modules.hz",
+      "docs/reference/polymorphism.hz",
+      "docs/reference/probes.hz",
+      "docs/reference/projectors.hz",
+      "docs/reference/tables.hz",
+      "docs/reference/tuples.hz",
+      "config/colors.hz",
+      "docs/b2t2/example-programs-groupbysubtractive.hz",
+      "docs/b2t2/table-api-constructors-leftjoin.hz",
+    ],
+  );
+
+let corpus = () => {
+  let files = all_programs();
+  Alcotest.(check(bool, "there are programs", false, List.is_empty(files)));
+  List.iter(files, ~f=check_file);
 };
 
 let tests = (
@@ -94,6 +130,7 @@ let tests = (
       qcheck_random_expressions,
     ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
-    Alcotest.test_case("Programs in hazel-programs", `Quick, corpus),
-  ],
+    Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
+  ]
+  @ quick_programs,
 );
