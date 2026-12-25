@@ -2276,6 +2276,11 @@ and parenthesize_label =
             switch (looser(open_at(Left), open_at(Right)), kid) {
             | (Some(loosest), _) =>
               loosest >= beside ? [enclose(kid)] : kids
+            /* The float `infinity` is spelled as a name. */
+            | (None, Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }))
+                when Token.is_label_name(Atom.to_literal(a)) => [
+                enclose(kid),
+              ]
             | (
                 None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
