@@ -75,7 +75,8 @@ type pat = {
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
-  co_ctx: CoCtx.t,
+  co_ctx: CoCtx.t, /* of the pattern's scope */
+  typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
@@ -95,6 +96,9 @@ type typ = {
   ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
+  /* What the type uses of the values in scope: the modules its paths start at,
+     and what the expressions in it use. */
+  co_ctx: CoCtx.t,
   expects: TypExpectation.t,
   typ_kind: TypKind.t,
   cls: Cls.t,
@@ -108,6 +112,7 @@ type tpat = {
   user_term: TPat.t,
   ancestors,
   ctx: Ctx.t,
+  co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */

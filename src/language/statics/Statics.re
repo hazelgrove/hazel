@@ -115,7 +115,6 @@ type let_finished = {
 type alias_binding = {
   ctx_scope: Ctx.t, /* binds the alias and its constructors */
   def_info: Info.typ,
-  typ_refs: CoCtx.t /* the modules the definition names */
 };
 
 /* The items of a module body checked in order: see [uexp_to_info_map]'s
@@ -189,7 +188,7 @@ let rec any_to_info_map =
       uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
-    let (_, elab, m) =
+    let (info, elab, m) =
       upat_to_info_map(
         ~only_type,
         ~is_synswitch=false,
@@ -200,13 +199,13 @@ let rec any_to_info_map =
         p,
         m,
       );
-    (ModuleHelpers.pat_refs(ctx, m, p), Pat(elab), m);
+    (info.typ_co_ctx, Pat(elab), m);
   | TPat(tp) =>
-    let m = utpat_to_info_map(~only_type, ~ctx, ~ancestors, tp, m) |> snd;
-    (ModuleHelpers.tpat_refs(ctx, m, tp), TPat(tp), m);
+    let (info, m) = utpat_to_info_map(~only_type, ~ctx, ~ancestors, tp, m);
+    (info.co_ctx, TPat(tp), m);
   | Typ(ty) =>
-    let m = utyp_to_info_map(~only_type, ~ctx, ~ancestors, ty, m) |> snd;
-    (ModuleHelpers.typ_refs(ctx, m, ty), Typ(ty), m);
+    let (info, m) = utyp_to_info_map(~only_type, ~ctx, ~ancestors, ty, m);
+    (info.co_ctx, Typ(ty), m);
   | Drv(drv) =>
     let m = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (CoCtx.empty, Drv(drv), m);
@@ -569,10 +568,6 @@ and uexp_to_info_map_core =
         at_unknown(ctx, ~ana, elab_term, elab_syn_ty)
         |> Option.value(~default=(elab_syn_ty, elab_term))
       };
-    /* Every expression's co-context is made here, so no form can leave out
-       what its types and patterns use. */
-    let co_ctx =
-      CoCtx.union([co_ctx, ModuleHelpers.exp_refs(ctx, m, user_term)]);
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
@@ -1083,12 +1078,11 @@ and uexp_to_info_map_core =
           ]
         };
       };
-    let pat_typ_refs = ModuleHelpers.pat_refs(ctx, m, b.p);
     let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
     let requires_fixf =
       b.is_rec
       && CoCtx.has_any(
-           CoCtx.union([b.def.co_ctx, scope_co_ctx, pat_typ_refs]),
+           CoCtx.union([b.def.co_ctx, scope_co_ctx, p_ana.typ_co_ctx]),
            Pat.bound_vars(b.p),
          );
     /* A fixpoint binds the pattern in its definition too, so the names
@@ -1105,7 +1099,7 @@ and uexp_to_info_map_core =
       CoCtx.union([
         requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, b.def.co_ctx) : b.def.co_ctx,
         scope_co_ctx,
-        pat_typ_refs,
+        p_ana.typ_co_ctx,
       ]);
     let (def_elab, m) =
       if (!requires_fixf) {
@@ -1183,7 +1177,7 @@ and uexp_to_info_map_core =
   /* [decl], a type declaration read where [ctx] is in scope, before the scope
      it binds over is analyzed. [ctx_scope] binds it and its constructors. */
   let alias_binding =
-      (~ctx, ~ancestors=ancestors_inclusive, decl: TypeDecl.t, utyp: Typ.t, m)
+      (~ctx, ~ancestors=ancestors_inclusive, decl: TypeDecl.t, m)
       : (alias_binding, Map.t) => {
     let ctx_alias = TypeDecl.bind(ctx, decl);
     /* Where the definition's info is read. The alias is in scope there, as it
@@ -1208,7 +1202,6 @@ and uexp_to_info_map_core =
       {
         ctx_scope: TypeDecl.bind_constructors(ctx_alias, decl),
         def_info,
-        typ_refs: ModuleHelpers.typ_refs(ctx, m, utyp),
       },
       m,
     );
@@ -1439,7 +1432,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
-        ~co_ctx=e.co_ctx,
+        ~co_ctx=CoCtx.union([t.co_ctx, e.co_ctx]),
         ~probe_targets=e.probe_targets,
         m,
       );
@@ -2712,7 +2705,7 @@ and uexp_to_info_map_core =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, ~is_ap_head=true, fn, m);
-      let (_, arg_ty, m) =
+      let (arg, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~only_type,
           ~ctx,
@@ -2777,7 +2770,7 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~elab_syn_ty,
         ~marks,
-        ~co_ctx=fn.co_ctx,
+        ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
         ~probe_targets=fn.probe_targets,
         m,
       );
@@ -3041,7 +3034,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=elab_syn_ty_fun,
         ~syn_ty=Arrow(p_ty, leave(e.syn_ty)) |> Typ.temp,
         ~marks=marks_fun,
-        ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
+        ~co_ctx=CoCtx.union([p.typ_co_ctx, CoCtx.mk(ctx, p.ctx, e.co_ctx)]),
         ~probe_targets=
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
         m,
@@ -3058,7 +3051,7 @@ and uexp_to_info_map_core =
         ~elab_term=Forall(p_elab, e_elab) |> rewrap,
         ~elab_syn_ty=Atom(Bool) |> Typ.temp,
         ~marks=[],
-        ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
+        ~co_ctx=CoCtx.union([p.typ_co_ctx, CoCtx.mk(ctx, p.ctx, e.co_ctx)]),
         ~probe_targets=
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
         m,
@@ -3072,15 +3065,14 @@ and uexp_to_info_map_core =
          (`typfun b, a -> …` against `poly a, b -> …`). */
       let (name_expected_opt, item) =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
-      let m =
+      let (binder, m) =
         utpat_to_info_map(
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           utpat,
           m,
-        )
-        |> snd;
+        );
       let ctx_called =
         Option.value_map(name_expected_opt, ~default=ctx, ~f=expected =>
           ImplicitQuantification.call_otherwise(ctx, scope, ~expected, utpat)
@@ -3140,7 +3132,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
         ~syn_ty=Poly(utpat, leave(body.syn_ty)) |> Typ.temp,
         ~marks=[],
-        ~co_ctx=body.co_ctx,
+        ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
         ~probe_targets=body.probe_targets,
         m,
       );
@@ -3181,7 +3173,7 @@ and uexp_to_info_map_core =
         ~marks=[],
         ~co_ctx=
           CoCtx.union([
-            p'.co_ctx,
+            p.typ_co_ctx,
             e1'.co_ctx,
             CoCtx.mk(ctx, p.ctx, e2.co_ctx),
           ]),
@@ -3215,7 +3207,7 @@ and uexp_to_info_map_core =
         ~marks=[BadTheorem(elab_syn_ty)],
         ~co_ctx=
           CoCtx.union([
-            p'.co_ctx,
+            p.typ_co_ctx,
             e1'.co_ctx,
             CoCtx.mk(ctx, p.ctx, e2.co_ctx),
           ]),
@@ -3265,7 +3257,8 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=Typ.leave_scope(~inner=p'.ctx, ~outer=ctx, p'.syn_ty),
         ~mark_mismatch=false,
         ~marks=[],
-        ~co_ctx=CoCtx.mk(ctx, p''.ctx, e'.co_ctx),
+        ~co_ctx=
+          CoCtx.union([p''.typ_co_ctx, CoCtx.mk(ctx, p''.ctx, e'.co_ctx)]),
         ~probe_targets=
           SubexpProbeTargets.union_all([p''.probe_targets, e'.probe_targets]),
         m,
@@ -3337,7 +3330,7 @@ and uexp_to_info_map_core =
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
-      let (m, constraints_and_elabs) =
+      let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(ps, e_co_ctxs),
           ~init=m,
@@ -3350,10 +3343,11 @@ and uexp_to_info_map_core =
                 p,
                 m,
               );
-            (m, (Info.pat_constraint(info), p_elab));
+            (m, (info, p_elab));
           },
         );
-      let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
+      let (p_infos, ps_elabs) = List.unzip(infos_and_elabs);
+      let constraints = List.map(p_infos, ~f=Info.pat_constraint);
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
@@ -3387,7 +3381,8 @@ and uexp_to_info_map_core =
       let co_ctx =
         CoCtx.union([
           scrut.co_ctx,
-          ...List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx)),
+          ...List.map(p_infos, ~f=(p: Info.pat) => p.typ_co_ctx)
+             @ List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx)),
         ]);
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -3424,7 +3419,7 @@ and uexp_to_info_map_core =
       /* A base type's name is not an alias's: it is marked, and binds
          nothing. */
       | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-        let m =
+        let (head, m) =
           utpat_to_info_map(
             ~only_type,
             ~at_alias_head=true,
@@ -3434,9 +3429,8 @@ and uexp_to_info_map_core =
             ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
             typat,
             m,
-          )
-          |> snd;
-        let (a, m) = alias_binding(~ctx, decl, utyp, m);
+          );
+        let (a, m) = alias_binding(~ctx, decl, m);
         let (
           {
             co_ctx,
@@ -3460,13 +3454,13 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=escape(ty_body),
           ~syn_ty=escape(syn_ty_body),
           ~marks=[],
-          ~co_ctx,
+          ~co_ctx=CoCtx.union([head.co_ctx, a.def_info.co_ctx, co_ctx]),
           ~probe_targets,
           m,
         );
       | Some(_)
       | None =>
-        let m =
+        let (head, m) =
           utpat_to_info_map(
             ~at_alias_head=true,
             ~only_type,
@@ -3474,8 +3468,7 @@ and uexp_to_info_map_core =
             ~ancestors=ancestors_inclusive,
             typat,
             m,
-          )
-          |> snd;
+          );
         let (
           {
             co_ctx,
@@ -3488,7 +3481,7 @@ and uexp_to_info_map_core =
           m,
         ) =
           go(~ctx, ~ana, body, m);
-        let (_, m) =
+        let (def, m) =
           utyp_to_info_map(
             ~only_type,
             ~ctx,
@@ -3502,7 +3495,7 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=ty_body,
           ~syn_ty=syn_ty_body,
           ~marks=[],
-          ~co_ctx,
+          ~co_ctx=CoCtx.union([head.co_ctx, def.co_ctx, co_ctx]),
           ~probe_targets,
           m,
         );
@@ -3551,6 +3544,7 @@ and uexp_to_info_map_core =
         | None => ctx
         };
       let (body, body_elab, m) = go(~ctx=ctx', ~ana, body, m);
+      let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
       switch (use_mode) {
       | Some(_) =>
         add(
@@ -3558,7 +3552,7 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
           ~marks=[],
-          ~co_ctx=body.co_ctx,
+          ~co_ctx,
           ~probe_targets=body.probe_targets,
           m,
         )
@@ -3569,7 +3563,7 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
           ~marks=[],
-          ~co_ctx=body.co_ctx,
+          ~co_ctx,
           ~probe_targets=body.probe_targets,
           m,
         )
@@ -3584,7 +3578,7 @@ and uexp_to_info_map_core =
               inner_typ: body.elab_syn_ty,
             }),
           ],
-          ~co_ctx=body.co_ctx,
+          ~co_ctx,
           ~probe_targets=body.probe_targets,
           m,
         )
@@ -3859,7 +3853,7 @@ and uexp_to_info_map_core =
             switch (TypeDecl.resolve(ctx, tpat, def)) {
             /* Bound as a `type` alias is. The member is named by its label. */
             | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-              let m =
+              let (head, m) =
                 utpat_to_info_map(
                   ~only_type,
                   ~at_alias_head=true,
@@ -3868,9 +3862,8 @@ and uexp_to_info_map_core =
                   ~ancestors,
                   tpat,
                   m,
-                )
-                |> snd;
-              let (a, m) = alias_binding(~ctx, ~ancestors, decl, def, m);
+                );
+              let (a, m) = alias_binding(~ctx, ~ancestors, decl, m);
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
@@ -3924,7 +3917,8 @@ and uexp_to_info_map_core =
                       : siblings,
                   m,
                 );
-              let co_ctx = CoCtx.union([a.typ_refs, c.co_ctx]);
+              let co_ctx =
+                CoCtx.union([head.co_ctx, a.def_info.co_ctx, c.co_ctx]);
               let m =
                 add_item(
                   ~ctx,
@@ -4385,6 +4379,8 @@ and upat_to_info_map =
         ~syn_ty=rule_ty,
         ~marks: list(Mark.t)=[],
         ~warnings: list(Warning.list_item)=[],
+        /* What the types written in this pattern use: of each of its parts. */
+        ~typ_co_ctx: CoCtx.t,
         ~probe_targets: SubexpProbeTargets.t=SubexpProbeTargets.empty,
         ~message: option(Message.t)=?,
         ~constraint_: Coverage.Constraint.t,
@@ -4460,6 +4456,7 @@ and upat_to_info_map =
       warnings: warning_acc,
       ctx,
       co_ctx,
+      typ_co_ctx,
       probe_targets,
       ancestors,
       user_term,
@@ -4470,6 +4467,7 @@ and upat_to_info_map =
     };
     (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
   };
+  let leaf = add(~typ_co_ctx=CoCtx.empty);
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
   let go =
@@ -4575,6 +4573,7 @@ and upat_to_info_map =
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
         ~message=entry.message,
+        ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,
         ~constraint_=
           Coverage.Constraint.(
@@ -4637,7 +4636,7 @@ and upat_to_info_map =
   let default_case = () =>
     switch (term) {
     | MultiHole(tms) =>
-      let (_, tms_elab, m) =
+      let (co_ctxs, tms_elab, m) =
         multi(
           ~only_type,
           ~ctx,
@@ -4654,6 +4653,7 @@ and upat_to_info_map =
           tms_elab,
         );
       add(
+        ~typ_co_ctx=CoCtx.union(co_ctxs),
         ~elab_term=Pat.hole(pats) |> rewrap,
         ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[IsMulti],
@@ -4662,7 +4662,7 @@ and upat_to_info_map =
         m,
       );
     | Invalid(token) =>
-      add(
+      leaf(
         ~rule_ty=SynTy.unknown_internal(),
         ~marks=[BadToken(token)],
         ~ctx,
@@ -4670,7 +4670,7 @@ and upat_to_info_map =
         m,
       )
     | EmptyHole =>
-      add(
+      leaf(
         ~rule_ty=unknown,
         ~marks=[],
         ~ctx,
@@ -4682,7 +4682,7 @@ and upat_to_info_map =
         Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
-        add(
+        leaf(
           ~elab_term=Atom(Nat(nat)) |> rewrap,
           ~rule_ty=Atom(Nat) |> Typ.temp,
           ~marks=[],
@@ -4691,7 +4691,7 @@ and upat_to_info_map =
           m,
         )
       | Ok(Int(int)) =>
-        add(
+        leaf(
           ~elab_term=Atom(Int(int)) |> rewrap,
           ~rule_ty=Atom(Int) |> Typ.temp,
           ~marks=[],
@@ -4700,7 +4700,7 @@ and upat_to_info_map =
           m,
         )
       | Ok(SInt(int)) =>
-        add(
+        leaf(
           ~elab_term=Atom(SInt(int)) |> rewrap,
           ~rule_ty=Atom(SInt) |> Typ.temp,
           ~marks=[],
@@ -4709,7 +4709,7 @@ and upat_to_info_map =
           m,
         )
       | Ok(Float(float)) =>
-        add(
+        leaf(
           ~elab_term=Atom(Float(float)) |> rewrap,
           ~rule_ty=Atom(Float) |> Typ.temp,
           ~marks=[],
@@ -4718,7 +4718,7 @@ and upat_to_info_map =
           m,
         )
       | Ok(Bool(bool)) =>
-        add(
+        leaf(
           ~elab_term=Atom(Bool(bool)) |> rewrap,
           ~rule_ty=Atom(Bool) |> Typ.temp,
           ~marks=[],
@@ -4728,7 +4728,7 @@ and upat_to_info_map =
           m,
         )
       | Ok(String(string)) =>
-        add(
+        leaf(
           ~elab_term=Atom(String(string)) |> rewrap,
           ~rule_ty=Atom(String) |> Typ.temp,
           ~marks=[],
@@ -4737,7 +4737,7 @@ and upat_to_info_map =
           m,
         )
       | Error(BadInt(str)) =>
-        add(
+        leaf(
           ~elab_term=Invalid(str) |> rewrap,
           ~rule_ty=Unknown(Internal) |> Typ.temp,
           ~marks=[BadToken(str)],
@@ -4807,6 +4807,13 @@ and upat_to_info_map =
                 elab,
               )
             );
+      let typ_co_ctx =
+        List.fold(infos, ~init=(ctx, []), ~f=((ctx_p, used), p: Info.pat) =>
+          (p.ctx, [CoCtx.mk(ctx, ctx_p, p.typ_co_ctx), ...used])
+        )
+        |> snd
+        |> List.rev
+        |> CoCtx.union;
       let ctx = ctx';
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -4826,6 +4833,7 @@ and upat_to_info_map =
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
+          ~typ_co_ctx,
           ~elab_term=ListLit(ps_elabs) |> rewrap,
           ~rule_ty=syn_no_meet,
           ~syn_ty,
@@ -4839,6 +4847,7 @@ and upat_to_info_map =
         );
       | Some(ty) =>
         add(
+          ~typ_co_ctx,
           ~elab_term=ListLit(ps_elabs) |> rewrap,
           ~rule_ty=List(ty) |> Typ.temp,
           ~syn_ty,
@@ -4881,6 +4890,8 @@ and upat_to_info_map =
           ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
           : info.constraint_;
       add(
+        ~typ_co_ctx=
+          CoCtx.union([hd.typ_co_ctx, CoCtx.mk(ctx, hd.ctx, tl.typ_co_ctx)]),
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
@@ -4914,7 +4925,7 @@ and upat_to_info_map =
         m,
       );
     | Wild =>
-      add(
+      leaf(
         ~rule_ty=unknown,
         ~marks=[],
         ~ctx,
@@ -4929,7 +4940,7 @@ and upat_to_info_map =
       let (ctx_bound, _) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
-      add(
+      leaf(
         ~elab_term=
           cast_variables && !Typ.is_unknown(ctx_typ)
             ? ascribe_pat(ctx, upat, ctx_typ) : upat,
@@ -4969,13 +4980,14 @@ and upat_to_info_map =
           List.map(~f=snd, inferred_ps),
         );
       /* Each entry's type in the tuple's type and in its syn type */
-      let (ctx, tys, cons, m, info_pats, ps_elabs) =
+      let ctx_tuple = ctx;
+      let (ctx, tys, cons, m, info_pats, ps_elabs, typ_co_ctxs) =
         List.fold2_exn(
           inferred_ps,
           modes,
-          ~init=(ctx, [], [], m, [], []),
+          ~init=(ctx, [], [], m, [], [], []),
           ~f=(
-               (ctx, tys, cons, m, info_all, elabs),
+               (ctx, tys, cons, m, info_all, elabs, typ_co_ctxs),
                (inferred_label, entry),
                ana,
              ) => {
@@ -4992,7 +5004,7 @@ and upat_to_info_map =
                 info,
                 m,
               );
-            let (label_ty, elab, m) =
+            let (label_ty, elab, label_co_ctx, m) =
               switch (entry) {
               | Unlabeled(_) =>
                 switch (inferred_label) {
@@ -5001,9 +5013,10 @@ and upat_to_info_map =
                     labels_known
                       ? TupleEntry.labeled(name, value_elab)
                       : Unlabeled(value_elab),
+                    CoCtx.empty,
                     m,
                   )
-                | None => (None, Unlabeled(value_elab), m)
+                | None => (None, Unlabeled(value_elab), CoCtx.empty, m)
                 }
               | Labeled(eq, l, _) =>
                 let marks =
@@ -5012,7 +5025,7 @@ and upat_to_info_map =
                     ~first_labels,
                     l,
                   );
-                let (_, l_elab, m) =
+                let (label_co_ctx, l_elab, m) =
                   label_to_info_map(
                     ~only_type,
                     ~ctx,
@@ -5024,7 +5037,7 @@ and upat_to_info_map =
                   );
                 let elab: TupleEntry.t(Pat.t) =
                   Labeled(eq, l_elab, value_elab);
-                (Some(Label.for_type(l)), elab, m);
+                (Some(Label.for_type(l)), elab, label_co_ctx, m);
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =
               switch (label_ty) {
@@ -5058,6 +5071,11 @@ and upat_to_info_map =
               m,
               [info, ...info_all],
               [elab, ...elabs],
+              [
+                CoCtx.union([label_co_ctx, info.typ_co_ctx])
+                |> CoCtx.mk(ctx_tuple, ctx),
+                ...typ_co_ctxs,
+              ],
             );
           },
         );
@@ -5070,6 +5088,7 @@ and upat_to_info_map =
       let distinct = Typ.remove_duplicate_labels(~duplicate_labels);
       let rule_tys = distinct(List.map(~f=fst, tys));
       add(
+        ~typ_co_ctx=CoCtx.union(List.rev(typ_co_ctxs)),
         ~rule_ty=Prod(rule_tys) |> Typ.temp,
         ~syn_ty=Prod(distinct(List.map(~f=snd, tys))) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
@@ -5109,7 +5128,7 @@ and upat_to_info_map =
         m,
       );
     | LabelLit(name) =>
-      add(
+      leaf(
         ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[UnexpectedLabelSort(name)],
         ~ctx,
@@ -5119,6 +5138,7 @@ and upat_to_info_map =
     | Parens(p) =>
       let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
+        ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
         ~rule_ty=p.ty,
         ~mark_mismatch=false,
@@ -5132,6 +5152,7 @@ and upat_to_info_map =
     | Projector(data, p) =>
       let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
       add(
+        ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~rule_ty=p.ty,
         ~mark_mismatch=false,
@@ -5158,7 +5179,7 @@ and upat_to_info_map =
            type to record. */
         | (None, None) => None
         };
-      add(
+      leaf(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~rule_ty=syn_ctr,
         ~marks=cms_ctr,
@@ -5237,6 +5258,7 @@ and upat_to_info_map =
           Hole(None)
         };
       add(
+        ~typ_co_ctx=CoCtx.union([fn'.typ_co_ctx, arg.typ_co_ctx]),
         ~elab_term=Ap(fn_elab, arg_elab) |> rewrap,
         ~rule_ty=ty_out,
         ~syn_ty=syn_out,
@@ -5277,6 +5299,7 @@ and upat_to_info_map =
           ? MisfitAscription.mark(ctx, ~ann=ann_info.user_term, ~ana, m)
           : (false, m);
       add(
+        ~typ_co_ctx=CoCtx.union([ann_info.co_ctx, p.typ_co_ctx]),
         ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
         ~rule_ty=ann_ty,
         ~marks=[],
@@ -5814,6 +5837,7 @@ and resolved_utyp_to_info_map =
       (
         ~expects=expects,
         ~utyp=utyp,
+        ~co_ctx: CoCtx.t,
         ~ty: Typ.t,
         ~typ_kind: TypKind.t,
         ~marks: list(Mark.t),
@@ -5841,6 +5865,7 @@ and resolved_utyp_to_info_map =
     let info: Info.typ = {
       cls,
       ctx,
+      co_ctx,
       ancestors,
       marks,
       message,
@@ -5855,6 +5880,7 @@ and resolved_utyp_to_info_map =
   let add =
       (
         ~expects=expects,
+        ~co_ctx,
         ~ty: Typ.t,
         ~typ_kind=TypKind.Type,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
@@ -5865,6 +5891,7 @@ and resolved_utyp_to_info_map =
       status_for_node(~expects, ~typ_kind, ~ap_kinds?, ty);
     add_with_status(
       ~expects,
+      ~co_ctx,
       ~ty,
       ~typ_kind,
       ~marks,
@@ -5873,6 +5900,7 @@ and resolved_utyp_to_info_map =
       m,
     );
   };
+  let leaf = add(~co_ctx=CoCtx.empty);
   let ancestors_inclusive = [Typ.rep_id(utyp)] @ ancestors;
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
@@ -5895,8 +5923,7 @@ and resolved_utyp_to_info_map =
       ~ancestors=ancestors_inclusive,
       TPat.to_written(tp),
       m,
-    )
-    |> snd;
+    );
   /* A node that wraps [t], as [wrap] does its type, and is otherwise it. */
   let wrapping = (t: Typ.t, wrap: Typ.t => Typ.term, m) =>
     switch (expects) {
@@ -5904,6 +5931,7 @@ and resolved_utyp_to_info_map =
     | AnyKindExpected =>
       let (inner, m) = go(~expects, t, m);
       add_with_status(
+        ~co_ctx=inner.co_ctx,
         ~ty=wrap(inner.ty) |> rewrap,
         ~typ_kind=inner.typ_kind,
         ~marks=inner.marks,
@@ -5916,6 +5944,7 @@ and resolved_utyp_to_info_map =
       let (inner, m) = go(~expects, t, m);
       let ty = wrap(inner.ty) |> rewrap;
       add_with_status(
+        ~co_ctx=inner.co_ctx,
         ~ty,
         ~typ_kind=inner.typ_kind,
         ~marks=[],
@@ -5933,7 +5962,12 @@ and resolved_utyp_to_info_map =
          `status_for_node` report `TypWantConstructorFoundType` on the
          wrapper. */
       let (inner, m) = go(t, m);
-      add(~ty=wrap(inner.ty) |> rewrap, ~typ_kind=inner.typ_kind, m);
+      add(
+        ~co_ctx=inner.co_ctx,
+        ~ty=wrap(inner.ty) |> rewrap,
+        ~typ_kind=inner.typ_kind,
+        m,
+      );
     };
   switch (term) {
   /* Whatever the form: only this node's type can be read (see
@@ -5941,6 +5975,7 @@ and resolved_utyp_to_info_map =
      builds. */
   | _ when only_type =>
     add_with_status(
+      ~co_ctx=CoCtx.empty,
       ~ty=TypeDecl.close(ctx, utyp),
       ~typ_kind=TypKind.Unknown,
       ~marks=[],
@@ -5948,26 +5983,46 @@ and resolved_utyp_to_info_map =
       m,
     )
   | Unknown(Hole(MultiHole(tms))) =>
-    let (_, _, m) =
+    let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors=ancestors_inclusive, m, tms);
-    add(~ty=utyp, ~typ_kind=TypKind.Unknown, m);
-  | Unknown(_) => add(~ty=utyp, ~typ_kind=TypKind.Unknown, m)
+    add(
+      ~co_ctx=CoCtx.union(co_ctxs),
+      ~ty=utyp,
+      ~typ_kind=TypKind.Unknown,
+      m,
+    );
+  | Unknown(_) => leaf(~ty=utyp, ~typ_kind=TypKind.Unknown, m)
   | DrvQuoteTy(_)
   | Atom(_)
-  | Label(_) => add(~ty=utyp, m)
+  | Label(_) => leaf(~ty=utyp, m)
   /* Names are resolved in this function's status rules */
-  | Var(_)
   | TypeMember(_) =>
-    add(~ty=utyp, ~typ_kind=Kinding.kind_of_typ(ctx, utyp), m)
+    leaf(~ty=utyp, ~typ_kind=Kinding.kind_of_typ(ctx, utyp), m)
+  | Var(name) =>
+    /* Only the root of a path can name a value. */
+    let co_ctx =
+      switch (expects) {
+      | ProductExpected =>
+        ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp), name)
+      | TypeExpected
+      | AnyKindExpected
+      | ConstructorExpected(_)
+      | VariantExpected(_) => CoCtx.empty
+      };
+    add(~co_ctx, ~ty=utyp, ~typ_kind=Kinding.kind_of_typ(ctx, utyp), m);
   | List(t) =>
     let (t, m) = go(t, m);
-    add(~ty=List(t.ty) |> rewrap, m);
+    add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
   | Parens(t) => wrapping(t, t => Parens(t), m)
   | Projector(d, t) => wrapping(t, t => Projector(d, t), m)
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);
-    add(~ty=Arrow(t1.ty, t2.ty) |> rewrap, m);
+    add(
+      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
+      ~ty=Arrow(t1.ty, t2.ty) |> rewrap,
+      m,
+    );
   | TypParamAp(t1, t2) =>
     /* The callee `t1` isn't in `TypeExpected` position — its kind
        is constrained by the enclosing `TypParamAp`, not required
@@ -6010,6 +6065,7 @@ and resolved_utyp_to_info_map =
        mark, so `Result(Option, _)(Int)` is not marked again. */
     let typ_kind = TypKind.apply_slots_kind(fn_kind, slot_kinds);
     add(
+      ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
       ~ty=TypParamAp(fn_info.ty, arg_info.ty) |> rewrap,
       ~typ_kind,
       ~ap_kinds=(fn_kind, slot_kinds),
@@ -6020,7 +6076,11 @@ and resolved_utyp_to_info_map =
        node itself is checked at its parent's site. Recurse so each
        element gets its own kind info. */
     let (ts, m) = map_m(t => go(t), ts, m);
-    add(~ty=TypTuple(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap, m);
+    add(
+      ~co_ctx=CoCtx.union(List.map(ts, ~f=(t: Info.typ) => t.co_ctx)),
+      ~ty=TypTuple(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
+      m,
+    );
   | Prod(ts) =>
     let first_labels = LabeledTupleStaticsHelpers.first_labels(ts);
     let (m, entries) =
@@ -6028,7 +6088,7 @@ and resolved_utyp_to_info_map =
         ts,
         ~init=m,
         ~f=(m, entry: TupleEntry.t(Typ.t)) => {
-          let m =
+          let (label_co_ctx, m) =
             switch (entry) {
             | Labeled(_, l, _) =>
               let marks =
@@ -6045,14 +6105,21 @@ and resolved_utyp_to_info_map =
                 l,
                 m,
               )
-              |> (((_, _, m)) => m);
-            | Unlabeled(_) => m
+              |> (((co_ctx, _, m)) => (co_ctx, m));
+            | Unlabeled(_) => (CoCtx.empty, m)
             };
           let (t, m) = go(TupleEntry.value(entry), m);
-          (m, TupleEntry.map_type(_ => t.ty, entry));
+          (
+            m,
+            (
+              CoCtx.union([label_co_ctx, t.co_ctx]),
+              TupleEntry.map_type(_ => t.ty, entry),
+            ),
+          );
         },
       );
-    add(~ty=Prod(entries) |> rewrap, m);
+    let (co_ctxs, entries) = List.unzip(entries);
+    add(~co_ctx=CoCtx.union(co_ctxs), ~ty=Prod(entries) |> rewrap, m);
   | ProdProjection(t, label) =>
     let (t, m) = go(~expects=ProductExpected, t, m);
     /* What the label may name, for completion, whether it names a member of a
@@ -6135,7 +6202,7 @@ and resolved_utyp_to_info_map =
       | EmptyHole
       | MultiHole(_) => marks
       };
-    let m =
+    let (label_co_ctx, _, m) =
       label_to_info_map(
         ~only_type,
         ~ctx,
@@ -6148,17 +6215,26 @@ and resolved_utyp_to_info_map =
         ~labels_to_apply,
         label,
         m,
-      )
-      |> (((_, _, m)) => m);
+      );
     let ty = ProdProjection(t.ty, label) |> rewrap;
-    add(~ty, ~typ_kind=Kinding.kind_of_typ(ctx, ty), m);
+    add(
+      ~co_ctx=CoCtx.union([t.co_ctx, label_co_ctx]),
+      ~ty,
+      ~typ_kind=Kinding.kind_of_typ(ctx, ty),
+      m,
+    );
   | ProdExtension(t1, t2) =>
     let (t1, m) = go(~expects=ProductExpected, t1, m);
     let (t2, m) = go(~expects=ProductExpected, t2, m);
-    add(~ty=ProdExtension(t1.ty, t2.ty) |> rewrap, m);
+    add(
+      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
+      ~ty=ProdExtension(t1.ty, t2.ty) |> rewrap,
+      m,
+    );
   | Deferral =>
     /* It stands for the type argument supplied later, of kind `Type`. */
     add_with_status(
+      ~co_ctx=CoCtx.empty,
       ~ty=utyp,
       ~typ_kind=TypKind.Type,
       ~marks=[],
@@ -6166,7 +6242,7 @@ and resolved_utyp_to_info_map =
       m,
     )
   | Sum(variants) =>
-    let (m, _, closed) =
+    let (m, _, closed, co_ctxs) =
       List.fold_left(
         ~f=
           variant_to_info_map(
@@ -6175,18 +6251,26 @@ and resolved_utyp_to_info_map =
             ~ancestors=ancestors_inclusive,
             ~ty_sum=utyp,
           ),
-        ~init=(m, [], []),
+        ~init=(m, [], [], []),
         variants,
       );
-    add(~ty=Sum(List.rev(closed)) |> rewrap, m);
+    add(
+      ~co_ctx=CoCtx.union(List.rev(co_ctxs)),
+      ~ty=Sum(List.rev(closed)) |> rewrap,
+      m,
+    );
   | Poly(utpat, tbody) =>
     /* `utpat` may be a single binder (`Var`) or `TPat.Tuple([…])`
        representing `poly a, b, … -> body`. */
-    let m = binder_info(utpat, m);
+    let (binder, m) = binder_info(utpat, m);
     let (body, m) = go(~ctx=Typ.bind_apart(ctx, utpat), tbody, m);
-    add(~ty=Poly(utpat, body.ty) |> rewrap, m);
+    add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
+      ~ty=Poly(utpat, body.ty) |> rewrap,
+      m,
+    );
   | TypAbs(utpat, tbody) =>
-    let m = binder_info(utpat, m);
+    let (binder, m) = binder_info(utpat, m);
     /* The body may itself be a `TypAbs` (curried alias) or a
        partial `TypParamAp` whose result is an arrow kind; the
        outer `TypAbs` already accounts for that extra arrow in
@@ -6200,12 +6284,13 @@ and resolved_utyp_to_info_map =
       );
     let params = List.map(TPat.binders_of(utpat), ~f=_ => TypKind.Type);
     add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
       ~ty=TypAbs(utpat, body.ty) |> rewrap,
       ~typ_kind=TypKind.arrows(params, body.typ_kind),
       m,
     );
   | ProofOf(e) =>
-    let (_, _, m) =
+    let (e, _, m) =
       uexp_to_info_map(
         ~only_type,
         ~ctx,
@@ -6214,7 +6299,7 @@ and resolved_utyp_to_info_map =
         e,
         m,
       );
-    add(~ty=utyp, m);
+    add(~co_ctx=e.co_ctx, ~ty=utyp, m);
   | Rec(utpat, tbody) =>
     /* The body is read with the binder standing for the whole type, closed, so
        whatever it expands to is closed. */
@@ -6234,9 +6319,15 @@ and resolved_utyp_to_info_map =
         )
       | None => ctx
       };
-    let m = binder_info(~alias_kind=typ_kind, utpat, m);
-    let (_, m) = go(~ctx=body_ctx, ~expects=AnyKindExpected, tbody, m);
-    add(~ty, ~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, ty), m);
+    let (binder, m) = binder_info(~alias_kind=typ_kind, utpat, m);
+    let (body, m) = go(~ctx=body_ctx, ~expects=AnyKindExpected, tbody, m);
+    add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
+      ~ty,
+      ~typ_kind,
+      ~warnings=Warning.rec_type(ctx, utpat, ty),
+      m,
+    );
   | Sig(s) =>
     /* Written items scope sequentially, each read where the earlier ones
        are bound; a closed item refers to an earlier one by where it is. An
@@ -6274,26 +6365,25 @@ and resolved_utyp_to_info_map =
           utyp,
         )
       };
-    let m =
-      List.fold_left(
-        ~f=
-          (m, (ctx, item, marks, member)) => {
-            let (_, _, m) =
-              sig_to_info_map(
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                ~marks,
-                ~member,
-                item,
-                m,
-              );
-            m;
-          },
-        ~init=m,
+    let (m, co_ctxs) =
+      List.fold_map(
         scoped,
+        ~init=m,
+        ~f=(m, (ctx_item, item, marks, member)) => {
+          let (co_ctx, _, m) =
+            sig_to_info_map(
+              ~only_type,
+              ~ctx=ctx_item,
+              ~ancestors=ancestors_inclusive,
+              ~marks,
+              ~member,
+              item,
+              m,
+            );
+          (m, CoCtx.mk(ctx, ctx_item, co_ctx));
+        },
       );
-    add(~ty, m);
+    add(~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
   };
 }
 and utpat_to_info_map =
@@ -6408,7 +6498,7 @@ and utpat_to_info_map =
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
-  let add = m => {
+  let add = (~co_ctx, m) => {
     let st = status_for_node(utpat);
     let info: Info.tpat = {
       cls: Cls.TPat(TPat.cls_of_term(utpat.term)),
@@ -6417,24 +6507,26 @@ and utpat_to_info_map =
       message: Option.map(~f=x => Message.TPatOk(x), snd(st)),
       warnings,
       ctx,
+      co_ctx,
       user_term: utpat,
     };
     (info, add_info(ids, InfoTPat(info), m));
   };
+  let leaf = add(~co_ctx=CoCtx.empty);
   let ancestors_inclusive = [TPat.rep_id(utpat)] @ ancestors;
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
   switch (term) {
   /* Whatever the form: only this node's info can be read (see
      any_to_info_map). */
-  | _ when only_type => add(m)
+  | _ when only_type => leaf(m)
   | MultiHole(tms) =>
-    let (_, _, m) =
+    let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors=ancestors_inclusive, m, tms);
-    add(m);
+    add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Invalid(_)
   | EmptyHole
-  | Var(_) => add(m)
+  | Var(_) => leaf(m)
   | Param(head, params) =>
     /* The head is a sibling AST node with its own tile id, and names the
        alias, so it is an alias head too, of the alias's kind. Not a head that
@@ -6455,7 +6547,7 @@ and utpat_to_info_map =
       | Some(kind) => kind
       | None => TypKind.of_param_count(List.length(params))
       };
-    let m =
+    let (head, m) =
       utpat_to_info_map(
         ~only_type,
         ~at_alias_head=at_alias_head && head_is_name,
@@ -6464,8 +6556,7 @@ and utpat_to_info_map =
         ~ancestors=ancestors_inclusive,
         head,
         m,
-      )
-      |> snd;
+      );
     let param_ctx =
       List.fold_left(
         ~f=
@@ -6488,10 +6579,12 @@ and utpat_to_info_map =
         params,
       );
     let duplicate_binders = TPat.duplicate_binders(params);
-    let m =
-      List.fold_left(
-        ~f=
-          (m, param) =>
+    let (m, co_ctxs) =
+      List.fold_map(
+        params,
+        ~init=m,
+        ~f=(m, param) => {
+          let (info, m) =
             utpat_to_info_map(
               ~only_type,
               ~ctx=param_ctx,
@@ -6499,12 +6592,11 @@ and utpat_to_info_map =
               ~duplicate_binders,
               param,
               m,
-            )
-            |> snd,
-        ~init=m,
-        params,
+            );
+          (m, info.co_ctx);
+        },
       );
-    add(m);
+    add(~co_ctx=CoCtx.union([head.co_ctx, ...co_ctxs]), m);
   | Tuple(tps) =>
     /* `Tuple` is a binder list for `Poly`/`TypFun`/`TypAbs`/`Rec`.
        Each element is a single binder; recurse with each extending
@@ -6532,10 +6624,12 @@ and utpat_to_info_map =
         tps,
       );
     let duplicate_binders = TPat.duplicate_binders(tps);
-    let m =
-      List.fold_left(
-        ~f=
-          (m, tp) =>
+    let (m, co_ctxs) =
+      List.fold_map(
+        tps,
+        ~init=m,
+        ~f=(m, tp) => {
+          let (info, m) =
             utpat_to_info_map(
               ~only_type,
               ~ctx=elt_ctx,
@@ -6543,17 +6637,16 @@ and utpat_to_info_map =
               ~duplicate_binders,
               tp,
               m,
-            )
-            |> snd,
-        ~init=m,
-        tps,
+            );
+          (m, info.co_ctx);
+        },
       );
-    add(m);
+    add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Parens(inner) =>
     /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
        so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
        head with the right kind. */
-    let m =
+    let (inner, m) =
       utpat_to_info_map(
         ~only_type,
         ~at_alias_head,
@@ -6563,9 +6656,8 @@ and utpat_to_info_map =
         ~duplicate_binders,
         inner,
         m,
-      )
-      |> snd;
-    add(m);
+      );
+    add(~co_ctx=inner.co_ctx, m);
   };
 }
 and variant_to_info_map =
@@ -6574,7 +6666,7 @@ and variant_to_info_map =
       ~ctx,
       ~ancestors,
       ~ty_sum,
-      (m, ctrs, closed),
+      (m, ctrs, closed, co_ctxs),
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
@@ -6583,7 +6675,12 @@ and variant_to_info_map =
   switch (uty) {
   | BadEntry(uty) =>
     let (info, m) = go(VariantExpected(Unique, ty_sum), uty, m);
-    (m, ctrs, [ConstructorMap.BadEntry(info.ty), ...closed]);
+    (
+      m,
+      ctrs,
+      [ConstructorMap.BadEntry(info.ty), ...closed],
+      [info.co_ctx, ...co_ctxs],
+    );
   | Variant(ctr, ann, param) =>
     let m =
       go(
@@ -6598,17 +6695,18 @@ and variant_to_info_map =
         m,
       )
       |> snd;
-    let (param, m) =
+    let (param, co_ctx, m) =
       switch (param) {
       | Some(param_ty) =>
         let (info, m) = go(TypeExpected, param_ty, m);
-        (Some(info.ty), m);
-      | None => (None, m)
+        (Some(info.ty), info.co_ctx, m);
+      | None => (None, CoCtx.empty, m)
       };
     (
       m,
       [ctr, ...ctrs],
       [ConstructorMap.Variant(ctr, ann, param), ...closed],
+      [co_ctx, ...co_ctxs],
     );
   };
 }
@@ -6740,7 +6838,7 @@ and type_item_to_info_map =
       t,
       m,
     );
-  let (_, m) =
+  let (head, m) =
     utpat_to_info_map(
       ~only_type,
       ~at_alias_head=true,
@@ -6751,12 +6849,7 @@ and type_item_to_info_map =
       TPat.to_written(tp),
       m,
     );
-  let co_ctx =
-    CoCtx.union([
-      ModuleHelpers.tpat_refs(ctx, m, tp),
-      ModuleHelpers.typ_refs(ctx, m, t),
-    ]);
-  (co_ctx, m);
+  (CoCtx.union([head.co_ctx, def.co_ctx]), m);
 }
 and sig_to_info_map =
     (
@@ -6803,7 +6896,7 @@ and sig_to_info_map =
         IdTagged.rep_id(s_term),
         Unknown(Internal) |> Typ.temp,
       );
-    let (_, _, m) =
+    let (p, _, m) =
       upat_to_info_map(
         ~only_type,
         ~is_synswitch=false,
@@ -6814,7 +6907,7 @@ and sig_to_info_map =
         p,
         m,
       );
-    (ModuleHelpers.pat_refs(ctx, m, p), Sig(s_term), add_sig_info(m));
+    (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
