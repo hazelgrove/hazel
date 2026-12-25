@@ -1148,28 +1148,39 @@ let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
 let rec reassemble = (seg: t): t => {
-  /* [done_]: the segments before [seg], last one first */
-  let rec go = (done_: list(t), seg: t): t => {
-    let finish = () => List.concat(List.rev([seg, ...done_]));
-    switch (incomplete_tiles(seg)) {
-    | [] => List.is_empty(done_) ? seg : finish()
-    | [t, ..._] =>
-      switch (Aba.trim(split_by_matching(t.id, seg))) {
-      | None => finish()
-      | Some((seg_l, match, seg_r)) =>
-        let t = Tile.reassemble(match);
-        let children = List.map(~f=reassemble, t.children);
-        let children = inner_regrout(children);
-        let p =
-          Tile.to_piece({
-            ...t,
-            children,
-          });
-        go([[p], seg_l, ...done_], seg_r);
+  /* Bound each split by the last shard of its tile. Searching the entire
+     remaining suffix for every sibling is quadratic, even for unmatched
+     openers. A child has its own segment and its own shard positions. */
+  let last_shard =
+    List.foldi(seg, ~init=Id.Map.empty, ~f=(i, acc, p) =>
+      switch (p) {
+      | Piece.Tile(t) when !Tile.is_complete(t) =>
+        Id.Map.set(acc, ~key=t.id, ~data=i)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => acc
       }
+    );
+  let rec go = (acc, i, seg: t) =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [Tile(t), ..._] when !Tile.is_complete(t) =>
+      let next = Id.Map.find_exn(last_shard, t.id) + 1;
+      let (group, rest) = List.split_n(seg, next - i);
+      let (_, match, _) =
+        Option.value_exn(Aba.trim(split_by_matching(t.id, group)));
+      let t = Tile.reassemble(match);
+      let children = List.map(~f=reassemble, t.children) |> inner_regrout;
+      let p =
+        Tile.to_piece({
+          ...t,
+          children,
+        });
+      go([p, ...acc], next, rest);
+    | [p, ...rest] => go([p, ...acc], i + 1, rest)
     };
-  };
-  go([], seg);
+  Id.Map.is_empty(last_shard) ? seg : go([], 0, seg);
 };
 
 /* Label-based rescan: walk a segment left-to-right, and for each

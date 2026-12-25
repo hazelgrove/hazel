@@ -7542,6 +7542,225 @@ let fold_tests = [
     },
   ),
 ];
+/* A place in one program, and a run of tokens to paste there: the program is
+   cut after a token, so that a form is often open, and the caret is moved back a
+   little from the cut. One run in three is what the program goes on with, which
+   often closes that form; the others are from another program. */
+type paste_case = {
+  before: string,
+  back: int,
+  text: string,
+};
+let show_paste = ({ before, back, text }) =>
+  Printf.sprintf("%S, %d back, paste %S", before, back, text);
+let arb_paste = {
+  let tokens = program =>
+    switch (FastParse.lex_with_gaps(Test_ParserPieces.exp_text(program))) {
+    | Some((toks, _)) =>
+      List.map(toks, ~f=(t: FastParse.tok) => t.gap ++ t.text)
+    | None => []
+    };
+  let place = (toks, n) => n mod max(1, List.length(toks));
+  QCheck.(
+    pair(
+      pair(Test_ParserPieces.arb_exp_text, Test_ParserPieces.arb_exp_text),
+      quad(
+        int_bound(29),
+        int_bound(4),
+        int_bound(1000),
+        int_range(1, 12),
+      ),
+    )
+    |> map_keep_input(
+         ~print=show_paste,
+         (((host, other), (cut, back, start, len))) => {
+           let host = tokens(host);
+           let (before, after) = List.split_n(host, 1 + place(host, cut));
+           let before = String.concat(before);
+           let other = tokens(other);
+           let from =
+             start mod 3 == 0
+               ? after : List.drop(other, place(other, start));
+           {
+             before,
+             back: min(back, Token.length(before)),
+             text: String.concat(List.take(from, len)),
+           };
+         },
+       )
+  );
+};
+
+/* What pasting and typing the text give, if they differ. [rest] is typed after
+   both, to finish what is open. */
+let paste_differs = (~print, ~rest="", z: Zipper.t, text): option(string) => {
+  let type_ = (text, z) =>
+    Parser.to_zipper(~root=Exp, ~zipper_init=z, text) |> Option.value_exn;
+  let paste = z =>
+    Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+      switch (perform_one(Paste(text), z)) {
+      | Ok(z) => z
+      | Error(err) => Alcotest.fail(Action.Failure.show(err))
+      }
+    );
+  let finish = z => String.is_empty(rest) ? z : type_(rest, z);
+  let typed = type_(text ++ rest, z);
+  let pasted = finish(paste(z));
+  let term = z => MakeTerm.go(Zipper.zip(z)).term;
+  String.equal(print(typed), print(pasted))
+  && Language.Exp.fast_equal(term(typed), term(pasted))
+    ? None
+    : Some(
+        Printf.sprintf(
+          "typed:  %S\npasted: %S",
+          printer(typed),
+          printer(pasted),
+        ),
+      );
+};
+let is_spliced = (z, text) =>
+  Parser.can_splice_paste(text, z, ~root=Exp)
+  || Result.is_ok(Parser.fast_paste(text, z, ~root=Exp));
+
+let paste_as_typed_law = {
+  /* A hole's place among blanks is not compared, nor the caret's beside a
+     hole: the examples below do that. */
+  let print = z =>
+    Printer.of_zipper(~holes="\t", ~concave_holes="\t", ~caret=caret_char, z)
+    |> String.filter(~f=c => !Char.equal(c, '\t'));
+  /* What a key does can depend on what is behind the caret, which the text
+     then comes before. So it is only asked that a paste does what typing does
+     where that is also what reading the whole gives: the rest is #2888. */
+  let typed_as_read = (z, text) => {
+    let term = z => MakeTerm.go(Zipper.zip(z)).term;
+    let typed =
+      Parser.to_zipper(~root=Exp, ~zipper_init=z, text) |> Option.value_exn;
+    let whole =
+      Printer.of_zipper(~holes="", ~concave_holes="", typed)
+      |> Parser.to_zipper(~root=Exp)
+      |> Option.value_exn;
+    Language.Exp.fast_equal(term(typed), term(whole));
+  };
+  /* What differs for another reason: a quote typed against a string or a label
+     joins it; Menhir takes two words for names, also where nothing is open
+     (#2888 asks the editor); and in a module's name, or if the text ends where
+     a label is expected, see the known cases. */
+  let is_known = (z, text) => {
+    let (l, r) = Zipper.neighbor_tokens(z);
+    let before =
+      List.hd_exn(StringUtil.plain_split(printer(z), caret_char));
+    let in_module_name =
+      switch (List.rev(StringUtil.plain_split(before, "module"))) {
+      | [name, _, ..._] => !String.contains(name, '=')
+      | [_]
+      | [] => false
+      };
+    in_module_name
+    || String.is_suffix(String.rstrip(text), ~suffix=".")
+    || List.exists(["theorem", "forall"], ~f=word =>
+         String.is_substring(text, ~substring=word)
+       )
+    || String.exists(text, ~f=c =>
+         Token.is_string_or_comment_delim(String.of_char(c))
+       )
+    && List.exists(List.filter_opt([l, r]), ~f=Token.is_string_or_comment);
+  };
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="Pasting gives what typing gives",
+      ~count=50,
+      ~max_gen=1000,
+      ~if_assumptions_fail=(`Fatal, 0.9),
+      arb_paste,
+      ((_, { before, back, text })) => {
+        /* A number can have hundreds of digits, each of them typed. */
+        QCheck.assume(String.length(before) < 200);
+        let z = perform(parse_text(before), mv_l(back));
+        QCheck.assume(!is_known(z, text));
+        QCheck.assume(is_spliced(z, text));
+        switch (paste_differs(~print, z, text)) {
+        | Some(how) when typed_as_read(z, text) =>
+          QCheck.Test.fail_reportf("at:     %S\n%s", printer(z), how)
+        | Some(_)
+        | None => true
+        };
+      },
+    ),
+  );
+};
+
+/* Where the caret is, the text pasted, what is typed after it, and whether the
+   paste is spliced: it is not where typing the text would do more than that. */
+let paste_as_typed_example = ((at, text, rest, spliced)) =>
+  test_case(
+    Printf.sprintf("%s: paste %s", at, String.escaped(text)),
+    `Quick,
+    () => {
+      let z = parse_with_caret(at);
+      check(bool, "spliced", spliced, is_spliced(z, text));
+      Option.iter(
+        paste_differs(~print=printer, ~rest, z, text),
+        ~f=Alcotest.fail,
+      );
+    },
+  );
+let paste_as_typed_examples =
+  List.map(
+    ~f=paste_as_typed_example,
+    [
+      /* Only a whole token can be the missing `in`. */
+      ("let xs = [¦", "pineapple, \"in\", index", "]", true),
+      ("let xs = [¦", "x in", "", false),
+      ("let xs = [¦", "let y = 1 in y", "", false),
+      ("if true then ¦", "case 1 | 2 => 3 end", "", true),
+      /* Commas at the ends, and holes there */
+      ("let xs = [¦", "1,\n2,\n", "", true),
+      ("let xs = [0¦", ", 1, 2,", "", true),
+      ("[1, ¦", "1 +", "", true),
+      ("¦]", "1, 2,", "", true),
+      /* An open case or module gives `|` and `;` another meaning. */
+      ("case 1 | 2 => ¦", "3 | 4 => 5", " end", false),
+      ("{ let a = 1 ¦", "; let b = 2", " }", false),
+      /* A bracket in a string, a label or a comment is none. */
+      ("([¦", "\"(\")", "", false),
+      ("[(¦", "`[`]", "", false),
+      ("[(¦", "# [# ]", "", false),
+      ("[(¦", "\"[\", `[`, # [#", "", true),
+      /* The editor's strings have no escapes. */
+      ("[¦", "\"\\\" [ \"", "", false),
+      ("[¦", "\"hello", "x\"", false),
+      ("[¦", "# comment", "x#", false),
+      /* The last token joins the one behind the caret, `->|`, also if a hole is
+         between them, which the text fills: `**`. */
+      ("case 1 ¦| 2", "fun a ->", "", false),
+      ("[1 +¦ * 3", "2 *", "", false),
+      ("1 +¦ * 3", "2 *", "", false),
+    ],
+  );
+
+/* Known differences, both in how remolding reads the pasted tiles, which #2888
+   replaces; then these are two more examples above.
+   Where a module's name is expected, nothing gives the pasted `-` a mold, and
+   it stays the negation it is by itself. And the hole for the label that the
+   text ends before is read as that label, so the `(` after it applies it. */
+let paste_known_cases =
+  List.map(
+    ~f=
+      ((at, text)) =>
+        test_case(
+          Printf.sprintf("%s: paste %s (#2888)", at, text), `Quick, () =>
+          check(
+            bool,
+            "still differs",
+            true,
+            paste_differs(~print=printer, parse_with_caret(at), text)
+            |> Option.is_some,
+          )
+        ),
+    [("let 7 = module ? ¦", "- 1"), ("1 ** ¦(", "if (()).")],
+  );
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -7560,6 +7779,10 @@ let tests = [
   ("Editing.Move", move_tests),
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
+  (
+    "Editing.PasteAsTyped",
+    [paste_as_typed_law, ...paste_as_typed_examples] @ paste_known_cases,
+  ),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),
