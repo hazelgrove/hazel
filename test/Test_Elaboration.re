@@ -1644,6 +1644,9 @@ module EmbeddedTypes = {
 
 /* Elaborations the runtime can use as they are. */
 module RuntimeSafeElaboration = {
+  /* This file's dhexp_typ, which the next line hides: it also compares the
+     types stored on functions, which elaboration is to give again. */
+  let elaboration = dhexp_typ;
   open Test_Evaluator_Prelude;
   module E = IdTagged.FreshGrammar.Exp;
 
@@ -1710,7 +1713,7 @@ module RuntimeSafeElaboration = {
           List.length(Statics.Map.error_ids(info_map)),
         );
         if (elaborates_to_itself) {
-          check(dhexp_typ, "elaborated again", elab, again);
+          check(elaboration, "elaborated again", elab, again);
         };
       },
     );
@@ -1910,14 +1913,14 @@ module RuntimeSafeElaboration = {
     );
 
   let tests =
-    no_alias_in_any_elaboration
-    @ alias_tests
-    @ [
+    [
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
       unimplemented_builtin(~kind="a constant", "pi"),
-    ];
+    ]
+    @ no_alias_in_any_elaboration
+    @ alias_tests;
 };
 
 let tests = [
