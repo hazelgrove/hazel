@@ -243,7 +243,7 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t => {
 let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   switch (ann.ids, pieces) {
   | ([id], [_, parens]) =>
-    Id.equal(Any.rep_id(parens), MakeTerm.hole_parens_id(id))
+    Id.equal(Any.rep_id(parens), IdTagged.IdTag.hole_parens_id(id))
   | _ => false
   };
 
@@ -3123,7 +3123,7 @@ let join_hole_pieces =
         List.zip_exn(ids, List.zip_exn(pieces, segs)),
         ~init=(List.append, []),
         ~f=((id, (piece, seg)), (join, suffix)) => {
-          let parens_id = MakeTerm.hole_parens_id(id);
+          let parens_id = IdTagged.IdTag.hole_parens_id(id);
           if (Id.equal(Any.rep_id(piece), parens_id)) {
             let seg =
               List.map(seg, ~f=(p: Piece.t) =>
