@@ -530,5 +530,59 @@ let tests = (
         );
       })
     ),
+    /* In student mode, TheoremExerciseMode's Prelude is read-only to the user
+       but still receives evaluation results from the worker. */
+    test_case(
+      "TheoremExerciseMode accepts Prelude results in student mode", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        act(page, Editors(SwitchMode(Exercises)));
+        let thm_idx =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (
+              List.findi(m.exercises, ~f=(_, ex) =>
+                switch (ex) {
+                | Theorem(_) => true
+                | Code(_)
+                | Derivation(_) => false
+                }
+              )
+            ) {
+            | Some((idx, _)) => idx
+            | None => fail("no theorem exercise in ExercisesMode")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        act(page, Editors(Exercises(SwitchExercise(thm_idx))));
+        finish();
+        let prelude_status =
+          switch (page.model.current.editors) {
+          | Exercises(m) =>
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Theorem(t) =>
+              switch (Util.Calc.get_value(t.cells.prelude.result.result)) {
+              | ResultOk(_) => "ok"
+              | ResultFail(_) => "failed"
+              | ResultPending(_) => "pending"
+              }
+            | Code(_)
+            | Derivation(_) => fail("not a theorem exercise")
+            }
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("not in Exercises mode")
+          };
+        check(
+          string,
+          "prelude finished in student mode",
+          "ok",
+          prelude_status,
+        );
+      })
+    ),
   ],
 );
