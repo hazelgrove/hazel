@@ -369,7 +369,7 @@ let piece_precedence = (p: Piece.t): option(int) =>
   if (is_infix(p)) {
     infix_precedence(p);
   } else if (Piece.is_comma(p)) {
-    Some(Language.Precedence.comma);
+    Some(Precedence.comma);
   } else {
     None;
   };
