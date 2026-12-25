@@ -879,17 +879,14 @@ let incremental_recursive_lets_tests =
 
 /* Runs in a row, each with the cache of the run before it, against runs from
    scratch: the samples are the same, the run's word for the pinned call
-   included (Sample.mk_pinned). Before a run the program is edited or not, and
-   the pin set, taken away or left, also when an edit has taken its call away. */
-type pin_change =
-  | Keep
+   included (Sample.mk_pinned). Before each run one thing changes. The pin stays
+   over an edit, also over one that takes its call away. */
+type pin_step =
+  | Pin(int)
   | Unpin
-  | Pin(int);
-type pin_edit =
-  | No_edit
   | Bump_literal(int)
-  /* A call typed anew, which is another one. Not where all is probed: a result
-     kept from before has its samples in the call as it was. */
+  /* One of the pinned calls typed anew, which is another one. Not where all is
+     probed: a result kept from before has its samples in the call as it was. */
   | Retype_call(int);
 
 /* with calls inside definitions, which a cached definition can hide */
@@ -910,23 +907,10 @@ let pin_templates =
     ),
   ];
 
-let retype_call = (index: int, exp: Exp.t): Exp.t => {
-  let count = ref(0);
-  let visit = at => {
-    count := 0;
-    let f_exp = (continue, e: Exp.t): Exp.t =>
-      switch (e.term) {
-      | Ap(_) =>
-        incr(count);
-        Option.equal(Int.equal, at, Some(count^ - 1))
-          ? continue(Exp.fresh(e.term)) : continue(e);
-      /* only applications make calls */
-      | _ => continue(e)
-      };
-    TermBase.Exp.map_term(~f_exp, exp);
-  };
-  ignore(visit(None));
-  visit(Some(index mod count^));
+let retype = (id: Id.t, exp: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    continue(Id.equal(Exp.rep_id(e), id) ? Exp.fresh(e.term) : e);
+  TermBase.Exp.map_term(~f_exp, exp);
 };
 
 /* Every expression that the user wrote; elaboration makes others, with ids that
@@ -947,8 +931,7 @@ let targets_of = (exp: Exp.t): Sample.targets => {
 };
 
 let check_runs_with_pins =
-    (~probe_all: bool, exp: Exp.t, steps: list((pin_edit, pin_change)))
-    : unit => {
+    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): unit => {
   let run = (~prev=?, ~probe_all, ~pinned, exp, (info_map, elab)) => {
     let targets = probe_all ? targets_of(exp) : Sample.no_targets;
     let eval_info =
@@ -983,32 +966,28 @@ let check_runs_with_pins =
            ),
          )
        );
+  let nth = (l, n) => List.nth(l, n mod max(1, List.length(l)));
   let rec go = (~prev=?, ~pinned, exp, steps) =>
     switch (steps) {
     | [] => ()
-    | [(edit, pin), ...steps] =>
-      let exp =
-        switch (edit) {
-        | No_edit => exp
+    | [step, ...steps] =>
+      let (exp, pinned) =
+        switch (step) {
+        | Pin(n) => (exp, nth(calls_of(exp, statics_and_elab(exp)), n))
+        | Unpin => (exp, None)
         | Bump_literal(n) =>
-          let lits = collect_int_lits(exp);
-          let (target, value) = List.nth_exn(lits, n mod List.length(lits));
-          replace_int_lit_by_id(
-            ~target,
-            ~to_=Bigint.(value + of_int(1)),
-            exp,
+          let (target, value) =
+            Option.value_exn(nth(collect_int_lits(exp), n));
+          let to_ = Bigint.(value + of_int(1));
+          (replace_int_lit_by_id(~target, ~to_, exp), pinned);
+        | Retype_call(n) =>
+          let call = nth(Option.value(pinned, ~default=[]), n);
+          (
+            Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp)),
+            pinned,
           );
-        | Retype_call(n) => retype_call(n, exp)
         };
       let program = statics_and_elab(exp);
-      let pinned =
-        switch (pin) {
-        | Keep => pinned
-        | Unpin => None
-        | Pin(n) =>
-          let calls = calls_of(exp, program);
-          List.nth(calls, n mod max(1, List.length(calls)));
-        };
       switch (
         run(~probe_all, ~pinned, exp, program),
         run(~prev?, ~probe_all, ~pinned, exp, program),
@@ -1032,18 +1011,13 @@ let check_runs_with_pins =
 let incremental_matches_fresh_under_a_pin = {
   open QCheck.Gen;
   let index = int_range(0, 999);
-  let edit = (~probe_all) =>
+  let pin = map(n => Pin(n), index);
+  let step = (~probe_all) =>
     oneof([
-      return(No_edit),
-      map(n => Bump_literal(n), index),
-      map(n => probe_all ? No_edit : Retype_call(n), index),
-    ]);
-  let pin =
-    oneof([
-      return(Keep),
+      pin,
       return(Unpin),
-      map(n => Pin(n), index),
-      map(n => Pin(n), index),
+      map(n => Bump_literal(n), index),
+      map(n => probe_all ? Bump_literal(n) : Retype_call(n), index),
     ]);
   let literal = int_range(1, 3);
   let program =
@@ -1051,23 +1025,14 @@ let incremental_matches_fresh_under_a_pin = {
       (((_, template), (a, b, c))) => fill(template, a, b, c),
       pair(oneof_list(pin_templates), triple(literal, literal, literal)),
     );
-  let show_step = ((edit, pin)) =>
-    (
-      switch (edit) {
-      | No_edit => "no edit"
-      | Bump_literal(n) => Printf.sprintf("literal %d bumped", n)
-      | Retype_call(n) => Printf.sprintf("call %d typed anew", n)
-      }
-    )
-    ++ (
-      switch (pin) {
-      | Keep => ""
-      | Unpin => ", unpinned"
-      | Pin(n) => Printf.sprintf(", call %d pinned", n)
-      }
-    );
+  let show_step =
+    fun
+    | Pin(n) => Printf.sprintf("pin call %d", n)
+    | Unpin => "unpin"
+    | Bump_literal(n) => Printf.sprintf("bump literal %d", n)
+    | Retype_call(n) => Printf.sprintf("type pinned call %d anew", n);
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=12,
     ~count=500,
     "Incremental eval has the samples of fresh eval, whatever is pinned",
     QCheck.make(
@@ -1084,7 +1049,10 @@ let incremental_matches_fresh_under_a_pin = {
         triple(
           program,
           return(probe_all),
-          list_size(int_range(2, 5), pair(edit(~probe_all), pin)),
+          map(
+            ((first, rest)) => [Unpin, first, ...rest],
+            pair(pin, list_size(int_range(1, 4), step(~probe_all))),
+          ),
         )
       ),
     ),
