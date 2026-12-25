@@ -47,8 +47,9 @@ type step =
   | CrashScreen(Page.Update.t);
 
 /* Before each step that may replace the page's state, the page reports
-   something, so that the state replaced and the new one differ in it. */
-let gen_steps: QCheck.Gen.t(list(step)) = {
+   something, so that the state replaced and the new one differ in it. Importing
+   a log builds every lesson and exercise anew, about a second each time. */
+let gen_steps = (~log_imports: bool): QCheck.Gen.t(list(step)) => {
   open QCheck.Gen;
   let globals = (a: Globals.Update.t): step => Act(Globals(a));
   let gen_report =
@@ -96,7 +97,7 @@ let gen_steps: QCheck.Gen.t(list(step)) = {
       (2, return(globals(ActiveEditor(Insert("1"))))),
       (6, return(globals(Undo))),
       (3, return(globals(Redo))),
-      (2, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
+      (5, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
       (
         4,
         map(
@@ -105,10 +106,10 @@ let gen_steps: QCheck.Gen.t(list(step)) = {
         ),
       ),
       (2, map(mode => Import(mode), gen_autoprobe)),
-      (1, return(ImportLog)),
+      (log_imports ? 1 : 0, return(ImportLog)),
       (2, return(Draw)),
       (
-        2,
+        4,
         map(
           (leave: Globals.Update.t) => CrashScreen(Globals(leave)),
           oneof_list([
@@ -127,35 +128,48 @@ let gen_steps: QCheck.Gen.t(list(step)) = {
   );
 };
 
+let empty_slide =
+  lazy(
+    (0, [ScratchMode.Scratchpad.(persist(blank_code("empty")))])
+    |> ScratchMode.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string
+  );
+
+/* A small saved state, with an empty slide each in Scratch and Documentation.
+   Export.mk_all would put in every lesson and exercise, which an import then
+   builds. */
 let export = (mode: Haz3lcore.AutoProbe.t): string => {
   HazelDB.kv_clear();
-  wrap(Page.Store.load())
-  |> update(Globals(Set(SetAutoprobe(mode))))
-  |> page_of
-  |> Page.Store.save;
-  let all =
-    Export.mk_all(
-      ~core_settings=Language.CoreSettings.on,
-      ~instructor_mode=false,
-      ~log="()",
-    );
-  HazelDB.kv_clear();
-  /* No lessons' programs: parsing them takes most of an import. */
-  let tutorial =
-    TutorialsMode.Store.(
+  Settings.Store.save({
+    ...Settings.Model.init,
+    autoprobe_mode: mode,
+  });
+  let all: Export.all = {
+    settings: Settings.Store.export(),
+    explainThisModel: ExplainThisModel.Store.export(),
+    scratch: Lazy.force(empty_slide),
+    documentation: Lazy.force(empty_slide),
+    configuration: "",
+    exercise:
       {
-        ...exercise_export_of_sexp(Sexplib.Sexp.of_string(all.tutorial)),
+        ExercisesMode.Model.cur_exercise:
+          ExercisesMode.StoreExerciseKey.load(),
         exercise_data: [],
       }
-      |> sexp_of_exercise_export
-      |> Sexplib.Sexp.to_string
-    );
-  {
-    ...all,
-    tutorial,
-  }
-  |> Export.yojson_of_all
-  |> Yojson.Safe.to_string;
+      |> ExercisesMode.Store.sexp_of_exercise_export
+      |> Sexplib.Sexp.to_string,
+    tutorial:
+      {
+        TutorialsMode.Model.cur_exercise:
+          TutorialsMode.StoreTutorialKey.load(),
+        exercise_data: [],
+      }
+      |> TutorialsMode.Store.sexp_of_exercise_export
+      |> Sexplib.Sexp.to_string,
+    log: "()",
+  };
+  HazelDB.kv_clear();
+  all |> Export.yojson_of_all |> Yojson.Safe.to_string;
 };
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
@@ -250,19 +264,24 @@ let expected =
   };
 };
 
-let live_state_outlives_the_page =
-  QuickAndSlow.law(
-    ~quick=30,
-    ~count=100,
-    "the live page's state is what the page last reported, whatever replaces the rest",
+let live_state_outlives_the_page = {
+  let cases = (~log_imports) =>
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      gen_steps,
-    ),
+      gen_steps(~log_imports),
+    );
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=100,
+    "the live page's state is what the page last reported, whatever replaces the rest",
+    /* The quick test of a log import is in Test_SidebarDefaults. */
+    ~slow_cases=cases(~log_imports=true),
+    cases(~log_imports=false),
     steps => {
       let start = Lazy.force(start);
       HazelDB.kv_clear();
+      ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
       CrashHandling.last_known_good := Some(start.model);
       let check_step = ((before, drawn), step) => {
         let after = run(step, before);
@@ -303,6 +322,7 @@ let live_state_outlives_the_page =
       );
     },
   );
+};
 
 /* A crash in calculate goes back to the model from before the action, keeping
    what the action changed of the live state. */
@@ -374,6 +394,43 @@ let calculate_crash_keeps_live_state = () => {
   );
 };
 
+/* Main, which can't be linked here as it starts the page, sends this action
+   from this listener. */
+let window_blur_releases_cmd = () => {
+  module Js = Js_of_ocaml.Js;
+  let page =
+    ref(
+      wrap(OneLessonPage.first()) |> update(Globals(SetMetaDown(true))),
+    );
+  let listeners = ref([]);
+  let listen =
+    Js.wrap_callback((event, handler: Js.Unsafe.any, options) => {
+      let capture =
+        Js.to_bool(Js.Unsafe.get(options, Js.string("capture")));
+      listeners := [(Js.to_string(event), capture, handler), ...listeners^];
+    });
+  FakePage.with_props(
+    FakePage.window, [("addEventListener", Js.Unsafe.inject(listen))], () =>
+    Util.JsUtil.on_window_blur(() =>
+      page := update(Globals(SetMetaDown(false)), page^)
+    )
+  );
+  let held = () => live_of(page^).meta_down;
+  check(bool, "Cmd is held", true, held());
+  switch (listeners^) {
+  /* Capturing would also hear each element on the page lose focus. */
+  | [("blur", false, handler)] =>
+    ignore(
+      Js.Unsafe.fun_call(
+        handler,
+        [|Js.Unsafe.inject(Js.Unsafe.obj([||]))|],
+      ),
+    )
+  | _ => fail("expected one listener on the window, for its own blur")
+  };
+  check(bool, "Cmd is held after the window's blur", false, held());
+};
+
 let tests = (
   "LivePage",
   [
@@ -381,6 +438,11 @@ let tests = (
       "a crash in calculate keeps the live page's state",
       `Quick,
       calculate_crash_keeps_live_state,
+    ),
+    test_case(
+      "the window losing focus releases Cmd",
+      `Quick,
+      window_blur_releases_cmd,
     ),
   ]
   @ live_state_outlives_the_page,
