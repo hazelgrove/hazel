@@ -59,6 +59,7 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_CodeScroll.tests,
     ]
