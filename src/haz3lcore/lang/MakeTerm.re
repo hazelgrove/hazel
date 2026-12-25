@@ -3142,11 +3142,59 @@ module Incr = {
     };
   };
 
+  /* A written cut may fall within a left operand. For example, in
+     [1; x = 2] the left of [=] is [1; x]. Grafting the next item into
+     [1; _] would instead put the equality in that hole. A continuation
+     must start a right subtree extending all the way to the end of the
+     level. Walk those subtrees once and join across any other cuts. */
+  let map_items = (~skel: Skel.t, ~f, lv: ItemSpans.level, keyed) =>
+    if (!Sort.equal(lv.sort, Exp)) {
+      List.mapi(keyed, ~f);
+    } else {
+      let tail = ref(skel);
+      let rec allows = stop =>
+        switch (tail^) {
+        | Pre(root, r)
+        | Bin(_, root, r) =>
+          let i = Aba.last_a(root);
+          if (i >= stop) {
+            false;
+          } else {
+            tail := r;
+            if (i + 1 == stop) {
+              let (_, right) = Option.value_exn(Piece.nibs(lv.pieces[i]));
+              Sort.equal(right.sort, Exp);
+            } else {
+              allows(stop);
+            };
+          };
+        | Post(_)
+        | Op(_) => false
+        };
+      let rec loop = (k, items, acc) =>
+        switch (items) {
+        | [] => List.rev(acc)
+        | [(key, ps), ...rest] =>
+          let rec join = (i, held, ps, rest) =>
+            switch (rest) {
+            | [(_, next), ...tl] when !allows(lv.spans[i].hi) =>
+              join(i + 1, List.rev_append(ps, held), next, tl)
+            | []
+            | [_, ..._] =>
+              let entry = f(k, (key, List.rev_append(held, ps)));
+              loop(i + 1, rest, [entry, ...acc]);
+            };
+          join(k, [], ps, rest);
+        };
+      loop(0, keyed, []);
+    };
+
   /* Keep each unchanged item by its anchor. A changed module or let
      chain can still keep its unchanged children. [member] omits bindings
      the enclosing frame supplies. [graft] omits those on a chain's spine. */
   let rec parse_level =
           (
+            ~skel: Skel.t,
             ~root: Sort.t,
             ~member: bool,
             ~graft=false,
@@ -3165,7 +3213,9 @@ module Incr = {
     let gone = ref([]);
     let come = ref([]);
     let entries =
-      List.mapi(
+      map_items(
+        ~skel,
+        lv,
         ~f=
           (k, (key, ps)) => {
             let p = Stdlib.Hashtbl.find_opt(prev_tbl, key);
@@ -3271,15 +3321,16 @@ module Incr = {
         let prev_skel = Option.bind(prev, ~f=e => e.f_skel);
         switch (
           {
+            let skel = reskel(~sort=Mod, ~prev=prev_skel, ml.seg);
             let (kids, kd) =
               parse_level(
+                ~skel,
                 ~root=Mod,
                 ~member=true,
                 ~masks,
                 ~prev=Option.value(pk, ~default=[]),
                 ml,
               );
-            let skel = reskel(~sort=Mod, ~prev=prev_skel, ml.seg);
             let (term, level_map) = compose_members(~masks, ~skel, ml, kids);
             let (frame, plist) =
               record_top_frame(~skel, ~entries=kids, Id.Map.empty, ml);
@@ -3446,8 +3497,14 @@ module Incr = {
             keyed,
           );
         let pk = kids_of(prev, sp.anchor);
+        let skel =
+          switch (Segment.skel(cl.seg)) {
+          | skel => skel
+          | exception Skel.Nonconvex_segment => raise(Recompose)
+          };
         let (kids, kd) =
           parse_level(
+            ~skel,
             ~root=Exp,
             ~member,
             ~graft=true,
@@ -3561,7 +3618,8 @@ module Incr = {
        the whole parser. Completion supplies its own completed segment. */
     let lv = ItemSpans.top(~ends=Written, ~root, seg);
     let member = Sort.equal(root, Sort.Mod);
-    let (entries, d) = parse_level(~root, ~member, ~masks, ~prev, lv);
+    let skel = reskel(~sort=root, ~prev=prev_skel, seg);
+    let (entries, d) = parse_level(~skel, ~root, ~member, ~masks, ~prev, lv);
     /* the pre-fixup unions: drop the bindings of entries gone, add those
        of entries come */
     let drop = (m, keys) =>
@@ -3596,7 +3654,6 @@ module Incr = {
         ~init=(m_map, m_td, m_proj),
         d.come,
       );
-    let skel = reskel(~sort=root, ~prev=prev_skel, seg);
     let (term, terms) =
       if (member) {
         /* A document of members has the same separator tree and term

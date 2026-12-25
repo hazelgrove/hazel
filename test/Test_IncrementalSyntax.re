@@ -176,9 +176,18 @@ let member_projectors = () => {
   );
 };
 
+let continuation = () => {
+  let source = "1; x = 2";
+  let seg = CorpusUtil.typed_zipper(source) |> Zipper.unselect_and_zip;
+  let before = MakeTerm.Incr.fell_back^;
+  ignore(check_program(~root=Exp, source, seg));
+  check(int, "a joint parse, no fallback", before, MakeTerm.Incr.fell_back^);
+};
+
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("a cut in a left operand", `Quick, continuation),
     test_case("projectors in different members", `Quick, member_projectors),
     test_case(
       "the comment above a member's let chain",

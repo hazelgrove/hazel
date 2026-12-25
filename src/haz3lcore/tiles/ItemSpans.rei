@@ -62,8 +62,8 @@ type span = {
 /* where a member level's items end. Written: at its member `;`s that no
    open form before takes. Read: also where an unfinished member meets its
    member line (MemberLines, where completion ends it), so an open form
-   stays in its member. The parse and the layout divide by Read; cells,
-   outline edits and completion by Written. They differ only at a member
+   stays in its member. Layout uses Read. Parsing, cells, outline edits
+   and completion use Written. They differ only at a member
    level holding an unfinished member */
 [@deriving eq]
 type ends =
