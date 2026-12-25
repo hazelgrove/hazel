@@ -3518,47 +3518,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
-    let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
-      |> List.map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(p) =>
-             let+ p = pat_to_pretty(~settings, p);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, SigLet, item |> Sig.rep_id, [])] @ p,
-             );
-           | SigType(tp, t) =>
-             let+ tp = tpat_to_pretty(~settings, tp)
-             and+ t = go(t);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, ModType, item |> Sig.rep_id, [tp])]
-               @ t,
-             );
-           | SigModule(mp) =>
-             p_just(
-               wrap_item(
-                 item,
-                 [mk_form(~sort=Sort.Sig, SigModule, item |> Sig.rep_id, [])]
-                 @ mpat_to_seg(~settings, mp),
-               ),
-             )
-           | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
-           | Invalid(s) =>
-             p_just(
-               wrap_item(
-                 item,
-                 text_to_pretty(item |> Sig.rep_id, Sort.Sig, s),
-               ),
-             )
-           | MultiHole(es) =>
-             let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-             wrap_item(item, List.concat(es));
-           }
-         )
-      |> all;
+      items |> List.map(~f=sig_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let body =
       switch (items_pretty) {
@@ -3730,6 +3691,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   };
 }
 and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Sig, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
@@ -3754,10 +3716,9 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Sig.rep_id, Sort.Sig, "?")),
-    )
+  | MultiHole(es) =>
+    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(item, List.concat(es));
   };
 }
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {

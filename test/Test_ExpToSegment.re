@@ -1631,6 +1631,14 @@ end|}),
       {|Sig: module without a signature|},
       {|type S = { module Inner; let y : Int } in 1|},
     ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
+    ),
   ],
 );
 
