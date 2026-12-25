@@ -10,13 +10,19 @@ let syn_marks_match =
   | Some(ty) => (ty, [])
   };
 
-let rec ctr_ana_typ =
-        (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
+let ctr_ana_typ =
+    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
   Util.OptUtil.Syntax.(
     /* Normalize the head so an alias for an arrow (or a parenthesized
        arrow) is recognized as one. */
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) => ctr_ana_typ(ctx, ty_out, ctr)
+    | Arrow(_, ty_out) =>
+      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
+      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
+      switch (ty_entry) {
+      | None => ty_out
+      | Some(ty_in) => Arrow(ty_in, ty_out) |> Typ.temp
+      };
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

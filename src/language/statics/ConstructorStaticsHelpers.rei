@@ -1,9 +1,9 @@
 include (module type of StaticsBase);
 let syn_marks_match:
   (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
-/* The type constructor [ctr] has in the sum that the expected type denotes, or
-   that it returns after its arguments: an arrow if [ctr] takes an argument,
-   else the sum. None if there is no such sum, or it does not declare [ctr]. */
+/* The type constructor [ctr] has in the sum that the expected type denotes or,
+   if that is an arrow, returns: an arrow if [ctr] takes an argument, else the
+   sum. None if there is no such sum, or it does not declare [ctr]. */
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
 /* The type expected of constructor [name] where it is applied and the
    application is expected to have type [ana]: its own type in [ana]'s sum, or

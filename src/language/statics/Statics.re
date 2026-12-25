@@ -1993,7 +1993,7 @@ and uexp_to_info_map =
         | Some(name) => ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
         | None => Arrow(syn, syn) |> Typ.temp
         };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =

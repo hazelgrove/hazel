@@ -462,7 +462,7 @@ let declared_but_free =
 };
 
 /* A constructor of `+ A + B(Int)`, with an argument or without, where that sum
-   is expected, or functions that return it. */
+   is expected, or a function that returns it. */
 let constructor_use: QCheck.arbitrary(string) = {
   open QCheck.Gen;
   let gen = rs => {
@@ -476,7 +476,7 @@ let constructor_use: QCheck.arbitrary(string) = {
         ],
         rs,
       );
-    let expected = oneof_list(["", "Int -> ", "Int -> Int -> "], rs) ++ sum;
+    let expected = oneof_list(["", "Int -> "], rs) ++ sum;
     let ctr = oneof_list(["A", "B"], rs);
     let (in_exp, use) =
       oneof_list(
