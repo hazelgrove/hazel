@@ -61,6 +61,27 @@ module Print = {
 
 let prn = sprintf;
 
+let string_of_label_parts =
+    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+  parts
+  |> List.map(
+       ~f=
+         fun
+         | LabeledTupleStaticsHelpers.Text(s) => s
+         | Label(l) => Token.quote_label_when_necessary(l),
+     )
+  |> String.concat(~sep="");
+
+/* The message, saying also that a label is at fault where the types it shows
+   do not tell */
+let with_hidden_label =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
+    : string =>
+  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
+  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
+  | None => message
+  };
+
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
@@ -73,14 +94,15 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(message) => message
+  | Some(parts) => string_of_label_parts(parts)
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
       Print.typ_among(shown, ana),
       Print.typ_among(shown, syn),
-    );
+    )
+    |> with_hidden_label(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
@@ -116,15 +138,14 @@ let core_mark_string =
     expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+    let tys = Typ.of_source(tys);
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      {
-        let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-        |> String.concat(~sep=", ");
-      },
+      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      |> String.concat(~sep=", "),
     )
+    |> with_hidden_label(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -153,7 +174,12 @@ let core_mark_string =
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
@@ -189,6 +215,7 @@ let exp_mark_to_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
@@ -236,7 +263,17 @@ let exp_mark_to_string =
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
+  | TypFunApplyArityMismatch({ expected, actual }) =>
+    prn(
+      "The polymorphic value takes %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
@@ -244,7 +281,8 @@ let exp_mark_to_string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | TPatShadowsType(_)
-  | TPatNotAVar(_) => "(internal)"
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_) => "(internal)"
   | Redundant
   | ExpectedConstructor
   | CtrPatMissingArg(_) => "(internal)"
@@ -292,6 +330,26 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
+    prn(
+      "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
+      TypKind.to_string(actual),
+      TypKind.example_application(~name="T", actual),
+    )
+  | TypKindMismatch({ expected, actual }) =>
+    prn(
+      "Expected kind %s, found kind %s",
+      TypKind.to_string(expected),
+      TypKind.to_string(actual),
+    )
+  | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments"
+  | TypParamApplyArityMismatch({ expected, actual, _ }) =>
+    prn(
+      "The type function expects %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
   | BadLabel(_) => "Invalid label"
@@ -315,6 +373,8 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFunApplyArityMismatch(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -329,8 +389,15 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
+  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
+  | TPatParamNotAtAliasHead(name) =>
+    prn(
+      "%s(...) declares a parameterized type, which is only allowed as the name in a type alias",
+      name,
+    )
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -350,6 +417,10 @@ let tpat_mark_string: Mark.t => string =
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
@@ -365,8 +436,7 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedStringLiteral
   | IsMulti
-  | DuplicateLabel(_)
-  | DuplicateVar(_) => "(static error)";
+  | DuplicateLabel(_) => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {

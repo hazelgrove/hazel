@@ -47,6 +47,10 @@ type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
 type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
+
+/* The types [ty] is made of: see TypWalk.parts. */
+let typ_parts: typ_t => list(typ_t);
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -162,6 +166,15 @@ and TPat: {
     ) =>
     t;
   let tyvar_of_utpat: t => option(TyVar.t);
+
+  /* The binders of a single or multi-binder pattern, after removing any
+     enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
+     itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with
+     its own id, not the `Parens` node). */
+  let binders_of: t => list(t);
+
+  /* The type variables bound by [binders_of]. */
+  let tyvars_of: t => list(TyVar.t);
 }
 
 and Rul: {
