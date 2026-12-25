@@ -122,7 +122,7 @@ let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
   | ModLet(pat, _) => modlet_bound_vars(pat)
-  | ModuleMod(mp, _) => MPat.names(mp)
+  | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
   | ModType(_, _)
   | ModExp(_)
   | Invalid(_)
@@ -170,7 +170,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              );
         | ModuleMod(mp, _) =>
           let pat = MPat.to_pat(mp);
-          MPat.names(mp)
+          Option.to_list(MPat.name(mp))
           |> List.filter(~f=keep)
           |> List.map(~f=name => {
                let pat = pat_for_bound_name(name, pat);
@@ -340,11 +340,11 @@ let rec collect_type_exports =
                );
              /* A later item may name the module, as a value too. */
              let ctx =
-               List.fold(MPat.names(mp), ~init=ctx, ~f=(ctx, name) =>
+               Option.fold(MPat.name(mp), ~init=ctx, ~f=(ctx, name) =>
                  Typ.bind_module_value(ctx, name, MPat.rep_id(mp))
                );
-             switch (MPat.names(mp), rhs_exports_ty) {
-             | ([name], Some(exports_ty)) =>
+             switch (MPat.name(mp), rhs_exports_ty) {
+             | (Some(name), Some(exports_ty)) =>
                let exports_ty = expand_locals(ctx, locals, exports_ty);
                let local = TyVar.of_written(name);
                let binding_id = MPat.rep_id(mp);
@@ -361,8 +361,8 @@ let rec collect_type_exports =
                    ...acc,
                  ],
                );
-             | ([_], None)
-             | ([] | [_, _, ..._], _) => (ctx, locals, acc)
+             | (Some(_), None)
+             | (None, _) => (ctx, locals, acc)
              };
            | ModLet(_)
            | ModExp(_)
@@ -596,16 +596,8 @@ let signature_name = (item: Sig.t): option((Var.t, Any.t)) =>
          (name, Grammar.Pat(pat_for_bound_name(name, pat)))
        )
   | SigModule(mp) =>
-    let rec at = (mp: MPat.t): MPat.t =>
-      switch (mp.term) {
-      | Asc(mp, _) => at(mp)
-      | Var(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => mp
-      };
-    Typ.sig_module_field(mp)
-    |> Option.map(~f=((name, _)) => (name, Grammar.MPat(at(mp))));
+    let { name, name_pat, _ }: MPat.parts = MPat.parts(mp);
+    Option.map(name, ~f=name => (name, Grammar.MPat(name_pat)));
   | SigType(_)
   | Invalid(_)
   | EmptyHole

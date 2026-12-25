@@ -1508,8 +1508,8 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
    `module x : t`. */
 let on_module_line =
     (on_line: Pat.t => Pat.t, mp: TermBase.MPat.t): TermBase.MPat.t =>
-  switch (mp.term, MPat.names(mp)) {
-  | (Asc(inner, t), [name]) =>
+  switch (mp.term, MPat.name(mp)) {
+  | (Asc(inner, t), Some(name)) =>
     let line = Pat.fresh(Asc(Pat.fresh(Var(name)), t));
     switch (sig_let_field(on_line(line))) {
     | Some((_, Some(t))) => {
@@ -1519,7 +1519,7 @@ let on_module_line =
     | Some((_, None))
     | None => mp
     };
-  | (Asc(_), [] | [_, _, ..._])
+  | (Asc(_), None)
   | (Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _) => mp
   };
 
@@ -2969,19 +2969,6 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-/* As [sig_let_field], for the item `module M : T` or `module M`. */
-let rec sig_module_field =
-        (mp: TermBase.MPat.t): option((Var.t, option(t))) =>
-  switch (IdTagged.term_of(mp)) {
-  | Var(name) => Some((name, None))
-  | Asc(mp, typ) =>
-    sig_module_field(mp)
-    |> Option.map(~f=((name, _)) => (name, Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => None
-  };
-
 [@deriving show({ with_path: false })]
 type alias_def =
   | Plain
@@ -3113,7 +3100,9 @@ and sig_fields =
     | SigLet(pat) =>
       field(sig_let_field(pat)) @ sig_fields(visits, ctx, members, items)
     | SigModule(mp) =>
-      field(sig_module_field(mp)) @ sig_fields(visits, ctx, members, items)
+      let { name, typ, _ }: MPat.parts = MPat.parts(mp);
+      field(Option.map(name, ~f=name => (name, typ)))
+      @ sig_fields(visits, ctx, members, items);
     | SigType(tp, def) =>
       switch (TPat.head_of(tp)) {
       | Some((name, binder, params)) =>
