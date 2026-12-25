@@ -11,10 +11,17 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
-  elab_in_program: option(Exp.t),
+  program,
   ancestors,
   ctx: Ctx.t,
   ana: Typ.t,

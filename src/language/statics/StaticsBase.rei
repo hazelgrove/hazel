@@ -6,9 +6,8 @@ module Map: {
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
   let add_missing_info: (list(Id.t), Info.t, t) => t;
-  /* The Info of an expression in place of an earlier one, which the rule that
-     recorded it may have told what the program has there (Statics.in_program):
-     that is kept. */
+  /* The Info of an expression in place of an earlier one, whose `program` is
+     kept: that may have been changed since `info` was made. */
   let replace_exp: (list(Id.t), Info.exp, t) => t;
   let error_ids: t => list(Id.t);
   let warning_ids: t => list(Id.t);
@@ -68,6 +67,27 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+let put_exp: (Id.t, Info.exp, Map.t) => Map.t;
+let record_program:
+  (
+    ~co_ctx: CoCtx.t=?,
+    ~probe_targets: SubexpProbeTargets.t=?,
+    list(Exp.t),
+    Map.t
+  ) =>
+  Map.t;
+/* Changes the elaboration of an expression that has its Info, and records what
+   the program then has there: the way for a rule to change what a rule below
+   gave it. */
+let in_program:
+  (
+    ~co_ctx: CoCtx.t=?,
+    ~probe_targets: SubexpProbeTargets.t=?,
+    Exp.t => Exp.t,
+    Exp.t,
+    Map.t
+  ) =>
+  (Exp.t, Map.t);
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
@@ -76,6 +96,8 @@ let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
+let with_casts: (Exp.t, list(Exp.t)) => Exp.t;
+let add_cast: (Exp.t => Exp.t, Exp.t, list(Exp.t)) => list(Exp.t);
 let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
@@ -109,6 +131,7 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
+      ~casts: Exp.t => list(Exp.t)=?,
       ~elab_syn_ty: Typ.t,
       ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,

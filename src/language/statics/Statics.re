@@ -86,91 +86,24 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* Changes what the Info of the expression with this id says of the term that the
-   elaborated program has there. The incremental cache compares that term, and
-   what its names stand for (EvalInfo). So a rule that puts another term at the
-   id of an expression, once that has its Info, must say so here: else an edit
-   of the difference gives a stale result. A name too many only costs reuse.
-
-   An expression with several ids, as a list has, has its Info at each. They
-   stay alike: what goes through the errors tells one from two by that. */
-let in_program =
-    (
-      ~elab_term=?,
-      ~co_ctx=Fn.id,
-      ~more_probe_targets=SubexpProbeTargets.empty,
-      id: Id.t,
-      m: Map.t,
-    )
-    : Map.t =>
-  switch (Map.lookup_exp(id, m)) {
-  | Some(info) =>
-    add_info(
-      [id, ...Exp.info_ids(info.user_term)],
-      InfoExp({
-        ...info,
-        elab_in_program: Option.first_some(elab_term, info.elab_in_program),
-        co_ctx: co_ctx(info.co_ctx),
-        probe_targets:
-          SubexpProbeTargets.union_all([
-            more_probe_targets,
-            info.probe_targets,
-          ]),
-      }),
-      m,
-    )
-  | None => m
-  };
-
-/* The same for expressions of the program that are inside one another,
-   outermost first, each at its own id. A cast or a fixpoint without an Info is
-   one that statics put there: it belongs to the term inside it, whose elab_term
-   has it too (see EvalInfo). */
-let path_in_program =
-    (~co_ctx=?, ~more_probe_targets=?, path: list(Exp.t), m: Map.t): Map.t =>
-  List.fold(
-    path,
-    ~init=(None, m),
-    ~f=((around, m), e) => {
-      let elab_term = Option.value(around, ~default=e);
-      let id = Exp.rep_id(e);
-      switch (e.term, Map.lookup_exp(id, m)) {
-      | (Asc(_) | FixF(_), None) => (Some(elab_term), m)
-      /* in_program does nothing at an id without an Info */
-      | _ => (
-          None,
-          in_program(~elab_term, ~co_ctx?, ~more_probe_targets?, id, m),
-        )
-      };
-    },
-  )
-  |> snd;
-
-/* An argument cast to its parameter's type (StaticsBase.ascribe_argument). Where
-   the casts are inside a tuple or parentheses, the program has another tuple, or
-   other parentheses, at their ids than their Infos have. */
+/* An argument cast to its parameter's type (StaticsBase.ascribe_argument). The
+   casts can be inside a tuple or parentheses, so in several places. in_program
+   follows one, so this records them itself. */
 let argument_in_program =
     (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t, m: Map.t): (Exp.t, Map.t) => {
-  let rec in_place = (d: Exp.t, m: Map.t): Map.t => {
-    let inside =
-      switch (d.term) {
-      | Parens(inner) => [inner]
-      | Tuple(es) => List.map(es, ~f=TupleEntry.value)
-      /* ascribe_argument goes into these two only: any other term is as it
-         was, or has the cast around it. */
-      | _ => []
-      };
-    List.is_empty(inside)
-      ? m
-      : List.fold(
-          inside,
-          ~init=in_program(~elab_term=d, Exp.rep_id(d), m),
-          ~f=(m, d) =>
-          in_place(d, m)
-        );
-  };
+  let rec changed = (d: Exp.t): list(Exp.t) =>
+    switch (d.term) {
+    | Parens(inner) => [d, ...changed(inner)]
+    | Tuple(es) => [
+        d,
+        ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
+      ]
+    /* ascribe_argument goes into these two only: any other term is as it was,
+       or has the cast around it. */
+    | _ => []
+    };
   let cast = ascribe_argument(ctx, d, t, ty_in);
-  (cast, phys_equal(cast, d) ? m : in_place(cast, m));
+  (cast, phys_equal(cast, d) ? m : record_program(changed(cast), m));
 };
 
 /* only_type is set when the caller reads nothing but the type of the
@@ -423,7 +356,9 @@ and uexp_to_info_map =
   let add =
       (
         ~user_term=uexp,
-        ~elab_term: Exp.t,
+        ~elab_term as program_term: Exp.t,
+        /* The casts that the rule puts around that, outermost first */
+        ~casts: Exp.t => list(Exp.t)=_ => [],
         ~elab_syn_ty: Typ.t,
         ~syn_ty=elab_syn_ty,
         ~marks: list(Mark.t)=[],
@@ -487,11 +422,20 @@ and uexp_to_info_map =
       | (Some(_), _)
       | (None, _) => None
       };
-    let (elab_syn_ty, elab_term) =
+    let casts = casts(program_term);
+    let (elab_syn_ty, casts) =
       switch (settled) {
-      | Some(ty) => (ty, ascribe(ctx, settled, elab_term, elab_syn_ty))
-      | None => (elab_syn_ty, elab_term)
+      | Some(ty) => (
+          ty,
+          add_cast(
+            ascribe(ctx, settled, _, elab_syn_ty),
+            program_term,
+            casts,
+          ),
+        )
+      | None => (elab_syn_ty, casts)
       };
+    let elab_term = with_casts(program_term, casts);
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
@@ -514,7 +458,12 @@ and uexp_to_info_map =
       ancestors,
       user_term,
       elab_term,
-      elab_in_program: None,
+      program: {
+        program_term,
+        inserted: casts,
+        co_ctx,
+        probe_targets,
+      },
       label_inference,
       inferred_label,
     };
@@ -643,12 +592,14 @@ and uexp_to_info_map =
     /* The cursor is on [e] as written, whose marks are those of the entry. In the
        program the tuple has the ids of [e]. */
     let m =
-      add_info(ids, InfoExp(entry), m)
-      |> in_program(
-           ~elab_term=elab,
-           ~more_probe_targets=info.probe_targets,
-           Exp.rep_id(uexp),
-         );
+      add_info(
+        ids,
+        InfoExp({
+          ...entry,
+          program: info.program,
+        }),
+        m,
+      );
     (info, elab, m);
   };
 
@@ -807,8 +758,7 @@ and uexp_to_info_map =
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
-      let e_elab = without_inserted_ascription(e_elab);
-      let m = path_in_program(Exp.value_path(e_elab), m);
+      let (e_elab, m) = in_program(without_inserted_ascription, e_elab, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       /* If the ascribed type does not fit what is expected, the mark goes
@@ -1460,19 +1410,24 @@ and uexp_to_info_map =
       let elab_term = Tuple(es_elab) |> rewrap;
       /* The labels that are only in its type are for a cast to give, or to wait
          for what the holes are filled with. */
-      let elab_term =
+      let casts = elab_term =>
         labels_known
-          ? elab_term
+          ? []
           : {
             let values =
               List.map(value_infos, ~f=(e: Info.exp) => e.elab_syn_ty);
             let own_ty =
               Prod(TupleEntry.with_values(es_elab, values) |> distinct)
               |> Typ.temp;
-            ascribe(ctx, Some(elab_syn_ty), elab_term, own_ty);
+            add_cast(
+              ascribe(ctx, Some(elab_syn_ty), _, own_ty),
+              elab_term,
+              [],
+            );
           };
       add(
         ~elab_term,
+        ~casts,
         ~elab_syn_ty,
         ~syn_ty=Prod(syn_tys) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
@@ -1703,11 +1658,16 @@ and uexp_to_info_map =
             |> Option.for_all(~f=(info: Info.exp) =>
                  List.is_empty(info.marks)
                );
-          let hint_elab: Exp.t = {
-            ...hint_elab,
-            term: EmptyHole,
-          };
-          let m = path_in_program([hint_elab], m);
+          let (hint_elab, m) =
+            in_program(
+              hint_elab =>
+                {
+                  ...hint_elab,
+                  term: EmptyHole,
+                },
+              hint_elab,
+              m,
+            );
           (
             hint_elab,
             needs_mark
@@ -1892,10 +1852,9 @@ and uexp_to_info_map =
            for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
-        let elab_term =
-          is_ap_head ? elab_term : ascribe_constructor(elab_term);
         add(
           ~elab_term,
+          ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
           ~marks=marks_res,
@@ -2049,20 +2008,21 @@ and uexp_to_info_map =
           utyp,
           m,
         );
-      let applied = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
-      let elab_term = is_ap_head ? applied : ascribe_constructor(applied);
+      let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
+      let own_cast = add_cast(ascribe_constructor, _, []);
+      let casts = d => is_ap_head ? [] : own_cast(d);
       let unknown = Unknown(Internal) |> Typ.temp;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
          multi-binder `poly a, b -> …` at once. On an arity mismatch the
          result is unknown, so the body's binders don't leak out. */
-      let (elab_term, elab_syn_ty, marks) =
+      let (casts, elab_syn_ty, marks) =
         switch (option_name) {
-        | None => (elab_term, ty_body, []) /* invalid name matches with no free type variables. */
+        | None => (casts, ty_body, []) /* invalid name matches with no free type variables. */
         /* It takes any arguments, and names none in its body. */
         | Some(name) when TPat.binds_any_number(name) => (
-            elab_term,
+            casts,
             ty_body,
             [],
           )
@@ -2074,7 +2034,7 @@ and uexp_to_info_map =
             List.length(args),
           );
           if (expected == actual) {
-            (elab_term, Typ.subst_many(args, binders, ty_body), []);
+            (casts, Typ.subst_many(args, binders, ty_body), []);
           } else {
             /* Evaluation goes on with `?` for each binder (DHExp.type_args), and
                the type that gives is cast to `?`, so that the mark is the only
@@ -2086,11 +2046,13 @@ and uexp_to_info_map =
                 ty_body,
               );
             (
-              cast_unless_equal(
-                ctx,
-                unknown,
-                ascribe_constructor(applied),
-                ty,
+              (
+                d =>
+                  add_cast(
+                    cast_unless_equal(ctx, unknown, _, ty),
+                    d,
+                    own_cast(d),
+                  )
               ),
               unknown,
               [
@@ -2104,6 +2066,7 @@ and uexp_to_info_map =
         };
       add(
         ~elab_term,
+        ~casts,
         ~elab_syn_ty,
         ~marks,
         ~co_ctx=fn.co_ctx,
@@ -2304,12 +2267,13 @@ and uexp_to_info_map =
             add(
               ~elab_term=
                 DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
-                |> rewrap
-                |> LabeledTupleStaticsHelpers.ascribe_partial_application(
-                     ctx,
-                     ~ty_out,
-                     partial,
-                   ),
+                |> rewrap,
+              ~casts=
+                LabeledTupleStaticsHelpers.ascribe_partial_application(
+                  ctx,
+                  ~ty_out,
+                  partial,
+                ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
@@ -2842,37 +2806,62 @@ and uexp_to_info_map =
            );
       let (elab_term, m) =
         if (!requires_fixf) {
-          let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
-          let m = path_in_program(Exp.value_path(def_elab), m);
+          let (def_elab, m) =
+            in_program(Exp.add_name(Pat.get_var(p)), def_elab, m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
-          let def_elab =
-            def_elab
-            |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
-          /* Give the fixpoint the function's surface id (which IS in
-           * info_map, so it gets a cache entry), and give the inner Fun a
-           * derived id (which isn't in info_map, but that's fine — the
-           * FixF's cache entry subsumes it). This makes the function->closure
-           * evaluation itself a reusable computation: on a second run with
-           * an unrelated edit, reuse_check at the FixF id short-circuits
-           * before the FixF unwrap, so no fresh substitution ids are
-           * introduced into the cached closure value. */
-          let fun_id = Exp.rep_id(def_elab);
-          let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
-          let fixf =
+          let to_fixpoint = def_elab => {
+            let def_elab =
+              def_elab
+              |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
+            /* Give the fixpoint the function's surface id (which IS in
+             * info_map, so it gets a cache entry), and give the inner Fun a
+             * derived id (which isn't in info_map, but that's fine — the
+             * FixF's cache entry subsumes it). This makes the function->closure
+             * evaluation itself a reusable computation: on a second run with
+             * an unrelated edit, reuse_check at the FixF id short-circuits
+             * before the FixF unwrap, so no fresh substitution ids are
+             * introduced into the cached closure value. */
+            let fun_id = Exp.rep_id(def_elab);
+            let def_elab =
+              IdTagged.fresh_deterministic(fun_id, def_elab.term);
             IdTagged.mk_internal(
               [fun_id],
               FixF(p_elab, def_elab, None): Exp.term,
             );
-          /* The fixpoint binds the names that the function there uses
-             recursively. */
+          };
+          /* The fixpoint binds the names that the function uses recursively. A
+             probe at this id samples where they are not bound yet. So they go
+             from the names of the expression itself too. */
+          let without_bound = CoCtx.mk(ctx, p_ana.ctx);
+          let fun_id = Exp.rep_id(def_elab);
           let m =
-            m
-            |> in_program(~co_ctx=CoCtx.mk(ctx, p_ana.ctx), fun_id)
-            |> path_in_program(
-                 ~more_probe_targets=p_ana.probe_targets,
-                 Exp.value_path(fixf),
-               );
+            switch (Map.lookup_exp(fun_id, m)) {
+            | Some({ program, _ } as info) =>
+              let program = {
+                ...program,
+                co_ctx: without_bound(program.co_ctx),
+              };
+              put_exp(
+                fun_id,
+                {
+                  ...info,
+                  co_ctx: without_bound(info.co_ctx),
+                  program,
+                },
+                m,
+              );
+            /* A cast that statics put around the function */
+            | None => m
+            };
+          /* The fixpoint has the pattern in it too. */
+          let (fixf, m) =
+            in_program(
+              ~probe_targets=p_ana.probe_targets,
+              to_fixpoint,
+              def_elab,
+              m,
+            );
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
         };
       add(
@@ -3353,11 +3342,11 @@ and uexp_to_info_map =
           ~probe_targets=expanded_info.probe_targets,
           m,
         );
-      /* In the program this id is that of the tuple which closes the module
-         (module_elab). So the Info there also has the names that the tuple
-         reads, the members. And a probe on the module samples there, with
-         what the module reads from around it: both count for the items too,
-         which the tuple is inside of. */
+      /* The module's Info is made here, after the change to what is inside it,
+         so this cannot go through in_program. The tuple that closes the module
+         has the module's id (module_elab): it reads the members. And a probe
+         on the module samples there, with what the module reads from around
+         it: both count for the items too, which the tuple is inside of. */
       let members =
         lowered.value_exports
         |> List.map(~f=({ name, pat }: ModuleHelpers.value_export) =>
@@ -3368,17 +3357,15 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
+      let path = ModuleHelpers.module_path(module_elab);
       let m =
         m
-        |> in_program(
-             ~co_ctx=free => CoCtx.union([free, members]),
-             Exp.rep_id(uexp),
+        |> record_program(
+             ~co_ctx=expanded_info.co_ctx,
+             ~probe_targets=info.probe_targets,
+             path,
            )
-        |> path_in_program(
-             ~co_ctx=own => CoCtx.union([own, expanded_info.co_ctx]),
-             ~more_probe_targets=info.probe_targets,
-             ModuleHelpers.module_path(module_elab),
-           );
+        |> record_program(~co_ctx=members, [List.last_exn(path)]);
       (info, elab, m);
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
@@ -3441,13 +3428,14 @@ and uexp_to_info_map =
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
     | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
       let ty = Typ.synswitch_to_internal(ana);
-      let elab = ascribe(ctx, Some(ty), elab, info.elab_syn_ty);
+      let (elab, m) =
+        in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
       let info = {
         ...info,
         elab_syn_ty: ty,
         elab_term: elab,
       };
-      (info, elab, add_info(ids, InfoExp(info), m));
+      (info, elab, Map.replace_exp(ids, info, m));
     | MayBeTuple
     | Entries(_)
     | NoTuple => (info, elab, m)
