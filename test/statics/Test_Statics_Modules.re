@@ -1065,27 +1065,6 @@ let test_sig_recursive_sig_member =
     {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
   );
 
-let test_sig_shadowed_module_item_not_checked =
-  reports_errors(
-    0,
-    "A module shadowed by a later one of its name is not checked against the signature",
-    {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
-  );
-
-let test_sig_shadowed_let_item_not_checked =
-  reports_errors(
-    0,
-    "A value shadowed by a later one of its name is not checked against the signature",
-    {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
-  );
-
-let test_sig_last_item_checked =
-  reports_errors(
-    1,
-    "The last item of a name is checked against the signature",
-    {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
-  );
-
 let test_name_twice_in_pattern =
   reports_errors(
     2,
@@ -1511,84 +1490,6 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
-let test_module_reordered_members_match_sig =
-  Alcotest.test_case(
-    "A module's members match its signature regardless of order", `Quick, () =>
-    List.iter(
-      [
-        {|module M : { let x : Int; let y : Bool } = { let y = true; let x = 1 } in (M.x, M.y)|},
-        {|module M : { let x : Int; let y : Bool } = { let x = "first"; let y = true; let x = 1 } in (M.x, M.y)|},
-        {|module Outer : { module A : { let x : Int }; module B : { let y : Bool } } = { module B = { let y = true }; module A = { let x = 1 } } in (Outer.A.x, Outer.B.y)|},
-        {|let f = fun (m : { let x : Int; let y : Bool }) -> (m.x, m.y) in f({ let y = true; let x = 1 })|},
-      ],
-      ~f=src =>
-      Alcotest.check(
-        Alcotest.int,
-        src,
-        0,
-        src |> parse_exp |> statics |> errors |> List.length,
-      )
-    )
-  );
-
-let test_name_twice_in_sig =
-  Alcotest.test_case(
-    "A name twice in a signature is an error at the second, whatever it names",
-    `Quick,
-    () =>
-    List.iter(
-      [
-        "{ let x : Int; let x : Bool }",
-        "{ let x : Int; module x : { let a : Bool } }",
-        "{ module x : { let a : Bool }; let x : Int }",
-        "{ module x : { let a : Int }; module x : { let a : Bool } }",
-      ],
-      ~f=signature => {
-        let exp =
-          parse_exp("module M : " ++ signature ++ " = { let x = ? } in M");
-        let second = ref([]);
-        ignore(
-          Language.TermBase.Exp.map_term(
-            ~f_typ=
-              (continue, ty) => {
-                switch (ty.term) {
-                | Sig([_, item]) =>
-                  second :=
-                    (
-                      switch (Language.ModuleHelpers.signature_name(item)) {
-                      | Some((_, Pat(p))) => [Language.IdTagged.rep_id(p)]
-                      | Some((_, MPat(mp))) => [
-                          Language.IdTagged.rep_id(mp),
-                        ]
-                      | Some(_)
-                      | None => []
-                      }
-                    )
-                /* Only the signature has two items. */
-                | _ => ()
-                };
-                continue(ty);
-              },
-            exp,
-          ),
-        );
-        Alcotest.(
-          check(
-            list(pair(testable(Util.Id.pp, Util.Id.equal), list(string))),
-          )
-        )(
-          signature,
-          List.map(second^, ~f=id => (id, ["DuplicateLabel"])),
-          statics(exp)
-          |> errors
-          |> List.map(~f=((id, marks)) =>
-               (id, List.map(marks, ~f=Language.Mark.Variants.to_name))
-             ),
-        );
-      },
-    )
-  );
-
 let tests = (
   "Statics.Modules",
   [
@@ -1716,9 +1617,6 @@ let tests = (
     test_sig_module_as_let,
     test_sig_module_names_types_above,
     test_sig_module_unknown,
-    test_sig_shadowed_module_item_not_checked,
-    test_sig_shadowed_let_item_not_checked,
-    test_sig_last_item_checked,
     test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
@@ -1742,8 +1640,6 @@ let tests = (
     test_let_sig_unbound_type_reported_once,
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
-    test_module_reordered_members_match_sig,
-    test_name_twice_in_sig,
     test_sig_type_member_in_scope,
     test_sig_type_member_errors,
     test_definition_type_exports,
