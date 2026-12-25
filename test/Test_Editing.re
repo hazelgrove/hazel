@@ -4106,6 +4106,10 @@ let label_sort_tests = {
  * Test wrapping selected content in delimiters by typing the
  * opening delimiter with an active selection. */
 let wrap_selection_tests = [
+  test_case("Wrap just let in braces", `Quick, () => {
+    let z = perform(parse_zipper("§let¦ x = 1 in 2"), [Insert("{")]);
+    check(string, "wrapped", "{§let?¦}~ x = 1 in 2", printer(z));
+  }),
   /* --- Balanced delimiter wrapping (parens, brackets, braces) --- */
   test(
     ~name="Wrap single token in parens",

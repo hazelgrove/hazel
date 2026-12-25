@@ -526,6 +526,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
+  /* Character selection exposes individual shards. Put each tile back
+   * together before giving it a new id, and reassemble the outside below
+   * too: wrapping just "let" can leave "=" and "in" apart with one id. */
+  let content = Segment.reassemble(content);
   let (left_sibs, right_sibs) = z.relatives.siblings;
   let (left_sibs, right_sibs) = (
     left_sibs @ left_rem,
@@ -572,10 +576,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       ...z,
       caret: Outer,
       selection: Selection.empty,
-      relatives: {
+      relatives: Relatives.reassemble({
         ...z.relatives,
         siblings: (left_sibs @ [wrapped], right_sibs),
-      },
+      }),
     }
     |> remold_regrout(Right, ~root);
   /* Open the tile: its content, as it was, as right siblings inside a new
