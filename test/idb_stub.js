@@ -16,7 +16,6 @@ if (typeof document === "undefined") {
     querySelector: () => null,
     querySelectorAll: () => [],
     activeElement: null,
-    documentElement: {style: {setProperty: () => {}}},
   };
 }
 if (typeof IDBKeyRange === "undefined") {

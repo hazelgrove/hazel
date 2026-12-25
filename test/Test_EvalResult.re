@@ -192,18 +192,30 @@ let test_superseded_evaluation = () => {
     dynamics: true,
   };
   let requests = ref([]);
-  let calculate = (model, term) =>
-    Web.EvalResult.Update.calculate(
-      ~settings,
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
-      ~is_edited=true,
-      Haz3lcore.CachedStatics.init_from_term(
+  let calculate = (model, term) => {
+    let model =
+      Web.EvalResult.Update.calculate(
         ~settings,
-        ~is_dynamic_term=false,
-        term,
-      ),
-      model,
+        ~queue_worker=Some(request => requests := [request, ...requests^]),
+        ~is_edited=true,
+        Haz3lcore.CachedStatics.init_from_term(
+          ~settings,
+          ~is_dynamic_term=false,
+          term,
+        ),
+        model,
+      );
+    /* Each mode's calculate ends with a request, even an empty one. Without it
+       a cancel, here of an earlier test, holds on. */
+    Web.WorkerClient.request(
+      [],
+      ~on_result=_ => (),
+      ~on_timeout=_ => (),
+      ~on_ack=_ => (),
+      ~on_stream=(_, _) => (),
     );
+    model;
+  };
   let update = (model, term, action) =>
     calculate(
       Web.EvalResult.Update.update(
