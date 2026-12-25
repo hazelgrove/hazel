@@ -2053,6 +2053,118 @@ let test_cast_has_the_entry_of_its_term = () =>
     },
   );
 
+/* Applying a cast partial application (`let g : Int -> Int = f(0, _)`) must
+ * not re-evaluate the already-evaluated DeferredAp and its captured arguments
+ * on every call (regressing 10-partial-application.hzt after an edit from 219
+ * to 245 incremental steps and re-walking captured values linearly). */
+let test_annotated_partial_application_no_reeval = () => {
+  let exp =
+    parse_exp(
+      {|let max = fun (a : Int, b : Int) -> if a > b then a else b in
+let non_negative : Int -> Int = max(0, _) in
+non_negative(5)|},
+    );
+  let edited = replace_int_lit(~from=5, ~to_=6, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (elab, eval_info) = StandaloneProgram.prepare(edited);
+  let ((result, _), incr_steps) =
+    Evaluator.evaluate_counting_work(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    );
+  check(dhexp_typ, "edited result", parse_exp("6"), result);
+  check(
+    bool,
+    Printf.sprintf(
+      "incremental steps (%d) should not exceed dev's 219",
+      incr_steps,
+    ),
+    true,
+    incr_steps <= 219,
+  );
+  let edited_captured = replace_int_lit(~from=0, ~to_=10, exp);
+  let (expected, _, _) = eval_incr(edited_captured);
+  let (r3, _, _) = eval_incr(~prev, edited_captured);
+  check(dhexp_typ, "editing captured arg still propagates", expected, r3);
+  /* The cast overhead on a partial application must not grow with the size
+     of its captured arguments. */
+  let call_steps = (~annot, ~n) => {
+    let xs = String.concat(~sep=", ", List.init(n, ~f=Int.to_string));
+    let src =
+      Printf.sprintf(
+        "let f = fun (xs : [Int], y : Int) -> y in let g%s = f([%s], _) in g(1) + g(2)",
+        annot,
+        xs,
+      );
+    let (elab, eval_info) = StandaloneProgram.prepare(parse_exp(src));
+    Evaluator.evaluate_counting_work(~eval_info, ~env=Builtins.env_init, elab)
+    |> snd;
+  };
+  let overhead = n =>
+    call_steps(~annot=" : Int -> Int", ~n) - call_steps(~annot="", ~n);
+  check(
+    int,
+    "cast overhead is independent of captured list size",
+    overhead(2),
+    overhead(20),
+  );
+};
+
+/* A function that calls itself through a cast partial application: each call
+ * runs in a frame of its own, and none is given another's result. */
+let test_recursion_through_cast_partial_application = () => {
+  let exp =
+    parse_exp(
+      "let f : (Int, Int) -> Int = fun (a, n) -> if n < 1 then a else (let g : Int -> Int = f(a + n, _) in g(n - 1) * 2 + g(0)) in f(10, 3) + f(20, 2)",
+    );
+  let (_, _, prev) = eval_incr(exp);
+  List.iter(
+    [(10, 11), (3, 4), (20, 21), (2, 5)],
+    ~f=((from, to_)) => {
+      let edited = replace_int_lit(~from, ~to_, exp);
+      let (expected, _, _) = eval_incr(edited);
+      let (result, _, _) = eval_incr(~prev, edited);
+      check(
+        dhexp_typ,
+        Printf.sprintf("%d becomes %d", from, to_),
+        expected,
+        result,
+      );
+    },
+  );
+};
+
+/* So is a constructor that is bound to a name, at type arguments or not. */
+let test_cast_constructor_reuse = () =>
+  List.iter(
+    [
+      "let f : poly a -> a -> Option(a) = Some in let r = f@<Int>(10) in let _ = 55 in r",
+      "let f = Some@<Int> in let r = f(10) in let _ = 55 in r",
+      "type T = + C(Int) in let f = C in let r = f(10) in let _ = 55 in r",
+      "type T(a) = + C(a, b=Int) in let f = C@<Int>(1, _) in let r = f(10) in let _ = 55 in r",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let body =
+        switch (exp.term) {
+        | TyAlias(_, _, body) => body
+        | _ => exp
+        };
+      let call = nth_top_level_rhs(1, body);
+      let (r1, _, incr1) = eval_incr(exp);
+      let (r2, _, incr2) =
+        eval_incr(~prev=incr1, replace_int_lit(~from=55, ~to_=77, exp));
+      check(dhexp_typ, "result unchanged", r1, r2);
+      check(bool, src, true, directly_reused(Exp.rep_id(call), incr2));
+      let edited = replace_int_lit(~from=10, ~to_=11, exp);
+      let (expected, _, _) = eval_incr(edited);
+      let (r3, _, _) = eval_incr(~prev=incr1, edited);
+      check(dhexp_typ, "an edit of the argument counts", expected, r3);
+    },
+  );
+
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
@@ -2194,6 +2306,9 @@ let test_malformed_type_pattern_edit = () => {
               term: Var(TyVar.of_written("c")),
             }
           | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => continue(t)
@@ -2618,6 +2733,21 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
 
 /* Replaces the annotation written `from` by `to_`, keeping its id. */
 
+/* Statics casts the entries of a tuple that is the argument of a call to the
+ * types of the parameters, so another tuple is evaluated after an edit of one
+ * of these types. */
+let test_parameter_type_edit = () => {
+  let exp =
+    parse_exp(
+      "let v : ? = 1 in let f = fun (x : String, y : Bool) -> x in f(v, true)",
+    );
+  check_edit(
+    ~expected="1",
+    exp,
+    replace_annotation(~from="String", ~to_="Int", exp),
+  );
+};
+
 /* An ascription is pushed into the expression it is on: `y::[y]` is
  * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
  * elaboration says nothing of `Int`. */
@@ -2709,16 +2839,18 @@ let test_provenance_tells_patterns_apart = () => {
     "(x, _) : (Int, Int)",
     "(x : Int, _)",
   ];
-  List.iteri(patterns, ~f=(i, p) =>
-    List.iteri(patterns, ~f=(j, q) =>
+  /* Parsed once each, not once for each pair */
+  let patterns = List.map(patterns, ~f=pat => (pat, provenance(pat)));
+  List.iteri(patterns, ~f=(i, (p, provenance_p)) =>
+    List.iteri(patterns, ~f=(j, (q, provenance_q)) =>
       check(
         bool,
         p ++ " and " ++ q,
         i == j,
         IncrEval.equal_reuse_map(
           ~same_typ=Equality.syntactic_with_annotations.typ,
-          provenance(p),
-          provenance(q),
+          provenance_p,
+          provenance_q,
         ),
       )
     )
@@ -3734,6 +3866,11 @@ let tests = (
       test_ascription_edit,
     ),
     test_case(
+      "The type of a parameter is edited",
+      `Quick,
+      test_parameter_type_edit,
+    ),
+    test_case(
       "Editing a pattern's annotation re-evaluates what reads its variables",
       `Quick,
       test_pattern_annotation_edit,
@@ -3992,6 +4129,21 @@ let tests = (
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
+    ),
+    test_case(
+      "Calling an annotated partial application does not re-evaluate it",
+      `Quick,
+      test_annotated_partial_application_no_reeval,
+    ),
+    test_case(
+      "Recursion through a cast partial application",
+      `Quick,
+      test_recursion_through_cast_partial_application,
+    ),
+    test_case(
+      "What uses a constructor bound to a name is reused",
+      `Quick,
+      test_cast_constructor_reuse,
     ),
     test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",

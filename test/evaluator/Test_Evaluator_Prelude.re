@@ -102,7 +102,7 @@ let statics_with_probes =
     (~check_entries=true, probes: probes, term: Exp.t)
     : (Statics.Map.t, Exp.t) => {
   if (check_entries) {
-    ProgramEntries.check(term);
+    ProgramEntries.check_in_full_run(term);
   };
   Statics.mk(
     ~probe_ids=probe_ids(probes),
@@ -347,7 +347,7 @@ let parse_with_probes =
 };
 
 let elaborate = u => {
-  ProgramEntries.check(u);
+  ProgramEntries.check_in_full_run(u);
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   elab;

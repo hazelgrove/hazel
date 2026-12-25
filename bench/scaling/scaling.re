@@ -124,7 +124,6 @@ let known: list(exception_) = {
         "nested labeled parameter",
         "nested derivations",
         "nested proof types",
-        "nested type holes",
       ],
     ),
     hold(
@@ -141,7 +140,6 @@ let known: list(exception_) = {
         "nested labeled parameter",
         "nested derivations",
         "nested proof types",
-        "nested type holes",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -159,9 +157,6 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* A let looks for its names in all its definition holds, and so does
-       resolving the names in a type (Typ.resolve_vars). */
-    hold(2., Statics, ["nested type holes"]),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
@@ -179,6 +174,12 @@ let known: list(exception_) = {
     hold(2., Reeval, ["sum type"]),
   ]);
 };
+
+/* Families of which only the statics is measured. The fast parser reads no
+   expression in a type, so each program is typed in a character at a time,
+   which takes far longer than what is measured; and it is statics alone that
+   goes into a type hole. */
+let statics_only = ["nested type holes"];
 
 /* --- Fitting --- */
 
@@ -273,7 +274,8 @@ let with_caret_at =
   };
 };
 
-/* The work of each stage on the family's program of size n. */
+/* The work of each stage on the family's program of size n, or of statics
+   alone (`statics_only`). */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
   let settings = {
     ...EditorWork.settings,
@@ -315,41 +317,45 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let cached = statics_of(zipper);
       (cached, eval_info(cached));
     });
-  let (state, eval) = count(() => evaluate(info, cached));
-  let (syntax_cache, syntax) =
-    count(() => EditorWork.syntax(zipper, cached));
+  if (List.mem(family.name, statics_only)) {
+    [(Statics, statics)];
+  } else {
+    let (state, eval) = count(() => evaluate(info, cached));
+    let (syntax_cache, syntax) =
+      count(() => EditorWork.syntax(zipper, cached));
 
-  let caret = point_after(~sub=family.edit_after(n), text);
-  let model: Editor.Model.t = {
-    root: Exp,
-    state: {
-      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-      col_target: None,
-    },
-    syntax: syntax_cache,
+    let caret = point_after(~sub=family.edit_after(n), text);
+    let model: Editor.Model.t = {
+      root: Exp,
+      state: {
+        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+        col_target: None,
+      },
+      syntax: syntax_cache,
+    };
+    let model = calculate(~settings, ~is_edited=false, cached, model);
+    skip_uncounted();
+    let (edited, edit) =
+      count(() => {
+        let model = update(~settings, Insert("1"), cached, model);
+        let statics = statics_of(model.state.zipper);
+        ignore(calculate(~settings, ~is_edited=true, statics, model));
+        statics;
+      });
+    let edited_info = eval_info(edited);
+    skip_uncounted();
+    let (_, reeval) =
+      count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+    [
+      (Parse, parse),
+      (MakeTerm, make_term),
+      (Statics, statics),
+      (Syntax, syntax),
+      (Eval, eval),
+      (Edit, edit),
+      (Reeval, reeval),
+    ];
   };
-  let model = calculate(~settings, ~is_edited=false, cached, model);
-  skip_uncounted();
-  let (edited, edit) =
-    count(() => {
-      let model = update(~settings, Insert("1"), cached, model);
-      let statics = statics_of(model.state.zipper);
-      ignore(calculate(~settings, ~is_edited=true, statics, model));
-      statics;
-    });
-  let edited_info = eval_info(edited);
-  skip_uncounted();
-  let (_, reeval) =
-    count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-  [
-    (Parse, parse),
-    (MakeTerm, make_term),
-    (Statics, statics),
-    (Syntax, syntax),
-    (Eval, eval),
-    (Edit, edit),
-    (Reeval, reeval),
-  ];
 };
 
 /* --- Checking --- */
