@@ -2,30 +2,69 @@ open Util;
 
 /* Which expression ids the UI should mark as pending incremental
  * (re)evaluation: the top-level "leaf" expressions — not inside a function,
- * and not themselves let/seq chains — plus helpers for clearing ids as
+ * and not themselves chains of definitions — plus helpers for clearing ids as
  * their results stream in from the worker. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Id.Map.t(unit);
 
-let is_chain = (exp: Exp.t) =>
-  switch (Exp.term_of(exp)) {
-  | Let(_)
-  | ModuleExp(_)
-  | TyAlias(_)
-  | Use(_)
-  | Seq(_) => true
-  /* any other form is a leaf */
-  | _ => false
-  };
+/* What of a form waits by itself */
+type shape =
+  /* the definition, if it has one that is evaluated, and the body */
+  | Chain(option(Exp.t), Exp.t)
+  /* what is in it is evaluated where it is called */
+  | Function
+  /* what is in it waits with it */
+  | Leaf;
 
-/* These elaborate to their body: no result ever arrives for their own id. */
-let is_erased = (exp: Exp.t) =>
+let shape_of = (exp: Exp.t): shape =>
   switch (Exp.term_of(exp)) {
-  | TyAlias(_)
-  | Use(_) => true
-  /* any other form is evaluated under its own id */
-  | _ => false
+  | Let(_, def, body)
+  | ModuleExp(_, def, body)
+  | Seq(def, body) => Chain(Some(def), body)
+  /* These elaborate to their body: no result ever arrives for their own id. */
+  | TyAlias(_, _, body)
+  | Use(_, body) => Chain(None, body)
+  | Fun(_)
+  | TypFun(_) => Function
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | Asc(_)
+  | TupleExtension(_)
+  | Module(_) => Leaf
   };
 
 /* Whether one of these ancestors, given from the innermost out, is a function.
@@ -40,14 +79,14 @@ let rec is_inside_function =
     | Some(inside) => inside
     | None =>
       let is_function =
-        switch (Id.Map.find(info_map, id)) {
-        | Some(Info.InfoExp({ user_term, _ })) =>
-          switch (Exp.term_of(user_term)) {
-          | Fun(_)
-          | TypFun(_) => true
-          | _ => false
+        switch (StaticsBase.Map.lookup_exp(id, info_map)) {
+        | None => false
+        | Some({ user_term, _ }) =>
+          switch (shape_of(user_term)) {
+          | Function => true
+          | Chain(_)
+          | Leaf => false
           }
-        | _ => false
         };
       let inside = is_function || is_inside_function(~known, info_map, outer);
       Hashtbl.set(known, ~key=id, ~data=inside);
@@ -55,34 +94,55 @@ let rec is_inside_function =
     }
   };
 
+/* Whether the body of a chain, or a whole program, waits by itself */
+let body_waits = (body: Exp.t): bool =>
+  switch (shape_of(body)) {
+  | Chain(_) => false
+  | Function
+  | Leaf => true
+  };
+
+let def_waits = (def: Exp.t): bool =>
+  switch (shape_of(def)) {
+  | Chain(None, _) => false
+  | Chain(Some(_), _)
+  | Function
+  | Leaf => true
+  };
+
 let is_top_level_leaf =
     (~known, info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   switch (info) {
-  | Info.InfoExp({ user_term, ancestors, _ })
-      when !is_inside_function(~known, info_map, ancestors) =>
-    switch (Info.parent_id_of(info)) {
-    | None => !is_chain(user_term)
-    | Some(parent_id) =>
-      switch (Id.Map.find(info_map, parent_id)) {
-      | Some(Info.InfoExp({ user_term: parent, _ })) =>
-        switch (Exp.term_of(parent)) {
-        | Let(_, def, body)
-        | ModuleExp(_, def, body)
-        | Seq(def, body) =>
-          Id.equal(id, Exp.rep_id(def))
-          && !is_erased(user_term)
-          || Id.equal(id, Exp.rep_id(body))
-          && !is_chain(user_term)
-        | TyAlias(_, _, body)
-        | Use(_, body) =>
-          Id.equal(id, Exp.rep_id(body)) && !is_chain(user_term)
-        /* what is in any other form waits with it */
-        | _ => false
+  | InfoExp({ user_term, ancestors, _ }) =>
+    !is_inside_function(~known, info_map, ancestors)
+    && (
+      switch (ancestors) {
+      | [] => body_waits(user_term)
+      | [parent_id, ..._] =>
+        switch (StaticsBase.Map.lookup_exp(parent_id, info_map)) {
+        | None => false
+        | Some({ user_term: parent, _ }) =>
+          switch (shape_of(parent)) {
+          | Chain(def, body) =>
+            Option.exists(def, ~f=def => Id.equal(id, Exp.rep_id(def)))
+            && def_waits(user_term)
+            || Id.equal(id, Exp.rep_id(body))
+            && body_waits(user_term)
+          | Function
+          | Leaf => false
+          }
         }
-      | _ => false
       }
-    }
-  | _ => false
+    )
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => false
   };
 
 let pending_ids = (info_map: StaticsBase.Map.t): t => {

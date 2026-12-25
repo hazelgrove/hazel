@@ -432,6 +432,7 @@ let reused_module = () => {
         switch (Id.Map.find(info_map, id)) {
         | Some(Info.InfoExp({ user_term: { term: Module(_), _ }, _ })) =>
           true
+        /* whatever else waits is not a module */
         | _ => false
         }
       );
@@ -761,6 +762,7 @@ let scroll_redraws_with_autoprobe_off = () =>
       true,
       switch (dispatched^) {
       | [Web.Page.Update.Globals(Redraw)] => true
+      /* any other action, or number of them, is wrong */
       | _ => false
       },
     );
@@ -798,6 +800,7 @@ let tests = (
         ~f=
           fun
           | Info.InfoExp(_) => Some()
+          /* only expressions are evaluated */
           | _ => None,
       ),
     ),
