@@ -1455,9 +1455,9 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveExplicitNonlabel => true;
 
 /* Names that are too long together go in a popup instead of the line. The
-   limit is on characters, as a few long names can fill the line. */
+   limit is on their width, as a few long names can fill the line. */
 let fits_in_line = (vars: list(string)): bool =>
-  String.length(String.concat(~sep=", ", vars)) <= 20;
+  Util.Unicode.Width.columns_of_string(String.concat(~sep=", ", vars)) <= 20;
 
 /* A step's label followed by the names it substitutes. */
 let naming = (label: string, link: string, vars: list(string)): string =>
