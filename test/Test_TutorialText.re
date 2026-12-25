@@ -297,11 +297,8 @@ string_mean(["1", "2", "3"])|},
     `Quick,
     () => {
       let lesson =
-        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
-          String.equal(
-            spec.title,
-            "Tuple Structural Operations / Labeled Tuple Extension",
-          )
+        OneLessonPage.lesson(
+          "Tuple Structural Operations / Labeled Tuple Extension",
         );
       let lines =
         Haz3lcore.MarkerParse.to_text(lesson.hidden_tests.tests)
