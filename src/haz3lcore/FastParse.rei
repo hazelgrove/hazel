@@ -1,7 +1,7 @@
 exception Mismatch;
 let bail_note: ref(option(string));
 type tok = {
-  gap: string,
+  gap: string, /* whitespace and comments between the token before and this */
   text: string,
 };
 type materialize = (string, Segment.t) => option(Piece.t);
@@ -27,3 +27,6 @@ let of_text:
     string
   ) =>
   option(Segment.t);
+/* The tokens of a text, and the gap after the last. None if a string, a comment
+   or a quoted label is left open in it. */
+let lex_with_gaps: string => option((list(tok), string));

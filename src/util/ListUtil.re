@@ -159,16 +159,11 @@ let sublist = ((i, j), xs: list('x)): list('x) => {
   sublist;
 };
 
-let rec split_nth_opt = (n, xs) =>
-  switch (n, xs) {
-  | _ when n < 0 => None
-  | (_, []) => None
-  | (0, [x, ...suffix]) => Some(([], x, suffix))
-  | (_, [x, ...xs]) =>
-    split_nth_opt(n - 1, xs)
-    |> Option.map(~f=((prefix, subject, suffix)) =>
-         ([x, ...prefix], subject, suffix)
-       )
+let split_nth_opt = (n, xs) =>
+  switch (split_n_opt(n, xs)) {
+  | Some((prefix, [x, ...suffix])) => Some((prefix, x, suffix))
+  | Some((_, []))
+  | None => None
   };
 let rec put_nth = (n: int, x: 'x, xs: list('x)): list('x) =>
   switch (n, xs) {
