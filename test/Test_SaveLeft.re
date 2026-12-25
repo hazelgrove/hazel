@@ -285,7 +285,7 @@ let stored_exercise = kind =>
   |> HazelDB.kv_get
   |> Option.value(~default="");
 
-/* An edit to each part of an exercise that only an instructor can edit. */
+/* Instructor edits whose marker is visible in an export. */
 let instructor_edits = () => {
   let in_code = (pos): list(Page.Update.t) => [
     MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
@@ -422,60 +422,121 @@ let entries_hold_only_changes =
     check(entry, "a derivation", students(untouched), untouched);
   });
 
-/* A student has answered an exercise and left it. Then the course staff correct
-   it, which is made here of an instructor's edit. */
+/* The student answers, then the course staff correct every instructor field.
+   Give the whole corrected records so adding a field requires a case here.
+   Compare the cells by text, independent of cursors and node ids. */
 let corrections_are_seen =
   with_clean_store(() => {
-    let kept = "kept";
-    let answered = kind =>
-      entry_after(
-        kind,
-        ~edit=[answer(kind), Globals(ActiveEditor(Paste(kept)))],
-      );
-    let answers = [
-      (`Code, answered(`Code)),
-      (`Derivation, answered(`Derivation)),
+    let replace = (cell, text): list(Page.Update.t) => [
+      cell,
+      Globals(ActiveEditor(Select(All))),
+      Globals(ActiveEditor(Paste(text))),
     ];
-    HazelDB.kv_clear();
-    let page = open_in(Exercises) |> instructor_mode(true);
-    List.iter(
-      instructor_edits(),
-      ~f=((name, kind, edit)) => {
-        let corrected: Exercise.t =
-          switch (
-            run_all(page, [exercise(index_of_kind(kind))] @ edit).current.
-              editors
-          ) {
-          | Exercises(m) =>
-            let zipper = (e: Haz3lcore.Editor.t) => e.state.zipper;
-            switch (ExercisesMode.Model.get_current(m)) {
-            | Code(e) => Code(CodeExercise.map(e.editors, zipper, zipper))
-            | Derivation(e) =>
-              Derivation(DerivationExercise.map(e.editors, zipper))
-            | Theorem(_) => fail("no instructor's edits to it are saved")
-            };
-          | Scratch(_)
-          | Documentation(_)
-          | Tutorial(_)
-          | Config(_) => fail("not in Exercises")
-          };
-        let seen =
-          List.Assoc.find_exn(answers, kind, ~equal=Poly.equal)
-          |> ExercisesMode.Model.unpersist_exercise(
-               ~settings=Language.CoreSettings.on,
-               ~instructor_mode=false,
-               corrected,
-             )
-          |> ExercisesMode.Model.export_transitionary_module;
-        check(bool, name ++ " is corrected", true, marked(seen));
-        check(
-          bool,
-          name ++ ": the answer is kept",
-          true,
-          String.is_substring(seen, ~substring=kept),
-        );
+    let reload = (kind, edit, corrected) =>
+      entry_after(kind, ~edit)
+      |> ExercisesMode.Model.unpersist_exercise(
+           ~settings=Language.CoreSettings.on,
+           ~instructor_mode=false,
+           corrected,
+         );
+    let text = (e: Haz3lcore.Editor.t) =>
+      Haz3lcore.PersistentZipper.to_string(e.state.zipper);
+    let code: CodeExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Code)),
+      title: "New title",
+      module_name: "NewModule",
+      prompt: "New prompt",
+      point_distribution: {
+        test_validation: 3,
+        mutation_testing: 4,
+        impl_grading: 5,
       },
-    );
+      prelude: "1",
+      correct_impl: "2",
+      your_tests: {
+        tests: "3",
+        required: 7,
+        provided: 1,
+      },
+      your_impl: "4",
+      hidden_bugs: [
+        {
+          impl: "5",
+          hint: "New mutant hint",
+        },
+      ],
+      hidden_tests: {
+        tests: "6",
+        hints: ["New hidden test hint"],
+      },
+      syntax_tests: [("New syntax hint", IsTailRecursive("f"))],
+    };
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    let tests: Page.Update.t =
+      MakeActive(Exercises(Code(Cell(YourTestsValidation, MainEditor))));
+    switch (
+      reload(
+        `Code,
+        replace(tests, "myTests") @ replace(answer(`Code), "myCode"),
+        Code(CodeExercise.map(code, exp, exp)),
+      )
+    ) {
+    | Code(e) =>
+      check(
+        testable(CodeExercise.pp_transitionary_spec, Poly.equal),
+        "corrected code exercise with the student's tests and implementation",
+        {
+          ...code,
+          your_tests: {
+            ...code.your_tests,
+            tests: "myTests",
+          },
+          your_impl: "myCode",
+        },
+        CodeExercise.map(e.editors, text, text),
+      )
+    | Derivation(_)
+    | Theorem(_) => fail("not a code exercise")
+    };
+    let derivation: DerivationExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Derivation)),
+      title: "New derivation",
+      module_name: "NewDerivation",
+      prompt: "New derivation prompt",
+      max_points: 12,
+      prelude: "7",
+      setup: "8",
+      rule_set: AL,
+      trees: [
+        Node(
+          Just({
+            jdmt: "9",
+            rule: None,
+          }),
+          [],
+        ),
+      ],
+    };
+    switch (
+      reload(
+        `Derivation,
+        replace(answer(`Derivation), "mySetup"),
+        Derivation(DerivationExercise.transition(derivation)),
+      )
+    ) {
+    | Derivation(e) =>
+      check(
+        testable(DerivationExercise.pp_transitionary_spec, Poly.equal),
+        "corrected derivation with the student's setup",
+        {
+          ...derivation,
+          setup: "mySetup",
+        },
+        DerivationExercise.map(e.editors, text),
+      )
+    | Code(_)
+    | Theorem(_) => fail("not a derivation exercise")
+    };
   });
 
 /* A file holding everything stored, but no documentation. */

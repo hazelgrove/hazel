@@ -64,6 +64,7 @@ type hint = string;
 type spec = p(Haz3lcore.Zipper.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
+let transition: transitionary_spec => spec;
 let farthest_pos: (pos, p('a)) => pos;
 let map: (p('a), 'a => 'b) => p('b);
 let mapi: (p('a), (pos, 'a) => 'b) => p('b);
