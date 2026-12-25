@@ -523,6 +523,18 @@ let rec bypass_parens_pat = (pat: Pat.t) => {
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
 
+/* The variables a binder binds, as names and ids (`?` for a hole). */
+let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
+  TPat.binders_of(tpat)
+  |> List.map(~f=(b: TPat.t) =>
+       (
+         TPat.tyvar_of_utpat(b)
+         |> Option.map(~f=TyVar.written)
+         |> Option.value(~default="?"),
+         IdTagged.rep_id(b),
+       )
+     );
+
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
   | Parens(t) => bypass_parens_typ(t)
@@ -927,9 +939,25 @@ let decide =
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
       | TyAlias(ty_pat, ty_def, _body) =>
-        let tpat_id = IdTagged.rep_id(ty_pat);
         let def_id = IdTagged.rep_id(ty_def);
-        get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        switch (TPat.unwrap_parens(ty_pat).term) {
+        | Param(head, params) =>
+          get_message(
+            TyAliasExp.param_tyalias_exps(
+              ~head_id=IdTagged.rep_id(head),
+              ~param_ids=List.map(~f=IdTagged.rep_id, params),
+              ~def_id,
+            ),
+          )
+        | Var(_)
+        | Tuple(_)
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) =>
+          let tpat_id = IdTagged.rep_id(ty_pat);
+          get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        };
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
@@ -942,10 +970,12 @@ let decide =
       | ListLit(terms) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
-        let tpat_id = IdTagged.rep_id(tpat);
-        let body_id = IdTagged.rep_id(body);
-        /* TODO: More could be done here probably for different patterns. */
-        get_message(TypFunctionExp.type_functions_basic(~tpat_id, ~body_id));
+        get_message(
+          TypFunctionExp.typ_funs(
+            ~binders=binder_names(tpat),
+            ~body_id=IdTagged.rep_id(body),
+          ),
+        )
       | Fun(pat, body, _, _) =>
         /* The generic fallback form describes the *unbypassed* pattern, while
            the specific forms below describe the pattern with parens and
@@ -1332,9 +1362,12 @@ let decide =
           ),
         )
       | TypAp(f, typ) =>
-        let f_id = IdTagged.rep_id(f);
-        let typ_id = IdTagged.rep_id(typ);
-        get_message(TypAppExp.typfunaps(~f_id, ~typ_id));
+        get_message(
+          TypAppExp.typfunaps(
+            ~f_id=IdTagged.rep_id(f),
+            ~typ_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(typ)),
+          ),
+        )
 
       | Ap(Forward, x, arg) =>
         let x_id = IdTagged.rep_id(x);
@@ -1646,14 +1679,47 @@ let decide =
     | List(elem) =>
       let elem_id = IdTagged.rep_id(elem);
       get_message(ListTyp.list(~elem_id));
-    | Poly(tpat, typ) =>
-      let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
-      get_message(PolyTyp.poly(~tpat_id, ~tbody_id));
+    | Poly(tpat, body) =>
+      get_message(
+        PolyTyp.poly(
+          ~binders=binder_names(tpat),
+          ~tbody_id=IdTagged.rep_id(body),
+        ),
+      )
+    | TypAbs(tpat, body) =>
+      get_message(
+        TypAbsTyp.typabs(
+          ~binders=binder_names(tpat),
+          ~tbody_id=IdTagged.rep_id(body),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
+        ),
+      )
+    | TypParamAp(callee, arg) when TypDeferral.has_deferral(arg) =>
+      get_message(
+        TypParamApTyp.deferred_typ_param_aps(
+          ~callee_id=IdTagged.rep_id(callee),
+          ~slots=
+            List.map(TypDeferral.slots(arg), ~f=slot =>
+              (IdTagged.rep_id(slot), TypDeferral.is_deferral(slot))
+            ),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
+        ),
+      )
+    | TypParamAp(callee, arg) =>
+      get_message(
+        TypParamApTyp.typ_param_aps(
+          ~callee_id=IdTagged.rep_id(callee),
+          ~arg_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(arg)),
+        ),
+      )
+    | TypTuple(args) =>
+      get_message(
+        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=IdTagged.rep_id, args)),
+      )
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
-      get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
+      get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | ProofOf(exp) =>
       let body_id = IdTagged.rep_id(exp);
       get_message(ProofOfTyp.proof_of(~body_id));
@@ -1728,10 +1794,17 @@ let decide =
       }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
+    | Var(v) =>
+      get_message(
+        TerminalTyp.var(
+          ~is_variable=Info.is_type_variable(typ_info, v),
+          TyVar.written(v),
+        ),
+      )
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
+    | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
     /* bypassed above */
@@ -1768,11 +1841,43 @@ let decide =
       )
     };
   | Some(InfoTPat(info)) =>
-    switch (info.user_term.term) {
-    | Invalid(_) => Prose("Type names must begin with a capital letter")
+    switch (TPat.unwrap_parens(info.user_term).term) {
+    | Invalid(_) =>
+      let is_parameter =
+        List.exists(
+          info.marks,
+          ~f=
+            fun
+            | Mark.TPatNotAVar(NotAParameter) => true
+            /* Only that mark is sought. */
+            | _ => false,
+        );
+      Prose(
+        is_parameter
+          ? "A type parameter must be a name, such as `a`."
+          : "Type names must begin with a capital letter",
+      );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
+    | Var(v) =>
+      get_message(
+        VarTPat.var_typ_pats(
+          ~is_variable=Info.is_type_parameter(info),
+          TyVar.written(v),
+        ),
+      )
+    | Param(head, params) =>
+      get_message(
+        ParamTPat.param_tpats(
+          ~head_id=IdTagged.rep_id(head),
+          ~param_ids=List.map(~f=IdTagged.rep_id, params),
+        ),
+      )
+    | Tuple(tps) =>
+      get_message(
+        TupleTPat.tuple_tpats(~binder_ids=List.map(~f=IdTagged.rep_id, tps)),
+      )
+    | Parens(_) => NoDoc
     }
   | Some(InfoDrv({ term, _ })) =>
     let (syntax, msg) =

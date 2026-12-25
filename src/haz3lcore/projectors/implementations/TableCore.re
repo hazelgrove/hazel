@@ -22,7 +22,7 @@ let value_view = (utility: utility, view_seg, exp) => {
  * the editor is: the style sheets for code give it its font and color, and a
  * name that needs backticks has them. */
 let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
-  utility.term_to_seg(~inline=true, Label(Label.temp(Label(name))));
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
 
 /* In code columns */
 let heading_width = (utility: utility, name: LabeledTuple.label): int =>
