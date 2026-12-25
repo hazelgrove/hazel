@@ -79,6 +79,54 @@ let action_of = (n: int): Action.t => {
   };
 };
 
+let select_of = (k: int): Action.t => {
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (k / 2 mod 4) {
+  | 0 => Select(All)
+  | 1 => Select(Resize(Local(d, ByToken)))
+  | 2 => Select(Resize(Local(d, ByChar)))
+  | _ => Select(Resize(Line(d)))
+  };
+};
+/* action_of's edits, and selecting, projecting and probing: for laws whose
+   domain includes projectors. */
+let wide_action_of = (n: int): Action.t => {
+  let k = n / 4;
+  switch (n mod 4) {
+  | 0 => select_of(k)
+  | 1 =>
+    switch (k mod 6) {
+    | 0 => Project(SetIndicated(Specific(Fold)))
+    | 1 => Project(SetIndicated(Specific(TextArea)))
+    | 2 => Project(RemoveIndicated)
+    | 3 => Probe(ToggleManual)
+    | 4 => Probe(ToggleAuto)
+    | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
+    }
+  | _ => action_of(k)
+  };
+};
+
+/* Edits of one of these programs: which, how many tokens from its end the
+   caret starts, and what each edit is drawn from. */
+let edits_of = (programs: array(string)) =>
+  QCheck.(
+    triple(
+      int_bound(Array.length(programs) - 1),
+      int_bound(24),
+      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+    )
+  );
+let edited =
+    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    : (list(Action.t), Zipper.t) => {
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+    @ List.concat_map(ns, ~f=edit);
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+  (actions, List.fold_left(~f=apply, ~init=z, actions));
+};
+
 let print_g =
   Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
@@ -133,19 +181,21 @@ let label_programs = [|
   "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
 |];
 /* Those that make or unmake a label come often. */
-let edit_chars =
+let label_chars =
   Array.of_list(
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
-let edit_of = (n: int): list(Action.t) => {
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
+let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
   switch (n mod 14) {
   | 0
   | 1
   | 2
-  | 3 => [Insert(edit_chars[k mod Array.length(edit_chars)])]
+  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
   | 4 => [Insert(" ")]
   | 5
   | 6 => [Move(Local(d, ByToken))]
@@ -161,25 +211,6 @@ let edit_of = (n: int): list(Action.t) => {
   };
 };
 
-/* Edits of whole programs: text is typed and deleted around the caret, and
-   parts are selected and wrapped. Draws which of [programs], how many tokens
-   from its end the caret starts, and the edits. */
-let edits_of = (programs: array(string)) =>
-  QCheck.(
-    triple(
-      int_bound(Array.length(programs) - 1),
-      int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
-    )
-  );
-/* What [edits_of(programs)] drew: the program, the actions, and the result */
-let run_edits = (programs, (start, left, ns)) => {
-  let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit_of);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-  (programs[start], actions, List.fold_left(~f=apply, ~init=z, actions));
-};
 let show_actions = actions =>
   String.concat(~sep=", ", List.map(actions, ~f=Action.show));
 
@@ -188,8 +219,8 @@ let fuzz_labels =
     ~name="editor-action fuzz: a tile molded as a label is read as one",
     ~count=800,
     edits_of(label_programs),
-    drawn => {
-      let (program, actions, final) = run_edits(label_programs, drawn);
+    ((start, _, _) as case) => {
+      let (actions, final) = edited(label_programs, ~edit=label_edit, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. */
@@ -206,7 +237,7 @@ let fuzz_labels =
       | tiles =>
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
-          program,
+          label_programs[start],
           show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),

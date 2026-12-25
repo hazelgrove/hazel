@@ -84,9 +84,9 @@ let fuzz_parse =
     ~count=800,
     "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
     Test_RoundtripFuzz.edits_of(programs),
-    drawn => {
-      let (program, actions, z) =
-        Test_RoundtripFuzz.run_edits(programs, drawn);
+    ((start, _, _) as case) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(edited(programs, ~edit=label_edit, case));
       let (masks, seg) =
         switch (
           Test_RoundtripFuzz.complete(
@@ -103,7 +103,7 @@ let fuzz_parse =
       | faults =>
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has another %s",
-          program,
+          programs[start],
           Test_RoundtripFuzz.show_actions(actions),
           EditingPrelude.print_seg(seg),
           String.concat(~sep=", ", faults),
