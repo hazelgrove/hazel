@@ -129,11 +129,9 @@ module Update = {
       )
       |> (
         fun
-        | Ok(editor) =>
-          Model.{
+        | Ok(editor) => {
+            ...model,
             editor,
-            statics: model.statics,
-            dynamics: model.dynamics,
             context_menu: None,
           }
         | Error(err) => raise(Action.Failure.Exception(err))
@@ -987,6 +985,7 @@ module View = {
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
+        ~owner=model.view_id,
         ~refractors=
           Id.Map.merge_skewed(
             zipper.refractors.manuals |> Id.Map.of_list,
@@ -1027,6 +1026,7 @@ module View = {
         ~core_settings=globals.settings.core,
         ~visible?,
         ProjectorView.Model.mk(
+          ~owner=model.view_id,
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
           ~statics=model.statics.info_map,

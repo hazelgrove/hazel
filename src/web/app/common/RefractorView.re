@@ -42,6 +42,7 @@ let row_range =
 
 let mk_data =
     (
+      ~owner,
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
@@ -79,6 +80,7 @@ let mk_data =
            ~elaborated=None,
          );
        ProjectorView.Model.{
+         owner,
          p,
          info,
          measurement,

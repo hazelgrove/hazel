@@ -44,6 +44,7 @@ let suites =
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_IncrementalSyntax.tests,
+      Test_ProjectorView.tests,
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,

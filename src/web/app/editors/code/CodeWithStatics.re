@@ -1,3 +1,4 @@
+open Util;
 open Util.WebUtil;
 open Haz3lcore;
 open Poly;
@@ -19,6 +20,9 @@ module Model = {
   type t = {
     // Updated:
     editor: Editor.t,
+    /* A web view owns its event handlers, even when two editors have
+       the very same program and share measurements. Not persisted. */
+    view_id: int,
     context_menu: context_menu_state,
     statics: CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
@@ -27,12 +31,17 @@ module Model = {
   let context_menu_is_open = (model: t): bool =>
     Util.Menu.is_open(model.context_menu);
 
+  let next_view = ref(0);
   let mk =
       (
         ~dynamics=Language.Dynamics.Map.empty,
         ~statics=CachedStatics.empty,
         editor,
       ) => {
+    view_id: {
+      incr(next_view);
+      next_view^;
+    },
     editor,
     statics,
     dynamics,
@@ -163,7 +172,7 @@ module Update = {
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
         ~ana=?,
-        { editor, statics, context_menu, _ }: Model.t,
+        { editor, statics, view_id, context_menu, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -267,6 +276,7 @@ module Update = {
       editor,
       statics,
       dynamics,
+      view_id,
       context_menu,
     };
   };
@@ -310,6 +320,7 @@ module View = {
           span_c(
             "code-text",
             Code.view_chunked(
+              ~owner=model.view_id,
               ~measured,
               ~settings=globals.settings,
               ~shape_map,

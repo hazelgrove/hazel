@@ -25,6 +25,7 @@ let view:
 /* one node per layout chunk, kept while the chunk's inputs are the same */
 let view_chunked:
   (
+    ~owner: int,
     ~measured: Haz3lcore.Measured.t,
     ~settings: Settings.Model.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,

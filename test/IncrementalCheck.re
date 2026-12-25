@@ -1,7 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Poly;
-open Js_of_ocaml;
+module Nodes = Virtual_dom_test_helpers.Node_helpers;
 
 module M = Measured;
 module Code = Web.Code;
@@ -86,61 +86,13 @@ let layout_agrees = (name, expected: M.t, measured: M.t) => {
   };
 };
 
-/* a vdom node as text: tags, then attributes and properties sorted, text
-   quoted; [inner]: just its children */
-let serializer: Js.Unsafe.any =
-  Js.Unsafe.pure_js_expr(
-    {js|(function (node, inner) {
-  function ser(node) {
-    switch (node.type) {
-      case 'Thunk':
-        return ser(node.fn(node.args));
-      case 'VirtualText':
-        return JSON.stringify(node.text);
-      case 'VirtualNode':
-        var props = node.properties || {};
-        var attrs = props.attributes || {};
-        var fields = Object.keys(attrs).sort().map(function (k) {
-          return k + '=' + JSON.stringify(String(attrs[k]));
-        });
-        Object.keys(props).sort().forEach(function (k) {
-          var v = props[k];
-          if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
-            fields.push(k + ':' + JSON.stringify(String(v)));
-        });
-        Object.keys(props.style || {}).sort().forEach(function (k) {
-          fields.push('style.' + k + '=' + props.style[k]);
-        });
-        return '<' + node.tagName + (fields.length ? ' ' + fields.join(' ') : '') + '>'
-          + kids(node) + '</' + node.tagName + '>';
-      default:
-        return '<?' + node.type + '>';
-    }
-  }
-  function kids(node) {
-    return node.children.map(ser).join('');
-  }
-  return inner ? kids(node) : ser(node);
-})|js},
-  );
-
-let serialize = (~inner, node: Virtual_dom.Vdom.Node.t): string =>
-  Js.to_string(
-    Js.Unsafe.fun_call(
-      serializer,
-      [|
-        Js.Unsafe.inject(Virtual_dom.Vdom.Node.to_raw(node)),
-        Js.Unsafe.inject(Js.bool(inner)),
-      |],
-    ),
-  );
-
 let settings = Web.Settings.Model.init;
 let font_metrics = Web.FontMetrics.init;
 let chunked_view =
     (~buffer_ids=[], ~shapes, ~rows, ~term_data, measured: M.t)
     : list(Virtual_dom.Vdom.Node.t) =>
   Code.view_chunked(
+    ~owner=0,
     ~measured,
     ~settings,
     ~shape_map=shapes,
@@ -180,24 +132,23 @@ let check_html =
     Array.length(measured.chunks),
     List.length(chunks),
   );
-  List.iter(
-    ~f=
-      node =>
-        if (!
-              Stdlib.String.starts_with(
-                ~prefix="<span class=\"code-chunk\">",
-                serialize(~inner=false, node),
-              )) {
-          fail(name ++ ": a chunk is not one span.code-chunk");
-        },
-    chunks,
-  );
-  check(
-    string,
-    name ++ ": html",
-    String.concat(~sep="", List.map(~f=serialize(~inner=false), whole)),
-    String.concat(~sep="", List.map(~f=serialize(~inner=true), chunks)),
-  );
+  /* Compare text, tags, classes, properties and styles. Strip exactly
+     the chunk wrappers, keeping whitespace and line breaks verbatim. */
+  let actual =
+    List.concat_map(chunks, ~f=node =>
+      switch (Nodes.unsafe_convert_exn(node)) {
+      | Element(e) as wrapper
+          when
+            Nodes.is_tag(~tag="span", wrapper)
+            && Nodes.has_class(~cls="code-chunk", wrapper) =>
+        e.children
+      | _ => fail(name ++ ": a chunk is not one span.code-chunk")
+      }
+    );
+  let expected = List.map(whole, ~f=Nodes.unsafe_convert_exn);
+  let node =
+    testable((fmt, n) => Fmt.string(fmt, Nodes.to_string_html(n)), same);
+  check(list(node), name ++ ": html", expected, actual);
 };
 
 /* Warm the actual program memos, then check against a whole read and

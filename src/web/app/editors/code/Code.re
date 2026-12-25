@@ -117,6 +117,9 @@ let is_implicit_quantifier_tile =
     && t.form == Form.Compound(Poly)
   );
 
+let data_sort = (term_data, id) =>
+  Option.map(~f=(d: TermData.data) => d.sort, Id.Map.find(term_data, id));
+
 let view_tokens =
     (
       ~classes=no_classes,
@@ -134,6 +137,7 @@ let view_tokens =
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
       ~buffer_ids: list(Id.t),
       ~reserve_trailing_row=true,
+      ~on_sort=(_, _, _, _) => (),
       tokens: list(Measured.token),
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
@@ -151,13 +155,11 @@ let view_tokens =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
-
-  let is_consistent = (sort: Sort.t, t: Tile.t) =>
-    switch (Id.Map.find(term_data, t.id)) {
+  let is_consistent = (sort: Sort.t, parsed: option(Sort.t)) =>
+    switch (parsed) {
     | None => true
-    | Some(data) =>
-      switch (sort, data.sort) {
+    | Some(actual) =>
+      switch (sort, actual) {
       | (Any, _)
       | (_, Any) => true
       | (Rul, Exp) => true
@@ -170,25 +172,33 @@ let view_tokens =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
-      | _ => sort == data.sort
+      | _ => sort == actual
       }
     };
 
-  let of_delim = (t: Piece.tile, i: int): t => {
-    let sort = sort(t);
-    let token = Tile.token(t, i);
-    /* A hole stands for code of any sort. */
-    let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
-    of_delim'((
-      token,
-      Tile.arity(t),
-      sort,
-      is_hole || is_consistent(sort, t),
-      List.mem(buffer_ids, t.id, ~equal=Id.equal),
-      Tile.is_complete(t),
-      Piece.is_infix_delimiter_op_prefix(Tile(t)),
-      font_metrics,
-    ));
+  let delimiters = (t: Piece.tile) => {
+    let mold = Tile.mold(t).out;
+    let sort = refine_sort(t.id, mold);
+    let parsed = data_sort(term_data, t.id);
+    on_sort(t.id, mold, sort, parsed);
+    (i: int) => (
+      {
+        let token = Tile.token(t, i);
+        let is_hole =
+          Token.is_explicit_hole(token) || Token.is_llm_hole(token);
+        of_delim'((
+          token,
+          Tile.arity(t),
+          sort,
+          is_hole || is_consistent(sort, parsed),
+          List.mem(buffer_ids, t.id, ~equal=Id.equal),
+          Tile.is_complete(t),
+          Piece.is_infix_delimiter_op_prefix(Tile(t)),
+          font_metrics,
+        ));
+      }: t
+      /* A hole stands for code of any sort. */
+    );
   };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
@@ -263,12 +273,13 @@ let view_tokens =
           ((after_implicit_ctor, acc), token: Measured.token) =>
             switch (token) {
             | Shard(t, i) =>
-              let node = of_delim(t, i);
+              let node = delimiters(t, i);
               if (i == Tile.r_shard(t)) {
                 defer_rows(t);
               };
               (false, [[node], ...acc]);
             | Whole(Tile(t)) =>
+              let of_delim = delimiters(t);
               let is_implicit =
                 !in_implicit
                 && is_implicit_quantifier_tile(
@@ -281,14 +292,14 @@ let view_tokens =
                * side effects fire in document order, matching Measured.of_segment */
               let nodes =
                 Aba.fold_left(
-                  i => [of_delim(t, i)],
+                  i => [of_delim(i)],
                   (acc, seg, i) =>
                     acc
                     @ of_tokens(
                         ~in_implicit=in_implicit || is_implicit,
                         List.map(~f=p => Measured.Whole(p), seg),
                       )
-                    @ [of_delim(t, i)],
+                    @ [of_delim(i)],
                   Aba.mk(t.shards, t.children),
                 );
               defer_rows(t);
@@ -367,7 +378,7 @@ module ChunkViews = {
   type entry = {
     flat: Measured.flat,
     final: bool,
-    /* The two sorts read by of_delim, including separators inside
+    /* The two sorts read by delimiters, including separators inside
        modules. Their context can change even when their text does not. */
     sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
     mutable checked: int,
@@ -397,52 +408,23 @@ module ChunkViews = {
   };
 };
 
-/* every tile in the chunk subtree (of_delim consults term_data and
-   refine_sort per tile; grout/secondary render from pieces alone) */
-let rec chunk_tiles = (seg: Segment.t, acc: list(Tile.t)): list(Tile.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (p) {
-        | Tile(t) =>
-          List.fold_left(
-            ~f=(acc, s) => chunk_tiles(s, acc),
-            ~init=[t, ...acc],
-            t.children,
-          )
-        | _ => acc
-        },
-    ~init=acc,
-    seg,
-  );
-
-/* a chunk's tiles: whole pieces' subtrees, and its split tiles (their
-   children render in other chunks) */
-let token_tiles = (tokens: list(Measured.token)): list(Tile.t) =>
-  List.fold_left(
-    ~f=
-      (acc, tok: Measured.token) =>
-        switch (tok) {
-        | Whole(p) => chunk_tiles([p], acc)
-        | Shard(t, _) => [t, ...acc]
-        },
-    ~init=[],
-    tokens,
-  );
-
-let token_ids = (tokens: list(Measured.token)): list(Id.t) =>
-  List.concat_map(
-    ~f=
-      (tok: Measured.token) =>
-        switch (tok) {
-        | Whole(p) => Segment.ids_of_piece(p)
-        | Shard(t, _) => [t.id]
-        },
-    tokens,
+/* Resolve buffered ids through Measured instead of walking the program a
+   second time. A split tile contributes delimiters at both ends. */
+let buffer_chunks = (measured: Measured.t, ids) =>
+  List.fold(ids, ~init=Id.Set.empty, ~f=(anchors, id) =>
+    switch (Id.Map.find(measured.split, id)) {
+    | Some((head, foot)) => Id.Set.add(Id.Set.add(anchors, head), foot)
+    | None =>
+      switch (Id.Map.find(measured.chunk_of_id, id)) {
+      | Some(anchor) => Id.Set.add(anchors, anchor)
+      | None => anchors
+      }
+    }
   );
 
 let view_chunked =
     (
+      ~owner: int,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -458,23 +440,23 @@ let view_chunked =
   let revision = ChunkViews.revision(info_map, term_data);
   let refine_sort = (id, mold_out) =>
     Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
-  let data_sort = id =>
-    Option.map(~f=(d: TermData.data) => d.sort, Id.Map.find(term_data, id));
   let n = Array.length(measured.chunks);
-  let buffer = lazy(List.fold(buffer_ids, ~init=Id.Set.empty, ~f=Id.Set.add));
+  let buffer = lazy(buffer_chunks(measured, buffer_ids));
   let bare_folds = Id.Map.is_empty(shape_map);
   let icons = settings.secondary_icons;
   let quantifiers = settings.core.show_implicit_quantifiers;
   let buffered = (ch: Measured.chunk) =>
     !List.is_empty(buffer_ids)
-    && List.exists(
-         ~f=id => Id.Set.mem(Lazy.force(buffer), id),
-         token_ids(ch.c_tokens),
-       );
-  let render = (ch: Measured.chunk, final: bool): t =>
-    span(
-      ~attrs=[Attr.class_("code-chunk")],
+    && Id.Set.mem(Lazy.force(buffer), ch.c_anchor);
+  /* Record exactly the sort reads made in this chunk, including the
+     separators of a nested module. */
+  let render = (ch: Measured.chunk, final: bool) => {
+    let sorts = ref([]);
+    let children =
       view_tokens(
+        ~on_sort=
+          (id, mold, sort, parsed) =>
+            sorts := [(id, mold, sort, parsed), ...sorts^],
         ~measured,
         ~settings,
         ~shape_map,
@@ -485,14 +467,15 @@ let view_chunked =
         ~refine_sort,
         ~buffer_ids,
         ch.c_tokens,
-      ),
-    );
+      );
+    (span(~attrs=[Attr.class_("code-chunk")], children), sorts^);
+  };
   List.init(
     n,
     ~f=i => {
       let ch = measured.chunks[i];
       let final = i == n - 1;
-      let key = (measured.owner, ch.c_anchor);
+      let key = (owner, ch.c_anchor);
       let valid = (e: ChunkViews.entry) =>
         phys_equal(e.flat, ch.c_flat)
         && e.final == final
@@ -506,7 +489,7 @@ let view_chunked =
         && (
           e.checked == revision
           || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-               refine_sort(id, mold) == s && data_sort(id) == d
+               refine_sort(id, mold) == s && data_sort(term_data, id) == d
              )
         );
       switch (Swept.find_opt(cache, key)) {
@@ -516,15 +499,7 @@ let view_chunked =
         e.node;
       | None
       | Some(_) =>
-        let node = render(ch, final);
-        let sorts =
-          List.map(
-            token_tiles(ch.c_tokens),
-            ~f=(t: Tile.t) => {
-              let mold = Tile.mold(t).out;
-              (t.id, mold, refine_sort(t.id, mold), data_sort(t.id));
-            },
-          );
+        let (node, sorts) = render(ch, final);
         Swept.replace(
           cache,
           key,

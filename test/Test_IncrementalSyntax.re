@@ -76,9 +76,97 @@ let small_programs = () => {
   );
 };
 
+/* A comment above a blank line is already in an earlier chunk when
+   the member's let chain begins. Neither partition may emit it again. */
+let member_trivia = () =>
+  List.iter(
+    [Sort.Exp, Sort.Mod],
+    ~f=root => {
+      let close = Sort.equal(root, Mod) ? "};\nM.a" : "} in\nM.a";
+      let source =
+        "module M = {\n  let a = 1;\n  #note#\n\n  let d = 4 in\n  a + d\n"
+        ++ close;
+      ignore(
+        check_program(~root, source, CorpusUtil.seg_of(~root, source)),
+      );
+    },
+  );
+
+/* A neighboring member can change the sort at a separator without
+   changing the measured chunk. Exercise the view before the next statics. */
+let nested_sort = () => {
+  let seg =
+    CorpusUtil.seg_of("module A = {\n  let a = 1;\n  let b = 2\n} in\nA.b");
+  let term_data = whole(~root=Exp, seg).term_data;
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  let measured = M.program(~root=Exp, seg, shapes, rows);
+  let before = chunked_view(~shapes, ~rows, ~term_data, measured);
+  let id = CorpusUtil.tile(";", seg);
+  let d = Id.Map.find_exn(term_data, id);
+  let term_data =
+    Id.Map.set(
+      term_data,
+      ~key=id,
+      ~data={
+        ...d,
+        sort: Pat,
+      },
+    );
+  let expected = whole_view(~shapes, ~rows, ~term_data, seg);
+  let after = chunked_view(~shapes, ~rows, ~term_data, measured);
+  check(
+    bool,
+    "a changed class",
+    true,
+    List.exists2_exn(before, after, ~f=(a, b) => !phys_equal(a, b)),
+  );
+  check_html("separator", measured, expected, after);
+};
+
+/* Force the fallback on a *completed* segment too. Reading its shards
+   without the original masks would make the open tile appear complete. */
+let forced_fallback = (~root, ()) => {
+  let seg = CorpusUtil.typed_zipper(~root, "(1") |> Zipper.unselect_and_zip;
+  let (completed, masks) = MakeTerm.semantic_segment(~root, seg);
+  check(bool, "nonempty shard mask", false, Id.Map.is_empty(masks));
+  let expected = whole(~root, ~masks, completed);
+  check(
+    bool,
+    "the mask changes the term",
+    false,
+    same(expected.term, whole(~root, completed).term),
+  );
+  let check_fallback = (~masks=?, seg) => {
+    let before = MakeTerm.Incr.fell_back^;
+    let (parsed, _) = MakeTerm.Incr.go_incr(~root, ~masks?, seg);
+    check(bool, "fell back", true, MakeTerm.Incr.fell_back^ > before);
+    records_agree("fallback", whole(~root, ~masks?, seg), parsed);
+  };
+  MakeTerm.Incr.refuse_items := true;
+  Stdlib.Fun.protect(
+    ~finally=() => MakeTerm.Incr.refuse_items := false,
+    () => {
+      check_fallback(seg);
+      check_fallback(~masks, completed);
+    },
+  );
+};
+
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("the comment above a member's let chain", `Quick, member_trivia),
+    test_case("a nested separator changes sort", `Quick, nested_sort),
+    test_case(
+      "fallback keeps masks at Exp",
+      `Quick,
+      forced_fallback(~root=Exp),
+    ),
+    test_case(
+      "fallback keeps masks at Mod",
+      `Quick,
+      forced_fallback(~root=Mod),
+    ),
     test_case(
       "edit a definition in a module",
       `Quick,

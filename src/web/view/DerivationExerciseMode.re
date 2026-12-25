@@ -422,10 +422,8 @@ module Update = {
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
             | Some(cell) => {
                 editor: {
+                  ...cell.editor,
                   editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
               }

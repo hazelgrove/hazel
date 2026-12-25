@@ -43,9 +43,6 @@ type chunk = {
 /* measured per chunk of whole lines and composed by row offsets; lookups
    translate chunk rows to absolute ones */
 type t = {
-  /* the incremental cache that built it (0: none), so per-chunk views can
-     be kept per editor */
-  owner: int,
   chunks: array(chunk),
   /* piece id -> owning chunk's anchor; a split tile maps to its foot */
   chunk_of_id: Util.Id.Map.t(Util.Id.t),

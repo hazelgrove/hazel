@@ -447,10 +447,9 @@ module Update = {
         ) =>
           {
             editor: {
+              ...cell.editor,
               editor,
-              statics: cell.editor.statics,
               dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
             },
             result: cell.result,
           }
@@ -826,10 +825,8 @@ module View = {
 
     let rm_probe_data = (editor: CellEditor.Model.t): CellEditor.Model.t => {
       editor: {
-        editor: editor.editor.editor,
-        statics: editor.editor.statics,
+        ...editor.editor,
         dynamics: Language.Dynamics.Map.empty,
-        context_menu: editor.editor.context_menu,
       },
       result: editor.result,
     };

@@ -12,3 +12,5 @@ let mk: (~bound: int=?, unit) => t('k, 'v);
 let next_pass: t('k, 'v) => unit;
 let find_opt: (t('k, 'v), 'k) => option('v);
 let replace: (t('k, 'v), 'k, 'v) => unit;
+let prune: (~recent: int, t('k, 'v)) => unit;
+let clear: t('k, 'v) => unit;

@@ -965,6 +965,7 @@ let tests = (
               ~core_settings=CoreSettings.on,
               ~skip_inline=false,
               {
+                owner: 0,
                 p:
                   ProjectorCore.mk(
                     ~id=info.id,

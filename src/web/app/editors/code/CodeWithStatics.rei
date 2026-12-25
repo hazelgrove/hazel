@@ -4,6 +4,9 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     editor: Haz3lcore.Editor.t,
+    /* A web view owns its event handlers, even when two editors have
+       the very same program and share measurements. Not persisted. */
+    view_id: int,
     context_menu: context_menu_state,
     statics: Haz3lcore.CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,

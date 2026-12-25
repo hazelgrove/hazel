@@ -32,11 +32,21 @@
   white-space: pre;
 }
 
-/* An editor's text, a block per chunk of whole lines (Code.view_chunked):
-   a key lays out the chunks it changed, not one inline flow of every line */
-.code-container > .code > .code-text,
-.code-text > .code-chunk {
+/* Each chunk already ends with the source newline. A block wrapper
+   would add another newline to innerText. The empty generated blocks
+   separate the inline flows for layout without changing the text. */
+.code-container > .code > .code-text {
   display: block;
+}
+
+.code-text > .code-chunk {
+  display: contents;
+}
+
+.code-text > .code-chunk:not(:last-child)::after {
+  content: "";
+  display: block;
+  height: 0;
 }
 
 /* the last chunk reserves its own trailing row; an ::after here would be a
