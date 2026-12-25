@@ -45,7 +45,7 @@ let seed_visible_rows =
   let needed =
     Editors.Model.supports_viewport_culling(page.editors)
     && Globals.VisibleRows.tracked(page.globals.settings)
-    && Option.is_none(page.globals.visible_rows);
+    && Option.is_none(page.globals.live.visible_rows);
   if (needed) {
     switch (JsUtil.code_viewport_geometry()) {
     | None => ()
@@ -56,7 +56,7 @@ let seed_visible_rows =
             Globals.VisibleRows.compute(
               ~scroll_top,
               ~client_height,
-              ~row_height=page.globals.font_metrics.row_height,
+              ~row_height=page.globals.live.font_metrics.row_height,
               (),
             ),
           ),
@@ -343,7 +343,8 @@ let start = default_model => {
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
-        let font_metrics = model.model.current.current.globals.font_metrics;
+        let font_metrics =
+          model.model.current.current.globals.live.font_metrics;
         /* First what completes the layout, as all else measures it.
            Stagger multi-row offside displays clear of code and of each
            other (top-down priority, first-fit), per code container; then

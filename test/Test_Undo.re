@@ -325,7 +325,7 @@ let tests = (
           bool,
           "undo kept the measured font",
           true,
-          FontMetrics.equal(m3.current.globals.font_metrics, fm),
+          FontMetrics.equal(m3.current.globals.live.font_metrics, fm),
         );
         /* Re-measure (e.g. zoom) while undone: redo keeps the new metrics,
            not the ones the redo entry was taken with */
@@ -339,7 +339,7 @@ let tests = (
           bool,
           "redo kept the re-measured font",
           true,
-          FontMetrics.equal(m5.current.globals.font_metrics, fm2),
+          FontMetrics.equal(m5.current.globals.live.font_metrics, fm2),
         );
       },
     ),
@@ -352,7 +352,12 @@ let tests = (
         let m1 = apply(m0, insert("1"));
         let m2 = apply(m1, Globals(SetMetaDown(true)));
         let m3 = apply(m2, undo);
-        check(bool, "undo kept Cmd held", true, m3.current.globals.meta_down);
+        check(
+          bool,
+          "undo kept Cmd held",
+          true,
+          m3.current.globals.live.meta_down,
+        );
         /* Redo from the command palette, with Cmd released; the redo entry
            was taken with it held */
         let m4 = apply(m3, Globals(SetMetaDown(false)));
@@ -361,7 +366,7 @@ let tests = (
           bool,
           "redo kept Cmd released",
           false,
-          m5.current.globals.meta_down,
+          m5.current.globals.live.meta_down,
         );
       },
     ),
@@ -377,7 +382,7 @@ let tests = (
           string,
           "undo kept the filter",
           "probe",
-          m3.current.globals.settings_filter,
+          m3.current.globals.live.settings_filter,
         );
         let m4 = apply(m3, Globals(SetSettingsFilter("")));
         let m5 = apply(m4, redo);
@@ -385,7 +390,7 @@ let tests = (
           string,
           "redo kept the cleared filter",
           "",
-          m5.current.globals.settings_filter,
+          m5.current.globals.live.settings_filter,
         );
       },
     ),
@@ -409,7 +414,7 @@ let tests = (
           true,
           Option.equal(
             Globals.VisibleRows.equal,
-            m3.current.globals.visible_rows,
+            m3.current.globals.live.visible_rows,
             Some(rows(30, 70)),
           ),
         );
@@ -432,7 +437,7 @@ let tests = (
           bool,
           "the old range is dropped",
           true,
-          Option.is_none(m3.current.globals.visible_rows),
+          Option.is_none(m3.current.globals.live.visible_rows),
         );
       },
     ),
@@ -470,7 +475,7 @@ let tests = (
           bool,
           "undo reset the range",
           true,
-          Option.is_none(m3.current.globals.visible_rows),
+          Option.is_none(m3.current.globals.live.visible_rows),
         );
       },
     ),

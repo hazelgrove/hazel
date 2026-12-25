@@ -382,20 +382,20 @@ let check_live_environment =
     bool,
     label ++ ": font metrics survive",
     true,
-    FontMetrics.equal(g.font_metrics, measured_metrics),
+    FontMetrics.equal(g.live.font_metrics, measured_metrics),
   );
-  check(bool, label ++ ": held modifier", expect_meta_down, g.meta_down);
+  check(bool, label ++ ": held modifier", expect_meta_down, g.live.meta_down);
   check(
     string,
     label ++ ": settings filter survives",
     "probe",
-    g.settings_filter,
+    g.live.settings_filter,
   );
   check(
     bool,
     label ++ ": visible rows",
     true,
-    Option.equal(Globals.VisibleRows.equal, g.visible_rows, expect_rows),
+    Option.equal(Globals.VisibleRows.equal, g.live.visible_rows, expect_rows),
   );
 };
 
@@ -695,7 +695,7 @@ let dismissing_crash_screen_releases_modifier = () => {
     bool,
     "no modifier held",
     false,
-    dismissed.model.current.current.globals.meta_down,
+    dismissed.model.current.current.globals.live.meta_down,
   );
 };
 

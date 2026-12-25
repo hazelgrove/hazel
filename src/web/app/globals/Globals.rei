@@ -17,6 +17,18 @@ module VisibleRows: {
     t;
   let changed: (option(t), t) => bool;
 };
+/* What only the open page knows, and the store does not: kept whole when the
+   page's state is replaced (Page.Model.keep_environment), so a field added
+   here is kept too. */
+module Live: {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t = {
+    font_metrics: FontMetrics.t,
+    meta_down: bool,
+    visible_rows: option(VisibleRows.t),
+    settings_filter: string,
+  };
+};
 module Action: {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
@@ -53,10 +65,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     settings: Settings.t,
-    font_metrics: FontMetrics.t,
-    meta_down: bool,
-    visible_rows: option(VisibleRows.t),
-    settings_filter: string,
+    live: Live.t,
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_and: (string => unit) => unit,

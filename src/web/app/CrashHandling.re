@@ -43,16 +43,11 @@ module Update = {
 
   let map_page =
       (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
-    let page = f(state.current.current);
-    phys_equal(page, state.current.current)
-      ? state
-      : {
-        ...state,
-        current: {
-          ...state.current,
-          current: page,
-        },
-      };
+    ...state,
+    current: {
+      ...state.current,
+      current: f(state.current.current),
+    },
   };
 
   let keep_environment =
@@ -66,15 +61,13 @@ module Update = {
      window blur sends, so nothing counts as held on leaving it. */
   let release_modifier: Model.state => Model.state =
     map_page(page =>
-      page.globals.meta_down
-        ? {
-          ...page,
-          globals: {
-            ...page.globals,
-            meta_down: false,
-          },
-        }
-        : page
+      Page.Model.with_live(
+        {
+          ...page.globals.live,
+          meta_down: false,
+        },
+        page,
+      )
     );
 
   let update =

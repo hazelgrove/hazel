@@ -149,7 +149,7 @@ module View = {
         overlays
         @ deco(
             ~syntax=model.editor.editor.syntax,
-            ~font_metrics=globals.font_metrics,
+            ~font_metrics=globals.live.font_metrics,
             ~inject,
             ~selected_id,
             signal,

@@ -38,44 +38,42 @@ module Model = {
     | Config(_) => None
     };
 
-  /* Keep what belongs to the live page (font metrics, held modifiers,
-     viewport culling range, settings filter) when replacing the whole
-     model — on undo/redo, import, log import, or crash recovery. The
-     culling range belongs to the live editor, so it is kept only when the
-     new state shows the same editor and tracks the range; otherwise it is
-     reset to None for Main.seed_visible_rows to re-measure, as
+  let with_live = (live: Globals.Live.t, page: t): t => {
+    ...page,
+    globals: {
+      ...page.globals,
+      live,
+    },
+  };
+
+  /* Keep what belongs to the live page when replacing the whole model — on
+     undo/redo, import, log import, or crash recovery. The culling range is
+     the one exception: it belongs to the live editor, so it is kept only
+     when the new state shows the same editor and tracks the range; otherwise
+     it is reset to None for Main.seed_visible_rows to re-measure, as
      Page.Update.update_model does on a slide or mode switch. Without
      [live_rows] the new state keeps its own range: an import or a crash
      recovery can change what the same editor holds. */
   let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
-    let (f, g) = (from.globals, state.globals);
     let visible_rows =
       if (!live_rows) {
-        g.visible_rows;
-      } else if (Globals.VisibleRows.tracked(g.settings)
+        state.globals.live.visible_rows;
+      } else if (Globals.VisibleRows.tracked(state.globals.settings)
                  && String.equal(
                       Editors.Model.editor_key(from.editors),
                       Editors.Model.editor_key(state.editors),
                     )) {
-        f.visible_rows;
+        from.globals.live.visible_rows;
       } else {
         None;
       };
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
-    && Bool.equal(f.meta_down, g.meta_down)
-    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
-    && String.equal(f.settings_filter, g.settings_filter)
-      ? state
-      : {
-        ...state,
-        globals: {
-          ...g,
-          font_metrics: f.font_metrics,
-          meta_down: f.meta_down,
-          visible_rows,
-          settings_filter: f.settings_filter,
-        },
-      };
+    with_live(
+      {
+        ...from.globals.live,
+        visible_rows,
+      },
+      state,
+    );
   };
 
   let reset = () => {
@@ -247,13 +245,11 @@ module Update = {
       /* Drawn with the metrics as they were */
       ProjectorView.ViewCache.clear();
       Haz3lcore.TableRenderer.forget_cells();
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          font_metrics: fm,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           font_metrics: fm,
+         })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
@@ -268,13 +264,16 @@ module Update = {
       /* A range that stops being tracked goes stale as the user scrolls. */
       let visible_rows =
         Globals.VisibleRows.tracked(settings)
-          ? model.globals.visible_rows : None;
+          ? model.globals.live.visible_rows : None;
       {
         ...model,
         globals: {
           ...model.globals,
           settings,
-          visible_rows,
+          live: {
+            ...model.globals.live,
+            visible_rows,
+          },
         },
       };
     | SetAgentGlobals(agent_globals_action) =>
@@ -336,33 +335,27 @@ module Update = {
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
-      Bool.equal(model.globals.meta_down, meta_down)
+      Bool.equal(model.globals.live.meta_down, meta_down)
         ? model |> return_quiet
-        : {
-            ...model,
-            globals: {
-              ...model.globals,
-              meta_down,
-            },
-          }
+        : model
+          |> Model.with_live({
+               ...model.globals.live,
+               meta_down,
+             })
           |> return_quiet
     | SetSettingsFilter(settings_filter) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings_filter,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           settings_filter,
+         })
       |> return_quiet
     | UpdateVisibleRows(visible_rows) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          visible_rows: Some(visible_rows),
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           visible_rows: Some(visible_rows),
+         })
       |> return_quiet
     | Redraw =>
       {
@@ -516,7 +509,10 @@ module Update = {
         != Editors.Model.editor_key(model.editors)
           ? {
             ...model.globals,
-            visible_rows: None,
+            live: {
+              ...model.globals.live,
+              visible_rows: None,
+            },
           }
           : model.globals;
       {
@@ -795,7 +791,7 @@ module View = {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
-        Bool.equal(model.globals.meta_down, meta_down)
+        Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
        * each editor's own Key.handler and won't bubble here
@@ -891,7 +887,7 @@ module View = {
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       Attr.on_blur_js_of_ocaml(_ =>
-        model.globals.meta_down
+        model.globals.live.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
       ),
@@ -1075,7 +1071,10 @@ module View = {
         ? globals
         : {
           ...globals,
-          visible_rows: None,
+          live: {
+            ...globals.live,
+            visible_rows: None,
+          },
         };
     let editors_view =
       Editors.View.view(
@@ -1118,10 +1117,10 @@ module View = {
             Globals.VisibleRows.compute(
               ~scroll_top,
               ~client_height,
-              ~row_height=globals.font_metrics.row_height,
+              ~row_height=globals.live.font_metrics.row_height,
               (),
             );
-          Globals.VisibleRows.changed(globals.visible_rows, new_visible)
+          Globals.VisibleRows.changed(globals.live.visible_rows, new_visible)
             ? inject(Globals(UpdateVisibleRows(new_visible)))
             : Effect.Ignore;
         };
