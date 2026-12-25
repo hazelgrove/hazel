@@ -228,8 +228,8 @@ let all: list(t) = [
     largest: 8,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
     largest: 16,
   },
@@ -318,11 +318,10 @@ let all: list(t) = [
     largest: 16,
   },
   {
-    name: "nested type holes",
-    text: nested_type_holes,
+    name: "nested proof types",
+    text: nested_proof_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
   },
   {
     name: "nested labeled result",
