@@ -384,6 +384,13 @@ let hosted_exp = (e: Exp.t): Any.t =>
  * forms, but this targeted fix avoids that complexity. */
 let adopted_ids: ref(list(Id.t)) = ref([]);
 
+/* A tuple owns its entries' `=` tiles, as it owns its commas */
+let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
+  let eq_ids = TupleEntry.eq_ids(entries);
+  map := TermMap.set_all(eq_ids, tuple, map^);
+  adopted_ids := eq_ids @ adopted_ids^;
+};
+
 /* Strip a projector from a segment and log it in the map */
 let log_projector = (pr: Base.projector): unit => {
   projectors := Id.Map.set(projectors^, ~key=pr.id, ~data=pr);
@@ -439,10 +446,15 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         );
       let payload: Typ.t =
         switch (TypDeferral.group(u)) {
-        | Some(ts) => {
-            term: Prod(List.map(~f=Typ.entry_of_arg, ts)),
+        | Some(ts) =>
+          let entries = List.map(~f=Typ.entry_of_arg, ts);
+          let payload: Typ.t = {
+            term: Prod(entries),
             annotation: u.annotation,
-          }
+          };
+          map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
+          own_eq_tiles(entries, Typ(payload));
+          payload;
         | None => u
         };
       Variant(
@@ -616,13 +628,6 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
-/* A tuple owns its entries' `=` tiles, as it owns its commas */
-let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
-  let eq_ids = TupleEntry.eq_ids(entries);
-  map := TermMap.set_all(eq_ids, tuple, map^);
-  adopted_ids := eq_ids @ adopted_ids^;
-};
-
 /* What the comma case made a labeled entry is a singleton tuple again where
    the commas make no tuple: an element of a list literal, as in [l=32, 1],
    or an argument of a type application, as in T(a=Int, b) */
@@ -658,10 +663,12 @@ let typ_args = (arg: Typ.t): Typ.t =>
         ~tuple=(entries): Typ.term => Prod(entries),
         ~any=ty => Typ(ty),
       );
-    {
+    let args: Typ.t = {
       term: TypTuple(List.map(~f=arg_of_entry, entries)),
       annotation: arg.annotation,
     };
+    map := TermMap.set_all(IdTagged.ids(args), Typ(args), map^);
+    args;
   | None => arg
   };
 
