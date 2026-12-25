@@ -66,24 +66,11 @@ let menu_kind_names: list(string) =
 
 let menu_kind_names_text: string = String.concat(~sep=", ", menu_kind_names);
 
-let uniq_livelit_lines: list(string) = {
-  let (lines, _) =
-    List.fold_left(
-      ~f=
-        ((acc_lines, seen), k) =>
-          if (List.mem(seen, k, ~equal=Poly.equal)) {
-            (acc_lines, seen);
-          } else {
-            switch (livelit_line(k)) {
-            | Some(line) => ([line, ...acc_lines], [k, ...seen])
-            | None => (acc_lines, [k, ...seen])
-            };
-          },
-      ~init=([], []),
-      ProjectorKind.livelit_projectors,
-    );
-  List.rev(lines);
-};
+let uniq_livelit_lines: list(string) =
+  List.filter_map(
+    ~f=livelit_line,
+    Util.ListUtil.dedup(ProjectorKind.livelit_projectors),
+  );
 
 /** Lines to splice into [[CompositionPrompt]] (markdown-friendly). */
 let blurb_for_composition_prompt: list(string) = {
