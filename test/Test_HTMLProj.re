@@ -522,7 +522,7 @@ let commit_guard_tests = [
    is held, so the target is there for that row. keep_keys reads metaKey
    too, so the event carries it, false. */
 let key_stopped = (~ctrl): bool => {
-  let (box, _) = boxed({|Div([], [Input([])])|});
+  let (box, _) = boxed({|Text("hi")|});
   let stopped = ref(false);
   let target =
     Js_of_ocaml.Js.Unsafe.obj([|
