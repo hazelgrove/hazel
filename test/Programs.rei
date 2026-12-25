@@ -29,6 +29,8 @@ type options = {
   quotations: bool,
   /* a member of a module can have the name of the only field of its value */
   own_label: bool,
+  /* a module as the value of a labeled type */
+  labeled_modules: bool,
   /* how many definitions there are at most at the top, and under 3 how deep
      expressions are */
   size: int,

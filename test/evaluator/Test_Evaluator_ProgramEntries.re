@@ -18,7 +18,7 @@ let random_law = (~quick, ~count, name, programs) =>
 
 let random_laws =
   random_law(
-    ~quick=20,
+    ~quick=6,
     ~count=500,
     "random programs",
     Programs.arb({

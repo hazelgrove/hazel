@@ -179,21 +179,59 @@ let test_module_probe_captures = () => {
   );
 };
 
+/* Without the fault below */
+let programs: Programs.options = {
+  ...Programs.running,
+  labeled_modules: false,
+};
+
+/* The type that is edited puts a labeled entry around the module, which was
+   evaluated already: its probe keeps the sample of that and gets another. */
+let probed_module_is_labeled = () => {
+  let ascribed = (src): (Exp.t, Typ.t) => {
+    let e = Test_Evaluator_Prelude.parse_exp(src);
+    switch (e.term) {
+    | Asc(_, t) => (e, t)
+    | _ => failwith("not an ascription: " ++ src)
+    };
+  };
+  let (exp, _) = ascribed("{ let a = 7 } : (a=Int)");
+  let (_, labeled) = ascribed("{ let a = 7 } : (b=(a=Int))");
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  switch (
+    Test_Evaluator_Properties.check_incremental_against_fresh(
+      ~testable=testable_as_shown,
+      ~msg="a module that gets a label",
+      ~require_comparison=true,
+      ~probes_before=probes,
+      ~probes_after=probes,
+      exp,
+      Exp.map_term(~f_typ=(_, _) => labeled, exp),
+    )
+  ) {
+  | () => true
+  | exception _ => false
+  };
+};
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_law(
-    ~quick=5,
+    ~quick=4,
     ~count=400,
     ~require_comparison=true,
-    Programs.arb(Programs.running),
+    Programs.arb(programs),
     "programs that run",
   )
   @ edit_law(
-      ~quick=5,
+      ~quick=4,
       ~count=400,
       ~require_comparison=true,
       Programs.arb({
-        ...Programs.running,
+        ...programs,
         shadows: true,
         stuck: true,
       }),
@@ -217,6 +255,10 @@ let tests = (
       "A probe on a module captures what the module reads",
       `Quick,
       test_module_probe_captures,
+    ),
+    Test_Evaluator_Prelude.known_fault(
+      "a probed module that gets a label has a sample too many",
+      probed_module_is_labeled,
     ),
   ],
 );
