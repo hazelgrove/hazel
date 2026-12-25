@@ -413,7 +413,8 @@ module Update = {
       };
 
       let (_, ed) = Model.get_current_config(model);
-      let* new_ed = CellEditor.Update.update(~settings, a, ed);
+      let* new_ed =
+        CellEditor.Update.update(~settings, ~mode=Editable, a, ed);
       {
         ...model,
         configs:
@@ -536,6 +537,7 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(CellAction(a)),
           ~selection,
+          ~mode=Editable,
           List.nth_exn(model.configs, model.current) |> snd,
         );
       Update.CellAction(a);
@@ -573,6 +575,7 @@ module View = {
           | Some(Selection.Cell(s)) => Some(s)
           | _ => None
           },
+        ~mode=Editable,
         ~locked=false,
         List.nth_exn(model.configs, model.current) |> snd,
       ),
