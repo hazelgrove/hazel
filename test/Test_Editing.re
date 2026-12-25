@@ -7698,7 +7698,10 @@ let long_segment_tests = {
             Parser.segment_cache, Some((text, items)), ~f=() =>
             paste(z, text)
           );
-        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        let closed =
+          Zipper.put_down(pasted)
+          |> Option.value_exn
+          |> Settle.go(~was=pasted, ~root=Exp);
         check_list(count, Zipper.zip(closed));
       },
     ),
@@ -7736,7 +7739,10 @@ let long_segment_tests = {
           Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
             paste(z, text)
           );
-        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        let closed =
+          Zipper.put_down(pasted)
+          |> Option.value_exn
+          |> Settle.go(~was=pasted, ~root=Exp);
         check_list(count, Zipper.zip(closed));
       },
     ),

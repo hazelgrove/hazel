@@ -357,7 +357,7 @@ let typed_between_case = (before, inserted, after) => {
         List.range(0, String.length(after))
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(before ++ after),
+             ~init=type_string(text, before ++ after),
            );
       let z =
         String.to_list(inserted)
@@ -389,7 +389,7 @@ let retyped_case = text =>
     "each character retyped: " ++ text,
     `Quick,
     () => {
-      let typed = type_string(text);
+      let typed = type_string(text, text);
       let segment = Zipper.unselect_and_zip(~erase_buffer=true);
       let read = segment(typed);
       let _: Zipper.t =
@@ -441,7 +441,7 @@ let hole_between_delimiters =
       let delete = times(1, Action.Destruct(Local(Left, ByChar)));
       /* The caret also stops at each hole. */
       let z =
-        type_string("of_alfa_exp  (1 in in 2) end")
+        type_string("a hole in an operand", "of_alfa_exp  (1 in in 2) end")
         |> left(String.length("(1 in in 2) end") + 1)
         |> type_("let x = let y =")
         |> times(1, Action.Move(End))
@@ -476,7 +476,7 @@ let letter_deleted_case = (before, extra, after) => {
         List.range(0, String.length(after))
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(before ++ extra ++ after),
+             ~init=type_string(text, before ++ extra ++ after),
            )
         |> apply(_, Destruct(Local(Left, ByChar)));
       let edited = Zipper.unselect_and_zip(~erase_buffer=true, z);
@@ -498,7 +498,7 @@ let deleted_in_an_unfinished_form =
         List.range(0, String.length(text) - 9)
         |> List.fold_left(
              ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(text),
+             ~init=type_string(text, text),
            )
         |> apply(_, Destruct(Local(Left, ByChar)));
       Alcotest.(check(string))(

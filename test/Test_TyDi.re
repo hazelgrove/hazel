@@ -1436,7 +1436,7 @@ let fast_typing_tests = {
             TyDi.can_offer(z),
           );
           let z_llm =
-            switch (Buffer.go(~ci, Set(LLM("1")), z)) {
+            switch (Buffer.go(~ci, Set(LLM("1")), z, ~root=Exp)) {
             | Ok(z') => z'
             | Error(_) => fail("expected LLM buffer to be set")
             };

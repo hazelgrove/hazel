@@ -871,7 +871,7 @@ let tests = (
                   },
                 tokens,
               ),
-          all_sorts,
+          Sort.all,
         );
       },
     ),
