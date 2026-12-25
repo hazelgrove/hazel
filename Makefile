@@ -24,7 +24,7 @@ deps: install-hooks
 
 # Optional: wasm_of_ocaml, for `dune build @src/web/www/wasm-worker` (the
 # evaluator worker as Wasm, which the page uses with `?wasm` in its URL) and
-# bench/speed. binaryen-bin builds Binaryen into the switch and needs cmake and
+# bench/wasm. binaryen-bin builds Binaryen into the switch and needs cmake and
 # ninja on PATH; --assume-depexts stops opam asking for a system binaryen.
 # binaryen-bin goes first: conf-binaryen looks for wasm-opt, and fails if both
 # are built in the same opam run. If binaryen-bin fails to build, see INSTALL.md

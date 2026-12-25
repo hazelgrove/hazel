@@ -155,24 +155,24 @@ module DirectEncoding: ENCODING = {
   let size_response = (r: response) => size(r);
 };
 
-/* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
- * recursing. The active encoding and the #2368 fix. */
-module MarshalEncoding:
-  ENCODING with type request = string and type response = string = {
-  type request = string;
-  type response = string;
+/* Marshal is iterative, so a deep term survives structured clone (#2368).
+ * Its bytes cross postMessage in a JS string in both directions. A Wasm
+ * OCaml string is a GC array, which structured clone cannot copy. */
+module MarshalEncoding: ENCODING = {
+  type request = Js.t(Js.js_string);
+  type response = Js.t(Js.js_string);
   let encode_request = (req: ClientMessage.t): request =>
-    Marshal.to_string(req, []);
+    Js.bytestring(Marshal.to_string(req, []));
   let decode_request = (w: request): ClientMessage.t =>
-    Marshal.from_string(w, 0);
+    Marshal.from_string(Js.to_bytestring(w), 0);
   let encode_response = (resp: ServerMessage.t): response =>
-    Marshal.to_string(resp, []);
+    Js.bytestring(Marshal.to_string(resp, []));
   let decode_response = (w: response): ServerMessage.t =>
-    Marshal.from_string(w, 0);
+    Marshal.from_string(Js.to_bytestring(w), 0);
   let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Core.Byte_units.of_bytes_int(w##.length);
   let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Core.Byte_units.of_bytes_int(w##.length);
 };
 
 /* Serialize via the derived sexp converters; recurses per AST level, so deep
@@ -351,13 +351,8 @@ let is_latest = (model, request_id) =>
 /* All worker→client messages cross postMessage in the Active encoding
  * (see ENCODING above): posting the live value graph overflows Chrome's
  * structured clone on deep results (#2368). */
-/* Messages cross postMessage as JS strings, not OCaml strings: under
-   js_of_ocaml those coincide, but a wasm_of_ocaml worker's OCaml strings
-   are Wasm GC arrays, which postMessage cannot clone. */
 let post_message = (msg: ServerMessage.t): unit =>
-  Js_of_ocaml.Worker.post_message(
-    Js_of_ocaml.Js.bytestring(Active.encode_response(msg)),
-  );
+  Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
 let post_batch_result = (model, request_id, completed) =>
   if (is_latest(model, request_id)) {
@@ -620,8 +615,5 @@ let install_message_handler = () => {
     });
   };
 
-  Js_of_ocaml.Worker.set_onmessage(
-    (data: Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string)) =>
-    on_request(Js_of_ocaml.Js.to_bytestring(data))
-  );
+  Js_of_ocaml.Worker.set_onmessage(on_request);
 };

@@ -868,6 +868,18 @@ let on_page_leave = (f: unit => unit): unit => {
 };
 
 module QueryParams = {
+  /* Url.Current.get drops flags without an equals sign, such as ?wasm. */
+  let has_param = (name: string): bool =>
+    Js.Optdef.test(Js.Unsafe.global##.location)
+    && Js.to_bool(
+         Js.Unsafe.new_obj(
+           Js.Unsafe.global##._URLSearchParams,
+           [|Js.Unsafe.inject(Dom_html.window##.location##.search)|],
+         )##has(
+           Js.string(name),
+         ),
+       );
+
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
     | Http({ hu_arguments, _ }) => hu_arguments

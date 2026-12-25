@@ -1,14 +1,12 @@
 open Js_of_ocaml;
 open WorkerServer;
 
-/* Worker file name. `?wasm` in the page URL loads the wasm_of_ocaml build
-   of the same worker instead (#1131). */
-let name = () =>
-  Core.String.is_substring(
-    ~substring="wasm",
-    Js.to_string(Dom_html.window##.location##.search),
-  )
-    ? "worker.bc.wasm.js" : "worker.js";
+/* Decide once, before sharing or editing changes the query string. */
+let name =
+  lazy(
+    Util.JsUtil.QueryParams.has_param("wasm")
+      ? "worker.bc.wasm.js" : "worker.js"
+  );
 /* Warm-worker ack timeout. Must exceed a typical eval slice so a busy
  * but healthy worker is not killed mid-slice before it can ACK. */
 let ack_timeout_ms = 5000;
@@ -141,7 +139,7 @@ let with_latest = (request_id, f) =>
 let post_evaluate = (worker, request: Request.t) => {
   let encoded = Active.encode_request(ClientMessage.Evaluate(request));
   EvalMetrics.record_sent(~request, ~encoded);
-  worker##postMessage(Js.bytestring(encoded));
+  worker##postMessage(encoded);
 };
 
 let fail_latest = latest => {
@@ -165,8 +163,7 @@ let setup_worker_message_handler = worker => {
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
-      let encoded = Js.to_bytestring(evt##.data);
-      switch (Active.decode_response(encoded)) {
+      switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
         with_latest(
           request_id,
@@ -189,7 +186,7 @@ let setup_worker_message_handler = worker => {
              * can take tens of ms and must not delay evaluation latency. */
             latest.callbacks.on_result(result.response);
             WorkerMetrics.record_response(result.request_id, msg);
-            EvalMetrics.record_done(~now, ~encoded, result);
+            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
           },
         )
       | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
@@ -198,10 +195,10 @@ let setup_worker_message_handler = worker => {
     });
 };
 
-type worker = Js.t(Worker.worker(Js.t(Js.js_string), Js.t(Js.js_string)));
-
-let init_worker: unit => worker = () => {
-  let worker = Worker.create(name());
+let init_worker
+    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+    () => {
+  let worker = Worker.create(Lazy.force(name));
   setup_worker_message_handler(worker);
   worker;
 };
@@ -210,7 +207,9 @@ let init_worker: unit => worker = () => {
    it on first use if nothing has yet. Not at module init: the test binary
    links this module (via ScratchMode) under node, where Worker doesn't
    exist. */
-let worker_ref: ref(option(worker)) = ref(None);
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
 
 let get_worker = () =>
   switch (worker_ref.contents) {

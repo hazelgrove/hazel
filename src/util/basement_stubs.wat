@@ -4,6 +4,12 @@
 (module
    (type $block (array (mut (ref eq))))
 
+   ;; Core v0.18's bigstring_destroy_stub imports this setter, missing
+   ;; from wasm_of_ocaml 6.5. Hazel never destroys or reallocates a
+   ;; Bigstring. Fail loudly if that changes, even in a dev (no DCE) build.
+   (func (export "caml_ba_set_view")
+      (param (ref eq)) (param (ref extern)) unreachable)
+
    ;; Stdlib_shim.Domain.self_index: there is one domain.
    (func (export "basement_domain_self_index")
       (param (ref eq)) (result (ref eq))

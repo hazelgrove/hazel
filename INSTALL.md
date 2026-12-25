@@ -208,16 +208,27 @@ build just leaves the PR link off), but it's also handy for working with PRs
 
   ```sh
   make deps-wasm
-  dune build @src/web/www/wasm-worker --profile release
+  dune build src @src/web/www/wasm-worker --profile release
   ```
 
   `make deps-wasm` builds Binaryen from source (opam's `binaryen-bin`). If
   that fails (version 119 does not link with GCC 16), put a prebuilt
-  [Binaryen release](https://github.com/WebAssembly/binaryen/releases) on
+  [Binaryen 134](https://github.com/WebAssembly/binaryen/releases/tag/version_134.a) on
   your `PATH` instead and run
   `opam install --assume-depexts wasm_of_ocaml-compiler`. Binaryen has to
   stay on `PATH` when you build, because wasm_of_ocaml runs `wasm-opt` and
   `wasm-merge`.
+
+  Serve `_build/default/src/web/www` as usual and add `?wasm` to the URL.
+  To compare the two evaluators in Node with the same benchmark, run
+
+  ```sh
+  dune build --profile release bench/hazel_bench.bc.js bench/wasm/hazel_bench.bc.wasm.js
+  for bundle in hazel_bench.bc.js wasm/hazel_bench.bc.wasm.js; do
+    node --expose-gc --stack-size=8192 "_build/default/bench/$bundle" \
+      --filter eval-bench --eval-bench bench/eval-bench.hz --reps 5
+  done
+  ```
 
 ## Build and Run Hazel
 

@@ -1,3 +1,7 @@
+(alias
+ (name default)
+ (deps hazel.js worker.js bundled.js))
+
 (rule
  (copy ../main.bc.js hazel.js))
 

@@ -84,7 +84,9 @@ type t = Uuidm.t;
 let with_bits = (~mask: int, ~bits: int, x: int): int =>
   bits lor (x land mask);
 let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
-  if (lo0 < 0 || lo0 >= 1073741824) {
+  /* Check before incrementing: the next int after this one wraps on Wasm. */
+  let max_lo = 0x3fffffff;
+  if (lo0 < 0 || lo0 > max_lo) {
     invalid_arg("Id.minter: ~lo must be in [0, 2^30)");
   };
   if (hi0 < 0 || hi0 >= 268435456) {
@@ -108,13 +110,12 @@ let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
   let suffix = ref("");
   let suffix_of = ref(-1);
   () => {
-    incr(lo);
-    /* 2^30 - 1, not 2^30: wasm_of_ocaml ints are 31 bits, where 2^30
-       wraps negative and this would reset on every call */
-    if (lo^ >= 0x3fffffff) {
+    if (lo^ == max_lo) {
       lo := 0;
       incr(hi);
       suffix_of := (-1);
+    } else {
+      incr(lo);
     };
     let l = lo^;
     let h = hi^;

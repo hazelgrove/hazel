@@ -1,0 +1,15 @@
+; Keep bench/dune usable on older merge bases (bench/perf-compare.sh).
+; As for src/wasmWorker, link the Wasm binary only when asked.
+(rule
+ (alias default)
+ (action (progn)))
+
+(copy_files# ../hazel_bench.re)
+
+(executable
+ (name hazel_bench)
+ (modules hazel_bench)
+ (libraries editorWork haz3lcore yojson js_of_ocaml)
+ (modes wasm)
+ (preprocess
+  (pps js_of_ocaml-ppx)))
