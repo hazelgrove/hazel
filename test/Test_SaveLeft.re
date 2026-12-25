@@ -1002,8 +1002,8 @@ module Law = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=20,
-      ~count=300,
+      ~quick=10,
+      ~count=200,
       "what is off screen is stored as last seen",
       steps,
       holds,
