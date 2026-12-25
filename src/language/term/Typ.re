@@ -880,6 +880,23 @@ let further_in = (~by: int): (t => t) =>
     |> rewrap;
   });
 
+/* Whether [ty] contains a member reference to a signature outside [ty] itself
+   (as opposed to one closed inside a signature within [ty]). */
+let has_free_member_ref = (ty: t): bool => {
+  let found = ref(false);
+  ignore(
+    map_refs_out(
+      ~f=
+        (~out as _, _, ty) => {
+          found := true;
+          ty;
+        },
+      ty,
+    ),
+  );
+  found^;
+};
+
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
@@ -897,80 +914,99 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    /* What becomes of a type depends on nothing but the type, so an object in
-       many places becomes one, in as many. */
-    let visits = TypWalk.visits();
-    let rec go = (ty: t): t =>
-      TypWalk.visit(visits, ty, () =>
-        switch (IdTagged.called(ty)) {
-        | [] => within(ty)
-        | [_, ..._]
+    /* What becomes of a type depends on nothing but the type and, when [s]
+       itself refers to an outer member, how many signatures surround it: so an
+       object in many places becomes one, in as many. */
+    let shifts = has_free_member_ref(s);
+    let visits0 = TypWalk.visits();
+    let visits_at = lazy(visits_by_depth());
+    let shifted = lazy(Hashtbl.create((module Int)));
+    let visits_for = up => up == 0 ? visits0 : Lazy.force(visits_at, up);
+    let s_at = up =>
+      up == 0
+        ? s
+        : Hashtbl.find_or_add(Lazy.force(shifted), up, ~default=() =>
+            further_in(~by=up, s)
+          );
+    let rec at_depth = (~up: int): (t => t) => {
+      let visits = visits_for(up);
+      let s = s_at(up);
+      let rec go = (ty: t): t =>
+        TypWalk.visit(visits, ty, () =>
+          switch (IdTagged.called(ty)) {
+          | [] => within(ty)
+          | [_, ..._]
+              when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
+          | [_, ..._] =>
+            let ty = map_names(~f=go, ty);
+            switch (term_of(ty)) {
+            | Var(y) when TyVar.equal(str, y) =>
+              also_called(IdTagged.called(ty), s)
+            | _ => within(ty)
+            };
+          }
+        )
+      and within = (ty: t): t => {
+        let (term, rewrap) = Annotated.unwrap(ty);
+        switch (term) {
+        | Prod(_)
+        | Sum(_)
+        | Arrow(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | ProdExtension(_)
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_)
+        | Sig(Closed(_))
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-        | [_, ..._] =>
-          let ty = map_names(~f=go, ty);
-          switch (term_of(ty)) {
-          | Var(y) when TyVar.equal(str, y) =>
-            also_called(IdTagged.called(ty), s)
-          | _ => within(ty)
-          };
-        }
-      )
-    and within = (ty: t): t => {
-      let (term, rewrap) = Annotated.unwrap(ty);
-      switch (term) {
-      | Prod(_)
-      | Sum(_)
-      | Arrow(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | ProdExtension(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | Sig(Closed(_))
-          when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-      | Atom(_)
-      | TypeMember(_) => ty
-      | Label(name) => Grammar.Label(name) |> rewrap
-      | Deferral => ty
-      | Unknown(Hole(MultiHole([Typ(ty)]))) =>
-        Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
-      | Unknown(prov) => Unknown(prov) |> rewrap
-      | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
-      | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
-      | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
-      | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
-      | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-      | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
-      | Poly(tp2, ty) =>
-        let (tp2', ty') = avoid_capture(tp2, ty);
-        Poly(tp2', go(ty')) |> rewrap;
-      | TypAbs(tp2, ty) when binder_shadows_x(tp2) =>
-        TypAbs(tp2, ty) |> rewrap
-      | TypAbs(tp2, ty) =>
-        let (tp2', ty') = avoid_capture(tp2, ty);
-        TypAbs(tp2', go(ty')) |> rewrap;
-      | Rec(tp2, ty) when binder_shadows_x(tp2) => Rec(tp2, ty) |> rewrap
-      | Rec(tp2, ty) =>
-        let (tp2', ty') = avoid_capture(tp2, ty);
-        Rec(tp2', go(ty')) |> rewrap;
-      | List(ty) => List(go(ty)) |> rewrap
-      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
-      | Parens(ty) => Parens(go(ty)) |> rewrap
-      | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
-      | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
-      | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-      | ProofOf(e) => ProofOf(e) |> rewrap
-      /* The items bind nothing by name, but a member can be referred to in
-         [s], by where it is, which is further out from in here. */
-      | Sig(items) =>
-        let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(items))))
-        |> rewrap;
-      | DrvQuoteTy(_) => ty
+        | Atom(_)
+        | TypeMember(_) => ty
+        | Label(name) => Grammar.Label(name) |> rewrap
+        | Deferral => ty
+        | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+          Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
+        | Unknown(prov) => Unknown(prov) |> rewrap
+        | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
+        | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
+        | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
+        | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
+        | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
+        | Poly(tp2, ty) when binder_shadows_x(tp2) =>
+          Poly(tp2, ty) |> rewrap
+        | Poly(tp2, ty) =>
+          let (tp2', ty') = avoid_capture(tp2, ty);
+          Poly(tp2', go(ty')) |> rewrap;
+        | TypAbs(tp2, ty) when binder_shadows_x(tp2) =>
+          TypAbs(tp2, ty) |> rewrap
+        | TypAbs(tp2, ty) =>
+          let (tp2', ty') = avoid_capture(tp2, ty);
+          TypAbs(tp2', go(ty')) |> rewrap;
+        | Rec(tp2, ty) when binder_shadows_x(tp2) => Rec(tp2, ty) |> rewrap
+        | Rec(tp2, ty) =>
+          let (tp2', ty') = avoid_capture(tp2, ty);
+          Rec(tp2', go(ty')) |> rewrap;
+        | List(ty) => List(go(ty)) |> rewrap
+        | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+        | Parens(ty) => Parens(go(ty)) |> rewrap
+        | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
+        | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
+        | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
+        | ProofOf(e) => ProofOf(e) |> rewrap
+        /* The items bind nothing by name, but a member can be referred to in
+           [s], by where it is, which is further out from in here. */
+        | Sig(items) =>
+          let inside = shifts ? at_depth(~up=up + 1) : go;
+          Sig(
+            Closed(ClosedSig.map(Sig.map_typ(inside), Sig.closed(items))),
+          )
+          |> rewrap;
+        | DrvQuoteTy(_) => ty
+        };
       };
+      go;
     };
-    go(ty);
+    at_depth(~up=0, ty);
   | None => ty
   };
 };

@@ -534,6 +534,35 @@ let resolved =
     ),
     at_once(
       ~count=looks,
+      ~n=10,
+      "substitution of a signature with member refs, signatures",
+      n =>
+      ignore(
+        Typ.subst(
+          signature_of_type(1, int_ty()),
+          binder,
+          signature(n, var()),
+        ),
+      )
+    ),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "substitution of an outer member ref, signatures",
+      n => {
+        let outer =
+          t(
+            TypeMember({
+              up: 0,
+              root: TypeRoot("T"),
+              path: [],
+            }),
+          );
+        ignore(Typ.subst(outer, binder, signature(n, var())));
+      },
+    ),
+    at_once(
+      ~count=looks,
       ~n=20,
       ~growth=3,
       "names shown, hidden paths among second names",
@@ -790,6 +819,18 @@ let programs = [
          "let f : poly a -> a -> a = typfun a -> fun (x : a) -> x in let y = f@<R%d>(?) in 1",
          n,
        )
+  ),
+  program("a program with nested signatures", n =>
+    "type S0 = { type T = Int; let x : T } in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf(
+           "type S%d = { module A : S%d; module B : S%d; type T = A.T; let x : T }",
+           i,
+           before,
+           before,
+         )
+       )
+    ++ Printf.sprintf("fun (m : S%d) -> 1", n)
   ),
   program("a program with a sum of large types", n =>
     pairs(n)
