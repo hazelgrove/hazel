@@ -4149,7 +4149,10 @@ let lists_all = (side: t, met: t): bool =>
    parameter on.
 
    Binding forms (`poly`, `abs`) meet when their bodies do under a shared
-   binder ([shared_binders]).
+   binder ([shared_binders]). An application with deferred slots is an implicit
+   `abs` over them: `Result(String, _)` is met as `abs d -> Result(String, d)`
+   (TypDeferral.expand, which reducing it to its head does), so with one written
+   out, and with another whose slots are at other places.
 
    What the meet is called, if it is one of the two, is found on the way
    ([met]). A pair assumed to be both, and used so, that turns out to be neither
