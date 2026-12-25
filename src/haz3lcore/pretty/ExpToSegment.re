@@ -3353,7 +3353,8 @@ let negative_pat =
 
 /* A hole's printed pieces, whatever its sort: around the operator the hole
    is made of when it has one (MakeTerm.lone_op: a stranded prefix
-   operator, or an infix one no form reads there), else side by side. */
+   operator, or an infix one no form reads there; or the commas of a list of
+   type binders where none goes, MakeTerm.tpat_term), else side by side. */
 let hole_pieces =
     (
       ~secondary,
@@ -3368,17 +3369,24 @@ let hole_pieces =
   switch (op_lexeme(ann), segs) {
   | (Some(op), [x]) =>
     concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
-  | (Some(op), [l, r]) => l @ [op_tile(rep_id, sort, op)] @ r
+  | (Some(op), [first, ..._ as rest]) =>
+    first
+    @ List.concat(
+        List.map2_exn(
+          PadIds.pad_ids(List.length(rest), ann.ids),
+          rest,
+          ~f=(id, seg) =>
+          [op_tile(id, sort, op)] @ seg
+        ),
+      )
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
      the piece. */
   | (None, [x]) when sort == TPat => [
       mk_form(~secondary, ~sort, Parens, rep_id, [x]),
     ]
-  /* no operator (one has one operand or two: see MakeTerm.lone_op) */
   | (None, _)
-  | (Some(_), [])
-  | (Some(_), [_, _, _, ..._]) =>
+  | (Some(_), []) =>
     join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };

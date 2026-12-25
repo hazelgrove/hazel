@@ -779,6 +779,34 @@ let invalid_input_tests = (
         );
       },
     ),
+    /* Commas between type binders where no form takes a list of them. */
+    test_case("A list of type binders in a hole keeps its commas", `Quick, () =>
+      List.iter(
+        [
+          "type A !!! (a, b) = Int in 1",
+          "type A !!! (a, b, c) = Int in 1",
+          "typfun (B w(a, ?, b, c)) -> y",
+        ],
+        ~f=text => {
+          let commas = String.count(~f=Char.equal(','));
+          check(
+            option(int),
+            "commas of " ++ text,
+            Some(commas(text)),
+            Option.map(reprint(text), ~f=commas),
+          );
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(
+              ~typed=text,
+              Option.value_exn(Typed.read(text)),
+            ),
+          );
+        },
+      )
+    ),
     /* Without the closing paren a space still sets the next keyword off. */
     test_case("A keyword after an unclosed paren keeps its space", `Quick, () =>
       List.iter(
