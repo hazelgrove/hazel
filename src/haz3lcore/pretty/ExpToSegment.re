@@ -62,8 +62,14 @@ module Settings = {
        quantification inserts (ImplicitQuantification); off removes them,
        showing types and terms as written. */
     show_implicit_quantifiers: bool,
+    /* Put `…` for what lies deep in a type that written out is far longer than
+       what is held of it (Typ.cut_to_show). On where a term is shown to
+       somebody. Never on where the segment goes into a program, as with the `…`
+       in it that is another program. */
+    cut_types: bool,
   };
 
+  /* For showing a term. */
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
     secondary: AutoFormat,
     use_literal_lexemes: false,
@@ -83,8 +89,10 @@ module Settings = {
     show_unknown_as_hole: true,
     hole_tiles: false,
     show_implicit_quantifiers: settings.show_implicit_quantifiers,
+    cut_types: true,
   };
 
+  /* For a term that goes into a program. */
   let editable = (~inline) => {
     {
       secondary: AutoFormat,
@@ -101,6 +109,7 @@ module Settings = {
       show_unknown_as_hole: true,
       hole_tiles: false,
       show_implicit_quantifiers: true,
+      cut_types: false,
     };
   };
 };
@@ -4063,6 +4072,15 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+/* The types in a term as the settings have them. Before anything else goes through
+   the term, as all of that does so place by place. */
+let any_with_types_cut = (~settings: Settings.t, any: Any.t): Any.t =>
+  settings.cut_types
+    ? Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any) : any;
+let exp_with_types_cut = (~settings: Settings.t, exp: Exp.t): Exp.t =>
+  settings.cut_types
+    ? Exp.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), exp) : exp;
+
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
@@ -4070,6 +4088,7 @@ let exp_to_segment =
       ? exp : ImplicitQuantification.strip_exp(exp);
   let exp =
     exp
+    |> exp_with_types_cut(~settings)
     |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
@@ -4091,6 +4110,7 @@ let any_to_segment =
       ? any : ImplicitQuantification.strip_any(any);
   let any =
     any
+    |> any_with_types_cut(~settings)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,

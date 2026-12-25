@@ -21,6 +21,7 @@ let prepare =
        );
   let (typ, _) =
     (hides_poly ? ImplicitQuantification.strip_typ(shown) : shown)
+    |> Typ.cut_to_show
     |> Typ.forget_tokens
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
@@ -94,7 +95,10 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, ~ctx?, Typ.as_shown(typ));
-  let against = prepare(~settings, ~ctx?, Typ.as_shown(against));
+  let displayed = ty => Typ.as_displayed(Typ.as_shown(ty));
+  let (typ, against) =
+    Typ.cut_to_compare(displayed(typ), displayed(against));
+  let prepared = prepare(~settings, ~ctx?, typ);
+  let against = prepare(~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

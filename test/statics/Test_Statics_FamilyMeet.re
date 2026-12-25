@@ -175,6 +175,7 @@ let tests = (
           );
         let meet = (a, b) =>
           ConstructorMap.meet(
+            ~size=Fn.id,
             Int.equal,
             (_, _) => fail("met a payload"),
             sum(a),
