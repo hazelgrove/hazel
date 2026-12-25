@@ -630,6 +630,211 @@ let tests = (
       ~with_="2 * x",
       "(fun x:(Int) -> 2 * x)(1) == 2",
     ),
+    test_case(
+      "a refused step keeps itself and later steps and recovers when context fits again",
+      `Quick,
+      () => {
+        let valid_thm =
+          theorem_of("theorem t = forall n : Int -> n + n + 0 == 2 * n in t");
+        let broken_thm =
+          theorem_of("theorem t = forall n : In -> n + n + 0 == 2 * n in t");
+        let calc = (~exp, ~ctx, step) =>
+          StepperBase.Stepper.calculate(
+            ~settings=Calc.OldValue(CoreSettings.on),
+            ~exp,
+            ~ctx,
+            ~ana=Calc.OldValue(Typ.fresh(Atom(Bool))),
+            step,
+          );
+        let mk_alg = (ctx, at, with_, next_step): StepperBase.step_model => {
+          ...StepperBase.init_step,
+          step_kind:
+            AlgebriteStep({
+              at_idx: 0,
+              at_exp: typed_in(ctx, at),
+              with_exp: typed_in(ctx, with_),
+              next_exp: Calc.Pending,
+            }),
+          next_step,
+        };
+        let refl_step: StepperBase.step_model = {
+          ...StepperBase.init_step,
+          step_kind:
+            AxiomStep({
+              name: "reflexivity",
+              at_idx: 0,
+              at_exp: typed_in(valid_thm.ctx, "2 * n == 2 * n"),
+              direction: Direction.Right,
+              equality: "Reflexive(==)",
+              next_exp: Calc.Pending,
+            }),
+        };
+        let proof =
+          mk_alg(
+            valid_thm.ctx,
+            "n + n + 0",
+            "n + n",
+            Some(
+              mk_alg(valid_thm.ctx, "n + n", "2 * n", Some(refl_step)),
+            ),
+          );
+        /* Pass 1: proof is complete with `n : Int`. */
+        let (m1, _, v1) =
+          calc(
+            ~exp=Calc.NewValue(valid_thm.goal),
+            ~ctx=Calc.NewValue(valid_thm.ctx),
+            proof,
+          );
+        check(
+          option(bool),
+          "proven true initially",
+          Some(true),
+          Calc.get_value(v1),
+        );
+        /* Pass 2: editing `Int` to `In` refuses the first step, marks the
+           proof incomplete, and keeps the step and its later steps. */
+        let (m2, last2, v2) =
+          calc(
+            ~exp=Calc.NewValue(broken_thm.goal),
+            ~ctx=Calc.NewValue(broken_thm.ctx),
+            m1,
+          );
+        check(
+          option(bool),
+          "incomplete when type is broken",
+          None,
+          Calc.get_value(v2),
+        );
+        check(
+          string,
+          "stops at the broken step's goal",
+          "n + n + 0 == 2 * n",
+          QCheck_Util.show_core_exp(
+            DHExp.strip_ascriptions(Calc.get_value(last2)),
+          ),
+        );
+        check(
+          bool,
+          "broken step marked invalid",
+          false,
+          m2.step_valid |> Calc.get_saved_exc,
+        );
+        check(
+          bool,
+          "broken step stays an AlgebriteStep",
+          true,
+          switch (m2.step_kind) {
+          | AlgebriteStep(_) => true
+          /* Any other step kind means the step was dropped. */
+          | _ => false
+          },
+        );
+        check(
+          bool,
+          "later steps are kept",
+          true,
+          Option.is_some(m2.next_step),
+        );
+        /* Pass 3: an unchanged pass keeps the broken step invalid (does not
+           reuse stale cached next_exp). */
+        let (m3, _, v3) =
+          calc(
+            ~exp=Calc.OldValue(broken_thm.goal),
+            ~ctx=Calc.OldValue(broken_thm.ctx),
+            m2,
+          );
+        check(
+          option(bool),
+          "still incomplete on unchanged pass",
+          None,
+          Calc.get_value(v3),
+        );
+        check(
+          bool,
+          "still marked invalid on unchanged pass",
+          false,
+          m3.step_valid |> Calc.get_saved_exc,
+        );
+        /* Pass 4: restoring `Int` brings the whole proof back. */
+        let (m4, _, v4) =
+          calc(
+            ~exp=Calc.NewValue(valid_thm.goal),
+            ~ctx=Calc.NewValue(valid_thm.ctx),
+            m3,
+          );
+        check(
+          option(bool),
+          "recovers to proven true",
+          Some(true),
+          Calc.get_value(v4),
+        );
+        check(
+          bool,
+          "step valid again",
+          true,
+          m4.step_valid |> Calc.get_saved_exc,
+        );
+        /* Opening a saved proof whose first algebra step is refused preserves
+           later steps and recovers once the type is provided. */
+        let untyped_thm =
+          theorem_of("theorem t = forall n -> n + n + 0 == 2 * n in t");
+        let saved = StepperBase.Stepper.persist(m1);
+        let (opened, _, v_opened) =
+          calc(
+            ~exp=Calc.NewValue(untyped_thm.goal),
+            ~ctx=Calc.NewValue(untyped_thm.ctx),
+            StepperBase.Stepper.unpersist(saved),
+          );
+        check(
+          option(bool),
+          "saved proof with refused step is incomplete",
+          None,
+          Calc.get_value(v_opened),
+        );
+        check(
+          bool,
+          "saved proof keeps later steps",
+          true,
+          Option.is_some(opened.next_step),
+        );
+        let (_, _, v_fixed) =
+          calc(
+            ~exp=Calc.NewValue(valid_thm.goal),
+            ~ctx=Calc.NewValue(valid_thm.ctx),
+            opened,
+          );
+        check(
+          option(bool),
+          "saved proof recovers when type is added",
+          Some(true),
+          Calc.get_value(v_fixed),
+        );
+        /* Explicitly removing a broken step drops it and its later steps. */
+        let removed =
+          StepperBase.Stepper.update(
+            ~settings=Web.Settings.Model.init,
+            RemoveStep,
+            m2,
+          ).
+            model;
+        check(
+          bool,
+          "removed step becomes MissingStep",
+          true,
+          switch (removed.step_kind) {
+          | MissingStep(_) => true
+          /* Any other step kind means RemoveStep failed. */
+          | _ => false
+          },
+        );
+        check(
+          bool,
+          "removed step drops later steps",
+          true,
+          Option.is_none(removed.next_step),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(rearranged_is_accepted),
     accepted_is_equal("Int", n => Int(Bigint.of_int(n))),
     accepted_is_equal("SInt", n => SInt(n)),

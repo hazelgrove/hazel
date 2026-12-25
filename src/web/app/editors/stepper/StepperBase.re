@@ -29,6 +29,7 @@ and step_model = {
   hidden: Calc.saved(bool),
   proof_validity: Calc.saved(option(bool)),
   editor_info_map: Calc.saved(Statics.Map.t),
+  step_valid: Calc.saved(bool),
 };
 
 let init_step = {
@@ -39,6 +40,7 @@ let init_step = {
   hidden: Calc.Pending,
   proof_validity: Calc.Pending,
   editor_info_map: Calc.Pending,
+  step_valid: Calc.Pending,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -587,6 +589,7 @@ and Stepper: {
     hidden: Calc.Pending,
     proof_validity: Calc.Pending,
     editor_info_map: Calc.Pending,
+    step_valid: Calc.Pending,
   };
 
   let rec persist = (model: model): persistent => {
@@ -605,6 +608,7 @@ and Stepper: {
       hidden: Calc.Pending,
       proof_validity: Calc.Pending,
       editor_info_map: Calc.Pending,
+      step_valid: Calc.Pending,
     };
   };
 
@@ -641,6 +645,7 @@ and Stepper: {
         {
           ...model,
           step_kind: MissingStep(MissingStep.Model.init),
+          next_step: None,
         }
         |> return
       | (StepForward(idx), MissingStep(ms), _) =>
@@ -738,6 +743,7 @@ and Stepper: {
               hidden,
               proof_validity,
               editor_info_map: info_map,
+              step_valid,
             }: step_model,
           )
           : (step_model, Calc.t(Exp.t), Calc.t(option(bool))) => {
@@ -756,30 +762,38 @@ and Stepper: {
         let.calc (editor: CodeSelectable.Model.t) = editor;
         editor.statics.info_map;
       };
-    let (step_kind, hidden, next_expr, inner_validity) =
-      StepKind.calculate(
-        ~settings,
-        ~ctx,
-        ~exp=expr,
-        ~hidden,
-        ~editor,
-        ~info_map,
-        ~ana,
-        step_kind,
-      )
-      |> Option.value_or_thunk(~default=() =>
-           MissingStep(MissingStep.Model.init)
-           |> StepKind.calculate(
-                ~settings,
-                ~ctx,
-                ~exp=expr,
-                ~hidden,
-                ~editor,
-                ~info_map,
-                ~ana,
-              )
-           |> Option.value_exn
-         );
+    let (step_kind, hidden, next_expr, inner_validity, step_valid) =
+      switch (
+        StepKind.calculate(
+          ~settings,
+          ~ctx,
+          ~exp=expr,
+          ~hidden,
+          ~editor,
+          ~info_map,
+          ~ana,
+          step_kind,
+        )
+      ) {
+      | Some((step_kind, hidden, next_expr, inner_validity)) => (
+          step_kind,
+          hidden,
+          next_expr,
+          inner_validity,
+          Calc.set(true, step_valid),
+        )
+      | None => (
+          /* Reset the step's cached calculation so it rechecks on the next
+             pass instead of reusing a stale result, while keeping the step
+             itself and the steps after it so the proof recovers once the
+             goal or context fits again. */
+          StepKind.unpersist(StepKind.persist(step_kind)),
+          hidden |> Calc.set(false),
+          None,
+          Calc.NewValue(None),
+          Calc.set(false, step_valid),
+        )
+      };
     let (next_step, last_expr, next_validity) =
       switch (next_expr) {
       | Some(next_expr) =>
@@ -787,7 +801,13 @@ and Stepper: {
         let (next_step, last_expr, next_validity) =
           calculate(~settings, ~exp=next_expr, ~ctx, ~ana, next_step);
         (Some(next_step), last_expr, next_validity);
-      | None => (None, expr, inner_validity)
+      | None => (
+          /* A MissingStep ends the trace; a step that no longer holds keeps
+             the steps after it so they recover when it holds again. */
+          StepKind.is_missing_step(step_kind) ? None : next_step,
+          expr,
+          inner_validity,
+        )
       };
 
     let proof_validity =
@@ -833,6 +853,7 @@ and Stepper: {
         hidden: hidden |> Calc.save,
         proof_validity: proof_validity |> Calc.save,
         editor_info_map: info_map |> Calc.save,
+        step_valid: step_valid |> Calc.save,
       },
       last_expr,
       proof_validity,
@@ -842,8 +863,10 @@ and Stepper: {
   let rec get_cursor_info =
           (~inject, ~focus: step_focus, model: step_model)
           : Cursor.cursor(step_action) => {
+    let is_invalid_step = model.step_valid == Calc.Calculated(false);
     Cursor.(
       switch (focus, model.step_kind, model.next_step) {
+      | (StepKindFocus(_), _, _) when is_invalid_step => Cursor.empty
       | (StepKindFocus(sk), skm, _) =>
         let+ ci =
           StepKind.get_cursor_info(
@@ -860,6 +883,7 @@ and Stepper: {
             model.editor |> Calc.get_saved_exc(~print="Step editor selection"),
           );
         EditorAction(ci);
+      | (Next(_), _, _) when is_invalid_step => Cursor.empty
       | (Next(a), _, Some(next_step)) =>
         let+ ci =
           get_cursor_info(
@@ -884,6 +908,7 @@ and Stepper: {
             ~undo: option(Ui_effect.t(unit)),
             model: step_model,
           ) => {
+    let is_invalid_step = model.step_valid == Calc.Calculated(false);
     let is_last_step = StepKind.is_missing_step(model.step_kind);
     let is_skipped_step = model.hidden == Calc.Calculated(true);
     let showing_skiped_steps =
@@ -891,6 +916,7 @@ and Stepper: {
     let showing_history = globals.settings.core.evaluation.stepper_history;
     let this_step_shown =
       is_last_step
+      || is_invalid_step
       || showing_history
       && (!is_skipped_step || showing_skiped_steps);
     let current_step =
@@ -898,14 +924,21 @@ and Stepper: {
         [];
       } else {
         let taken_steps =
-          switch (model.step_kind) {
-          | SingleStep(m) => [
-              m.evalobj
-              |> Calc.get_saved_exc(~print="SingleStep")
-              |> EvaluatorStep.get_step_id,
-            ]
-          | AxiomStep(m) => [m.at_exp |> Exp.rep_id]
-          | _ => []
+          if (is_invalid_step) {
+            [];
+          } else {
+            switch (model.step_kind) {
+            | SingleStep(m) => [
+                m.evalobj
+                |> Calc.get_saved_exc(~print="SingleStep")
+                |> EvaluatorStep.get_step_id,
+              ]
+            | AxiomStep(m) => [m.at_exp |> Exp.rep_id]
+            | InductionStep(_)
+            | ForallStep(_)
+            | MissingStep(_)
+            | AlgebriteStep(_) => []
+            };
           };
         let next_steps =
           switch (model.step_kind) {
@@ -1030,35 +1063,65 @@ and Stepper: {
             },
           );
         let justification =
-          StepKind.view_justification(
-            ~globals: Globals.t,
-            ~take_focus=f => take_focus(StepKindFocus(f)),
-            ~hide_stepper,
-            ~inject=a => inject(StepKindAction(a)),
-            ~is_toplevel,
-            ~focus=
-              switch (focus) {
-              | Some(StepKindFocus(sk)) => Some(sk)
-              | _ => None
-              },
-            ~undo,
-            model.step_kind,
-          );
+          if (is_invalid_step) {
+            let label =
+              switch (model.step_kind) {
+              | AlgebriteStep(_) => "algebra"
+              | AxiomStep(m) => m.name
+              | SingleStep(_) => "step"
+              | ForallStep(_) => "Forall Step"
+              | InductionStep(_) => "Induction"
+              | MissingStep(_) => ""
+              };
+            WebUtil.div_c(
+              "stepper-controls",
+              [
+                WebUtil.Node.span(
+                  ~attrs=[WebUtil.Attr.class_("step-invalid")],
+                  [WebUtil.Node.text(label ++ " (no longer holds)")],
+                ),
+                Widgets.button(
+                  Icons.trash,
+                  _ => inject(RemoveStep),
+                  ~tooltip="Remove step",
+                ),
+              ],
+            );
+          } else {
+            StepKind.view_justification(
+              ~globals: Globals.t,
+              ~take_focus=f => take_focus(StepKindFocus(f)),
+              ~hide_stepper,
+              ~inject=a => inject(StepKindAction(a)),
+              ~is_toplevel,
+              ~focus=
+                switch (focus) {
+                | Some(StepKindFocus(sk)) => Some(sk)
+                | _ => None
+                },
+              ~undo,
+              model.step_kind,
+            );
+          };
         let step_content =
-          StepKind.view_content(
-            ~globals,
-            ~take_focus=f => take_focus(StepKindFocus(f)),
-            ~hide_stepper,
-            ~inject=a => inject(StepKindAction(a)),
-            ~focus=
-              switch (focus) {
-              | Some(StepKindFocus(sk)) => Some(sk)
-              | _ => None
-              },
-            ~is_toplevel,
-            ~undo,
-            model.step_kind,
-          );
+          if (is_invalid_step) {
+            [];
+          } else {
+            StepKind.view_content(
+              ~globals,
+              ~take_focus=f => take_focus(StepKindFocus(f)),
+              ~hide_stepper,
+              ~inject=a => inject(StepKindAction(a)),
+              ~focus=
+                switch (focus) {
+                | Some(StepKindFocus(sk)) => Some(sk)
+                | _ => None
+                },
+              ~is_toplevel,
+              ~undo,
+              model.step_kind,
+            );
+          };
         WebUtil.[
           Node.div(
             ~attrs=
@@ -1079,29 +1142,33 @@ and Stepper: {
         ];
       };
     let next_step =
-      Option.map(
-        ~f=
-          view_step(
-            ~globals,
-            ~is_toplevel,
-            ~take_focus=f => take_focus(Next(f)),
-            ~hide_stepper,
-            ~inject=x => inject(NextStep(x)),
-            ~focus=
-              switch (focus) {
-              | Some(Next(s)) => Some(s)
-              | _ => None
-              },
-            ~undo=
-              if (model.hidden |> Calc.get_saved_exc(~print="hidden")) {
-                undo;
-              } else {
-                Some(inject(RemoveStep));
-              },
-          ),
-        model.next_step,
-      )
-      |> Option.value(~default=[]);
+      if (is_invalid_step) {
+        [];
+      } else {
+        Option.map(
+          ~f=
+            view_step(
+              ~globals,
+              ~is_toplevel,
+              ~take_focus=f => take_focus(Next(f)),
+              ~hide_stepper,
+              ~inject=x => inject(NextStep(x)),
+              ~focus=
+                switch (focus) {
+                | Some(Next(s)) => Some(s)
+                | _ => None
+                },
+              ~undo=
+                if (model.hidden |> Calc.get_saved_exc(~print="hidden")) {
+                  undo;
+                } else {
+                  Some(inject(RemoveStep));
+                },
+            ),
+          model.next_step,
+        )
+        |> Option.value(~default=[]);
+      };
     current_step @ next_step;
   };
 

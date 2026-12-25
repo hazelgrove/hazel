@@ -70,6 +70,7 @@ let mk_test_step =
   hidden: Calc.Pending,
   proof_validity: Calc.Pending,
   editor_info_map: Calc.Pending,
+  step_valid: Calc.Pending,
 };
 
 // Helper constructors for InductionCase

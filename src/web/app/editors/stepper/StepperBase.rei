@@ -14,6 +14,7 @@ and step_model = {
   hidden: Util.Calc.saved(bool),
   proof_validity: Util.Calc.saved(option(bool)),
   editor_info_map: Util.Calc.saved(Language.Statics.Map.t),
+  step_valid: Util.Calc.saved(bool),
 };
 let init_step: step_model;
 type persistent_step_kind =

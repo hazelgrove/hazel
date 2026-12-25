@@ -371,3 +371,7 @@
 .step-placeholder {
   background-color: var(--test-panel-bkg)
 }
+
+.step-invalid {
+  color: var(--text-error);
+}
