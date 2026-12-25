@@ -243,8 +243,8 @@ let suggest_form =
       Lazy.force(ty_map),
       delims,
     );
-  switch (sort) {
-  | Exp =>
+  switch (ci) {
+  | InfoExp(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -254,7 +254,7 @@ let suggest_form =
           },
       filtered,
     )
-  | Pat =>
+  | InfoPat(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -264,7 +264,32 @@ let suggest_form =
           },
       filtered,
     )
-  | _ =>
+  | InfoTyp({ expects, _ }) =>
+    let typ_delims =
+      switch (expects) {
+      | ConstructorExpected(_)
+      | VariantExpected(_) => []
+      | TypeExpected
+      | ProductExpected =>
+        List.filter(delims, ~f=d =>
+          !String.equal(d, "abs" ++ leading_expander)
+        )
+      | AnyKindExpected => delims
+      };
+    typ_delims
+    |> List.map(~f=content =>
+         TyDiSuggestion.{
+           content,
+           strategy: Typ(NewForm),
+         }
+       );
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     delims
     |> List.map(~f=content =>
          TyDiSuggestion.{

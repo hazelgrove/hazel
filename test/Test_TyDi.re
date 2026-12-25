@@ -636,6 +636,26 @@ let type_tests = (
       ~code="type Shape = + Opti¦",
       ~expect=None,
     ),
+    tydi_test(
+      ~name="No base type is offered as a constructor's name",
+      ~code="type Shape = + In¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="No type keyword is offered as a constructor's name",
+      ~code="type Shape = + ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is not offered where a proper type is expected",
+      ~code="let x : ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is offered where any kind fits",
+      ~code="type Alias = ab¦",
+      ~expect=Some("s "),
+    ),
   ],
 );
 
