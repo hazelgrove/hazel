@@ -487,6 +487,11 @@ let tests = (
               "",
               "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
             ),
+            /* A proposition in the proposition */
+            (
+              "",
+              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+            ),
             (
               "",
               "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
