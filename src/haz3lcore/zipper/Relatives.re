@@ -68,15 +68,32 @@ let parent =
  * of the last tile to the left, which determines what sort
  * should come next - the same logic used by Segment.remold.
  * As there, a tile that no sort has a form for has no say:
- * the `rec` of `1 : ^w^ rec t -> t` is a type's. */
-let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t =>
-  List.rev(pre)
-  |> List.find_map(~f=p =>
-       Piece.is_tile(p)
-       |> Option.filter(~f=t => !Segment.is_unmolded(t))
-       |> Option.map(~f=t => snd(Tile.nibs(t)).sort)
-     )
-  |> Option.value_or_thunk(~default=() => Ancestors.sort(root, ancestors));
+ * the `rec` of `1 : ^w^ rec t -> t` is a type's. But an item
+ * of a module or a signature that starts with one is an
+ * expression, as it is with the missing operand written: the
+ * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`. */
+let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
+  let rec go = (~passed, before: Segment.t): Sort.t =>
+    switch (before) {
+    | [Tile(t), ...before] when Segment.is_unmolded(t) =>
+      go(~passed=true, before)
+    | [Grout(_) | Secondary(_) | Projector(_), ...before] =>
+      go(~passed, before)
+    | [Tile(_), ..._]
+    | [] =>
+      let sort =
+        switch (before) {
+        | [Tile(t), ..._] => snd(Tile.nibs(t)).sort
+        | _ => Ancestors.sort(root, ancestors)
+        };
+      switch (sort) {
+      | Mod
+      | Sig when passed => Exp
+      | _ => sort
+      };
+    };
+  go(~passed=false, List.rev(pre));
+};
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),

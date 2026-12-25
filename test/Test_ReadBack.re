@@ -445,6 +445,8 @@ let invalid_input_tests = (
             ("fun (a !!! = _) -> 1", "fun (a !!! ? = _) -> 1"),
             ("fun (a + = _) -> 1", "fun (a + ? = _) -> 1"),
             ("1 : !!! (poly y -> Int)", "1 : ? !!! (poly y -> Int)"),
+            ("{ !!! type e = ?; 1 }", "{ ? !!! type e = ?; 1 }"),
+            ("1 : { let x; !!! let y }", "1 : { let x; ? !!! let y }"),
           ],
           ~f=((implicit, written)) =>
           check(
