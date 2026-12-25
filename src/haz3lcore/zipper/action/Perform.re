@@ -588,12 +588,7 @@ let rec go =
        )
     |> return(Cant_move)
   | Unselect(Some(d)) => Ok(Move.pre_unselect(Local(d, ByChar), z))
-  | Unselect(None) =>
-    /* at the selection's end, which may be inside a token */
-    Ok(
-      Selection.is_empty(z.selection)
-        ? z : Move.pre_unselect(Line(Right), z),
-    )
+  | Unselect(None) => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>

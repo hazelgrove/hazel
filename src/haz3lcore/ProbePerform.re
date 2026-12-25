@@ -721,8 +721,7 @@ let toggle_target =
       syntax.term_data,
       syntax.measured,
     )
-    /* at the selection's end, which may be inside a token */
-    |> Option.map(~f=id => (id, Move.pre_unselect(Line(Right), z)))
+    |> Option.map(~f=id => (id, Move.unselect_at_focus(z)))
   };
 
 let go =

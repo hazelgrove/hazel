@@ -238,8 +238,7 @@ let destroy_line_selection = (z: t, ~root): t =>
  * by token, stopping at a multiline comment that ends on this row, then
  * delete that comment's part of the row, keeping its closing delimiter. */
 let delete_to_line_start = (z: t, ~root): option(t) => {
-  let z =
-    Selection.is_empty(z.selection) ? z : Move.pre_unselect(Line(Left), z);
+  let z = Move.unselect_at_focus(z);
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
