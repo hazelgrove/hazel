@@ -1,0 +1,86 @@
+From 91aa60bf1f763b89c6f862a8d8f00a5eac9f3127 Mon Sep 17 00:00:00 2001
+From: Cyrus Omar <cyology@gmail.com>
+Date: Fri, 25 Dec 2026 01:37:02 +0000
+Subject: [PATCH 2/2] Dropping a selection that ends inside a word leaves the
+ caret there
+
+After selecting part of a word to the right, Escape or a probe left the caret at an
+offset that the token to its right may not have, and the next letter raised
+Invalid_argument Grapheme.insert_nth.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/haz3lcore/ProbePerform.re          |  3 ++-
+ src/haz3lcore/zipper/action/Perform.re |  7 ++++++-
+ test/Test_Editing.re                   | 23 +++++++++++++++++++++++
+ 3 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/src/haz3lcore/ProbePerform.re b/src/haz3lcore/ProbePerform.re
+index a518c79982..cd93b17dc0 100644
+--- a/src/haz3lcore/ProbePerform.re
++++ b/src/haz3lcore/ProbePerform.re
+@@ -721,7 +721,8 @@ let toggle_target =
+       syntax.term_data,
+       syntax.measured,
+     )
+-    |> Option.map(~f=id => (id, Zipper.unselect(z)))
++    /* at the selection's end, which may be inside a token */
++    |> Option.map(~f=id => (id, Move.pre_unselect(Line(Right), z)))
+   };
+ 
+ let go =
+diff --git a/src/haz3lcore/zipper/action/Perform.re b/src/haz3lcore/zipper/action/Perform.re
+index f50639378f..2d6ba00206 100644
+--- a/src/haz3lcore/zipper/action/Perform.re
++++ b/src/haz3lcore/zipper/action/Perform.re
+@@ -588,7 +588,12 @@ let rec go =
+        )
+     |> return(Cant_move)
+   | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
+-  | Unselect(None) => Ok(Zipper.unselect(z))
++  | Unselect(None) =>
++    /* at the selection's end, which may be inside a token */
++    Ok(
++      Selection.is_empty(z.selection)
++        ? z : Move.pre_unselect(Line(Right), z),
++    )
+   | Select(Resize(Local(d, ByToken))) =>
+     Select.local(d, z) |> return(Cant_select)
+   | Select(Resize(Local(d, ByChar))) =>
+diff --git a/test/Test_Editing.re b/test/Test_Editing.re
+index c1049c35e0..85e0dc04ef 100644
+--- a/test/Test_Editing.re
++++ b/test/Test_Editing.re
+@@ -5235,6 +5235,29 @@ let char_selection_tests = [
+       check(Alcotest.int, "no incomplete tiles", 0, List.length(inc));
+     },
+   ),
++  test(
++    ~name="Unselect inside a word, then type",
++    ~acts=
++      mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect(None), Insert("7")],
++    ~goal={|let ab7¦x = 1 in 2|},
++  ),
++  test_case(
++    "Probe with a selection that ends inside a word, then type",
++    `Quick,
++    () => {
++      let z =
++        perform(
++          mk_zipper({|let a§b¦x = 1 in 2|}),
++          [Probe(ToggleManual), Insert("7")],
++        );
++      check(
++        string,
++        "typed at the selection's end",
++        "let ab7x = 1 in 2",
++        Printer.of_segment(Zipper.unselect_and_zip(z)),
++      );
++    },
++  ),
+ ];
+ 
+ /* Paste over a selection (#2707). A paste replaces exactly the selected
+-- 
+2.56.1
+

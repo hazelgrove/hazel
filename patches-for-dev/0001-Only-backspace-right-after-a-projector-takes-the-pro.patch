@@ -1,0 +1,66 @@
+From fac2c41faa3a8a70b1574b2062f0995c6ae9916b Mon Sep 17 00:00:00 2001
+From: Cyrus Omar <cyology@gmail.com>
+Date: Fri, 25 Dec 2026 01:37:02 +0000
+Subject: [PATCH 1/2] Only backspace right after a projector takes the
+ projector away
+
+Cutting a selection that begins right after a projector removed the projector and
+left the selection, or raised Failure split_kids. Delete there did the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/haz3lcore/zipper/action/Destruct.re |  7 ++++++-
+ test/Test_Editing.re                    | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/src/haz3lcore/zipper/action/Destruct.re b/src/haz3lcore/zipper/action/Destruct.re
+index c5f9166983..03ff4d7866 100644
+--- a/src/haz3lcore/zipper/action/Destruct.re
++++ b/src/haz3lcore/zipper/action/Destruct.re
+@@ -278,7 +278,12 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
+ let go_local =
+     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
+   Grout.suppressed_space := None;
+-  switch (Triggers.destruct(z)) {
++  /* a projector is taken away by backspace right after it, not by deleting
++     what is selected or what comes next */
++  let stripped =
++    d == Left && Selection.is_empty(z.selection)
++      ? Triggers.destruct(z) : None;
++  switch (stripped) {
+   | Some(z) => Some(z)
+   | None =>
+     switch (chunk) {
+diff --git a/test/Test_Editing.re b/test/Test_Editing.re
+index 4c4ef45553..c1049c35e0 100644
+--- a/test/Test_Editing.re
++++ b/test/Test_Editing.re
+@@ -7532,6 +7532,25 @@ let fold_tests = [
+       check(bool, "folded", true, has_fold(perform(z, [fold])));
+     },
+   ),
++  test_case(
++    "Only backspace right after a fold takes the fold away",
++    `Quick,
++    () => {
++      let folded =
++        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
++      let cut = Action.Destruct(Local(Right, ByChar));
++      let left = Action.Select(Resize(Local(Left, ByChar)));
++      let folds = (name, expected, acts) =>
++        check(bool, name, expected, has_fold(perform(folded, acts)));
++      folds("cut from its edge", true, [left, left, left, left, cut]);
++      folds("delete at its edge", true, mv_l(4) @ [cut]);
++      folds(
++        "backspace at its edge",
++        false,
++        mv_l(4) @ [Destruct(Local(Left, ByChar))],
++      );
++    },
++  ),
+ ];
+ let tests = [
+   ("Editing.Fold", fold_tests),
+-- 
+2.56.1
+
