@@ -53,7 +53,9 @@ module ServerMessage: {
     | Ack(ack)
     | Stream(stream)
     | Result(result)
-    | Coverage(string);
+    | Coverage(string)
+    /* The handler is installed. The page can now elaborate for this worker. */
+    | Ready(int);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type encoding =

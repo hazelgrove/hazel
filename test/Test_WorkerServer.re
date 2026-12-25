@@ -680,6 +680,10 @@ module Loop = {
       posted := [];
       messages;
     };
+    switch (take_posted()) {
+    | [Ready(max)] => check(int, "advertised evaluator limit", Int.max_value, max)
+    | _ => fail("expected a single Ready after handler installation")
+    };
     Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
   };
 
@@ -742,6 +746,7 @@ module Loop = {
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
   switch (msg) {
+  | Ready(_) => fail("second Ready")
   | Ack({ request_id }) => Some(Printf.sprintf("ack %d", request_id))
   | Stream({ request_id, _ }) =>
     Some(Printf.sprintf("stream %d", request_id))
@@ -821,6 +826,7 @@ let streamed = (batch): list((int, string)) =>
             | WorkerServer.ServerMessage.Stream({ key, _ }) =>
               Some((Float.to_int(Loop.now^), key))
             | Result(_) => Some((Float.to_int(Loop.now^), "result"))
+            | Ready(_) => fail("second Ready")
             | Ack(_)
             | Coverage(_) => None
             }

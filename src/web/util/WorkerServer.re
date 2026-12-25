@@ -75,7 +75,9 @@ module ServerMessage = {
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
      * CoverageHook. */
-    | Coverage(string);
+    | Coverage(string)
+    /* The handler is installed. The page can now elaborate for this worker. */
+    | Ready(int);
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
@@ -161,8 +163,44 @@ module DirectEncoding: ENCODING = {
 module MarshalEncoding: ENCODING = {
   type request = Js.t(Js.js_string);
   type response = Js.t(Js.js_string);
-  let encode_request = (req: ClientMessage.t): request =>
+  /* JS Zarith represents small Int/Nat values as OCaml ints. A number
+     between the two engines' limits would be marshalled as an immediate
+     and truncated on input. Give only those numbers Zarith's BigInt
+     representation (_z). All other ints on this wire fit the evaluator,
+     and double arrays (including FloatUtil.t) are already portable.
+
+     Only a JS page with a narrower worker needs this. Copy the graph for
+     Marshal, preserving sharing and cycles including the previous cache.
+     Map.forEach visits newly added keys, so no recursion on deep terms. */
+  let for_narrow_worker =
+    Js.Unsafe.pure_js_expr(
+      {|(function (root, max) {
+          var copies = new Map();
+          function copy(v) {
+            if (typeof v === 'number' && (v > max || v < -max - 1))
+              return BigInt(v);
+            if (!Array.isArray(v) || v[0] === 254) return v;
+            if (!copies.has(v)) copies.set(v, v.slice());
+            return copies.get(v);
+          }
+          var result = copy(root);
+          copies.forEach(function (dst, src) {
+            for (var i = 1; i < src.length; i++) dst[i] = copy(src[i]);
+          });
+          return result;
+        })|},
+    );
+  let encode_request = (req: ClientMessage.t): request => {
+    let max = Language.SInt.max_value();
+    let req =
+      max == Int.max_value
+        ? req
+        : Js.Unsafe.fun_call(
+            for_narrow_worker,
+            [|Js.Unsafe.inject(req), Js.Unsafe.inject(max)|],
+          );
     Js.bytestring(Marshal.to_string(req, []));
+  };
   let decode_request = (w: request): ClientMessage.t =>
     Marshal.from_string(Js.to_bytestring(w), 0);
   let encode_response = (resp: ServerMessage.t): response =>
@@ -616,4 +654,5 @@ let install_message_handler = () => {
   };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);
+  post_message(Ready(Language.SInt.max_value()));
 };

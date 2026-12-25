@@ -164,6 +164,7 @@ let setup_worker_message_handler = worker => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
+      | ServerMessage.Ready(max) => Language.SInt.set_max_value(max)
       | ServerMessage.Ack({ request_id }) =>
         with_latest(
           request_id,

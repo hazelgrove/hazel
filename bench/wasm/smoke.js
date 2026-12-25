@@ -5,10 +5,12 @@ const { isMainThread, Worker, parentPort } = require("node:worker_threads");
 if (isMainThread) {
   const client = require("../../_build/default/bench/wasm/smoke.bc.js");
   const worker = new Worker(__filename);
+  let ready = false;
   const deadline = setTimeout(() => { throw Error("No worker result"); }, 30000);
   worker.on("message", (message) => {
-    if (message === "ready") {
-      worker.postMessage(client.request);
+    if (!ready) {
+      ready = true;
+      worker.postMessage(client.request(message));
     } else if (client.check(message)) {
       clearTimeout(deadline);
       console.log("Wasm worker evaluated 6 * 7 to 42");
@@ -21,7 +23,6 @@ if (isMainThread) {
     get: () => null,
     set(handler) {
       parentPort.on("message", data => handler({ data }));
-      postMessage("ready");
     },
   });
   require("../../_build/default/src/web/www/worker.bc.wasm.js");
