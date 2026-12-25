@@ -751,7 +751,7 @@ body.sample-resizing * {
   background-color: var(--live-env-bkg);
 }
 
-/* below-line drawer stripe; negative margin + padding align it flush to the cell edges */
+/* below-line drawer stripe */
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
@@ -771,6 +771,13 @@ body.sample-resizing * {
    * that a card takes (below) */
   max-height: calc(15 * var(--row-height-px) + 3px);
   overflow: hidden auto;
+}
+
+/* Negative margin + padding take the stripe back over the editor's gutter
+ * (cell.css), flush to the cell's edge */
+.code-editor.with-gutter .below-wrapper {
+  margin-left: -1em;
+  padding-left: 1em;
 }
 
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
@@ -960,12 +967,6 @@ body.sample-resizing * {
 
 .below-wrapper .rich-drawer .rich-drawer-close:hover {
   color: var(--text-error);
-}
-
-/* The stripe reaches back over the editor's gutter (cell.css) */
-.code-editor.with-gutter .below-wrapper {
-  margin-left: -1em;
-  padding-left: 1em;
 }
 
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so
