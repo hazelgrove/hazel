@@ -5172,15 +5172,22 @@ let finish =
         )
       };
     };
-  let remold = heeding_grout(remold_printed(sort_of_any(any)));
+  let sort = sort_of_any(any);
   if (Id.Map.is_empty(masks)) {
     /* An operator that does not fit where it stands, such as one that is a
-       whole term, needs grout for MakeTerm to read it. */
-    (has_pieces(any) ? remold(seg) : seg)
-    |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()));
+       whole term, needs grout for MakeTerm to read it. Run regrout inside
+       heeding_grout so printed (concave, convex) grout pairs in a hole
+       holding an empty hole or unknown type are not cancelled out. */
+    heeding_grout(
+      seg =>
+        (has_pieces(any) ? remold_printed(sort, seg) : seg)
+        |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+      seg,
+    );
   } else {
     /* CanonicalCompletion reads such a text, and adds that itself. */
-    remold(
+    heeding_grout(
+      remold_printed(sort),
       seg,
     );
   };

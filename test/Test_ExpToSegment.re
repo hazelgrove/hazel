@@ -3729,6 +3729,26 @@ let operator_hole_operand_tests = {
     "ExpToSegment: operator hole operands",
     [
       prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "empty hole piece beside another piece",
+        "1 ⧖?",
+        hole([Exp(int(1)), Exp(Exp.fresh(EmptyHole))]),
+      ),
+      prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "internal unknown type piece beside another piece",
+        "():(() ⧖?)",
+        Exp.fresh(
+          Asc(
+            unit,
+            typ_hole([
+              Typ(Typ.fresh(Prod([]))),
+              Typ(Typ.fresh(Unknown(Internal))),
+            ]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
         "if operand",
         "(if () then ? else ()) ⧖()",
         hole([
