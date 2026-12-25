@@ -27,19 +27,17 @@ let cell = (code: string): Web.CellEditor.Model.t =>
        ~queue_worker=None,
      );
 
-let rec count_line_numbers = (node: H.t): int =>
-  switch (node) {
-  | Text(_)
-  | Widget => 0
-  | Element({ children, _ }) =>
-    (H.has_class(node, ~cls="has-line-numbers") ? 1 : 0)
-    + List.sum((module Int), children, ~f=count_line_numbers)
-  };
+let html = List.map(~f=H.unsafe_convert_exn);
 
-let has_line_numbers = (node: H.t): bool => count_line_numbers(node) > 0;
+let select = (selector, nodes) =>
+  List.concat_map(nodes, ~f=H.select(~selector));
 
-let shown = (nodes: list(Virtual_dom.Vdom.Node.t)): bool =>
-  List.exists(nodes, ~f=n => has_line_numbers(H.unsafe_convert_exn(n)));
+let renders = (selector, nodes) => !List.is_empty(select(selector, nodes));
+
+let count_line_numbers = nodes =>
+  List.length(select(".has-line-numbers", nodes));
+
+let shown = nodes => renders(".has-line-numbers", html(nodes));
 
 let cell_view = (~line_numbers, ~lines=?, code) =>
   Web.CellEditor.View.view(
@@ -96,16 +94,6 @@ let configuration = () => {
 /* A derivation's conclusion is a judgment in the tree, not a program, so it
    is the one cell that opts out; the other cells in the same exercise (the
    prelude and setup) still follow the setting. */
-let rec concl_has_line_numbers = (node: H.t): bool =>
-  switch (node) {
-  | Text(_)
-  | Widget => false
-  | Element({ children, _ }) =>
-    H.has_class(node, ~cls="deduction-concl")
-      ? has_line_numbers(node)
-      : List.exists(children, ~f=concl_has_line_numbers)
-  };
-
 let derivation_conclusion = () => {
   let spec = Web.DerivationExercise.blank_spec(~title="t", ~module_name="M");
   let model =
@@ -123,44 +111,24 @@ let derivation_conclusion = () => {
       ~selection=None,
       model,
     );
-  let nodes = List.map(view, ~f=H.unsafe_convert_exn);
+  let nodes = html(view);
   check(
     bool,
     "the exercise's other cells show line numbers",
     true,
-    List.exists(nodes, ~f=has_line_numbers),
+    renders(".has-line-numbers", nodes),
   );
   check(
     bool,
     "but the conclusion does not",
     false,
-    List.exists(nodes, ~f=concl_has_line_numbers),
+    renders(".deduction-concl .has-line-numbers", nodes),
   );
 };
 
 /* Theorem exercises render three program cells (prelude, lemmas, theorem)
    without passing ~lines, plus result/proof editors inside the footer that
    use CodeEditable/CodeSelectable directly and must not show line numbers. */
-let rec footer_has_line_numbers = (node: H.t): bool =>
-  switch (node) {
-  | Text(_)
-  | Widget => false
-  | Element({ children, _ }) =>
-    H.has_class(node, ~cls="theorems")
-    || H.has_class(node, ~cls="cell-result")
-      ? has_line_numbers(node)
-      : List.exists(children, ~f=footer_has_line_numbers)
-  };
-
-let rec has_class_in_tree = (cls: string, node: H.t): bool =>
-  switch (node) {
-  | Text(_)
-  | Widget => false
-  | Element({ children, _ }) =>
-    H.has_class(node, ~cls)
-    || List.exists(children, ~f=has_class_in_tree(cls))
-  };
-
 let theorem_exercise = () => {
   let base =
     Web.TheoremExercise.blank_spec(~title="t", ~module_name="M")
@@ -182,32 +150,33 @@ let theorem_exercise = () => {
       ~selection=None,
       model,
     )
-    |> List.map(~f=H.unsafe_convert_exn);
+    |> html;
   let on = render(true);
   let off = render(false);
   check(
     int,
     "all three program cells show line numbers when the setting is on",
     3,
-    List.sum((module Int), on, ~f=count_line_numbers),
+    count_line_numbers(on),
   );
   check(
     bool,
     "theorem proof footer is rendered",
     true,
-    List.exists(on, ~f=has_class_in_tree("theorems")),
+    renders(".theorems", on),
   );
   check(
     bool,
     "result and theorem proof footers do not show line numbers",
     false,
-    List.exists(on, ~f=footer_has_line_numbers),
+    renders(".theorems .has-line-numbers", on)
+    || renders(".cell-result .has-line-numbers", on),
   );
   check(
     int,
     "no cells show line numbers when the setting is off",
     0,
-    List.sum((module Int), off, ~f=count_line_numbers),
+    count_line_numbers(off),
   );
 };
 
@@ -222,18 +191,18 @@ let explain_this_snippets = () => {
       ~inject=_ => Ui_effect.Ignore,
       "```hazel\n1 + 2\n```",
     );
-  let md_nodes = List.map(md_nodes, ~f=H.unsafe_convert_exn);
+  let md_nodes = html(md_nodes);
   check(
     bool,
     "fenced hazel markdown block renders a cell editor",
     true,
-    List.exists(md_nodes, ~f=has_class_in_tree("code-editor")),
+    renders(".code-editor", md_nodes),
   );
   check(
     bool,
     "fenced hazel markdown block does not show line numbers",
     false,
-    List.exists(md_nodes, ~f=has_line_numbers),
+    renders(".has-line-numbers", md_nodes),
   );
   let exp = Option.value_exn(Haz3lcore.Parser.to_term("f(1)", ~root=Exp));
   let (info_map, _) =
@@ -251,20 +220,22 @@ let explain_this_snippets = () => {
       {
         cursor,
         deduction: None,
+        indicated: None,
       },
     )
-    |> H.unsafe_convert_exn;
+    |> List.return
+    |> html;
   check(
     bool,
     "ExplainThis sidebar renders example cells",
     true,
-    has_class_in_tree("example", sidebar),
+    renders(".example", sidebar),
   );
   check(
     bool,
     "ExplainThis sidebar examples do not show line numbers",
     false,
-    has_line_numbers(sidebar),
+    renders(".has-line-numbers", sidebar),
   );
 };
 
