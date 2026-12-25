@@ -49,6 +49,19 @@ let type_chain = (n: int): string =>
   )
   ++ Printf.sprintf("v%d", n - 1);
 
+/* module M0 = { let a = 1000 } in module M1 = { let a = M0.a + 1001 } in
+   ... M{n-1}.a */
+let module_chain = (n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "module M%d = { let a = %s%s } in\n",
+      i,
+      i == 0 ? "" : Printf.sprintf("M%d.a + ", i - 1),
+      lit(i),
+    )
+  )
+  ++ Printf.sprintf("M%d.a", n - 1);
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -56,6 +69,18 @@ let sum_type = (n: int): string =>
   ++ " in\nlet f = fun t : T ->\ncase t\n"
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
+
+/* let x = (0, 0) in case x | (1000, 0) => 0 | (1001, 0) => 0 | (1002, ?) => 0
+   | (1003, 0) => 0 ... | _ => 0 end
+   3n rules, every third with a hole. Whether a rule is redundant does not
+   depend on those before it with a hole, and is to be asked of all of them at
+   once: of each on its own, work would grow as n^2 (#3419). */
+let rules_with_holes = (n: int): string =>
+  "let x = (0, 0) in\ncase x\n"
+  ++ repeat(3 * n, i =>
+       Printf.sprintf("| (%s, %s) => 0\n", lit(i), i mod 3 == 2 ? "?" : "0")
+     )
+  ++ "| _ => 0\nend";
 
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
@@ -76,6 +101,16 @@ let sum_type_values = (n: int): string =>
        List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
      )
   ++ "] in\nxs";
+
+/* type O(t) = + N + S(t) in let x : O((a=Int, b=Bool)) = S((1, true)) in
+   if 1000 == 0 then x else if 1001 == 0 then x ... else S((1, true))
+   The last S takes its type arguments from the other branches. To know that
+   there is one, and what the branches say, statics goes through all the ifs
+   ahead of time: once, since once for each if would grow as n^2. */
+let else_ifs = (n: int): string =>
+  "type O(t) = + N + S(t) in\nlet x : O((a=Int, b=Bool)) = S((1, true)) in\n"
+  ++ repeat(n, i => Printf.sprintf("if %s == 0 then x else\n", lit(i)))
+  ++ "S((1, true))";
 
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
@@ -122,7 +157,7 @@ let module_members = (n: int): string => {
 /* module M0 = { type T = Int; let x : T = 1000 } in
    module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
    Each type is a path to the one before. */
-let module_chain = (n: int): string =>
+let module_type_chain = (n: int): string =>
   repeat(n, i =>
     i == 0
       ? Printf.sprintf(
@@ -141,10 +176,11 @@ let module_chain = (n: int): string =>
 
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
-   text. */
+   text, and ANNOTATION is written after each name. */
 let nested_called =
     (
       ~def: string => string=Fun.id,
+      ~annotation="",
       ~param="x : Int",
       ~innermost="x",
       ~body: (int, string) => string,
@@ -155,8 +191,9 @@ let nested_called =
     i == n
       ? innermost
       : Printf.sprintf(
-          "let f%d = %s in f%d(1)",
+          "let f%d%s = %s in f%d(1)",
           i,
+          annotation,
           def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
           i,
         );
@@ -196,6 +233,65 @@ let nested_labeled_parameter =
       i,
     )
   );
+
+/* Where a type with one labeled field is expected, statics looks at the type of
+   what is there before it puts it into the tuple. In these three each such
+   place holds the next, in a definition or an argument, which are ascribed that
+   type. */
+
+/* let f0 : Int -> (a=Int) = fun x -> let f1 : Int -> (a=Int) = ... in f1(1)
+   in f0(1) */
+let nested_annotated_functions =
+  nested_called(~annotation=" : Int -> (a=Int)", ~body=(_, inner) => inner);
+
+/* let y0 : (a=Int) = let y1 : (a=Int) = ... 0 ... in y1.a + 1001
+   in y0.a + 1000 */
+let nested_annotated_lets = (n: int): string =>
+  repeat(n, i => Printf.sprintf("let y%d : (a=Int) = ", i))
+  ++ "0"
+  ++ repeat(
+       n,
+       i => {
+         let i = n - 1 - i;
+         Printf.sprintf(" in y%d.a + %s", i, lit(i));
+       },
+     );
+
+/* let f : (a=Int) -> Int = fun (a=x) -> x in f(1000 + f(1001 + ... 0)) */
+let nested_labeled_arguments = (n: int): string =>
+  "let f : (a=Int) -> Int = fun (a=x) -> x in "
+  ++ repeat(n, i => Printf.sprintf("f(%s + ", lit(i)))
+  ++ "0"
+  ++ repeat(n, _ => ")");
+
+/* Each calls itself, and holds the next in the definition of a variable that is
+   ascribed a type with one label. */
+let nested_labeled_definition =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else let v : (a=Int) = 1 + (%s) in v.a + f%d(x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* let m0 : { let f : Int -> Int } = { let f(y : Int) : Int = ... + f(y - 1) }
+   in m0.f(1), where the ... holds the same for m1. The signature is a type with
+   one label too. */
+let nested_signatures = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "0"
+      : Printf.sprintf(
+          "let m%d : { let f : Int -> Int } = { let f(y : Int) : Int = if y < 1 then %s else (%s) + f(y - 1) } in m%d.f(1)",
+          i,
+          lit(i),
+          go(i + 1),
+          i,
+        );
+  go(0);
+};
 
 /* Each first defines a helper whose parameter has the function's name, which
    hides the function in the helper only. */
@@ -246,6 +342,14 @@ let nested_in_type = (binding: string => string, n: int): string => {
 let nested_proof_types =
   nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
 
+/* As nested proof types, but each expression declares a type of its own, so
+   what is in it is read in another scope at every level, and resolved again
+   (Typ.resolve_vars_in_exp). */
+let nested_proof_types_with_types =
+  nested_in_type(
+    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+  );
+
 /* The type is a hole that holds the expression. Only a form that no type has
    can stand there: the `(...)` of `Int (...)` are a type application's. */
 let nested_type_holes =
@@ -253,6 +357,27 @@ let nested_type_holes =
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
+/* A value of a sum type that is given on from call to call, one constructor
+   bigger each time: a list of n, or a tree of depth n whose halves are one
+   object. A call that goes through its argument makes the evaluation of the one
+   grow like n^2 and that of the other like 2^n. */
+let growing_list = (n: int): string =>
+  Printf.sprintf(
+    {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc)) in
+let _ = mk(%d, Nil) in 0|},
+    n,
+  );
+let growing_tree = (n: int): string =>
+  Printf.sprintf(
+    {|type T = + Leaf + Node(T, T) in
+let mk : (Int, T) -> T =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Node(acc, acc)) in
+let _ = mk(%d, Leaf) in 0|},
+    n,
+  );
+
 let all: list(t) = [
   {
     name: "nested derivations",
@@ -281,6 +406,24 @@ let all: list(t) = [
     largest: 16,
   },
   {
+    name: "rules with holes",
+    text: rules_with_holes,
+    edit_after: n => lit(3 * n / 2),
+    largest: 32,
+  },
+  {
+    name: "growing list",
+    text: growing_list,
+    edit_after: _ => "n - 1",
+    largest: 64,
+  },
+  {
+    name: "growing tree",
+    text: growing_tree,
+    edit_after: _ => "n - 1",
+    largest: 16,
+  },
+  {
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
@@ -299,6 +442,12 @@ let all: list(t) = [
     largest: 32,
   },
   {
+    name: "module chain",
+    text: module_chain,
+    edit_after: middle_lit,
+    largest: 32,
+  },
+  {
     name: "nested lets",
     text: nested_lets,
     edit_after: middle_lit,
@@ -309,6 +458,12 @@ let all: list(t) = [
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+  },
+  {
+    name: "else ifs to a constructor",
+    text: else_ifs,
+    edit_after: middle_lit,
+    largest: 64,
   },
   {
     name: "nested parens",
@@ -341,8 +496,8 @@ let all: list(t) = [
     largest: 64,
   },
   {
-    name: "module chain",
-    text: module_chain,
+    name: "module type chain",
+    text: module_type_chain,
     edit_after: middle_lit,
     largest: 32,
   },
@@ -365,6 +520,13 @@ let all: list(t) = [
     largest: 16,
   },
   {
+    name: "nested proof types with types",
+    text: nested_proof_types_with_types,
+    edit_after: middle_lit,
+    /* Its slow parse (see `statics_only`) leaves no time for more. */
+    largest: 4,
+  },
+  {
     name: "nested type holes",
     text: nested_type_holes,
     edit_after: middle_lit,
@@ -380,6 +542,36 @@ let all: list(t) = [
   {
     name: "nested labeled parameter",
     text: nested_labeled_parameter,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested annotated functions",
+    text: nested_annotated_functions,
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+  },
+  {
+    name: "nested annotated lets",
+    text: nested_annotated_lets,
+    edit_after: middle_lit,
+    largest: 32,
+  },
+  {
+    name: "nested labeled arguments",
+    text: nested_labeled_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+  },
+  {
+    name: "nested labeled definition",
+    text: nested_labeled_definition,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested signatures",
+    text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
   },

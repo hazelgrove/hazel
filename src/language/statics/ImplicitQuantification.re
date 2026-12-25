@@ -121,35 +121,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | ModuleExp(_) => false
   };
 
-/* Whether a type is just a name, possibly parenthesized or projected. As
-   the head of a type application (`f` in `f(Int)`) it names a type
-   function, and before a dot (`m` in `m.t`) a module, not a type. */
-let rec is_name = (f: Typ.t): bool =>
-  switch (f.term) {
-  | Var(_) => true
-  | Parens(t)
-  | Projector(_, t) => is_name(t)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | List(_)
-  | Arrow(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
-  | Sig(_) => false
-  };
-
 /* The annotations of a pattern, left to right. */
 let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
@@ -173,73 +144,21 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   | Var(_) => []
   };
 
-/* The free quantifiable type variables of [tys], in order of first
-   occurrence, that neither [ctx] nor a binder inside the types binds. The
-   type function in `f(Int)` and the module in `m.t` are not types, and are
-   left alone, as are expressions inside types. So is a signature: each of its
-   `let` lines quantifies its own (resolve_written), and a name that nothing
-   binds in one of its `type` members is an error there. */
-let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
-  let found = ref([]);
-  let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
-  let rec go = (bound, ty: Typ.t) =>
-    switch (ty.term) {
-    | Var(a) =>
-      switch (TyVar.as_written(a)) {
-      | Some(name)
-          when
-            quantifiable(name)
-            && !mem(name, bound)
-            && !mem(name, found^)
-            && Option.is_none(Ctx.lookup_in_term(ctx, a)) =>
-        found := [name, ...found^]
-      | Some(_)
-      | None => ()
-      }
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | ProofOf(_)
-    | TypeMember(_)
-    | Sig(_) => ()
-    | List(t)
-    | Parens(t)
-    | Projector(_, t) => go(bound, t)
-    | ProdProjection(t, _) =>
-      if (!is_name(t)) {
-        go(bound, t);
-      }
-    | Arrow(t1, t2)
-    | ProdExtension(t1, t2) =>
-      go(bound, t1);
-      go(bound, t2);
-    | TypParamAp(f, arg) =>
-      if (!is_name(f)) {
-        go(bound, f);
-      };
-      go(bound, arg);
-    | TypTuple(ts) => List.iter(~f=go(bound), ts)
-    | Prod(entries) =>
-      List.iter(entries, ~f=entry => go(bound, TupleEntry.value(entry)))
-    | Sum(variants) =>
-      List.iter(
-        ~f=
-          fun
-          | ConstructorMap.Variant(_, _, Some(t))
-          | BadEntry(t) => go(bound, t)
-          | Variant(_, _, None) => (),
-        variants,
-      )
-    | Poly(tp, t)
-    | TypAbs(tp, t)
-    | Rec(tp, t) =>
-      go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
-    };
-  List.iter(~f=go([]), tys);
-  List.rev(found^);
-};
+/* Whether a name, written where [ctx] is in scope, is a type variable that
+   nothing binds. */
+let is_free = (ctx: Ctx.t, name: string): bool =>
+  quantifiable(name)
+  && Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)));
+
+/* The type variables that [tys] quantify where [ctx] is in scope, in order of
+   first occurrence. Each `let` line of a signature quantifies its own
+   (resolve_written), and a name that nothing binds in one of its `type` members
+   is an error there. */
+let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) =>
+  List.concat_map(tys, ~f=Typ.free_vars(~types_only=true))
+  |> List.filter_map(~f=TyVar.as_written)
+  |> List.filter(~f=is_free(ctx))
+  |> ListUtil.dedup_f(String.equal);
 
 /* A binder list for [names], with implicit ids derived from [seed]: a
    single `Var` or a `Tuple` of them, as a written `poly a, b` parses. */
@@ -919,6 +838,104 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
+let example_instantiation =
+    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+  /* What the user can write for [name] there: a type variable of that name, or
+     what a `typfun` calls it. */
+  let rec example_for = (name: string): string =>
+    switch (
+      Ctx.lookup_in_term(ctx, TyVar.of_written(name))
+      |> Option.bind(~f=Ctx.lookup_tvar_entry(ctx))
+    ) {
+    | Some({ kind: Abstract, typ_kind: Type, _ }) => name
+    | Some({ kind: Called(called), _ }) => example_for(called)
+    /* a type function, or an alias or a module of that name */
+    | Some({ kind: Abstract | Singleton(_), _ })
+    | None => "Int"
+    };
+  let rec arguments = (syn: Typ.t): option(string) =>
+    switch (Typ.weak_head_normalize(ctx, syn).term) {
+    | Poly(tp, _) when TPat.binds_any_number(tp) => None
+    | Poly(tp, body) =>
+      let binders = TPat.binders_of(tp);
+      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
+      let examples =
+        List.map(binders, ~f=binder =>
+          switch (TPat.tyvars_of(binder)) {
+          | [name] => example_for(TyVar.written(name))
+          /* A binder has one name, or none where it is a hole. */
+          | _ => "Int"
+          }
+        );
+      let body = Typ.subst_many(unknown, binders, body);
+      let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
+      Typ.is_consistent(ctx, body, ana)
+        ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
+    /* Only a `poly` takes type arguments. */
+    | _ => None
+    };
+  let rec path = (e: Exp.t): option(string) =>
+    switch (e.term) {
+    | Var(name)
+    /* A module's name, too, is read as a constructor. */
+    | Constructor(name, _) => Some(name)
+    | Dot(e, { term: Label(label), _ }) =>
+      Option.map(path(e), ~f=e =>
+        e ++ "." ++ Token.quote_label_when_necessary(label)
+      )
+    | Parens(e)
+    | Projector(_, e) => path(e)
+    /* No name, and can be too long to repeat. */
+    | Dot(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  let name = Option.value(path(e), ~default="e");
+  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  | Poly(_) => None
+  /* Any other type is one that an instance can have. */
+  | _ => Option.map(arguments(syn), ~f=arguments => name ++ arguments)
+  };
+};
+
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
    part of the definition, by its id, until one is entered. */
@@ -1179,8 +1196,13 @@ let reads_the_same_without_poly =
   | None => true
   | Some((tp, body)) =>
     !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
-    && List.for_all(names(tp), ~f=name =>
-         Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+    /* Read without the `poly`, the names that nothing binds are quantified. */
+    && List.equal(
+         TyVar.equal,
+         List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
+           is_free(ctx, TyVar.written(x))
+         ),
+         TPat.tyvars_of(tp),
        )
     && List.for_all(beside, ~f=other =>
          switch (split_implicit_poly(other)) {
@@ -1189,6 +1211,23 @@ let reads_the_same_without_poly =
          | None => false
          }
        )
+  };
+};
+
+type displayed =
+  | Hidden(TPat.t, Typ.t)
+  | Shown(Typ.t, option((TPat.t, Typ.t)));
+
+let display =
+    (~hide: bool, ~beside: list(Typ.t)=[], ctx: Ctx.t, ty: Typ.t): displayed => {
+  /* What a type is displayed as decides what is outermost in it. */
+  let ty = Typ.as_displayed(ty);
+  let beside = () => List.map(beside, ~f=Typ.as_displayed);
+  switch (split_implicit_poly(ty)) {
+  | Some((tp, body))
+      when hide && reads_the_same_without_poly(ctx, ~beside=beside(), ty) =>
+    Hidden(tp, body)
+  | (Some(_) | None) as split => Shown(ty, split)
   };
 };
 
@@ -1243,8 +1282,10 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
 
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
-    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
+  /* What is bound to `f` is called `f` on the outermost abstraction only. */
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
+    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+    Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
     let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
     {

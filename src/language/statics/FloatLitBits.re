@@ -28,6 +28,7 @@ type acc = {
   envs: list(int),
   walked: int,
   seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
+  seen_typs: lazy_t(ObjectTable.t(TermBase.typ_t, int)),
 };
 
 type t = {
@@ -77,7 +78,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Parens(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit(l) => list(exp, acc, l)
+  | ListLit((l, t)) => typ(list(exp, acc, l), t)
   | Tuple(l) => list(tuple_entry(exp), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
@@ -85,11 +86,11 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Dot(e, l) => label(exp(acc, e), l)
   | Seq(e1, e2)
   | HintedTest(e1, e2)
-  | Cons(e1, e2)
-  | ListConcat(e1, e2)
   | Ap(_, e1, e2)
   | BinOp(_, e1, e2)
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
+  | Cons(e1, e2, t)
+  | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
   | Let(p, e1, e2)
   | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
@@ -167,7 +168,30 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Projector(_, p) => pat(acc, p)
   | Asc(p, t) => typ(pat(acc, p), t)
   }
+/* Only an expression in a type holds a float. Most types have none, and can be
+   huge, with one object in many places; those that do can still share objects
+   as a DAG, so each walked type object is recorded once like an env node. */
 and typ = (acc, t: TermBase.typ_t) =>
+  if (!TermBase.holds_other_terms(t)) {
+    acc;
+  } else {
+    let seen_typs = Lazy.force(acc.seen_typs);
+    switch (ObjectTable.find(seen_typs, t)) {
+    | Some(k) => {
+        ...acc,
+        envs: [k, ...acc.envs],
+      }
+    | None =>
+      ObjectTable.set(seen_typs, t, acc.walked);
+      let acc = {
+        ...acc,
+        envs: [(-1), ...acc.envs],
+        walked: acc.walked + 1,
+      };
+      typ_with_terms(acc, t);
+    };
+  }
+and typ_with_terms = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)
@@ -299,8 +323,10 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     envs: [],
     walked: 0,
     seen: Id.Map.empty,
+    seen_typs: lazy(ObjectTable.create()),
   };
-  let { bits, envs, walked: _, seen: _ } = exp(ctx(typ(init, ana), c), e);
+  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
+    exp(ctx(typ(init, ana), c), e);
   {
     bits,
     envs,

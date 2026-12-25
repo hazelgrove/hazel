@@ -1024,7 +1024,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           },
           {
             /* Module literal bound by a let. Members are value and type
-               items. */
+               items, and half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1048,8 +1048,35 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                   sizes,
                 ),
               );
+            let* name_earlier =
+              array_size(return(Array.length(items)), bool);
             let+ body = self((n - 1) / 2);
-            Let(VarPat(name), Module(Array.to_list(items)), body);
+            let rec name_of =
+              fun
+              | VarTPat(x)
+              | ParamTPat(x, _) => Some(x)
+              | ParenTPat(tp) => name_of(tp)
+              /* The generator makes no other alias. */
+              | _ => None;
+            let (_, items) =
+              List.fold_map(
+                List.zip_exn(
+                  Array.to_list(items),
+                  Array.to_list(name_earlier),
+                ),
+                ~init=None,
+                ~f=(earlier, (item, name_earlier)) =>
+                switch (item, earlier) {
+                | (ModItemType(tp, t), Some(x)) when name_earlier => (
+                    name_of(tp),
+                    ModItemType(tp, ArrowType(TypVar(x), t)),
+                  )
+                | (ModItemType(tp, _), _) => (name_of(tp), item)
+                /* No other item names a type. */
+                | _ => (earlier, item)
+                }
+              );
+            Let(VarPat(name), Module(items), body);
           },
           {
             /* Builtin-livelit name in expression position: ^name —

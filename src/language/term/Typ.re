@@ -51,6 +51,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t = temp(Unknown(SynSwitch));
+
 let all_ids_temp = {
   let f
       :
@@ -255,11 +258,12 @@ let show_cls: cls => string =
   | Sig => "Signature type"
   | TypeMember => "Type member";
 
-let rec is_arrow = (typ: t) => {
+let rec is_arrow = (~under_polys=false, typ: t) => {
   switch (typ.term) {
   | Parens(typ)
-  | Projector(_, typ) => is_arrow(typ)
+  | Projector(_, typ) => is_arrow(~under_polys, typ)
   | Arrow(_) => true
+  | Poly(_, typ) => under_polys && is_arrow(~under_polys, typ)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -272,7 +276,6 @@ let rec is_arrow = (typ: t) => {
   | TypParamAp(_)
   | TypTuple(_)
   | Sum(_)
-  | Poly(_)
   | ProofOf(_)
   | Rec(_)
   | ProdProjection(_)
@@ -594,7 +597,34 @@ let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
 let parts = TypWalk.parts;
-let somewhere = TypWalk.somewhere;
+
+/* What is under any Parens and Projector layers. */
+let rec past_parens = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => past_parens(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | TypeMember(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | TypTuple(_)
+  | Prod(_)
+  | Sum(_) => ty
+  };
+let somewhere = (~in_names=?, holds) => TypWalk.somewhere(~in_names?, holds);
 let free_vars = TypWalk.free_vars;
 let mentioned_vars = TypWalk.mentioned_vars;
 
@@ -800,7 +830,7 @@ let visits_by_depth = (): (int => TypWalk.visits(t)) => {
   let table = Hashtbl.create((module Int));
   up =>
     Hashtbl.find_or_add(table, up, ~default=() =>
-      TypWalk.visits(~from_the_first=true, ())
+      TypWalk.visits_keeping(~after=0)
     );
 };
 
@@ -1373,6 +1403,24 @@ let bind_named = (ctx: Ctx.t, ~name: TyVar.t, ~typ_kind=?, tp, kind): Ctx.t => {
   let in_term = TyVar.of_written(TyVar.written(name));
   bind(ctx, ~name, ~in_term, ~typ_kind?, tp, kind);
 };
+
+let bind_binders =
+    (
+      ~skip_base=false,
+      ~typ_kind=?,
+      ~kind=Ctx.Abstract,
+      ctx: Ctx.t,
+      binders: list(TPat.t),
+    )
+    : Ctx.t =>
+  List.fold(binders, ~init=ctx, ~f=(ctx, tp) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) when !(skip_base && Ctx.is_base_typ(name)) =>
+      bind_named(ctx, ~name, ~typ_kind?, tp, kind)
+    | Some(_)
+    | None => ctx
+    }
+  );
 
 /* [name] renamed apart from everything ctx binds, if it binds [name]. */
 let unshadowed = (ctx: Ctx.t, name: TyVar.t): TyVar.t =>
@@ -2080,13 +2128,12 @@ let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
     }
   | Rec(tp, body) => leads_on(~is_value, keep_written(ctx, tp), body)
   | Prod(_) => !is_value
-  /* It may be one: a name, say, that a proof's expression binds. */
   | Unknown(_)
   | Sig(_)
   | TypParamAp(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | TypeMember(_) => true
+  | TypeMember(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
@@ -2097,7 +2144,7 @@ let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   | Poly(_)
   | TypAbs(_)
   | TypTuple(_)
-  | ProofOf(_) => false
+  | ProofOf(_) => Ctx.may_be_module(ty)
   };
 
 /* Whether a path may go on from what [entry] binds. */
@@ -2128,12 +2175,21 @@ let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
     Abstract;
   };
 
+/* Expressions in types as resolve_vars left them, each with the type names that
+   were in scope. VALID in that scope (Ctx.type_scope), which is all that
+   resolving asks of a ctx, and so only the newest is kept. */
+let resolved_exps:
+  ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
+  ObjectTable.create();
+
 let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(ctx, tp);
     (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
+    /* An expression in a type hole: it binds names, as a proof type's does. */
+    ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
@@ -2306,17 +2362,32 @@ and resolve_vars_in_items =
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
-   quantifies. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  map_types_in_exp(
-    {
-      f_typ: (ctx, ty) => resolve_vars(ctx, ty),
-      f_binder: (ctx, tp) => keep_written(ctx, tp),
-      f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
-    },
-    ctx,
-    exp,
-  );
+   quantifies.
+
+   Statics resolves an annotation each time it looks at it, and an expression
+   nested in types once more for each type around it. What is resolved already
+   is taken as it is, so that this does not grow with the nesting. */
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  let scope = Ctx.type_scope(ctx);
+  switch (ObjectTable.find(resolved_exps, exp)) {
+  | Some((known, resolved)) when phys_equal(known, scope) => resolved
+  | Some(_)
+  | None =>
+    let resolved =
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+          f_binder: (ctx, tp) => keep_written(ctx, tp),
+          f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+        },
+        ctx,
+        exp,
+      );
+    ObjectTable.set(resolved_exps, exp, (scope, resolved));
+    ObjectTable.set(resolved_exps, resolved, (scope, resolved));
+    resolved;
+  };
+};
 
 /* The id of the binder [x] names in ctx: a type variable's, or a value's,
    which roots paths. */
@@ -2482,27 +2553,13 @@ let read_in = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
           | LivelitEntry(_) => None,
       );
 
-/* ctx with the variables [tp] binds, for reading a type under it as it is. */
-let bind_shown = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
-  List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-    switch (TPat.tyvar_of_utpat(b)) {
-    | Some(name) => bind_named(ctx, ~name, b, Abstract)
-    | None => ctx
-    }
-  );
-
-let bind_shown_alias =
+let bind_alias =
     (ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t), def: t): (Ctx.t, Ctx.t) => {
-  let ctx_def = List.fold([tp, ...params], ~init=ctx, ~f=bind_shown);
+  let heads = TPat.binders_of(tp);
+  let ctx_def =
+    bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
   let kind = kind_as_root(ctx_def, ~params, def);
-  let ctx =
-    List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-      switch (TPat.tyvar_of_utpat(b)) {
-      | Some(name) => bind_named(ctx, ~name, b, kind)
-      | None => ctx
-      }
-    );
-  (ctx_def, ctx);
+  (ctx_def, bind_binders(~kind, ctx, heads));
 };
 
 /* show_vars_in, for types with their written type functions applied. */
@@ -2544,7 +2601,7 @@ let show_vars_in_applied =
            }
          )
     );
-  let bind = bind_shown;
+  let bind = (ctx, tp: TPat.t) => bind_binders(ctx, TPat.binders_of(tp));
   let collect = (f: (list(var_occurrence) => unit) => unit) => {
     let found = ref([]);
     f(xs => found := [xs, ...found^]);
@@ -2622,7 +2679,7 @@ let show_vars_in_applied =
   /* Those of `type tp = def`, and ctx below it. */
   and in_decl = (ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let (ctx_def, ctx) = bind_shown_alias(ctx, head, ~params, def);
+    let (ctx_def, ctx) = bind_alias(ctx, head, ~params, def);
     (
       ctx,
       List.concat_map([head, ...params], ~f=binders)
@@ -2862,6 +2919,23 @@ let rec past_ctrs =
     ty,
   );
 
+/* Whether a variable is used or bound in [ty], or may be: not looked at where it
+   holds other terms. */
+let names_vars: t => bool =
+  somewhere(ty =>
+    TermBase.holds_other_terms(ty)
+    || (
+      switch (term_of(ty)) {
+      | Var(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_) => true
+      /* No other form uses or binds one itself. */
+      | _ => false
+      }
+    )
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -2885,6 +2959,9 @@ let written_apart_by =
       ~f_tpat=(continue, tp) => continue(tp),
       x,
     );
+  /* A type with no variable prints as it is, wherever it is. */
+  let if_vars = (walk, continue, ty) =>
+    names_vars(ty) ? walk(continue, ty) : ty;
   /* Every type variable in a node, each use and each binder, as [map]
      walks a node of its sort. */
   let vars_by = (map, node) => {
@@ -2900,10 +2977,10 @@ let written_apart_by =
           past_ctrs(
             ~f_exp=(continue, exp) => continue(exp),
             ~f_tpat,
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=note);
               continue(ty);
-            },
+            }),
           ),
         ~f_tpat,
         node,
@@ -3006,14 +3083,14 @@ let written_apart_by =
           past_ctrs(
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=y =>
                 if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
                   free := [y, ...free^];
                 }
               );
               under(typ_binders(ty), () => continue(ty));
-            },
+            }),
           ),
         node,
       );
@@ -3146,20 +3223,24 @@ let written_apart_by =
       map(
         ~f_exp,
         ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue((Var(TyVar.of_written(used(x))): term) |> rewrap);
-            | None =>
-              within(
-                ~members=member_heads(ty),
-                typ_binders(ty),
-                lazy(free_of_typ(ty)),
-                () =>
-                continue(ty)
-              )
-            }
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat,
+            if_vars((continue, ty) =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue((Var(TyVar.of_written(used(x))): term) |> rewrap);
+              | None =>
+                within(
+                  ~members=member_heads(ty),
+                  typ_binders(ty),
+                  lazy(free_of_typ(ty)),
+                  () =>
+                  continue(ty)
+                )
+              }
+            ),
           ),
         ~f_tpat,
         x,
@@ -3332,6 +3413,149 @@ and apply_written_abs_in = (ty: t): t =>
     ty,
   );
 
+/* How many parts of a type are shown, and how many times longer than what is
+   held of it a type may be written out before it is cut to that. */
+let max_shown = 200;
+let max_unfolding = 4;
+
+/* A multi-argument list `TypTuple` is part of its enclosing `TypParamAp`,
+   not a type of its own: cutting it to a single `…` changes the arity. */
+let is_arg_bundle = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypTuple(_) => true
+  | Unknown(_)
+  | TypeMember(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_) => false
+  };
+
+/* How many levels of [ty] to show, if it is to be cut. Parens and
+   multi-argument bundles are neither a level nor a part, so that a type is cut
+   the same with parens and without, and a multi-argument application keeps its
+   arity. */
+let shown_levels = (ty: t): option(int) => {
+  let rec parts = ty =>
+    List.concat_map(
+      TypWalk.parts(ty),
+      ~f=child => {
+        let child = past_parens(child);
+        is_arg_bundle(child) ? parts(child) : [child];
+      },
+    );
+  let ty = past_parens(ty);
+  let is_within = limit => {
+    let written = ref(0);
+    let rec go = ty => {
+      incr(written);
+      written^ <= limit && List.for_all(parts(ty), ~f=go);
+    };
+    go(ty);
+  };
+  let objects = () => {
+    let seen = ObjectTable.create();
+    let count = ref(0);
+    let rec go = ty =>
+      ObjectTable.find_or_add(
+        seen,
+        ty,
+        () => {
+          incr(count);
+          List.iter(parts(ty), ~f=go);
+        },
+      );
+    go(ty);
+    count^;
+  };
+  if (is_within(max_shown) || is_within(max_unfolding * objects())) {
+    None;
+  } else {
+    /* Ends, as there are more than [max_shown] parts. */
+    let rec levels = (n, written, level: list(t)) => {
+      let written = written + List.length(level);
+      written > max_shown
+        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=parts));
+    };
+    /* At least the form of the type itself. */
+    Some(max(1, levels(0, 0, [ty])));
+  };
+};
+
+let cut_mark = TyVar.of_written("…");
+
+/* [ty] with [cut_mark] for what is made of parts below that many levels. */
+let rec cut_below = (levels: int, ty: t): t => {
+  let bare = past_parens(ty);
+  if (is_arg_bundle(bare)) {
+    TypWalk.map_parts(cut_below(levels), ty);
+  } else if (List.is_empty(parts(bare))) {
+    ty;
+  } else if (levels <= 0) {
+    Var(cut_mark) |> temp;
+  } else {
+    let is_level = phys_equal(bare, ty);
+    TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
+  };
+};
+
+let fewest_levels = (tys: list(t)): option(int) =>
+  List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
+
+let cut_outer = (~among: list(t)=[], ty: t): t =>
+  switch (shown_levels(ty)) {
+  | None => ty
+  | Some(levels) =>
+    let levels =
+      Option.value_map(
+        fewest_levels(among),
+        ~default=levels,
+        ~f=min(levels),
+      );
+    cut_below(levels, ty);
+  };
+
+/* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
+   parts/cut_below; cut them too once the outer type itself is small. */
+let cut_nested_terms = (ty: t): t =>
+  TermBase.holds_other_terms(ty)
+    ? map_term(
+        ~f_typ=
+          (continue, t) => {
+            let t = phys_equal(t, ty) ? t : cut_outer(t);
+            TermBase.holds_other_terms(t) ? continue(t) : t;
+          },
+        ty,
+      )
+    : ty;
+
+let cut_to_show = (~among: list(t)=[], ty: t): t =>
+  cut_outer(~among, ty) |> cut_nested_terms;
+
+let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
+  switch (fewest_levels([ty1, ty2])) {
+  | None => (cut_nested_terms(ty1), cut_nested_terms(ty2))
+  | Some(levels) => (
+      cut_nested_terms(cut_below(levels, ty1)),
+      cut_nested_terms(cut_below(levels, ty2)),
+    )
+  };
+
 /* A fold is how the editor shows a written type: a type shown in the
    inspector or a message is the one it hides (#2177). */
 let as_displayed = (ty: t): t => ty |> forget_projectors |> apply_written_abs;
@@ -3341,31 +3565,22 @@ let as_displayed = (ty: t): t => ty |> forget_projectors |> apply_written_abs;
    have ids of its own. */
 let show_vars_in =
     (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let show = show_vars_in_applied(~ctx?, List.map(tys, ~f=as_displayed));
-  ty => show(as_displayed(ty));
+  let among = List.map(tys, ~f=as_displayed);
+  let show =
+    show_vars_in_applied(~ctx?, List.map(among, ~f=cut_to_show(~among)));
+  ty => show(cut_to_show(~among, as_displayed(ty)));
 };
 
-/* Keep argument groups intact: R(a, b)(c) has two beta steps. */
-type recursive_spine = {
-  head: t,
-  binder: TPat.t,
-  body: t,
-  args: list(t),
-};
-
-let recursive_spine = (ty: t) => {
+/* What a type application is of, under all its arguments, and these, the first
+   given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
+   whole, as each is a beta step of its own. A type that is no application is its
+   own head. Parentheses and folds around a callee are looked through. */
+let head_and_args = (ty: t): (t, list(t)) => {
   let rec go = (ty, args) =>
     switch (term_of(ty)) {
-    /* Deferred slots make a type function, not a family instance. */
-    | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) => None
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
-    | Rec(binder, body) =>
-      Some({
-        head: ty,
-        binder,
-        body,
-        args,
-      })
+    | Parens(ty)
+    | Projector(_, ty) => go(ty, args)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -3376,8 +3591,7 @@ let recursive_spine = (ty: t) => {
     | Prod(_)
     | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
+    | Rec(_)
     | Poly(_)
     | ProofOf(_)
     | ProdProjection(_)
@@ -3385,9 +3599,34 @@ let recursive_spine = (ty: t) => {
     | TypAbs(_)
     | TypTuple(_)
     | Sig(_)
-    | TypeMember(_) => None
+    | TypeMember(_) => (ty, args)
     };
   go(ty, []);
+};
+let callee = (ty: t): t => fst(head_and_args(ty));
+
+/* A recursive type, or a recursive family at arguments. */
+type recursive_spine = {
+  head: t,
+  binder: TPat.t,
+  body: t,
+  args: list(t),
+};
+
+let recursive_spine = (ty: t): option(recursive_spine) => {
+  let (head, args) = head_and_args(ty);
+  switch (term_of(head)) {
+  /* Deferred slots make a type function, not a family instance. */
+  | Rec(binder, body) when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+    Some({
+      head,
+      binder,
+      body,
+      args,
+    })
+  /* Only a recursive type is one, applied or not. */
+  | _ => None
+  };
 };
 
 let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
@@ -3478,33 +3717,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   | None => Plain
   };
 
-/* The callee under the applications of a weak head normal form. */
-let rec callee = ty =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, _) => callee(fn)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => ty
-  };
-
 /* The normal forms [normalize] has found, by the type object: what a name
    stands for is one object, and so is an argument wherever it was put. Each is
    normalized once, and its normal form is one object in the result. Written out
@@ -3538,6 +3750,9 @@ type normal_forms = {
 
      VALID for good: it depends on the two alone. */
   named: ObjectTable.t(t, list((list(IdTagged.IdTag.called), t))),
+  /* Whether a type was nested past the limit on the way, and came back as it
+     is, which is not its normal form: nothing around it is kept then. */
+  gave_up: ref(bool),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -3547,6 +3762,7 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
   named: ObjectTable.create(),
+  gave_up: ref(false),
 };
 
 /* In the scope of a binder of these names. */
@@ -4160,8 +4376,10 @@ and normalize_kept =
   | None =>
     let normal =
       normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    ObjectTable.set(table, ty, normal);
-    ObjectTable.set(table, normal, normal);
+    if (! forms.gave_up^) {
+      ObjectTable.set(table, ty, normal);
+      ObjectTable.set(table, normal, normal);
+    };
     normal;
   };
 }
@@ -4271,7 +4489,9 @@ and normalize_term =
     name_of(ty) |> Option.value_map(~default=[], ~f=called_by(ctx));
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > 1000 =>
+    forms.gave_up := true;
+    ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(definition) =>
@@ -4411,6 +4631,22 @@ let weak_head_normalize =
     ty,
   );
 
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t => {
+  forms.gave_up := false;
+  normalize_kept(
+    ~rec_counter=0,
+    ~expand=_ => true,
+    ~apply=true,
+    /* Applications are found again by the hash of their arguments, which nothing
+       drops, so they are kept for one type only. */
+    ~forms={
+      ...forms,
+      applied: ObjectTable.create(),
+    },
+    ctx,
+    ty,
+  );
+};
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,
@@ -5893,7 +6129,10 @@ let lists_all = (side: t, met: t): bool =>
    parameter on.
 
    Binding forms (`poly`, `abs`) meet when their bodies do under a shared
-   binder ([shared_binders]).
+   binder ([shared_binders]). An application with deferred slots is an implicit
+   `abs` over them: `Result(String, _)` is met as `abs d -> Result(String, d)`
+   (TypDeferral.expand, which reducing it to its head does), so with one written
+   out, and with another whose slots are at other places.
 
    What the meet is called, if it is one of the two, is found on the way
    ([met]). A pair assumed to be both, and used so, that turns out to be neither
@@ -6904,7 +7143,10 @@ and meet_terms =
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
-      let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
+      /* Below a growing call only: before the first one no limit can run out. Not
+         [spend]: it goes through no more than the arguments counted there. */
+      let size = ty => growing > 0 ? size_up_to(max_growing_work, ty) : 0;
+      let+ sm = ConstructorMap.meet(~size, equal, part, sm1, sm2);
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
@@ -7287,10 +7529,16 @@ let is_syn_switch = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let rec is_ana_atom = (ty: t) =>
-  switch (ty |> term_of) {
+let rec is_ana_atom = (ctx: Ctx.t, ty: t) => {
+  let head =
+    is_own_head(ty)
+      ? ty
+      : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
+          weak_head_normalize(ctx, ty)
+        );
+  switch (head |> term_of) {
   | Parens(x)
-  | Projector(_, x) => is_ana_atom(x)
+  | Projector(_, x) => is_ana_atom(ctx, x)
   | Atom(a) => Some(a)
   | DrvQuoteTy(_)
   | Unknown(_)
@@ -7312,6 +7560,7 @@ let rec is_ana_atom = (ty: t) =>
   | TypeMember(_)
   | Sig(_) => None
   };
+};
 
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
@@ -7607,7 +7856,8 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Unlabeled(t) => print_written(t)
   };
 
-let pretty_print = (ty: t): string => print_written(written_apart(ty));
+let pretty_print = (ty: t): string =>
+  print_written(written_apart(cut_to_show(ty)));
 
 /* Written out at every place that holds it, a type of a few objects can be a text
    without end. */
@@ -7720,6 +7970,44 @@ let rec diff =
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
     };
+  /* Whether [ty] can stand for a type made of parts: a compound type, an
+     abstract type variable, an unknown, or an alias that expands to one. */
+  let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
+    let ty = past_parens(ty);
+    switch (term_of(ty)) {
+    | Unknown(_)
+    | TypeMember(_) => true
+    | Var(name) =>
+      if (List.mem(seen, name, ~equal=TyVar.equal)) {
+        true;
+      } else {
+        switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
+        | Some({ term: Unknown(Hole(Invalid(_))), _ })
+        | None => true
+        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
+        };
+      }
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | ProofOf(_)
+    | Sig(_) => false
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Prod(_)
+    | Sum(_) => !List.is_empty(parts(ty))
+    };
+  };
   switch (term_of(ty), term_of(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
@@ -7755,6 +8043,13 @@ let rec diff =
     []
   | (TypeMember(_), _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+  /* What is cut is made of parts. Whether it differs from a compound type, an
+     abstract type variable, or an alias for one is not known; an atom or other
+     partless type definitely differs. */
+  | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty') ? [] : get_ids()
+  | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty) ? [] : get_ids()
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

@@ -774,13 +774,18 @@ module Transition = (EV: EV_MODE) => {
         switch (Pat.is_var(dp)) {
         | Some(v) => [(v, FixF(dp, d1, fix_env) |> rewrap)]
         | None =>
-          // If the pattern is not a single variable, we need to unpack the results of inner evaulations
+          /* A pattern of several variables: each is unpacked from the
+             fixpoint. Its body already has the types on the binder
+             (elaboration casts it), so the unpacking pattern leaves them out:
+             with them, each projection would cast every function again at
+             every call. */
+          let unpack = Pat.without_types(dp);
           List.map(
             ~f=
               (Binding.{ name: v, id: _ }) =>
-                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
+                (v, let_(unpack, FixF(dp, d1, fix_env) |> rewrap, var(v))),
             Pat.bindings(dp),
-          )
+          );
         };
       let env'' = Environment.add_bindings(env, env');
       Step({
@@ -1382,7 +1387,7 @@ module Transition = (EV: EV_MODE) => {
             })
           | _ => Indet
           };
-        | Matches(Elements(ds)) =>
+        | Matches(Elements(ds, row)) =>
           /* Each projection gets its own copy of the label, made as
              generated makes the projection: no two terms share an id */
           let copy_label = () =>
@@ -1392,7 +1397,16 @@ module Transition = (EV: EV_MODE) => {
             );
           let mapped =
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
-          let ls = generated(ListLit(mapped));
+          let ty =
+            (
+              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              | Entries(entries) => TupleEntry.find(name, entries)
+              | MayBeTuple
+              | NoTuple => None
+              }
+            )
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+          let ls = generated(ListLit((mapped, ty)));
           Step({
             expr: ls,
             side_effects: [],
@@ -1470,14 +1484,22 @@ module Transition = (EV: EV_MODE) => {
           at: None,
         });
       };
-    | Cons(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Cons2(d1, d2) |> wrap_ctx, d2);
+    | Cons(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2, ty) |> rewrap)
+      and. d1' =
+        req_final(req(env), d1 => Cons1(d1, d2, ty) |> wrap_ctx, d1)
+      and. d2' =
+        req_final(req(env), d2 => Cons2(d1, d2, ty) |> wrap_ctx, d2);
       switch (Unboxing.unbox(ListLit, d2')) {
-      | Matches(ds) =>
+      /* The new list has the type statics gives it. The other list may carry
+         one that says more, which the head need not have. */
+      | Matches((ds, from)) =>
         Step({
-          expr: list_lit([d1', ...ds]),
+          expr:
+            list_lit(
+              ~ty,
+              [d1', ...Ascriptions.cast_elements(ds, ~from, ty)],
+            ),
           side_effects: [],
           kind: ListCons,
           is_value: true,
@@ -1486,27 +1508,32 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
       };
-    | ListConcat(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2) |> rewrap)
+    | ListConcat(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2, ty) |> rewrap)
       and. d1' =
-        req_final(req(env), d1 => ListConcat1(d1, d2) |> wrap_ctx, d1)
+        req_final(req(env), d1 => ListConcat1(d1, d2, ty) |> wrap_ctx, d1)
       and. d2' =
-        req_final(req(env), d2 => ListConcat2(d1, d2) |> wrap_ctx, d2);
-      let-unbox ds1 = (ListLit, d1');
-      let-unbox ds2 = (ListLit, d2');
+        req_final(req(env), d2 => ListConcat2(d1, d2, ty) |> wrap_ctx, d2);
+      let-unbox (ds1, ty1) = (ListLit, d1');
+      let-unbox (ds2, ty2) = (ListLit, d2');
       Step({
-        expr: list_lit(ds1 @ ds2),
+        expr:
+          list_lit(
+            ~ty,
+            Ascriptions.cast_elements(ds1, ~from=ty1, ty)
+            @ Ascriptions.cast_elements(ds2, ~from=ty2, ty),
+          ),
         side_effects: [],
         kind: ListConcat,
         is_value: true,
         at: None,
       });
-    | ListLit(ds) =>
-      let. _ = otherwise(env, ds => ListLit(ds) |> rewrap)
+    | ListLit((ds, ty)) =>
+      let. _ = otherwise(env, ds => ListLit((ds, ty)) |> rewrap)
       and. _ =
         req_all_final(
           req(env),
-          (d1, ds) => ListLit(d1, ds) |> wrap_ctx,
+          (d1, ds) => ListLit(d1, ds, ty) |> wrap_ctx,
           ds,
         );
       Constructor;
@@ -1601,8 +1628,12 @@ module Transition = (EV: EV_MODE) => {
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
         and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        switch (Ascriptions.transition(Asc(d', t) |> rewrap)) {
-        | Some(_) =>
+        /* ~recursive, since the operand is evaluated: a cast in it is stuck
+           for good. */
+        switch (
+          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
+        ) {
+        | Some(d'') =>
           /* Use transition_multiple to fully resolve all Asc layers in one
            * step, and is_value: true to prevent re-evaluation. This is critical
            * because d' was already fully evaluated by req_final above — probes
@@ -1611,7 +1642,7 @@ module Transition = (EV: EV_MODE) => {
            * probe targets a second time with a different (shorter) call_stack,
            * producing duplicate samples that bypass dedup. */
           Step({
-            expr: Ascriptions.transition_multiple(Asc(d', t) |> rewrap),
+            expr: Ascriptions.transition_multiple(d''),
             side_effects: [],
             kind: Ascription,
             is_value: true,

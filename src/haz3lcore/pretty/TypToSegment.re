@@ -7,25 +7,29 @@ type t = {
 
 let prepare =
     (
+      ~as_shown=false,
       ~settings: ExpToSegment.Settings.t,
       ~ctx as ctx_opt: option(Ctx.t)=?,
       typ: Typ.t,
     ) => {
   let ctx = Option.value(ctx_opt, ~default=ExpToSegment.in_scope_everywhere);
-  /* Applying a type function can leave an implicit `poly` outermost, so that
-     is asked of the type as displayed. */
-  let shown = typ |> Naming.called_applied(ctx) |> Typ.as_displayed;
-  let hides_poly =
-    !settings.show_implicit_quantifiers
-    && Option.exists(ctx_opt, ~f=ctx =>
-         ImplicitQuantification.reads_the_same_without_poly(
-           ctx,
-           ~beside=[],
-           shown,
-         )
-       );
+  /* Applying a type function can leave an implicit `poly` outermost, and
+     substituting `?` into an unlabeled tuple entry introduces `(?)`, so
+     both follow `as_displayed`. */
+  let shown =
+    switch (
+      ImplicitQuantification.display(
+        ~hide=!settings.show_implicit_quantifiers && Option.is_some(ctx_opt),
+        ctx,
+        Naming.called_applied(ctx, typ),
+      )
+    ) {
+    | Hidden(_, typ)
+    | Shown(typ, _) => typ
+    };
   let (typ, _) =
-    (hides_poly ? ImplicitQuantification.strip_typ(shown) : shown)
+    (as_shown ? Typ.as_shown(shown) : shown)
+    |> Typ.cut_to_show
     |> Typ.forget_tokens
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
@@ -78,7 +82,7 @@ let typ_to_segment =
 
 let typ_to_segment_for_view =
     (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
-  typ_to_segment(~settings, ~ctx?, Typ.as_shown(typ));
+  prepare(~as_shown=true, ~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -88,7 +92,7 @@ let typ_to_segment_shown =
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
   let (typ, shown) = show(typ);
-  (to_segment(prepare(~settings, Typ.as_shown(typ))), shown);
+  (to_segment(prepare(~as_shown=true, ~settings, typ)), shown);
 };
 
 let typ_to_segment_with_diff_ids =
@@ -99,7 +103,17 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, ~ctx?, Typ.as_shown(typ));
-  let against = prepare(~settings, ~ctx?, Typ.as_shown(against));
+  /* Called by its names first, as what has a name need not be cut. */
+  let displayed = ty =>
+    Typ.as_shown(
+      Naming.called_applied(
+        Option.value(ctx, ~default=ExpToSegment.in_scope_everywhere),
+        ty,
+      ),
+    );
+  let (typ, against) =
+    Typ.cut_to_compare(displayed(typ), displayed(against));
+  let prepared = prepare(~settings, ~ctx?, typ);
+  let against = prepare(~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

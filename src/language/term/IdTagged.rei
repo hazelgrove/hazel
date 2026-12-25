@@ -83,6 +83,16 @@ let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal.
+   `annotated` has those with a lexeme or a mask, the latest first, each with
+   the number of nodes before it. */
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, annotation_entry)),
+};
+let equal_annotation_trace: (annotation_trace, annotation_trace) => bool;
+let no_annotations: annotation_trace;
+let trace_node: (annotation_trace, t('a)) => annotation_trace;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);
@@ -129,7 +139,11 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, Language__DrvGrammar.any_t(IdTag.t), DrvSort.t) =>
       Grammar.exp_t(IdTag.t);
     let list_lit:
-      (~ann: IdTag.t=?, list(Grammar.exp_t(IdTag.t))) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t)=?,
+        list(Grammar.exp_t(IdTag.t))
+      ) =>
       Grammar.exp_t(IdTag.t);
     let constructor:
       (~ann: IdTag.t=?, string, option(option(Grammar.typ_t(IdTag.t)))) =>
@@ -282,10 +296,20 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, Grammar.projector_data, Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
     let cons:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t)=?,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let list_concat:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t)=?,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let un_op:
       (~ann: IdTag.t=?, Operators.op_un, Grammar.exp_t(IdTag.t)) =>

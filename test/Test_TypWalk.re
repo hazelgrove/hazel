@@ -290,6 +290,11 @@ let of_one: list((string, Typ.t => unit)) = [
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
   ("names shown", ty => ignore(Naming.called_here(bound, ty))),
+  ("a text", ty => ignore(Typ.pretty_print(ty))),
+  (
+    "the floats in it",
+    ty => ignore(FloatLitBits.of_key(~ana=ty, ~ctx, Exp.fresh(EmptyHole))),
+  ),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
@@ -389,6 +394,10 @@ let of_one: list((string, Typ.t => unit)) = [
       ),
   ),
   /* In expressions. */
+  (
+    "an expression's tags",
+    ty => Exp.each_tag(ignore, Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh),
+  ),
   (
     "an expression's new ids",
     ty =>

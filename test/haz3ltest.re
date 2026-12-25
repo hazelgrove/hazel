@@ -64,6 +64,7 @@ let suites =
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
+      Test_NestedTypes.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -138,6 +139,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_Evaluator_TypeBeside.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]

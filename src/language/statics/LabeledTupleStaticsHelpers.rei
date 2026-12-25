@@ -38,8 +38,9 @@ let expected_labels_of_ana:
 let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
 /* The field of a tuple type with one labeled field, and its label and type:
-   what a lone value is lifted into. None for any other type, a recursive one
-   that unrolls to such a tuple included. */
+   what a lone value is lifted into. A recursive type is what it unrolls to. None
+   for any other type, and for one that is nothing but labels, as
+   `type R = (x=R)`. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
@@ -145,3 +146,8 @@ let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:
   (~inferred_label: option(string), Info.pat, Map.t) => (Info.pat, Map.t);
+/* What [ty] says of the value of each of these entries of a tuple, which come
+   with the labels inferred for them: `?` where it is no tuple of this size, or
+   has another label there. */
+let types_at_entries:
+  (Ctx.t, Typ.t, list((option(string), TupleEntry.t('e)))) => list(Typ.t);

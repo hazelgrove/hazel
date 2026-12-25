@@ -22,18 +22,21 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_others.
+     TermBase's holds_others (also what FloatLitBits asks first).
    - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
-     apply_written_abs, as_shown, resolve_vars (once under each binder, as it
-     names binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns.
+     apply_written_abs, as_shown, resolve_vars (once under each binder, as it names
+     binders apart from those around them), TyDiForms.normalize_unknowns.
+   - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
+     DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
+     A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
-     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality,
+     has_fun_up_to_aliases, Kinding.judge and erase_kind_errors, Equality,
      with annotations and without, and Typ.equal_up_to_aliases (what was found
      equal, in the items of a signature too), Typ.match_synswitch
      (what each pair became), Typ.to_member_refs and of_member_refs,
-     Naming.called_here (each scope inside a type has a table), and by a table
+     Naming.called_here (each scope inside a type has a table), the types of a
+     program in Statics (resolved_utyp_to_info_map), and by a table
      of theirs Typ.reduce_within and size_up_to.
    - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
      lasts and [visits] for each nesting level.
@@ -50,9 +53,11 @@
      those of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
-     show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, the
-     types of a program in Statics. For a name given to something at run time
+     show_vars_in, written_apart (which passes over a type that names no
+     variable), pretty_print, resolve_vars's signatures, Abbreviate,
+     TypToSegment and ExpToSegment. What is shown to somebody is cut first
+     (Typ.cut_to_show), and what goes into a program is as it was written. For a
+     name given to something at run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
@@ -70,11 +75,16 @@ let map_parts: (t => t, t) => t;
    good: apply it to [holds] once, and not at each use. */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
-/* The free variables of [ty], each once: type variables, and the values that root
-   its paths (`m` in `m.T`). A binding is named by its site, so one name never
-   means both. The items of a signature as written scope sequentially; the
-   members of a closed one bind nothing. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* The free variables of [ty], each once, in the order in which they first occur:
+   type variables, and the values that root its paths (`m` in `m.T`). A binding is
+   named by its site, so one name never means both. The items of a signature as
+   written scope sequentially; the members of a closed one bind nothing.
+
+   With [types_only], just those that are types themselves, which can be
+   quantified: not the type function `f` in `f(a)` and the module `m` in `m.t`,
+   nor any in a type that is displayed as `?` (Typ.ill_kinded). */
+let free_vars:
+  (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
 /* The variables free in [ty], or in the arguments of a name that it or a part
    of it was written by (IdTagged.IdTag.called): what a substitution or a
@@ -91,11 +101,12 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    its own definition binds. So what is found under a binder is kept apart for
    the types its names are in ([under]). For a pair, both types count.
 
-   [from_the_first]: for a map that is made anew for each part of a type, such
-   as each signature in it. Each would take an object in two places apart, and
-   the parts of the two again. */
+   [visits_keeping]: keeps after that many, from the first with 0, for a map
+   that is made anew for each part of a type, such as each signature in it. Each
+   would take an object in two places apart, and the parts of the two again. */
 type visits('a);
-let visits: (~from_the_first: bool=?, unit) => visits('a);
+let visits: unit => visits('a);
+let visits_keeping: (~after: int) => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
@@ -125,6 +136,9 @@ let work: ref(int);
 
 /* [f], for Typ.map_term's [f_typ], done once for each object. */
 let once: ((t => t, t) => t, t => t, t) => t;
+/* As [once], for the types of a whole term, where many casts and lists hold one
+   object: each is kept from the first on, and so stays one. */
+let once_in_term: ((t => t, t) => t, t => t, t) => t;
 
 /* [f] of [ty] and of each type in it, by [parts]. */
 let each: (t => unit, t) => unit;

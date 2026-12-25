@@ -67,7 +67,9 @@ type sig_item_scope =
    (Typ.resolve_vars), read in order. An item is read as the program's own
    declarations are, where the members before it are bound: a type member by
    [resolve], and its name is in scope in its own definition. */
-let sig_item_scopes: (Ctx.t, list(Sig.t)) => list(sig_item_scope);
+let sig_item_scopes:
+  (~known: Typ.t => option(TypKind.t)=?, Ctx.t, list(Sig.t)) =>
+  list(sig_item_scope);
 
 /* The closed items of [scopes], as a closed signature. */
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
@@ -79,10 +81,13 @@ let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
    `type T(a) = def` is the type function `T = abs a -> def`. An outer alias
    written like a type member is spelled out, as it would read as the member.
    Ill-kinded parts of the items are unknown, as in any type statics holds. */
-let close: (Ctx.t, Typ.t) => Typ.t;
+let close: (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => Typ.t;
 
 /* The type that [ty], a type as written with its names resolved, stands for:
    closed, without projectors, and with ill-kinded parts (Kinding) and unbound
-   names unknown. With [any_kind] it may be a type function. Every type written
+   names unknown. With [any_kind] it may be a type function. [known] gives the
+   kinds statics has recorded (Kinding). Every type written
    in a program enters statics through this, or [resolve] for a definition. */
-let read: (~any_kind: bool=?, Ctx.t, Typ.t) => Typ.t;
+let read:
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  Typ.t;

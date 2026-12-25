@@ -1834,7 +1834,8 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.exp_to_seg(~inline=true, sample.value);
+      let seg =
+        ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
@@ -2196,7 +2197,8 @@ module SteadyValues = {
     let below =
       switch (a.term, b.term) {
       | (Atom(_), Atom(_)) => true
-      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (ListLit((xs, _)), ListLit((ys, _))) =>
+        all(same_annotations, xs, ys)
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
@@ -2204,8 +2206,8 @@ module SteadyValues = {
       };
     below
     && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.annotation_entry_of(a),
-         IdTagged.annotation_entry_of(b),
+         IdTagged.IdTag.annotation_entry_of(a.annotation),
+         IdTagged.IdTag.annotation_entry_of(b.annotation),
        );
   }
   and same_entry_annotations =

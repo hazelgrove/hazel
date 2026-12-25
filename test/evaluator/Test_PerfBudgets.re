@@ -161,7 +161,8 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 16,808 nodes on 2026-12-24, a type in a walked term built once.
+     17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
@@ -170,7 +171,11 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
+  /* 792 nodes on 2026-12-24: a walk over a term skips the types in it that hold
+     no expression (#2891), and a cache hit copies the whole fixpoint of a
+     recursive let, its binder's type included, not only the function in it
+     (#2892).
+     800 on 2026-12-20, after merging dev (#3011, as above). 799
      on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
      counted (52 of them). 747 on 2026-12-14,
      map_term's rebuilds counted: the re-run copies subtrees with
@@ -178,7 +183,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=880,
+    ~budget=847,
     rerun,
   );
 };
@@ -221,11 +226,205 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 14,436 nodes on 2026-12-24: a list that carries the type it is cast to
+     is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
+};
+
+/* Mutual recursion: a call unrolls the fixpoint and projects each function
+   from it by a `let` of the pattern (Transition's FixF). A pattern that casts
+   the tuple again there casts every function at every call. */
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
+let mutual_test = () => {
+  let work = (~binder=?, ()) => {
+    let (result, _, steps, nodes) =
+      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+    check(dhexp_typ, "the program's value", parse_exp("true"), result);
+    (steps, nodes);
+  };
+  let (steps, nodes) = work();
+  /* 27,349 steps and 5,427 nodes on 2026-12-24; with the binder's type on the
+     projecting pattern too, twice the nodes */
+  within_budget("mutual recursion", ~budget=29_000, steps);
+  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=6_000, nodes);
+  /* 2892/F17: wherever the types are written, no call casts to them. With a
+     cast at each call it was 9,043 nodes. */
+  List.iter(
+    [
+      "(e, o) : (Int -> Bool, Int -> Bool)",
+      "(e : Int -> Bool, o : Int -> Bool)",
+      "((e : Int -> Bool), o)",
+      "^^fold((e : Int -> Bool, o : Int -> Bool))",
+    ],
+    ~f=binder => {
+      let (_, annotated) = work(~binder, ());
+      within_budget(
+        "nodes: mutual recursion, " ++ binder,
+        ~what=Nodes,
+        ~budget=nodes * 11 / 10,
+        annotated,
+      );
+    },
+  );
+};
+
+/* A list of a sum type that grows by a constructor at each call, through a typed
+   parameter: a value that has the type already is not gone through. When it was,
+   this program took the same steps but built 1,959,272 nodes, and overflowed a
+   stack of the usual size. */
+let growing_argument_test = () => {
+  let (result, _, steps, nodes) =
+    work_and_nodes(
+      AtOnce.exp(
+        {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc))
+in
+let len : (L, Int) -> Int =
+  fun (l, n) -> case l | Nil => n | Cons(_, l) => len(l, n + 1) end
+in
+len(mk(800, Nil), 0)|},
+      ),
+    );
+  check(dhexp_typ, "the program's value", parse_exp("800"), result);
+  /* 203,505 steps and 34,472 nodes on 2026-12-24 */
+  within_budget("a growing argument", ~budget=224_000, steps);
+  within_budget(
+    "nodes: a growing argument",
+    ~what=Nodes,
+    ~budget=37_900,
+    nodes,
+  );
+};
+
+/* A list of a sum type goes to a sum type that says less and back, again and
+   again. It still has its own type, so it is not gone through, also where that
+   has a tuple of one label, which a cast may lift a value into: each round builds
+   as many nodes for a long list as for a short one. */
+let there_and_back_test = () => {
+  let nodes = (~n, ~rounds, decls, field, value) => {
+    let (_, _, _, nodes) =
+      work_and_nodes(
+        AtOnce.exp(
+          Printf.sprintf(
+            {|%stype L = + Nil + Cons(%s, L) in
+type S = + Nil + Cons(?, S) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(%s, acc))
+in
+let there : S -> S = fun l -> l in
+let back : L -> L = fun l -> l in
+let go : (Int, L) -> L =
+  fun (n, l) -> if n == 0 then l else go(n - 1, back(there(l)))
+in
+case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
+            decls,
+            field,
+            value,
+            rounds,
+            n,
+          ),
+        ),
+      );
+    nodes;
+  };
+  List.iter(
+    [
+      ("", "Int", "n"),
+      ("", "(a=Int)", "(a=n)"),
+      ("type R = (a = R -> Int) in\n", "R", "(? : R)"),
+      ("type U = (_ = U -> Int) in\n", "((a=Int), U)", "((a=n), (? : U))"),
+      (
+        "type F(a) = + Z + Succ(a, F(a)) in\ntype T = F(T) in\n",
+        "((a=Int), T)",
+        "((a=n), Z)",
+      ),
+    ],
+    ~f=((decls, field, value)) => {
+      let of_rounds = n =>
+        nodes(~n, ~rounds=20, decls, field, value)
+        - nodes(~n, ~rounds=10, decls, field, value);
+      /* The first evaluation of all builds what later ones find built. */
+      ignore(of_rounds(1));
+      check(int, "a list of " ++ field, of_rounds(5), of_rounds(50));
+    },
+  );
+};
+
+/* An element is added to a list of a type that says more than the program does
+   by then: `B` holds what it is given. None of the list's elements would be
+   changed by a cast to what the program says, so none is looked at, and an add
+   builds as many nodes for a long list as for a short one. When each was cast,
+   it built some for each element. The same for a cast of the list. The adds are
+   written out, as evaluation remembers what it did for one in a loop, and so are
+   the types, as statics casts a list of another alias. */
+let adds_test = () => {
+  let nodes = (~n, ~rounds, (elem, less, value)) => {
+    let src =
+      Printf.sprintf(
+        {|type T = + Leaf + Node(T, T) in type S = + A(Int) + N in
+type B = + B([%s]) in
+let xs : [%s] = [%s] in
+case B(xs) | B(xs) =>
+let v : ? = %s in
+let hidden : ? = xs in
+%s0 end|},
+        less,
+        elem,
+        String.concat(~sep=", ", List.init(n, ~f=_ => value)),
+        value,
+        String.concat(
+          List.init(rounds, ~f=_ =>
+            "let _ = (v :: xs, [v] @ xs, xs @ [v], (hidden : ["
+            ++ less
+            ++ "])) in\n"
+          ),
+        ),
+      );
+    let exp = AtOnce.exp(src);
+    let (info_map, _) = StandaloneProgram.statics_and_elab(exp);
+    check(list(string), src, [], Haz3lcore.ErrorPrint.all(info_map));
+    let (result, _, _, nodes) = work_and_nodes(exp);
+    check(dhexp_typ, src, AtOnce.exp("0"), result);
+    nodes;
+  };
+  List.iter(
+    [
+      ("Int", "Int", "1"),
+      ("Int", "?", "1"),
+      ("(Int, Int)", "(Int, ?)", "(1, 2)"),
+      ("(a=Int, b=Int)", "(a=Int, b=?)", "(a=1, b=2)"),
+      ("([Int], Int)", "([Int], ?)", "([1], 2)"),
+      ("Int -> Int", "Int -> ?", "fun x -> x"),
+      ("Int -> Int", "? -> Int", "fun x -> 1"),
+      ("(+ A(Int) + N)", "(+ A(?) + N)", "A(1)"),
+      ("(T, Int)", "(T, ?)", "(Node(Leaf, Leaf), 1)"),
+    ],
+    ~f=((elem, less, _) as kind) => {
+      let of_rounds = n =>
+        nodes(~n, ~rounds=6, kind) - nodes(~n, ~rounds=3, kind);
+      /* What is remembered of the types is built once, for the first list. */
+      ignore(of_rounds(1));
+      check(
+        int,
+        Printf.sprintf("a list of %s as one of %s", elem, less),
+        of_rounds(5),
+        of_rounds(25),
+      );
+    },
+  );
 };
 
 /* A call casts an argument only if it does not have its parameter's type. The
@@ -253,6 +452,45 @@ let needless_casts_test = () => {
     "the cast of a list of 20 takes the steps of that of a list of 2",
     steps_of_cast(2),
     steps_of_cast(20),
+  );
+};
+
+/* Nothing casts what a builtin written in Hazel is given and gives. When it was
+   cast as a whole to the type it declares, each call took steps for the casts of
+   its argument and its result: 104 here, and 6 to 8 % of all in programs of
+   tables, which call builtins on small lists. */
+let builtin_casts_test = () => {
+  let (_, _, steps) = work(parse_exp("length([])"));
+  /* 87 on 2026-12-24 */
+  within_budget("steps: a call of a builtin", ~budget=95, steps);
+};
+
+/* A tuple in a list is cast only where an entry has another type than the list
+   says. Cast as a whole for its second entry, the first, a function of the type
+   already, was cast along with it. */
+let element_casts_test = () => {
+  let steps = (~first, ~elem) => {
+    let (_, _, steps) =
+      work(
+        AtOnce.exp(
+          Printf.sprintf(
+            {|let f = fun n : Int -> n in let u : ? = 1 in
+let xs : [(%s, Int)] = %s in 0|},
+            first,
+            elem,
+          ),
+        ),
+      );
+    steps;
+  };
+  let cast = (~first, x) =>
+    steps(~first, ~elem=Printf.sprintf("[(%s, u)]", x))
+    - steps(~first, ~elem=Printf.sprintf("[(%s, 1)]", x));
+  check(
+    int,
+    "a function beside what is cast takes no more than a number",
+    cast(~first="Int", "2"),
+    cast(~first="Int -> Int", "f"),
   );
 };
 
@@ -440,9 +678,39 @@ let tests = (
       typed_test,
     ),
     test_case(
+      "Mutual recursion: steps and nodes within budget",
+      `Quick,
+      mutual_test,
+    ),
+    test_case(
+      "An argument that grows from call to call: steps and nodes within budget",
+      `Quick,
+      growing_argument_test,
+    ),
+    test_case(
+      "A constructor there and back: as many nodes for a long list",
+      `Quick,
+      there_and_back_test,
+    ),
+    test_case(
+      "Adds to a list of each kind: as many nodes for a long one",
+      `Quick,
+      adds_test,
+    ),
+    test_case(
       "Casts that change nothing take no steps",
       `Quick,
       needless_casts_test,
+    ),
+    test_case(
+      "A builtin written in Hazel casts nothing",
+      `Quick,
+      builtin_casts_test,
+    ),
+    test_case(
+      "Of a tuple in a list, only what needs it is cast",
+      `Quick,
+      element_casts_test,
     ),
     test_case(
       "Caret move and deferred key: no nodes, no statics",

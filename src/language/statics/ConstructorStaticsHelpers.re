@@ -107,40 +107,6 @@ let syn_marks_ctr =
     }
   };
 
-/* Head and left-to-right type-application spine of a `TypParamAp` chain.
-   The multi-arg form `TypParamAp(T, TypTuple([a, b]))` flattens to
-   `[a, b]`; a curried chain `TypParamAp(TypParamAp(T, a), b)` flattens
-   to the same. Looks through `Parens`/`Projector` wrappers on callees. */
-let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
-  let rec go = (ty: Typ.t, acc) =>
-    switch (ty.term) {
-    | Parens(inner)
-    | Projector(_, inner) => go(inner, acc)
-    | TypParamAp(fn, { term: TypTuple(args), _ }) => go(fn, args @ acc)
-    | TypParamAp(fn, arg) => go(fn, [arg, ...acc])
-    | Atom(_)
-    | Unknown(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | TypeMember(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => (ty, acc)
-    };
-  go(ty, []);
-};
-
 /* Type-parameter arity of a constructor's schema. A multi-parameter
    alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
    length of that tuple. */
@@ -407,7 +373,9 @@ let instantiation_args_for =
             ~arrows=schema_arrows(typ),
             ana_head,
           );
-        let (head, args) = typ_param_ap_head_and_spine(target);
+        let (head, args) = Typ.head_and_args(target);
+        /* `T(a, b)` and `T(a)(b)` give the same. */
+        let args = List.concat_map(args, ~f=TypDeferral.slots);
         switch (Typ.var_of(head)) {
         | Some(head_name)
             when TyVar.equal(head_name, owner) && List.length(args) == arity => args
@@ -438,15 +406,23 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let exp_typ_of_syn =
+    (
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+      ~syn: Typ.t,
+    )
+    : Typ.t =>
+  Option.is_none(ty)
+    ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
+
 let exp_typ =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  (
-    Option.is_none(ty)
-      ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
-    marks,
-  );
+  (exp_typ_of_syn(ctx, name, ana, ty, ~syn), marks);
 };
 
 let pat_typ =
@@ -476,3 +452,19 @@ let pat_typ =
     && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };
+
+let ana_beside =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
+  switch (
+    Ctx.newest_var_or_ctr(ctx, name),
+    lookup_ctr_for_ana(ctx, name, ana),
+    ctr_ana_typ(ctx, beside, name),
+  ) {
+  | (Some(`Ctr(_)), Some({ typ, _ }), Some(says)) when is_poly(typ) =>
+    /* It may be another type's constructor of that name. */
+    let (own, _) = exp_typ(ctx, name, ana, None);
+    Typ.is_consistent(ctx, own, says)
+      ? Typ.meet(ctx, ana, says) |> Option.value(~default=ana) : ana;
+  /* A variable, a constructor without type arguments, or nothing said */
+  | (Some(`Ctr(_) | `Var(_)) | None, _, _) => ana
+  };

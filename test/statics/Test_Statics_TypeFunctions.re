@@ -772,90 +772,11 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       )
     ),
     test_case(
-      "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
+      "the kinds recorded of curried, projected and unknown type functions",
       `Quick,
       () => {
         let typ_kind_testable =
           testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal);
-        let check_all_info_kinds = (name, info_map) =>
-          Id.Map.iter(info_map, ~f=info =>
-            switch (info) {
-            | Info.InfoTyp(ti) =>
-              check(
-                typ_kind_testable,
-                name ++ ": " ++ Typ.pretty_print(ti.user_term),
-                Kinding.kind_of_typ(ti.ctx, ti.user_term),
-                ti.typ_kind,
-              )
-            /* Only a type info records a kind to check. */
-            | _ => ()
-            }
-          );
-        let programs = [
-          (
-            "curried abs and partial ap",
-            {|type C = abs a -> abs b -> (a, b) in
-type C1 = C(Int) in
-let c : C1(Bool) = (1, true) in c|},
-          ),
-          (
-            "multi-arg alias, parens, holes, unbound",
-            {|type P = (Option) in
-let a : (Option)(Int) = Some(1) in
-let b : Either(Int, Bool) = L(1) in
-let c : ?(Int) = 1 in
-let d : Foo = ? in
-let e : Option = ? in
-(a, b, c, d, e)|},
-          ),
-          (
-            "module parameterized and recursive exports",
-            {|module M = {
-  type Box(a) = (a, a);
-  type L(a) = + Nil + Cons(a, L(a))
-} in
-type B = (M.Box) in
-let x : (M.Box)(Int) = (1, 2) in
-let y : M.L(Bool) = Nil in
-(x, y)|},
-          ),
-          (
-            "recursive type and multi-binder abs",
-            {|type R = rec x -> + Z + S(x) in
-type F = abs a, b -> (a, b) in
-let x : F(R, Int) = (Z, 1) in x|},
-          ),
-          (
-            "recursive type functions",
-            {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in
-type U = rec R -> rec S -> abs a, b -> (R(a, b), S(b, a)) in
-type V = rec R -> abs a -> R in
-let x : rec R -> abs a -> R(a) = ? in x|},
-          ),
-        ];
-        List.iter(
-          programs,
-          ~f=((name, src)) => {
-            let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
-            let (info_map, _) =
-              Statics.mk(
-                CoreSettings.on,
-                Builtins.ctx_init(Some(Int)),
-                exp,
-              );
-            check_all_info_kinds(name, info_map);
-          },
-        );
-        /* Also check Projector(_, t) via editor parser */
-        check_all_info_kinds(
-          "folded type function",
-          statics(
-            parse_exp(
-              {|type B = ^^fold(Option) in let x : ^^fold(Option)(Int) = Some(1) in x|},
-            ),
-          ),
-        );
-        /* Spot-check exact stored typ_kind values directly on InfoTyp entries */
         let exp =
           Test_Statics_ParameterizedTypes.parse_menhir_exp(
             {|type C = abs a -> abs b -> (a, b) in

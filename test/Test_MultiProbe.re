@@ -432,6 +432,16 @@ let adder =              # no probe #
   fun x -> x + 1 in      # x + 1 #
 adder                    # no probe #|},
   ),
+  /* The fixpoint this elaborates to has the binder's type, `?`, but the
+     function as written is still a function. */
+  test_probe_placement(
+    ~name="Recursive function bound at `?` - probe body, not function",
+    ~code=
+      {|
+let f : ? =                              # no probe #
+  fun n -> if n == 0 then 0 else f(n - 1) in # if n == 0 then 0 else f(n - 1) #
+f                                        # no probe #|},
+  ),
 ];
 
 /* CASE EXPRESSION SPECIAL CASES - multi-tile forms (case + rules) */
