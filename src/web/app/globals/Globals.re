@@ -63,12 +63,15 @@ module VisibleRows = {
       )
     };
 
-  /* Check if visible_rows changed significantly (threshold of 2 rows) */
+  /* Check if visible_rows changed significantly (threshold of 2 rows). At the
+     top there are no extra rows above, so there every change counts. */
   let changed = (old: option(t), new_rows: t): bool =>
     switch (old) {
     | None => true
     | Some(old) =>
       abs(old.first - new_rows.first) > 2
+      || new_rows.first == 0
+      && old.first > 0
       || abs(old.last - new_rows.last) > 2
     };
 };

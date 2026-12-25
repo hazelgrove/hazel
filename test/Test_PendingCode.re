@@ -340,6 +340,20 @@ let rows_followed = () => {
             waits,
           );
         check(rows, "up to date", None, followed(waits));
+        check(
+          rows,
+          "back at the top, two rows from there",
+          Some((0, 40)),
+          followed(
+            with_rows(
+              Some({
+                first: 2,
+                last: 42,
+              }),
+              waits,
+            ),
+          ),
+        );
         set("scrolled", 120);
         check(rows, "a row further", None, followed(waits));
         set("scrolled", 500);
