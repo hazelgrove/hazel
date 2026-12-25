@@ -865,6 +865,19 @@ module Transition = (EV: EV_MODE) => {
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
           /* Rule ITTLam. */
+          let printed_utpat =
+            switch (mode) {
+            | `Environment => utpat
+            | `Substitution =>
+              switch (
+                Exp.written_apart(TypFun(utpat, tfbody, name) |> Exp.temp).
+                  term
+              ) {
+              | TypFun(utpat', _, _) => utpat'
+              /* Exp.written_apart preserves the root TypFun form. */
+              | _ => utpat
+              }
+            };
           Step({
             expr:
               DHExp.assign_name_if_none(
@@ -876,9 +889,11 @@ module Transition = (EV: EV_MODE) => {
               ),
             side_effects: [],
             kind:
-              TypFunAp(List.map(~f=TyVar.written, TPat.tyvars_of(utpat))),
+              TypFunAp(
+                List.map(~f=TyVar.written, TPat.tyvars_of(printed_utpat)),
+              ),
             is_value: false,
-          })
+          });
         };
       };
     | DeferredAp(d1, ds) =>
