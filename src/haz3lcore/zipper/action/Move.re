@@ -104,8 +104,11 @@ let to_extreme = (d: Direction.t, z: t): t => {
   /* Except that a caret inside the first token moves out of it. */
   there && (unselected.caret == Outer || d == Right)
     ? z
+    /* unselect_and_zip reassembles; Zipper.zip would keep a multi-shard
+       tile split when directional_unselect popped its closing shard to
+       keep an Inner caret on its right. */
     : {
-      let seg = Zipper.zip(unselected);
+      let seg = Zipper.unselect_and_zip(unselected);
       {
         ...unselected,
         caret: Outer,
@@ -549,17 +552,19 @@ let pre_unselect = (a: Action.move, z: t): t => {
         ? Selection.anchor_piece(z.selection)
         : Selection.focus_piece(z.selection),
     );
-  let z = Zipper.directional_unselect(d, z);
   switch (a) {
   /* Where these end does not depend on where they start, and putting a caret
-     back inside a token walks there. */
+     back inside a token walks there. Unselect as Outer so directional_unselect
+     does not split the last tile to keep an Inner caret on its right. */
   | Start
-  | End => z
+  | End => Zipper.directional_unselect(d, Zipper.Caret.set(Outer, z))
   | Local(_)
   | Line(_)
   | Vertical(_)
   | Point(_)
-  | Goal(_) => canonicalize_inner_unselect(~locator, ~target_caret, z)
+  | Goal(_) =>
+    let z = Zipper.directional_unselect(d, z);
+    canonicalize_inner_unselect(~locator, ~target_caret, z);
   };
 };
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>

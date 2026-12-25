@@ -243,6 +243,83 @@ let ends_where_walking_does =
     },
   );
 
+let inner_end_reassembles = () => {
+  let apply = Test_CaretPreserving.apply;
+  let from_start = (prog, actions) => {
+    let z0 =
+      Option.value_exn(Parser.to_zipper(~root=Exp, prog))
+      |> Zipper.caret_to_start;
+    List.fold_left(~init=z0, ~f=apply, actions);
+  };
+  let check_case = (name, z) => {
+    let direct_start = apply(z, Move(Start));
+    let walked_start =
+      walk(Move.local(ByToken, Left), unselect_by_walking(z));
+    check(
+      bool,
+      name ++ ": Move(Start) matches walk",
+      true,
+      Poly.equal(direct_start, walked_start),
+    );
+    check(
+      bool,
+      name ++ ": Move(Start) has no bogus missing shard",
+      false,
+      Zipper.can_put_down(direct_start),
+    );
+    let direct_end = apply(z, Move(End));
+    let walked_end =
+      walk(Move.local(ByToken, Right), unselect_by_walking(z));
+    check(
+      bool,
+      name ++ ": Move(End) matches walk",
+      true,
+      Poly.equal(direct_end, walked_end),
+    );
+    check(
+      bool,
+      name ++ ": Move(End) has no bogus missing shard",
+      false,
+      Zipper.can_put_down(direct_end),
+    );
+    check(
+      bool,
+      name ++ ": Move.to_start matches walk",
+      true,
+      Poly.equal(Move.to_start(z), walk(Move.local(ByToken, Left), z)),
+    );
+    check(
+      bool,
+      name ++ ": Move.to_end matches walk",
+      true,
+      Poly.equal(Move.to_end(z), walk(Move.local(ByToken, Right), z)),
+    );
+  };
+  check_case(
+    "test 1 end",
+    from_start(
+      "test 1 end",
+      List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
+    ),
+  );
+  check_case(
+    "case x | 1 => 2 end",
+    from_start(
+      "case x | 1 => 2 end",
+      List.init(16, ~f=_ => Action.Move(Local(Right, ByChar)))
+      @ [Action.Select(Resize(Local(Right, ByChar)))],
+    ),
+  );
+  check_case(
+    "(test 1 end) + 1",
+    from_start(
+      "(test 1 end) + 1",
+      [Action.Move(Local(Right, ByChar))]
+      @ List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
+    ),
+  );
+};
+
 let tests = (
   "Move.JumpToId",
   [
@@ -257,5 +334,10 @@ let tests = (
       slides_agree(~limit=5, "hazel-programs/docs/b2t2"),
     ),
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, ends_where_walking_does),
+    test_case(
+      "to_start/to_end reassemble closing shard after Inner selection",
+      `Quick,
+      inner_end_reassembles,
+    ),
   ],
 );
