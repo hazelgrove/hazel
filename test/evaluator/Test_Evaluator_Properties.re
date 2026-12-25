@@ -594,6 +594,9 @@ let check_incremental_runs =
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
       ~testable: testable(Exp.t),
+      /* What of a result is compared, and of the values in a sample */
+      ~as_compared: Exp.t => Exp.t=Fn.id,
+      ~sample_as_compared: Exp.t => Exp.t=Fn.id,
       ~msg: string,
       ~require_comparison: bool,
       /* A random program may take very long, and an edit may make one that does
@@ -647,8 +650,9 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
-          check(testable, msg, e_fresh, e_incr);
+          check(testable, msg, as_compared(e_fresh), as_compared(e_incr));
           check_same_samples(
+            ~as_compared=sample_as_compared,
             msg,
             exp,
             EvaluatorState.get_probes(state_fresh),

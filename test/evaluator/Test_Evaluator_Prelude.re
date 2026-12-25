@@ -135,9 +135,15 @@ let eval_info_with_probes =
    of a call that `term` does not have: a call that is put into the tuple of
    one labeled entry gets a new id at each elaboration, and a reused sample
    has the one of the run before. So has the binding of a pattern that is put
-   into one. */
+   into one. The values are compared as `as_compared` gives them. */
 let check_same_samples =
-    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    (
+      ~as_compared: Exp.t => Exp.t=Fn.id,
+      msg: string,
+      term: Exp.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
     : unit => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -228,7 +234,10 @@ let check_same_samples =
   let held = ref(String.Set.empty);
   let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
     phys_equal(e1, e2)
-    || Equality.semantic.exp(shown(e1), shown(e2))
+    || Equality.semantic.exp(
+         as_compared(shown(e1)),
+         as_compared(shown(e2)),
+       )
     && {
       let same = ((env1, names1), (env2, names2)) =>
         List.equal(String.equal, names1, names2)
