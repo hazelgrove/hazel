@@ -4,10 +4,11 @@ open Haz3lcore;
    statics and evaluator tests are checked where those elaborate them
    (Test_Statics_Prelude, Test_Evaluator_Prelude). */
 
-let qcheck_random_programs =
-  QCheck.Test.make(
-    ~name="An entry is of the program's expression: random programs",
-    ~count=150,
+let random_programs =
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=500,
+    "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
     src => {
       ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
@@ -136,7 +137,6 @@ let corpus = () => {
 let tests = (
   "Evaluator.ProgramEntries",
   [
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_random_programs),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_random_expressions,
@@ -144,5 +144,6 @@ let tests = (
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
+  @ random_programs
   @ quick_programs,
 );

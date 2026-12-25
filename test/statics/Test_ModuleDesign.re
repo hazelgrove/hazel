@@ -2966,21 +2966,27 @@ let laws =
     [
       (
         "A module checked at a signature and at a name for it is the same",
+        8,
         named_signature,
       ),
       (
         "Each fault of a module is one error, at the member, in any order",
+        20,
         faults_are_errors,
       ),
-      ("A module by a second name is the same module", second_names),
+      ("A module by a second name is the same module", 5, second_names),
       (
         "A module in a recursive function has the type and errors it has alone",
+        15,
         in_a_recursive_function,
       ),
     ],
-    ~f=((name, law)) =>
+    ~f=((name, quick, law)) =>
     [
-      QCheck_alcotest.to_alcotest(~speed_level=`Quick, law(~name, ~count=20)),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        law(~name, ~count=quick),
+      ),
       QCheck_alcotest.to_alcotest(
         ~speed_level=`Slow,
         law(~name=name ++ ", more", ~count=1000),

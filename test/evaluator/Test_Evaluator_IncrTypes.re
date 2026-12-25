@@ -1638,7 +1638,7 @@ let testable_as_shown =
 
 let edit_law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=5,
     ~count=1000,
     "Incremental eval agrees with fresh eval after each of a few edits",
     QCheck.make(

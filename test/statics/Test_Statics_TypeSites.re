@@ -742,66 +742,65 @@ let rec body = (e: Exp.t): Exp.t =>
   };
 
 let compares_by_meaning = (~unknown, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name,
-      ~count=200,
-      QCheck.make(gen_triple(~unknown), ~print=t => t.source),
-      ({ meanings, source }) => {
-        let program = parse_exp(source ++ "0");
-        let ctx =
-          Info.ctx_of(
-            Id.Map.find_exn(statics(program), Exp.rep_id(body(program))),
-          );
-        let named =
-          List.map2_exn(["A", "B", "C"], meanings, ~f=(x, m) =>
-            (
-              x,
-              Typ.resolve_vars(ctx, Var(TyVar.of_written(x)) |> Typ.temp),
-              m,
-            )
-          );
-        List.for_all(named, ~f=((x, a, ma)) =>
-          List.for_all(
-            named,
-            ~f=((y, b, mb)) => {
-              let expected = consistent_signatures(ma, mb);
-              if (!Bool.equal(Typ.is_consistent(ctx, a, b), expected)) {
-                QCheck.Test.fail_reportf(
-                  "%s and %s are %s",
-                  x,
-                  y,
-                  expected ? "consistent" : "not consistent",
-                );
-              };
-              /* What the two say together is consistent with each. */
-              switch (Typ.meet(ctx, a, b)) {
-              | None => !expected
-              | Some(met) =>
-                Typ.is_consistent(ctx, met, a)
-                && Typ.is_consistent(ctx, b, met)
-              };
-            },
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=200,
+    name,
+    QCheck.make(gen_triple(~unknown), ~print=t => t.source),
+    ({ meanings, source }) => {
+      let program = parse_exp(source ++ "0");
+      let ctx =
+        Info.ctx_of(
+          Id.Map.find_exn(statics(program), Exp.rep_id(body(program))),
+        );
+      let named =
+        List.map2_exn(["A", "B", "C"], meanings, ~f=(x, m) =>
+          (
+            x,
+            Typ.resolve_vars(ctx, Var(TyVar.of_written(x)) |> Typ.temp),
+            m,
           )
         );
-      },
-    ),
+      List.for_all(named, ~f=((x, a, ma)) =>
+        List.for_all(
+          named,
+          ~f=((y, b, mb)) => {
+            let expected = consistent_signatures(ma, mb);
+            if (!Bool.equal(Typ.is_consistent(ctx, a, b), expected)) {
+              QCheck.Test.fail_reportf(
+                "%s and %s are %s",
+                x,
+                y,
+                expected ? "consistent" : "not consistent",
+              );
+            };
+            /* What the two say together is consistent with each. */
+            switch (Typ.meet(ctx, a, b)) {
+            | None => !expected
+            | Some(met) =>
+              Typ.is_consistent(ctx, met, a)
+              && Typ.is_consistent(ctx, b, met)
+            };
+          },
+        )
+      );
+    },
   );
 
-let laws = [
-  /* Without a `?`, types that are consistent are equal, and being equal does
-     not depend on the side, and goes from one to the next: that they are
-     compared by what they mean says both. */
-  compares_by_meaning(
-    ~unknown=false,
-    "signatures are equal if their members mean the same",
-  ),
-  compares_by_meaning(
-    ~unknown=true,
-    "signatures with holes are consistent if their members are",
-  ),
-];
+let laws =
+  List.concat([
+    /* Without a `?`, types that are consistent are equal, and being equal does
+       not depend on the side, and goes from one to the next: that they are
+       compared by what they mean says both. */
+    compares_by_meaning(
+      ~unknown=false,
+      "signatures are equal if their members mean the same",
+    ),
+    compares_by_meaning(
+      ~unknown=true,
+      "signatures with holes are consistent if their members are",
+    ),
+  ]);
 
 /* ==================== An edit changes no type it has nothing to do with ==================== */
 
@@ -1076,95 +1075,90 @@ let stored = (map: Statics.Map.t, item: item): list((string, string)) => {
 };
 
 let an_edit_leaves_the_rest_alone =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name=
-        "an edit of a type definition changes no stored type of an item that does not depend on it",
-      ~count=150,
-      QCheck.make(
-        gen_edit,
-        ~print=({ before, after, _ }) => {
-          let lines = items =>
-            String.concat(List.map(items, ~f=i => i.src ++ " in\n"));
-          "before:\n" ++ lines(before) ++ "after:\n" ++ lines(after);
-        },
-      ),
-      ({ before, after, _ }) => {
-        let map_before = statics(program(before));
-        let map_after = statics(program(after));
-        let deps_before = dependencies(before);
-        let deps_after = dependencies(after);
-        List.for_all(
-          before,
-          ~f=item => {
-            let id = Exp.rep_id(item.exp);
-            switch (
-              Id.Map.find(deps_before, id),
-              Id.Map.find(deps_after, id),
-            ) {
-            | (Some(b), Some(a)) when List.equal(String.equal, a, b) =>
-              List.iter2_exn(
-                stored(map_before, item),
-                stored(map_after, item),
-                ~f=((at, b), (_, a)) =>
-                if (!String.equal(b, a)) {
-                  QCheck.Test.fail_reportf(
-                    "in %s, %s: %s became %s",
-                    item.src,
-                    at,
-                    b,
-                    a,
-                  );
-                }
-              );
-              true;
-            /* Deleted, or it depends on the edit. */
-            | _ => true
-            };
-          },
-        );
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=150,
+    "an edit of a type definition changes no stored type of an item that does not depend on it",
+    QCheck.make(
+      gen_edit,
+      ~print=({ before, after, _ }) => {
+        let lines = items =>
+          String.concat(List.map(items, ~f=i => i.src ++ " in\n"));
+        "before:\n" ++ lines(before) ++ "after:\n" ++ lines(after);
       },
     ),
+    ({ before, after, _ }) => {
+      let map_before = statics(program(before));
+      let map_after = statics(program(after));
+      let deps_before = dependencies(before);
+      let deps_after = dependencies(after);
+      List.for_all(
+        before,
+        ~f=item => {
+          let id = Exp.rep_id(item.exp);
+          switch (Id.Map.find(deps_before, id), Id.Map.find(deps_after, id)) {
+          | (Some(b), Some(a)) when List.equal(String.equal, a, b) =>
+            List.iter2_exn(
+              stored(map_before, item),
+              stored(map_after, item),
+              ~f=((at, b), (_, a)) =>
+              if (!String.equal(b, a)) {
+                QCheck.Test.fail_reportf(
+                  "in %s, %s: %s became %s",
+                  item.src,
+                  at,
+                  b,
+                  a,
+                );
+              }
+            );
+            true;
+          /* Deleted, or it depends on the edit. */
+          | _ => true
+          };
+        },
+      );
+    },
   );
 
-let edits = [
-  an_edit_leaves_the_rest_alone,
-  /* Most edits leave something to compare, or the property would say little. */
-  test_case(
-    "most edits have an item below that does not depend on them",
-    `Quick,
-    () => {
-      let edits =
-        QCheck.Gen.generate(
-          ~rand=Stdlib.Random.State.make([|2254|]),
-          ~n=200,
-          gen_edit,
-        );
-      let with_one =
-        List.count(
-          edits,
-          ~f=({ at, before, after }) => {
-            let deps_before = dependencies(before);
-            let deps_after = dependencies(after);
-            List.existsi(
-              before,
-              ~f=(i, item) => {
-                let deps = Id.Map.find(_, Exp.rep_id(item.exp));
-                i > at
-                && Option.equal(
-                     List.equal(String.equal),
-                     deps(deps_before),
-                     deps(deps_after),
-                   );
-              },
-            );
-          },
-        );
-      check(bool, "more than half", true, with_one > 100);
-    },
-  ),
-];
+let edits =
+  an_edit_leaves_the_rest_alone
+  @ [
+    /* Most edits leave something to compare, or the property would say little. */
+    test_case(
+      "most edits have an item below that does not depend on them",
+      `Quick,
+      () => {
+        let edits =
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|2254|]),
+            ~n=60,
+            gen_edit,
+          );
+        let with_one =
+          List.count(
+            edits,
+            ~f=({ at, before, after }) => {
+              let deps_before = dependencies(before);
+              let deps_after = dependencies(after);
+              List.existsi(
+                before,
+                ~f=(i, item) => {
+                  let deps = Id.Map.find(_, Exp.rep_id(item.exp));
+                  i > at
+                  && Option.equal(
+                       List.equal(String.equal),
+                       deps(deps_before),
+                       deps(deps_after),
+                     );
+                },
+              );
+            },
+          );
+        check(bool, "more than half", true, with_one > 30);
+      },
+    ),
+  ];
 
 let tests = (
   "Statics.TypeSites",

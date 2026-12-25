@@ -470,6 +470,28 @@ let module_diagnostic_tests =
     )
   );
 
+/* With the caret at each item that is broken, or has an operator that is */
+let broken_signature_items =
+  test_case("a broken item of a signature says what is wrong", `Quick, () =>
+    List.iter(
+      [
+        ("1 ¦@@ 2", "Broken expression"),
+        ("¦1abc", "A signature item begins with let, type or module"),
+        ("¦[1]", "A signature item begins with let, type or module"),
+      ],
+      ~f=((item, says)) => {
+        let shown =
+          at_caret("let s : { let x : Int; " ++ item ++ " } = ? in s");
+        check(
+          bool,
+          item ++ ": " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=says),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -746,6 +768,7 @@ let tests = (
     module_path_links,
     module_member_views,
     left_out_names,
+    broken_signature_items,
     ...module_diagnostic_tests,
   ]
   @ [

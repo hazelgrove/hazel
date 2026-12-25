@@ -1443,73 +1443,81 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
 
 let read_back = {
   let seen = Hash_set.create((module String));
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name="a type in a message, read where the error is, is that type",
-        ~count=120,
-        QCheck.make(~print=Fn.id, gen_errors),
-        source => {
-          let (infos, _) =
-            Statics.mk(
-              CoreSettings.on,
-              Builtins.ctx_init(Some(Int)),
-              parse_exp(source),
-            );
-          Id.Map.for_all(infos, ~f=(info: Info.t) =>
-            List.for_all(
-              Info.marks_of(info),
-              ~f=mark => {
-                let text =
-                  Haz3lcore.ErrorPrint.string_of_marks(info, [mark])
-                  |> one_line;
-                switch (types_said(mark, text)) {
-                | None => true
-                | Some((form, types)) =>
-                  Hash_set.add(seen, form);
-                  let ctx = Info.ctx_of(info);
-                  List.for_all(types, ~f=((shown, ty)) =>
-                    switch (tagged(shown)) {
-                    | [] =>
-                      let ctx = with_unnameable(ctx, ty);
-                      Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
-                      || QCheck.Test.fail_reportf(
-                           "%s\nshows %s\nwhich is %s\nnot %s",
-                           text,
-                           shown,
-                           Typ.pretty_print(
-                             Typ.normalize(ctx, read(ctx, shown)),
-                           ),
-                           Typ.pretty_print(Typ.normalize(ctx, ty)),
-                         );
-                    | [_, ..._] as names =>
-                      List.for_all(names, ~f=needs_tag(ctx, ty))
-                      || QCheck.Test.fail_reportf(
-                           "%s\nhas a needless tag",
-                           text,
-                         )
-                    }
-                  );
-                };
-              },
-            )
+  let laws =
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=120,
+      "a type in a message, read where the error is, is that type",
+      QCheck.make(~print=Fn.id, gen_errors),
+      source => {
+        let (infos, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(source),
           );
-        },
-      ),
+        Id.Map.for_all(infos, ~f=(info: Info.t) =>
+          List.for_all(
+            Info.marks_of(info),
+            ~f=mark => {
+              let text =
+                Haz3lcore.ErrorPrint.string_of_marks(info, [mark])
+                |> one_line;
+              switch (types_said(mark, text)) {
+              | None => true
+              | Some((form, types)) =>
+                Hash_set.add(seen, form);
+                let ctx = Info.ctx_of(info);
+                List.for_all(types, ~f=((shown, ty)) =>
+                  switch (tagged(shown)) {
+                  | [] =>
+                    let ctx = with_unnameable(ctx, ty);
+                    Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+                    || QCheck.Test.fail_reportf(
+                         "%s\nshows %s\nwhich is %s\nnot %s",
+                         text,
+                         shown,
+                         Typ.pretty_print(
+                           Typ.normalize(ctx, read(ctx, shown)),
+                         ),
+                         Typ.pretty_print(Typ.normalize(ctx, ty)),
+                       );
+                  | [_, ..._] as names =>
+                    List.for_all(names, ~f=needs_tag(ctx, ty))
+                    || QCheck.Test.fail_reportf(
+                         "%s\nhas a needless tag",
+                         text,
+                       )
+                  }
+                );
+              };
+            },
+          )
+        );
+      },
     );
-  (
-    name,
-    speed,
-    () => {
-      run();
-      /* Else it says nothing of the message that was not there. */
-      Alcotest.(check(int))(
-        "kinds of message seen",
-        7,
-        Hash_set.length(seen),
-      );
-    },
+  let all_seen = () =>
+    Alcotest.(check(int))(
+      "kinds of message seen",
+      7,
+      Hash_set.length(seen),
+    );
+  List.map(laws, ~f=((name, speed, run)) =>
+    switch (speed) {
+    /* Else it says nothing of the message that was not there. */
+    | `Slow => (
+        name,
+        speed,
+        (
+          () => {
+            run();
+            all_seen();
+          }
+        ),
+      )
+    /* Few programs do not have every message. */
+    | _ => (name, speed, run)
+    }
   );
 };
 
@@ -1739,5 +1747,5 @@ let tests = (
   @ together_tests
   @ laws
   @ meeting_laws
-  @ [read_back],
+  @ read_back,
 );

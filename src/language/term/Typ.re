@@ -1364,8 +1364,12 @@ let forget_tokens = (ty: t): t =>
     ty,
   );
 
+/* An expression in a type stays as the user wrote it. Equality sees through the
+   folds in it, and to go through it at every type around it would take time
+   that grows with the square of how deep they are nested. */
 let forget_projectors = (ty: t): t =>
   map_term(
+    ~f_exp=(_, e) => e,
     ~f_typ=
       TypWalk.once((continue, ty: t) => {
         let ty = continue(ty);
