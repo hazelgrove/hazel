@@ -28,6 +28,8 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
+    /* The request for this result, if one was sent. */
+    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -48,6 +50,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
+    asked: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -65,15 +68,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: Id.Map.empty,
+        ...init,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -137,6 +132,17 @@ module Model = {
   let pending_eval_ids = (model: t): EvalWorklist.t =>
     eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
 
+  /* An answer can come to a state that did not ask for it: the page has gone
+     back to an earlier state meanwhile (undo), or on to a later one. */
+  let takes_answer = (request_id: int, model: t): bool =>
+    Option.equal(Int.equal, Some(request_id), model.asked);
+
+  /* It waits for a request that will not be answered, as a state that undo
+     restores can. */
+  let must_ask_again = (model: t): bool =>
+    eval_is_pending(model)
+    && Option.exists(model.asked, ~f=WorkerClient.is_abandoned);
+
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
@@ -165,16 +171,18 @@ module Update = {
     /* The worker has taken the request. */
     | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
      purpose, so a new action has to be classified here. */
-  let applies_to_read_only = (action: t): bool =>
+  let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
+    | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -182,7 +190,7 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
@@ -220,6 +228,9 @@ module Update = {
         ...model,
         theorems,
       };
+    | (Answer(request_id, action), _) =>
+      Model.takes_answer(request_id, model)
+        ? update(~settings, action, model) : Updated.return_quiet(model)
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -264,7 +275,7 @@ module Update = {
   let calculate =
       (
         ~settings: CoreSettings.t,
-        ~queue_worker: option(WorkerServer.Request.value => unit),
+        ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         statics: Haz3lcore.CachedStatics.t,
         {
@@ -277,16 +288,18 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          asked,
           display,
           theorems,
-        }: Model.t,
+        } as model: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
+      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -312,6 +325,7 @@ module Update = {
           statics.info_map,
         )
       );
+    let asked = ref(asked);
     let result =
       result
       |> {
@@ -321,14 +335,19 @@ module Update = {
         and.calc _ = targets;
         switch (queue_worker) {
         // Dynamics is off:
-        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when !settings.dynamics =>
+          asked := None;
+          ProgramResult.awaiting_worker_ack;
         // Using the webworker:
         | Some(queue_worker) =>
-          queue_worker({
-            expr: elab,
-            eval_info_map: Lazy.force(eval_info_map),
-            prev: prev_incr,
-          });
+          asked :=
+            Some(
+              queue_worker({
+                expr: elab,
+                eval_info_map: Lazy.force(eval_info_map),
+                prev: prev_incr,
+              }),
+            );
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
@@ -513,6 +532,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        asked: asked^,
         display,
         theorems,
       }: Model.t

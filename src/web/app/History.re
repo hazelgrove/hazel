@@ -57,10 +57,21 @@ module Update = {
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
     | [{ model: entry, _ } as x, ...rest] =>
+      WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
       let current = restore(~from=model.current, entry.state);
-      let left = Model.{ state: model.current, focus };
-      let destination = [{ ...x, model: left }, ...destination];
+      let left =
+        Model.{
+          state: model.current,
+          focus,
+        };
+      let destination = [
+        {
+          ...x,
+          model: left,
+        },
+        ...destination,
+      ];
       {
         ...x,
         model:
