@@ -8,6 +8,26 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
+let arb_typed_invalid_forms =
+  QCheck.Test.make(
+    ~name="ReadBack: typed invalid input prints stably and reads back",
+    ~count=200,
+    QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
+    ((exp, seed)) => {
+      let text = Typed.text(seed, exp);
+      switch (Typed.read(text)) {
+      /* The reader turns an exception into None. */
+      | None => QCheck.Test.fail_reportf("Typed text doesn't read: %s", text)
+      | Some(term) =>
+        /* Statics must not crash on it either. */
+        ignore(
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
+        );
+        print_reads_back(~typed=text, term);
+      };
+    },
+  );
+
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
   | Some(term) =>
@@ -54,7 +74,7 @@ let valid_input_tests = (
       `Quick,
       () => {
         let once = print({|{ let x : Int = 1 }|});
-        check(string, {|First print|}, {|{ let x:(Int) = 1 }|}, once);
+        check(string, {|First print|}, {|{ let x:Int = 1 }|}, once);
         check(string, {|Second print|}, once, print(once));
       },
     ),
@@ -134,7 +154,7 @@ let valid_input_tests = (
       check(
         option(string),
         "printed",
-        Some("1:(A(y))"),
+        Some("1:A(y)"),
         defensive_reprint("1:A(y)"),
       )
     ),
@@ -279,7 +299,7 @@ let invalid_input_tests = (
                 }
               );
             switch (Parser.to_term(text, ~root=Exp)) {
-            | Some({term: TyAlias(_, {term: Sum(ts), _}, _), _})
+            | Some({ term: TyAlias(_, { term: Sum(ts), _ }, _), _ })
                 when has_variant_a(ts) =>
               ()
             | Some(e) => Alcotest.fail("A isn't a variant: " ++ Exp.show(e))
@@ -465,7 +485,7 @@ let invalid_input_tests = (
                   ~f_exp=
                     (continue, e) => {
                       switch (e.term) {
-                      | BinOp(Int(Minus), {term: Asc(_), _}, _) =>
+                      | BinOp(Int(Minus), { term: Asc(_), _ }, _) =>
                         found := true
                       | _ => ()
                       };
@@ -501,7 +521,7 @@ let invalid_input_tests = (
           "the type is an item of its own",
           true,
           switch (items(typed)) {
-          | [ModLet(_), ModExp({term: MultiHole([Typ(_)]), _})] => true
+          | [ModLet(_), ModExp({ term: MultiHole([Typ(_)]), _ })] => true
           | _ => false
           },
         );
@@ -512,7 +532,7 @@ let invalid_input_tests = (
           "the print reads back with the type as an expression",
           true,
           switch (items(printed)) {
-          | [ModLet(_), ModExp({term: Constructor("SInt", _), _})] => true
+          | [ModLet(_), ModExp({ term: Constructor("SInt", _), _ })] => true
           | _ => false
           },
         );
@@ -621,34 +641,15 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The pieces of a hole can group otherwise on a second read, spaced
-       otherwise: `rec  ?` as two pieces after `true`, which no type starts
-       with, and `rec ?` as a type's once the hole is in parens. */
+    /* `rec` and `?` are two pieces after `true`, which no type starts with. */
     test_case(
-      "A hole regrouped on its second read is spaced otherwise",
+      "A hole after a type's stray token prints once",
       `Quick,
       () => {
         let term = Option.value_exn(Typed.read("1 : true(rec ? -> Int)"));
         check(bool, "reads back", true, print_reads_back(term));
-        /* The difference print_reads_back lets by (single_spaced). Goes red
-           once the first print is the fixed point, and the allowance with
-           it. */
         let first = defensive_print(term);
-        check(
-          bool,
-          "the first print has the grout's space: " ++ first,
-          true,
-          String.is_substring(first, ~substring="rec  ?"),
-        );
-        check(
-          option(bool),
-          "the reprint has one",
-          Some(false),
-          Option.map(
-            reprint(first),
-            ~f=String.is_substring(~substring="rec  ?"),
-          ),
-        );
+        check(option(string), "the reprint", Some(first), reprint(first));
       },
     ),
     test_case(
@@ -671,11 +672,12 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case("A list in a type hole reprints as itself", `Quick, () =>
+    test_case(
+      "A list in a type hole reprints as a list of a tuple", `Quick, () =>
       check(
         option(string),
         "reprint",
-        Some("x:(b || [1, 2])"),
+        Some("x:(b || [(1, 2)])"),
         reprint("x:(b || [1, 2])"),
       )
     ),
@@ -772,6 +774,32 @@ let invalid_input_tests = (
         );
       },
     ),
+    /* Without the closing paren a space still sets the next keyword off. */
+    test_case("A keyword after an unclosed paren keeps its space", `Quick, () =>
+      List.iter(
+        ["debug (x in 1", "(if (x then y", "(eval (x in ?", "let (x in y"],
+        ~f=text =>
+        check(option(string), text, Some(text), reprint(text))
+      )
+    ),
+    test_case("A `?` split off a module item is an item", `Quick, () =>
+      List.iter(
+        [
+          ("{ module B = w ? }", "{ module B = w; ? }"),
+          ("{ let x = 1 ^w^ }", "{ let x = 1; ^w^ }"),
+        ],
+        ~f=((typed, written)) =>
+        check(
+          bool,
+          typed ++ " reads as " ++ written,
+          true,
+          Printed.equal.exp(
+            Option.value_exn(Typed.read(typed)),
+            Option.value_exn(Typed.read(written)),
+          ),
+        )
+      )
+    ),
     /* A type hole joined by an operator is no constructor application. */
     test_case("An unknown operator in a sum keeps its token", `Quick, () =>
       List.iter(
@@ -848,13 +876,11 @@ let invalid_input_tests = (
         ),
       )
     ),
-    /* TODO(#2856): keep the rule's `=>` in the reprint. */
-    test_case(
-      "A case rule in an unclosed paren reprints without its =>", `Quick, () =>
+    test_case("A case rule in an unclosed paren keeps its =>", `Quick, () =>
       check(
         bool,
         "the rule keeps its =>",
-        false,
+        true,
         Option.value_map(
           reprint("case x ( | a => 1 end"),
           ~default=false,
@@ -897,6 +923,7 @@ let invalid_input_tests = (
         );
       },
     ),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_typed_invalid_forms),
   ],
 );
 

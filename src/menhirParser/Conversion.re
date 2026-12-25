@@ -645,10 +645,9 @@ module rec Exp: {
       let label = label_of_menhir_ast(inner);
       switch (label.term) {
       | Label(_)
-      | EmptyHole
-      /* one token, which prints without the mark */
-      | Invalid(_) => label
+      | EmptyHole => label
       | ExplicitNonlabel
+      | Invalid(_)
       | MultiHole(_) =>
         IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
       };

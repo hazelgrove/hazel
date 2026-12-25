@@ -341,6 +341,31 @@ let editor_reads_print_test = (name: string, exp: AST.exp) =>
     },
   );
 
+/* A field that is no name keeps its error mark inside a hole
+   (`x. <<1 ? `DivideByZero`>>`). The mark doesn't print, so the program reads
+   back with the field that is there without it. */
+let unmark_fields = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
+          let field =
+            Conversion.Exp.of_core(
+              Grammar.map_exp_annotation(_ => false, field),
+            );
+          let dot =
+            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
+            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+          switch (dot.term) {
+          | Dot(_, l) => l
+          | _ => l
+          };
+        | _ => continue(l)
+        },
+    e,
+  );
+
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_test =
   QCheck.Test.make(
@@ -410,7 +435,7 @@ let qcheck_menhir_serialized_equivalent_test =
         | Some(by_menhir) => by_menhir
         | None => make_term_read(serialized)
         };
-      Printed.equal.exp(core_exp, read)
+      Printed.equal.exp(unmark_fields(core_exp), read)
       || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
     },
   );

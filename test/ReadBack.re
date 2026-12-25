@@ -360,33 +360,6 @@ let has_split_piece = (e: Exp.t): bool => {
   found^;
 };
 
-/* Runs of spaces as one. The Defensive print writes its own spacing, and
-   the grout between a hole's pieces shows as a space of its own (`x  y`),
-   so where a hole's pieces group differently on the second read (see
-   holes_as_text) the same tokens are spaced differently: `rec  ?` as two
-   pieces, `rec ?` as the start of a `rec` type. */
-let single_spaced = (text: string): string => {
-  /* outside string literals and quoted labels, neither of which has
-     escapes; `quote` is the one that is open */
-  let (kept, _, _) =
-    String.fold(
-      text,
-      ~init=([], None, ' '),
-      ~f=((kept, quote, prev), c) => {
-        let quote =
-          switch (quote) {
-          | Some(q) when Char.equal(c, q) => None
-          | Some(_) => quote
-          | None when Char.equal(c, '"') || Char.equal(c, '`') => Some(c)
-          | None => None
-          };
-        Char.equal(c, ' ') && Char.equal(prev, ' ') && Option.is_none(quote)
-          ? (kept, quote, c) : ([c, ...kept], quote, c);
-      },
-    );
-  String.of_char_list(List.rev(kept));
-};
-
 /* Whether what was typed is still there in the print of what was read: the
    typed text's characters, in order, all occur in it. Spaces, parens and
    `?` aside: printing adds those. holes_as_text takes a hole's text from
@@ -545,7 +518,7 @@ let print_reads_back =
         }
       )
       && (
-        String.equal(single_spaced(text), single_spaced(text'))
+        String.equal(text, text')
         && same_term
         || QCheck.Test.fail_reportf(
              "%s%s as %s",
