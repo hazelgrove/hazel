@@ -87,18 +87,6 @@ let programs = [|
   "let x = 1 in\nlet y = \"s\" in\nx",
 |];
 
-/* Projecting can keep the caret's offset into a token that is no longer
-   there, and moving up or down from it raises. #3503 repairs that: then this
-   goes. */
-let caret_is_in_its_token = (z: Zipper.t): bool =>
-  switch (z.caret) {
-  | Outer => true
-  | Inner(n) =>
-    Option.exists(Zipper.caret_token(z), ~f=token =>
-      n + 1 < Token.length(token)
-    )
-  };
-
 let selection_law =
   QuickAndSlow.law(
     ~quick=40,
@@ -113,10 +101,12 @@ let selection_law =
         Test_RoundtripFuzz.(
           edited(programs, ~edit=n => [wide_action_of(n)], case)
         );
-      let select = Test_RoundtripFuzz.select_of(last);
-      let z = Test_RoundtripFuzz.apply(z, select);
+      /* The selection that the edits left, or else a new one. */
+      let select =
+        Selection.is_empty(z.selection)
+          ? [Test_RoundtripFuzz.select_of(last)] : [];
+      let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, select);
       QCheck.assume(!Selection.is_empty(z.selection));
-      QCheck.assume(caret_is_in_its_token(z));
       List.for_all([cmd_right, pc_end, ...arrows], ~f=key =>
         switch (not_collapsing(z, key)) {
         | None => true
@@ -126,7 +116,7 @@ let selection_law =
             programs[start],
             String.concat(
               ~sep=", ",
-              List.map(actions @ [select], ~f=Action.show),
+              List.map(actions @ select, ~f=Action.show),
             ),
             Util.Key.show(key),
             fault,

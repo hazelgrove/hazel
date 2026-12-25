@@ -95,8 +95,6 @@ let action_of = (n: int): Action.t => {
   };
 };
 
-/* action_of's edits, and selecting, projecting and probing: for laws whose
-   domain includes projectors. */
 let select_of = (k: int): Action.t => {
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
   switch (k / 2 mod 4) {
@@ -106,6 +104,8 @@ let select_of = (k: int): Action.t => {
   | _ => Select(Resize(Line(d)))
   };
 };
+/* action_of's edits, and selecting, projecting and probing: for laws whose
+   domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
   let k = n / 4;
   switch (n mod 4) {
