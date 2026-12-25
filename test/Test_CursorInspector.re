@@ -80,15 +80,7 @@ let view_of = (~inject_global, info: Info.t): H.t => {
     };
   H.unsafe_convert_exn(
     switch (info) {
-    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.typ_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
+    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
     | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
@@ -790,15 +782,8 @@ let tests = (
           Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
         let render_typ = (info: Info.t): string =>
           switch (info) {
-          | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-            Web.CursorInspector.typ_view(
-              ~globals,
-              ~ctx,
-              cls,
-              ~marks,
-              ~message,
-              ~warnings,
-            )
+          | InfoTyp(info) =>
+            Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
           | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
