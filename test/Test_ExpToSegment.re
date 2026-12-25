@@ -2901,6 +2901,24 @@ let roundtrip_projector_tests = (
     roundtrip_test({|Fold: inner spaced|}, {|^^fold( 1 + 2 )|}),
     roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) -> x+y|}),
     roundtrip_test({|Fold in type|}, {|type T = ^^fold((Int, String)) in 1|}),
+    test_case(
+      "Table projector does not double under project_tables",
+      `Quick,
+      () => {
+        let src = "^^table([(a=1), (a=2)])";
+        let term = Option.value_exn(Parser.to_term(src, ~root=Exp));
+        let printed =
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              project_tables: true,
+            },
+            term,
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]);
+        check(string, "single table projector", src, printed);
+      },
+    ),
   ],
 );
 

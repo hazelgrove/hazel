@@ -3792,7 +3792,26 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, [mk_form(Parens, id, [e])]);
   | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
-    let+ inner_seg = go(e);
+    let inner_settings =
+      switch (kind) {
+      | Table => {
+          ...settings,
+          project_tables: false,
+        }
+      | Fold
+      | Statics
+      | Probe
+      | Checkbox
+      | Slider
+      | SliderF
+      | TextArea
+      | Livelit
+      | Card
+      | Keybinding
+      | Color
+      | Csv => settings
+      };
+    let+ inner_seg = exp_to_pretty(~settings=inner_settings, e);
     let syntax = Segment.parenthesize(inner_seg);
     wrap(
       exp,
