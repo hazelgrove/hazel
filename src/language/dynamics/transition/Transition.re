@@ -596,7 +596,7 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr: Ap(dir, d1, d2) |> rewrap,
             side_effects: [],
-            kind: Ascription,
+            kind: AscriptionAp,
             is_value: false,
           })
         | None => Indet
@@ -865,6 +865,19 @@ module Transition = (EV: EV_MODE) => {
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
           /* Rule ITTLam. */
+          let printed_utpat =
+            switch (mode) {
+            | `Environment => utpat
+            | `Substitution =>
+              switch (
+                Exp.written_apart(TypFun(utpat, tfbody, name) |> Exp.temp).
+                  term
+              ) {
+              | TypFun(utpat', _, _) => utpat'
+              /* Exp.written_apart preserves the root TypFun form. */
+              | _ => utpat
+              }
+            };
           Step({
             expr:
               DHExp.assign_name_if_none(
@@ -876,9 +889,11 @@ module Transition = (EV: EV_MODE) => {
               ),
             side_effects: [],
             kind:
-              TypFunAp(List.map(~f=TyVar.written, TPat.tyvars_of(utpat))),
+              TypFunAp(
+                List.map(~f=TyVar.written, TPat.tyvars_of(printed_utpat)),
+              ),
             is_value: false,
-          })
+          });
         };
       };
     | DeferredAp(d1, ds) =>
@@ -902,8 +917,72 @@ module Transition = (EV: EV_MODE) => {
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
       let.show_labels _ = (dir, d1', d2');
-      switch (Ascriptions.cast_function(d1')) {
-      | Some((d1'', t1, t2)) =>
+      let apply_deferred =
+          (~wrap_expr=Fun.id, ~kind: step_kind=DeferredAp, d3, d4s, arg) =>
+        /* Where the arguments go is not known before the label is. */
+        if (List.exists(d4s, ~f=TupleEntry.label_unknown)) {
+          Indet;
+        } else {
+          let d4s = Exp.number_deferrals(d4s);
+          let n_left =
+            List.count(d4s, ~f=entry =>
+              Exp.is_deferral(TupleEntry.value(entry))
+            );
+          let is_alone =
+            List.exists(d4s, ~f=entry =>
+              switch (entry) {
+              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
+              | Labeled(_) => false
+              }
+            );
+          /* Statics has cast the rest to its type (partial_application): a
+             tuple, unless it is one argument without a label. */
+          let-unboxed rest =
+            is_alone
+              ? Unboxing.Matches([Grammar.Unlabeled(arg)])
+              : Unboxing.unbox(TupleEntriesN(n_left), arg);
+          let args =
+            List.map(d4s, ~f=entry =>
+              switch (Exp.deferral_number(TupleEntry.value(entry)), entry) {
+              | (None, _) => entry
+              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
+              | (Some(n), Labeled(_)) =>
+                TupleEntry.map(
+                  _ => TupleEntry.value(List.nth_exn(rest, n)),
+                  entry,
+                )
+              }
+            );
+          Step({
+            expr:
+              wrap_expr(
+                ap(
+                  Forward,
+                  d3,
+                  /* A single argument is a tuple only if something is written
+                     for its label, as in f(_=1). */
+                  switch (args) {
+                  | [Unlabeled(d)] => d
+                  | [Labeled(_)]
+                  | []
+                  | [_, _, ..._] => tuple_entries(args)
+                  },
+                ),
+              ),
+            /* record a call frame (carries fn_def_id) so a probe on a
+               partial-app call still gets args/step-into/jump-to-def */
+            side_effects: [
+              RecordStackFrame(
+                get_fn_name_from_expr(d3),
+                Some(arg),
+                get_fn_def_id_from_expr(d3),
+              ),
+            ],
+            kind,
+            is_value: false,
+          });
+        };
+      let ascription_ap_step = (d1'', t1, t2) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
              keeps identity through the cast — probes/step-into still resolve.
@@ -923,7 +1002,29 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: AscriptionAp,
           is_value: false,
-        })
+        });
+      switch (Ascriptions.cast_function(d1')) {
+      | Some(({ term: DeferredAp(d3, d4s), _ } as d1'', t1, t2))
+          when Poly.equal(mode, `Environment) =>
+        /* Avoid re-evaluating the already-evaluated DeferredAp and its
+           captured arguments by casting the already-final argument and
+           applying the deferral directly. */
+        let d2'' = Ascriptions.transition_multiple(generated(Asc(d2', t1)));
+        switch (
+          apply_deferred(
+            ~wrap_expr=inner => generated(Asc(inner, t2)),
+            ~kind=AscriptionAp,
+            d3,
+            d4s,
+            d2'',
+          )
+        ) {
+        | Step(_) as step => step
+        | Constructor
+        | Value
+        | Indet => ascription_ap_step(d1'', t1, t2)
+        };
+      | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
       | None =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
@@ -1016,61 +1117,7 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
-        /* Where the arguments go is not known before the label is. */
-        | DeferredAp(_, d4s)
-            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
-          Indet
-        | DeferredAp(d3, d4s) =>
-          let d4s = Exp.number_deferrals(d4s);
-          let n_left =
-            List.count(d4s, ~f=arg =>
-              Exp.is_deferral(TupleEntry.value(arg))
-            );
-          let is_alone =
-            List.exists(d4s, ~f=arg =>
-              switch (arg) {
-              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
-              | Labeled(_) => false
-              }
-            );
-          /* Statics has cast the rest to its type (partial_application): a
-             tuple, unless it is one argument without a label. */
-          let-unboxed rest =
-            is_alone
-              ? Unboxing.Matches([Grammar.Unlabeled(d2')])
-              : Unboxing.unbox(TupleEntriesN(n_left), d2');
-          let args =
-            List.map(d4s, ~f=arg =>
-              switch (Exp.deferral_number(TupleEntry.value(arg)), arg) {
-              | (None, _) => arg
-              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
-              | (Some(n), Labeled(_)) =>
-                TupleEntry.map(
-                  _ => TupleEntry.value(List.nth_exn(rest, n)),
-                  arg,
-                )
-              }
-            );
-          Step({
-            expr:
-              ap(
-                Forward,
-                d3,
-                /* A single argument is a tuple only if something is written
-                   for its label, as in f(_=1). */
-                switch (args) {
-                | [Unlabeled(d)] => d
-                | [Labeled(_)]
-                | []
-                | [_, _, ..._] => tuple_entries(args)
-                },
-              ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
-            kind: DeferredAp,
-            is_value: false,
-          });
+        | DeferredAp(d3, d4s) => apply_deferred(d3, d4s, d2')
         };
       };
     | Deferral(_) =>

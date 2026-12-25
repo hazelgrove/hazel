@@ -438,14 +438,24 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          IdTagged.FreshGrammar.(
-            Exp.(fn(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
+      if (Typ.is_unknown(t1) && Typ.is_unknown(t2)) {
+        Some(e);
+      } else {
+        let p =
+          Typ.is_unknown(t1) ? p : IdTagged.FreshGrammar.Pat.asc(p, t1);
+        let body =
+          Typ.is_unknown(t2)
+            ? body : IdTagged.FreshGrammar.Exp.asc(body, t2);
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            IdTagged.FreshGrammar.Exp.fn(p, body, closure_ty, name),
           ),
-        ),
-      )
+        );
+      }
+    | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
+        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+      Some(e)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them

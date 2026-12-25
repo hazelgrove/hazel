@@ -312,6 +312,18 @@ let tests = (
          )
     ),
     test_case(
+      "Type application disambiguates renamed sibling binders", `Quick, () =>
+      first_of(
+        TypFunForm,
+        "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, \"hi\"))",
+      )
+      |> check_step(
+           ~kind=TypFunAp(["b1", "b"]),
+           ~justification="apply type function, substituting b1, b",
+           ~hover_vars=[],
+         )
+    ),
+    test_case(
       "Non-binding steps have no hover variables",
       `Quick,
       () => {
