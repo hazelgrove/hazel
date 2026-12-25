@@ -189,10 +189,7 @@ let stepper_of =
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
-    SemanticCtx.of_ctx_and_env(
-      Builtins.ctx_init(None),
-      Builtins.closure_env,
-    );
+    SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
   let stepper =
     Web.StepperView.Update.calculate(
       ~settings=Util.Calc.NewValue(globals.settings.core),

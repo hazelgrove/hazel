@@ -69,14 +69,10 @@ let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);
-let newest_var_or_ctr:
-  (t, string) =>
-  option(
-    [
-      | `Ctr(var_entry)
-      | `Var(var_entry)
-    ],
-  );
+/* The variable, such as a module's, that a capitalized name stands for, though
+   it is written as a constructor is: the name's newest binding, if that is a
+   variable's. None if it is a constructor's, or if nothing binds the name. */
+let shadowing_var: (t, string) => option(var_entry);
 let lookup_ctr: (t, string) => option(var_entry);
 /* Every constructor entry named NAME, innermost first, for callers that
    disambiguate same-named constructors by the analysis type. */
