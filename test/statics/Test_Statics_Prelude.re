@@ -167,6 +167,9 @@ let testable_issue: testable(issue) =
 let statics = term =>
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
 
+let elaborate = term =>
+  snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));

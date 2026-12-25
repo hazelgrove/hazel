@@ -65,6 +65,8 @@ let mk:
   t('a);
 let term_of: Annotated.t('a, 'b) => 'a;
 let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
+let has_secondary: t('a) => bool;
+let strip_secondary: t('a) => t('a);
 let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);

@@ -2726,6 +2726,55 @@ let is_syn_switch_tests = {
   );
 };
 
+/* A type that holds a node of each module sort: the proof type of
+   `module M : { let x } = { let x = 1 } in true`. */
+let temp_ids_tests = {
+  let x = Pat.fresh(Var("x"));
+  let ty: Typ.t =
+    ProofOf(
+      ModuleExp(
+        Asc(
+          MPat.fresh(Var("M")),
+          Typ.fresh(Sig([Sig.fresh(SigLet(x))])),
+        )
+        |> MPat.fresh,
+        Module([Mod.fresh(ModLet(x, Exp.fresh(Atom(Int(Bigint.one)))))])
+        |> Exp.fresh,
+        Exp.fresh(Atom(Bool(true))),
+      )
+      |> Exp.fresh,
+    )
+    |> Typ.fresh;
+  /* Whether each node's id is the temporary one. */
+  let temporary = (ty: Typ.t): list(bool) => {
+    let found = ref([]);
+    let see = ({ ids, _ }: IdTagged.IdTag.t) =>
+      found := List.map(ids, ~f=Id.equal(Id.invalid)) @ found^;
+    ignore(Grammar.map_typ_annotation(see, ty));
+    List.dedup_and_sort(found^, ~compare=Bool.compare);
+  };
+  (
+    "Typ.all_ids_temp",
+    [
+      test_case(
+        "reaches modules, signatures and module patterns, as replace_temp does",
+        `Quick,
+        () => {
+          check(list(bool), "none at first", [false], temporary(ty));
+          let temp = Typ.all_ids_temp(ty);
+          check(list(bool), "then all", [true], temporary(temp));
+          check(
+            list(bool),
+            "and none again",
+            [false],
+            temporary(Typ.replace_temp(temp)),
+          );
+        },
+      ),
+    ],
+  );
+};
+
 let tests = [
   explicit_unlabel_tests,
   id_refresh_tests,
@@ -2745,4 +2794,5 @@ let tests = [
   recursive_def_tests,
   unroll_tests,
   is_syn_switch_tests,
+  temp_ids_tests,
 ];

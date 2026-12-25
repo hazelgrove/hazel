@@ -754,12 +754,20 @@ let ascribe_partial_application =
   switch (takes) {
   | None => d
   | Some(takes) =>
+    /* add clears only the node it is given, which is the cast around d, and a
+       type it is given is cleared here, as cast_unless_equal does */
+    let d = StaticsBase.elab_exp_node(d);
     let own =
       asks_for_labels(ctx, takes)
         ? IdTagged.derived(
             ~salt="partial-application-type",
             Exp.rep_id(d),
-            Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
+            Asc(
+              d,
+              Typ.normalize(ctx, from(takes))
+              |> StaticsBase.typ_without_secondary
+              |> Typ.all_ids_temp,
+            ): Exp.term,
           )
         : d;
     StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));

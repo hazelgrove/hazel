@@ -162,9 +162,11 @@ type t('a) = Annotated.t('a, IdTag.t);
    a step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
 
-   Not counted: `mk`, `replace_temp` and `derived` (statics builds its
-   elaboration casts with `derived`, in StaticsBase.cast_unless_equal:
-   before an evaluation, so outside what the budgets read around it).
+   Not counted: `mk`, `replace_temp`, `derived` and `strip_secondary`
+   (statics builds its elaboration casts with `derived`, in
+   StaticsBase.cast_unless_equal, and clears its elaborations with
+   `strip_secondary`: before an evaluation, so outside what the budgets
+   read around it).
    Nor is a node built by hand,
    as a record literal `{term, annotation}` or `{...x, term}` outside this
    file: a copy written that way is invisible to the budgets, so build terms
@@ -234,6 +236,26 @@ let unwrap = (x: t('a)) => (
     };
   },
 );
+
+/* Whether x has secondary: whitespace or comments around it in the
+   source. */
+let has_secondary = (x: t('a)): bool => {
+  let (before, after) = x.annotation.secondary;
+  !(List.is_empty(before) && List.is_empty(after));
+};
+
+/* x without its secondary: the whitespace and comments around it in the
+   source. x itself when it has none. */
+let strip_secondary = (x: t('a)): t('a) =>
+  !has_secondary(x)
+    ? x
+    : Annotated.{
+        term: x.term,
+        annotation: {
+          ...x.annotation,
+          secondary: IdTag.empty_secondary,
+        },
+      };
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 

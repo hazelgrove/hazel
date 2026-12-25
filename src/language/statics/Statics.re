@@ -315,7 +315,9 @@ and uexp_to_info_map =
     )
     : (Info.exp, Exp.t, Map.t) => {
   let ids = Exp.info_ids(uexp);
-  let (term, rewrap) = Exp.unwrap(uexp);
+  /* Nodes built with rewrap belong to the elaboration, which keeps no
+     secondary (see elab_exp_node). */
+  let (term, rewrap) = Exp.unwrap(IdTagged.strip_secondary(uexp));
   let add =
       (
         ~user_term=uexp,
@@ -341,6 +343,10 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    /* Nobody reads the elaboration of a pass for a type alone, and clearing
+       it walks the types it carries, which such a pass is not to do: nested
+       proof types were then checked in quadratic work. */
+    let elab_term = only_type ? elab_term : elab_exp_node(elab_term);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
     let marks =
@@ -2729,7 +2735,10 @@ and uexp_to_info_map =
       let elab_term =
         FixF(
           p_elab,
-          Asc(e_elab, Typ.normalize(ctx, body_ana)) |> Exp.fresh,
+          /* This ascription is a child no rule adds, so its type is
+             cleared here. */
+          Asc(e_elab, Typ.normalize(ctx, body_ana) |> typ_without_secondary)
+          |> Exp.fresh,
           env,
         )
         |> rewrap;
@@ -3257,7 +3266,8 @@ and upat_to_info_map =
       m: Map.t,
     )
     : (Info.pat, Pat.t, Map.t) => {
-  let (term, rewrap) = Pat.unwrap(upat);
+  /* As in uexp_to_info_map, nodes built with rewrap keep no secondary. */
+  let (term, rewrap) = Pat.unwrap(IdTagged.strip_secondary(upat));
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let duplicate_bindings =
     switch (duplicate_bindings) {
@@ -3267,7 +3277,7 @@ and upat_to_info_map =
   let add =
       (
         ~user_term: Pat.t=upat,
-        ~elab_term: Pat.t=user_term,
+        ~elab_term: Pat.t=pat_without_secondary(user_term),
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
@@ -3291,6 +3301,8 @@ and upat_to_info_map =
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
+    /* As in uexp_to_info_map's add. */
+    let elab_term = only_type ? elab_term : elab_pat_node(elab_term);
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
     let mismatch =
