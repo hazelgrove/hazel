@@ -756,6 +756,8 @@ let directional_unselect = (d: Direction.t, z: t): t => {
   };
 };
 
+/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
+   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);

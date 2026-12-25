@@ -942,7 +942,7 @@ let fast_typing_tests = {
     let act = a => Do([a]);
     /* Mostly the start of a name, where there is something to complete. */
     let steps =
-      [Statics_arrive, Undo, act(Unselect(None))]
+      [Statics_arrive, Undo, act(Unselect)]
       @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
       @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
           [
@@ -1076,7 +1076,7 @@ let fast_typing_tests = {
         )
       );
     [
-      undone("dismissed by Escape", [Unselect(None)]),
+      undone("dismissed by Escape", [Unselect]),
       undone(
         "that the caret had left",
         [Move(Local(Left, ByChar)), Move(Local(Right, ByChar))],
@@ -1180,7 +1180,7 @@ let fast_typing_tests = {
           let m =
             mk_cws()
             |> type_fast("let geo = 1 in geo + ge")
-            |> step(~statics_mode=Normal, Perform(Unselect(None)))
+            |> step(~statics_mode=Normal, Perform(Unselect))
             |> refresh_statics;
           check(
             option(string),
@@ -1206,7 +1206,7 @@ let fast_typing_tests = {
           );
           let m =
             m
-            |> step(~statics_mode=Normal, Perform(Unselect(None)))
+            |> step(~statics_mode=Normal, Perform(Unselect))
             |> refresh_statics;
           check(
             option(string),

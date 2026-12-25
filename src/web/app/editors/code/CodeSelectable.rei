@@ -4,7 +4,7 @@ module Update: {
   type t =
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);
