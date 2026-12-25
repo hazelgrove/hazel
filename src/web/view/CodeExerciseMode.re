@@ -489,84 +489,31 @@ module Update = {
           ),
     );
 
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
+    /* The cells have calculated the editors. Two of them show the learner's
+       tests, which are taken from the one that runs them on their code. */
     let editors: CodeExercise.p('a) = {
-      let calculate = (statics, dynamics, ed) =>
-        Editor.Update.calculate(
-          ~settings,
-          ~autoprobe_mode,
-          statics,
-          dynamics,
-          ~is_edited,
-          ed,
-        );
-
-      {
-        id: model.editors.id,
-        title: model.editors.title,
-        module_name: model.editors.module_name,
-        prompt: model.editors.prompt,
-        point_distribution: model.editors.point_distribution,
-        prelude:
-          calculate(
-            cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
-            model.editors.prelude,
-          ),
-        correct_impl:
-          calculate(
-            cells.test_validation.editor.statics,
-            cells.test_validation.editor.dynamics,
-            model.editors.correct_impl,
-          ),
-        your_tests: {
-          tests:
-            calculate(
-              cells.user_tests.editor.statics,
-              cells.user_tests.editor.dynamics,
-              model.editors.your_tests.tests,
-            ),
-          required: model.editors.your_tests.required,
-          provided: model.editors.your_tests.provided,
-        },
-        your_impl:
-          calculate(
-            cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
-            model.editors.your_impl,
-          ),
-        hidden_bugs:
-          List.map2_exn(
-            cells.hidden_bugs,
-            model.editors.hidden_bugs,
-            ~f=(
-                 cell: CellEditor.Model.t,
-                 editor: CodeExercise.wrong_impl('a),
-               ): CodeExercise.wrong_impl('a) =>
-            {
-              impl:
-                calculate(
-                  cell.editor.statics,
-                  cell.editor.dynamics,
-                  editor.impl,
-                ),
-              hint: editor.hint,
-            }
-          ),
-        hidden_tests: {
-          tests:
-            calculate(
-              cells.hidden_tests.editor.statics,
-              cells.hidden_tests.editor.dynamics,
-              model.editors.hidden_tests.tests,
-            ),
-          hints: model.editors.hidden_tests.hints,
-        },
-        syntax_tests: model.editors.syntax_tests,
-      };
+      ...model.editors,
+      prelude: cells.prelude.editor.editor,
+      correct_impl: cells.instructor.editor.editor,
+      your_tests: {
+        ...model.editors.your_tests,
+        tests: cells.user_tests.editor.editor,
+      },
+      your_impl: cells.user_impl.editor.editor,
+      hidden_bugs:
+        List.map2_exn(
+          cells.hidden_bugs,
+          model.editors.hidden_bugs,
+          ~f=(cell: CellEditor.Model.t, bug: CodeExercise.wrong_impl('a)) =>
+          {
+            ...bug,
+            impl: cell.editor.editor,
+          }
+        ),
+      hidden_tests: {
+        ...model.editors.hidden_tests,
+        tests: cells.hidden_tests.editor.editor,
+      },
     };
     {
       spec: model.spec,

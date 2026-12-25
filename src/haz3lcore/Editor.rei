@@ -6,6 +6,7 @@ module Model: {
     root: Language.Sort.t,
     state,
     syntax: CachedSyntax.t,
+    tydi_pending: bool,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -47,11 +48,14 @@ module Update: {
       Model.t
     ) =>
     Action.Result.t(Model.t);
+  /* ~statics_fresh: whether `statics` were computed for the current text. A
+   * completion made from older ones is made again when fresh ones come. */
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
+      ~statics_fresh: bool,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t
