@@ -1460,6 +1460,13 @@ let map_types_in_exp =
   go(ctx, exp);
 };
 
+/* Expressions in types as resolve_vars left them, each with the type names that
+   were in scope. VALID in that scope (Ctx.type_scope), which is all that
+   resolving asks of a ctx, and so only the newest is kept. */
+let resolved_exps:
+  ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
+  ObjectTable.create();
+
 let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(ctx, tp);
@@ -1587,17 +1594,32 @@ and resolve_vars_in_sig =
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
-   quantifies. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  map_types_in_exp(
-    {
-      f_typ: (ctx, ty) => resolve_vars(ctx, ty),
-      f_binder: (ctx, tp) => keep_written(ctx, tp),
-      f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
-    },
-    ctx,
-    exp,
-  );
+   quantifies.
+
+   Statics resolves an annotation each time it looks at it, and an expression
+   nested in types once more for each type around it. What is resolved already
+   is taken as it is, so that this does not grow with the nesting. */
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  let scope = Ctx.type_scope(ctx);
+  switch (ObjectTable.find(resolved_exps, exp)) {
+  | Some((known, resolved)) when phys_equal(known, scope) => resolved
+  | Some(_)
+  | None =>
+    let resolved =
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+          f_binder: (ctx, tp) => keep_written(ctx, tp),
+          f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+        },
+        ctx,
+        exp,
+      );
+    ObjectTable.set(resolved_exps, exp, (scope, resolved));
+    ObjectTable.set(resolved_exps, resolved, (scope, resolved));
+    resolved;
+  };
+};
 
 type shown_var = {
   written: string,
