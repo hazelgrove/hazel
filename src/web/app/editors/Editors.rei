@@ -35,6 +35,8 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  /* Stores what a share link opened, and takes the link out of the address. */
+  let link_followed: Model.t => unit;
   /* Saves what left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
   let reset:

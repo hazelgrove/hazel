@@ -100,9 +100,18 @@ let on_dpr_change: (unit => unit) => unit;
 /** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
+  /* The page's address */
+  let current: unit => option(string);
   let get_param: string => option(string);
-  /* `None` removes the param */
-  let set_param: (string, option(string)) => unit;
+  /* Adds an entry to the tab's history; `None` removes a param. */
+  let set_params: list((string, option(string))) => unit;
+  /* Whether the address was made by `set_params`, also before a reload. */
+  let is_made_here: unit => bool;
+  /* Takes params out of the address and leaves the rest as it is, without a
+     new entry in the history. */
+  let remove_params: list(string) => unit;
+  /* `without(names, href)` is `href` without these params. */
+  let without: (list(string), string) => string;
 };
 let navigate_probes:
   (

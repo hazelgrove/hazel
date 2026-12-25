@@ -256,7 +256,10 @@ let start = default_model => {
     );
 
   // Other Initialization
-  let on_startup = (schedule_action, ()): unit => {
+  let on_startup = (schedule_action, editors, ()): unit => {
+    if (Option.is_none(CrashHandling.current_exception^)) {
+      Editors.Store.link_followed(editors);
+    };
     /* Identify non-dev builds in the page title */
     if (!BuildMeta.is_clean_dev) {
       Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
@@ -301,12 +304,15 @@ let start = default_model => {
   let%sub () =
     BonsaiUtil.OnStartup.on_startup(
       {
-        let%map app_inject = app_inject;
+        let%map app_inject = app_inject
+        and app_model = app_model;
         Bonsai.Effect.Many([
           // Initialize state
           Bonsai.Effect.of_sync_fun(
-            on_startup(x =>
-              x |> app_inject |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+            on_startup(
+              x =>
+                x |> app_inject |> Bonsai.Effect.Expert.handle(~on_exn=raise),
+              app_model.model.current.current.editors,
             ),
             (),
           ),

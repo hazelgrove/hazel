@@ -888,42 +888,101 @@ module QueryParams = {
       })
     };
 
-  let get_param = (name: string): option(string) => {
-    let q_opt =
-      Url.Current.get()
-      |> Option.map(~f=url =>
-           url
-           |> get_arguments
-           |> List.find(~f=((k, _)) => String.equal(k, name))
-         );
-    switch (q_opt) {
-    | Some(Some((_, v))) => Some(v)
-    | _ => None
+  /* Read anew each time, and None without a page (in the tests). */
+  let current = (): option(string) =>
+    Js.Optdef.to_option(Js.Unsafe.get(Dom_html.window, "location"))
+    |> Option.map(~f=(location: Js.t(Dom_html.location)) =>
+         Js.to_string(location##.href)
+       );
+
+  let get_param = (name: string): option(string) =>
+    current()
+    |> Option.bind(~f=Url.url_of_string)
+    |> Option.bind(~f=url =>
+         List.Assoc.find(get_arguments(url), name, ~equal=String.equal)
+       );
+
+  /* The state of the history entry that `set_params` makes. A reload keeps it;
+     the same address opened from elsewhere has none. */
+  let made_here = "made here";
+
+  let is_made_here = (): bool =>
+    switch (Js.Optdef.to_option(Js.Unsafe.get(Dom_html.window, "history"))) {
+    | None => false
+    | Some(history) =>
+      Js.Unsafe.equals(
+        Js.Unsafe.get(history, "state"),
+        Js.string(made_here),
+      )
     };
-  };
 
-  let set_param = (name: string, value: option(string)) => {
-    Url.Current.get()
+  let set_params = (params: list((string, option(string)))): unit =>
+    current()
+    |> Option.bind(~f=Url.url_of_string)
     |> Option.iter(~f=url => {
-         let others =
-           get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name));
          let args =
-           switch (value) {
-           | Some(value) => [(name, value), ...others]
-           | None => others
-           };
-
-         let new_url = set_arguments(url, args);
-         let href = Url.string_of_url(new_url);
-
+           List.fold(
+             params,
+             ~init=get_arguments(url),
+             ~f=(args, (name, value)) => {
+               let others =
+                 List.Assoc.remove(args, name, ~equal=String.equal);
+               switch (value) {
+               | Some(value) => [(name, value), ...others]
+               | None => others
+               };
+             },
+           );
+         let href = Url.string_of_url(set_arguments(url, args));
          Dom_html.window##.history##pushState(
-           Js.null,
+           Js.string(made_here),
            Js.string(""),
            Js.some(Js.string(href)),
          );
        });
+
+  /* Works on the text: Url.string_of_url would drop parameters without a
+     value and encode the rest anew. */
+  let without = (names: list(string), href: string): string => {
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | None => href
+    | Some((page, params)) =>
+      let kept =
+        String.split(params, ~on='&')
+        |> List.filter(~f=param =>
+             !
+               List.mem(
+                 names,
+                 List.hd_exn(String.split(param, ~on='=')),
+                 ~equal=String.equal,
+               )
+           );
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    };
   };
+
+  let remove_params = (names: list(string)): unit =>
+    current()
+    |> Option.iter(~f=href
+         /* A sandboxed frame may not change its address. */
+         =>
+           try(
+             Dom_html.window##.history##replaceState(
+               Js.null,
+               Js.string(""),
+               Js.some(Js.string(without(names, href))),
+             )
+           ) {
+           | Js_error.Exn(_) => ()
+           }
+         );
 };
 
 /* Navigate between the probe elements of a cell in document order.

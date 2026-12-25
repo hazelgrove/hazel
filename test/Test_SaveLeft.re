@@ -698,6 +698,140 @@ let share_link_keeps_the_text_at_its_conversation_key =
     );
   });
 
+/* A tab at `href`: `go` opens another address in it. */
+let with_tab = (href: string, f: (~go: string => unit) => unit) => {
+  open Js_of_ocaml;
+  let location = Js.Unsafe.obj([||]);
+  let history = Js.Unsafe.obj([||]);
+  let move = (state, _, href) => {
+    Js.Unsafe.set(history, "state", state);
+    Js.Unsafe.set(location, "href", href);
+  };
+  let go = href => move(Js.Unsafe.inject(Js.null), (), Js.string(href));
+  go(href);
+  Js.Unsafe.set(history, "pushState", Js.wrap_callback(move));
+  Js.Unsafe.set(history, "replaceState", Js.wrap_callback(move));
+  FakePage.with_props(
+    FakePage.window, [("location", location), ("history", history)], () =>
+    f(~go)
+  );
+};
+
+let address = () =>
+  Util.JsUtil.QueryParams.current() |> Option.value(~default="");
+
+/* A link is followed once: a reload, or a return to Scratch, shows what was
+   there. */
+let share_link_is_followed_once =
+  with_clean_store(() => {
+    let page = "https://hazel.org/build/a-branch/index.html?flag&x=a+b";
+    let link = (name, text) =>
+      page
+      ++ "&name="
+      ++ name
+      ++ "&share="
+      ++ Js_of_ocaml.Url.urlencode(Util.StringUtil.compress(text));
+    /* The page is loaded, drawn, and left after `actions`. */
+    let visit = (actions): History.Model.t => {
+      let m = History.Model.load();
+      Editors.Store.link_followed(m.current.editors);
+      let m = run_all(m, actions);
+      Page.Store.save(m.current);
+      m;
+    };
+    let shown = (m: History.Model.t) => {
+      let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+      let slide = List.nth_exn(scratchpads, current);
+      switch (slide.kind) {
+      | Code({ editor, _ }) => (
+          slide.name,
+          CellEditor.Model.to_string(editor),
+        )
+      | Drv(_) => fail("a derivation")
+      };
+    };
+    let names = m => ScratchMode.Model.scratchpad_names(scratchpads(m));
+    let check_shown = check(pair(string, string));
+    Editors.StoreMode.save(Documentation);
+    with_tab(
+      link("Other", "1 + 2"),
+      (~go) => {
+        /* A page that crashes keeps its link and stores nothing. */
+        let _: History.Model.t = History.Model.load();
+        check(string, "not yet", link("Other", "1 + 2"), address());
+        check(
+          bool,
+          "nor stored",
+          true,
+          Option.is_none(
+            HazelDB.kv_get(
+              ScratchMode.Persist.slide_key("scratch", "Other"),
+            ),
+          ),
+        );
+        let m = visit([]);
+        check_shown("the link", ("Other", "1 + 2"), shown(m));
+        check(string, "only the link is taken out", page, address());
+        check_shown(
+          "a reload at once",
+          ("Other", "1 + 2"),
+          shown(visit([])),
+        );
+        let edited = visit([paste]);
+        check(bool, "edited", true, marked(snd(shown(edited))));
+        check_shown("a reload", shown(edited), shown(visit([])));
+        let m = visit([switch_mode(Documentation), switch_mode(Scratch)]);
+        check_shown("on returning to Scratch", shown(edited), shown(m));
+        check(list(string), "nothing is added", names(edited), names(m));
+        /* Share puts a link to what is here already in the address. */
+        let m = visit([Editors(Scratch(Encode)), paste]);
+        check(
+          bool,
+          "a new link",
+          true,
+          String.is_substring(address(), ~substring="share="),
+        );
+        check_shown("a reload after Share", shown(m), shown(visit([])));
+        let made = address();
+        go(link("Second", "3 + 4"));
+        check_shown(
+          "a second link",
+          ("Second", "3 + 4"),
+          shown(visit([])),
+        );
+        /* What Share made, opened as a link: another text by now */
+        go(made);
+        check(
+          string,
+          "a link opened again goes beside the edited one",
+          "Other (shared)",
+          fst(shown(visit([]))),
+        );
+      },
+    );
+  });
+
+let link_params_are_taken_out = () =>
+  List.iter(
+    [
+      ("https://h.org/a/b/?share=1&name=2", "https://h.org/a/b/"),
+      ("https://h.org/a?x&share=1=&y=%20+", "https://h.org/a?x&y=%20+"),
+      ("https://h.org/a?name=2#f?share=1", "https://h.org/a#f?share=1"),
+      (
+        "https://h.org/a?shared=1&rename=2",
+        "https://h.org/a?shared=1&rename=2",
+      ),
+      ("file:///a%20b/index.html?share=1", "file:///a%20b/index.html"),
+    ],
+    ~f=((href, expected)) =>
+    check(
+      string,
+      href,
+      expected,
+      Util.JsUtil.QueryParams.without(["name", "share"], href),
+    )
+  );
+
 /* Answers the browser's prompts in turn. */
 let answering = (answers: list(string), f) => {
   let left = ref(answers);
@@ -1259,6 +1393,8 @@ let tests = (
       "a share link keeps the text at its conversation's key",
       share_link_keeps_the_text_at_its_conversation_key,
     ),
+    quick("a share link is followed once", share_link_is_followed_once),
+    quick("only the link leaves the address", link_params_are_taken_out),
     quick(
       "slide names keep the store's keys apart",
       slide_names_keep_the_keys_apart,

@@ -89,7 +89,10 @@ let add_shared:
     Model.t
   ) =>
   Model.t;
-let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
+/* The name and text of a share link that the page was opened with */
+let link_to_follow: unit => option((string, string));
+/* Takes the link out of the address, so that a reload does not follow it. */
+let forget_link: unit => unit;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

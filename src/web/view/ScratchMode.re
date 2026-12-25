@@ -634,16 +634,22 @@ let add_shared =
   place(0);
 };
 
-let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let name =
-      JsUtil.QueryParams.get_param("name")
-      |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
-  };
+/* The name and text of the share link in the address, if it is there to be
+   followed: not the one that Share has just put there, whose scratchpad is
+   here already. */
+let link_to_follow = (): option((string, string)) =>
+  JsUtil.QueryParams.is_made_here()
+    ? None
+    : JsUtil.QueryParams.get_param("share")
+      |> Option.map(~f=data =>
+           (
+             JsUtil.QueryParams.get_param("name")
+             |> Option.value(~default="Unknown Share"),
+             StringUtil.decompress(data),
+           )
+         );
+
+let forget_link = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
 module Update = {
   open Updated;
@@ -703,9 +709,7 @@ module Update = {
   let encode_scratch_slide = (model: Model.t): unit =>
     List.nth_exn(model.scratchpads, model.current)
     |> share_params
-    |> List.iter(~f=((name, value)) =>
-         JsUtil.QueryParams.set_param(name, value)
-       );
+    |> JsUtil.QueryParams.set_params;
 
   let key_prefix = (~is_documentation) =>
     is_documentation ? "doc" : "scratch";
