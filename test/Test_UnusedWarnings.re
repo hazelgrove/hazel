@@ -168,6 +168,11 @@ let tests = (
        LET BINDINGS
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
     check_unused("let: used variable", "let x = 1 in x + 1", []),
+    check_unused(
+      "let: a livelit of the name is not a use",
+      "let slider = 1 in ^slider(50)",
+      ["slider"],
+    ),
     check_unused("let: unused variable", "let x = 1 in 2", ["x"]),
     check_unused(
       "let: underscore-prefixed suppresses warning",

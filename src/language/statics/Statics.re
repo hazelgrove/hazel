@@ -788,7 +788,8 @@ and uexp_to_info_map =
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        /* A livelit's name is not a use of a variable of that name. */
+        ~co_ctx=CoCtx.empty,
         m,
       );
     | ListLit(es) =>

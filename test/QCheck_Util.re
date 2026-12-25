@@ -72,9 +72,10 @@ let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
 
 /* The same program written with the sugar for functions and with `fun`, as
    text. Few names, so that functions, their parameters, other binders and free
-   variables often share one. Names are also called, in tail position and
-   elsewhere. Some lets define two names together, functions or not. With ~modules, some functions are items of a module: only statics
-   sees through the sugar there, and not substitution or equality. */
+   variables often share one, and livelits too. Names are also called, in tail
+   position and elsewhere. Some lets define two names together, functions or
+   not. With ~modules, some functions are items of a module: only statics sees
+   through the sugar there, and not substitution or equality. */
 let gen_sugar_and_fun = (~modules=false, size: int): Gen.t((string, string)) => {
   open Gen;
   let sp = Printf.sprintf;
@@ -141,6 +142,7 @@ let gen_sugar_and_fun = (~modules=false, size: int): Gen.t((string, string)) => 
         (1, form(["(", "; ", ")"], [e, e])),
         (1, func),
         (2, form(["", "(", ")"], [x, e])),
+        (1, form(["^", "(", ")"], [x, e])),
         (1, form(["(let ", " = ", " in ", ")"], [x, e, e])),
         (1, form(["(if ", " then ", " else ", ")"], [e, e, e])),
         (2, form(["(case ", ...case], [e, pattern, e, pattern, e])),
