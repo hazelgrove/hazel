@@ -837,6 +837,90 @@ let key_tests = {
   ];
 };
 
+/* The box's own keydown handler, fired with a fake event (no DOM): its
+   target answers the selector in_text_field asks as the browser would, a
+   slider (a range input) is not read-write and a text input is. So these
+   check in_text_field's read of the target and the handler's use of it:
+   a key that stays is stopped, one that reaches the editor bubbles. */
+let keep_keys_tests = {
+  let stopped = (~ctrl, ~meta, ~text_field) => {
+    let stopped = ref(false);
+    let target =
+      Js.Unsafe.obj([|
+        (
+          "matches",
+          Js.Unsafe.inject(
+            Js.wrap_callback(selector =>
+              Js.bool(
+                text_field
+                && String.is_substring(
+                     Js.to_string(selector),
+                     ~substring="input:read-write",
+                   ),
+              )
+            ),
+          ),
+        ),
+      |]);
+    let node =
+      Virtual_dom.Vdom.Node.div(~attrs=[HazelDOM.keep_keys], [])
+      |> H.unsafe_convert_exn;
+    H.trigger(
+      node,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("ctrlKey", Js.Unsafe.inject(Js.bool(ctrl))),
+        ("metaKey", Js.Unsafe.inject(Js.bool(meta))),
+        ("target", Js.Unsafe.inject(target)),
+        (
+          "stopPropagation",
+          Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+        ),
+      ],
+    );
+    stopped^;
+  };
+  let case = (what, ~ctrl, ~meta, ~text_field, expected) =>
+    test_case(what, `Quick, () =>
+      check(
+        bool,
+        "propagation stopped",
+        expected,
+        stopped(~ctrl, ~meta, ~text_field),
+      )
+    );
+  [
+    case(
+      "the box lets Ctrl+Z on a slider bubble to the editor",
+      ~ctrl=true,
+      ~meta=false,
+      ~text_field=false,
+      false,
+    ),
+    case(
+      "the box lets Cmd+Z on a slider bubble to the editor",
+      ~ctrl=false,
+      ~meta=true,
+      ~text_field=false,
+      false,
+    ),
+    case(
+      "the box stops Ctrl+Z in a text input, the field's own undo",
+      ~ctrl=true,
+      ~meta=false,
+      ~text_field=true,
+      true,
+    ),
+    case(
+      "the box stops a plain key on a slider",
+      ~ctrl=false,
+      ~meta=false,
+      ~text_field=false,
+      true,
+    ),
+  ];
+};
+
 let tests = (
   "HazelDOM",
   allowed_tests
@@ -849,5 +933,6 @@ let tests = (
   @ event_tests
   @ livelit_tests
   @ strip_tests
-  @ key_tests,
+  @ key_tests
+  @ keep_keys_tests,
 );
