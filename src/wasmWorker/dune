@@ -1,0 +1,22 @@
+; The evaluator worker built with wasm_of_ocaml (#1131): the same Worker
+; module as src/web, which the page uses when its URL has `?wasm`
+; (WorkerClient). Opt-in, since it needs wasm_of_ocaml and Binaryen
+; (`make deps-wasm`):
+;   dune build @src/web/www/wasm-worker --profile release
+; Its own directory so that the default build never asks for wasm_of_ocaml.
+
+(rule
+ (alias default)
+ (action (progn)))
+
+(copy_files# ../web/Worker.re)
+
+(executable
+ (name worker)
+ (flags
+  (:standard -open Core))
+ (modules Worker)
+ (libraries core workerServer)
+ (modes wasm)
+ (preprocess
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
