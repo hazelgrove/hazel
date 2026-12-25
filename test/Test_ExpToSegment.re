@@ -275,6 +275,37 @@ let tests = (
       )
     ),
     test_case(
+      "A chain of arrows is printed in linear time",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let searched = n => {
+          let chain =
+            List.fold(List.range(0, n), ~init=Typ.int(), ~f=(t, _) =>
+              Typ.arrow(Typ.int(), t)
+            );
+          let before = ExpToSegment.types_searched^;
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Exp.asc(Exp.int(1), chain),
+            );
+          ExpToSegment.types_searched^ - before;
+        };
+        let (short, long) = (searched(100), searched(200));
+        check(
+          bool,
+          Printf.sprintf(
+            "%d searches for 100 arrows, %d for 200",
+            short,
+            long,
+          ),
+          true,
+          short > 0 && long <= 3 * short,
+        );
+      },
+    ),
+    test_case(
       "Malformed signature items parenthesize their pieces",
       `Quick,
       () => {
