@@ -535,7 +535,15 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* entry = Ctx.lookup_var(ctx, name);
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ })
+  /* A capitalized name may be a module's. As in Statics, the most recent
+     binding of the name wins, whether of a constructor or a variable. */
+  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
+    switch (Ctx.newest_var_or_ctr(ctx, name)) {
+    | Some(`Var(entry) | `Ctr(entry)) when !Id.equal(entry.id, Id.invalid) =>
+      Some(entry.id)
+    | Some(`Var(_) | `Ctr(_))
+    | None => None
+    }
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
     | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
