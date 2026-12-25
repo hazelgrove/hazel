@@ -1,5 +1,14 @@
 /* Module-related helper functions used during statics/elaboration. */
 
+/* A type a module exports: its name, its type, and the id of the
+   declaration that binds it (where jump-to-definition and var-highlight
+   on `M.T` land). */
+type type_export = {
+  name: Var.t,
+  typ: Typ.t,
+  binding_id: Id.t,
+};
+
 type value_export = {
   name: Var.t,
   pat: Pat.t,
@@ -188,30 +197,50 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
+/* The labeled tuple of a module's type exports, the last of each name
+   winning. Each label carries its declaration's id, so var-highlight on
+   the label of `M.T` can find where `T` is bound. */
+let type_exports_type = (exports: list(type_export)): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
-        ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
-            (seen, acc);
-          } else {
-            ([name, ...seen], [(name, ty), ...acc]);
-          },
+        (export: type_export, (seen, acc)) =>
+          List.mem(seen, export.name, ~equal=String.equal)
+            ? (seen, acc) : ([export.name, ...seen], [export, ...acc]),
       ~init=([], []),
       exports,
     )
     |> snd;
-  Prod(deduped |> List.map(~f=((name, ty)) => Typ.labeled_entry(name, ty)))
+  Prod(
+    deduped
+    |> List.map(~f=({ name, typ, binding_id }) =>
+         Grammar.Labeled(
+           IdTagged.IdTag.temp(),
+           IdTagged.mk_internal([binding_id], Label(name): Label.term),
+           typ,
+         )
+       ),
+  )
   |> Typ.temp;
 };
 
-let type_exports_alias_type =
-    (exports: list((Var.t, Typ.t))): option(Typ.t) =>
+let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   switch (exports) {
   | [] => None
   | _ => Some(type_exports_type(exports))
   };
+
+/* [ty] with [locals], a module's own types, expanded, as their names are
+   unbound outside it. Applications stay: an alias of an exported type
+   brings no constructors into scope through one
+   (TypeDecl.bind_constructors). */
+let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
+  Typ.normalize(
+    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+    ~apply=false,
+    ctx,
+    ty,
+  );
 
 /* Each type item is resolved where it is written, as statics binds it in
    the lowered body: a name shadowing one in scope is renamed, its
@@ -220,42 +249,29 @@ let type_exports_alias_type =
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
   items
   |> List.fold(
        ~f=
          ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
-             switch (tpat.term) {
-             | Var(written) =>
-               let (ctx_self, name, bound) =
-                 Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
-               let def = Typ.resolve_vars(ctx_self, typ);
-               let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(bound, def)) {
-                 | Typ.Recursive(ty_rec) =>
-                   let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-                   (ty_rec, ty_rec);
-                 | Typ.Plain =>
-                   let def = Typ.unbound_to_unknown(ctx, def);
-                   (
-                     Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-                       ctx,
-                       def,
-                     ),
-                     def,
-                   );
-                 };
-               let ctx =
-                 Typ.bind_named(ctx, ~name, bound, Singleton(alias_ty));
+             switch (TypeDecl.resolve(ctx, tpat, typ)) {
+             | Some(decl) =>
+               let typ = expand_locals(ctx, locals, decl.typ);
                (
-                 ctx,
-                 [name, ...locals],
-                 [(TyVar.written(written), resolved), ...acc],
+                 TypeDecl.bind(ctx, decl),
+                 [decl.name, ...locals],
+                 [
+                   {
+                     name: TyVar.written(decl.written),
+                     typ,
+                     binding_id: TPat.rep_id(decl.binder),
+                   },
+                   ...acc,
+                 ],
                );
-             | _ => (ctx, locals, acc)
+             | None => (ctx, locals, acc)
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
@@ -273,10 +289,22 @@ let rec collect_type_exports =
                };
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
+               let exports_ty = expand_locals(ctx, locals, exports_ty);
                let local = TyVar.of_written(name);
-               let ctx =
-                 Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
-               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+               let binding_id = MPat.rep_id(mp);
+               let ctx = Typ.extend_alias(ctx, local, binding_id, exports_ty);
+               (
+                 ctx,
+                 [local, ...locals],
+                 [
+                   {
+                     name,
+                     typ: exports_ty,
+                     binding_id,
+                   },
+                   ...acc,
+                 ],
+               );
              | _ => (ctx, locals, acc)
              };
            | _ => (ctx, locals, acc)
@@ -383,52 +411,12 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
+let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
   | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
   | _ => pat
-  };
-};
-
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
   };
 };
 
@@ -494,11 +482,32 @@ let module_actual_type =
   Prod(fields) |> Typ.temp;
 };
 
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
+/* The elaboration of a module, made from that of its expansion. The patterns
+   of the items lose their ascriptions, while the definitions keep theirs:
+   those are the user's. And the tuple that closes the module gets the
+   module's id, which elaborating the tuple has lost. Also the path to that
+   tuple: the items, each inside the one before, and the tuple. */
+let rec module_elab =
+        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+  let (term, rewrap) = Exp.unwrap(expanded_elab);
+  let around = (body, item_of) => {
+    let (body, path) = module_elab(~module_exp_id, body);
+    let item = item_of(body) |> rewrap;
+    (item, [item, ...path]);
+  };
+  switch (term) {
+  | Let(p, def, body) =>
+    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+  | TyAlias(tpat, typ, body) =>
+    around(body, body => TyAlias(tpat, typ, body))
+  | Parens(body) => around(body, body => Parens(body))
+  | Tuple(_) =>
+    let tuple = IdTagged.fast_copy(module_exp_id, expanded_elab);
+    (tuple, [tuple]);
+  /* Not made by an item (lower): no more items are inside it. */
+  | _ => (expanded_elab, [expanded_elab])
+  };
+};
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
@@ -507,7 +516,8 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   | Let(p_elab, _, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
     |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+  /* The elaboration of a let is a let, or one that a cast is put around. */
+  | _ => expanded_elab
   };
 };
 
