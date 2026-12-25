@@ -2666,7 +2666,7 @@ and uexp_to_info_map_core =
                 args_infos,
                 ty_ins,
                 ~f=(elab, arg: Info.exp, ty_in) =>
-                Exp.is_deferral(arg.user_term)
+                Option.is_some(Exp.deferral_number(arg.user_term))
                   ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
               );
             let arg_co_ctx =
