@@ -203,7 +203,9 @@ let check_level =
 };
 
 /* every level of a program: members and definition bodies, recursively */
-let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => {
+let check_program =
+    (~ends=S.Written, t: tally, ~name: string, ~root: Sort.t, seg: Segment.t)
+    : unit => {
   t.programs = t.programs + 1;
   let indent_of = indents(seg);
   let rec walk = (lv: S.level) => {
@@ -213,7 +215,7 @@ let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => 
       lv.spans,
     );
   };
-  let top = S.top(~root, seg);
+  let top = S.top(~ends, ~root, seg);
   walk(top);
   /* an expression level cuts no worse than top_items: at its cuts only */
   if (!Sort.equal(root, Sort.Mod)) {
@@ -272,6 +274,61 @@ let run = (programs: list((string, Sort.t, string))): tally => {
   );
   t;
 };
+
+/* a program with a delimiter or two deleted, at a random root and seed, divides
+   too, at its written ends and at those completion reads; and what separates a
+   member level's items is what ends its spans, but for the holes that stand for
+   a missing `;` */
+let any_program =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1500,
+    "any program divides, finished or not",
+    QCheck.(pair(bool, int_bound(0xffffff))),
+    ((mod_root, seed)) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
+      let src = Test_CompletionLaw.Broken.text(~without=gone, tokens);
+      let seg = Test_CompletionLaw.typed(~root, src);
+      let t = tally();
+      check_program(t, ~name="written", ~root, seg);
+      check_program(~ends=Read, t, ~name="read", ~root, seg);
+      let rec levels = (lv: S.level) => [
+        lv,
+        ...List.init(Array.length(lv.spans), ~f=k =>
+             Option.value_map(
+               ~default=[],
+               ~f=levels,
+               CorpusUtil.children(lv, k),
+             )
+           )
+           |> List.concat,
+      ];
+      let separated = (lv: S.level) => {
+        let semis =
+          List.filter(S.separators(lv.seg), ~f=id =>
+            List.exists(lv.seg, ~f=p =>
+              Id.equal(Piece.id(p), id) && Piece.is_semi(p)
+            )
+          );
+        let ends =
+          Array.to_list(lv.spans)
+          |> List.filter_map(~f=(sp: S.span) =>
+               Option.map(~f=i => Piece.id(lv.pieces[i]), sp.sep)
+             );
+        if (Sort.equal(lv.sort, Mod) && !List.equal(Id.equal, semis, ends)) {
+          t.diffs = ["separators", ...t.diffs];
+        };
+      };
+      List.iter(~f=separated, levels(S.top(~root, seg)));
+      List.is_empty(t.diffs)
+      || QCheck.Test.fail_reportf(
+           "%s\n%s",
+           src,
+           String.concat(~sep="\n", t.diffs),
+         );
+    },
+  );
 
 let shapes = () => {
   let t =
@@ -636,5 +693,6 @@ let tests = (
     test_case("memoized on pieces", `Quick, memo),
     test_case("corpus", `Slow, corpus),
     test_case("Read: a finished program as written", `Slow, read_finished),
-  ],
+  ]
+  @ any_program,
 );

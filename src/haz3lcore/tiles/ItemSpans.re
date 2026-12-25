@@ -304,18 +304,10 @@ type raw = {
    statement unless a form before it in the item takes it into its right
    operand. At a Mod level an item ends only at a member `;` (or, with
    [grout], a concave grout: a missing `;`) or the range's end, never
-   after an `in`. Total: any segment divides. [nested]: a definition's
-   body, which has items only if it is divided. Over [arr]'s pieces
+   after an `in`. Total: any segment divides. Over [arr]'s pieces
    [from, until) */
 let raw_spans =
-    (
-      ~sort: Sort.t,
-      ~nested: bool,
-      ~grout=false,
-      ~from=0,
-      ~until=?,
-      arr: array(Piece.t),
-    )
+    (~sort: Sort.t, ~grout=false, ~from=0, ~until=?, arr: array(Piece.t))
     : list(raw) => {
   let len = Option.value(until, ~default=Array.length(arr));
   let at_mod = Sort.equal(sort, Sort.Mod);
@@ -344,9 +336,8 @@ let raw_spans =
     if (i >= len) {
       let rec content = j => j < len && (!is_ws(arr[j]) || content(j + 1));
       let head = run_head(start, len);
-      let tail_ok = Option.is_some(head) || !nested || !List.is_empty(acc);
       List.rev(
-        content(start) && tail_ok
+        content(start)
           ? [
             {
               r_start: start,
@@ -513,10 +504,9 @@ let opens_chain = (arr: array(Piece.t), c0: int, c1: int): bool => {
    ends an unfinished member (its units), each part divided as written;
    and whether a member line cut one */
 let read_raws =
-    (~nested: bool, ~line: option(int), arr: array(Piece.t))
-    : (list(raw), bool) => {
+    (~line: option(int), arr: array(Piece.t)): (list(raw), bool) => {
   let len = Array.length(arr);
-  let written = Array.of_list(raw_spans(~sort=Mod, ~nested, arr));
+  let written = Array.of_list(raw_spans(~sort=Mod, arr));
   let n = Array.length(written);
   let cut = ref(false);
   let parts =
@@ -560,9 +550,7 @@ let read_raws =
     |> List.concat;
   (
     List.concat_map(
-      ~f=
-        ((from, until)) =>
-          raw_spans(~sort=Mod, ~nested, ~from, ~until, arr),
+      ~f=((from, until)) => raw_spans(~sort=Mod, ~from, ~until, arr),
       parts,
     ),
     cut^,
@@ -576,7 +564,7 @@ let separators = (seg: Segment.t): list(Id.t) => {
   let arr = Array.of_list(seg);
   List.filter_map(
     ~f=(r: raw) => Option.map(~f=i => Piece.id(arr[i]), r.r_semi),
-    raw_spans(~sort=Mod, ~nested=false, ~grout=true, arr),
+    raw_spans(~sort=Mod, ~grout=true, arr),
   );
 };
 
@@ -587,7 +575,6 @@ let build =
       ~line=None,
       ~sort: Sort.t,
       ~owner: owner,
-      ~nested: bool,
       ~bol: bool,
       ~eol: bool,
       ~indent: option(int),
@@ -599,8 +586,7 @@ let build =
   let len = Array.length(arr);
   let (raws, cut) =
     !equal_ends(ends, Written) && Sort.equal(sort, Sort.Mod)
-      ? read_raws(~nested, ~line, arr)
-      : (raw_spans(~sort, ~nested, arr), false);
+      ? read_raws(~line, arr) : (raw_spans(~sort, arr), false);
   let raws = Array.of_list(raws);
   let first_content = (r: raw) => {
     let rec go = i =>
@@ -833,7 +819,6 @@ let top = (~ends=Written, ~root: Sort.t, seg: Segment.t): level => {
       ~ends,
       ~sort,
       ~owner=Top,
-      ~nested=false,
       ~bol=true,
       ~eol=true,
       ~indent=None,
@@ -933,7 +918,6 @@ let members = (lv: level, k: int): option(level) =>
             ~line,
             ~sort=Sort.Mod,
             ~owner=Members(brace.id),
-            ~nested=false,
             ~bol=false,
             ~eol=false,
             ~indent=Some(indent),
@@ -975,7 +959,6 @@ let chain = (lv: level, k: int): option(level) => {
           ~line,
           ~sort=Sort.Exp,
           ~owner=Chain(sp.anchor),
-          ~nested=false,
           ~bol,
           ~eol,
           ~indent,
@@ -1019,7 +1002,6 @@ let module_item =
       ~line,
       ~sort=Segment.root_sort(root),
       ~owner=Top,
-      ~nested=false,
       ~bol=true,
       ~eol=true,
       ~indent=None,
@@ -1036,7 +1018,6 @@ let module_item =
               build(
                 ~sort=Sort.Mod,
                 ~owner=Members(brace.id),
-                ~nested=false,
                 ~bol=false,
                 ~eol=false,
                 ~indent=Some(0),
@@ -1072,7 +1053,6 @@ let chain_item =
       ~line,
       ~sort=Sort.Mod,
       ~owner=Top,
-      ~nested=false,
       ~bol=true,
       ~eol=true,
       ~indent=None,
@@ -1088,7 +1068,6 @@ let chain_item =
       build(
         ~sort=Sort.Exp,
         ~owner=Chain(anchor),
-        ~nested=false,
         ~bol=false,
         ~eol=false,
         ~indent=Some(0),

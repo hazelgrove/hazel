@@ -54,7 +54,3 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member */
 let member_parts:
   (~line: option(int)=?, ~sort: Sort.t, Segment.t) => list(unit_);
-/* the member level whose member line the caret after the segment starts,
-   if it does */
-let member_line_sort:
-  (~sort: Sort.t, ~line: unit => option(int), Segment.t) => option(Sort.t);
