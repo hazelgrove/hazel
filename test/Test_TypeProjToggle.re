@@ -166,7 +166,15 @@ let every_toggle_changes_the_arrow =
                    model,
                  )
             );
-          | _ => true
+          /* A type probe can stand on nothing else. */
+          | InfoDrv(_)
+          | InfoTyp(_)
+          | InfoTPat(_)
+          | InfoMod(_)
+          | InfoSig(_)
+          | InfoMPat(_)
+          | InfoLabel(_)
+          | Secondary(_) => true
           },
       Test_Statics_Prelude.statics(exp),
     )
