@@ -305,7 +305,6 @@ let tests = (
       },
     ),
     test_case(
-    test_case(
       "A chain of arrows is printed in linear time",
       `Quick,
       () => {
@@ -336,6 +335,7 @@ let tests = (
         );
       },
     ),
+    test_case(
       "Malformed signature items parenthesize their pieces",
       `Quick,
       () => {
@@ -573,6 +573,13 @@ let tests = (
       () => {
         let _ = Alcotest.skip(); // TODO: Fix negative ints
         equivalent_to_make_term("-1");
+      },
+    ),
+    test_case(
+      "A negative pattern keeps its minus and its spelling",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
         /* Negative SInt patterns split into UnaryMinus + digits like Int/Float */
         let sint_seg =
           ExpToSegment.exp_to_segment(
