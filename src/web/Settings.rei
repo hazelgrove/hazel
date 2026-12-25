@@ -115,8 +115,6 @@ module Update: {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
-    /* SetAutoprobe applied on the user's behalf, distinct in the action log. */
-    | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers

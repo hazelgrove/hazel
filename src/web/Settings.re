@@ -255,10 +255,6 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
-    /* Same effect as SetAutoprobe, but applied on the user's behalf (lesson
-       entry/exit, Clear All) rather than chosen directly, so automatic
-       updates stay distinct from user toggles in the action log. */
-    | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
@@ -669,8 +665,7 @@ module Update = {
               }
             ),
         }
-      | SetAutoprobe(mode)
-      | ApplyAutoprobe(mode) => {
+      | SetAutoprobe(mode) => {
           ...settings,
           autoprobe_mode: mode,
         }

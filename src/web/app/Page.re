@@ -356,7 +356,12 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      let model = Store.load();
+      /* In a Probes lesson, the choice to go back to on leaving it. */
+      TutorialSlideInit.set_user_autoprobe(
+        model.globals.settings.autoprobe_mode,
+      );
+      model |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -523,20 +528,10 @@ module Update = {
     };
   };
 
-  let is_full_import = (action: t): bool =>
-    switch (action) {
-    | Globals(FinishImportAll(Some(_))) => true
-    /* This asks for one action by name, so it is false for any other,
-       including ones added later. */
-    | _ => false
-    };
-
   /* History restores whole pages without going through update_model. Both
-     paths must observe lesson changes, including leaving the Probes folder.
-     After an import the choice saved on entering a Probes lesson is no longer
-     the user's, and the imported one replaces it. */
+     paths must observe lesson changes, including leaving the Probes folder. */
   let sync_tutorial_settings =
-      (~imported: bool, ~schedule_action: t => unit, model: Model.t) => {
+      (~schedule_action: t => unit, model: Model.t) => {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
@@ -545,13 +540,9 @@ module Update = {
       | Exercises(_)
       | Config(_) => None
       };
-    let autoprobe = model.globals.settings.autoprobe_mode;
-    if (imported) {
-      TutorialSlideInit.set_user_autoprobe(autoprobe);
-    };
     TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe,
-      ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
       lesson,
     );
   };
@@ -572,11 +563,7 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    sync_tutorial_settings(
-      ~imported=is_full_import(action),
-      ~schedule_action,
-      model,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 

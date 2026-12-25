@@ -135,11 +135,7 @@ module Update = {
               current.editors,
             ),
         };
-      Page.Update.sync_tutorial_settings(
-        ~imported=false,
-        ~schedule_action,
-        current,
-      );
+      Page.Update.sync_tutorial_settings(~schedule_action, current);
       let destination = [
         {
           ...x,
