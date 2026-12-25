@@ -2159,6 +2159,10 @@ let y : O.I.T = ? in y|},
             ),
             /* for the parentheses and for what is in them */
             (
+              "let id : a -> a = fun x -> x in (id)(1)",
+              ["e.g. id@<Int>", "e.g. id@<Int>"],
+            ),
+            (
               "(typfun a -> fun (x : a) -> x)(1)",
               ["e.g. e@<Int>", "e.g. e@<Int>"],
             ),

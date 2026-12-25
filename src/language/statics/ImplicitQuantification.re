@@ -955,8 +955,50 @@ let example_instantiation =
       Option.map(path(e), ~f=e =>
         e ++ "." ++ Token.quote_label_when_necessary(label)
       )
-    /* Too long to repeat. */
-    | _ => None
+    | Parens(e)
+    | Projector(_, e) => path(e)
+    /* No name, and can be too long to repeat. */
+    | Dot(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   let name = Option.value(path(e), ~default="e");
   switch (Typ.weak_head_normalize(ctx, ana).term) {
