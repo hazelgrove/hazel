@@ -421,7 +421,12 @@ let tests = (
     case(
       "Int division is not exact",
       false,
-      [("a / 2 * 2", "a"), ("a * 2 / 2", "a"), ("a / a", "1")],
+      [("a / 2 * 2", "a"), ("a / a", "1")],
+    ),
+    case(
+      "division is opaque, also where it is exact",
+      false,
+      [("a * 2 / 2", "a")],
     ),
     case(
       "i and e are variables like any other",
