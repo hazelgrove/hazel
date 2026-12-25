@@ -314,6 +314,9 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case("non-ctor post-parens in sum", ":[+l("),
+    typed_case("incomplete ctor post-parens in sum", ":[+A("),
+    typed_case("unknown infix op in sum", ":(l+*l+"),
   ],
 );
 

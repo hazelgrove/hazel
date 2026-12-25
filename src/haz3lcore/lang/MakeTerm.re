@@ -423,8 +423,15 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
             ]),
           ),
         ),
-      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
-    } =>
+      annotation:
+        {
+          ids: ids_ap,
+          secondary: (_, outer_after),
+          lexeme: None,
+          incomplete: [],
+        },
+    }
+      when Token.is_ctr(TyVar.written(ctr)) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
     Variant(
