@@ -251,6 +251,7 @@ let info_kind: Info.t => string =
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
   | InfoMPat(_) => "mpat"
+  | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
   | InfoDrv(_) => "drv";
 
@@ -377,6 +378,7 @@ let info_classes_modules = () => {
         | InfoPat(_)
         | InfoTyp(_)
         | InfoTPat(_)
+        | InfoLabel(_)
         | Secondary(_)
         | InfoDrv(_) => false,
     );
@@ -395,8 +397,8 @@ let info_classes_modules = () => {
   );
 };
 
-/* fun_in looks through an alias into a sum, where only a constructor
-   carrying a function counts. */
+/* has_fun_up_to_aliases looks through an alias into a sum, where only a
+   constructor carrying a function counts. */
 let sum_up_to_aliases = () => {
   module F = IdTagged.FreshGrammar;
   let arrow = F.Typ.arrow(F.Typ.int(), F.Typ.int());
@@ -404,7 +406,7 @@ let sum_up_to_aliases = () => {
   let sum = (entries): Typ.t => Typ.temp(Sum(entries));
   let ctx =
     Ctx.extend_alias(Ctx.empty, TyVar.of_written("F"), Id.mk(), arrow);
-  let has = ty => Option.is_some(Typ.fun_in(ctx, ty));
+  let has = Typ.has_fun_up_to_aliases(ctx);
   check(
     bool,
     "BadEntry arrow",
@@ -470,7 +472,7 @@ let reuse_effects = () => {
       RecordTest({
         exp: rhs,
         status: TestStatus.Pass,
-        hint: "",
+        hint: None,
       }),
     ],
   );
@@ -511,7 +513,7 @@ let reuse_effects = () => {
             RecordTest({
               exp: rhs,
               status: Fail,
-              hint: "",
+              hint: None,
             }),
           ],
         ),
@@ -539,7 +541,7 @@ let tests = (
       `Quick,
       info_classes_modules,
     ),
-    test_case("Typ.fun_in sums", `Quick, sum_up_to_aliases),
+    test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
     test_case("ReusePass effect fold", `Quick, reuse_effects),
   ],
 );

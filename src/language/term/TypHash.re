@@ -91,8 +91,18 @@ let of_tyvar = (x: TyVar.t): t =>
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
+/* The fold starts from the tag and the number of parts, so two arities are
+   apart before the first part. Otherwise a parent's running hash can equal
+   the hash of a child made of its first parts, and mixing the child in xors
+   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
+   offset by 2^29 to keep it from any tag or interned name: an arity equal
+   to the tag would start the fold at zero. */
 let combine = (n: int, parts: list(t)): t =>
-  List.fold(parts, ~init=tag(n), ~f=mix);
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
 /* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
    [hash] gives None and callers compute as if there were no cache. */
@@ -167,10 +177,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
         ),
       );
     combine(7, entries);
-  | Prod(ts) => all(8, ts)
-  | ExplicitNonlabel => Some(tag(9))
+  | Prod(ts) =>
+    let+ entries = Option.all(List.map(ts, ~f=entry));
+    combine(8, entries);
   | Label(l) => Some(combine(10, [of_string(l)]))
-  | TupLabel(a, b) => all(11, [a, b])
   | Parens(t) => all(12, [t])
   | Rec(p, t) =>
     let* hp = tpat(p);
@@ -180,13 +190,37 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(15, [hp, ht]);
-  | ProdProjection(a, b) => all(16, [a, b])
+  | ProdProjection(t, l) =>
+    let* ht = hash(t);
+    let+ hl = label(l);
+    combine(16, [ht, hl]);
   | ProdExtension(a, b) => all(17, [a, b])
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None
   };
 }
+/* A labeled entry differs from its value alone, and an explicit `_ =`
+   from no label at all: types equal only up to these hash apart, which
+   costs a missed reuse and never a wrong one. */
+and entry =
+    (e: Grammar.tuple_entry(IdTagged.IdTag.t, TermBase.Typ.t)): option(t) =>
+  switch (e) {
+  | Unlabeled(t) => hash(t)
+  | Labeled(_, l, t) =>
+    open Util.OptUtil.Syntax;
+    let* hl = label(l);
+    let+ ht = hash(t);
+    combine(11, [hl, ht]);
+  }
+and label = (l: TermBase.Label.t): option(t) =>
+  switch (l.term) {
+  | Label(name) => Some(combine(18, [of_string(name)]))
+  | ExplicitNonlabel => Some(tag(9))
+  | EmptyHole => Some(tag(19))
+  | Invalid(s) => Some(combine(20, [of_string(s)]))
+  | MultiHole(_) => None
+  }
 and tpat = (p: TermBase.TPat.t): option(t) =>
   switch (p.term) {
   | Var(x) => Some(combine(21, [of_tyvar(x)]))

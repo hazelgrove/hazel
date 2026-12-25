@@ -97,7 +97,8 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
-        | MPat => Precedence.concave_grout
+        | MPat
+        | Label => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
@@ -106,73 +107,67 @@ module Stacks = {
     | Secondary(_) => raise(Input_contains_secondary)
     };
 
-  let shapes_of_chain =
-      (~sort: Sort.t, chain: list(ip)): option((Nib.Shape.t, Nib.Shape.t)) =>
-    switch (chain, ListUtil.split_last_opt(chain)) {
-    | ([(_, first), ..._], Some((_, (_, last)))) =>
-      let (l, _) = shapes(~sort, first);
-      let (_, r) = shapes(~sort, last);
-      Some((l, r));
-    | _ => None
+  /* Whether PREC, the left precedence of an incoming operator, leaves alone
+     the chain on top of the shunted stack, whose right shape is R. */
+  let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
+    switch (prec, r) {
+    | (Some(prec), Concave(prec')) =>
+      Precedence.right_takes_operand(~left=prec', ~right=prec)
+    | (None, _)
+    | (_, Convex) => false
     };
 
   let rec push_output =
           (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
-    /* a chain's right nib is its top piece's: read it before popping, or
-       each `;` of a long `;` chain pops the whole chain to keep it */
-    let binds_looser =
-      switch (prec, stacks.shunted) {
-      | (Some(prec), [(_, top), ..._]) =>
-        switch (snd(shapes(~sort, top))) {
-        | Concave(prec') =>
-          Precedence.compare(prec', prec) < 0
-          || Precedence.compare(prec', prec) == 0
-          && Precedence.associativity(prec') != Some(Left)
-        | Convex => false
-        }
-      | (None, _)
-      | (Some(_), []) => false
+    switch (stacks.shunted) {
+    | [] => stacks
+    | [(_, last), ..._] =>
+      /* The top piece is the last of its chain, so it alone says whether to
+         stop. Popping first would walk a list's whole chain of commas again
+         for each comma. */
+      let (_, r) = shapes(~sort, last);
+      if (stops_at(~prec, r)) {
+        stacks;
+      } else {
+        let (chain, shunted) = pop_chain(stacks.shunted);
+        let (l, _) = shapes(~sort, snd(List.hd_exn(chain)));
+        let is = List.map(~f=fst, chain);
+        let chain_len = List.length(chain);
+        let split_kids = (n: int): (list(skel), list(skel)) =>
+          try(
+            ListUtil.split_n(n, stacks.output) |> Tuple2.map_fst(~f=List.rev)
+          ) {
+          | Invalid_argument(_) =>
+            failwith("Skel.push_output: split_kids: index out of bounds")
+          };
+        let output =
+          switch (l, r) {
+          | (Convex, Convex) =>
+            let (kids, output) = split_kids(chain_len - 1);
+            [Op(Aba.mk(is, kids)), ...output];
+          | (Convex, Concave(_)) =>
+            let (kids, output) = split_kids(chain_len);
+            let (kids, r) = ListUtil.split_last(kids);
+            [Pre(Aba.mk(is, kids), r), ...output];
+          | (Concave(_), Convex) =>
+            let (kids, output) = split_kids(chain_len);
+            let (l, kids) = ListUtil.split_first(kids);
+            [Post(l, Aba.mk(is, kids)), ...output];
+          | (Concave(_), Concave(_)) =>
+            let (kids, output) = split_kids(chain_len + 1);
+            let (l, kids) = ListUtil.split_first(kids);
+            let (kids, r) = ListUtil.split_last(kids);
+            [Bin(l, Aba.mk(is, kids), r), ...output];
+          };
+        push_output(
+          ~sort,
+          ~prec?,
+          {
+            shunted,
+            output,
+          },
+        );
       };
-    let (chain, shunted) =
-      binds_looser ? ([], stacks.shunted) : pop_chain(stacks.shunted);
-    switch (shapes_of_chain(~sort, chain)) {
-    | None => stacks
-    | Some((l, r)) =>
-      let is = List.map(~f=fst, chain);
-      let chain_len = List.length(chain);
-      let split_kids = (n: int): (list(skel), list(skel)) =>
-        try(
-          ListUtil.split_n(n, stacks.output) |> Tuple2.map_fst(~f=List.rev)
-        ) {
-        | _ => failwith("Skel.push_output: split_kids: index out of bounds")
-        };
-      let output =
-        switch (l, r) {
-        | (Convex, Convex) =>
-          let (kids, output) = split_kids(chain_len - 1);
-          [Op(Aba.mk(is, kids)), ...output];
-        | (Convex, Concave(_)) =>
-          let (kids, output) = split_kids(chain_len);
-          let (kids, r) = ListUtil.split_last(kids);
-          [Pre(Aba.mk(is, kids), r), ...output];
-        | (Concave(_), Convex) =>
-          let (kids, output) = split_kids(chain_len);
-          let (l, kids) = ListUtil.split_first(kids);
-          [Post(l, Aba.mk(is, kids)), ...output];
-        | (Concave(_), Concave(_)) =>
-          let (kids, output) = split_kids(chain_len + 1);
-          let (l, kids) = ListUtil.split_first(kids);
-          let (kids, r) = ListUtil.split_last(kids);
-          [Bin(l, Aba.mk(is, kids), r), ...output];
-        };
-      push_output(
-        ~sort,
-        ~prec?,
-        {
-          shunted,
-          output,
-        },
-      );
     };
   };
 

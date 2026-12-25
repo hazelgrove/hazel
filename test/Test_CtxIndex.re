@@ -19,8 +19,7 @@ let scan_var = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
+      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -29,9 +28,7 @@ let scan_ctr = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry(v)
-          when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
+      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -47,22 +44,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | TVarEntry({ name, _ }) => TyVar.written(name)
-  | LivelitEntry({ name, _ }) => name;
-
-/* A type variable is looked up by the name it is bound as (a builtin's
-   names the builtin site), and as written, which names none of them. */
-let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
-  List.map(written, ~f=TyVar.of_written)
-  @ List.filter_map(
-      ctx.entries,
-      ~f=
-        fun
-        | TVarEntry({ name, _ }) => Some(name)
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | LivelitEntry(_) => None,
-    );
+  | LivelitEntry({ name, _ }) => name
+  | TVarEntry({ name, _ }) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
@@ -106,30 +89,17 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
             name => {
               incr(checked);
               let ok =
-                same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
+                same(
+                  Ctx.lookup_tvar(ctx, TyVar.of_written(name)),
+                  scan_tvar(ctx, TyVar.of_written(name)),
+                )
+                && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
                 && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
               if (!ok) {
                 fail(Printf.sprintf("%s: ctx %d, name %s", what, i, name));
               };
             },
           names,
-        );
-        List.iter(
-          ~f=
-            name => {
-              incr(checked);
-              if (!same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))) {
-                fail(
-                  Printf.sprintf(
-                    "%s: ctx %d, type variable %s",
-                    what,
-                    i,
-                    TyVar.show(name),
-                  ),
-                );
-              };
-            },
-          tvar_names(ctx, names),
         );
       },
     ctxs,

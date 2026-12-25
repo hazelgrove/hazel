@@ -47,6 +47,11 @@ let equal_constructor =
   | (Variant(_), BadEntry(_)) => false
   };
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type ordered('a) = t('a);
+
+let equal_ordered = eq => List.equal(equal_constructor(eq));
+
 let is_empty = (x: t('a)): bool =>
   List.for_all(
     ~f=
@@ -190,12 +195,8 @@ let match_synswitch =
   inter' @ left;
 };
 
-/* As [equal], but bad entries are compared by [written]: a bad entry is a
-   sort error, so a caller that reads arguments as types compares it as
-   written instead. */
-let equal_with_written =
-    (~written: ('a, 'a) => bool, eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(written), m1, m2)) {
+let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
+  switch (venn_regions(same_constructor(eq), m1, m2)) {
   | (inter, [], []) =>
     List.for_all(
       ~f=
@@ -204,7 +205,7 @@ let equal_with_written =
           | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
             eq(value1, value2)
           | (Variant(_, _, None), Variant(_, _, None)) => true
-          | (BadEntry(x), BadEntry(y)) => written(x, y)
+          | (BadEntry(x), BadEntry(y)) => eq(x, y)
           | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
           | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
           | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
@@ -215,9 +216,6 @@ let equal_with_written =
   | _ => false
   };
 };
-
-let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) =>
-  equal_with_written(~written=eq, eq, m1, m2);
 
 let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
   List.map(
@@ -252,3 +250,32 @@ let get_entry = (ctr, m) =>
       | BadEntry(_) => None,
     m,
   );
+
+let refine = (refine: ('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)): t('a) => {
+  let refined =
+    List.filter_map(
+      ~f=
+        fun
+        | Variant(ctr, ann, Some(syn_arg)) as entry =>
+          switch (get_entry(ctr, ana)) {
+          | Some(Some(ana_arg)) =>
+            Some(Variant(ctr, ann, Some(refine(ana_arg, syn_arg))))
+          /* Without an argument on both sides, there is nothing to refine:
+             the constructor itself is what conflicts. */
+          | Some(None)
+          | None => Some(entry)
+          }
+        | Variant(_, _, None) as entry => Some(entry)
+        | BadEntry(_) => None,
+      syn,
+    );
+  let only_ana =
+    List.filter(
+      ~f=
+        fun
+        | Variant(ctr, _, _) => Option.is_none(get_entry(ctr, syn))
+        | BadEntry(_) => true,
+      ana,
+    );
+  has_bad_entry(syn) ? refined @ only_ana : refined;
+};

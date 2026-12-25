@@ -737,6 +737,18 @@ f(5)|},
 
 let ascription_tests = [
   /* Basic ascriptions with unknown type (?) */
+  /* The tuple a value is lifted into has the value's id: there is one sample,
+     also when the value does not have the entry's type. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},
@@ -1087,11 +1099,13 @@ let module_tests = [
     {|let m = { let x = ^^probe(1 + 2) } in m.x|},
     [(0, ["3"])],
   ),
-  /* ^^probe(m) captures the module's value, a module literal. */
+  /* ^^probe({ let x = 1 }) captures the module's value (x=1). The elaborator
+     places the Module's ID on the labeled tuple so the evaluator records
+     samples under the correct ID. */
   probe_line_test(
     "Probe on module value via variable",
     {|let m = { let x = 5 } in ^^probe(m)|},
-    [(0, ["{ let x = 5 }"])],
+    [(0, ["(x=5)"])],
   ),
   probe_line_test(
     "Probe on module dot access",
@@ -1120,32 +1134,7 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
-    [(0, ["{ let x = 5 }"])],
-  ),
-  probe_line_test(
-    "Probe on module expression samples once after an expression item",
-    {|let m = ^^probe({ 1; let x = 2 }) in m.x|},
-    [(0, ["{ let x = 2 }"])],
-  ),
-  probe_line_test(
-    "Probe on module expression samples once after a hole item",
-    {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
-    [(0, ["{ let x = 2 }"])],
-  ),
-  probe_line_test(
-    "Probed literal member samples once",
-    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
-    [(0, ["2"])],
-  ),
-  probe_line_test(
-    "Probed literal member samples once after an expression item",
-    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
-    [(0, ["2"])],
-  ),
-  probe_line_test(
-    "Probed literal member samples once after a hole item",
-    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
-    [(0, ["2"])],
+    [(0, ["(x=5)"])],
   ),
 ];
 

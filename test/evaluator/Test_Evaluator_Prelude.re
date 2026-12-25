@@ -3,11 +3,10 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
-/* Expectations are written in plain names, and statics names each type
-   binding by its site, so results are compared as written. */
 let testable_exp =
-    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) => {
-  let equal =
+    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
+  testable(
+    Fmt.using(Exp.show, Fmt.string),
     Equality.(
       equality({
         ...syntactic_settings,
@@ -20,11 +19,8 @@ let testable_exp =
         ignore_constructor_types,
       })
     ).
-      exp;
-  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
-    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
+      exp,
   );
-};
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
   result;
@@ -224,21 +220,3 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
     );
   };
 };
-
-/* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
-  Haz3lcore.ExpToSegment.(
-    exp_to_segment(
-      ~settings={
-        ...
-          Settings.of_core(
-            ~inline=true,
-            ~fold_fn_bodies=`NoFold,
-            Language.CoreSettings.off,
-          ),
-        show_ascriptions: true,
-      },
-      exp,
-    )
-  )
-  |> EditingPrelude.print_seg;

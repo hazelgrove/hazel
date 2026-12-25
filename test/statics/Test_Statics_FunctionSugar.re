@@ -50,22 +50,18 @@ let info_map_preserves_ids = (name, src) =>
     },
   );
 
-/* Locate the sugar's binder pattern in a parsed expression (a top-level
-   `let`, or the first item of a top-level module body) and return the ids
-   of (a) the optional outer `Asc` wrapper and (b) the inner
+/* Locate the sugar's binder pattern in a parsed expression and return
+   the ids of (a) the optional outer `Asc` wrapper and (b) the inner
    `Ap(Var(f), args)` wrapper. */
-let binder_wrapper_ids = (exp: Exp.t): (option(Id.t), Id.t) => {
-  let of_binder = (p: Language.Pat.t) =>
+let binder_wrapper_ids = (exp: Exp.t): (option(Id.t), Id.t) =>
+  switch (IdTagged.term_of(exp)) {
+  | Let(p, _, _) =>
     switch (IdTagged.term_of(p)) {
     | Asc(inner, _) => (Some(IdTagged.rep_id(p)), IdTagged.rep_id(inner))
     | _ => (None, IdTagged.rep_id(p))
-    };
-  switch (IdTagged.term_of(exp)) {
-  | Let(p, _, _) => of_binder(p)
-  | Module([{ term: ModLet(p, _), _ }, ..._]) => of_binder(p)
-  | _ => Alcotest.fail("expected a top-level Let or module body")
+    }
+  | _ => Alcotest.fail("expected a top-level Let")
   };
-};
 
 /* Check that the info entries at the sugar-introduced pattern wrappers
    carry the arrow type directly (so the cursor inspector renders
@@ -100,6 +96,162 @@ let binder_info_shape = (name, src, expected_arrow) =>
       Option.iter(~f=check_at(~label="Asc wrapper"), asc_id_opt);
     },
   );
+
+/* The same program written with the sugar and with `fun`. Few names, so that
+   functions, their parameters and free variables often share one. */
+let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
+  open QCheck.Gen;
+  let sp = Printf.sprintf;
+  let name = oneof_list(["f", "g", "x"]);
+  let both = map(s => (s, s));
+  /* A parameter: as an argument of the sugar, and of a `fun`. */
+  let param =
+    oneof([
+      map(x => (sp("(%s)", x), x), name),
+      map(x => (sp("(%s : Int)", x), sp("(%s : Int)", x)), name),
+      map2(
+        (x, y) => (sp("(%s, %s)", x, y), sp("(%s, %s)", x, y)),
+        name,
+        name,
+      ),
+      return(("()", "()")),
+    ]);
+  let rec go = size =>
+    if (size <= 0) {
+      both(name);
+    } else {
+      let smaller = go(size - 1);
+      oneof_weighted([
+        (1, both(name)),
+        (
+          1,
+          map2(
+            ((a, a'), (b, b')) =>
+              (sp("(%s, %s)", a, b), sp("(%s, %s)", a', b')),
+            smaller,
+            smaller,
+          ),
+        ),
+        (
+          1,
+          map2(
+            (x, (e, e')) =>
+              (sp("(fun %s -> %s)", x, e), sp("(fun %s -> %s)", x, e')),
+            name,
+            smaller,
+          ),
+        ),
+        (
+          4,
+          {
+            let* f = name;
+            let* params = list_size(int_range(1, 3), param);
+            let* returns = bool;
+            let* (def, def') = smaller;
+            let+ (body, body') = smaller;
+            let args = String.concat(List.map(~f=fst, params));
+            let funs =
+              String.concat(
+                List.map(~f=((_, p)) => sp("fun %s -> ", p), params),
+              );
+            (
+              sp(
+                "(let %s%s%s = %s in %s)",
+                f,
+                args,
+                returns ? " : Int" : "",
+                def,
+                body,
+              ),
+              sp(
+                "(let %s = %s%s in %s)",
+                f,
+                funs,
+                returns ? sp("(%s : Int)", def') : def',
+                body',
+              ),
+            );
+          },
+        ),
+      ]);
+    };
+  go(size);
+};
+
+/* What follows the binding structure of a term that is not elaborated sees
+   the sugar as the `fun` it stands for. One test, as parsing takes the time. */
+let qcheck_sugar_binds_as_fun =
+  QCheck.Test.make(
+    ~name="function sugar binds as the fun it stands for",
+    ~count=100,
+    QCheck.make(
+      ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
+      QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
+    ),
+    ((sugar, fn)) => {
+      let (sugar, fn) = (parse_exp(sugar), parse_exp(fn));
+      let substitute =
+        Substitution.in_exp(
+          Environment.of_bindings([
+            ("f", parse_exp("(x, g)")),
+            ("x", parse_exp("1")),
+          ]),
+        );
+      let law = (what, holds) =>
+        holds || QCheck.Test.fail_reportf("not the same: %s", what);
+      law(
+        "free_vars",
+        List.equal(
+          String.equal,
+          Language.Exp.free_vars(sugar),
+          Language.Exp.free_vars(fn),
+        ),
+      )
+      && law("alpha equivalence", Equality.semantic.exp(sugar, fn))
+      && law(
+           "substitution",
+           Equality.semantic.exp(substitute(sugar), substitute(fn)),
+         );
+    },
+  );
+
+/* Giving a proof of `(let g(x) = DEF in BODY) == 1` as one of the same with
+   other names. */
+let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let code =
+        Printf.sprintf(
+          "fun (x : Int, y : Int, p : proof_of (%s) == 1 end) -> (p : proof_of (%s) == 1 end)",
+          theirs,
+          ours,
+        );
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        expected,
+        List.length(errors(statics(parse_exp(code)))),
+      );
+    },
+  );
+
+let binding_tests = [
+  QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_sugar_binds_as_fun),
+  proof_types_agree(
+    "a proof type may name the parameter of function sugar otherwise",
+    ~errors=0,
+    "let g(x) = x in g(1)",
+    "let h(y) = y in h(1)",
+  ),
+  proof_types_agree(
+    "a parameter of function sugar in a proof type is not bound in the body",
+    ~errors=1,
+    "let g(x) = 1 in x",
+    "let g(y) = 1 in y",
+  ),
+];
 
 let tests = (
   "Statics.FunctionSugar",
@@ -173,15 +325,15 @@ let tests = (
     ),
     inconsistent_typecheck(
       "curried: wrong type for a later argument group is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = x in f(1)(2)|}),
+      {|let f(x: Int)(y: Bool): Int = x in f(1)(2)|},
     ),
     inconsistent_typecheck(
       "curried: body using a later group at the wrong type is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = y in f(1)(true)|}),
+      {|let f(x: Int)(y: Bool): Int = y in f(1)(true)|},
     ),
     inconsistent_typecheck(
       "curried: over-application is rejected",
-      parse_exp({|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|}),
+      {|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|},
     ),
     fully_consistent_typecheck(
       "ordinary let binding does not activate function sugar",
@@ -217,7 +369,7 @@ let tests = (
        `f(...) : Int = "nope"` must produce at least one static error. */
     inconsistent_typecheck(
       "return type mismatch is rejected",
-      parse_exp({|let f(x: Int): Int = "nope" in f(1)|}),
+      {|let f(x: Int): Int = "nope" in f(1)|},
     ),
     /* ===== ID preservation =====
        Ensure every id in the surface term survives into the info map
@@ -265,24 +417,11 @@ let tests = (
       "let f(x: Int, y: Int): Int = x + y in f(3, 4)",
       arrow(prod([int(), int()]), int()),
     ),
-    /* ===== Module bodies ===== */
-    info_map_preserves_ids(
-      "ids preserved: module member",
-      "{ let f(x: Int, y: Int) = x + y }.f(3, 4)",
-    ),
-    info_map_preserves_ids(
-      "ids preserved: module member with return type, under a signature",
-      "module M : { let f : (Int, Int) -> Int } = { let f(x, y): Int = x + y } in M.f(3, 4)",
-    ),
-    binder_info_shape(
-      "binder info: module member",
-      "{ let f(x: Int, y: Int): Int = x + y }",
-      arrow(prod([int(), int()]), int()),
-    ),
     fully_consistent_typecheck(
       "curried module member keeps its function type when a param shadows it",
       {|module M = { let g(x: Int)(g: Bool): Int = x } in M.g(1)(true)|},
       Some(int()),
     ),
-  ],
+  ]
+  @ binding_tests,
 );

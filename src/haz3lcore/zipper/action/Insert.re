@@ -8,7 +8,7 @@ open Poly;
  * expanding delimiters, leftwards for trailing delimiters. This
  * is mostly a wrapper around Form.Expansion; the additional logic
  * here handles special cases of context-dependent expansion. */
-let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
+let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => {
   let before_case_shard = (z: t): bool =>
     List.exists(
       ~f=
@@ -55,8 +55,14 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
-  let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
+  /* A label expands nothing itself: after `N.f` a token expands as it would
+     in the form holding the label */
+  let local_sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    | Label => parent_sort
+    | sort => sort
+    };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
@@ -156,11 +162,17 @@ let insert_shard =
     );
   };
 
-/* Replace `d`-neighbor shard with a new one based on token `t` */
+/* Replace `d`-neighbor shard with a new one based on token `t`.
+ * `~id` overrides the default id choice (adjacent monotile or fresh);
+ * used by merge_or_noop to keep a tile's id through a shard merge. */
 let replace_shard =
-    (~auto_indent: bool=true, d: Direction.t, t: Token.t, z: t, ~root)
+    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
-  let id = Zipper.adjacent_monotile_or_new_id(d, z);
+  let id =
+    switch (id) {
+    | Some(id) => id
+    | None => Zipper.adjacent_monotile_or_new_id(d, z)
+    };
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
@@ -255,16 +267,19 @@ let parens_edge_case = (char: string, z: t): bool =>
   | _ => false
   };
 
-/* Check if the RIGHT sibling (without disassembly) is a complete
- * multi-shard tile. Only block rightward merges (where a new token
- * would steal the leading delimiter of the complete tile and cause
- * shard theft during rescan). Leftward merges (extending the trailing
- * delimiter) are legitimate editing (e.g., typing after `in` to
- * make `inner`). */
-let has_complete_multishard_right_sibling = (z: t): bool =>
+/* Check if the RIGHT sibling (without disassembly) is a multi-shard
+ * tile that has its form's leading delimiter, complete or not
+ * (`let x = 1` before its `in` is typed). Only block rightward merges
+ * (where a new token would steal that delimiter and cause shard theft
+ * during rescan). A tile that lost it starts with a later one, such as
+ * the `=` of a deleted `let`, and `!` typed before that makes `!=`.
+ * Leftward merges (extending the trailing delimiter) are legitimate
+ * editing (e.g., typing after `in` to make `inner`). */
+let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => Tile.is_complete(t) && Tile.arity(t) > 1
-  | _ => false
+  | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.
@@ -280,7 +295,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
       when
         Token.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
   | _ => None
   };
@@ -369,7 +384,7 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a complete multi-shard right
+ * Guarded against merging with a multi-shard right
  * sibling to prevent disassembly and shard theft. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
@@ -377,7 +392,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };
@@ -387,10 +402,31 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
+    /* The merged token takes the place of both neighbors. When they are the
+     * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
+     * the nullary-ap token `()` when its argument is deleted), it keeps that
+     * tile's id, so state keyed on the term's id (e.g. probes) survives. A
+     * longer tile has another shard still holding the id (`if` and `then`
+     * merging into `ifthen` leave `else`), and reassembly would take two
+     * pieces sharing an id for one tile, so there replace_shard picks. */
+    let id =
+      switch (Zipper.generalized_neighbors(z)) {
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when lt.id == rt.id && Tile.arity(lt) == 2 =>
+        Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(_))) => None
+      | (
+          None | Some(Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+        )
+      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+        None
+      };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
-      replace_shard(Right, Token.append(l, r), z, ~root) |> Option.value_exn;
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_regrout(Right, z, ~root);
@@ -468,7 +504,7 @@ let insert_or_append =
 
 let is_opening_delimiter = Token.is_opening_bracket;
 
-let delimiter_label = (char: string): Label.t =>
+let delimiter_label = (char: string): FormLabel.t =>
   switch (Token.label_of_opening_bracket(char)) {
   | Some(lbl) => lbl
   | None => failwith("not a delimiter: " ++ char)
@@ -480,7 +516,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Sort is read before the remainders move: they are fragments of the
    * tokens already at this position, so the wrapping tile's mold is the
    * one it would get without them. */
-  let sort = Relatives.sort(~root, z.relatives);
+  let sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    /* What is wrapped is no label any more, but a term of the form that had
+       it, as in effective_sort. */
+    | Label => Ancestors.sort(root, z.relatives.ancestors)
+    | sort => sort
+    };
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
@@ -491,13 +533,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
-  let ancestor: Ancestor.t = {
-    id: Id.mk(),
-    form,
-    sort,
-    shards: ([0], [1]),
-    children: ([], []),
-  };
   /* Re-ID incomplete shards in the content whose counterparts remain
    * in the outer siblings. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
@@ -520,21 +555,72 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         | p => p,
       content,
     );
-  /* Place content as right siblings inside the new ancestor,
-   * remold/regrout with empty selection, then re-select */
-  let z = {
-    ...z,
-    caret: Outer,
-    selection: Selection.empty,
-    relatives: {
-      siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
-    },
-  };
-  let z = remold_regrout(Right, z, ~root);
+  let id = Id.mk();
+  let wrapped =
+    Piece.Tile({
+      id,
+      form,
+      sort,
+      shards: [0, 1],
+      children: [content],
+    });
+  /* Mold the new tile and what is around it as the segment they are in: its
+   * sort may come from there, and a label beside it may have lost its `=` or
+   * its dot to it. */
+  let z =
+    {
+      ...z,
+      caret: Outer,
+      selection: Selection.empty,
+      relatives: {
+        ...z.relatives,
+        siblings: (left_sibs @ [wrapped], right_sibs),
+      },
+    }
+    |> remold_regrout(Right, ~root);
+  /* Open the tile: its content, as it was, as right siblings inside a new
+   * ancestor. Remold/regrout with empty selection, then re-select. (The
+   * tile's child has grout already, which does not belong to the selection.) */
+  let (before, after) =
+    List.split_while(
+      fst(z.relatives.siblings),
+      ~f=
+        fun
+        | Piece.Tile(t) => !Id.equal(t.id, id)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => true,
+    );
+  let relatives: Relatives.t =
+    switch (after) {
+    | [Tile({ form, sort, _ }), ...after] => {
+        siblings: ([], content),
+        ancestors: [
+          (
+            {
+              id,
+              form,
+              sort,
+              shards: ([0], [1]),
+              children: ([], []),
+            },
+            (before, after @ snd(z.relatives.siblings)),
+          ),
+          ...z.relatives.ancestors,
+        ],
+      }
+    /* Molding and grouting keep every tile. */
+    | _ => failwith("wrap_balanced: the new tile is gone")
+    };
+  let z =
+    remold_regrout(
+      Right,
+      {
+        ...z,
+        relatives,
+      },
+      ~root,
+    );
   let z = Reassociate.go(z);
   let right = snd(z.relatives.siblings);
   {

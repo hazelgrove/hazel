@@ -77,7 +77,7 @@ let ctx_signed_zero = (~from, ~to_) =>
         Ctx.extend(
           ctx_init(),
           VarEntry({
-            name: TyVar.of_written("y"),
+            name: "y",
             id,
             typ: proof_of(x),
             custom_statics: None,

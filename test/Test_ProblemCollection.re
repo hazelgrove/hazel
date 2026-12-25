@@ -173,6 +173,24 @@ let trailing_var_after_let = () => {
   check(bool, "has multihole error", true, has_multihole_error(problems));
 };
 
+/* A syntax error that is an item of a module is listed as what it is, and not
+   as a static error of a module expression, with or without the `;` before it */
+let syntax_error_as_module_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(int, src ++ ": static", 0, count_by_category(Static, problems));
+  check(
+    list(string),
+    src ++ ": syntax",
+    [wrong],
+    List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
+      switch (p.category, p.source) {
+      | (Syntax, FromInfo(ci)) => Some(Language.Info.cls_label(ci))
+      | (_, FromInfo(_) | Structural(_) | FromProjector(_)) => None
+      }
+    ),
+  );
+};
+
 /* ---------- Helpers for source/collection tests ---------- */
 
 let source_from_string = (s: string): ProblemCollection.editor_source => {
@@ -860,6 +878,17 @@ let other_sorts_no_syntax_error = () =>
   );
 
 let is_syntax_error_cases = [
+  test_case("Syntax errors as items of a module", `Quick, () =>
+    List.iter(
+      ~f=syntax_error_as_module_item,
+      [
+        ("{ let x = 1 1abc }", "Invalid expression"),
+        ("{ let x = 1 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2; let y = 3 }", "Broken expression"),
+      ],
+    )
+  ),
   test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
   test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
@@ -1009,7 +1038,151 @@ let make_cases = [
   ),
 ];
 
+/* Where the caret stops, marked with |, when going from problem to problem as
+   many times as there are marks in [expected]. The first stop is written
+   first. */
+let stops = (name, program, ~d, expected: list(string)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let start =
+        Test_Editing.perform(
+          editor_of_src(program).state.zipper,
+          [
+            Haz3lcore.Action.Move(
+              switch (d) {
+              | Util.Direction.Left => End
+              | Right => Start
+              },
+            ),
+          ],
+        );
+      let (_, shown) =
+        List.fold_map(
+          expected,
+          ~init=start,
+          ~f=(z, _) => {
+            let z =
+              Test_Editing.perform(
+                z,
+                [Haz3lcore.Action.Move(Goal(NextProblem(d)))],
+              );
+            (z, Haz3lcore.Printer.of_zipper(~caret="|", z));
+          },
+        );
+      check(list(string), program, expected, shown);
+    },
+  );
+
+/* No position indicates a + without spaces, so the caret goes beside it. After
+   the last problem comes the first again. */
+let stops_cases = [
+  stops(
+    "tight operators, to the right",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Right,
+    [
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+    ],
+  ),
+  stops(
+    "tight operators, to the left",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Left,
+    [
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+    ],
+  ),
+  /* The call's error is at its closing parenthesis, after its argument's */
+  stops(
+    "a call and its argument, to the right",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Right,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+  stops(
+    "a call and its argument, to the left",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Left,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+];
+
+/* The sidebar marks the problem that the inspector shows at the caret */
+let test_active_row = () =>
+  List.iter(
+    [
+      ("let p = (a=1, b=2) in p.z|", 1),
+      ("let p = (a=1, b=2) in p|.z", 0),
+      ("1 + true|", 1),
+    ],
+    ~f=((marked, expected)) => {
+      let col = String.index_exn(marked, '|');
+      let z =
+        Test_Editing.perform(
+          editor_of_src(String.filter(marked, ~f=c => !Char.equal(c, '|'))).
+            state.
+            zipper,
+          [Haz3lcore.Action.Move(Start)]
+          @ List.init(col, ~f=_ =>
+              Haz3lcore.Action.Move(Local(Right, ByChar))
+            ),
+        );
+      let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+      let statics = statics_of_editor(editor);
+      let collection =
+        ProblemCollection.make(
+          ~display_warnings=false,
+          [
+            {
+              label: None,
+              sources: [
+                {
+                  statics,
+                  syntax: editor.syntax,
+                },
+              ],
+            },
+          ],
+        );
+      let active =
+        Web.ProblemSidebar.view(
+          ~globals=
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ~cursor={
+            ...Web.Cursor.empty,
+            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
+            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+          },
+          ~collection,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.select(
+             ~selector=".problem-row.active",
+           );
+      check(int, marked, expected, List.length(active));
+    },
+  );
+
 let tests = [
+  (
+    "ProblemCollection.ActiveRow",
+    [test_case("the inspected problem", `Quick, test_active_row)],
+  ),
+  ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),

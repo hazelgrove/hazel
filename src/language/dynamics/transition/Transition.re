@@ -96,7 +96,7 @@ open PatternMatch;
     turn f2 from 'c => 'b  into 'b.
    */
 
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -131,8 +131,7 @@ type step_kind =
   | RemoveTypeAlias
   | RemoveUse
   | RemoveParens
-  | ModuleBind(string)
-  | ModuleDiscardExp;
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -160,8 +159,6 @@ let provenance_of_kind: step_kind => provenance =
   | Seq
   | LetBind(_)
   | TheoremBind
-  | ModuleBind(_)
-  | ModuleDiscardExp
   | UpdateTest
   | TypFunAp
   | FunAp
@@ -186,7 +183,8 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({ may_delegate: false })
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
@@ -197,9 +195,6 @@ type rule =
       side_effects: list(EvaluatorState.effect),
       kind: step_kind,
       is_value: bool,
-      /* The id the stepper anchors this step on, when it isn't the redex's:
-         a module item's binding rewrites the whole module. */
-      at: option(Id.t),
     })
   | Constructor
   | Indet
@@ -216,7 +211,6 @@ let (let-unbox) = ((request, v), f) => {
   let-unboxed result = Unboxing.unbox(request, v);
   f(result);
 };
-
 module type EV_MODE = {
   type result;
   type inner_result;
@@ -246,6 +240,41 @@ module Transition = (EV: EV_MODE) => {
   open DHExp;
   open IdTagged.FreshGrammar.Exp;
 
+  /* req_all_final over the values of a tuple's (or deferred application's)
+     entries, giving the context builder each entry with its label */
+  let req_all_final_entries =
+      (
+        req,
+        wrap_ctx:
+          (
+            TupleEntry.t(EvalCtx.t),
+            (list(TupleEntry.t(DHExp.t)), list(TupleEntry.t(DHExp.t)))
+          ) =>
+          EvalCtx.t,
+        entries: list(TupleEntry.t(DHExp.t)),
+      ) =>
+    req_all_final(
+      req,
+      (ctx, (rev_left, right)) => {
+        /* rev_left holds the entries left of the hole, nearest first */
+        let n_left = List.length(rev_left);
+        let left = List.filteri(~f=(i, _) => i < n_left, entries);
+        let hole_and_right = List.filteri(~f=(i, _) => i >= n_left, entries);
+        switch (hole_and_right) {
+        | [hole, ...right_entries] =>
+          wrap_ctx(
+            TupleEntry.map(_ => ctx, hole),
+            (
+              List.rev(TupleEntry.with_values(left, List.rev(rev_left))),
+              TupleEntry.with_values(right_entries, right),
+            ),
+          )
+        | [] => ctx
+        };
+      },
+      List.map(~f=TupleEntry.value, entries),
+    );
+
   /* Helper function to wrap a closure around an expression. Required for functions, but also for
      things like if-then-else expressions where the scrutinee is indet, and for hole closures.
 
@@ -263,7 +292,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: WrapClosure,
         is_value: true,
-        at: None,
       })
     | (Some(f), Constructor | Indet | Value) =>
       f();
@@ -490,6 +518,24 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
+    let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
+      switch (f()) {
+      | Indet =>
+        switch (Ascriptions.cast_to_labels(~fn=d1, d2)) {
+        | Some(d2) =>
+          Step({
+            expr: Ap(dir, d1, d2) |> rewrap,
+            side_effects: [],
+            kind: Ascription,
+            is_value: false,
+          })
+        | None => Indet
+        }
+      | (Step(_) | Constructor | Value) as rule => rule
+      };
+
     let subst_env = (env, d) =>
       switch (mode) {
       | `Environment => generated(Closure(env, d))
@@ -516,7 +562,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: VarLookup,
           is_value,
-          at: None,
         });
       | None =>
         let.wrap_closure _ = (env, d);
@@ -534,7 +579,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: Seq,
         is_value: false,
-        at: None,
       });
     | Let(dp, d1, d2) =>
       let. _ = otherwise(env, d1 => Let(dp, d1, d2) |> rewrap)
@@ -567,7 +611,6 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: LetBind(matches_str),
           is_value: false,
-          at: None,
         });
       };
 
@@ -587,7 +630,6 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: TheoremBind,
         is_value: false,
-        at: None,
       });
     | Theorem(_) =>
       let. _ = otherwise(env, d);
@@ -605,7 +647,6 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: RecordTheorem,
           is_value: true,
-          at: None,
         })
       };
     // Note[Matt]: we could make this spin, but for now it's indet
@@ -624,7 +665,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: FixClosure,
         is_value: false,
-        at: None,
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
@@ -654,7 +694,6 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: FixUnwrap,
         is_value: false,
-        at: None,
       });
     | Test(d'') =>
       let. _ = otherwise(env, d => Test(d) |> rewrap)
@@ -671,12 +710,11 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: "No hint available.",
+            hint: None,
           }),
         ],
         kind: UpdateTest,
         is_value: true,
-        at: None,
       });
     | HintedTest(d'', h) =>
       let. _ = otherwise(env, d => HintedTest(d, h) |> rewrap)
@@ -687,10 +725,11 @@ module Transition = (EV: EV_MODE) => {
         | IndetMatch => Indet
         | Matches(b) => b ? Pass : Fail
         };
-      let h: string =
-        switch (h.term) {
-        | Atom(String(s)) => s
-        | _ => "No hint available."
+      let hint =
+        switch (Unboxing.unbox(Atom(String), Exp.strip_wrappers(h))) {
+        | Matches(s) => Some(s)
+        | DoesNotMatch
+        | IndetMatch => None
         };
       Step({
         expr: generated(Tuple([])),
@@ -698,12 +737,11 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: h,
+            hint,
           }),
         ],
         kind: UpdateTest,
         is_value: true,
-        at: None,
       });
     | TypAp(d, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
@@ -716,7 +754,7 @@ module Transition = (EV: EV_MODE) => {
           expr:
             DHExp.assign_name_if_none(
               /* Inherit name for user clarity */
-              DHExp.ty_subst(~into_closures=false, tau, utpat, tfbody),
+              DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(
                 ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
@@ -725,25 +763,29 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: TypFunAp,
           is_value: false,
-          at: None,
         })
       };
     | DeferredAp(d1, ds) =>
-      let. _ = otherwise(env, (d1, ds) => DeferredAp(d1, ds) |> rewrap)
+      let. _ =
+        otherwise(env, (d1, vs) =>
+          DeferredAp(d1, TupleEntry.with_values(ds, vs)) |> rewrap
+        )
       and. _ =
         req_final(req(env), d1 => DeferredAp1(d1, ds) |> wrap_ctx, d1)
       and. _ =
-        req_all_final(
+        req_all_final_entries(
           req(env),
           (d2, ds) => DeferredAp2(d1, d2, ds) |> wrap_ctx,
           ds,
         );
-      Value;
+      /* A label not known yet is a hole in the value */
+      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Value;
     | Ap(dir, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Ap(dir, d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
+      let.show_labels _ = (dir, d1', d2');
       switch (d1'.term) {
       | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
         Step({
@@ -759,7 +801,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: Ascription,
           is_value: false,
-          at: None,
         })
       | _ =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
@@ -789,7 +830,6 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: FunAp,
               is_value: false,
-              at: None,
             });
           };
         | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
@@ -814,7 +854,6 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: FunAp,
               is_value: false,
-              at: None,
             })
           };
         | FunNoEnv(_) => Indet
@@ -829,15 +868,14 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: BuiltinAp(ident),
               is_value: true,
-              at: None,
             });
           } else {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
               |> Option.value_or_thunk(~default=() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
+                   /* Never raised on an elaborated term: Builtins.env_init
+                      only makes a BuiltinFun of a name in forms_init, and
+                      Statics elaborates one of any other name to Invalid. */
                    raise(
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
@@ -851,48 +889,57 @@ module Transition = (EV: EV_MODE) => {
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
-                at: None,
               })
             | None => Indet
             };
           }
+        /* Where the arguments go is not known before the label is. */
+        | DeferredAp(_, d4s)
+            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
+          Indet
         | DeferredAp(d3, d4s) =>
-          let n_args =
-            List.length(
-              List.filter(
-                ~f=fun
-                   | { term: Deferral(_), _ } => true
-                   | _ => false: Exp.t => bool,
-                d4s,
-              ),
+          let d4s = Exp.number_deferrals(d4s);
+          let n_left =
+            List.count(d4s, ~f=arg =>
+              Exp.is_deferral(TupleEntry.value(arg))
             );
-          let-unboxed args =
-            if (n_args == 1) {
-              Matches([d2']);
-            } else {
-              Unboxing.unbox(Tuple(n_args), d2');
-            };
-          let new_args = {
-            let rec go = (deferred, args) =>
-              switch ((deferred: list(Exp.t))) {
-              | [] => []
-              | [{ term: Deferral(_), _ }, ...deferred] =>
-                /* I can use List.hd_exn and List.tl_exn here because let-unbox ensure that
-                   there are the correct number of args */
-                [List.hd_exn(args), ...go(deferred, List.tl_exn(args))]
-              | [x, ...deferred] => [x, ...go(deferred, args)]
-              };
-            go(d4s, args);
-          };
+          let is_alone =
+            List.exists(d4s, ~f=arg =>
+              switch (arg) {
+              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
+              | Labeled(_) => false
+              }
+            );
+          /* Statics has cast the rest to its type (partial_application): a
+             tuple, unless it is one argument without a label. */
+          let-unboxed rest =
+            is_alone
+              ? Unboxing.Matches([Grammar.Unlabeled(d2')])
+              : Unboxing.unbox(TupleEntriesN(n_left), d2');
+          let args =
+            List.map(d4s, ~f=arg =>
+              switch (Exp.deferral_number(TupleEntry.value(arg)), arg) {
+              | (None, _) => arg
+              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
+              | (Some(n), Labeled(_)) =>
+                TupleEntry.map(
+                  _ => TupleEntry.value(List.nth_exn(rest, n)),
+                  arg,
+                )
+              }
+            );
           Step({
             expr:
               ap(
                 Forward,
                 d3,
-                switch (new_args) {
-                | [{ term: TupLabel(_, _), _ }] => tuple(new_args)
-                | [d] => d
-                | _ => tuple(new_args)
+                /* A single argument is a tuple only if something is written
+                   for its label, as in f(_=1). */
+                switch (args) {
+                | [Unlabeled(d)] => d
+                | [Labeled(_)]
+                | []
+                | [_, _, ..._] => tuple_entries(args)
                 },
               ),
             /* record a call frame (carries fn_def_id) so a probe on a
@@ -900,7 +947,6 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
             kind: DeferredAp,
             is_value: false,
-            at: None,
           });
         };
       };
@@ -909,8 +955,7 @@ module Transition = (EV: EV_MODE) => {
       Indet;
     | Atom(_)
     | LivelitName(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_)
     | BuiltinFun(_) =>
       let. _ = otherwise(env, d);
@@ -926,7 +971,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: CompleteClosure,
           is_value: true,
-          at: None,
         });
       };
     | If(c, d1, d2) =>
@@ -942,7 +986,6 @@ module Transition = (EV: EV_MODE) => {
         // Attach c' to indicate which branch taken.
         kind: Conditional(b),
         is_value: false,
-        at: None,
       });
     | UnOp(op, d1) =>
       let. _ = otherwise(env, d1 => UnOp(op, d1) |> rewrap)
@@ -966,7 +1009,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: UnOp(op),
           is_value: true,
-          at: None,
         });
       };
     | BinOp(Bool(And), d1, d2) =>
@@ -984,7 +1026,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: BinOp(Bool(And)),
         is_value: false,
-        at: None,
       });
     | BinOp(Bool(Or), d1, d2) =>
       let. _ = otherwise(env, d1 => BinOp(Bool(Or), d1, d2) |> rewrap)
@@ -1001,7 +1042,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: BinOp(Bool(Or)),
         is_value: false,
-        at: None,
       });
     | BinOp(op, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => BinOp(op, d1, d2) |> rewrap)
@@ -1027,7 +1067,6 @@ module Transition = (EV: EV_MODE) => {
               side_effects: [],
               kind: BinOp(op),
               is_value: true,
-              at: None,
             })
           | Some(false) =>
             Step({
@@ -1038,7 +1077,6 @@ module Transition = (EV: EV_MODE) => {
               side_effects: [],
               kind: BinOp(op),
               is_value: false,
-              at: None,
             })
           };
         }
@@ -1059,131 +1097,127 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: BinOp(op),
           is_value: true,
-          at: None,
         });
       };
-    | Dot(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Dot(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Dot1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Dot2(d1, d2) |> wrap_ctx, d2);
-      switch (DHExp.term_of(d2'), DHExp.term_of(d1')) {
-      /* `m.x`: the module's member x. A module stuck on an item keeps its
-         environment for the rest. */
-      | (Label(name), Module(items))
-      | (Label(name), Closure(_, { term: Module(items), _ })) =>
-        switch (Mod.member(items, name)) {
-        | Some(v) =>
-          Step({
-            expr: v,
-            side_effects: [],
-            kind: Dot,
-            is_value: true,
-            at: None,
-          })
-        | None => Indet
-        }
-      | (Label(name) as lab, _) =>
+    | Dot(d1, l) =>
+      let. _ = otherwise(env, d1 => Dot(d1, l) |> rewrap)
+      and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
+      switch (l.term) {
+      | Label(name) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
-        | Matches(d1'') =>
-          switch (DHExp.term_of(d1'')) {
-          | Tuple(ds) =>
-            let projected =
-              List.filter_map(
-                ~f=
-                  d => {
-                    switch (Exp.match_tup_label(d)) {
-                    | Some((s, e)) when String.equal(name, s) => Some(e)
-                    | _ => None
-                    }
-                  },
-                ds,
-              );
+        | Matches(Entries(ds)) =>
+          let projected =
+            List.filter_map(ds, ~f=entry =>
+              Option.equal(
+                String.equal,
+                TupleEntry.known_label_name(entry),
+                Some(name),
+              )
+                ? Some(TupleEntry.value(entry)) : None
+            );
 
-            switch (projected) {
-            | [exp] =>
-              Step({
-                expr: exp,
-                side_effects: [],
-                kind: Dot,
-                /* d1 is req_final so all tuple elements are already values.
-                   Must be true to avoid re-entering evaluate on the projected
-                   value, which would trigger duplicate probe samples when the
-                   value carries a probe target ID. */
-                is_value: true,
-                at: None,
-              })
-            | _ => Indet
-            };
-          | TupLabel(_, d) =>
-            LabeledTuple.has_same_labels(
-              Exp.match_tup_label(d1'),
-              Some((name, d)),
-            )
-              ? Step({
-                  expr: d,
-                  side_effects: [],
-                  kind: Dot,
-                  is_value: true,
-                  at: None,
-                })
-              : Indet
-          | ListLit(ds) =>
-            let mapped =
-              List.map(~f=d => generated(Dot(d, generated(lab))), ds);
-            let ls = generated(ListLit(mapped));
+          switch (projected) {
+          | [exp] =>
             Step({
-              expr: ls,
+              expr: exp,
               side_effects: [],
               kind: Dot,
-              is_value: false,
-              at: None,
-            });
+              /* d1 is req_final so all tuple elements are already values.
+                 Must be true to avoid re-entering evaluate on the projected
+                 value, which would trigger duplicate probe samples when the
+                 value carries a probe target ID. */
+              is_value: true,
+            })
           | _ => Indet
-          }
-        | _ => Indet
+          };
+        | Matches(Elements(ds)) =>
+          /* Each projection gets its own copy of the label, made as
+             generated makes the projection: no two terms share an id */
+          let copy_label = () =>
+            IdTagged.fast_copy(
+              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+              l,
+            );
+          let mapped =
+            List.map(~f=d => generated(Dot(d, copy_label())), ds);
+          let ls = generated(ListLit(mapped));
+          Step({
+            expr: ls,
+            side_effects: [],
+            kind: Dot,
+            is_value: false,
+          });
+        | IndetMatch
+        | DoesNotMatch => Indet
         }
 
-      | _ => Indet
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel => Indet
       };
-    | TupLabel(label, d1) =>
-      let. _ = otherwise(env, d1 => TupLabel(label, d1) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => TupLabel(label, d1) |> wrap_ctx, d1);
-      Constructor;
     | Tuple(ds) =>
-      let. _ = otherwise(env, ds => Tuple(ds) |> rewrap)
-      and. _ =
-        req_all_final(req(env), (d1, ds) => Tuple(d1, ds) |> wrap_ctx, ds);
-      Constructor;
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
+      let. _ =
+        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
+      and. vs =
+        req_all_final_entries(
+          req(env),
+          (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
+          ds,
+        );
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
         req_final(req(env), e1 => TupleExtension1(e1, e2) |> wrap_ctx, e1)
       and. e2' =
         req_final(req(env), e2 => TupleExtension2(e1, e2) |> wrap_ctx, e2);
-      let-unbox e1_entries = (LabeledTupleEntries, e1');
-      let-unbox e2_entries = (LabeledTupleEntries, e2');
-
-      let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
-        tuple(
-          List.map(
-            ~f=
-              ((lab, d)) =>
-                switch (lab) {
-                | Some(l) => tup_label(label(l), d)
-                | None => d
-                },
-            LabeledTuple.extension(e1_entries, e2_entries),
-          ),
-        );
-
-      Step({
-        expr: tuple,
-        side_effects: [],
-        kind: TupleExtension,
-        is_value: true,
-        at: None,
-      });
+      let-unbox e1_entries = (TupleEntries, e1');
+      let-unbox e2_entries = (TupleEntries, e2');
+      /* Wait while filling an unknown label could join two entries */
+      if (TupleEntry.extension_may_collide(
+            ~label_unknown=TupleEntry.label_unknown,
+            e1_entries,
+            e2_entries,
+          )) {
+        Indet;
+      } else {
+        Step({
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
+          side_effects: [],
+          kind: TupleExtension,
+          is_value: true,
+        });
+      };
     | Cons(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
@@ -1195,7 +1229,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: ListCons,
           is_value: true,
-          at: None,
         })
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
@@ -1213,7 +1246,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: ListConcat,
         is_value: true,
-        at: None,
       });
     | ListLit(ds) =>
       let. _ = otherwise(env, ds => ListLit(ds) |> rewrap)
@@ -1256,7 +1288,6 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: CaseApply,
           is_value: false,
-          at: None,
         })
       | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
@@ -1283,7 +1314,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: CompleteClosure,
           is_value: true,
-          at: None,
         });
       };
     | MultiHole(_) =>
@@ -1310,7 +1340,6 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: Ascription,
           is_value: false,
-          at: None,
         });
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
@@ -1329,7 +1358,6 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [],
             kind: Ascription,
             is_value: true,
-            at: None,
           })
         | None => Constructor
         };
@@ -1344,7 +1372,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
-        at: None,
       });
     /* TODO: May want a distinct RemoveProjector step kind later for stepper clarity */
     | Projector(_, d') =>
@@ -1354,7 +1381,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
-        at: None,
       });
     | TyAlias(_, _, d) =>
       let. _ = otherwise(env, d);
@@ -1363,7 +1389,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveTypeAlias,
         is_value: false,
-        at: None,
       });
     | Use(_, d) =>
       let. _ = otherwise(env, d);
@@ -1372,7 +1397,6 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveUse,
         is_value: true,
-        at: None,
       });
     | Filter(f1, d1) =>
       let. _ = otherwise(env, d1 => Filter(f1, d1) |> rewrap)
@@ -1382,147 +1406,12 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: CompleteFilter,
         is_value: true,
-        at: None,
       });
-    | Module(items) =>
-      /* Items evaluate in order, each binding scoping over the items after
-         it; manifest type items are inert, and evaluated value bindings are ModVal. */
-      switch (Mod.split_pending(items)) {
-      | (prefix, None) =>
-        let. _ =
-          otherwise(env, ds =>
-            Module(Mod.with_modval_defs(prefix, ds)) |> rewrap
-          )
-        and. _ =
-          req_all_final(
-            req(env),
-            (ctx, ds) => ModuleVal(prefix, ctx, ds) |> wrap_ctx,
-            Mod.modval_defs(prefix),
-          );
-        Constructor;
-      | (prefix, Some((item, suffix))) =>
-        let rebuild = (item: Mod.t) =>
-          Module(prefix @ [item] @ suffix) |> rewrap;
-        /* Whether this is the last pending item: only inert type items
-           follow, so once it is done the module is a value. A probed literal
-           keeps its id, so re-traversing the module would sample it twice. */
-        let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
-        /* A binding item: its definition evaluated, then matched against
-           the pattern, the bindings scoping over the items after it. */
-        let bind = (dp: Pat.t, d1) => {
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
-          and. d1' =
-            req_final(
-              req(env),
-              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
-              d1,
-            );
-          let.wrap_closure _ = (env, rebuild(Mod.with_def(item, d1')));
-          let { matches, samples } = matches(targets, dp, d1');
-          switch (matches) {
-          | IndetMatch
-          | DoesNotMatch => Indet
-          | Matches(env') =>
-            let prefix' =
-              List.fold_left(
-                ~f=(prefix, (x, v)) => Mod.add_modval(prefix, x, v),
-                ~init=prefix,
-                env',
-              );
-            let env'' = Environment.add_bindings(env, env');
-            let side_effects: list(EvaluatorState.effect) = [
-              RecordPatMatch({
-                pat: dp,
-                rhs: d1,
-                samples,
-              }),
-            ];
-            let kind =
-              ModuleBind(
-                env' |> List.map(~f=fst) |> String.concat(~sep=", "),
-              );
-            if (is_last) {
-              Step({
-                expr: Module(prefix' @ suffix) |> rewrap,
-                side_effects,
-                kind,
-                is_value: true,
-                at: Some(Mod.rep_id(item)),
-              });
-            } else {
-              /* Fresh id: a probe on the module samples its value once, at
-                 this level. The new bindings scope over the items after
-                 this one, not the members already evaluated before it. */
-              Step({
-                expr:
-                  switch (mode) {
-                  | `Environment =>
-                    subst_env(env'', Module(prefix' @ suffix) |> DHExp.fresh)
-                  | `Substitution =>
-                    Module(
-                      prefix' @ Substitution.in_mod_items(env'', suffix),
-                    )
-                    |> DHExp.fresh
-                  },
-                side_effects,
-                kind,
-                is_value: false,
-                at: Some(Mod.rep_id(item)),
-              });
-            };
-          };
-        };
-        /* The module once a non-binding item is discarded. Its id is
-           fresh until it is a value, as after a binding item. */
-        let discarded = () =>
-          is_last
-            ? Module(prefix @ suffix) |> rewrap
-            : Module(prefix @ suffix) |> DHExp.fresh;
-        switch (item.term) {
-        | ModExp(d1) =>
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
-          and. d1' =
-            req_final(
-              req(env),
-              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
-              d1,
-            );
-          Step({
-            expr: discarded(),
-            side_effects: [],
-            kind: ModuleDiscardExp,
-            is_value: is_last,
-            /* The item is rendered as its expression. */
-            at: Some(DHExp.rep_id(d1')),
-          });
-        | ModLet(dp, d1) => bind(dp, d1)
-        /* Elaboration turns a `module` item into a `let` item, as
-           ModuleExp into Let. Type items are skipped by split_pending. */
-        | ModuleMod(_, _)
-        | ModType(_, _) =>
-          let. _ = otherwise(env, d);
-          Indet;
-        /* A hole item binds nothing, as `1; ?; 2` sequences past its
-           hole. */
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) =>
-          let. _ = otherwise(env, d);
-          Step({
-            expr: discarded(),
-            side_effects: [],
-            kind: ModuleDiscardExp,
-            is_value: is_last,
-            at: Some(Mod.rep_id(item)),
-          });
-        | ModVal(_, _) =>
-          /* Never pending: split_pending takes evaluated bindings as the
-             prefix. */
-          let. _ = otherwise(env, d);
-          Indet;
-        };
-      }
-    // ModuleExp is elaborated to Let before reaching dynamics
+    // Modules should be expanded before reaching dynamics (Phase 1.3)
+    | Module(_) =>
+      let. _ = otherwise(env, d);
+      Indet;
+    // ModuleExp should be expanded to Let before reaching dynamics
     | ModuleExp(_) =>
       let. _ = otherwise(env, d);
       Indet;
@@ -1549,8 +1438,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | CaseApply => !settings.show_case_steps
   | Projection // TODO(Matt): We don't want to show projection to the user
   | Conditional(_)
-  | ModuleBind(_)
-  | ModuleDiscardExp
   | RemoveTypeAlias
   | RemoveUse
   | InvalidStep
@@ -1566,7 +1453,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 let stepper_justification: step_kind => string =
   fun
@@ -1616,8 +1504,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
-  | ModuleBind(s) => "module binding for " ++ s
-  | ModuleDiscardExp => "discard module expression"
-  | Dot => "member access"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
+  | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

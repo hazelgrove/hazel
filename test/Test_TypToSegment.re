@@ -439,77 +439,35 @@ let count_tests =
         check_count(
           "a pair needs one separator",
           1,
-          Prod([int(), bool()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool())]) |> Typ.temp,
         );
         check_count(
           "a triple needs two separators",
           2,
-          Prod([int(), bool(), string()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool()), Unlabeled(string())])
+          |> Typ.temp,
         );
         check_count("Void prints from rep_id", 1, Sum([]) |> Typ.temp);
         check_count("Int prints from rep_id", 1, int());
         check_count(
           "an empty sig prints from rep_id",
           1,
-          Sig(Open([])) |> Typ.temp,
+          Sig([]) |> Typ.temp,
         );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",
           1,
-          Sig(Open([sig_item()])) |> Typ.temp,
+          Sig([sig_item()]) |> Typ.temp,
         );
         check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
-          Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
+          Sig([sig_item(), sig_item(), sig_item()]) |> Typ.temp,
         );
       },
     ),
   ];
-/* Normalization strips Parens, so printing restores the ones a type needs,
-   including inside a signature's items. */
-let closed = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
-let parens_tests = [
-  test_case(
-    "a signature item's arrow keeps its parentheses",
-    `Quick,
-    () => {
-      let int = Typ.temp(Atom(Int));
-      let arrow = (a, b) => Typ.temp(Arrow(a, b));
-      let f_ty = arrow(arrow(int, int), int);
-      check(
-        string,
-        "printed",
-        "{ let f:(Int -> Int) -> Int }",
-        TypToSegment.typ_to_segment(
-          ~settings,
-          closed([Sig.item_of_member(Val("f", f_ty))]),
-        )
-        |> Printer.of_segment(~holes="?"),
-      );
-    },
-  ),
-  test_case(
-    "a signature item's signature is not parenthesized",
-    `Quick,
-    () => {
-      let inner =
-        closed([Sig.item_of_member(Val("x", Typ.temp(Atom(Int))))]);
-      check(
-        string,
-        "printed",
-        "{ let m:{ let x:Int } }",
-        TypToSegment.typ_to_segment(
-          ~settings,
-          closed([Sig.item_of_member(Val("m", inner))]),
-        )
-        |> Printer.of_segment(~holes="?"),
-      );
-    },
-  ),
-];
-
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
@@ -571,7 +529,9 @@ let shown_var_tests = [
         list(pair(string, string)),
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
-        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+        printed_vars(
+          Prod([Unlabeled(rec_e), Unlabeled(rec_e)]) |> Typ.temp,
+        ),
       );
     },
   ),
@@ -587,7 +547,10 @@ let shown_var_tests = [
       let instance = (bound, arg) =>
         Poly(
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
-          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          Prod([
+            Unlabeled(arg),
+            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+          ])
           |> Typ.temp,
         )
         |> Typ.temp;
@@ -612,8 +575,10 @@ let shown_var_tests = [
               },
             ),
           Prod([
-            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
-            instance(x, Atom(Int) |> Typ.temp),
+            Unlabeled(
+              instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            ),
+            Unlabeled(instance(x, Atom(Int) |> Typ.temp)),
           ])
           |> Typ.temp,
         ),
@@ -632,7 +597,11 @@ let shown_var_tests = [
         printed_vars(
           Arrow(
             var("T"),
-            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+            Prod([
+              Unlabeled(var("U")),
+              Unlabeled(List(var("T")) |> Typ.temp),
+            ])
+            |> Typ.temp,
           )
           |> Typ.temp,
         ),
@@ -643,7 +612,6 @@ let shown_var_tests = [
 
 let tests = [
   ("TypToSegment.Regions", region_tests),
-  ("TypToSegment.Parens", parens_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

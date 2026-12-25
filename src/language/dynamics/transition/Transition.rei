@@ -1,4 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -33,8 +33,7 @@ type step_kind =
   | RemoveTypeAlias
   | RemoveUse
   | RemoveParens
-  | ModuleBind(string)
-  | ModuleDiscardExp;
+  | RemoveExplicitNonlabel;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
@@ -46,9 +45,6 @@ type rule =
       side_effects: list(EvaluatorState.effect),
       kind: step_kind,
       is_value: bool,
-      /* The id the stepper anchors this step on, when it isn't the redex's:
-         a module item's binding rewrites the whole module. */
-      at: option(Id.t),
     })
   | Constructor
   | Indet

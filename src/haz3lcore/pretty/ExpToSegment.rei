@@ -42,6 +42,24 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+let parenthesize:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
+let parenthesize_pat:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Pat.t
+  ) =>
+  Language.Pat.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,
@@ -79,5 +97,3 @@ let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
-/* Whether a space goes between adjacent tokens [s1] and [s2] when printing. */
-let should_add_space: (string, string) => bool;

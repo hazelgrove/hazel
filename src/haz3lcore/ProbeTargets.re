@@ -3,8 +3,28 @@
  * queries over statics/syntax; ProbePerform applies them. */
 open Language;
 
+/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
+ * or its label, a probe is on its value. Any other id is itself. */
+let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
+  let value =
+    switch (Statics.Map.lookup(id, info_map)) {
+    | Some(InfoLabel(_)) =>
+      Statics.Map.parent_term_of(info_map, id)
+      |> Option.bind(~f=Any.value_at_label(id))
+    | info =>
+      info
+      |> Option.bind(~f=Info.any_of)
+      |> Option.bind(~f=Any.value_at_eq(id))
+    };
+  switch (value) {
+  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
+  | None => id
+  };
+};
+
 let rec target_subterm_ids =
-        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) =>
+        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
+  let id = entry_to_value(id, info_map);
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
@@ -28,7 +48,7 @@ let rec target_subterm_ids =
       let def_targets =
         target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
-      switch (Pat.function_sugar(pat)) {
+      switch (FunctionSugar.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
         def_targets @ List.map(args, ~f=Pat.rep_id)
       | None => def_targets
@@ -36,37 +56,6 @@ let rec target_subterm_ids =
     };
   | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ }, _ })) =>
     target_subterm_ids(IdTagged.rep_id(def), info_map)
-  | Some(InfoMod({ user_term: item, _ })) =>
-    switch (Mod.def(item)) {
-    | Some(Exp(def)) =>
-      switch (item.term) {
-      | ModLet(pat, _) =>
-        /* As a `let`: the def, and the args pattern of the function sugar. */
-        let def_targets =
-          target_subterm_ids(
-            ~drill_let=false,
-            IdTagged.rep_id(def),
-            info_map,
-          );
-        switch (Pat.function_sugar(pat)) {
-        | Some((_f_name, args, _ret_ty)) =>
-          def_targets @ List.map(~f=Pat.rep_id, args)
-        | None => def_targets
-        };
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | ModType(_)
-      | ModExp(_)
-      | ModuleMod(_)
-      | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
-      }
-    | Some(
-        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
-        Any(_),
-      )
-    | None => []
-    }
 
   | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
     switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
@@ -99,6 +88,7 @@ let rec target_subterm_ids =
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };
+};
 
 type probe_status =
   | Manual(list(Id.t))

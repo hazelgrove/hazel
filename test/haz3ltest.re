@@ -1,25 +1,22 @@
-open Junit_alcotest;
-
 Stdlib.Printexc.register_printer(exn => {
   switch (exn) {
   | Language.EvaluatorError.Exception(msg) =>
     Some(Language.EvaluatorError.show(msg))
+  /* Every other exception keeps the printer it has. */
   | _ => None
   }
 });
 
-/* run_and_report always runs Alcotest with and_exit=false so it can produce a
-   report, and hands the exit back as a function. ~and_exit=true makes that
-   function exit with the test status rather than raise Test_error. */
-let (suite, exit_with_test_status) =
-  run_and_report(
-    ~and_exit=true,
-    ~argv=Stdlib.Sys.argv,
-    "HazelTests",
+let suites =
+  SuiteRunner.prepare(
     [
       Test_LazyHydration.tests,
+      Test_ExportAll.tests,
+      Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
+      Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
       Test_StringEnterProjector.tests,
@@ -30,6 +27,9 @@ let (suite, exit_with_test_status) =
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
+      Test_TupleEntry.tests,
+      Test_Token.tests,
+      Test_Exp.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
@@ -37,23 +37,30 @@ let (suite, exit_with_test_status) =
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
-      Test_Form.tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_CardSyntax.tests,
+      Test_SyntaxTest.tests,
+      Test_ProbeProj.tests,
+      Test_ParserPieces.tests,
+      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
+      Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
+      Test_SuiteShard.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
-      Test_Calc.tests,
+      Test_Printed.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
@@ -64,8 +71,6 @@ let (suite, exit_with_test_status) =
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
-    @ Test_Mod.tests
-    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
@@ -84,10 +89,11 @@ let (suite, exit_with_test_status) =
     @ Test_TabDispatch.tests
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
-    @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
+    @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
@@ -101,9 +107,12 @@ let (suite, exit_with_test_status) =
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
+      Test_ProbeUiHelpers.tests,
       Test_StepperPasses.tests,
       Test_TableTransforms.tests,
       Test_RichProbeRegistry.tests,
+      Test_ProbeDrawer.tests,
+      Test_FloatingMenus.tests,
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
@@ -113,12 +122,14 @@ let (suite, exit_with_test_status) =
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
+      Test_Highlight.tests,
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
-      Test_PerfBudgets.tests,
+      Test_LabelSoundness.tests,
+      Test_LabeledLiteral.tests,
     ]
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests
@@ -133,7 +144,8 @@ let (suite, exit_with_test_status) =
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
-    @ [Test_CursorInspector.tests]
+    @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
+    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
@@ -141,11 +153,11 @@ let (suite, exit_with_test_status) =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
+    @ [
+      Test_CodeColors.tests,
+      Test_ExplainThis.tests,
+      Test_RefractorShift.tests,
+    ],
   );
-Junit.to_file(Junit.make([suite]), "junit_tests.xml");
-Bisect.Runtime.write_coverage_data();
 
-/* Must be last, and is the only thing that turns a failing test into a non-zero
-   exit status. */
-exit_with_test_status();
+SuiteRunner.run(suites);

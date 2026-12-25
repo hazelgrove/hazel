@@ -52,9 +52,9 @@ module EvaluatorEVMode: {
   let (let.) = (t1, s) => {
     let.trampoline (x, c) = t1;
     switch (s(x)) {
-    | Step({ expr, side_effects, kind, is_value: true, _ }) =>
+    | Step({ expr, side_effects, kind, is_value: true }) =>
       Trampoline.return((Final, side_effects, Some(kind), expr))
-    | Step({ expr, side_effects, kind, is_value: false, _ }) =>
+    | Step({ expr, side_effects, kind, is_value: false }) =>
       Trampoline.return((Uneval, side_effects, Some(kind), expr))
     | Constructor
     | Value

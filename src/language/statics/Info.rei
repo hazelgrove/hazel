@@ -27,8 +27,6 @@ type exp = {
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
-  dot_labels: list(string),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
@@ -39,28 +37,25 @@ type pat = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
   ana: Typ.t,
-  elab_syn_ty: Typ.t,
-  syn_ty: Typ.t,
+  syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t,
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
-  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (Typ.close) */
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
+  message: option(Message.t),
   warnings: list(Warning.list_item),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -75,27 +70,21 @@ type tpat = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
-  id: Id.t,
+  id: Util.Id.t,
   user_term: Mod.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
-  marks: list(Mark.t),
-  ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
-  co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
-  scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
-  id: Id.t,
+  id: Util.Id.t,
   user_term: Sig.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
-  marks: list(Mark.t),
-  member: option(Sig.member) /* the member the item declares, closed */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
@@ -105,6 +94,16 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+};
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type label = {
+  user_term: Label.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+  /* Available labels when in dot-access position */
+  dot_labels: list(string),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
@@ -123,6 +122,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoLabel(label)
   | Secondary(secondary);
 let sort_of: t => Sort.t;
 let refine_sort_from_mold:

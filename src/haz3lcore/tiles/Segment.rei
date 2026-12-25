@@ -13,11 +13,12 @@ let incomplete_tiles_deep: t => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
-let shape_affix:
-  (Util.Direction.t, t, Nib.Shape.t) =>
-  (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
+let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
+/* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
+   to its left */
+let label_fits_after: Nib.Shape.t => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -61,6 +62,7 @@ let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
 let skip_secondary_and_grout: Piece.t => bool;
@@ -85,20 +87,20 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
+let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  /* a level as collection read it: its pieces, and its Exp-sorted skel
-     when it has one */
+  /* A segment as collection read it: its pieces as an array, and its
+     skeleton at sort Exp unless it is nonconvex. */
   type level = {
-    l_seg: t,
-    l_arr: array(Piece.t),
-    l_skel: option(Skel.t),
+    seg: t,
+    pieces: array(Piece.t),
+    skel: option(Skel.t),
   };
-  /* keyed by each level's first piece */
+  /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
-  let record: (levels, t, array(Piece.t), option(Skel.t)) => unit;
-  /* [levels] receives every level read on the way */
+  /* Adds every segment it reads to [levels]. */
   let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;

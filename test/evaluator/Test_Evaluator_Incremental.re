@@ -910,18 +910,23 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  * "frozen" decoration set.
  *
  * Background:
- *   A module elaborates to a `Module` whose items keep their surface ids.
- *   When the evaluator hits module `c` on run 2 and finds its cached entry,
- *   it short-circuits and marks only that one id as reused
- *   (`IncrEval.mark_reused`). The inner items
- *   `let x = fib(b)`, `let y = fib(b)`, `let z = x + y` are never visited
- *   during evaluation, so the UI must derive frozen ids by walking the
- *   reuse plan rather than visited output.
+ *   `ModuleHelpers.lower` desugars `{ let bb = 12; let x = ... }` into
+ *   a chain `Let(bb, 12, Let(x, ..., Let(...,Tuple(...))))`. The chain
+ *   inverts surface nesting: the surface-outer Module M becomes the
+ *   elab-innermost Tuple, and surface-sibling ModLets become elab-
+ *   ancestors of one another.
  *
- *   The "frozen set" is derived from the ACK reuse plan by walking each
- *   entry's `prev_elab` and unioning all rep_ids encountered, including the
- *   ids of module items. That set is what the UI should paint as frozen.
- *   This test pins down the desired contents of that set. */
+ *   When the evaluator hits the OUTERMOST elab Let on run 2 and finds
+ *   its cached entry, it short-circuits via `Evaluator.re:158-164` and
+ *   marks only that one id as reused (`IncrEval.mark_reused`). The
+ *   surface-sibling inner ModLets `let x = fib(b)`, `let y = fib(b)`,
+ *   `let z = x + y` are never visited during evaluation, so the UI must
+ *   derive frozen ids by walking the reuse plan rather than visited output.
+ *
+ *   The fix is to derive a "frozen set" from the ACK reuse plan by walking
+ *   each entry's `prev_elab` and unioning all rep_ids encountered.
+ *   That set is what the UI should paint as frozen. This test pins down
+ *   the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
   let src = {|let fib = fun n ->
   if n < 2 then 1 else fib(n - 1) + fib(n - 2) in
@@ -1016,14 +1021,20 @@ r + knob|};
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
-  /* A module is a value, cached at its own id: had `count` stayed free in
-     the item, the module would read a name with no provenance and never
-     be reused. */
+  /* The module elaborates to its items as nested lets, the first item
+     outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
+     module_a), so the module is reused when its first item has a cache
+     entry of its own. */
+  let first_item_id =
+    switch (nth_top_level_rhs(0, exp2).term) {
+    | Module([first, ..._]) => Mod.rep_id(first)
+    | _ => failwith("lib's definition is not a module")
+    };
   check(
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+    directly_reused(first_item_id, plan2),
   );
   check(
     bool,
@@ -1087,32 +1098,38 @@ r + go(0)|};
   );
 };
 
-/* Statics-level invariant: distinct TupLabel siblings of an elaborated
- * Tuple must have distinct rep_ids. The IncrEval cache is keyed by
+/* Statics-level invariant: the values of an elaborated Tuple's labeled
+ * entries must have distinct rep_ids. The IncrEval cache is keyed by
  * rep_id; if two siblings collide on the same id, the cache silently
  * "last-write-wins" and one sibling's value gets returned for the
  * other's lookup whenever reuse fires below the parent.
  *
  * Regression for an earlier bug in Statics.uexp_to_info_map's Tuple arm:
- * the elaborated TupLabel was wrapped using the *outer Tuple's* rewrap
- * (the top-level shadow), so every elaborated TupLabel in a tuple
+ * each elaborated labeled entry was wrapped using the *outer Tuple's*
+ * rewrap (the top-level shadow), so every labeled entry in a tuple
  * inherited the Tuple's id. This test pins that down by checking the
  * elaboration directly, independent of the evaluator. */
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let exp = parse_exp("let (()) = (a=B, a=false) in 0");
   let (_, elab) = statics_and_elab(exp);
   let rhs_tuple_elts =
-    switch (elab.term) {
+    switch (DHExp.strip_ascriptions(elab).term) {
     | Let(_, rhs, _) =>
-      /* The tuple does not fit the pattern, so it is ascribed with it. */
-      switch (rhs.term) {
-      | Tuple(elts)
-      | Asc({ term: Tuple(elts), _ }, _) => elts
-      | _ => []
+      /* The definition keeps the parentheses it is written with, and the
+         ascription that says it does not fit the pattern. */
+      switch (Exp.strip_wrappers(rhs).term) {
+      | Tuple(elts) => elts
+      /* a tuple elaborates to a tuple: any other term is a failure */
+      | _ => fail("expected the definition to be a tuple")
       }
-    | _ => []
+    /* and a let to a let */
+    | _ => fail("expected an elaborated let")
     };
-  let ids = List.map(~f=Exp.rep_id, rhs_tuple_elts);
+  let ids =
+    List.map(
+      ~f=entry => Exp.rep_id(TupleEntry.value(entry)),
+      rhs_tuple_elts,
+    );
   check(
     int,
     "RHS tuple has 2 elements after elaboration",
@@ -1123,7 +1140,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   | [id0, id1] =>
     check(
       bool,
-      "TupLabel siblings have distinct rep_ids (no cache-key collision)",
+      "labeled entries have distinct rep_ids (no cache-key collision)",
       true,
       !Id.equal(id0, id1),
     )
@@ -1167,9 +1184,8 @@ let test_diag_nested_module_rhs_edit_marks_binder_dirty = () => {
  *   - the outer Tuple `({}, 0)` (the rhs)
  * should all land in `frozen_ids(incr2)`. Bug we're pinning: only `0`
  * tinted; `{}` and the Tuple didn't, because `SubexpProbeTargets`
- * pulled in synthetic ids that statics' lowering of a module body to
- * lets minted afresh on each run (that lowering has since been removed),
- * and the resulting MerkleSet construction shape diverged across runs. */
+ * pulled in synthetic ids from `ModuleHelpers.lower` and the resulting
+ * MerkleSet construction shape diverged across runs. */
 let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let src = {|let x = ({}, 0) in (x, 3)|};
   let exp1 = parse_exp(src);
@@ -1199,7 +1215,7 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let rhs_inner = unwrap_parens(rhs);
   let (tuple_id, module_id, zero_id) =
     switch (rhs_inner.term) {
-    | Tuple([fst, snd]) =>
+    | Tuple([Unlabeled(fst), Unlabeled(snd)]) =>
       let module_id =
         switch (unwrap_parens(fst).term) {
         | Module(_) => Exp.rep_id(unwrap_parens(fst))
@@ -1653,7 +1669,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   let provenance = pat =>
     IncrEval.pat_provenance(~source_id, ~flag=IncrEval.Clean, pat);
   let direct = provenance(x());
-  let tuple = provenance(Pat.fresh(Tuple([x()])));
+  let tuple = provenance(Pat.fresh(Tuple([Unlabeled(x())])));
   let list = provenance(Pat.fresh(ListLit([x()])));
   let cons = provenance(Pat.fresh(Cons(x(), Pat.fresh(Wild))));
   let some =
@@ -1675,6 +1691,18 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     "Tuple element provenance differs from cons-head provenance",
     false,
     IncrEval.equal_reuse_map(tuple, cons),
+  );
+  let labeled = label =>
+    provenance(
+      Pat.fresh(
+        Tuple([Labeled(IdTagged.IdTag.fresh(), Label.temp(label), x())]),
+      ),
+    );
+  check(
+    bool,
+    "An unknown label's provenance differs from an explicit `_`'s",
+    false,
+    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
   );
 };
 
@@ -1712,6 +1740,73 @@ let test_toplevel_cast_edit = () => {
     r2,
   );
 };
+
+/* A partial application that takes a label is cast to its type, and what is
+ * bound is the cast. It has an entry of its own, or everything that uses the
+ * function would run again. */
+let test_cast_partial_application_reuse = () => {
+  let exp =
+    parse_exp(
+      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
+    );
+  let ap = nth_top_level_rhs(2, exp);
+  let (r1, _, incr1) = eval_incr(exp);
+  let (r2, _, _, plan2) =
+    eval_incr_with_plan(
+      ~prev=incr1,
+      replace_int_lit(~from=55, ~to_=77, exp),
+    );
+  check(dhexp_typ, "result unchanged", r1, r2);
+  check(
+    bool,
+    "the call is reused after an unrelated edit",
+    true,
+    directly_reused(Exp.rep_id(ap), plan2),
+  );
+  let edited = replace_int_lit(~from=3, ~to_=4, exp);
+  let (expected, _, _) = eval_incr(edited);
+  let (r3, _, _) = eval_incr(~prev=incr1, edited);
+  check(dhexp_typ, "an edit of the argument given counts", expected, r3);
+};
+
+/* A type alias has the elaboration of its body, here a cast one. The entry
+ * found by the cast's id is the body's, not the alias's, which also uses M.
+ * Which of the two comes first depends on their ids, so it is asked of many. */
+let test_cast_has_the_entry_of_its_term = () =>
+  List.iter(
+    List.range(0, 20),
+    ~f=_ => {
+      let exp =
+        parse_exp(
+          "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+        );
+      let (_, eval_info) = StandaloneProgram.prepare(exp);
+      let vars = (entry: EvalInfo.entry) =>
+        List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst);
+      /* The ids that the elaborations of the application and of the alias
+         have, and they do not */
+      let cast_ids =
+        Id.Map.fold(
+          eval_info.statics,
+          ~init=[],
+          ~f=(~key, ~data as entry: EvalInfo.entry, ids) => {
+            let id = Exp.rep_id(entry.elab_term);
+            Id.equal(id, key)
+            || !List.mem(vars(entry), "f", ~equal=String.equal)
+              ? ids : [id, ...ids];
+          },
+        );
+      check(bool, "there is no cast", false, List.is_empty(cast_ids));
+      List.iter(cast_ids, ~f=id =>
+        check(
+          list(string),
+          "the variables of the partial application",
+          ["f"],
+          vars(Id.Map.find_exn(eval_info.statics, id)),
+        )
+      );
+    },
+  );
 
 /* Regression test: builtins must participate in reuse.
  *
@@ -1824,122 +1919,6 @@ let lexeme_edit_test =
       check(bool, "second result carries @@@", true, has_lex("@@@", r2));
       check(bool, "second result not stale @@", false, has_lex("@@", r2));
     },
-  );
-
-/* Replace every type node [from] by [to_] in [exp], preserving every other
- * id: an ascription edited in place. */
-let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
-  let f_typ = (continue, t: Typ.t): Typ.t =>
-    Typ.fast_equal(
-      t,
-      {
-        ...t,
-        term: from,
-      },
-    )
-      ? {
-        ...t,
-        term: to_,
-      }
-      : continue(t);
-  TermBase.Exp.map_term(~f_typ, exp);
-};
-
-/* Evaluating [after] reusing the cache from evaluating [before] gives the
- * same result as evaluating [after] from scratch. [after] must be derived
- * from [before] by an id-preserving edit, or nothing is reused. */
-let incremental_matches_fresh = (~before: Exp.t, ~after: Exp.t) => {
-  check(
-    bool,
-    "the edit changed the expression",
-    false,
-    Exp.fast_equal(before, after),
-  );
-  let (r_fresh, _, _) = eval_incr(after);
-  let (_, _, incr_prev) = eval_incr(before);
-  let (r_incr, _, _) = eval_incr(~prev=incr_prev, after);
-  check(dhexp_typ, "incremental matches fresh", r_fresh, r_incr);
-};
-
-/* An ascription is part of a binding's value: `1` bound as `x : Int` is `1`,
- * bound as `x : Bool` it is the failed cast, so editing the annotation must
- * invalidate the cached use of `x` rather than hand back the old `1`. */
-let test_asc_edit_invalidates_binding = () => {
-  let before = parse_exp({|let x : Int = 1 in x|});
-  incremental_matches_fresh(
-    ~before,
-    ~after=retype(~from=Atom(Int), ~to_=Atom(Bool), before),
-  );
-};
-
-let test_module_function_member_reused = () => {
-  let before =
-    parse_exp(
-      {|module W = { let f = fun m -> m; let check = fun _ -> f(180) } in W.check(())|},
-    );
-  incremental_matches_fresh(
-    ~before,
-    ~after=replace_int_lit(~from=180, ~to_=181, before),
-  );
-};
-
-let test_module_member_moved_above_dependency = () => {
-  let before = parse_exp({|module M = { let x = 1; let y = x + 1 } in M.y|});
-  let reorder = (continue, e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Module(items) => {
-        ...e,
-        term: Module(List.rev(items)),
-      }
-    | _ => continue(e)
-    };
-  incremental_matches_fresh(
-    ~before,
-    ~after=TermBase.Exp.map_term(~f_exp=reorder, before),
-  );
-};
-
-/* Keep ids: these are annotation edits, not a freshly parsed program. */
-let module_annotation_edits =
-  List.map(
-    [
-      (
-        "module member annotation",
-        {|module M : {let x : Int} = {let x = 1} in M.x|},
-      ),
-      (
-        "nested module signature",
-        {|module M : {module N : {let x : Int}} = {module N = {let x = 1}} in M.N.x|},
-      ),
-      (
-        "signature hole becomes concrete",
-        {|module M : {let x : ?} = {let x = 1} in M.x|},
-      ),
-    ],
-    ~f=((name, code)) =>
-    test_case(
-      name,
-      `Quick,
-      () => {
-        let before = parse_exp(code);
-        let after =
-          TermBase.Exp.map_term(
-            ~f_typ=
-              (continue, t) =>
-                switch (t.term) {
-                | Atom(Int)
-                | Unknown(_) => {
-                    ...t,
-                    term: Atom(Bool),
-                  }
-                | _ => continue(t)
-                },
-            before,
-          );
-        incremental_matches_fresh(~before, ~after);
-        incremental_matches_fresh(~before=after, ~after=before);
-      },
-    )
   );
 
 let parse_completed = (src: string): Exp.t =>
@@ -2101,7 +2080,7 @@ let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
 /* Reuse gates on term equality, which compares floats by bits, so
  * replacing the literal `from` with `to_` (same ids) must not reuse the stale
  * result, and the incremental run must agree with a fresh one. `1e-9` and
- * `2e-9` both print as 0.000000 under "%f"; `0.0` and `-0.0` are equal under
+ * `2e-9` are close but not equal; `0.0` and `-0.0` are equal under
  * polymorphic equality, which `Statics.mk`'s memo key would otherwise use. */
 let float_literal_edit_test = (~from: float, ~to_: float) =>
   test_case(
@@ -2258,10 +2237,56 @@ let nan_edit_test =
     },
   );
 
+/* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
+ * the first run's cache gives what a fresh run gives. */
+let check_builtin_edit = (src, ()) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=1, ~to_=5, exp1);
+  let (r1, _, incr1) = eval_incr(exp1);
+  let (fresh, _, _) = eval_incr(exp2);
+  let (incr, _, _) = eval_incr(~prev=incr1, exp2);
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    Exp.fast_equal(r1, fresh),
+  );
+  check(dhexp_typ, "incremental matches fresh", fresh, incr);
+};
+
+/* Adds the probe written in `src` between two runs, and checks that it gets a
+ * sample although the cache of the first run is used. */
+let check_added_probe = (src, ()) => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, src));
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let run = (~prev=IncrEval.empty, ~probed, ()) => {
+    let probe_ids =
+      probed ? CachedStatics.probe_ids_of_zipper(z) : Id.Map.empty;
+    let (info_map, elab) =
+      Statics.mk(
+        ~probe_ids,
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        term,
+      );
+    let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
+    let eval_info =
+      EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
+  };
+  let before = run(~probed=false, ());
+  let after = run(~prev=before.incr_eval, ~probed=true, ());
+  check(
+    int,
+    "the added probe has a sample",
+    1,
+    Id.Map.length(EvaluatorState.get_probes(after)),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
-  module_annotation_edits
-  @ [
+  [
     lexeme_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
@@ -2297,7 +2322,7 @@ let tests = (
       test_pbt_regression_unit_pat_dup_label_dh_let,
     ),
     test_case(
-      "Tuple elab gives distinct rep_ids to TupLabel siblings",
+      "Tuple elab gives distinct rep_ids to labeled entries",
       `Quick,
       test_tuple_elab_gives_distinct_tuplabel_ids,
     ),
@@ -2482,24 +2507,19 @@ let tests = (
       test_reuse_provenance_distinguishes_pattern_shapes,
     ),
     test_case(
+      "The entry of a cast is that of the term it is around",
+      `Quick,
+      test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "What uses a partial application that is cast is reused",
+      `Quick,
+      test_cast_partial_application_reuse,
+    ),
+    test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
-    ),
-    test_case(
-      "ASCRIPTION: retyping `x : Int` as `x : Bool` in place invalidates the cached x",
-      `Quick,
-      test_asc_edit_invalidates_binding,
-    ),
-    test_case(
-      "MODULE: an edit beside a function member keeps the member's closure",
-      `Quick,
-      test_module_function_member_reused,
-    ),
-    test_case(
-      "MODULE: a member moved above its dependency doesn't reuse its value",
-      `Quick,
-      test_module_member_moved_above_dependency,
     ),
     test_case(
       "Reuse keeps a function value's environment",
@@ -2510,6 +2530,69 @@ let tests = (
       "Reused type function value keeps its environment (#2462)",
       `Quick,
       test_reuse_keeps_type_function_env,
+    ),
+    test_case(
+      "Edit under select_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in select_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under omit_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in omit_labels(t, `y`)|},
+      ),
+    ),
+    test_case(
+      "Edit under project_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in project_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under select_labels on a written tuple updates the result",
+      `Quick,
+      check_builtin_edit({|let a = 1 in select_labels((x=a, y=2), `x`)|}),
+    ),
+    test_case(
+      "Edit under group_by_label updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in group_by_label([(k="g", v=a)], `k`)|},
+      ),
+    ),
+    test_case(
+      "Probe added under select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), `x`)|}),
+    ),
+    test_case(
+      "Probe added under group_by_label gets a sample",
+      `Quick,
+      check_added_probe({|group_by_label([(k="g", v=^^probe(1+1))], `k`)|}),
+    ),
+    test_case(
+      "Probe added under to_lvs gets a sample",
+      `Quick,
+      check_added_probe({|to_lvs((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under omit_all_labels gets a sample",
+      `Quick,
+      check_added_probe({|omit_all_labels((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under partial select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), _)|}),
+    ),
+    test_case(
+      "Probe added under select_labels without labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
   ],
 );

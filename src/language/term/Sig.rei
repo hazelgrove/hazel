@@ -4,8 +4,7 @@ type cls =
   | EmptyHole
   | MultiHole
   | SigLet
-  | SigType
-  | SigModule;
+  | SigType;
 include (module type of TermBase.Sig);
 let fast_equal: (t, t) => bool;
 let fast_equal_with_annotations: (t, t) => bool;
@@ -14,48 +13,3 @@ let rep_id: t => Id.t;
 let hole: list(TermBase.Any.t) => TermBase.Sig.term;
 let cls_of_term: Grammar.sig_term('a) => cls;
 let temp: term => t;
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type member =
-  | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
-/* What a written item declares. */
-[@deriving show({ with_path: false })]
-type reading =
-  | Member(member)
-  /* A hole or invalid piece where the member would be named. */
-  | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
-  | NotAName;
-let read_item: t => reading;
-let member_of_item: t => option(member);
-let members: list(t) => list(member);
-/* A hole item could declare any member. */
-let is_hole: t => bool;
-let has_hole_item: list(t) => bool;
-/* An open signature reached an operation that reads its members' types.
-   Those read closed signatures only; Typ.close makes one where a type is
-   read from the syntax, so an open one here is a bug in that reading. */
-exception OpenSignature;
-/* The items of a signature in either reading, for a syntactic walk that
-   does not read a member's type: printing, collecting ids, counting. */
-let items: TermBase.signature => list(t);
-/* The items of a closed signature, for an operation that reads their types. */
-let closed: TermBase.signature => ClosedSig.t(t);
-let closed_members: TermBase.signature => list(member);
-let item_of_member: member => t;
-/* `module m : ty` — a sub-module member. */
-let module_item: (string, TermBase.Typ.t) => t;
-/* Apply [f] to the type carried by a well-formed item, keeping the item's
-   form (`let`, `type` or `module`). An item written without a type, `let x`,
-   is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
-   the result unless that is still `?`. */
-let map_typ: (TermBase.Typ.t => TermBase.Typ.t, t) => t;
-/* The type an item is written with, the one [map_typ] maps. */
-let typ_of_item: t => option(TermBase.Typ.t);
-let value_names: list(member) => list(string);
-let type_names: list(member) => list(string);
-/* Whether two members are the same name of the same kind: values and
-   modules share a namespace, type members have their own. */
-let same_kind: (member, member) => bool;
-let find_value: (list(member), string) => option(TermBase.Typ.t);
-let find_type_def: (list(member), string) => option(TermBase.Typ.t);

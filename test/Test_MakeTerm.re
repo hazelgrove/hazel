@@ -61,41 +61,36 @@ let typed_parses_agree = (s: string) => {
   );
 };
 
-/* Parse [s], then check MakeTerm.skel_of against Segment.skel for every
-   level the parse recorded, at every sort: reuse must never change a skel */
+/* Collect the secondary of [s], then check MakeTerm.skel_of against
+   Segment.skel for every level read, at every sort: reuse must never change a
+   skel */
 let reused_skels_match = (s: string) => {
   let seg =
     Haz3lcore.Parser.to_segment(~root=Exp, s)
     |> Option.value_exn(~message="Failed to parse: " ++ s);
-  let _: Haz3lcore.MakeTerm.t = Haz3lcore.MakeTerm.go_impl(seg);
-  Stdlib.Hashtbl.iter(
-    (_, l: Haz3lcore.Segment.SecondaryCollection.level) =>
-      List.iter(
-        ~f=
-          sort =>
-            check(
-              bool,
-              Language.Sort.show(sort) ++ " skel of a level in " ++ s,
-              true,
-              Poly.equal(
-                Haz3lcore.MakeTerm.skel_of(~sort, l.l_seg),
-                Haz3lcore.Segment.skel(~sort, l.l_seg),
-              ),
-            ),
-        Language.Sort.all,
-      ),
-    Haz3lcore.MakeTerm.levels^,
+  let table = Stdlib.Hashtbl.create(16);
+  let _: Haz3lcore.Segment.SecondaryCollection.secondary_map =
+    Haz3lcore.Segment.SecondaryCollection.collect(~levels=table, seg);
+  let levels: list(Haz3lcore.Segment.SecondaryCollection.level) =
+    Stdlib.Hashtbl.fold((_, l, acc) => [l, ...acc], table, []);
+  List.iter(levels, ~f=l =>
+    List.iter(Language.Sort.all, ~f=sort =>
+      check(
+        bool,
+        Language.Sort.show(sort) ++ " skel of a level in " ++ s,
+        true,
+        Poly.equal(
+          Haz3lcore.MakeTerm.skel_of(~sort, l),
+          Haz3lcore.Segment.skel(~sort, l.seg),
+        ),
+      )
+    )
   );
   check(
     bool,
     "some level of " ++ s ++ " has a skel to reuse",
     true,
-    Stdlib.Hashtbl.fold(
-      (_, l: Haz3lcore.Segment.SecondaryCollection.level, found) =>
-        found || Option.is_some(l.l_skel),
-      Haz3lcore.MakeTerm.levels^,
-      false,
-    ),
+    List.exists(levels, ~f=l => Option.is_some(l.skel)),
   );
 };
 
@@ -109,7 +104,6 @@ let mod_form = (m: Language.Mod.t): string =>
   | ModType(_) => "ModType"
   | ModExp(_) => "ModExp"
   | ModuleMod(_) => "ModuleMod"
-  | ModVal(_) => "ModVal"
   };
 let sig_form = (s: Language.Sig.t): string =>
   switch (s.term) {
@@ -118,8 +112,84 @@ let sig_form = (s: Language.Sig.t): string =>
   | MultiHole(_) => "MultiHole"
   | SigLet(_) => "SigLet"
   | SigType(_) => "SigType"
-  | SigModule(_) => "SigModule"
   };
+
+/* A lesson draws all its blocks of code each time: none may push another out
+   of the memo table */
+let small_parses_are_kept = () => {
+  let segs =
+    List.init(20, ~f=i =>
+      Haz3lcore.Parser.to_segment(
+        ~root=Exp,
+        "(" ++ Int.to_string(i) ++ ", [2])",
+      )
+      |> Option.value_exn
+    );
+  let parses = () => List.map(segs, ~f=seg => Haz3lcore.MakeTerm.go(seg));
+  check(
+    bool,
+    "the same parses again",
+    true,
+    List.for_all2_exn(parses(), parses(), ~f=phys_equal),
+  );
+  /* ( 0 , _ [ 2 ] ) without the closers: a tile is one piece */
+  let has_more = n =>
+    Haz3lcore.Segment.has_more_pieces(~than=n, List.hd_exn(segs));
+  check(
+    list(bool),
+    "counts the pieces inside tiles",
+    [true, false],
+    [has_more(5), has_more(6)],
+  );
+};
+
+/* The parse of a completed program says which of its tiles were unfinished;
+   a projector's syntax parsed after it has none of them */
+let masks_end_with_parse = () => {
+  let seg = Haz3lcore.Parser.to_segment(~root=Exp, "(1)") |> Option.value_exn;
+  let mask: Language.IdTagged.IdTag.incomplete_mask = {
+    present: [0],
+    prefixes: [],
+  };
+  let masks =
+    Haz3lcore.Id.Map.singleton(Haz3lcore.Piece.id(List.hd_exn(seg)), mask);
+  let unfinished = (e: Language.Exp.t) =>
+    List.length(e.annotation.incomplete);
+  check(
+    int,
+    "in the parse",
+    1,
+    unfinished(Haz3lcore.MakeTerm.go_impl(~masks, seg).term),
+  );
+  switch (Haz3lcore.MakeTerm.for_projection(seg)) {
+  | Some(Exp(e)) => check(int, "after it", 0, unfinished(e))
+  | _ => Alcotest.fail("expected an expression")
+  };
+};
+
+/* The secondary map of a whole-program parse ends with it: a projector's
+   unpadded syntax parsed afterward must not inherit surrounding whitespace
+   from the enclosing parse. */
+let secondary_ends_with_parse = () => {
+  let padded =
+    Haz3lcore.Parser.to_segment(~root=Exp, "   1   ") |> Option.value_exn;
+  let inner = List.filter(padded, ~f=p => !Haz3lcore.Piece.is_secondary(p));
+  let sec_counts = (e: Language.Exp.t) => {
+    let (before, after) = e.annotation.secondary;
+    (List.length(before), List.length(after));
+  };
+  check(
+    pair(int, int),
+    "in the parse",
+    (3, 3),
+    sec_counts(Haz3lcore.MakeTerm.go_impl(padded).term),
+  );
+  switch (Haz3lcore.MakeTerm.for_projection(inner)) {
+  | Some(Exp(e)) =>
+    check(pair(int, int), "after it", (0, 0), sec_counts(e))
+  | _ => Alcotest.fail("expected an expression")
+  };
+};
 
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
@@ -169,6 +239,76 @@ let tests =
     "MakeTerm",
     Exp.[
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
+      /* Text over 100 characters is parsed in pieces split at whitespace; a
+         split must not separate a type's `...` from its operand. */
+      test_case("A long ascription parses as a short one does", `Quick, () =>
+        List.iter(
+          ~f=
+            n => {
+              let text = String.make(n, 'y') ++ " : (a=Int) ... B";
+              exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
+            },
+          List.range(80, 101),
+        )
+      ),
+      /* Test_ParserPieces finds wrong splits, but not that text is split too
+         late or not at all, which is only slow. The bar is the split. */
+      test_case("Where long text is split", `Quick, () =>
+        List.iter(
+          ~f=
+            text => {
+              let print =
+                Haz3lcore.Printer.of_segment(
+                  ~holes="",
+                  ~concave_holes="",
+                  ~refractors=[],
+                );
+              let typed =
+                String.substr_replace_all(text, ~pattern="|", ~with_="");
+              let z =
+                Option.value_exn(
+                  Haz3lcore.Parser.to_zipper(~root=Exp, typed),
+                );
+              check(
+                Alcotest.string,
+                text,
+                text,
+                switch (Haz3lcore.Parser.split_settled(~root=Exp, z)) {
+                | None => print(Haz3lcore.Zipper.unselect_and_zip(z))
+                | Some((settled, z)) =>
+                  print(settled)
+                  ++ "|"
+                  ++ print(Haz3lcore.Zipper.unselect_and_zip(z))
+                },
+              );
+            },
+          [
+            /* after a tile that expects an operand */
+            "let a = 1 in| ",
+            "let a = 1 in # comment #| ",
+            "a + |^^fold(b) ",
+            "^^fold(a) |^^fold(b) ",
+            "a : ^^fold(b) ^^fold(c) ",
+            /* before the last operand */
+            "f (1) |f (1) ",
+            "a; |1 ",
+            "a; |b c ",
+            /* but not before a name that an `=` can still follow, if only at
+               the start of a text would that make it a label */
+            "a; ",
+            "a; b ",
+            "a |b c ",
+            "a; |b + c ",
+            "a, |b ",
+            /* not inside what is not complete, */
+            "a;| (b; c; ",
+            "a;| let b = c; ",
+            /* nor where a type can follow */
+            "a : b c ",
+            "a; |b : (c) ... d ",
+          ],
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
@@ -255,7 +395,7 @@ let tests =
           let_(
             Pat.asc(
               Pat.var("x"),
-              Typ.(parens(prod([tup_label(label("l"), string())]))),
+              Typ.(parens(prod_entries([labeled("l", string())]))),
             ),
             parens(string("a")),
             var("x"),
@@ -267,12 +407,12 @@ let tests =
         exp_check(
           let_(
             Pat.var("x"),
-            parens(tuple([tup_label(label("l"), int(32))])),
+            parens(tuple_entries([labeled("l", int(32))])),
             let_(
               Pat.(
                 asc(
                   var("y"),
-                  Typ.(parens(prod([tup_label(label("l"), int())]))),
+                  Typ.(parens(prod_entries([labeled("l", int())]))),
                 )
               ),
               var("x"),
@@ -286,9 +426,9 @@ let tests =
       test_case("Multiple labels tuple", `Quick, () =>
         exp_check(
           parens(
-            tuple([
-              tup_label(label("l"), int(32)),
-              tup_label(label("l2"), string("")),
+            tuple_entries([
+              labeled("l", int(32)),
+              labeled("l2", string("")),
             ]),
           ),
           {|(l=32, l2="")|},
@@ -302,18 +442,18 @@ let tests =
                 var("x"),
                 Typ.(
                   parens(
-                    prod([
-                      tup_label(label("l"), int()),
-                      tup_label(label("l2"), string()),
+                    prod_entries([
+                      labeled("l", int()),
+                      labeled("l2", string()),
                     ]),
                   )
                 ),
               )
             ),
             parens(
-              tuple([
-                tup_label(label("l"), int(32)),
-                tup_label(label("l2"), string("")),
+              tuple_entries([
+                labeled("l", int(32)),
+                labeled("l2", string("")),
               ]),
             ),
             var("x"),
@@ -323,36 +463,33 @@ let tests =
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple([tup_label(label("l"), int(32))]), int(1)]),
+          list_lit([tuple_entries([labeled("l", int(32))]), int(1)]),
           {|[l=32, 1]|},
         )
       }),
       test_case("Malformed label in singleton tuple", `Quick, () =>
         exp_check(
-          parens(tuple([tup_label(multi_hole([Exp(int(1))]), int(3))])),
+          parens(tuple_entries([labeled'(Label.invalid("1"), int(3))])),
           "(1=3)",
         )
       ),
       test_case("Quoted label in tuple", `Quick, () =>
-        exp_check(tuple([tup_label(label("a"), int(3))]), "(`a`=3)")
+        exp_check(tuple_entries([labeled("a", int(3))]), "(`a`=3)")
       ),
       test_case("Quoted label in projection", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "?.`a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "?.`a`")
       ),
       test_case(
         "Quoted label with non-alpha characters",
         `Quick,
         () => {
-          exp_check(dot(empty_hole(), label("a-b_c")), "?.`a-b_c`");
+          exp_check(dot(empty_hole(), Label.label("a-b_c")), "?.`a-b_c`");
           exp_check(
-            tuple([
-              tup_label(label(" "), int(1)),
-              tup_label(label(""), int(2)),
-            ]),
+            tuple_entries([labeled(" ", int(1)), labeled("", int(2))]),
             "(` `=1, ``=2)",
           );
           exp_check(
-            tuple([tup_label(label("multi word label"), int(1))]),
+            tuple_entries([labeled("multi word label", int(1))]),
             "(`multi word label`=1)",
           );
         },
@@ -370,7 +507,7 @@ let tests =
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
           fn(
-            Pat.(tuple([tup_label(label("a"), empty_hole())])),
+            Pat.(tuple_entries([labeled("a", empty_hole())])),
             empty_hole(),
             None,
             None,
@@ -382,14 +519,14 @@ let tests =
         exp_check(
           ty_alias(
             TPat.var("t"),
-            Typ.(prod([tup_label(label("a"), Typ.int())])),
+            Typ.(prod_entries([labeled("a", Typ.int())])),
             empty_hole(),
           ),
           {|type t = (`a`=Int) in ?|},
         )
       ),
       test_case("Dot projection with Quoted label", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "? . `a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "? . `a`")
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
@@ -399,7 +536,7 @@ let tests =
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label("l"), list_lit([])]),
+            tuple([label_lit("l"), list_lit([])]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -419,11 +556,8 @@ let tests =
             empty_hole(),
             Typ.(
               prod_extension(
-                prod([tup_label(label("a"), int()), string()]),
-                prod([
-                  tup_label(label("b"), int()),
-                  tup_label(label("c"), float()),
-                ]),
+                prod_entries([labeled("a", int()), Unlabeled(string())]),
+                prod_entries([labeled("b", int()), labeled("c", float())]),
               )
             ),
           ),
@@ -432,16 +566,16 @@ let tests =
       ),
       test_case("Singleton unlabeled tuple", `Quick, () =>
         exp_check(
-          tuple([tup_label(explicit_non_label(), int(1))]),
+          tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
           "(_ = 1)",
         )
       ),
       test_case("Multiple unlabeled tuple entries", `Quick, () =>
         exp_check(
-          tuple([
-            tup_label(explicit_non_label(), int(1)),
-            tup_label(explicit_non_label(), int(2)),
-            tup_label(explicit_non_label(), int(3)),
+          tuple_entries([
+            labeled'(Label.explicit_non_label(), int(1)),
+            labeled'(Label.explicit_non_label(), int(2)),
+            labeled'(Label.explicit_non_label(), int(3)),
           ]),
           "(_ = 1, _ = 2, _ = 3)",
         )
@@ -450,7 +584,9 @@ let tests =
         exp_check(
           asc(
             empty_hole(),
-            Typ.(prod([tup_label(explicit_non_label(), int())])),
+            Typ.(
+              prod_entries([labeled'(Label.explicit_non_label(), int())])
+            ),
           ),
           "? : (_=Int)",
         )
@@ -458,8 +594,12 @@ let tests =
       test_case("Explicit unlabeled in pattern", `Quick, () =>
         exp_check(
           let_(
-            Pat.(tuple([tup_label(explicit_non_label(), var("x"))])),
-            tuple([tup_label(explicit_non_label(), int(1))]),
+            Pat.(
+              tuple_entries([
+                labeled'(Label.explicit_non_label(), var("x")),
+              ])
+            ),
+            tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
             var("x"),
           ),
           {|let (_=x) = (_=1) in x|},
@@ -473,6 +613,16 @@ let tests =
         exp_check(
           module_([Mod.mod_let(Pat.var("x"), int(1))]),
           {|{ let x = 1 }|},
+        )
+      ),
+      /* The right side of a `.` is a label, not an expression. */
+      test_case("Module with a projection as its last member", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_exp(dot(var("x"), Label.label("a"))),
+          ]),
+          {|{ let x = 1; x.a }|},
         )
       ),
       test_case("Module with multiple bindings", `Quick, () =>
@@ -495,7 +645,10 @@ let tests =
       ),
       test_case("Module dot access", `Quick, () =>
         exp_check(
-          dot(module_([Mod.mod_let(Pat.var("x"), int(1))]), label("x")),
+          dot(
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            Label.label("x"),
+          ),
           {|{ let x = 1 }.x|},
         )
       ),
@@ -518,7 +671,7 @@ let tests =
           module_exp(
             MPat.var("M"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(constructor("M", None), label("x")),
+            dot(constructor("M", None), Label.label("x")),
           ),
           {|module M = { let x = 1 } in M.x|},
         )
@@ -528,7 +681,7 @@ let tests =
           module_exp(
             MPat.var("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(var("m"), label("x")),
+            dot(var("m"), Label.label("x")),
           ),
           {|module m = { let x = 1 } in m.x|},
         )
@@ -627,71 +780,6 @@ let tests =
           )
         }
       ),
-      test_case("Signature with module item", `Quick, () =>
-        exp_check(
-          let_(
-            Pat.asc(
-              Pat.var("m"),
-              Typ.sig_([
-                Sig.sig_module(
-                  MPat.asc(
-                    MPat.var("Inner"),
-                    Typ.sig_([
-                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
-                    ]),
-                  ),
-                ),
-              ]),
-            ),
-            module_([
-              Mod.module_mod(
-                MPat.var("Inner"),
-                module_([Mod.mod_let(Pat.var("x"), int(1))]),
-              ),
-            ]),
-            var("m"),
-          ),
-          {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
-        )
-      ),
-      test_case(
-        "Signature of only a hole keeps the hole as an item", `Quick, () =>
-        exp_check(
-          let_(
-            Pat.asc(Pat.var("m"), Typ.sig_([Sig.empty_hole()])),
-            empty_hole(),
-            var("m"),
-          ),
-          {|let m : { ? } = ? in m|},
-        )
-      ),
-      test_case(
-        "map_term reaches a nested signature's items",
-        `Quick,
-        () => {
-          let int_to_bool = (continue, t: Language.Typ.t): Language.Typ.t =>
-            switch (t.term) {
-            | Atom(Int) => {
-                ...t,
-                term: Atom(Bool),
-              }
-            | _ => continue(t)
-            };
-          check(
-            exp_typ,
-            "Inner's `let x : Int` is retyped",
-            parse_exp(
-              {|let m : { module Inner : { let x : Bool } } = { module Inner = { let x = 1 } } in m|},
-            ),
-            Language.Exp.map_term(
-              ~f_typ=int_to_bool,
-              parse_exp(
-                {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
-              ),
-            ),
-          );
-        },
-      ),
       /* A missing `;` leaves concave grout between items, which only a
          Mod/Sig-sorted skel reads as an item separator, so the Exp-sorted
          skel recorded by secondary collection must not be reused there.
@@ -713,13 +801,12 @@ let tests =
         switch (
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
         ) {
-        | Let({ term: Asc(_, { term: Sig(Open(items)), _ }), _ }, _, _) =>
-          /* the stray `let y : Int` stays out of the first item, though
-             the Sig-sorted skel splits it into two multiholes */
+        | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
+          /* the stray `let y : Int` is an item of its own */
           check(
             Alcotest.(list(string)),
             "item forms",
-            ["SigLet", "MultiHole", "MultiHole"],
+            ["SigLet", "MultiHole"],
             List.map(~f=sig_form, items),
           )
         | _ => Alcotest.fail("expected a let ascribed a signature")
@@ -733,7 +820,7 @@ let tests =
           [
             {|{ let x = 1 let y = 2 }|},
             {|let s : { let x : Int let y : Int } = ? in s|},
-            {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+            {|let m = { module Inner = { let x = 1 } } in m|},
             "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
           ],
         )
@@ -818,6 +905,30 @@ let tests =
           ()
         | _ => Alcotest.fail("expected a list type of a cross-sort hole")
         }
+      ),
+      test_case("Two parses agree: judgments", `Quick, () =>
+        List.iter(
+          ~f=typed_parses_agree,
+          ["of_jdmt |- A end", "of_prop !A end", "of_ctx [A] end"],
+        )
+      ),
+      test_case("Two parses agree: a stray expression in a module", `Quick, () =>
+        parses_agree({|{ let x = 1 1 @@ 2 }|})
+      ),
+      test_case(
+        "The parses of many small programs are kept",
+        `Quick,
+        small_parses_are_kept,
+      ),
+      test_case(
+        "The masks of a parse end with it",
+        `Quick,
+        masks_end_with_parse,
+      ),
+      test_case(
+        "The secondary of a parse ends with it",
+        `Quick,
+        secondary_ends_with_parse,
       ),
       test_case("Two parses agree: a projector", `Quick, () =>
         parses_agree({|let b = ^^check(true) in (x=^^check(false))|})

@@ -5,19 +5,17 @@ open Util;
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
  * body are never cached (so calling a function twice re-runs the body). */
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
-  /* The binding went through `p : ty`; the ascription changes the bound
-     value, so the type is part of the provenance. */
-  | Ascribed(Typ.t);
+  | TupleLabel(Label.status)
+  | Ascribed;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type flag =
   | Clean
   | Dirty;
@@ -159,12 +157,7 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
       acc := [Exp.rep_id(e), ...acc^];
       continue(e);
     };
-    /* Module items carry surface ids of their own. */
-    let f_mod = (continue, item: Mod.t): Mod.t => {
-      acc := [Mod.rep_id(item), ...acc^];
-      continue(item);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
+    let _ = TermBase.Exp.map_term(~f_exp, root);
     ();
   };
   Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
@@ -174,29 +167,10 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
-let equal_projection = (a: projection, b: projection): bool =>
-  switch (a, b) {
-  | (TupleIndex(i1, n1), TupleIndex(i2, n2))
-  | (ListIndex(i1, n1), ListIndex(i2, n2)) =>
-    Int.equal(i1, i2) && Int.equal(n1, n2)
-  | (ConsHead, ConsHead)
-  | (ConsTail, ConsTail) => true
-  | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
-  | (TupleLabel(l1), TupleLabel(l2)) => Option.equal(String.equal, l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal(t1, t2)
-  | (TupleIndex(_), _)
-  | (ListIndex(_), _)
-  | (ConsHead, _)
-  | (ConsTail, _)
-  | (ConstructorArg(_), _)
-  | (TupleLabel(_), _)
-  | (Ascribed(_), _) => false
-  };
-
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
   && List.equal(equal_projection, a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+  && equal_flag(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -277,12 +251,6 @@ let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
     Pat.bound_vars(pat),
   );
 
-let pat_label = (pat: Pat.t): option(string) =>
-  switch (pat.term) {
-  | Label(name) => Some(name)
-  | _ => None
-  };
-
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
@@ -292,8 +260,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Wild
     | Invalid(_)
     | Atom(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_) => []
     | Var(name) => [
         (
@@ -307,8 +274,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, ty) => go([Ascribed(ty), ...path], p)
-    | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
+    | Asc(p, _) => go([Ascribed, ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -316,8 +282,16 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       }
     | Tuple(ps) =>
       let arity = List.length(ps);
-      List.concat_mapi(ps, ~f=(i, p) =>
-        go([TupleIndex(arity, i), ...path], p)
+      List.concat_mapi(
+        ps,
+        ~f=(i, entry) => {
+          let path = [TupleIndex(arity, i), ...path];
+          switch (entry) {
+          | Grammar.Labeled(_, l, p) =>
+            go([TupleLabel(Label.status(l)), ...path], p)
+          | Unlabeled(p) => go(path, p)
+          };
+        },
       );
     | ListLit(ps) =>
       let arity = List.length(ps);

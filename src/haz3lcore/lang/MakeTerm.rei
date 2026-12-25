@@ -23,10 +23,10 @@ type t = {
 };
 let ids: unsorted => list(Language.Id.t);
 let map: ref(TermMap.t);
-/* the levels the last parse read, for skel reuse; exposed for tests */
-let levels: ref(Segment.SecondaryCollection.levels);
-/* Segment.skel(~sort, seg), reusing the parse's own when it read the same */
-let skel_of: (~sort: Language.Sort.t, Segment.t) => Skel.t;
+/* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
+   where that is the same. For tests. */
+let skel_of:
+  (~sort: Language.Sort.t, Segment.SecondaryCollection.level) => Skel.t;
 let return:
   (
     Language.IdTagged.t('a) => Language.Any.t,

@@ -1,4 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type cls =
   | Whitespace
   | Comment;

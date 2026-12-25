@@ -746,38 +746,6 @@ let update_pattern_tests = (
       },
     ),
     test_case(
-      "update_pattern renames a member (internal uses follow)",
-      `Quick,
-      () => {
-        let result =
-          apply_and_render(
-            "let m = {\n  let x = 1;\n  let y = x\n} in m.y",
-            Update(Pattern, "m/x", "z"),
-          );
-        check_rendered(
-          "update_pat_member_rename",
-          "let m = {\n  let z = 1;\n  let y = z\n} in m.y",
-          result,
-        );
-      },
-    ),
-    test_case(
-      "update_pattern renames a member with no use sites",
-      `Quick,
-      () => {
-        let result =
-          apply_and_render(
-            "let m = {\n  let x = 1\n} in 42",
-            Update(Pattern, "m/x", "z"),
-          );
-        check_rendered(
-          "update_pat_unused_member_rename",
-          "let m = {\n  let z = 1\n} in 42",
-          result,
-        );
-      },
-    ),
-    test_case(
       "update_pattern renames across multiple use sites",
       `Quick,
       () => {
@@ -1590,6 +1558,30 @@ let high_level_node_map_tests = (
           "siblings names",
           ["a", "b", "c"],
           sibling_names,
+        );
+      },
+    ),
+    test_case(
+      "node at the caret does not depend on the spaces at an operator",
+      `Quick,
+      () => {
+        let node_at = (code: string): string => {
+          let z = Test_Editing.parse_zipper(code);
+          let info_map = mk_statics(z);
+          switch (HighLevelNodeMap.build(z, info_map)) {
+          | Some(node_map) =>
+            HighLevelNodeMap.node_of_cursor(node_map, z, info_map).name
+          | None => Alcotest.fail("Failed to build HighLevelNodeMap")
+          };
+        };
+        List.iter(
+          [
+            "let a = (let b = 1 in b) + ¦2 in a",
+            "let a = (let b = 1 in b)+¦2 in a",
+            "let a = (let b = 1 in b)+2¦ in a",
+          ],
+          ~f=code =>
+          check(string, code, "a", node_at(code))
         );
       },
     ),

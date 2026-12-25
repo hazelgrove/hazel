@@ -1,8 +1,8 @@
 module Local: {
   module Utils: {
-    /* The definition a `let` or a binding item folds to; type definitions
-       are not folded. */
-    let def_id_of_binding: Language.Statics.Info.t => option(Language.Id.t);
+    let get_individual_ids_of_let:
+      Language.Statics.Info.t => (Language.Id.t, Language.Id.t, Language.Id.t);
+    let get_def_id_of_let: Language.Statics.Info.t => Language.Id.t;
   };
   module ViewUtils: {
     let fold_terms:

@@ -8,15 +8,13 @@ module EvalObj = {
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
-    at: option(Id.t),
   };
 
-  let mk = (ctx, env, d_loc, knd, at) => {
+  let mk = (ctx, env, d_loc, knd) => {
     ctx,
     env,
     d_loc,
     knd,
-    at,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
@@ -100,12 +98,6 @@ let rec matches =
       | Theorem(dp, d1, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Theorem(dp, d1, ctx) |> rewrap;
-      | ModuleItem(prefix, item, ctx, suffix) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ModuleItem(prefix, item, ctx, suffix) |> rewrap;
-      | ModuleVal(items, ctx, ds) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ModuleVal(items, ctx, ds) |> rewrap;
       | Fun(dp, ctx, ty, name) =>
         // TODO: Should this env include the bound variables?
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
@@ -126,9 +118,9 @@ let rec matches =
       | DeferredAp1(ctx, d2) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         DeferredAp1(ctx, d2) |> rewrap;
-      | DeferredAp2(d1, ctx, ds) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DeferredAp2(d1, ctx, ds) |> rewrap;
+      | DeferredAp2(d1, entry, ds) =>
+        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
+        DeferredAp2(d1, TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
       | If1(ctx, d2, d3) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         If1(ctx, d2, d3) |> rewrap;
@@ -153,18 +145,12 @@ let rec matches =
       | TupleExtension2(d1, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         TupleExtension2(d1, ctx) |> rewrap;
-      | Tuple(ctx, ds) =>
+      | Tuple(entry, ds) =>
+        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
+        Tuple(TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
+      | Dot(ctx, l) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Tuple(ctx, ds) |> rewrap;
-      | TupLabel(label, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        TupLabel(label, ctx) |> rewrap;
-      | Dot1(ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Dot1(ctx, d2) |> rewrap;
-      | Dot2(d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Dot2(d1, ctx) |> rewrap;
+        Dot(ctx, l) |> rewrap;
       | Test(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Test(ctx) |> rewrap;
@@ -320,10 +306,15 @@ module Decompose = {
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
       | Step(s)
-          when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+          when
+            (
+              Poly.equal(s.kind, CompleteFilter)
+              || Poly.equal(s.kind, RemoveExplicitNonlabel)
+            )
+            && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
+        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -384,7 +375,8 @@ module TakeStep = {
       ~in_closure?,
       env,
       d,
-    );
+    )
+    |> Option.map(~f=DHExp.replace_all_ids);
 };
 
 let take_step = TakeStep.take_step;
@@ -422,8 +414,7 @@ let get_status = (~settings: CoreSettings.t, exp, env) => {
   };
 };
 
-let get_step_id = (step: step): Id.t =>
-  Option.value(step.at, ~default=DHExp.rep_id(step.d_loc));
+let get_step_id = (step: step): Id.t => step.d_loc |> DHExp.rep_id;
 
 let get_step_kind = (step: step): step_kind => step.knd;
 

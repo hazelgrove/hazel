@@ -9,9 +9,7 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
     |> Typ.forget_tokens
-    /* A fold is how the editor shows a written type: a type shown in the
-       inspector or a message is the one it hides (#2177) */
-    |> Typ.forget_projectors
+    |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -61,6 +59,10 @@ let typ_to_segment =
     (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
   prepare(~settings, typ) |> apart |> to_segment;
 
+let typ_to_segment_for_view =
+    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
+  typ_to_segment(~settings, Typ.as_shown(typ));
+
 let typ_to_segment_shown =
     (
       ~settings: ExpToSegment.Settings.t,
@@ -69,7 +71,7 @@ let typ_to_segment_shown =
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
   let (typ, shown) = show(typ);
-  (to_segment(prepare(~settings, typ)), shown);
+  (to_segment(prepare(~settings, Typ.as_shown(typ))), shown);
 };
 
 let typ_to_segment_with_diff_ids =
@@ -80,7 +82,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, typ);
-  let against = prepare(~settings, against);
+  let prepared = prepare(~settings, Typ.as_shown(typ));
+  let against = prepare(~settings, Typ.as_shown(against));
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };
