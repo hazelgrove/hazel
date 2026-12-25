@@ -9,21 +9,29 @@ open Language;
      expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
-     functions, a call always on a smaller argument,
+     functions, a call always on a smaller argument; functions with their
+     parameter on the left,
+   - modules with a signature or without, in modules, read by `M.x` or by their
+     labels; aliases of aliases, a recursive type, fields of a tuple as written,
+     folds,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - derivation terms that quote others, functions taken out of a list of
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
 
-   The result shows an expression and every variable at the top. */
+   The result shows an expression, every variable at the top and sometimes a
+   module. */
 
 /* What only some laws can have in a program */
 type options = {
-  /* a variable takes a name that is in scope, half of the times */
+  /* names are taken again: half of the times a variable takes one that is in
+     scope, and variables, modules, types and the constructors of the recursive
+     type hide each other. Not inside a module with a signature. */
   shadows: bool,
   /* parts that never get a value: holes, unbound names, divisions by zero and
      casts that fail. Unbound names are static errors. Without this there is a
-     hole only as a value of a type function's parameter. */
+     hole only as a value of a type function's parameter, or of the recursive
+     type where modules hide its constructors. */
   stuck: bool,
   /* derivation terms */
   quotations: bool,
@@ -35,8 +43,8 @@ type options = {
   module_types: bool,
   /* `case` on any expression, not only on a variable for its value */
   bare_scrutinees: bool,
-  /* how many definitions there are at most at the top, and under 3 how deep
-     expressions are */
+  /* how many definitions there are at most at the top, and under 3 the fuel
+     of expressions */
   size: int,
 };
 /* Without shadowing and stuck parts, of size 5 */

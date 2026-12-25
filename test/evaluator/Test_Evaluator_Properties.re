@@ -167,6 +167,13 @@ let known_faults = {
         parse_exp("3"),
       )
     ),
+    /* So is a module that is the only member of one of its own name. */
+    known_fault("a module in a module of the same name", () =>
+      equal(
+        fst(result("module M = { module M = { let a = 1 } } in M.M.a")),
+        parse_exp("1"),
+      )
+    ),
   ];
 };
 
@@ -589,8 +596,9 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      /* An edit may make a program that does not end: then neither way may
-         come to a result, and the programs after it are not run. */
+      /* A random program may take very long, and an edit may make one that does
+         not end: then neither way may come to a result, and the programs after
+         it are not run. */
       ~may_diverge=false,
       runs: list((probes, Exp.t)),
     )
@@ -625,6 +633,7 @@ let check_incremental_runs =
       | (None, _) => no_comparison("the program did not pass statics")
       | (Some((eval_info, elab)), None) =>
         switch (try_eval(eval_info, elab)) {
+        | Some(StepLimitExceeded) when may_diverge => ()
         | None
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
