@@ -215,7 +215,7 @@ let reassemble = (match: Aba.t(t, segment)): t => {
        );
   // check lengths
   let _ = Aba.mk(shards, children);
-  assert(List.sort(~compare=Int.compare, shards) == shards);
+  assert(List.is_sorted_strictly(~compare=Int.compare, shards));
   {
     id: t.id,
     // discards forms/sorts on non-hd tiles; if they differ (pending

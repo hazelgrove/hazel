@@ -1324,12 +1324,29 @@ let rescan = (seg: t): t => {
      * A candidate match is only accepted if its shard index > max_idx,
      * enforcing that matches occur in label order (monotonicity). This
      * prevents e.g. `then` (idx 1) matching after `else` (idx 2) in
-     * `if 1 else 2 then`. */
-    let missing_entries = (t: Tile.t): list((Token.t, Tile.t)) =>
+     * `if 1 else 2 then`.
+     *
+     * `emitted` tracks every (tile_id, shard_idx) already emitted into `acc`.
+     * A tile may never emit the same shard index twice: if a later shard of
+     * a presplit incomplete tile was already displaced by an earlier matching
+     * token (e.g. an extra `=` before a `let`'s own `=`), it is given a fresh
+     * id instead of colliding during reassembly and crashing
+     * Ancestor.missing_middle_shards. */
+    let add_shards = (emitted, id, shards) => {
+      let prev = Id.Map.find(emitted, id) |> Option.value(~default=[]);
+      Id.Map.set(emitted, ~key=id, ~data=shards @ prev);
+    };
+    let has_shard = (emitted, id, idx) =>
+      switch (Id.Map.find(emitted, id)) {
+      | Some(shards) => List.mem(shards, idx, ~equal=Int.equal)
+      | None => false
+      };
+    let missing_entries = (emitted, t: Tile.t): list((Token.t, Tile.t)) =>
       Tile.right_missing_shards(t)
       |> List.filter_map(~f=(shard: Tile.t) =>
-           switch (Tile.effective_label(shard)) {
-           | [tok] => Some((tok, shard))
+           switch (Tile.effective_label(shard), shard.shards) {
+           | ([tok], [idx]) when !has_shard(emitted, shard.id, idx) =>
+             Some((tok, shard))
            | _ => None
            }
          );
@@ -1338,20 +1355,63 @@ let rescan = (seg: t): t => {
       | [i] => i
       | _ => (-1)
       };
-    /* frame = (entries, max_idx) where max_idx is the highest shard
-     * index matched so far for this incomplete tile */
-    let empty_frame = ([], (-1));
-    let mk_frame = (t: Tile.t) => (missing_entries(t), Tile.r_shard(t));
-    let rec go = (~frame=empty_frame, ~stack=[], acc: t, seg: t): t =>
+    /* frame = (tile_id_opt, entries, max_idx) where max_idx is the highest
+     * shard index seen or matched so far for this incomplete tile */
+    let empty_frame = (None, [], (-1));
+    let push_or_advance = (~emitted, ~frame, ~stack, t: Tile.t) => {
+      let (frame_id, entries, max_idx) = frame;
+      switch (frame_id) {
+      | Some(id) when Id.equal(id, t.id) => (
+          (frame_id, entries, max(max_idx, Tile.r_shard(t))),
+          stack,
+        )
+      | _ =>
+        let new_entries = missing_entries(emitted, t);
+        if (List.is_empty(new_entries)) {
+          (frame, stack);
+        } else {
+          ((Some(t.id), new_entries, Tile.r_shard(t)), [frame, ...stack]);
+        };
+      };
+    };
+    let emit_unmatched = (~emitted, ~frame, ~stack, hd, t: Tile.t) => {
+      let displaced =
+        List.exists(t.shards, ~f=idx => has_shard(emitted, t.id, idx));
+      if (displaced) {
+        let fresh_id = Id.mk();
+        let emitted = add_shards(emitted, fresh_id, t.shards);
+        let piece =
+          Piece.Tile({
+            ...t,
+            id: fresh_id,
+          });
+        (emitted, frame, stack, piece);
+      } else {
+        let emitted = add_shards(emitted, t.id, t.shards);
+        let (frame, stack) =
+          !Tile.is_complete(t)
+            ? push_or_advance(~emitted, ~frame, ~stack, t) : (frame, stack);
+        (emitted, frame, stack, hd);
+      };
+    };
+    let rec go =
+            (
+              ~emitted=Id.Map.empty,
+              ~frame=empty_frame,
+              ~stack=[],
+              acc: t,
+              seg: t,
+            )
+            : t =>
       switch (seg) {
       | [] => List.rev(acc)
       | [hd, ...tl] =>
         switch (hd) {
         | Secondary(_)
         | Grout(_)
-        | Projector(_) => go(~frame, ~stack, [hd, ...acc], tl)
+        | Projector(_) => go(~emitted, ~frame, ~stack, [hd, ...acc], tl)
         | Tile(t) =>
-          let (entries, max_idx) = frame;
+          let (frame_id, entries, max_idx) = frame;
           if (List.length(t.shards) == 1) {
             /* Singleton tile (standalone monotile or orphaned shard):
              * try matching against the TOP frame first.
@@ -1360,8 +1420,17 @@ let rescan = (seg: t): t => {
              * enabling cross-form re-association (e.g. fix reusing fun's ->). */
             let tok = List.hd_exn(Tile.effective_label(t));
             switch (List.Assoc.find(entries, tok, ~equal=Poly.equal)) {
-            | Some(target_shard) when shard_idx(target_shard) > max_idx =>
+            | Some(target_shard)
+                when
+                  shard_idx(target_shard) > max_idx
+                  && !
+                       has_shard(
+                         emitted,
+                         target_shard.id,
+                         shard_idx(target_shard),
+                       ) =>
               let idx = shard_idx(target_shard);
+              let emitted = add_shards(emitted, target_shard.id, [idx]);
               let converted = Piece.Tile(target_shard);
               let entries =
                 List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
@@ -1369,36 +1438,19 @@ let rescan = (seg: t): t => {
               let (frame, stack) =
                 switch (entries, stack) {
                 | ([], [prev, ...rest]) => (prev, rest)
-                | _ => ((entries, max(max_idx, idx)), stack)
+                | _ => ((frame_id, entries, max(max_idx, idx)), stack)
                 };
-              go(~frame, ~stack, [converted, ...acc], tl);
+              go(~emitted, ~frame, ~stack, [converted, ...acc], tl);
             | Some(_)
             | None =>
-              if (!Tile.is_complete(t)) {
-                /* Unmatched singleton incomplete tile: push its
-                 * right-missing shards as a new frame */
-                let new_frame = mk_frame(t);
-                go(
-                  ~frame=new_frame,
-                  ~stack=[frame, ...stack],
-                  [hd, ...acc],
-                  tl,
-                );
-              } else {
-                go(~frame, ~stack, [hd, ...acc], tl);
-              }
+              let (emitted, frame, stack, piece) =
+                emit_unmatched(~emitted, ~frame, ~stack, hd, t);
+              go(~emitted, ~frame, ~stack, [piece, ...acc], tl);
             };
-          } else if (!Tile.is_complete(t)) {
-            /* Multi-shard incomplete tile: push new frame */
-            let new_frame = mk_frame(t);
-            go(
-              ~frame=new_frame,
-              ~stack=[frame, ...stack],
-              [hd, ...acc],
-              tl,
-            );
           } else {
-            go(~frame, ~stack, [hd, ...acc], tl);
+            let (emitted, frame, stack, piece) =
+              emit_unmatched(~emitted, ~frame, ~stack, hd, t);
+            go(~emitted, ~frame, ~stack, [piece, ...acc], tl);
           };
         }
       };

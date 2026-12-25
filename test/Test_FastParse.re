@@ -891,6 +891,35 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "extra `=` before an unclosed let's own `=` does not duplicate shards or crash",
+      `Quick,
+      () => {
+        /* Module repro: type `=` after `c`, `)` between `}` and `in`, then
+           forward-delete after the first `=`. */
+        let z =
+          Test_TabDispatch.padding_zipper(
+            "let m = {\n  (1;\n  let c¦ = 3\n} in m.c",
+          );
+        let z = act(z, Insert("="));
+        let z = act(z, Test_Editing.move_point(~row=3, ~col=1, ()));
+        let z = act(z, Insert(")"));
+        let z = act(z, Test_Editing.move_point(~row=2, ~col=8, ()));
+        let z = act(z, Destruct(Local(Right, ByChar)));
+        ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+        /* Top-level repro: `let c = 3` (no `in`), `=` after `c`, space +
+           backspace at start (triggers rescan), forward-delete after the
+           first `=`. */
+        let z2 = Test_TabDispatch.padding_zipper("let c¦ = 3");
+        let z2 = act(z2, Insert("="));
+        let z2 = act(z2, Test_Editing.move_point(~row=0, ~col=0, ()));
+        let z2 = act(z2, Insert(" "));
+        let z2 = act(z2, Destruct(Local(Left, ByChar)));
+        let z2 = act(z2, Test_Editing.move_point(~row=0, ~col=6, ()));
+        let z2 = act(z2, Destruct(Local(Right, ByChar)));
+        ignore(MakeTerm.from_zip_for_sem(z2, ~root=Exp));
+      },
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
