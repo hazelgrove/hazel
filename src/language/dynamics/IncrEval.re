@@ -5,17 +5,17 @@ open Util;
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
  * body are never cached (so calling a function twice re-runs the body). */
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   | Ascribed;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type flag =
   | Clean
   | Dirty;
@@ -169,8 +169,8 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+  && List.equal(equal_projection, a.path, b.path)
+  && equal_flag(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -251,12 +251,6 @@ let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
     Pat.bound_vars(pat),
   );
 
-let pat_label = (pat: Pat.t): option(string) =>
-  switch (pat.term) {
-  | Label(name) => Some(name)
-  | _ => None
-  };
-
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
@@ -266,8 +260,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Wild
     | Invalid(_)
     | Atom(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_) => []
     | Var(name) => [
         (
@@ -282,7 +275,6 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Parens(p)
     | Projector(_, p) => go(path, p)
     | Asc(p, _) => go([Ascribed, ...path], p)
-    | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -290,8 +282,16 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       }
     | Tuple(ps) =>
       let arity = List.length(ps);
-      List.concat_mapi(ps, ~f=(i, p) =>
-        go([TupleIndex(arity, i), ...path], p)
+      List.concat_mapi(
+        ps,
+        ~f=(i, entry) => {
+          let path = [TupleIndex(arity, i), ...path];
+          switch (entry) {
+          | Grammar.Labeled(_, l, p) =>
+            go([TupleLabel(Label.status(l)), ...path], p)
+          | Unlabeled(p) => go(path, p)
+          };
+        },
       );
     | ListLit(ps) =>
       let arity = List.length(ps);

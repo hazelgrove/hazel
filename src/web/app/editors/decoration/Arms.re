@@ -317,7 +317,7 @@ let tiles_data =
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
   Id.Map.find_exn(terms, id)
-  |> Language.Any.ids
+  |> Language.Any.form_ids
   |> List.filter_map(~f=of_tile);
 };
 

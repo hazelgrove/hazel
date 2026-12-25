@@ -1098,32 +1098,38 @@ r + go(0)|};
   );
 };
 
-/* Statics-level invariant: distinct TupLabel siblings of an elaborated
- * Tuple must have distinct rep_ids. The IncrEval cache is keyed by
+/* Statics-level invariant: the values of an elaborated Tuple's labeled
+ * entries must have distinct rep_ids. The IncrEval cache is keyed by
  * rep_id; if two siblings collide on the same id, the cache silently
  * "last-write-wins" and one sibling's value gets returned for the
  * other's lookup whenever reuse fires below the parent.
  *
  * Regression for an earlier bug in Statics.uexp_to_info_map's Tuple arm:
- * the elaborated TupLabel was wrapped using the *outer Tuple's* rewrap
- * (the top-level shadow), so every elaborated TupLabel in a tuple
+ * each elaborated labeled entry was wrapped using the *outer Tuple's*
+ * rewrap (the top-level shadow), so every labeled entry in a tuple
  * inherited the Tuple's id. This test pins that down by checking the
  * elaboration directly, independent of the evaluator. */
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let exp = parse_exp("let (()) = (a=B, a=false) in 0");
   let (_, elab) = statics_and_elab(exp);
   let rhs_tuple_elts =
-    switch (elab.term) {
+    switch (DHExp.strip_ascriptions(elab).term) {
     | Let(_, rhs, _) =>
-      /* The tuple does not fit the pattern, so it is ascribed with it. */
-      switch (rhs.term) {
-      | Tuple(elts)
-      | Asc({ term: Tuple(elts), _ }, _) => elts
-      | _ => []
+      /* The definition keeps the parentheses it is written with, and the
+         ascription that says it does not fit the pattern. */
+      switch (Exp.strip_wrappers(rhs).term) {
+      | Tuple(elts) => elts
+      /* a tuple elaborates to a tuple: any other term is a failure */
+      | _ => fail("expected the definition to be a tuple")
       }
-    | _ => []
+    /* and a let to a let */
+    | _ => fail("expected an elaborated let")
     };
-  let ids = List.map(~f=Exp.rep_id, rhs_tuple_elts);
+  let ids =
+    List.map(
+      ~f=entry => Exp.rep_id(TupleEntry.value(entry)),
+      rhs_tuple_elts,
+    );
   check(
     int,
     "RHS tuple has 2 elements after elaboration",
@@ -1134,7 +1140,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   | [id0, id1] =>
     check(
       bool,
-      "TupLabel siblings have distinct rep_ids (no cache-key collision)",
+      "labeled entries have distinct rep_ids (no cache-key collision)",
       true,
       !Id.equal(id0, id1),
     )
@@ -1209,7 +1215,7 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let rhs_inner = unwrap_parens(rhs);
   let (tuple_id, module_id, zero_id) =
     switch (rhs_inner.term) {
-    | Tuple([fst, snd]) =>
+    | Tuple([Unlabeled(fst), Unlabeled(snd)]) =>
       let module_id =
         switch (unwrap_parens(fst).term) {
         | Module(_) => Exp.rep_id(unwrap_parens(fst))
@@ -1663,7 +1669,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   let provenance = pat =>
     IncrEval.pat_provenance(~source_id, ~flag=IncrEval.Clean, pat);
   let direct = provenance(x());
-  let tuple = provenance(Pat.fresh(Tuple([x()])));
+  let tuple = provenance(Pat.fresh(Tuple([Unlabeled(x())])));
   let list = provenance(Pat.fresh(ListLit([x()])));
   let cons = provenance(Pat.fresh(Cons(x(), Pat.fresh(Wild))));
   let some =
@@ -1685,6 +1691,18 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     "Tuple element provenance differs from cons-head provenance",
     false,
     IncrEval.equal_reuse_map(tuple, cons),
+  );
+  let labeled = label =>
+    provenance(
+      Pat.fresh(
+        Tuple([Labeled(IdTagged.IdTag.fresh(), Label.temp(label), x())]),
+      ),
+    );
+  check(
+    bool,
+    "An unknown label's provenance differs from an explicit `_`'s",
+    false,
+    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
   );
 };
 
@@ -1722,6 +1740,73 @@ let test_toplevel_cast_edit = () => {
     r2,
   );
 };
+
+/* A partial application that takes a label is cast to its type, and what is
+ * bound is the cast. It has an entry of its own, or everything that uses the
+ * function would run again. */
+let test_cast_partial_application_reuse = () => {
+  let exp =
+    parse_exp(
+      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
+    );
+  let ap = nth_top_level_rhs(2, exp);
+  let (r1, _, incr1) = eval_incr(exp);
+  let (r2, _, _, plan2) =
+    eval_incr_with_plan(
+      ~prev=incr1,
+      replace_int_lit(~from=55, ~to_=77, exp),
+    );
+  check(dhexp_typ, "result unchanged", r1, r2);
+  check(
+    bool,
+    "the call is reused after an unrelated edit",
+    true,
+    directly_reused(Exp.rep_id(ap), plan2),
+  );
+  let edited = replace_int_lit(~from=3, ~to_=4, exp);
+  let (expected, _, _) = eval_incr(edited);
+  let (r3, _, _) = eval_incr(~prev=incr1, edited);
+  check(dhexp_typ, "an edit of the argument given counts", expected, r3);
+};
+
+/* A type alias has the elaboration of its body, here a cast one. The entry
+ * found by the cast's id is the body's, not the alias's, which also uses M.
+ * Which of the two comes first depends on their ids, so it is asked of many. */
+let test_cast_has_the_entry_of_its_term = () =>
+  List.iter(
+    List.range(0, 20),
+    ~f=_ => {
+      let exp =
+        parse_exp(
+          "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+        );
+      let (_, eval_info) = StandaloneProgram.prepare(exp);
+      let vars = (entry: EvalInfo.entry) =>
+        List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst);
+      /* The ids that the elaborations of the application and of the alias
+         have, and they do not */
+      let cast_ids =
+        Id.Map.fold(
+          eval_info.statics,
+          ~init=[],
+          ~f=(~key, ~data as entry: EvalInfo.entry, ids) => {
+            let id = Exp.rep_id(entry.elab_term);
+            Id.equal(id, key)
+            || !List.mem(vars(entry), "f", ~equal=String.equal)
+              ? ids : [id, ...ids];
+          },
+        );
+      check(bool, "there is no cast", false, List.is_empty(cast_ids));
+      List.iter(cast_ids, ~f=id =>
+        check(
+          list(string),
+          "the variables of the partial application",
+          ["f"],
+          vars(Id.Map.find_exn(eval_info.statics, id)),
+        )
+      );
+    },
+  );
 
 /* Regression test: builtins must participate in reuse.
  *
@@ -2152,6 +2237,53 @@ let nan_edit_test =
     },
   );
 
+/* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
+ * the first run's cache gives what a fresh run gives. */
+let check_builtin_edit = (src, ()) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=1, ~to_=5, exp1);
+  let (r1, _, incr1) = eval_incr(exp1);
+  let (fresh, _, _) = eval_incr(exp2);
+  let (incr, _, _) = eval_incr(~prev=incr1, exp2);
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    Exp.fast_equal(r1, fresh),
+  );
+  check(dhexp_typ, "incremental matches fresh", fresh, incr);
+};
+
+/* Adds the probe written in `src` between two runs, and checks that it gets a
+ * sample although the cache of the first run is used. */
+let check_added_probe = (src, ()) => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, src));
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let run = (~prev=IncrEval.empty, ~probed, ()) => {
+    let probe_ids =
+      probed ? CachedStatics.probe_ids_of_zipper(z) : Id.Map.empty;
+    let (info_map, elab) =
+      Statics.mk(
+        ~probe_ids,
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        term,
+      );
+    let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
+    let eval_info =
+      EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
+  };
+  let before = run(~probed=false, ());
+  let after = run(~prev=before.incr_eval, ~probed=true, ());
+  check(
+    int,
+    "the added probe has a sample",
+    1,
+    Id.Map.length(EvaluatorState.get_probes(after)),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2190,7 +2322,7 @@ let tests = (
       test_pbt_regression_unit_pat_dup_label_dh_let,
     ),
     test_case(
-      "Tuple elab gives distinct rep_ids to TupLabel siblings",
+      "Tuple elab gives distinct rep_ids to labeled entries",
       `Quick,
       test_tuple_elab_gives_distinct_tuplabel_ids,
     ),
@@ -2375,6 +2507,16 @@ let tests = (
       test_reuse_provenance_distinguishes_pattern_shapes,
     ),
     test_case(
+      "The entry of a cast is that of the term it is around",
+      `Quick,
+      test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "What uses a partial application that is cast is reused",
+      `Quick,
+      test_cast_partial_application_reuse,
+    ),
+    test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
@@ -2388,6 +2530,69 @@ let tests = (
       "Reused type function value keeps its environment (#2462)",
       `Quick,
       test_reuse_keeps_type_function_env,
+    ),
+    test_case(
+      "Edit under select_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in select_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under omit_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in omit_labels(t, `y`)|},
+      ),
+    ),
+    test_case(
+      "Edit under project_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in project_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under select_labels on a written tuple updates the result",
+      `Quick,
+      check_builtin_edit({|let a = 1 in select_labels((x=a, y=2), `x`)|}),
+    ),
+    test_case(
+      "Edit under group_by_label updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in group_by_label([(k="g", v=a)], `k`)|},
+      ),
+    ),
+    test_case(
+      "Probe added under select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), `x`)|}),
+    ),
+    test_case(
+      "Probe added under group_by_label gets a sample",
+      `Quick,
+      check_added_probe({|group_by_label([(k="g", v=^^probe(1+1))], `k`)|}),
+    ),
+    test_case(
+      "Probe added under to_lvs gets a sample",
+      `Quick,
+      check_added_probe({|to_lvs((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under omit_all_labels gets a sample",
+      `Quick,
+      check_added_probe({|omit_all_labels((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under partial select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), _)|}),
+    ),
+    test_case(
+      "Probe added under select_labels without labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
   ],
 );
