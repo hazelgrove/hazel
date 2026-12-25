@@ -497,7 +497,7 @@ let go =
         | Some(focus) => focus(id)
         | None => ()
         };
-        let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
+        let z = Option.value(~default=z, Move.jump_to_tile(z, id));
         /* The user's request that the sample focus follow. After a click on a
            sample, which is a Capture as well as this, it has: the next pass,
            which has the samples, then drops this. */

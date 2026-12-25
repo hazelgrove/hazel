@@ -68,6 +68,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),
@@ -84,7 +85,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp, DeferredAp],
+          [Ascription, AscriptionAp, DeferredAp],
         );
         /* The delegating class is exactly the ascription family and the
          * completing of a partial application: any other rule that starts

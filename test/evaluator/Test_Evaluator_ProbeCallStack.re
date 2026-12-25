@@ -551,6 +551,59 @@ let p = add(10, _) in
     },
   ),
   test_case(
+    "So is that of a type function at a type, also through a type", `Quick, () =>
+    List.iter(
+      [
+        "let p = f@<Int>(10, _) in ^^probe(p(5))",
+        "let p : Int -> Int = f@<Int>(10, _) in ^^probe(p(5))",
+        "let g : poly b -> (b, Int) -> b = f in let p : Int -> Int = g@<Int>(10, _) in ^^probe(p(5))",
+        "let g : ? = f@<Int> in let p : Int -> Int = g(10, _) in ^^probe(p(5))",
+      ],
+      ~f=code => {
+        let samples =
+          get_all_samples(
+            "let f = typfun a -> fun (x : a, y : Int) -> ^^probe(x) in "
+            ++ code,
+          );
+        let (calls, in_call) =
+          List.partition_tf(samples, ~f=(s: Sample.t) =>
+            List.is_empty(s.call_stack)
+          );
+        switch (calls, in_call) {
+        | ([call], [inner]) =>
+          check(
+            bool,
+            code ++ ": x is in the call",
+            true,
+            Option.equal(
+              CallStack.equal,
+              Some(inner.call_stack),
+              Sample.call_of(call),
+            ),
+          );
+          check(
+            option(string),
+            code ++ ": its argument",
+            Some("5"),
+            switch (call.args) {
+            | Some(Val(arg)) =>
+              Some(Test_Evaluator_Probes.format_sample_value(arg))
+            | Some(Opaque)
+            | None => None
+            },
+          );
+        | _ =>
+          failf(
+            "%s: %d samples of the call, %d in it",
+            code,
+            List.length(calls),
+            List.length(in_call),
+          )
+        };
+      },
+    )
+  ),
+  test_case(
     "Applying a partial application is no call if no function is entered",
     `Quick,
     () =>
@@ -647,6 +700,11 @@ go(3)|},
         "let p = add(_, _) in p(^^probe(1), 2)",
         /* applied twice, but evaluated where it is written */
         "let p = add(^^probe(10), _) in p(1); p(2)",
+        /* a type function and a constructor, at a type and cast to one */
+        "let q = typfun a -> fun (x : a, y : Int) -> x in let p : Int -> Int = q@<Int>(^^probe(5), _) in p(1); p(2)",
+        "let q : poly b -> b -> b = typfun a -> ^^probe(fun (x : a) -> x) in q@<Int>(5)",
+        "let c : poly a -> a -> Option(a) = Some in c@<Int>(^^probe(5))",
+        "type T(a) = + C(a, Int) in let p : Int -> T(Int) = C@<Int>(_, 1) in p(^^probe(5))",
         /* in the function that is an argument: when that is called */
         "let p = f(_) in p(fun x -> ^^probe(x))(1)",
       ],
