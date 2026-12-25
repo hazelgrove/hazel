@@ -1095,8 +1095,7 @@ let raw_lift: Gen.t(string) = {
 let lift = Gen.map(with_unknowns, raw_lift);
 
 /* A function that is the only entry of a labeled tuple, put where the tuple is
-   expected. The tuple's type may be recursive: no value is put into it then, as
-   there would be no end to it. */
+   expected. The tuple's type may be recursive. */
 let raw_function_lift: Gen.t(string) = {
   let* (alias, ty, fun_ty, arg) =
     pick([
@@ -2264,7 +2263,7 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
 let finished = (v: Exp.t): option(Exp.t) => {
   let v =
     switch (Exp.strip_wrappers(v).term) {
-    | ListLit([v]) => v
+    | ListLit(([v], _)) => v
     /* no list, so what is left is the value itself */
     | _ => v
     };
@@ -2627,7 +2626,8 @@ let gives = (value, src) =>
     }
   );
 
-/* A cast after one to a recursive type leaves the value as it was */
+/* A cast after one to a recursive type of one label leaves the value in the one
+   tuple it was put into */
 let casts_after_recursive_type = (name, speed, ~values, ~types) =>
   test_case(name, speed, () =>
     List.iter(values, ~f=v =>
@@ -2646,11 +2646,17 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
             switch (result(src)) {
             | None => failf("`%s` has errors", src)
             | Some(d) =>
-              switch (DHExp.strip_ascriptions(d).term) {
-              | Tuple(_) => failf("`%s` gives %s", src, show(d))
-              /* the value as it was */
-              | _ => ()
-              }
+              let lifted = d =>
+                switch (DHExp.strip_ascriptions(d).term) {
+                | Tuple([Labeled(_, _, d)]) => Some(d)
+                /* no tuple of one label */
+                | _ => None
+                };
+              switch (Option.map(~f=lifted, lifted(d))) {
+              | Some(None) => ()
+              | Some(Some(_))
+              | None => failf("`%s` gives %s", src, show(d))
+              };
             };
           },
         )
@@ -3148,25 +3154,27 @@ let tests = (
       )
     ),
     /* 2782/F109: these were stuck and did not say why */
-    holds("No function is put into a tuple of a recursive type", () =>
-      soundness(
+    holds("A function is put into a tuple of a recursive type", () =>
+      gives_the_same(
+        "1",
         "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in (f : R).a(f)",
       )
     ),
-    holds("Nor for a match", () =>
-      soundness(
+    holds("Also for a match", () =>
+      gives_the_same(
+        "1",
         "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
-    /* 2782/F116: a second recursive type, or its unrolling, undid that */
+    /* 2782/F116: a second recursive type, or its unrolling, changed that */
     casts_after_recursive_type(
-      "Nor by any other cast that follows one to a recursive type",
+      "But by no other cast that follows",
       `Quick,
       ~values=["1"],
-      ~types=["S", "?", "(a=?)"],
+      ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
     ),
     casts_after_recursive_type(
-      "Nor by any other cast that follows one to a recursive type, all of them",
+      "But by no other cast that follows, all of them",
       `Slow,
       ~values=["1", "(fun (r : ?) -> 1)"],
       ~types=[

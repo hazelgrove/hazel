@@ -73,8 +73,13 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
+let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;

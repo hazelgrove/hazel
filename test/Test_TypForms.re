@@ -887,7 +887,7 @@ let endings = (): list((string, Any.t)) => {
     LabelLit("abc"),
     Constructor("Abc", None),
     Tuple([]),
-    ListLit([evar("abc")]),
+    ListLit(([evar("abc")], Typ.unsettled)),
     Parens(evar("abc")),
     Tuple([Unlabeled(evar("a")), Unlabeled(evar("b"))]),
     Ap(Forward, evar("f"), evar("a")),
@@ -1190,10 +1190,13 @@ let elaboration_tests = [
       /* A name free only in a constructor's stored type is also avoided. */
       let annotated = (a, b) =>
         exp(
-          ListLit([
-            exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
-            exp(Asc(exp(Var("x")), tuple([a, b]))),
-          ]),
+          ListLit((
+            [
+              exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
+              exp(Asc(exp(Var("x")), tuple([a, b]))),
+            ],
+            Typ.unsettled,
+          )),
         );
       let swapped =
         DHExp.ty_subst_many(

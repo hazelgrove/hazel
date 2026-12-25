@@ -916,8 +916,31 @@ and uexp_to_info_map_core =
           ),
         m,
       );
-    /* The cursor is on [e] as written, whose marks are those of the entry. */
-    (info, elab, add_info(ids, InfoExp(entry), m));
+    /* The cursor is on [e] as written: the info there is that of the innermost
+       entry, with the lift that the inspector tells of. */
+    let rec innermost = (entry: Info.exp): Info.exp =>
+      switch (entry.label_inference) {
+      | Some(SingletonLabelInference({ pre_labeled_info, _ })) =>
+        innermost(pre_labeled_info)
+      | Some(MultiLabelInference(_))
+      | None => entry
+      };
+    let written = {
+      ...innermost(entry),
+      user_term: uexp,
+      label_inference: info.label_inference,
+    };
+    /* Its marks are recorded there, and not also on the entry. */
+    let m =
+      add_info(
+        Exp.info_ids(original),
+        InfoExp({
+          ...entry,
+          marks: [],
+        }),
+        m,
+      );
+    (info, elab, add_info(ids, InfoExp(written), m));
   };
 
   /* A tuple literal with labels of its own where one other label, `l`, is
@@ -1183,7 +1206,9 @@ and uexp_to_info_map_core =
         ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
         m,
       );
-    | ListLit(es) =>
+    | ListLit((es, elem_ty)) =>
+      /* A value's list says what its elements were cast to. */
+      let elab_ty = settled_elem_typ(ctx, elem_ty);
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
@@ -1195,8 +1220,39 @@ and uexp_to_info_map_core =
       let ((es, es_elabs), m) = map_m_go(~beside, m, anas, es);
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
-        Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys);
-      let ds = List.map2_exn(es_elabs, syn_tys, ~f=ascribe(ctx, meet_ty));
+        Typ.meet_all(
+          ~empty=
+            Option.value(elab_ty, ~default=Unknown(Internal) |> Typ.temp),
+          ctx,
+          syn_tys,
+        );
+      /* Elements that agree with the type a value carries need not agree with
+         each other: `[1, "a"]` is a list of `?` once both are cast to it. */
+      let meet_ty =
+        switch (meet_ty, elab_ty) {
+        | (None, Some(ty))
+            when List.for_all(syn_tys, ~f=Typ.is_consistent(ctx, ty)) =>
+          Some(ty)
+        | (None, _)
+        | (Some(_), _) => meet_ty
+        };
+      /* Checked against `[t]`, a literal is a list of `t` where it is
+         written: its elements are cast to `t` and it carries `t`. Elements
+         inconsistent with `t` keep their own meet, so the marks stay on
+         them. */
+      let meet_ty =
+        switch (meet_ty) {
+        | Some(ty) when !Typ.is_unknown(inner_ana_ty) =>
+          Some(Typ.meet(ctx, ty, inner_ana_ty) |> Option.value(~default=ty))
+        | Some(_)
+        | None => meet_ty
+        };
+      let ds =
+        switch (meet_ty) {
+        | Some(ty) =>
+          List.map2_exn(es_elabs, syn_tys, ~f=ascribe_element(ctx, ty))
+        | None => es_elabs
+        };
       let list_syn_ty =
         List(
           meet_syn_types(
@@ -1209,15 +1265,18 @@ and uexp_to_info_map_core =
         |> Typ.temp;
       switch (meet_ty) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let unknown = Unknown(Internal) |> Typ.temp;
+        let syn_no_meet = SynTy.meet_of(List, unknown);
         /* As in ascribe_branch: of one type, `?`, with the disagreement at the
            mark. */
         let ds =
-          List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
-            cast_unless_equal(ctx, Unknown(Internal) |> Typ.temp, d, t)
+          List.map2_exn(
+            es_elabs,
+            syn_tys,
+            ~f=cast_unless_equal(ctx, unknown),
           );
         add(
-          ~elab_term=ListLit(ds) |> rewrap,
+          ~elab_term=ListLit((ds, unknown)) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
           ~marks=
@@ -1232,7 +1291,9 @@ and uexp_to_info_map_core =
         );
       | Some(ty) =>
         add(
-          ~elab_term=ListLit(ds) |> rewrap,
+          ~elab_term=
+            ListLit((ds, embedded_typ(ctx, ty) |> Typ.all_ids_temp))
+            |> rewrap,
           ~elab_syn_ty=List(ty) |> Typ.temp,
           ~syn_ty=list_syn_ty,
           ~marks=[],
@@ -1244,8 +1305,19 @@ and uexp_to_info_map_core =
           m,
         )
       };
-    | Cons(hd, tl) =>
+    | Cons(hd, tl, elem_ty) =>
       let head_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
+      /* The head's elab syn type is the element type: it is already settled
+         against the element-level ana. Beside the term it is read in ctx, and
+         keeps its names; the term holds it expanded (embedded_typ), one object
+         for all the cells of a list. A term elaborated before has its element
+         type already, as a list literal does. */
+      let elem_of = (hd: Info.exp) =>
+        switch (settled_elem_typ(ctx, elem_ty)) {
+        | Some(ty) when Typ.is_consistent(ctx, hd.elab_syn_ty, ty) => ty
+        | Some(_)
+        | None => Typ.all_ids_temp(hd.elab_syn_ty)
+        };
       let elem = MatchedTyp.list_tolerant(ctx);
       let go_head = (~beside) =>
         go(~ana=head_ana_ty, ~beside=beside_with(~f=elem, beside), hd);
@@ -1275,25 +1347,21 @@ and uexp_to_info_map_core =
             );
           let (hd, hd_elab, m) = go_head(~beside, m);
           let tail_ana_ty =
-            Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
+            Typ.match_synswitch(ana, List(elem_of(hd)) |> Typ.temp);
           let (tl, tl_elab, m) = go(~ana=tail_ana_ty, ~beside, tl, m);
           (hd, hd_elab, tl, tl_elab, m);
         };
-      /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. It keeps its names: an alias of a large
-         sum expanded here would be expanded once per cons cell. Only a cast on
-         a tail of another type expands it (cast_unless_equal), and the tails
-         of a long list have the element type already. */
-      let inner_elab_syn_ty = Typ.all_ids_temp(hd.elab_syn_ty);
+      let inner_elab_syn_ty = elem_of(hd);
       let elab_term =
         Cons(
-          hd_elab,
+          ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
           ascribe(
             ctx,
             Some(List(inner_elab_syn_ty) |> Typ.temp),
             tl_elab,
             tl.elab_syn_ty,
           ),
+          embedded_typ(ctx, inner_elab_syn_ty) |> Typ.all_ids_temp,
         )
         |> rewrap;
       add(
@@ -1314,7 +1382,7 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
         m,
       );
-    | ListConcat(e1, e2) =>
+    | ListConcat(e1, e2, elem_ty) =>
       let inner_ana_ty =
         List(MatchedTyp.list_tolerant(ctx, ana)) |> Typ.temp;
       let ids = List.map(~f=Exp.rep_id, [e1, e2]);
@@ -1337,6 +1405,19 @@ and uexp_to_info_map_core =
           ctx,
           [elem_ty1, elem_ty2],
         );
+      /* As for Cons. */
+      let elem_meet =
+        switch (settled_elem_typ(ctx, elem_ty)) {
+        | Some(ty)
+            when
+              List.for_all(
+                [elem_ty1, elem_ty2],
+                ~f=Typ.is_consistent(ctx, ty),
+              ) =>
+          Some(ty)
+        | Some(_)
+        | None => elem_meet
+        };
       let syn_ty =
         List(
           meet_syn_types(
@@ -1357,7 +1438,12 @@ and uexp_to_info_map_core =
       let concat = elem_ty => {
         let cast = cast_unless_equal(ctx, List(elem_ty) |> Typ.temp);
         let part = (e: Info.exp, elab) => cast(elab, e.elab_syn_ty);
-        ListConcat(part(e1, e1_elab), part(e2, e2_elab)) |> rewrap;
+        ListConcat(
+          part(e1, e1_elab),
+          part(e2, e2_elab),
+          embedded_typ(ctx, elem_ty) |> Typ.all_ids_temp,
+        )
+        |> rewrap;
       };
       switch (elem_meet) {
       | None =>
@@ -2347,7 +2433,13 @@ and uexp_to_info_map_core =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           let arg_elab =
-            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
+            ascribe_argument_of(
+              ctx,
+              ~fn=fn_elab,
+              arg_elab,
+              arg.elab_syn_ty,
+              ty_in,
+            );
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2721,7 +2813,13 @@ and uexp_to_info_map_core =
           };
         };
       let elab_term =
-        Fun(p_elab, e_elab, Some(embedded_typ(ctx, p.ty)), n) |> rewrap;
+        Fun(
+          cast_param(ctx, p_elab, p.ty),
+          e_elab,
+          Some(embedded_typ(ctx, p.ty)),
+          n,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
@@ -4398,8 +4496,16 @@ and upat_to_info_map =
         only_type && !refines
           ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
+      /* What is matched need not be known to be a list; its rest is one. */
+      let is_list = Option.is_some(MatchedTyp.list_strict(ctx, ana));
       let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=refined_tail, ~cast_variables, tl, m);
+        go(
+          ~ctx=hd.ctx,
+          ~ana=refined_tail,
+          ~cast_variables=cast_variables || !is_list,
+          tl,
+          m,
+        );
       let constraint_of = (info: Info.pat, elab, ~refined, ~known) =>
         refines
           ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
