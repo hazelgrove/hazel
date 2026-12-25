@@ -22,13 +22,14 @@ let tests = (
           | Sexplib.Sexp.List(fields) =>
             Sexplib.Sexp.List(
               List.filter(
-                fun
-                | Sexplib.Sexp.List([
-                    Sexplib.Sexp.Atom("content_is_payload"),
-                    ..._,
-                  ]) =>
-                  false
-                | _ => true,
+                ~f=
+                  fun
+                  | Sexplib.Sexp.List([
+                      Sexplib.Sexp.Atom("content_is_payload"),
+                      ..._,
+                    ]) =>
+                    false
+                  | _ => true,
                 fields,
               ),
             )
@@ -43,8 +44,32 @@ let tests = (
       () => {
         let code =
           "let big = ["
-          ++ String.concat(", ", List.init(850, string_of_int))
+          ++ String.concat(~sep=", ", List.init(850, ~f=string_of_int))
           ++ "] in";
+        check(
+          bool,
+          "batch parser accepts this code",
+          true,
+          Option.is_some(FastParse.of_text(~root=Exp, code)),
+        );
+        switch (run_insert_at_program_boundary("?", Before, code)) {
+        | Ok(_) => ()
+        | Error(e) => fail(Action.Failure.show(e))
+        };
+      },
+    ),
+    /* How its cost grows is checked in bench/scaling ("labeled tuple"). */
+    test_case(
+      "A large tuple with labels is inserted too",
+      `Quick,
+      () => {
+        let code =
+          "let big = ("
+          ++ String.concat(
+               ~sep=", ",
+               List.init(1500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
+             )
+          ++ ") in";
         check(
           bool,
           "batch parser accepts this code",
@@ -180,7 +205,7 @@ let tests = (
           bool,
           "agent edit forces statics",
           true,
-          statics_mode == StaticsMode.Force,
+          StaticsMode.equal(statics_mode, Force),
         );
         let ce =
           CellEditor.Update.calculate(
@@ -234,7 +259,7 @@ let tests = (
           ZipperBase.MapPiece.go(
             p =>
               switch (p) {
-              | Tile(t) when t.form == Form.Tok("1") => [
+              | Tile(t) when Poly.equal(t.form, Form.Tok("1")) => [
                   Tile({
                     ...t,
                     form: Form.Tok("true"),
@@ -263,7 +288,7 @@ let tests = (
           bool,
           "changed program has type errors",
           true,
-          m.statics.error_ids != [],
+          !List.is_empty(m.statics.error_ids),
         );
         CachedStatics.offered := [];
       },
@@ -304,8 +329,8 @@ let tests = (
         let content =
           ChatSystem.Utils.find_chat(chat_id, agent.chat_system)
           |> Chat.Utils.get
-          |> List.map((m: Message.Model.t) => m.content)
-          |> String.concat("\n");
+          |> List.map(~f=(m: Message.Model.t) => m.content)
+          |> String.concat(~sep="\n");
         check(
           bool,
           "new errors appear in context",
@@ -339,36 +364,49 @@ let tests = (
           );
         let saved_budget = AgentSend.max_eval_wait_attempts^;
         let saved_attempts = AgentSend.eval_wait_attempts^;
-        AgentSend.max_eval_wait_attempts := 3;
-        List.iter(
-          dynamics => {
-            CodeWithStatics.StaticsDebounce.force_on_next := true;
-            AgentSend.eval_wait_attempts := 0;
-            let settings = {
-              ...Settings.Model.init,
-              core: {
-                ...CoreSettings.on,
-                dynamics,
-              },
-            };
-            let scheduled = ref([]);
-            let (agent, _) =
-              AgentSend.handle_dispatch_send(chat_id, agent, ce, settings, a =>
-                scheduled := [a, ...scheduled^]
-              );
-            check(
-              bool,
-              "send remains pending",
-              true,
-              agent.pending_dispatch_send == Some(chat_id),
+        Fun.protect(
+          ~finally=
+            () => {
+              AgentSend.max_eval_wait_attempts := saved_budget;
+              AgentSend.eval_wait_attempts := saved_attempts;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
+            },
+          () => {
+            AgentSend.max_eval_wait_attempts := 3;
+            List.iter(
+              ~f=
+                dynamics => {
+                  CodeWithStatics.StaticsDebounce.force_on_next := true;
+                  AgentSend.eval_wait_attempts := 0;
+                  let settings = {
+                    ...Settings.Model.init,
+                    core: {
+                      ...CoreSettings.on,
+                      dynamics,
+                    },
+                  };
+                  let scheduled = ref([]);
+                  let (agent, _) =
+                    AgentSend.handle_dispatch_send(
+                      chat_id, agent, ce, settings, a =>
+                      scheduled := [a, ...scheduled^]
+                    );
+                  check(
+                    bool,
+                    "send remains pending",
+                    true,
+                    Option.equal(
+                      Id.equal,
+                      agent.pending_dispatch_send,
+                      Some(chat_id),
+                    ),
+                  );
+                  check(int, "retry scheduled", 1, List.length(scheduled^));
+                },
+              [true, false],
             );
-            check(int, "retry scheduled", 1, List.length(scheduled^));
           },
-          [true, false],
         );
-        AgentSend.max_eval_wait_attempts := saved_budget;
-        AgentSend.eval_wait_attempts := saved_attempts;
-        CodeWithStatics.StaticsDebounce.force_on_next := false;
       },
     ),
   ],

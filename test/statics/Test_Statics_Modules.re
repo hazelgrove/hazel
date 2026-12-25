@@ -13,7 +13,7 @@ let test_single_binding =
   fully_consistent_typecheck(
     "Single let binding",
     {|{ let x = 1 }|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Test multiple bindings */
@@ -21,12 +21,7 @@ let test_multiple_bindings =
   fully_consistent_typecheck(
     "Multiple let bindings",
     {|{ let x = 1; let y = "hello" }|},
-    Some(
-      prod([
-        tup_label(label("x"), int()),
-        tup_label(label("y"), string()),
-      ]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", string())])),
   );
 
 /* Test shadowing - only last binding should be exported */
@@ -34,7 +29,7 @@ let test_shadowing =
   fully_consistent_typecheck(
     "Shadowed binding exports last value",
     {|{ let x = 1; let x = "hello" }|},
-    Some(prod([tup_label(label("x"), string())])),
+    Some(prod_entries([labeled("x", string())])),
   );
 
 /* Test type alias in module */
@@ -42,7 +37,7 @@ let test_type_alias =
   fully_consistent_typecheck(
     "Type alias in module",
     {|{ type T = Int; let x = 1 : T }|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Test bare expression in module */
@@ -50,7 +45,7 @@ let test_bare_expression =
   fully_consistent_typecheck(
     "Bare expression in module",
     {|{ 1 + 1; let x = 2 }|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Test accessing module binding */
@@ -66,7 +61,7 @@ let test_module_in_let_def =
   fully_consistent_typecheck(
     "Module as let definition",
     {|let m = { let y = 1 } in m|},
-    Some(prod([tup_label(label("y"), int())])),
+    Some(prod_entries([labeled("y", int())])),
   );
 
 /* Test module with two bindings in let */
@@ -74,9 +69,7 @@ let test_module_two_bindings_in_let =
   fully_consistent_typecheck(
     "Module with two bindings as let def",
     {|let m = { let x = 1; let y = 2 } in m|},
-    Some(
-      prod([tup_label(label("x"), int()), tup_label(label("y"), int())]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", int())])),
   );
 
 /* Diagnostic: test the expanded form directly */
@@ -84,7 +77,7 @@ let test_expansion_directly =
   fully_consistent_typecheck(
     "Expanded module form directly",
     {|let y = 1 in (y=y)|},
-    Some(prod([tup_label(label("y"), int())])),
+    Some(prod_entries([labeled("y", int())])),
   );
 
 /* Diagnostic: expanded form nested in let */
@@ -92,7 +85,7 @@ let test_expansion_in_let =
   fully_consistent_typecheck(
     "Expanded form in let",
     {|let m = (let y = 1 in (y=y)) in m|},
-    Some(prod([tup_label(label("y"), int())])),
+    Some(prod_entries([labeled("y", int())])),
   );
 
 /* Test nested module */
@@ -101,9 +94,7 @@ let test_nested_module =
     "Nested modules",
     {|{ let m = { let y = 1 } }|},
     Some(
-      prod([
-        tup_label(label("m"), prod([tup_label(label("y"), int())])),
-      ]),
+      prod_entries([labeled("m", prod_entries([labeled("y", int())]))]),
     ),
   );
 
@@ -113,9 +104,9 @@ let test_module_complex_expression =
     "Module with complex expression",
     {|{ let f = fun x : Int -> x + 1; let result = f(10) }|},
     Some(
-      prod([
-        tup_label(label("f"), arrow(int(), int())),
-        tup_label(label("result"), int()),
+      prod_entries([
+        labeled("f", arrow(int(), int())),
+        labeled("result", int()),
       ]),
     ),
   );
@@ -141,7 +132,7 @@ let test_module_bool =
   fully_consistent_typecheck(
     "Module with boolean binding",
     {|{ let flag = true }|},
-    Some(prod([tup_label(label("flag"), bool())])),
+    Some(prod_entries([labeled("flag", bool())])),
   );
 
 /* Test module with float binding */
@@ -149,7 +140,7 @@ let test_module_float =
   fully_consistent_typecheck(
     "Module with float binding",
     {|{ let pi = 3.14 }|},
-    Some(prod([tup_label(label("pi"), float())])),
+    Some(prod_entries([labeled("pi", float())])),
   );
 
 /* Test module with list binding */
@@ -157,7 +148,7 @@ let test_module_list =
   fully_consistent_typecheck(
     "Module with list binding",
     {|{ let xs = [1, 2, 3] }|},
-    Some(prod([tup_label(label("xs"), list(int()))])),
+    Some(prod_entries([labeled("xs", list(int()))])),
   );
 
 /* Test module with tuple binding */
@@ -165,7 +156,7 @@ let test_module_tuple =
   fully_consistent_typecheck(
     "Module with tuple binding",
     {|{ let pair = (1, true) }|},
-    Some(prod([tup_label(label("pair"), prod([int(), bool()]))])),
+    Some(prod_entries([labeled("pair", prod([int(), bool()]))])),
   );
 
 /* Test sequential binding reference */
@@ -173,9 +164,7 @@ let test_sequential_binding_ref =
   fully_consistent_typecheck(
     "Later bindings can reference earlier ones",
     {|{ let x = 1; let y = x + 1 }|},
-    Some(
-      prod([tup_label(label("x"), int()), tup_label(label("y"), int())]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", int())])),
   );
 
 /* Test module with annotation (Prod type) */
@@ -183,7 +172,7 @@ let test_module_with_prod_annotation =
   fully_consistent_typecheck(
     "Module with labeled tuple annotation",
     {|let m : (x=Int) = { let x = 1 } in m|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Test module with multi-field Prod annotation */
@@ -191,9 +180,7 @@ let test_module_with_multi_prod_annotation =
   fully_consistent_typecheck(
     "Module with multi-field labeled tuple annotation",
     {|let m : (x=Int, y=Bool) = { let x = 1; let y = true } in m|},
-    Some(
-      prod([tup_label(label("x"), int()), tup_label(label("y"), bool())]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", bool())])),
   );
 
 /* ===== SIGNATURE ANNOTATION TESTS (well-typed) ===== */
@@ -211,7 +198,7 @@ let test_matching_sig_annotation =
   fully_consistent_typecheck(
     "Module with matching sig annotation",
     {|let s1 : { let x : Int } = { let x = 42 } in s1|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Sec 13b: Multi-member matching sig annotation */
@@ -219,9 +206,18 @@ let test_matching_sig_multi =
   fully_consistent_typecheck(
     "Module with multi-member matching sig annotation",
     {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
-    Some(
-      prod([tup_label(label("x"), int()), tup_label(label("y"), bool())]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", bool())])),
+  );
+
+/* Sec 13c: A signature as a type argument stands for what it does as an
+   annotation, so a module ascribed it is an argument of that type */
+let test_sig_type_argument =
+  fully_consistent_typecheck(
+    "Signature as a type argument matches it as an annotation",
+    {|let f = typfun A -> fun x : A -> x in
+let m : { let y : Int } = { let y = 1 } in
+f@<{ let y : Int }>(m)|},
+    Some(prod_entries([labeled("y", int())])),
   );
 
 /* ===== TYPE ERROR TESTS ===== */
@@ -230,111 +226,105 @@ let test_matching_sig_multi =
 let test_error_type_mismatch =
   inconsistent_typecheck(
     "Type mismatch in module annotation",
-    {|let m : (x=Int) = { let x = "hello" } in m|} |> parse_exp,
+    {|let m : (x=Int) = { let x = "hello" } in m|},
   );
 
 /* Type mismatch with multiple bindings */
 let test_error_type_mismatch_multi =
   inconsistent_typecheck(
     "Type mismatch in one of multiple bindings",
-    {|let m : (x=Int, y=Bool) = { let x = 1; let y = "oops" } in m|}
-    |> parse_exp,
+    {|let m : (x=Int, y=Bool) = { let x = 1; let y = "oops" } in m|},
   );
 
 /* Sec 14: Module member type doesn't match sig annotation */
 let test_error_sig_type_mismatch =
   inconsistent_typecheck(
     "Module member type mismatch with sig annotation",
-    {|let annotated : { let x : Int } = { let x = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int } = { let x = true } in annotated|},
   );
 
 /* Sec 15: Module with matching and non-matching members */
 let test_error_sig_partial_mismatch =
   inconsistent_typecheck(
     "Sig annotation with one matching and one mismatched member",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|},
   );
 
 /* Sec 16: Module missing members (sig wider than module) */
 let test_error_sig_too_wide =
   inconsistent_typecheck(
     "Module missing members required by sig",
-    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|},
   );
 
 /* Sec 17: Singleton module missing a member (sig wider) */
 let test_error_sig_too_wide_singleton =
   inconsistent_typecheck(
     "Singleton module missing member required by sig",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1 } in annotated|},
   );
 
 /* Sec 18: Empty module missing all members */
 let test_error_sig_too_wide_empty =
   inconsistent_typecheck(
     "Empty module missing all members required by sig",
-    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|},
   );
 
 /* Wrong type used in module body */
 let test_error_wrong_type_in_body =
   inconsistent_typecheck(
     "Wrong type in annotated module body",
-    {|{ let x = 1 + true }|} |> parse_exp,
+    {|{ let x = 1 + true }|},
   );
 
 /* Free variable in module */
 let test_error_free_variable =
   inconsistent_typecheck(
     "Free variable in module",
-    {|{ let x = unbound_var }|} |> parse_exp,
+    {|{ let x = unbound_var }|},
   );
 
 /* Type error in nested module */
 let test_error_nested_type_mismatch =
   inconsistent_typecheck(
     "Type error in nested module",
-    {|{ let inner = { let x = 1 + true } }|} |> parse_exp,
+    {|{ let inner = { let x = 1 + true } }|},
   );
 
 /* Dot access on non-existent field */
 let test_error_bad_field_access =
   inconsistent_typecheck(
     "Access non-existent module field",
-    {|{ let x = 1 }.y|} |> parse_exp,
+    {|{ let x = 1 }.y|},
   );
 
 /* Dot access on non-existent field via variable */
 let test_error_bad_field_via_var =
   inconsistent_typecheck(
     "Access non-existent field via module variable",
-    {|let m = { let x = 1 } in m.y|} |> parse_exp,
+    {|let m = { let x = 1 } in m.y|},
   );
 
 /* Type error from using module field with wrong type */
 let test_error_field_type_mismatch =
   inconsistent_typecheck(
     "Using module field where wrong type expected",
-    {|let m = { let x = "hello" } in m.x + 1|} |> parse_exp,
+    {|let m = { let x = "hello" } in m.x + 1|},
   );
 
 /* Type annotation with wrong type on binding inside module */
 let test_error_binding_annotation_mismatch =
   inconsistent_typecheck(
     "Annotated binding type mismatch inside module",
-    {|{ let x : Int = "hello" }|} |> parse_exp,
+    {|{ let x : Int = "hello" }|},
   );
 
 /* Type error in sequential binding reference */
 let test_error_sequential_type =
   inconsistent_typecheck(
     "Type error from sequential binding",
-    {|{ let x = "hello"; let y = x + 1 }|} |> parse_exp,
+    {|{ let x = "hello"; let y = x + 1 }|},
   );
 
 /* ===== LIMITATIONS: Module/Tuple equivalence =====
@@ -347,27 +337,27 @@ let test_limitation_sig_tuple_compat_mt =
   fully_consistent_typecheck(
     "Limitation: sig annotation accepts labeled tuple value",
     {|let mt : { let x : Int } = (x=1) in mt|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 let test_limitation_sig_tuple_compat_tm =
   fully_consistent_typecheck(
     "Limitation: prod annotation accepts module value",
     {|let tm : (x=Int) = { let x = 1 } in tm|},
-    Some(prod([tup_label(label("x"), int())])),
+    Some(prod_entries([labeled("x", int())])),
   );
 
 /* Sec 21: Cross-type errors work regardless of module/tuple mix */
 let test_limitation_cross_error_mt =
   inconsistent_typecheck(
     "Limitation: sig annotation catches tuple type error",
-    {|let mt : { let x : Int } = (x=true) in mt|} |> parse_exp,
+    {|let mt : { let x : Int } = (x=true) in mt|},
   );
 
 let test_limitation_cross_error_tm =
   inconsistent_typecheck(
     "Limitation: prod annotation catches module type error",
-    {|let tm : (x=Int) = { let x = true } in tm|} |> parse_exp,
+    {|let tm : (x=Int) = { let x = true } in tm|},
   );
 
 /* Sec 22-24: Precise width matching required (limitation).
@@ -376,21 +366,19 @@ let test_limitation_cross_error_tm =
 let test_limitation_extra_member =
   inconsistent_typecheck(
     "Limitation: extra module member errors (should pass with full modules)",
-    {|let annotated : {} = { let x = 1 } in annotated|} |> parse_exp,
+    {|let annotated : {} = { let x = 1 } in annotated|},
   );
 
 let test_limitation_extra_member_multi =
   inconsistent_typecheck(
     "Limitation: extra member in multi-member module errors",
-    {|let annotated : { let x : Int } = { let x = 1; let y = 2 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int } = { let x = 1; let y = 2 } in annotated|},
   );
 
 let test_limitation_sig_too_narrow =
   inconsistent_typecheck(
     "Limitation: sig narrower than module errors",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|},
   );
 
 /* Sec 26: Label mismatch with hole type produces no error (limitation) */
@@ -398,7 +386,7 @@ let test_limitation_label_mismatch_hole =
   fully_consistent_typecheck(
     "Limitation: label mismatch with hole type has no error",
     {|let m : { let x : ? } = { let y = 1 } in m|},
-    Some(prod([tup_label(label("x"), unknown(Hole(EmptyHole)))])),
+    Some(prod_entries([labeled("x", unknown(Hole(EmptyHole)))])),
   );
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -425,9 +413,9 @@ let test_module_keyword_in_mod =
     "Module keyword inside module body",
     {|{ module Inner = { let z = 42 }; let r = Inner.z }|},
     Some(
-      prod([
-        tup_label(label("Inner"), prod([tup_label(label("z"), int())])),
-        tup_label(label("r"), int()),
+      prod_entries([
+        labeled("Inner", prod_entries([labeled("z", int())])),
+        labeled("r", int()),
       ]),
     ),
   );
@@ -437,9 +425,7 @@ let test_module_keyword_returns_module =
   fully_consistent_typecheck(
     "Module keyword returns module value",
     {|module M = { let a = 1; let b = true } in M|},
-    Some(
-      prod([tup_label(label("a"), int()), tup_label(label("b"), bool())]),
-    ),
+    Some(prod_entries([labeled("a", int()), labeled("b", bool())])),
   );
 
 /* Test capitalized name in dot position (chained access) */
@@ -471,23 +457,21 @@ let test_module_keyword_multi_annotation =
   fully_consistent_typecheck(
     "Module keyword with multi-field annotation",
     {|module M : (x=Int, y=Bool) = { let x = 1; let y = true } in M|},
-    Some(
-      prod([tup_label(label("x"), int()), tup_label(label("y"), bool())]),
-    ),
+    Some(prod_entries([labeled("x", int()), labeled("y", bool())])),
   );
 
 /* Test module keyword annotation type mismatch */
 let test_error_module_keyword_annotation_mismatch =
   inconsistent_typecheck(
     "Module keyword annotation type mismatch",
-    {|module M : (x=Int) = { let x = "hello" } in M|} |> parse_exp,
+    {|module M : (x=Int) = { let x = "hello" } in M|},
   );
 
 /* Test module keyword sig annotation mismatch */
 let test_error_module_keyword_sig_mismatch =
   inconsistent_typecheck(
     "Module keyword sig annotation mismatch",
-    {|module M : { let x : Int } = { let x = true } in M|} |> parse_exp,
+    {|module M : { let x : Int } = { let x = true } in M|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS TESTS (Phase 1) ===== */
@@ -546,7 +530,7 @@ let test_qualified_type_shadowing =
 let test_error_qualified_type_unknown =
   inconsistent_typecheck(
     "Qualified type access: unknown member M.U",
-    {|module M = { type T = Int } in let x : M.U = 5 in x|} |> parse_exp,
+    {|module M = { type T = Int } in let x : M.U = 5 in x|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
@@ -621,6 +605,354 @@ let test_type_alias_shadowing_nested_module =
     Some(string()),
   );
 
+/* Module definitions wrapped in Parens or a projector */
+let test_qualified_type_parenthesized_module =
+  fully_consistent_typecheck(
+    "Qualified type access: parenthesized module definition",
+    {|module M = ({ type T = Int }) in let y : M.T = 2 in y + 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_folded_module =
+  fully_consistent_typecheck(
+    "Qualified type access: folded module definition",
+    {|module M = ^^fold({ type T = Int }) in let y : M.T = 2 in y + 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_parenthesized_alias =
+  fully_consistent_typecheck(
+    "Qualified type access: parenthesized module alias",
+    {|module M = { type T = Int } in module N = (M) in let y : N.T = 2 in y + 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_parenthesized_nested_module =
+  fully_consistent_typecheck(
+    "Qualified type access: parenthesized nested module definition",
+    {|module M = { module Inner = ({ type T = Int }) } in let y : M.Inner.T = 2 in y + 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_parenthesized_nested_alias =
+  fully_consistent_typecheck(
+    "Qualified type access: parenthesized nested module alias",
+    {|module G = { type P = Int } in module S = { module H = (G) } in let y : S.H.P = 2 in y + 0|},
+    Some(int()),
+  );
+
+/* Signature items whose bound variable is wrapped in Parens or a projector */
+let test_sig_parenthesized_var =
+  fully_consistent_typecheck(
+    "Sig item with parenthesized variable",
+    {|let s1 : { let (x) : Int } = { let x = 42 } in s1.x|},
+    Some(int()),
+  );
+
+let test_sig_folded_var =
+  fully_consistent_typecheck(
+    "Sig item with folded variable",
+    {|let s1 : { let ^^fold(x) : Int } = { let x = 42 } in s1.x|},
+    Some(int()),
+  );
+
+let test_sig_parenthesized_ascription =
+  fully_consistent_typecheck(
+    "Sig item with parenthesized ascription",
+    {|let s1 : { let (x : Int) } = { let x = 42 } in s1.x|},
+    Some(int()),
+  );
+
+let test_shadowed_module_keeps_earlier_paths =
+  fully_consistent_typecheck(
+    "A module shadowed later keeps its meaning in earlier type paths",
+    {|module N = { type U = Int } in
+let x : N.U = 1 in
+type A = N.U in
+module N = { type U = Bool } in
+let y : A = 2 in
+x + y|},
+    Some(int()),
+  );
+
+let test_shadowing_module_roots_later_paths =
+  fully_consistent_typecheck(
+    "A module shadowing another roots the type paths after it",
+    {|module N = { type U = Int } in
+module N = { type U = Bool } in
+let y : N.U = true in
+y && true|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_leaves_member_type =
+  fully_consistent_typecheck(
+    "A renamed alias leaves a module member type of the same name",
+    {|type T = Int in
+type T = Bool in
+module M = { type T = String } in
+let s : M.T = "a" in
+string_length(s)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_module_of_same_name =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a module of the same name",
+    {|type N = Int in
+type N = Bool in
+module N = { type U = String } in
+let s : N.U = "a" in
+string_length(s)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_let_bound_module =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a let-bound module of the same name",
+    {|type m = Int in
+type m = Bool in
+let m = { type T = String } in
+let y : m.T = "a" in
+string_length(y)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_let_bound_module_alias =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a let-bound alias of a module",
+    {|module M = { type T = String } in
+type n = Int in
+type n = Bool in
+let n = M in
+let y : n.T = "a" in
+string_length(y)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_avoids_let_bound_module_name =
+  fully_consistent_typecheck(
+    "A renamed alias does not take the name of a let-bound module in its scope",
+    {|type t = Int in
+type t = Bool in
+let t' = { type u = Int } in
+(true : t)|},
+    Some(bool()),
+  );
+
+/* A module with no type items binds no type path, so its name leaves the
+   renamed alias in place. Scope renaming stopped at any module-defining
+   let or module and read [t] as the first alias (AI review of #2732, B1). */
+let test_renamed_alias_survives_let_bound_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a let-bound module with no type items of its name",
+    {|type t = Int in
+type t = Bool in
+let t = { let v = 1 } in
+(true : t)|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_survives_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a module with no type items of its name",
+    {|type N = Int in
+type N = Bool in
+module N = { let v = 1 } in
+(true : N)|},
+    Some(bool()),
+  );
+
+/* A module-defining let inside module braces roots [m.T] at itself, not at
+   the renamed alias [m] (AI review of #2732, B2). */
+let test_module_item_let_bound_module_roots_paths =
+  fully_consistent_typecheck(
+    "A let-bound module inside module braces roots later paths past a renamed alias",
+    {|type m = Int in
+type m = Bool in
+module M = { let m = { type T = String }; let y : m.T = "a" } in
+string_length(M.y)|},
+    Some(int()),
+  );
+
+/* Alias loops through a module name crashed statics before aliases
+   resolved lexically (found by #2431's generators, listed on #2686). */
+let test_alias_loop_through_module_name =
+  inconsistent_typecheck(
+    "An alias loop through a module name reports the unbound name",
+    {|{ type y = x; module x = y; type z = x }|},
+  );
+
+/* Only termination is pinned: the module [m] shadows the type variable
+   [m] that its own [t] names, so [m.t] is captured and the mismatch with
+   [1] is missed. That is the known gap "a module shadowing an abstract
+   type variable" (#2732); with the module named [n] it is reported. */
+let test_module_shadowing_tvar_terminates =
+  Alcotest.test_case(
+    "A module shadowing the type variable its member names terminates",
+    `Quick,
+    () =>
+    ignore(
+      statics(
+        parse_exp(
+          {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
+        ),
+      ),
+    )
+  );
+
+/* A module's type item is resolved where it is written: the [S] in [T]
+   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
+   the item as written would find the first [S] instead, Int: a false
+   error. */
+let test_module_type_item_names_renamed_alias =
+  reports_errors(
+    0,
+    "A module's type item names the renamed alias in scope where it is written",
+    {|type S = Int in
+type S = Bool in
+module N = { type T = S; let x : T = true } in
+let y : N.T = N.x in
+y|},
+  );
+
+/* [N] is unbound where [U] is written, so [M.U] is unknown, and the later
+   [type N] does not capture it: the one error is the unbound name. */
+let test_module_type_item_unbound_name_not_captured =
+  reports_errors(
+    1,
+    "An unbound name in a module's type item is not captured by a later alias",
+    {|module M = { type U = N } in
+type N = Int in
+let x : M.U = true in
+x|},
+  );
+
+/* A signature's items are resolved in the outer ctx, not where its type
+   members are bound (known gap, #2732; modules-ii part 1 fixes it). The
+   [T] in [x]'s type names the member [type T = Bool], but desugaring drops
+   the member and the written [T] finds the first outer [T], so [m.x] is
+   Int: a false error. */
+let test_sig_item_names_its_own_type_member =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A signature's item names its own type member, not an outer alias",
+    {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : Bool = f(?) in
+y|},
+  );
+
+/* Modules still capture type names in the ways below (known gaps, #2732):
+   a module's name is bound as a type alias as well as a value, and that
+   alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
+   module as a value only and fixes them. Each count is what part 1
+   reports. */
+
+/* [x]'s [N] is the type variable, but the module [N] takes its name, so
+   [x] reads as the module's type and the ascription checks. */
+let test_module_shadowing_tvar_keeps_variable_types =
+  skip_known_bug(
+    ~fixed_errors=3,
+    "A module shadowing an abstract type variable leaves the types of earlier variables",
+    {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
+  );
+
+/* The expected [B.T] names the outer [B], Int, but is read against the
+   inner one, Bool, so [true] checks. Part 1 also reports the inner [B.T]
+   leaving its module's scope. */
+let test_module_shadowing_module_keeps_expected_type =
+  skip_known_bug(
+    ~fixed_errors=4,
+    "A module shadowing a module leaves an expected type naming the outer one",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+x|},
+  );
+
+/* [P.A]'s [B] is [M]'s item, Int, but is read against the later alias
+   [B], Bool: false errors. */
+let test_nested_module_type_keeps_enclosing_item =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A nested module's type naming an item of its enclosing module is not captured by a later alias",
+    {|module M = { type B = Int; module P = { type A = B } } in
+type B = Bool in
+let z : M.P.A = 1 in
+z + 1|},
+  );
+
+/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
+   its earlier items expanded, so the later alias [A], Bool, captures it:
+   false errors. */
+let test_module_recursive_type_keeps_earlier_item =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A module's recursive type naming an earlier item of the module is not captured by a later alias",
+    {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(1, Nil) in
+l|},
+  );
+
+/* Module aliasing applies to any name, so [x] is a type alias of the type
+   [y] and the ascription checks. With the type named apart, [x] is an
+   unbound type. */
+let test_let_of_variable_is_not_a_type_alias =
+  skip_known_bug(
+    ~fixed_errors=1,
+    "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
+    {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+  );
+
+/* With [y] bound as a type twice, [x] aliases the shadowed [y], Int, not
+   the [y] in scope, Bool, so [true] is reported against it. Part 1 reports
+   [x] unbound instead: one error, as here, so this checks which error, not
+   how many (fixed by #2493 / Modules II part 1). */
+let test_let_of_variable_aliases_shadowed_type =
+  Alcotest.test_case(
+    "Known Bug: A let whose definition is a variable does not alias a shadowed type of that name",
+    `Quick,
+    () => {
+      let marks =
+        {|let y = 1 in type y = Int in type y = Bool in let x = y in (true : x)|}
+        |> parse_exp
+        |> statics
+        |> errors
+        |> List.concat_map(~f=snd);
+      switch (marks) {
+      | [TypFreeTypeVariable("x")] =>
+        Alcotest.fail(
+          "the shadowed-type alias is fixed: make it an ordinary test",
+        )
+      | _ => Alcotest.skip()
+      };
+    },
+  );
+
+/* [M]'s signature names the [T] in scope, Bool, so [M] matches it, but
+   [M]'s definition is checked a second time against the signature as
+   written, unresolved, which reports a false error (fixed by #2493 /
+   Modules II part 1). */
+let test_module_sig_rechecked_unresolved =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A module's signature names the type in scope where it is written",
+    {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
+  );
+
+/* The signature's [T] is the outer one, Int, but it is read in the
+   module's scope, where the module's own [T], Bool, captures it: false
+   errors. Part 1 reports only the item the signature does not declare
+   (fixed by #2493 / Modules II part 1). */
+let test_sig_annotation_not_captured_by_module_item =
+  skip_known_bug(
+    ~fixed_errors=1,
+    "A signature annotation's type is not captured by the module's own type item",
+    {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -651,6 +983,7 @@ let tests = (
     test_empty_sig_annotation,
     test_matching_sig_annotation,
     test_matching_sig_multi,
+    test_sig_type_argument,
     /* Type error tests (Sections B errors) */
     test_error_type_mismatch,
     test_error_type_mismatch_multi,
@@ -707,5 +1040,37 @@ let tests = (
     test_type_alias_shadowing_in_nested_module,
     test_type_alias_shadowing_sequential,
     test_type_alias_shadowing_nested_module,
+    test_shadowed_module_keeps_earlier_paths,
+    test_shadowing_module_roots_later_paths,
+    test_renamed_alias_leaves_member_type,
+    test_renamed_alias_leaves_module_of_same_name,
+    test_renamed_alias_leaves_let_bound_module,
+    test_renamed_alias_leaves_let_bound_module_alias,
+    test_renamed_alias_avoids_let_bound_module_name,
+    test_renamed_alias_survives_let_bound_module_without_types,
+    test_renamed_alias_survives_module_without_types,
+    test_module_item_let_bound_module_roots_paths,
+    /* Parenthesized / folded module definitions */
+    test_qualified_type_parenthesized_module,
+    test_qualified_type_folded_module,
+    test_qualified_type_parenthesized_alias,
+    test_qualified_type_parenthesized_nested_module,
+    test_qualified_type_parenthesized_nested_alias,
+    test_sig_parenthesized_var,
+    test_sig_folded_var,
+    test_sig_parenthesized_ascription,
+    test_alias_loop_through_module_name,
+    test_module_shadowing_tvar_terminates,
+    test_module_type_item_names_renamed_alias,
+    test_module_type_item_unbound_name_not_captured,
+    test_sig_item_names_its_own_type_member,
+    test_module_shadowing_tvar_keeps_variable_types,
+    test_module_shadowing_module_keeps_expected_type,
+    test_nested_module_type_keeps_enclosing_item,
+    test_module_recursive_type_keeps_earlier_item,
+    test_let_of_variable_is_not_a_type_alias,
+    test_let_of_variable_aliases_shadowed_type,
+    test_module_sig_rechecked_unresolved,
+    test_sig_annotation_not_captured_by_module_item,
   ],
 );

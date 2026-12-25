@@ -18,7 +18,7 @@ let sintlit_pat = (i: int): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "Only expressions with value `%i` match the *`%i` pattern*.",
       i,
       i,
@@ -32,7 +32,7 @@ let intlit_pat = (i: string): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "Only expressions with value `%s` match the *`%s` pattern*.",
       i,
       i,
@@ -41,17 +41,20 @@ let intlit_pat = (i: string): form => {
 };
 
 let floatlit_pat = (f: float): form => {
-  id: FloatPat,
-  syntactic_form: [f |> string_of_float |> abbreviate |> pat],
-  colorings: [],
-  expandable_id: None,
-  explanation:
-    Printf.sprintf(
-      "Only expressions with value `%f` match the *`%f` pattern*.",
-      f,
-      f,
-    ),
-  examples: [],
+  let literal = Language.Atom.to_literal(Float(f));
+  {
+    id: FloatPat,
+    syntactic_form: [literal |> abbreviate |> pat],
+    colorings: [],
+    expandable_id: None,
+    explanation:
+      sprintf(
+        "Only expressions with value `%s` match the *`%s` pattern*.",
+        literal,
+        literal,
+      ),
+    examples: [],
+  };
 };
 
 let boollit_pat = (b: bool): form => {
@@ -60,7 +63,7 @@ let boollit_pat = (b: bool): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "Only expressions with value `%b` match the *`%b` pattern*.",
       b,
       b,
@@ -74,7 +77,7 @@ let strlit_pat = (s: string): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "Only expressions with value `%s` match the *`%s` pattern*.",
       s,
       s,
@@ -100,7 +103,7 @@ let var_pat = (name: string): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "This *pattern variable* matches any expression, binding its value to variable `%s`.",
       name,
     ),
@@ -113,7 +116,7 @@ let ctr_pat = (name: string): form => {
   colorings: [],
   expandable_id: None,
   explanation:
-    Printf.sprintf(
+    sprintf(
       "Only expressions that match the *`%s` constructor* match this constructor pattern.",
       name,
     ),

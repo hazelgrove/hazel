@@ -1,7 +1,8 @@
 open Util;
+open Poly;
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -12,7 +13,7 @@ module Settings = {
     | DebugInfo
     | Settings;
 
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -82,7 +83,7 @@ module Settings = {
   let category_row_cls = category_cls;
   let category_section_cls = category_cls;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_settings = {
     /* Collapsed category sections keyed by `(editor_label, category)` so
        each editor group has its own per-category collapse state.
@@ -96,14 +97,14 @@ module Settings = {
   };
 
   let is_collapsed = (label, cat, settings) =>
-    List.mem((label, cat), settings.collapsed);
+    List.mem(settings.collapsed, (label, cat), ~equal=Poly.equal);
 
   let toggle_collapsed = (label, cat, settings) =>
     if (is_collapsed(label, cat, settings)) {
       {
         ...settings,
         collapsed:
-          List.filter(pair => pair != (label, cat), settings.collapsed),
+          List.filter(~f=pair => pair != (label, cat), settings.collapsed),
       };
     } else {
       {
@@ -113,14 +114,17 @@ module Settings = {
     };
 
   let is_editor_collapsed = (label, settings) =>
-    List.mem(label, settings.collapsed_editors);
+    List.mem(settings.collapsed_editors, label, ~equal=String.equal);
 
   let toggle_editor_collapsed = (label, settings) =>
     if (is_editor_collapsed(label, settings)) {
       {
         ...settings,
         collapsed_editors:
-          List.filter(l => l != label, settings.collapsed_editors),
+          List.filter(
+            ~f=l => !String.equal(l, label),
+            settings.collapsed_editors,
+          ),
       };
     } else {
       {
@@ -129,13 +133,14 @@ module Settings = {
       };
     };
 
-  let is_expanded = (id, settings) => List.mem(id, settings.expanded);
+  let is_expanded = (id, settings) =>
+    List.mem(settings.expanded, id, ~equal=Poly.equal);
 
   let toggle_expanded = (id, settings) =>
     if (is_expanded(id, settings)) {
       {
         ...settings,
-        expanded: List.filter(i => !Id.equal(i, id), settings.expanded),
+        expanded: List.filter(~f=i => !Id.equal(i, id), settings.expanded),
       };
     } else {
       {
@@ -144,22 +149,137 @@ module Settings = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_action =
     | ToggleCollapsed(string, problem_category)
     | ToggleEditorCollapsed(string)
     | ToggleFlat
     | ToggleExpanded(Id.t);
 
+  /* Which panel is selected, and whether the sidebar is open, in one editor
+     mode. */
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type panel_state = {
+    panel,
+    show: bool,
+  };
+
+  let closed: panel_state = {
+    panel: LanguageDocumentation,
+    show: false,
+  };
+
+  /* TaskReference only exists in Tutorial: anywhere else it becomes a closed
+     LanguageDocumentation sidebar, so ToggleShow there opens a real panel. */
+  let valid_in = (mode: EditorMode.t, state: panel_state): panel_state =>
+    switch (mode) {
+    | Tutorial => state
+    | Scratch
+    | Documentation
+    | Exercises
+    | Config =>
+      switch (state.panel) {
+      | TaskReference => closed
+      | LanguageDocumentation
+      | HelpfulAssistant
+      | Probes
+      | LogControl
+      | Problems
+      | DebugInfo
+      | Settings => state
+      }
+    };
+
+  let tutorial_default: panel_state = {
+    panel: TaskReference,
+    show: true,
+  };
+
+  /* Each mode remembers its own sidebar, so switching modes shows the target
+     mode's sidebar and leaves the one being left as it was. On first visit
+     only Tutorial opens a sidebar (its task reference). Per-field defaults
+     let a blob written before a mode existed still load. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@sexp.allow_extra_fields]
+  type by_mode = {
+    [@sexp.default tutorial_default] [@yojson.default tutorial_default]
+    tutorial: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    scratch: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    documentation: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    exercises: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    config: panel_state,
+  };
+
+  let init_by_mode: by_mode = {
+    tutorial: tutorial_default,
+    scratch: closed,
+    documentation: closed,
+    exercises: closed,
+    config: closed,
+  };
+
+  let get = (mode: EditorMode.t, by_mode: by_mode): panel_state =>
+    switch (mode) {
+    | Tutorial => by_mode.tutorial
+    | Scratch => by_mode.scratch
+    | Documentation => by_mode.documentation
+    | Exercises => by_mode.exercises
+    | Config => by_mode.config
+    };
+
+  let set =
+      (mode: EditorMode.t, state: panel_state, by_mode: by_mode): by_mode => {
+    let state = valid_in(mode, state);
+    switch (mode) {
+    | Tutorial => {
+        ...by_mode,
+        tutorial: state,
+      }
+    | Scratch => {
+        ...by_mode,
+        scratch: state,
+      }
+    | Documentation => {
+        ...by_mode,
+        documentation: state,
+      }
+    | Exercises => {
+        ...by_mode,
+        exercises: state,
+      }
+    | Config => {
+        ...by_mode,
+        config: state,
+      }
+    };
+  };
+
+  /* Shadows the derived by_mode_of_sexp, which t_of_sexp below then uses, so
+     loading also goes through `set`: a persisted TaskReference outside
+     Tutorial (hand-edited, or from an older build) is normalized before
+     anything can render or re-save it. */
+  let by_mode_of_sexp = (sexp: Sexplib.Sexp.t): by_mode => {
+    let loaded = by_mode_of_sexp(sexp);
+    List.fold(EditorMode.all, ~init=loaded, ~f=(acc, mode) =>
+      set(mode, get(mode, loaded), acc)
+    );
+  };
+
   /* Extra fields are tolerated so a settings blob written by an older build
      (which stored the inverse, `debug_collapsed`) still loads instead of
      failing t_of_sexp and resetting every other setting. Persistence goes
      through sexp only — see Store.F. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   [@sexp.allow_extra_fields]
   type t = {
-    show: bool,
-    panel,
+    /* Replaced the single global `show` and `panel`; a blob that still has
+       them loads with every mode at its default sidebar. */
+    [@sexp.default init_by_mode] [@yojson.default init_by_mode]
+    by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
     /* Debug sidebar sections/fields the user has expanded, keyed by section
@@ -185,14 +305,26 @@ module Settings = {
     settings_folded: list(string),
   };
 
+  let current = (~mode: EditorMode.t, settings: t): panel_state =>
+    get(mode, settings.by_mode);
+
+  let set_current = (~mode: EditorMode.t, state: panel_state, settings: t): t => {
+    ...settings,
+    by_mode: set(mode, state, settings.by_mode),
+  };
+
   let is_debug_expanded = (key: string, settings: t) =>
-    List.mem(key, settings.debug_expanded);
+    List.mem(settings.debug_expanded, key, ~equal=String.equal);
 
   let toggle_debug_expanded = (key: string, settings: t): t =>
     if (is_debug_expanded(key, settings)) {
       {
         ...settings,
-        debug_expanded: List.filter(k => k != key, settings.debug_expanded),
+        debug_expanded:
+          List.filter(
+            ~f=k => !String.equal(k, key),
+            settings.debug_expanded,
+          ),
       };
     } else {
       {
@@ -202,24 +334,28 @@ module Settings = {
     };
 
   let is_settings_folded = (name: string, settings: t) =>
-    List.mem(name, settings.settings_folded);
+    List.mem(settings.settings_folded, name, ~equal=String.equal);
 
   let toggle_settings_folded = (name: string, settings: t): t => {
     ...settings,
     settings_folded:
       is_settings_folded(name, settings)
-        ? List.filter(n => n != name, settings.settings_folded)
+        ? List.filter(
+            ~f=n => !String.equal(n, name),
+            settings.settings_folded,
+          )
         : [name, ...settings.settings_folded],
   };
 
   let is_encoding_enabled = (e: WorkerServer.encoding, settings: t) =>
-    List.mem(e, settings.worker_encodings);
+    List.mem(settings.worker_encodings, e, ~equal=Poly.equal);
 
   let toggle_encoding = (e: WorkerServer.encoding, settings: t): t =>
     if (is_encoding_enabled(e, settings)) {
       {
         ...settings,
-        worker_encodings: List.filter(x => x != e, settings.worker_encodings),
+        worker_encodings:
+          List.filter(~f=x => x != e, settings.worker_encodings),
       };
     } else {
       {
@@ -228,7 +364,7 @@ module Settings = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleShow
     | SwitchPanel(panel)

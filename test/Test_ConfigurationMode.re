@@ -10,47 +10,50 @@ open Haz3lcore;
    cause, since neither shows up in a type-level test. */
 
 let pieces_of = (config_type): Base.segment => {
-  let (_, source) = Web.ConfigurationMode.Model.default_source(config_type);
+  let source = Web.ConfigurationMode.Model.default_source(config_type);
   Zipper.zip(PersistentZipper.unpersist(source, ~root=Exp));
 };
 
 /* Editor invariant: a tile has exactly one more shard than it has children. */
 let rec bad_tiles = (seg: Base.segment): list(string) =>
   List.concat_map(
-    (p: Base.piece) =>
-      switch (p) {
-      | Tile(t) =>
-        let here =
-          List.length(t.shards) != List.length(t.children) + 1
-            ? [
-              String.concat("", Tile.label(t))
-              ++ " shards="
-              ++ string_of_int(List.length(t.shards))
-              ++ " children="
-              ++ string_of_int(List.length(t.children)),
-            ]
-            : [];
-        here @ List.concat_map(bad_tiles, t.children);
-      | _ => []
-      },
+    ~f=
+      (p: Base.piece) =>
+        switch (p) {
+        | Tile(t) =>
+          let here =
+            List.length(t.shards) != List.length(t.children) + 1
+              ? [
+                String.concat(Tile.label(t))
+                ++ " shards="
+                ++ string_of_int(List.length(t.shards))
+                ++ " children="
+                ++ string_of_int(List.length(t.children)),
+              ]
+              : [];
+          here @ List.concat_map(~f=bad_tiles, t.children);
+        | _ => []
+        },
     seg,
   );
 
 let rec ids_of = (seg: Base.segment): list(Id.t) =>
   List.concat_map(
-    (p: Base.piece) =>
-      switch (p) {
-      | Tile(t) => [t.id, ...List.concat_map(ids_of, t.children)]
-      | Grout(g) => [g.id]
-      | Secondary(s) => [s.id]
-      | Projector(pr) => [pr.id]
-      },
+    ~f=
+      (p: Base.piece) =>
+        switch (p) {
+        | Tile(t) => [t.id, ...List.concat_map(~f=ids_of, t.children)]
+        | Grout(g) => [g.id]
+        | Secondary(s) => [s.id]
+        | Projector(pr) => [pr.id]
+        },
     seg,
   );
 
 let duplicate_ids = (seg: Base.segment): int => {
   let ids = ids_of(seg);
-  List.length(ids) - List.length(List.sort_uniq(Id.compare, ids));
+  List.length(ids)
+  - List.length(List.dedup_and_sort(~compare=Id.compare, ids));
 };
 
 let well_formed = (config_type, ()) => {
@@ -103,7 +106,12 @@ let edited_source = () => {
       "^^check(true)",
       text,
     );
-  check(bool, "the edit actually changed the source", true, edited != text);
+  check(
+    bool,
+    "the edit actually changed the source",
+    true,
+    !String.equal(edited, text),
+  );
   Haz3lcore.PersistentZipper.of_slide_text(edited);
 };
 
@@ -140,8 +148,23 @@ let edited_key_differs = () =>
     bool,
     "an edited slide keys differently from the built-in one",
     true,
-    CM.theme_key(edited_persistent())
-    != CM.theme_key(CM.StoreConfig.default()),
+    !
+      String.equal(
+        CM.theme_key(edited_persistent()),
+        CM.theme_key(CM.StoreConfig.default()),
+      ),
+  );
+
+/* A theme cached by another build must not pass for this one's: the key
+   starts with the committed table's stamp, where the head script looks. */
+let key_starts_with_the_table_stamp = () =>
+  check(
+    string,
+    "the key's first part is the table's stamp",
+    Lazy.force(Web.ColorConfiguration.table_stamp),
+    CM.theme_key(CM.StoreConfig.default())
+    |> String.split(~on=':')
+    |> List.hd_exn,
   );
 
 /* The inline <head> script in index.html parses this format too, so the
@@ -168,8 +191,8 @@ let theme_cache_round_trips = () => {
 let startup_theme_is_complete = () => {
   let produced =
     List.map(
-      fst,
-      Web.ColorConfiguration.vars_of_source(
+      ~f=fst,
+      Web.ColorConfiguration.theme_of_slide(
         CM.colors_source(CM.StoreConfig.default()),
       ),
     );
@@ -178,7 +201,39 @@ let startup_theme_is_complete = () => {
     list(string),
     "the startup theme defines every declared color",
     [],
-    List.filter(n => !List.mem(n, produced), declared),
+    List.filter(
+      ~f=n => !List.mem(produced, n, ~equal=String.equal),
+      declared,
+    ),
+  );
+};
+
+/* Which slides the committed table answers for. An older build may have
+   stored an unchanged slide as text of its own, which must still count as
+   the committed one; any other slide must get its own colors, or none. */
+let the_table_is_only_for_the_committed_slide = () => {
+  module CC = Web.ColorConfiguration;
+  check(
+    bool,
+    "a stored copy that was not changed counts as committed",
+    true,
+    CC.is_committed(
+      PersistentZipper.persist(
+        PersistentZipper.unpersist(CC.source, ~root=Exp),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "an edited slide does not",
+    false,
+    CC.is_committed(edited_source()),
+  );
+  check(
+    list(pair(string, string)),
+    "a slide that is no theme gets no colors from the table",
+    [],
+    CC.theme_of_slide(PersistentZipper.of_slide_text("1 + 1")),
   );
 };
 
@@ -217,10 +272,44 @@ let value_read_back_matches_the_event = () => {
     bool,
     "get_value returns the very value UpdateResult carried",
     true,
-    switch (Web.EvalResult.Model.get_value(evaluated(result))) {
-    | Some(v) => v === result
-    | None => false
-    },
+    Web.EvalResult.Model.get_value(evaluated(result))
+    |> Option.exists(~f=v => phys_equal(v, result)),
+  );
+};
+
+/* Every evaluation of the slide arrives here, those of a half-finished edit
+   included, and such a slide may be no theme at all. The cached theme has to
+   survive it, or a reload before the slide is repaired loses the colors. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let cached =
+    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
+  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=_ => (),
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(EmptyHole),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      CM.Model.unpersist(
+        ~settings=Language.CoreSettings.on,
+        CM.StoreConfig.default(),
+      ),
+    );
+  check(
+    option(string),
+    "the cache still holds the last theme",
+    Some(cached),
+    Util.JsUtil.get_local_storage("HAZEL_THEME"),
   );
 };
 
@@ -228,13 +317,14 @@ let tests = [
   (
     "ConfigurationMode.default_source",
     List.map(
-      config_type =>
-        test_case(
-          Web.ConfigurationMode.Model.config_name_of_type(config_type)
-          ++ " source is well-formed",
-          `Quick,
-          well_formed(config_type),
-        ),
+      ~f=
+        config_type =>
+          test_case(
+            Web.ConfigurationMode.Model.config_name_of_type(config_type)
+            ++ " source is well-formed",
+            `Quick,
+            well_formed(config_type),
+          ),
       Web.ConfigurationMode.Model.all_of_config_type,
     ),
   ),
@@ -246,13 +336,24 @@ let tests = [
         `Quick,
         default_key_round_trips,
       ),
-      test_case("edited slide round-trips", `Quick, edited_key_round_trips),
-      test_case("edited slide keys differently", `Quick, edited_key_differs),
+      /* Slow: each loads the edited Colors slide through the store */
+      test_case("edited slide round-trips", `Slow, edited_key_round_trips),
+      test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
+      test_case(
+        "the key starts with the table's stamp",
+        `Quick,
+        key_starts_with_the_table_stamp,
+      ),
       test_case(
         "startup theme is complete",
         `Quick,
         startup_theme_is_complete,
+      ),
+      test_case(
+        "the table is only for the committed slide",
+        `Quick,
+        the_table_is_only_for_the_committed_slide,
       ),
     ],
   ),
@@ -263,6 +364,11 @@ let tests = [
         "value read back matches the event",
         `Quick,
         value_read_back_matches_the_event,
+      ),
+      test_case(
+        "a slide that is no theme keeps the cached one",
+        `Quick,
+        a_non_theme_keeps_the_cached_theme,
       ),
     ],
   ),

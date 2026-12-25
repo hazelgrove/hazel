@@ -105,7 +105,7 @@ let roundtrips = (seg: Segment.t): bool => {
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
     Segment.deep_tile_complete(result.completed_seg)
-    && print_g(seg) == print_g(seg2)
+    && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
     /* surface the state for shrinking/debugging */
@@ -115,7 +115,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ "\"";
     let why =
       (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
-      ++ (print_g(seg) == print_g(seg2) ? "" : " TEXT")
+      ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
       );
@@ -126,16 +126,102 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
+/* Edits around labels, from programs that have some: what comes before and
+   after a label is typed and deleted, and parts are selected and wrapped. */
+let label_programs = [|
+  "(a=1, b=2)",
+  "e.a",
+  "f(a=x).b",
+  "a=1",
+  "let t : T.a = ? in t",
+  "let (a=x, b=y) : (a=Int, b=T) = e in x",
+  "case x | (a=y) => y | A => 1 end",
+  "{ let a = 1; .b }",
+  "let t : { let a : (b=Int); type T = (c=Int) } = ? in t",
+  "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
+|];
+/* Those that make or unmake a label come often. */
+let label_chars =
+  Array.of_list(
+    List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
+    @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
+  );
+let label_edit = (n: int): list(Action.t) => {
+  let k = n / 14;
+  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+  switch (n mod 14) {
+  | 0
+  | 1
+  | 2
+  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
+  | 4 => [Insert(" ")]
+  | 5
+  | 6 => [Move(Local(d, ByToken))]
+  | 7 => [Move(Local(d, ByChar))]
+  | 8 => [Select(Resize(Local(d, ByToken)))]
+  | 9
+  | 10
+  | 11
+  | 12 =>
+    let opener = List.nth_exn(["(", "{", "["], k / 2 mod 3);
+    [Select(Resize(Local(d, ByToken))), Insert(opener)];
+  | _ => [Destruct(Local(d, ByChar))]
+  };
+};
+let fuzz_labels =
+  QCheck.Test.make(
+    ~name="editor-action fuzz: a tile molded as a label is read as one",
+    ~count=800,
+    /* the program, how many tokens from its end the caret starts, and edits */
+    QCheck.(
+      triple(
+        int_bound(Array.length(label_programs) - 1),
+        int_bound(24),
+        list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      )
+    ),
+    ((start, left, ns)) => {
+      let actions =
+        List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
+        @ List.concat_map(ns, ~f=label_edit);
+      let z =
+        Option.value_exn(Parser.to_zipper(~root=Exp, label_programs[start]));
+      let final = List.fold_left(~f=apply, ~init=z, actions);
+      /* After an unmatched closing delimiter the zipper takes a parent's sort
+         from what is before it, and a program molded as a whole does not:
+         `1 : ?)(e.b)` is a call there. */
+      let has_unmatched_closer =
+        EditingPrelude.find_tiles(
+          t => !List.mem(t.shards, 0, ~equal=Int.equal),
+          Zipper.zip(final),
+        )
+        |> (closers => !List.is_empty(closers));
+      switch (
+        has_unmatched_closer ? [] : EditingPrelude.misread_label_tiles(final)
+      ) {
+      | [] => true
+      | tiles =>
+        QCheck.Test.fail_reportf(
+          "%s, after %s: `%s` has %s",
+          label_programs[start],
+          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          EditingPrelude.print_seg(Zipper.zip(final)),
+          String.concat(~sep="; ", tiles),
+        )
+      };
+    },
+  );
+
 let fuzz_roundtrip =
   QCheck.Test.make(
     ~name="editor-action fuzz: completion roundtrip on reachable states",
     ~count=40,
-    QCheck.(list_of_size(Gen.int_range(10, 60), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 60), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(
-          (z, n) => apply(z, action_of(n)),
-          Zipper.init(),
+          ~f=(z, n) => apply(z, action_of(n)),
+          ~init=Zipper.init(),
           ns,
         );
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
@@ -149,10 +235,9 @@ let fuzz_roundtrip =
    shrunk int list instead. */
 let type_string = (s: string): Zipper.t =>
   s
-  |> String.to_seq
-  |> List.of_seq
-  |> List.map(c => Action.Insert(String.make(1, c)))
-  |> List.fold_left(apply, Zipper.init());
+  |> String.to_list
+  |> List.map(~f=c => Action.Insert(String.make(1, c)))
+  |> List.fold_left(~f=apply, ~init=Zipper.init());
 
 /* The property runs un-gated; suite runs are seeded (run_node.sh
    defaults QCHECK_SEED) so only explicit seed sweeps hunt new
@@ -164,7 +249,14 @@ let type_string = (s: string): Zipper.t =>
      (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute. */
+     piece-level diff needed to attribute.
+   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
+   are caret moves):
+   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
+   - 108: `:? ?(>` loses `(`.
+   - 110: `:[|l[` loses `|`.
+   - 116: `:1()l` loses `()`.
+   - 123: `:]` <- `[>` prints the same text with a different structure. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -189,6 +281,8 @@ let typed_regressions = (
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
+    typed_case("infix op left of a lone =", "?+?=?"),
+    typed_case("orphan closer left of a lone =", "?]=?"),
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
@@ -197,26 +291,33 @@ let typed_regressions = (
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
     typed_case("prefix witness: e completes to else", "if true then 1 e 2"),
+    /* An expression where a type or pattern belongs is kept whole inside a
+       hole; the spaces around it must be recorded once, not on both (#3354) */
+    typed_case("projected string at typ", "1 : ^^text(\"a\")"),
+    typed_case("projected number at typ, spaced", "1 : [ ^^fold(2) ]"),
+    typed_case("projected sum at pat", "fun ^^fold(1 + 2) -> 3"),
+    typed_case("if at typ", "1 : if a then b else c"),
+    typed_case("case at typ", "1 : case x | y => z end"),
+    typed_case("if at pat", "fun if a then b else c -> 1"),
   ],
 );
 
-/* Replayed action sequences for shrunk counterexamples that pure
-   typing cannot reproduce. */
-let replay_case = (name, ns) =>
+/* Action sequences for shrunk counterexamples that pure typing cannot
+   reproduce. */
+let actions_case = (name, actions: list(Action.t)) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
-      let z =
-        List.fold_left(
-          (z, n) => apply(z, action_of(n)),
-          Zipper.init(),
-          ns,
-        );
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
+
+/* The same, from the int list the fuzzer reports. */
+let replay_case = (name, ns) =>
+  actions_case(name, List.map(~f=action_of, ns));
 
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
@@ -239,6 +340,38 @@ let replay_regressions = (
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
     ),
+    /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
+       newline turns the string into a text projector, leaving
+       `?: ^^text("ll\n")`: a string where the type belongs. */
+    actions_case(
+      "newline in a string at typ",
+      [
+        Insert(":"),
+        Insert(" "),
+        Insert("\""),
+        Insert("l"),
+        Insert("l"),
+        Insert("\n"),
+        Insert("l"),
+        Destruct(Local(Left, ByChar)),
+      ],
+    ),
+    /* The other way around: deleting the `:` leaves a projected type, with
+       spaces around it, where an expression belongs. */
+    actions_case(
+      "projected type at exp",
+      List.map(
+        ~f=c => Action.Insert(String.make(1, c)),
+        String.to_list(": ^^fold(Int -> Int) "),
+      )
+      @ [
+        /* past the space, the projector and the other space */
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Destruct(Local(Left, ByChar)),
+      ],
+    ),
   ],
 );
 
@@ -247,6 +380,9 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Fuzz",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip)],
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip),
+      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
+    ],
   ),
 ];

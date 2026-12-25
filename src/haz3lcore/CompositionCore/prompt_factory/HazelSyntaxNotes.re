@@ -204,6 +204,7 @@ let self = [
   "## Typed Holes",
   "",
   "The `?` symbol is a typed hole — a placeholder for missing code.",
+  "The `⧖` symbol is an operator hole: a missing operator between two operands, as in `1 ⧖ 2`.",
   "Programs with holes still typecheck, evaluate, and provide meaningful feedback.",
   "Use holes as scaffolding when building programs incrementally.",
   "",

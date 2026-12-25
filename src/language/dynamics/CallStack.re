@@ -8,25 +8,26 @@ open Util;
  * Closure at evaluation time. Enables jump-to-definition even when app_id
  * comes from built-in internal code (not in user's info_map).
  * The name and fn_def_id fields are purely informational; equality compares only id. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type frame = {
   id: Id.t,
   name: option(string),
   fn_def_id: option(Id.t),
 };
 
-let equal_frame = (a: frame, b: frame): bool => a.id == b.id;
+let equal_frame = (a: frame, b: frame): bool => Id.equal(a.id, b.id);
 
 /* Call context represented as a list of stack frames.
  * The head is the most recent (innermost) call. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = list(frame);
 
 let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
 
 /* Project a call stack to ids. Prefer `equal` for equality checks; this is
  * for suffix/prefix comparisons that need a bare id list. */
-let ids_of_stack = (cs: t): list(Id.t) => List.map((f: frame) => f.id, cs);
+let ids_of_stack = (cs: t): list(Id.t) =>
+  List.map(~f=(f: frame) => f.id, cs);
 
 /* Prepend an application as a nameless frame — used for perspective
  * extension / pinning when looking at a call without having entered it. */
@@ -41,7 +42,7 @@ let extend = (app_id: Id.t, stack: t): t => [
 
 /* Conceptually belongs to Sample.re, but lives here because Sample
  * depends on CallStack and observation events need it here. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type elided_value =
   | Opaque
   | Val(DHExp.t);

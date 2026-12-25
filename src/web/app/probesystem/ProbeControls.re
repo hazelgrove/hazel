@@ -4,6 +4,7 @@ open Util.WebUtil;
 open Haz3lcore;
 
 /* Controls and reference entries shared by the probe sidebar and tutorials. */
+[@deriving eq]
 type feature =
   /* toggles */
   | AutoProbe
@@ -30,10 +31,10 @@ type feature =
   /* color legend panel */
   | Legend;
 
-let mem = (flags: list(feature), f: feature) => List.mem(f, flags);
+let mem = (flags: list(feature), f: feature) =>
+  List.mem(flags, f, ~equal=equal_feature);
 
-let kbd = (shortcut: string) =>
-  span(~attrs=[clss(["kbd-badge"])], [text(shortcut)]);
+let kbd = (shortcut: string) => span_c("kbd-badge", [text(shortcut)]);
 
 let arrow_icon =
     (
@@ -59,8 +60,10 @@ let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
   let segment = (label, mode: AutoProbe.t) =>
     div(
       ~attrs=[
-        clss(["segment"] @ (mode == mode_now ? ["active"] : [])),
-        Attr.on_pointerdown(_ =>
+        clss(
+          ["segment"] @ (AutoProbe.equal(mode, mode_now) ? ["active"] : []),
+        ),
+        Attr.on_pointerdown_js_of_ocaml(_ =>
           globals.inject_global(Set(SetAutoprobe(mode)))
         ),
       ],
@@ -69,21 +72,18 @@ let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
   div(
     ~attrs=[clss(["toggle-group"] @ (is_new ? ["qr-new"] : []))],
     [
-      div(
-        ~attrs=[clss(["toggle-label"])],
-        [
-          text("Auto Probe"),
-          kbd(Util.Os.is_mac^ ? {js|⌘P|js} : "Ctrl+P"),
-        ],
+      div_c(
+        "toggle-label",
+        [text("Auto Probe"), kbd(Util.Os.is_mac^ ? {js|⌘P|js} : "Ctrl+P")],
       ),
-      div(
-        ~attrs=[clss(["segmented-control"])],
-        /* Caret (follow-the-cursor) mode still exists in the logic but is
-         * hidden from the toggle for now. */
+      /* Caret (follow-the-cursor) mode still exists in the logic but is
+       * hidden from the toggle for now. */
+      div_c(
+        "segmented-control",
         [segment("Off", Off), segment("All", All)],
       ),
-      div(
-        ~attrs=[clss(["legend-tooltip"])],
+      div_c(
+        "legend-tooltip",
         [text("Off, or probe the whole program (All).")],
       ),
     ],
@@ -91,23 +91,36 @@ let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
 };
 
 let samples_toggle = (~explain_this_inject, ~is_new: bool) => {
-  let is_single = ProbeProj.Settings.s^.window == Single;
-  let segment = (label, active) =>
+  /* Each segment sets its mode, like Auto Probe's: a toggle flipped the
+     mode on a click of the segment already active */
+  let segment = (label, mode: Language.Sample.Window.mode) => {
+    let active =
+      switch (ProbeProj.Settings.s^.window, mode) {
+      | (Single, Single)
+      | (Many, Many) => true
+      | (Single, Many)
+      | (Many, Single) => false
+      };
     div(
       ~attrs=[
         clss(["segment"] @ (active ? ["active"] : [])),
-        Attr.on_pointerdown(_ => {
-          ProbeProj.Settings.go(ToggleWindow);
-          explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-        }),
+        Attr.on_pointerdown_js_of_ocaml(_ =>
+          if (active) {
+            Effect.Ignore;
+          } else {
+            ProbeProj.Settings.go(SetWindow(mode));
+            explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
+          }
+        ),
       ],
       [text(label)],
     );
+  };
   div(
     ~attrs=[clss(["toggle-group"] @ (is_new ? ["qr-new"] : []))],
     [
-      div(
-        ~attrs=[clss(["toggle-label"])],
+      div_c(
+        "toggle-label",
         [
           text("Samples"),
           span(
@@ -118,10 +131,10 @@ let samples_toggle = (~explain_this_inject, ~is_new: bool) => {
       ),
       div(
         ~attrs=[clss(["segmented-control"])],
-        [segment("One", is_single), segment("Many", !is_single)],
+        [segment("One", Single), segment("Many", Many)],
       ),
-      div(
-        ~attrs=[clss(["legend-tooltip"])],
+      div_c(
+        "legend-tooltip",
         [text("Show at most one sample per probe, or all at once.")],
       ),
     ],
@@ -164,7 +177,7 @@ let quick_ref_row =
       Node.td(~attrs=[clss(["qr-action"])], [text(action)]),
       Node.td(
         ~attrs=[clss(["qr-how"])],
-        [span(~attrs=[clss(["qr-how-text"])], how)] @ badge_nodes,
+        [span_c("qr-how-text", how)] @ badge_nodes,
       ),
     ],
   );
@@ -295,19 +308,19 @@ let qr_table_rows =
   let meta = Util.Os.is_mac^ ? {js|⌘|js} : "Ctrl+";
   let group = (features: list(feature)) =>
     features
-    |> List.filter(f => mem(flags, f))
-    |> List.filter_map(qr_row(~meta, ~new_flags));
+    |> List.filter(~f=f => mem(flags, f))
+    |> List.filter_map(~f=qr_row(~meta, ~new_flags));
   let groups =
     [
       group([AddProbe, SeeVars, Pin, StepInto]),
       group([NavSamples, NavProbes, Resize]),
       group([ExpandProbe, FocusProbe, FocusEditor]),
     ]
-    |> List.filter(g => g != []);
+    |> List.filter(~f=g => !List.is_empty(g));
   switch (groups) {
   | [] => []
   | [first, ...rest] =>
-    first @ List.concat_map(g => [quick_ref_divider, ...g], rest)
+    first @ List.concat_map(rest, ~f=g => [quick_ref_divider, ...g])
   };
 };
 
@@ -332,16 +345,16 @@ let quick_ref_panel =
     icon(IconEmpty, {js|∅ = never evaluated|js})
     @ icon(IconPinHidden, {js|⍟ = hidden by pin|js})
     @ icon(IconOutsideFocus, {js|⊖ = outside focus|js});
-  rows == [] && icons == []
+  List.is_empty(rows) && List.is_empty(icons)
     ? []
     : [
       div(
         ~attrs=[clss(["quick-ref", "panel"] @ context_clss)],
         [
-          div(~attrs=[clss(["title"])], [text("Quick Reference")]),
+          div_c("title", [text("Quick Reference")]),
           Node.table(~attrs=[clss(["qr-table"])], rows),
         ]
-        @ (icons == [] ? [] : [div(~attrs=[clss(["qr-icons"])], icons)]),
+        @ (List.is_empty(icons) ? [] : [div_c("qr-icons", icons)]),
       ),
     ];
 };

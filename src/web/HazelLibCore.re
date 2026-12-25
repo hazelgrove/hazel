@@ -111,9 +111,7 @@ let rec is_function = (e: Exp.t): bool =>
   | Constructor(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -280,22 +278,22 @@ let number_at = (c: Atom.cls, f: float): option(Exp.t) => {
 /* A labeled tuple of the product ts, in the type's order, each field found
    by its label and read at its type; None if one is missing. */
 let labeled_at =
-    (ts: list(Typ.t), field: string => option('a), at: (Typ.t, 'a) => Exp.t)
+    (
+      ts: list(TupleEntry.t(Typ.t)),
+      field: string => option('a),
+      at: (Typ.t, 'a) => Exp.t,
+    )
     : option(Exp.t) => {
   let fields =
     List.map(
-      (t: Typ.t) =>
-        switch (Typ.term_of(t)) {
-        | TupLabel(l, t) =>
-          switch (Typ.term_of(l)) {
-          | Label(name) =>
-            Option.map(
-              x => Exp.fresh(TupLabel(Exp.fresh(Label(name)), at(t, x))),
-              field(name),
-            )
-          | _ => None
-          }
-        | _ => None
+      (te: TupleEntry.t(Typ.t)) =>
+        switch (TupleEntry.known_label_name(te)) {
+        | Some(name) =>
+          Option.map(
+            x => TupleEntry.labeled(name, at(TupleEntry.value(te), x)),
+            field(name),
+          )
+        | None => None
         },
       ts,
     );
@@ -338,7 +336,8 @@ let type_head = (recs, ty) => {
         switch (scope) {
         | [] => None
         | [(n, binder), ...outer] =>
-          n == name ? resolve(seen, outer, binder) : lookup(outer)
+          TyVar.equal(n, name)
+            ? resolve(seen, outer, binder) : lookup(outer)
         };
       lookup(recs);
     | _ => Some((recs, ty))
@@ -388,7 +387,10 @@ let cached_at = (recs, ty, h, read) => {
     memo(by_type, ty, () => (readings(), lazy(Typ.free_vars(ty))));
   let cache =
     if (recs != []
-        && List.exists(name => List.mem_assoc(name, recs), Lazy.force(free))) {
+        && List.exists(
+             name => List.exists(((n, _)) => TyVar.equal(n, name), recs),
+             Lazy.force(free),
+           )) {
       List.fold_left(
         (cache, (_, binder)) => memo(cache.scopes, binder, readings),
         root,
@@ -423,19 +425,18 @@ and to_js_data = (v: Exp.t): Js.Unsafe.any =>
   | Tuple(xs) =>
     let labeled =
       List.filter_map(
-        (x: Exp.t) =>
-          switch (x.term) {
-          | TupLabel({term: Label(l), _}, v) => Some((l, to_js(v)))
-          | _ => None
+        (x: TupleEntry.t(Exp.t)) =>
+          switch (TupleEntry.known_label_name(x)) {
+          | Some(l) => Some((l, to_js(TupleEntry.value(x))))
+          | None => None
           },
         xs,
       );
     List.length(labeled) == List.length(xs)
-      ? js_object(labeled) : js_array(List.map(to_js, xs));
-  /* a labeled tuple of one field */
-  | TupLabel({term: Label(l), _}, x) => js_object([(l, to_js(x))])
+      ? js_object(labeled)
+      : js_array(List.map(x => to_js(TupleEntry.value(x)), xs));
   | Constructor(name, _) => js_object([("tag", js_string(name))])
-  | Ap(_, {term: Constructor(name, _), _}, arg) =>
+  | Ap(_, { term: Constructor(name, _), _ }, arg) =>
     js_object([("tag", js_string(name)), ("value", to_js(arg))])
   | Parens(e) => to_js(e)
   /* A closure over anything but a function (a form the evaluator could not
@@ -472,19 +473,35 @@ and function_of = (f: Exp.t): Js.Unsafe.any => {
           | Some(ts) when List.length(ts) == List.length(many) =>
             Exp.fresh(
               Tuple(
-                List.map2((t, x) => of_js_at(~recs=[], t, x), ts, many),
+                List.map2(
+                  (te, x) =>
+                    Grammar.Unlabeled(
+                      switch (te) {
+                      | Grammar.Unlabeled(t) => of_js_at(~recs=[], t, x)
+                      | Grammar.Labeled(_, _, _) => of_js(x)
+                      },
+                    ),
+                  ts,
+                  many,
+                ),
               ),
             )
-          | _ => Exp.fresh(Tuple(List.map(of_js, many)))
+          | _ =>
+            Exp.fresh(
+              Tuple(List.map(x => Grammar.Unlabeled(of_js(x)), many)),
+            )
           }
-        | (many, None) => Exp.fresh(Tuple(List.map(of_js, many)))
+        | (many, None) =>
+          Exp.fresh(
+            Tuple(List.map(x => Grammar.Unlabeled(of_js(x)), many)),
+          )
         };
       to_js(apply(f, arg));
     }),
   );
 }
 /* a product type's components, under its parentheses */
-and prod_components = (t: Typ.t): option(list(Typ.t)) =>
+and prod_components = (t: Typ.t): option(list(TupleEntry.t(Typ.t))) =>
   switch (Typ.term_of(t)) {
   | Parens(t) => prod_components(t)
   | Prod(ts) => Some(ts)
@@ -579,11 +596,7 @@ and snapshot = j => {
       | None =>
         Exp.fresh(
           Tuple(
-            List.map(
-              ((k, h)) =>
-                Exp.fresh(TupLabel(Exp.fresh(Label(k)), h.value)),
-              pairs,
-            ),
+            List.map(((k, h)) => TupleEntry.labeled(k, h.value), pairs),
           ),
         )
       };
@@ -605,7 +618,7 @@ and snapshot = j => {
    number for a Float is a Float). Where the type gives nothing to go by
    (?, a type variable, an unproductive recursive type), of_js as before. */
 and of_js_at =
-    (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t =>
+    (~recs: list((TyVar.t, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t =>
   if (is_handle(j)) {
     handle_at(~recs, ty, j);
   } else {
@@ -629,7 +642,21 @@ and js_at = (~recs, term, j): Exp.t => {
     Exp.fresh(ListLit(List.map(x => at(t, x), js_elements(j))))
   | Prod(ts)
       when js_is_array(j) && List.length(js_elements(j)) == List.length(ts) =>
-    Exp.fresh(Tuple(List.map2(at, ts, js_elements(j))))
+    Exp.fresh(
+      Tuple(
+        List.map2(
+          (te, x) =>
+            Grammar.Unlabeled(
+              switch (te) {
+              | Grammar.Unlabeled(t) => at(t, x)
+              | Grammar.Labeled(_, _, _) => of_js(x)
+              },
+            ),
+          ts,
+          js_elements(j),
+        ),
+      ),
+    )
   | Prod(ts) when kind == "object" && !Js.Unsafe.equals(j, Js.null) =>
     /* a labeled tuple, every field there: in the type's order */
     switch (labeled_at(ts, name => present(Js.Unsafe.get(j, name)), at)) {
@@ -672,7 +699,21 @@ and exp_at = (~recs, ty, h) =>
         | (List(t), Elements(xs)) =>
           Exp.fresh(ListLit(List.map(at(t), xs)))
         | (Prod(ts), Elements(xs)) when List.length(ts) == List.length(xs) =>
-          Exp.fresh(Tuple(List.map2(at, ts, xs)))
+          Exp.fresh(
+            Tuple(
+              List.map2(
+                (te, x) =>
+                  Grammar.Unlabeled(
+                    switch (te) {
+                    | Grammar.Unlabeled(t) => at(t, x)
+                    | Grammar.Labeled(_, _, _) => x.value
+                    },
+                  ),
+                ts,
+                xs,
+              ),
+            ),
+          )
         | (Prod(ts), Fields(fields)) =>
           Option.value(
             labeled_at(ts, Hashtbl.find_opt(fields), at),
@@ -680,7 +721,7 @@ and exp_at = (~recs, ty, h) =>
           )
         | (Sum(variants), Fields(fields)) =>
           switch (h.value.term, Hashtbl.find_opt(fields, "value")) {
-          | (Ap(_, {term: Constructor(name, _), _}, _), Some(x)) =>
+          | (Ap(_, { term: Constructor(name, _), _ }, _), Some(x)) =>
             switch (variant_arg(variants, name)) {
             | Some(t) => constructor_of(name, Some(at(t, x)))
             | None => h.value

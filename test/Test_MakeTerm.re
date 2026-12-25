@@ -19,11 +19,96 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
+   Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
+let rule_at_mod = () =>
+  Haz3lcore.Piece.mk_tile(
+    Haz3lcore.Form.classify_label(Haz3lcore.Sort.Mod, ["|", "=>"]),
+    [[Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)]],
+  );
+
+/* That rule tile flanked by operands, as a case's Rul child is. */
+let rule_seg = () => [
+  Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
+  rule_at_mod(),
+  Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
+];
+
 let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
+      /* Text over 100 characters is parsed in pieces split at whitespace; a
+         split must not separate a type's `...` from its operand. */
+      test_case("A long ascription parses as a short one does", `Quick, () =>
+        List.iter(
+          ~f=
+            n => {
+              let text = String.make(n, 'y') ++ " : (a=Int) ... B";
+              exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
+            },
+          List.range(80, 101),
+        )
+      ),
+      /* Test_ParserPieces finds wrong splits, but not that text is split too
+         late or not at all, which is only slow. The bar is the split. */
+      test_case("Where long text is split", `Quick, () =>
+        List.iter(
+          ~f=
+            text => {
+              let print =
+                Haz3lcore.Printer.of_segment(
+                  ~holes="",
+                  ~concave_holes="",
+                  ~refractors=[],
+                );
+              let typed =
+                String.substr_replace_all(text, ~pattern="|", ~with_="");
+              let z =
+                Option.value_exn(
+                  Haz3lcore.Parser.to_zipper(~root=Exp, typed),
+                );
+              check(
+                Alcotest.string,
+                text,
+                text,
+                switch (Haz3lcore.Parser.split_settled(~root=Exp, z)) {
+                | None => print(Haz3lcore.Zipper.unselect_and_zip(z))
+                | Some((settled, z)) =>
+                  print(settled)
+                  ++ "|"
+                  ++ print(Haz3lcore.Zipper.unselect_and_zip(z))
+                },
+              );
+            },
+          [
+            /* after a tile that expects an operand */
+            "let a = 1 in| ",
+            "let a = 1 in # comment #| ",
+            "a + |^^fold(b) ",
+            "^^fold(a) |^^fold(b) ",
+            "a : ^^fold(b) ^^fold(c) ",
+            /* before the last operand */
+            "f (1) |f (1) ",
+            "a; |1 ",
+            "a; |b c ",
+            /* but not before a name that an `=` can still follow, if only at
+               the start of a text would that make it a label */
+            "a; ",
+            "a; b ",
+            "a |b c ",
+            "a; |b + c ",
+            "a, |b ",
+            /* not inside what is not complete, */
+            "a;| (b; c; ",
+            "a;| let b = c; ",
+            /* nor where a type can follow */
+            "a : b c ",
+            "a; |b : (c) ... d ",
+          ],
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
@@ -110,7 +195,7 @@ let tests =
           let_(
             Pat.asc(
               Pat.var("x"),
-              Typ.(parens(prod([tup_label(label("l"), string())]))),
+              Typ.(parens(prod_entries([labeled("l", string())]))),
             ),
             parens(string("a")),
             var("x"),
@@ -122,12 +207,12 @@ let tests =
         exp_check(
           let_(
             Pat.var("x"),
-            parens(tuple([tup_label(label("l"), int(32))])),
+            parens(tuple_entries([labeled("l", int(32))])),
             let_(
               Pat.(
                 asc(
                   var("y"),
-                  Typ.(parens(prod([tup_label(label("l"), int())]))),
+                  Typ.(parens(prod_entries([labeled("l", int())]))),
                 )
               ),
               var("x"),
@@ -141,9 +226,9 @@ let tests =
       test_case("Multiple labels tuple", `Quick, () =>
         exp_check(
           parens(
-            tuple([
-              tup_label(label("l"), int(32)),
-              tup_label(label("l2"), string("")),
+            tuple_entries([
+              labeled("l", int(32)),
+              labeled("l2", string("")),
             ]),
           ),
           {|(l=32, l2="")|},
@@ -157,18 +242,18 @@ let tests =
                 var("x"),
                 Typ.(
                   parens(
-                    prod([
-                      tup_label(label("l"), int()),
-                      tup_label(label("l2"), string()),
+                    prod_entries([
+                      labeled("l", int()),
+                      labeled("l2", string()),
                     ]),
                   )
                 ),
               )
             ),
             parens(
-              tuple([
-                tup_label(label("l"), int(32)),
-                tup_label(label("l2"), string("")),
+              tuple_entries([
+                labeled("l", int(32)),
+                labeled("l2", string("")),
               ]),
             ),
             var("x"),
@@ -178,36 +263,33 @@ let tests =
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple([tup_label(label("l"), int(32))]), int(1)]),
+          list_lit([tuple_entries([labeled("l", int(32))]), int(1)]),
           {|[l=32, 1]|},
         )
       }),
       test_case("Malformed label in singleton tuple", `Quick, () =>
         exp_check(
-          parens(tuple([tup_label(multi_hole([Exp(int(1))]), int(3))])),
+          parens(tuple_entries([labeled'(Label.invalid("1"), int(3))])),
           "(1=3)",
         )
       ),
       test_case("Quoted label in tuple", `Quick, () =>
-        exp_check(tuple([tup_label(label("a"), int(3))]), "(`a`=3)")
+        exp_check(tuple_entries([labeled("a", int(3))]), "(`a`=3)")
       ),
       test_case("Quoted label in projection", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "?.`a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "?.`a`")
       ),
       test_case(
         "Quoted label with non-alpha characters",
         `Quick,
         () => {
-          exp_check(dot(empty_hole(), label("a-b_c")), "?.`a-b_c`");
+          exp_check(dot(empty_hole(), Label.label("a-b_c")), "?.`a-b_c`");
           exp_check(
-            tuple([
-              tup_label(label(" "), int(1)),
-              tup_label(label(""), int(2)),
-            ]),
+            tuple_entries([labeled(" ", int(1)), labeled("", int(2))]),
             "(` `=1, ``=2)",
           );
           exp_check(
-            tuple([tup_label(label("multi word label"), int(1))]),
+            tuple_entries([labeled("multi word label", int(1))]),
             "(`multi word label`=1)",
           );
         },
@@ -225,7 +307,7 @@ let tests =
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
           fn(
-            Pat.(tuple([tup_label(label("a"), empty_hole())])),
+            Pat.(tuple_entries([labeled("a", empty_hole())])),
             empty_hole(),
             None,
             None,
@@ -237,14 +319,14 @@ let tests =
         exp_check(
           ty_alias(
             TPat.var("t"),
-            Typ.(prod([tup_label(label("a"), Typ.int())])),
+            Typ.(prod_entries([labeled("a", Typ.int())])),
             empty_hole(),
           ),
           {|type t = (`a`=Int) in ?|},
         )
       ),
       test_case("Dot projection with Quoted label", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "? . `a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "? . `a`")
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
@@ -254,7 +336,7 @@ let tests =
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label("l"), list_lit([])]),
+            tuple([label_lit("l"), list_lit([])]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -274,11 +356,8 @@ let tests =
             empty_hole(),
             Typ.(
               prod_extension(
-                prod([tup_label(label("a"), int()), string()]),
-                prod([
-                  tup_label(label("b"), int()),
-                  tup_label(label("c"), float()),
-                ]),
+                prod_entries([labeled("a", int()), Unlabeled(string())]),
+                prod_entries([labeled("b", int()), labeled("c", float())]),
               )
             ),
           ),
@@ -287,16 +366,16 @@ let tests =
       ),
       test_case("Singleton unlabeled tuple", `Quick, () =>
         exp_check(
-          tuple([tup_label(explicit_non_label(), int(1))]),
+          tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
           "(_ = 1)",
         )
       ),
       test_case("Multiple unlabeled tuple entries", `Quick, () =>
         exp_check(
-          tuple([
-            tup_label(explicit_non_label(), int(1)),
-            tup_label(explicit_non_label(), int(2)),
-            tup_label(explicit_non_label(), int(3)),
+          tuple_entries([
+            labeled'(Label.explicit_non_label(), int(1)),
+            labeled'(Label.explicit_non_label(), int(2)),
+            labeled'(Label.explicit_non_label(), int(3)),
           ]),
           "(_ = 1, _ = 2, _ = 3)",
         )
@@ -305,7 +384,9 @@ let tests =
         exp_check(
           asc(
             empty_hole(),
-            Typ.(prod([tup_label(explicit_non_label(), int())])),
+            Typ.(
+              prod_entries([labeled'(Label.explicit_non_label(), int())])
+            ),
           ),
           "? : (_=Int)",
         )
@@ -313,8 +394,12 @@ let tests =
       test_case("Explicit unlabeled in pattern", `Quick, () =>
         exp_check(
           let_(
-            Pat.(tuple([tup_label(explicit_non_label(), var("x"))])),
-            tuple([tup_label(explicit_non_label(), int(1))]),
+            Pat.(
+              tuple_entries([
+                labeled'(Label.explicit_non_label(), var("x")),
+              ])
+            ),
+            tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
             var("x"),
           ),
           {|let (_=x) = (_=1) in x|},
@@ -328,6 +413,16 @@ let tests =
         exp_check(
           module_([Mod.mod_let(Pat.var("x"), int(1))]),
           {|{ let x = 1 }|},
+        )
+      ),
+      /* The right side of a `.` is a label, not an expression. */
+      test_case("Module with a projection as its last member", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_exp(dot(var("x"), Label.label("a"))),
+          ]),
+          {|{ let x = 1; x.a }|},
         )
       ),
       test_case("Module with multiple bindings", `Quick, () =>
@@ -350,7 +445,10 @@ let tests =
       ),
       test_case("Module dot access", `Quick, () =>
         exp_check(
-          dot(module_([Mod.mod_let(Pat.var("x"), int(1))]), label("x")),
+          dot(
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            Label.label("x"),
+          ),
           {|{ let x = 1 }.x|},
         )
       ),
@@ -373,7 +471,7 @@ let tests =
           module_exp(
             MPat.var("M"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(constructor("M", None), label("x")),
+            dot(constructor("M", None), Label.label("x")),
           ),
           {|module M = { let x = 1 } in M.x|},
         )
@@ -383,13 +481,45 @@ let tests =
           module_exp(
             MPat.var("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(var("m"), label("x")),
+            dot(var("m"), Label.label("x")),
           ),
           {|module m = { let x = 1 } in m.x|},
         )
       ),
       test_case("Module with bare expression", `Quick, () =>
         exp_check(module_([Mod.mod_exp(int(42))]), {|{ 42 }|})
+      ),
+      /* Regression: the semantic term was keyed on the whole zipper, caret
+       * included, so Tutorial mode, which restitches its program on every
+       * calculate, reparsed it on every caret move. */
+      test_case("Semantic term survives a caret move", `Quick, () =>
+        switch (Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + 2")) {
+        | None => Alcotest.fail("failed to parse")
+        | Some(z) =>
+          let moved =
+            switch (Haz3lcore.Zipper.move(Util.Direction.Left, z)) {
+            | Some(z) => z
+            | None =>
+              Option.value_exn(
+                Haz3lcore.Zipper.move(Util.Direction.Right, z),
+              )
+            };
+          check(
+            Alcotest.bool,
+            "the caret moved",
+            false,
+            Haz3lcore.Zipper.equal(moved, z),
+          );
+          check(
+            Alcotest.bool,
+            "the moved zipper reuses the term",
+            true,
+            phys_equal(
+              Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp),
+              Haz3lcore.MakeTerm.from_zip_for_sem(moved, ~root=Exp),
+            ),
+          );
+        }
       ),
       /* Regression: parenthesizing a grout-rooted segment classifies the
        * paren tile at Sort.Any, which used to derive an op(Any, []) mold
@@ -404,6 +534,295 @@ let tests =
           let _ = Haz3lcore.Segment.remold(wrapped, Haz3lcore.Sort.Exp);
           let _ = Haz3lcore.MakeTerm.go(wrapped);
           ();
+        },
+      ),
+      /* The converse of the two tests around it: the memo key must not be so
+       * coarse that an edit, or a different ~root, returns a stale term. */
+      test_case("Semantic term follows the source", `Quick, () =>
+        switch (
+          Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + 2"),
+          Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + 3"),
+        ) {
+        | (Some(z), Some(edited)) =>
+          check(
+            Alcotest.bool,
+            "an edited source gives a different term",
+            false,
+            phys_equal(
+              Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp),
+              Haz3lcore.MakeTerm.from_zip_for_sem(edited, ~root=Exp),
+            ),
+          );
+          check(
+            exp_typ,
+            "a different root still returns an equal term",
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Any).term,
+          );
+        | _ => Alcotest.fail("failed to parse")
+        }
+      ),
+      /* Regression: the memo was keyed on the zipper alone, so it cached
+       * a partial application and every call reran completion and
+       * MakeTerm (Tutorial stitches the program on every calculate). */
+      test_case("Semantic term memoized per zipper", `Quick, () =>
+        switch (Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + ")) {
+        | None => Alcotest.fail("failed to parse")
+        | Some(z) =>
+          check(
+            Alcotest.bool,
+            "a repeat call returns the same term",
+            true,
+            phys_equal(
+              Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp),
+              Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp),
+            ),
+          )
+        }
+      ),
+      /* Regression: a `case`…`end` or `|`…`=>` asked for at a sort with
+       * no row of its own (Mod — an agent-inserted module member parsed
+       * at Mod root) classifies as (Compound(fam), Sort.Any). Both
+       * tiles have children, so deriving a childless operand mold for
+       * them ran Skel.split_kids and MakeTerm's tile kids past the
+       * mold's `in_`, and made Segment.remold_tile raise
+       * Invalid_argument("List.nth_exn ...") (formerly Failure("nth")). */
+      test_case(
+        "Case rule tile at a sort with no rule row",
+        `Quick,
+        () => {
+          let case_ =
+            Haz3lcore.Piece.mk_tile(
+              Haz3lcore.Form.classify_label(
+                Haz3lcore.Sort.Mod,
+                ["case", "end"],
+              ),
+              [rule_seg()],
+            );
+          let _ = Haz3lcore.MakeTerm.go([case_]);
+          ();
+        },
+      ),
+      test_case(
+        "Remold a rule tile at a sort with no rule row",
+        `Quick,
+        () => {
+          let _ =
+            Haz3lcore.Segment.remold([rule_at_mod()], Haz3lcore.Sort.Rul);
+          ();
+        },
+      ),
+      /* Regressions (text-parse path, as the CLI takes it): a rule's
+       * `|` landing at a sort with no rule row used to crash on the
+       * childless mold. Each parses without raising. */
+      test_case(
+        "Text parse: rule inside an if-without-else then-branch",
+        `Quick,
+        () => {
+          let e = parse_exp("case 1 | 1 => if true then 2  3 | _ => 4 end");
+          check(
+            Alcotest.bool,
+            "parsed a case",
+            true,
+            String.is_substring(Language.Exp.show(e), ~substring="Match"),
+          );
+        },
+      ),
+      test_case(
+        "Text parse: case with rules inside a fun pattern",
+        `Quick,
+        () => {
+          let _ = parse_exp("let f = fun (case 1 | 2 => 3 end) -> 1 in f");
+          ();
+        },
+      ),
+      test_case(
+        "Text parse: `case fun in | x => 1 end`",
+        `Quick,
+        () => {
+          let e = parse_exp("case fun in | x => 1 end");
+          check(
+            Alcotest.bool,
+            "parsed a case",
+            true,
+            String.is_substring(Language.Exp.show(e), ~substring="Match"),
+          );
+        },
+      ),
+      /* Regressions (2622/F15): If and Let declare Drv(Exp) before Exp in
+       * Form.rows_of. When an `if` or `let` is classified at a non-Exp sort
+       * (e.g. Rul after `case`, or Pat/Mod), classify_label stamps Sort.Any
+       * and its fallback mold must still be the non-Drv Exp mold so its
+       * children don't get typed or remolded at Drv sorts (where
+       * same_label_rank ranks Ap ahead of Parens, mangling nested parens,
+       * applications, and list literals). */
+      test_case(
+        "Misplaced if and let tiles keep non-Drv Exp molds and children",
+        `Quick,
+        () => {
+          let rec collect_tiles =
+                  (seg: Haz3lcore.Segment.t): list(Haz3lcore.Tile.t) =>
+            List.concat_map(
+              seg,
+              ~f=
+                fun
+                | Haz3lcore.Piece.Tile(t) => [
+                    t,
+                    ...List.concat_map(t.children, ~f=collect_tiles),
+                  ]
+                | Haz3lcore.Piece.Projector(p) => collect_tiles([p.syntax])
+                | Haz3lcore.Piece.Grout(_)
+                | Haz3lcore.Piece.Secondary(_) => [],
+            );
+          /* Direct classify_label at non-Exp sorts: stored sort is Any,
+             mold must be Exp ([Exp, Exp] / [Pat, Exp]), never Drv(Exp). */
+          let mk_misplaced = (sort, label, kids) =>
+            Haz3lcore.Piece.mk_tile(
+              Haz3lcore.Form.classify_label(sort, label),
+              kids,
+            );
+          let convex = [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
+          let check_misplaced_tile =
+              (name, sort, label, expected_out, expected_in) => {
+            let kids = List.init(List.length(label) - 1, ~f=_ => convex);
+            let piece = mk_misplaced(sort, label, kids);
+            switch (piece) {
+            | Haz3lcore.Piece.Tile(t) =>
+              check(
+                Alcotest.bool,
+                name ++ ": stored sort is Any",
+                true,
+                Haz3lcore.Sort.equal(t.sort, Haz3lcore.Sort.Any),
+              );
+              let mold = Haz3lcore.Tile.mold(t);
+              check(
+                Alcotest.bool,
+                name ++ ": mold.out is non-Drv expected sort",
+                true,
+                Haz3lcore.Sort.equal(mold.out, expected_out),
+              );
+              check(
+                Alcotest.bool,
+                name ++ ": mold.in_ matches non-Drv child sorts",
+                true,
+                List.equal(Haz3lcore.Sort.equal, mold.in_, expected_in),
+              );
+            | Haz3lcore.Piece.Grout(_)
+            | Haz3lcore.Piece.Secondary(_)
+            | Haz3lcore.Piece.Projector(_) =>
+              Alcotest.fail(name ++ ": expected Tile")
+            };
+            let remolded =
+              Haz3lcore.Segment.remold([piece], sort)
+              |> Haz3lcore.Segment.regrout(
+                   Haz3lcore.Nib.Shape.(concave(), concave()),
+                 );
+            let _ = Haz3lcore.MakeTerm.go(remolded);
+            List.iter(collect_tiles(remolded), ~f=(t: Haz3lcore.Tile.t) =>
+              check(
+                Alcotest.bool,
+                name ++ ": remolded tile stays non-Drv",
+                false,
+                Haz3lcore.Sort.is_drv(Haz3lcore.Tile.mold(t).out),
+              )
+            );
+          };
+          check_misplaced_tile(
+            "If at Pat",
+            Haz3lcore.Sort.Pat,
+            ["if", "then", "else"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Exp, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "If at Mod",
+            Haz3lcore.Sort.Mod,
+            ["if", "then", "else"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Exp, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "Let at Pat",
+            Haz3lcore.Sort.Pat,
+            ["let", "=", "in"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Pat, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "Let at Mod",
+            Haz3lcore.Sort.Mod,
+            ["let", "=", "in"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Pat, Haz3lcore.Sort.Exp],
+          );
+          /* Typing path: after `case`, Relatives.sort is Rul, so `if` and
+             `let` initially classify as (Compound(If/Let), Sort.Any) while
+             their children are typed. */
+          let check_case_scrutinee = (src: string) => {
+            let seg =
+              switch (Haz3lcore.Parser.to_segment(~root=Exp, src)) {
+              | Some(seg) => seg
+              | None => Alcotest.fail("Failed to parse segment: " ++ src)
+              };
+            let tiles = collect_tiles(seg);
+            List.iter(tiles, ~f=(t: Haz3lcore.Tile.t) =>
+              check(
+                Alcotest.bool,
+                src
+                ++ " tile "
+                ++ String.concat(~sep=" ", Haz3lcore.Tile.label(t))
+                ++ " stays non-Drv",
+                false,
+                Haz3lcore.Sort.is_drv(Haz3lcore.Tile.mold(t).out),
+              )
+            );
+            let _ = Haz3lcore.MakeTerm.go(seg);
+            tiles;
+          };
+          let tiles_if_let =
+            check_case_scrutinee(
+              "case if true then (let y = 1 in y) else 2 end",
+            );
+          check(
+            Alcotest.bool,
+            "nested (let y = 1 in y) stays Parens at Exp, not Drv Ap",
+            true,
+            List.exists(tiles_if_let, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(Parens))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
+          let tiles_let_list =
+            check_case_scrutinee("case let x = [1, 2] in x end");
+          check(
+            Alcotest.bool,
+            "list literal inside let stays Exp ListLit",
+            true,
+            List.exists(tiles_let_list, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(ListLit))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
+          let tiles_if_ap =
+            check_case_scrutinee("case if true then f(1) else 2 end");
+          check(
+            Alcotest.bool,
+            "f(1) inside if stays Exp Ap",
+            true,
+            List.exists(tiles_if_ap, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(Ap))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
         },
       ),
     ],

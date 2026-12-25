@@ -35,11 +35,15 @@ let qcheck_explainthis_does_not_crash =
     | exception _ => true
     | info_map =>
       Id.Map.iter(
-        (_id, info: Info.t) => {
-          let _ = ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
+        info_map,
+        ~f=(info: Info.t) => {
+          let _ =
+            ET.color_map_of(
+              ~globals,
+              ET.decide(~docs, ~indicated=None, Some(info)),
+            );
           ();
         },
-        info_map,
       );
       true;
     }
@@ -55,13 +59,11 @@ let unop_label = (program: string): option(string) => {
     | None => Alcotest.fail("Failed to parse expression: " ++ program)
     };
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (acc, Info.cls_of(info)) {
-      | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
-      | _ => acc
-      },
-    statics(exp),
-    None,
+    statics(exp), ~init=None, ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (acc, Info.cls_of(info)) {
+    | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
+    | _ => acc
+    }
   );
 };
 
@@ -106,19 +108,17 @@ let print_any = (any: Any.t): string =>
   };
 
 let canonical_id = (info_map, id: Id.t): string =>
-  switch (Id.Map.find_opt(id, info_map)) {
+  switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
-    switch (Info.any_of(info)) {
-    | Some(any) => print_any(any)
-    | None => "<secondary>"
-    }
+    Info.any_of(info)
+    |> Option.value_map(~default="<secondary>", ~f=print_any)
   | None => "<unmapped>"
   };
 
 /* Only a `Doc` decision names a group and a form; prose and derivation terms
    carry no colorings to characterize. */
 let doc_of = (~docs, info: Info.t): option(ET.doc) =>
-  switch (ET.decide(~docs, Some(info))) {
+  switch (ET.decide(~docs, ~indicated=None, Some(info))) {
   | ET.Doc(d) => Some(d)
   | ET.NoDoc
   | ET.Prose(_)
@@ -129,9 +129,9 @@ let doc_of = (~docs, info: Info.t): option(ET.doc) =>
 let render_doc = (info_map, d: ET.doc): string => {
   let colorings =
     d.colorings
-    |> List.map(((_sf_id, code_id)) => canonical_id(info_map, code_id))
-    |> List.sort(String.compare)
-    |> String.concat(",");
+    |> List.map(~f=((_sf_id, code_id)) => canonical_id(info_map, code_id))
+    |> List.sort(~compare=String.compare)
+    |> String.concat(~sep=",");
   Web.ExplainThisForm.show_form_id(d.form.id)
   ++ " colorings=["
   ++ colorings
@@ -148,7 +148,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
   | None => []
   | Some(d) =>
     d.group.forms
-    |> List.filter_map((form: Web.ExplainThisForm.form) => {
+    |> List.filter_map(~f=(form: Web.ExplainThisForm.form) => {
          let docs': Web.ExplainThisModel.t = {
            ...Web.ExplainThisModel.init,
            groups: [
@@ -165,7 +165,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
 let fingerprint_of_info = (info_map, info: Info.t): list(string) =>
   switch (swept_docs(info)) {
   | [] => ["(no group doc)"]
-  | ds => List.map(render_doc(info_map), ds)
+  | ds => List.map(~f=render_doc(info_map), ds)
   };
 
 let info_map_of = (src: string) =>
@@ -177,22 +177,20 @@ let info_map_of = (src: string) =>
 let doc_fingerprint = (src: string): string => {
   let info_map = info_map_of(src);
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (Info.any_of(info)) {
-      | None => acc /* Secondary — no doc */
-      | Some(any) =>
-        let cursor = print_any(any);
-        List.map(
-          l => cursor ++ " => " ++ l,
-          fingerprint_of_info(info_map, info),
-        )
-        @ acc;
-      },
-    info_map,
-    [],
+    info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (Info.any_of(info)) {
+    | None => acc /* Secondary — no doc */
+    | Some(any) =>
+      let cursor = print_any(any);
+      List.map(
+        ~f=l => cursor ++ " => " ++ l,
+        fingerprint_of_info(info_map, info),
+      )
+      @ acc;
+    }
   )
-  |> List.sort_uniq(String.compare)
-  |> String.concat("\n");
+  |> List.dedup_and_sort(~compare=Poly.compare)
+  |> String.concat(~sep="\n");
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
@@ -241,6 +239,8 @@ let corpus = [
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
   ("dot", "(x=1, y=2).x"),
+  ("tuple4-exp", "(1, 2, 3, 4)"),
+  ("tuple4-pat", "let (a, b, c, d) = ? in a"),
   ("tyalias", "type T = Int in 1"),
   /* The list *expression* forms. Without these the pattern-side cons docs are
      covered but the expression-side ones are not, so a coloring pointing at the
@@ -474,11 +474,10 @@ x:(a) => TypAnnPat colorings=[a,x]|},
   ),
   (
     "fun-tuplabel",
-    {|(x=y) => TuplePat colorings=[]
-`x` => Label colorings=[]
+    {|(x=y) => LabeledPat colorings=[x,y]
 fun (x=y) -> y => (FunctionExp Base) colorings=[(x=y),y]
-fun (x=y) -> y => (FunctionExp TupLabel) colorings=[`x`,y,y]
-x=y => LabeledPat colorings=[`x`,y]
+fun (x=y) -> y => (FunctionExp TupLabel) colorings=[x,y,y]
+x => Label colorings=[]
 y => VarExp colorings=[]
 y => VarPat colorings=[]|},
   ),
@@ -540,22 +539,39 @@ y => VarPat colorings=[]|},
   ),
   (
     "tuplabel-exp",
-    {|(x=1) => TupleExp colorings=[]
+    {|(x=1) => LabeledExp colorings=[1,x]
 1 => IntExp colorings=[]
-`x` => Label colorings=[]
-x=1 => LabeledExp colorings=[1,`x`]|},
+x => Label colorings=[]|},
   ),
   (
     "dot",
-    {|(x=1, y=2) => Tuple2Exp colorings=[x=1,y=2]
+    {|(x=1, y=2) => Tuple2Exp colorings=[1,2]
 (x=1, y=2) => TupleExp colorings=[]
-(x=1, y=2).x => DotExp colorings=[(x=1, y=2),`x`]
+(x=1, y=2).x => DotExp colorings=[(x=1, y=2),x]
 1 => IntExp colorings=[]
 2 => IntExp colorings=[]
-`x` => Label colorings=[]
-`y` => Label colorings=[]
-x=1 => LabeledExp colorings=[1,`x`]
-y=2 => LabeledExp colorings=[2,`y`]|},
+x => Label colorings=[]
+y => Label colorings=[]|},
+  ),
+  (
+    "tuple4-exp",
+    {|(1, 2, 3, 4) => TupleExp colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+4 => IntExp colorings=[]|},
+  ),
+  (
+    "tuple4-pat",
+    {|(a, b, c, d) => TuplePat colorings=[]
+? => EmptyHoleExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+d => VarPat colorings=[]
+let (a, b, c, d) = ? in a => (LetExp Base) colorings=[(a, b, c, d),?]
+let (a, b, c, d) = ? in a => (LetExp Tuple) colorings=[(a, b, c, d),?]|},
   ),
   (
     "cons-exp",
@@ -589,13 +605,11 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
 let over_corpus_docs =
     (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
   corpus
-  |> List.concat_map(((_name, src)) => {
+  |> List.concat_map(~f=((_name, src)) => {
        let info_map = info_map_of(src);
        Id.Map.fold(
-         (_id, info: Info.t, acc) =>
-           List.concat_map(f(info_map), swept_docs(info)) @ acc,
-         info_map,
-         [],
+         info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+         List.concat_map(~f=f(info_map), swept_docs(info)) @ acc
        );
      });
 
@@ -603,7 +617,7 @@ let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
     [Web.ExplainThisForm.show_group_id(d.group.id)]
   )
-  |> List.sort_uniq(String.compare);
+  |> List.dedup_and_sort(~compare=Poly.compare);
 
 /* Recorded from the corpus above. Add to this when a new corpus entry reaches a
    new doc; a drop means a doc silently stopped being exercised.
@@ -625,6 +639,7 @@ let expected_groups = [
   "(FunctionExp Wild)",
   "(LetExp ApFunc)",
   "(LetExp ListCons)",
+  "(LetExp Tuple)",
   "(LetExp Tuple2)",
   "(LetExp Var)",
   "(UnOpExp (Bool Not))",
@@ -641,6 +656,7 @@ let expected_groups = [
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
+  "EmptyHoleExp",
   "FunApExp",
   "IfExp",
   "IntExp",
@@ -698,13 +714,14 @@ let coverage_case =
         reached,
       );
       List.iter(
-        g =>
-          Alcotest.check(
-            Alcotest.bool,
-            "expected to be unreachable: " ++ g,
-            false,
-            List.mem(g, reached),
-          ),
+        ~f=
+          g =>
+            Alcotest.check(
+              Alcotest.bool,
+              "expected to be unreachable: " ++ g,
+              false,
+              List.mem(reached, g, ~equal=Poly.equal),
+            ),
         known_unreachable,
       );
     },
@@ -724,8 +741,10 @@ let stray_colorings = (info_map, d: ET.doc): list(string) => {
   /* Segment.ids recurses into tile children, so template-built forms count. */
   let sf_ids = Segment.ids(d.form.syntactic_form);
   d.colorings
-  |> List.filter(((sf_id, _)) => !List.mem(sf_id, sf_ids))
-  |> List.map(((_sf_id, code_id)) =>
+  |> List.filter(~f=((sf_id, _)) =>
+       !List.mem(sf_ids, sf_id, ~equal=Poly.equal)
+     )
+  |> List.map(~f=((_sf_id, code_id)) =>
        Web.ExplainThisForm.show_form_id(d.form.id)
        ++ " links "
        ++ canonical_id(info_map, code_id)
@@ -739,7 +758,8 @@ let pairing_case =
       Alcotest.list(Alcotest.string),
       "colorings referring to a piece outside the form",
       [],
-      over_corpus_docs(stray_colorings) |> List.sort_uniq(String.compare),
+      over_corpus_docs(stray_colorings)
+      |> List.dedup_and_sort(~compare=Poly.compare),
     )
   );
 
@@ -749,23 +769,325 @@ let golden_case = ((name, src)) =>
     `Quick,
     () => {
       let expected =
-        switch (List.assoc_opt(name, golden)) {
-        | Some(g) => g
-        | None => "<no golden recorded for " ++ name ++ ">"
-        };
+        List.Assoc.find(golden, name, ~equal=Poly.equal)
+        |> Option.value(~default="<no golden recorded for " ++ name ++ ">");
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
+    },
+  );
+
+/* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
+   the highlight setting names one, and harvests nothing when highlighting is
+   off or the sidebar is collapsed. */
+let narrow_with = (~highlight, ~sidebar_show) => {
+  let settings = Web.Settings.Model.init;
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+        sidebar:
+          Web.SidebarModel.Settings.set_current(
+            ~mode=Scratch,
+            {
+              panel: LanguageDocumentation,
+              show: sidebar_show,
+            },
+            settings.sidebar,
+          ),
+      },
+      (),
+    );
+  let id_a = Id.mk_str("a");
+  let id_b = Id.mk_str("b");
+  let harvested = ref(false);
+  let result =
+    ET.narrow_color_map(
+      ~globals,
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
+      () => {
+        harvested := true;
+        Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
+      },
+    );
+  (
+    harvested^,
+    Option.map(result, ~f=map =>
+      Id.Map.to_alist(map)
+      |> List.map(~f=((id, c)) => (Id.equal(id, id_a) ? "a" : "b", c))
+      |> List.sort(~compare=Poly.compare)
+    ),
+  );
+};
+
+let narrow_result =
+  Alcotest.(pair(bool, option(list(pair(string, string)))));
+
+let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "narrow_color_map One(id) keeps only that entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("b", "blue")])),
+      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map One(absent id) is an empty map", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([])),
+      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("a", "red"), ("b", "blue")])),
+      narrow_with(~highlight=All, ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map does not harvest when off or collapsed",
+    `Quick,
+    () => {
+      Alcotest.check(
+        narrow_result,
+        "no highlight",
+        (false, None),
+        narrow_with(~highlight=NoHighlight, ~sidebar_show=true),
+      );
+      Alcotest.check(
+        narrow_result,
+        "sidebar collapsed",
+        (false, None),
+        narrow_with(~highlight=All, ~sidebar_show=false),
+      );
+    },
+  ),
+];
+
+/* A labeled entry's `=` belongs to the term whose entries it is in (a
+   tuple, or a partial application's arguments), so the indicated tile
+   decides whether the cursor gets the labeled-entry doc or that term's. */
+let labeled_entry_group =
+    (
+      ~src: string,
+      ~entries_of: Exp.term => option(list(TupleEntry.t(Exp.t))),
+      ~indicate: list(Id.t) => option(Id.t),
+    )
+    : string => {
+  let info_map = info_map_of(src);
+  let tuple =
+    Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+      switch (acc, info) {
+      | (None, Info.InfoExp({ user_term: { term, _ }, _ })) =>
+        entries_of(term) |> Option.map(~f=entries => (info, entries))
+      | _ => acc
+      }
+    );
+  switch (tuple) {
+  | None => Alcotest.fail("no info for a term with entries")
+  | Some((info, entries)) =>
+    switch (
+      ET.decide(
+        ~docs,
+        ~indicated=indicate(TupleEntry.eq_ids(entries)),
+        Some(info),
+      )
+    ) {
+    | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+    | ET.NoDoc
+    | ET.Prose(_)
+    | ET.Markdown(_)
+    | ET.DrvSyntax(_) => Alcotest.fail("no doc for the tuple")
+    }
+  };
+};
+
+/* The doc at the first `=` of the one info whose term [entries_of] finds
+   entries in, and the doc away from any `=` */
+let eq_docs =
+    (~src: string, ~entries_of: Info.t => option((list(Id.t), Info.t)))
+    : (string, string) => {
+  let found =
+    Id.Map.fold(info_map_of(src), ~init=None, ~f=(~key as _, ~data, acc) =>
+      switch (acc) {
+      | None => entries_of(data)
+      | Some(_) => acc
+      }
+    );
+  switch (found) {
+  | None => Alcotest.fail("no info with entries")
+  | Some((eq_ids, info)) =>
+    let group = indicated =>
+      switch (ET.decide(~docs, ~indicated, Some(info))) {
+      | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+      | ET.NoDoc
+      | ET.Prose(_)
+      | ET.Markdown(_)
+      | ET.DrvSyntax(_) => Alcotest.fail("no doc")
+      };
+    (group(List.hd(eq_ids)), group(None));
+  };
+};
+
+let labeled_pat_and_typ_docs = () => {
+  Alcotest.(check(pair(string, string)))(
+    "a tuple pattern's `=` explains its labeled entry",
+    ("LabeledPat", "Tuple2Pat"),
+    eq_docs(~src="fun (a=x, b=y) -> x", ~entries_of=info =>
+      switch (info) {
+      | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+  Alcotest.(check(pair(string, string)))(
+    "a product type's `=` explains its labeled entry",
+    ("LabeledTyp", "Tuple2Typ"),
+    eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
+      switch (info) {
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+};
+
+let labeled_entry_docs = () => {
+  let tuple =
+    labeled_entry_group(
+      ~src="(a=1, b=2)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "the second `=` explains its labeled entry",
+    "LabeledExp",
+    tuple(~indicate=ids => List.nth(ids, 1)),
+  );
+  Alcotest.(check(string))(
+    "a comma explains the tuple",
+    "Tuple2Exp",
+    tuple(~indicate=_ => None),
+  );
+  let partial_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int, y : Int) -> x + y in g(x=1, _)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    partial_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the partial application",
+    "DeferredApExp",
+    partial_ap(~indicate=_ => None),
+  ); /* A singleton's `=` is its only tile, so it explains its entry */
+  Alcotest.(check(string))(
+    "a singleton tuple explains its labeled entry",
+    "LabeledExp",
+    labeled_entry_group(
+      ~src="(a=1)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+      ~indicate=_ =>
+      None
+    ),
+  );
+  /* A partial application's parentheses are its own tiles, so only its
+     `=` explains a singleton argument */
+  let singleton_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int) -> x in g(x=_)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a singleton partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    singleton_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the singleton partial application",
+    "DeferredApExp",
+    singleton_ap(~indicate=_ => None),
+  );
+};
+/* An explanation spells a float as the editor does, so a small one isn't
+   rounded to another float. */
+let float_spelling = () =>
+  List.iter(
+    [
+      "case 1.0 | 0.0000172 => 1 | _ => 2 end",
+      "fun 0.0000172 -> 1",
+      "let 0.0000172 = 1.0 in 1",
+    ],
+    ~f=src => {
+      let explanations =
+        info_map_of(src)
+        |> Id.Map.data
+        |> List.concat_map(~f=swept_docs)
+        |> List.map(~f=(d: ET.doc) => d.explanation)
+        |> List.filter(~f=String.is_substring(~substring="`0.0"));
+      Alcotest.(check(bool))(
+        src ++ " has an explanation naming the float",
+        false,
+        List.is_empty(explanations),
+      );
+      List.iter(explanations, ~f=explanation =>
+        Alcotest.(check(bool))(
+          explanation,
+          true,
+          String.is_substring(explanation, ~substring="`0.0000172`"),
+        )
+      );
     },
   );
 
 let tests = (
   "ExplainThis",
-  [
+  narrow_color_map_tests
+  @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
     ),
+    Alcotest.test_case(
+      "ExplainThis.decide picks the indicated labeled entry",
+      `Quick,
+      labeled_entry_docs,
+    ),
+    Alcotest.test_case(
+      "A tuple pattern's or product type's = explains its labeled entry",
+      `Quick,
+      labeled_pat_and_typ_docs,
+    ),
+    Alcotest.test_case("explanations spell floats in full", `Quick, () =>
+      float_spelling()
+    ),
     coverage_case,
     pairing_case,
-    ...List.map(golden_case, corpus),
+    ...List.map(~f=golden_case, corpus),
   ],
 );

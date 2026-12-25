@@ -7,7 +7,7 @@ open Util;
 
 module Info = {
   /* Collected samples for a given id */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     samples: list(Sample.t),
     sample_focus: Sample.Focus.t,
@@ -21,8 +21,10 @@ module Info = {
 
   let is_in = (di: t): option(Sample.t) => {
     let cursor_stack = Sample.Focus.effective_stack(di.sample_focus);
-    List.find_opt(
-      (sample: Sample.t) => CallStack.equal(sample.call_stack, cursor_stack),
+    List.find(
+      ~f=
+        (sample: Sample.t) =>
+          CallStack.equal(sample.call_stack, cursor_stack),
       di.samples,
     );
   };
@@ -40,14 +42,14 @@ module Info = {
 
 module Map = {
   /* holds FINALIZED maps (eval order) so lookup is a plain find — see Sample.Map.finalize */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Sample.Map.t;
   let empty: t = Sample.Map.empty;
-  let mk: t => t = Fun.id;
-  let lookup = (id, map: t) => Id.Map.find_opt(id, map);
+  let mk: t => t = Fn.id;
+  let lookup = (id, map: t) => Id.Map.find(map, id);
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   probe_map: Sample.Map.t,
   test_results: TestResults.t,

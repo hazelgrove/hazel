@@ -2,12 +2,16 @@
 
 (library
  (name language)
- (libraries util variantslib)
+ (flags
+  (:standard -open Core))
+ (libraries core util variantslib)
  (js_of_ocaml)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    ppx_sexp_conv
    ppx_enumerate

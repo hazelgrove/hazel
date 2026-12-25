@@ -111,16 +111,13 @@
   width: 100%;
 }
 
-.cell.deselected + .cell-item {
-  border-left: 1px solid var(--border-default);
-}
-
-.cell-item.cell-result:has(.fail),
+.cell-item.cell-result:has(.error-msg),
 .cell-item.cell-result:has(.exception) {
   background-color: var(--eval-exception);
 }
 
 .cell-item.cell-result .error-msg {
+  flex-grow: 1;
   padding: 0.25em;
   color: var(--text-black);
 }

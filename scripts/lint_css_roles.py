@@ -44,8 +44,7 @@ SRC = 'src'
 # needs design judgement and does not belong in a mechanical migration. This
 # list is a ratchet: it may shrink, never grow.
 KNOWN_DANGLING = {
-    'G5', 'R4', 'TXT2', 'UI-Background', 'font-mono', 'light-text-color', 'main-text-color', 'mono-font',
-    'shard-label', 'text-disabled', 'text-primary', 'ui-text',
+    'font-mono',
 }
 
 strip = lambda s: re.sub(r'/\*.*?\*/', '', s, flags=re.S)
@@ -154,7 +153,8 @@ def runtime_declared():
                 continue
             src = strip(io.open(os.path.join(dp, n), encoding='utf-8').read())
             names |= set(re.findall(
-                r'set_css_(?:custom_property|variable)\(\s*"--([\w-]+)"', src))
+                r'set_(?:css_(?:custom_property|variable)\(|box_var\(\s*box,)'
+                r'\s*"--([\w-]+)"', src))
     return names
 
 

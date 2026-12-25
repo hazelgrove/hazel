@@ -58,7 +58,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
   | Some(z) =>
-    let MakeTerm.{term, term_data, _} =
+    let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -89,7 +89,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
           let line = start.row;
           let formatted_values =
             List.map(
-              (s: Sample.t) => format_sample_value(s.value),
+              ~f=(s: Sample.t) => format_sample_value(s.value),
               samples,
             );
           let existing =
@@ -114,17 +114,18 @@ let probe_line_test =
       let actual_by_line = get_samples_by_line(code);
 
       List.iter(
-        ((line, expected_values)) => {
-          let actual_values =
-            IntMap.find_opt(line, actual_by_line)
-            |> Option.value(~default=[]);
-          check(
-            list(string),
-            Printf.sprintf("Line %d", line),
-            expected_values,
-            actual_values,
-          );
-        },
+        ~f=
+          ((line, expected_values)) => {
+            let actual_values =
+              IntMap.find_opt(line, actual_by_line)
+              |> Option.value(~default=[]);
+            check(
+              list(string),
+              sprintf("Line %d", line),
+              expected_values,
+              actual_values,
+            );
+          },
         expected,
       );
     },
@@ -141,17 +142,18 @@ let probe_count_test =
       let actual_by_line = get_samples_by_line(code);
 
       List.iter(
-        ((line, expected_count)) => {
-          let actual_values =
-            IntMap.find_opt(line, actual_by_line)
-            |> Option.value(~default=[]);
-          check(
-            int,
-            Printf.sprintf("Line %d sample count", line),
-            expected_count,
-            List.length(actual_values),
-          );
-        },
+        ~f=
+          ((line, expected_count)) => {
+            let actual_values =
+              IntMap.find_opt(line, actual_by_line)
+              |> Option.value(~default=[]);
+            check(
+              int,
+              sprintf("Line %d sample count", line),
+              expected_count,
+              List.length(actual_values),
+            );
+          },
         expected,
       );
     },
@@ -735,6 +737,18 @@ f(5)|},
 
 let ascription_tests = [
   /* Basic ascriptions with unknown type (?) */
+  /* The tuple a value is lifted into has the value's id: there is one sample,
+     also when the value does not have the entry's type. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},

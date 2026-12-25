@@ -36,7 +36,7 @@ let row_range =
     )
     : (int, int) => {
   let drawer_rows =
-    Id.Map.find_opt(id, refractor_rows) |> Option.value(~default=0);
+    Id.Map.find(refractor_rows, id) |> Option.value(~default=0);
   (measurement.origin.row, measurement.last.row + drawer_rows);
 };
 
@@ -54,31 +54,19 @@ let mk_data =
       (),
     )
     : list(ProjectorView.Model.projector_data) => {
-  let {measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+  let { measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
-  Id.Map.bindings(refractors)
-  |> List.filter_map(((id, entry)) =>
+  Id.Map.to_alist(refractors)
+  |> List.filter_map(~f=((id, entry)) =>
        measurement_of_term(id, term_data, measured)
-       |> Option.map(measurement => (id, entry, measurement))
+       |> Option.map(~f=measurement => (id, entry, measurement))
      )
   |> ProjectorView.filter_by_visibility(visible, _, ((id, _, measurement)) =>
        row_range(~refractor_rows, id, measurement)
      )
-  |> List.map(((id, entry, measurement)) => {
-       let syntax_piece =
-         Option.value(
-           TermData.segment(id, term_data)
-           |> Option.map(Segment.unparenthesize)
-           |> Option.map(Segment.trim_secondary(Left))
-           |> Option.map(Segment.trim_secondary(Right))
-           |> Option.map(Segment.parenthesize),
-           ~default=
-             Base.Secondary({
-               id: Id.invalid,
-               content: Whitespace(""),
-             }),
-         );
+  |> List.map(~f=((id, entry, measurement)) => {
+       let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
          ProjectorInfo.mk_info(
@@ -105,7 +93,9 @@ let mk_data =
              ~editor_active,
              ~indicated,
              ~selection_ids,
-             ~info,
+             ~error=Option.exists(info.statics, ~f=Language.Info.is_error),
+             ~warning=
+               Option.exists(info.statics, ~f=Language.Info.is_warning),
              ~id,
            ),
          statics_map: statics,
@@ -136,8 +126,8 @@ let all =
   let (base_views, overlay_views) =
     refractor_data
     |> ProjectorView.filter_by_visibility(visible, _, get_row_range)
-    |> List.sort(ProjectorView.by_measurement)
-    |> List.map(data =>
+    |> List.sort(~compare=ProjectorView.by_measurement)
+    |> List.map(~f=data =>
          ProjectorView.split_views(
            inject,
            make_active,
@@ -148,8 +138,8 @@ let all =
            refractor_list,
          )
        )
-    |> List.split;
-  let overlay_views = List.filter_map(Fun.id, overlay_views);
+    |> List.unzip;
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "refractors",

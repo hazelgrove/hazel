@@ -7,7 +7,7 @@ open Util;
 /* Viewport culling for projectors/refractors.
  * None = no culling (all visible), Some(range) = only show in range */
 module VisibleRows = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     first: int,
     last: int,
@@ -44,7 +44,7 @@ module VisibleRows = {
 };
 
 module Action = {
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImport(option(string))
@@ -53,12 +53,17 @@ module Action = {
     | ToggleReplay
     | ClearLog;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFontMetrics(FontMetrics.t)
     | Set(Settings.Update.t)
     | SetAgentGlobals(AgentGlobals.Update.action)
     | JumpToTile(Haz3lcore.Id.t) // Perform(Select(Term(Id(id, Left))))
+    /* Selects the tile in the editor holding the selection when that editor
+       has it, as a binding link in the cursor inspector names a tile beside
+       the cursor (in a stepper step, a tile of that step); otherwise as
+       JumpToTile. */
+    | JumpToTileInActiveEditor(Haz3lcore.Id.t)
     | InitImportAll([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportAll(option(string))
     | ExportForInit
@@ -69,13 +74,15 @@ module Action = {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
+    /* Render again, for UI state held outside the model (OpenMenu) */
+    | Redraw
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Persistent:
     settings: Settings.t,

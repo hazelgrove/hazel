@@ -14,30 +14,43 @@ let tests = (
   [
     test_case("Ensure evaluation of livelit is as expected", `Quick, () => {
       List.iter(
-        (livelit: LivelitCtx.raw_livelit) => {
-          let model = livelit.model_default;
-          let expected_eval =
-            switch (livelit.name) {
-            | "slider" => sint(50)
-            | "emotion" => string("neutral")
-            | "js" => string("")
-            | _ => Alcotest.fail("Unknown Livelit " ++ livelit.name)
-            };
+        ~f=
+          (livelit: LivelitCtx.raw_livelit) => {
+            let model = livelit.model_default;
+            let expected_eval =
+              switch (livelit.name) {
+              | "slider" => sint(50)
+              | "emotion" => string("neutral")
+              | "js" => string("")
+              | _ => Alcotest.fail("Unknown Livelit " ++ livelit.name)
+              };
 
-          let model_string =
-            switch (model) {
-            | {term: Tuple(_), _} =>
-              Printer.of_segment(exp_to_segment(model))
-            | _ => "(" ++ Printer.of_segment(exp_to_segment(model)) ++ ")"
-            };
+            let model_string =
+              switch (model) {
+              | { term: Tuple(_), _ } =>
+                Printer.of_segment(exp_to_segment(model))
+              | _ => "(" ++ Printer.of_segment(exp_to_segment(model)) ++ ")"
+              };
 
-          parse_and_evaluate_test(
-            Printer.of_segment(exp_to_segment(expected_eval)),
-            "^" ++ livelit.name ++ model_string,
-          );
-        },
+            parse_and_evaluate_test(
+              Printer.of_segment(exp_to_segment(expected_eval)),
+              "^" ++ livelit.name ++ model_string,
+            );
+          },
         Livelit.livelits,
       )
     }),
+    test_case("emotion of a number past the machine integers", `Quick, () =>
+      parse_and_evaluate_test({|"happy"|}, "^emotion(12345678901)")
+    ),
+    test_case(
+      "livelits of a negative number",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-5)");
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-12345678901)");
+        parse_and_evaluate_test("0", "^slider(-5) + 5");
+      },
+    ),
   ],
 );

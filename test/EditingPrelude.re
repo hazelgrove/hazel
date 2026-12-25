@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Base;
+open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
@@ -19,10 +20,60 @@ and equal_piece = (a: piece, b: piece) => {
   | (Secondary(s1), Secondary(s2)) => s1.content == s2.content
   | (Projector(p1), Projector(p2)) =>
     p1.kind == p2.kind
-    && p1.model == p2.model
+    && String.equal(p1.model, p2.model)
     && equal_piece(p1.syntax, p2.syntax)
   | _ => false
   };
 };
 
 let segment = testable(Fmt.using(Segment.show, Fmt.string), equal_segment);
+
+/* Recursively find all tiles with a given label in a segment. */
+let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Tile(t) => {
+          let matches = pred(t) ? [t] : [];
+          let child_matches =
+            List.concat_map(~f=find_tiles(pred), t.children);
+          matches @ child_matches;
+        }
+      /* only tiles are looked for, and only they have children */
+      | _ => [],
+    seg,
+  );
+
+/* The invariant of the Label sort, after any edit: a tile molded as a label is
+   read as one, and the tiles molded as labels are those that molding the
+   program again would. Otherwise the editor shows a label as inconsistent in
+   its sort, or offers the forms of another. What breaks it. */
+let misread_label_tiles =
+    (~root=Language.Sort.Exp, z: Zipper.t): list(string) => {
+  let syntax = CachedSyntax.init(z);
+  let shown = (t: Tile.t) => String.concat(~sep=" ", Tile.label(t));
+  let labels = find_tiles(t => Language.Sort.equal(Tile.mold(t).out, Label));
+  let seg = Zipper.zip(z);
+  let misread =
+    List.filter_map(labels(seg), ~f=t =>
+      switch (Util.Id.Map.find(syntax.terms, t.id)) {
+      | Some(Label(_)) =>
+        Language.Sort.equal(TermData.sort(t.id, syntax.term_data), Label)
+          ? None : Some(shown(t) ++ " in a term of another sort")
+      /* any other term is no label */
+      | Some(any) => Some(shown(t) ++ " as " ++ Language.Any.show(any))
+      | None => Some(shown(t) ++ " in no term")
+      }
+    );
+  let not_in = (ts: list(Tile.t), t: Tile.t) =>
+    !List.exists(ts, ~f=t' => Util.Id.equal(t.id, t'.id));
+  let now = labels(seg);
+  let again = labels(Segment.remold(seg, root));
+  misread
+  @ List.map(List.filter(now, ~f=not_in(again)), ~f=t =>
+      shown(t) ++ " is a label only until it is molded again"
+    )
+  @ List.map(List.filter(again, ~f=not_in(now)), ~f=t =>
+      shown(t) ++ " is a label only once it is molded again"
+    );
+};

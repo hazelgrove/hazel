@@ -33,7 +33,7 @@ let introduction_test = (before: string, expected: string) => {
   let serialized = {
     open Haz3lcore;
     let* zip = Parser.to_zipper(before, ~root=Exp);
-    let MakeTerm.{term: exp, term_data, _} =
+    let MakeTerm.{ term: exp, term_data, _ } =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
     let* hole_id = find_hole_id(exp);
     let* zip = Move.jump_to_side_of_id(Left, zip, hole_id);
@@ -65,7 +65,7 @@ let introduce_expression = (x: Typ.t): option(Exp.t) =>
       x,
     ),
   )
-  |> Option.map(((a, _b, _c)) => a);
+  |> Option.map(~f=((a, _b, _c)) => a);
 
 let tests =
   IdTagged.FreshGrammar.[
@@ -144,9 +144,9 @@ let tests =
             check(
               option(exp),
               "Singleton",
-              Some(Exp.(tuple([tup_label(label("l"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("l", empty_hole())]))),
               introduce_expression(
-                Typ.(prod([tup_label(label("l"), int())])),
+                Typ.(prod_entries([labeled("l", int())])),
               ),
             );
             check(
@@ -154,17 +154,17 @@ let tests =
               "Multiple",
               Some(
                 Exp.(
-                  tuple([
-                    tup_label(label("l"), empty_hole()),
-                    tup_label(label("l2"), empty_hole()),
+                  tuple_entries([
+                    labeled("l", empty_hole()),
+                    labeled("l2", empty_hole()),
                   ])
                 ),
               ),
               introduce_expression(
                 Typ.(
-                  prod([
-                    tup_label(label("l"), int()),
-                    tup_label(label("l2"), string()),
+                  prod_entries([
+                    labeled("l", int()),
+                    labeled("l2", string()),
                   ])
                 ),
               ),
@@ -213,15 +213,12 @@ let tests =
           () => {
             let duplicate_prod =
               Typ.(
-                prod([
-                  tup_label(label("a"), int()),
-                  tup_label(label("a"), string()),
-                ])
+                prod_entries([labeled("a", int()), labeled("a", string())])
               );
             check(
               option(exp),
               "Duplicate labels should introduce single label",
-              Some(Exp.(tuple([tup_label(label("a"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
               introduce_expression(duplicate_prod),
             );
           },
@@ -272,6 +269,28 @@ let tests =
             );
           },
         ),
+        test_case(
+          "Recursive type",
+          `Quick,
+          () => {
+            introduction_test(
+              "type S = (Int, S) in let x : S = ? in x",
+              "type S = (Int, S) in let x : S = (?, ?) in x",
+            );
+            introduction_test(
+              "type F = Int -> F in let x : F = ? in x",
+              "type F = Int -> F in let x : F = fun ? -> ? in x",
+            );
+            introduction_test(
+              "let x : rec t -> (Int, t) = ? in x",
+              "let x : rec t -> (Int, t) = (?, ?) in x",
+            );
+            introduction_test(
+              "type W = +Wrap(W) in let x : W = ? in x",
+              "type W = +Wrap(W) in let x : W = Wrap(?) in x",
+            );
+          },
+        ),
       ],
     ),
     (
@@ -295,6 +314,12 @@ let tests =
             );
           },
         ),
+        test_case("Labeled tuple pattern", `Quick, () => {
+          introduction_test(
+            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+          )
+        }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) -> Int = fun (?) -> 1 in x",
@@ -309,6 +334,20 @@ let tests =
             introduction_test(
               "let ? : +A(Int) = A(1) in 1",
               "let A(?) : +A(Int) = A(1) in 1",
+            );
+          },
+        ),
+        test_case(
+          "Recursive type",
+          `Quick,
+          () => {
+            introduction_test(
+              "type S = (Int, S) in let x : S -> Int = fun ? -> 1 in x",
+              "type S = (Int, S) in let x : S -> Int = fun (?, ?) -> 1 in x",
+            );
+            introduction_test(
+              "type W = +Wrap(W) in let x : W -> Int = fun ? -> 1 in x",
+              "type W = +Wrap(W) in let x : W -> Int = fun Wrap(?) -> 1 in x",
             );
           },
         ),

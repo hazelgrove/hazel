@@ -1,0 +1,278 @@
+# An advisory performance report on every ready-for-review pull request into
+# dev: the head against its merge base with dev. What it measures, what counts
+# as significant and when it comments: docs/performance.md. Advisory: it is
+# not, and should not be made, a required check.
+#
+# It can also be started by hand for one pull request from this repository
+# (workflow_dispatch, with its number). The job fails if something could not
+# be measured (bench/perf_report.py's `failures`), and the comment says so.
+#
+# Three jobs, so that the one running the pull request's code holds no write
+# token. `Performance report` builds and runs PR code with a read-only token.
+# `comment` and `draft` check out only bench/perf_comment.js, from the same
+# commit as this workflow file (so it is no more the PR's code than this file
+# is), read the report's artifact, and manage the one sticky comment; they are
+# skipped for forks (whose pull_request runs get a read-only token anyway).
+name: Performance report
+
+on:
+  pull_request:
+    # edited: only a change of base counts (a stacked PR retargeted to dev);
+    # other edits run nothing. converted_to_draft: the comment is marked out
+    # of date.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request to measure.
+        type: number
+        required: true
+
+concurrency:
+  # A newer push to the same PR supersedes the run in flight. An edit that
+  # does not change the base runs nothing, so it gets a group of its own
+  # rather than cancel a report in flight.
+  group: perf-report-${{ github.event.pull_request.number || inputs.pr }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-edit-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Performance report
+    # Drafts are skipped: the report runs again when one is marked ready.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.pull_request.draft == false
+          && (github.event.action != 'edited' || github.event.changes.base))
+    runs-on: ubuntu-latest
+    # Without this, GitHub's 360-min default applies. A harness that hangs is
+    # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
+    # most three runs can hang (the head's work counter is not run once the
+    # base's has failed, and incremental and timing rounds stop at the first
+    # failing run), which with setup and builds stays inside this.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head-sha: ${{ steps.pr.outputs.head-sha }}
+      same-repo: ${{ steps.pr.outputs.same-repo }}
+      report: ${{ steps.written.outputs.report }}
+    steps:
+      # From the event, or for a run started by hand from the API. Such a run
+      # is on a branch of this repository (usually dev), whose caches a fork's
+      # code must not be able to write, so it refuses forks: their own
+      # pull_request runs measure them. (A deleted fork has no name either.)
+      - name: Find the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          pr=$(gh api "repos/$REPO/pulls/$NUMBER")
+          same_repo=$(jq --arg repo "$REPO" '.head.repo.full_name == $repo' <<<"$pr")
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$same_repo" != true ]; then
+              echo "::error::#$NUMBER is from a fork, which cannot be measured by hand"
+              exit 1
+            fi
+            head_sha=$(jq -r .head.sha <<<"$pr")
+            base_sha=$(jq -r .base.sha <<<"$pr")
+          else
+            # What the event recorded, not the PR's live state (see the merge
+            # base below).
+            head_sha=$(jq -r .pull_request.head.sha "$GITHUB_EVENT_PATH")
+            base_sha=$(jq -r .pull_request.base.sha "$GITHUB_EVENT_PATH")
+          fi
+          {
+            echo "number=$NUMBER"
+            echo "head-sha=$head_sha"
+            echo "base-sha=$base_sha"
+            echo "same-repo=$same_repo"
+          } >> "$GITHUB_OUTPUT"
+
+      # The PR head itself, not the merge commit a pull_request run checks out
+      # by default: the report compares the branch with where it left dev.
+      - name: Checkout the pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head-sha }}
+          persist-credentials: false
+
+      # From the same commit as this workflow file (no ref:), matching the
+      # comment jobs: PR branches that predate the report tooling still have
+      # the current scripts, tests, and harness, while PRs that edit bench/
+      # test their own changes. Under _perf, which dune ignores.
+      - name: Checkout the report tooling
+        uses: actions/checkout@v4
+        with:
+          path: _perf/tooling
+          sparse-checkout: bench/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Seconds, before minutes of building: a broken comparison or comment
+      # script fails here rather than misreport. The incremental harness's
+      # smoke tests need a built bundle, so they skip here and run after
+      # the head's is built.
+      - name: Test the report tooling
+        run: |
+          python3 -m unittest discover -s _perf/tooling/bench -p 'test_*.py'
+          node --test _perf/tooling/bench/test_perf_comment.js
+
+      # From the base commit recorded in the event (or read at the start of a
+      # run started by hand), not dev's live tip: dev
+      # moving on mid-run (or the PR being merged) must not change what this
+      # run, or a re-run of it, compares against.
+      - name: Find the merge base with dev
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ steps.pr.outputs.base-sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+        # The compare API answers without a deep clone of either branch.
+        run: |
+          sha=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq .merge_base_commit.sha)
+          echo "Merge base: $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Under _perf, which dune ignores (a leading underscore), so the base is
+      # not mistaken for part of the head's workspace.
+      - name: Checkout the merge base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: _perf/base
+          persist-credentials: false
+
+      # The head's toolchain and lock file serve both builds, so a dependency
+      # bump does not show in the report (docs/performance.md).
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      # Rounds, reps and timeout are bench/perf_report.py's defaults.
+      # DUNE_CACHE lets the second build reuse the first's unchanged modules.
+      # Report scripts (and missing harness files, on PRs that predate them)
+      # come from _perf/tooling/bench so branches behind dev still run.
+      - name: Measure base and head
+        run: |
+          mkdir -p bench
+          cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
+          for f in dune editorWork.re editorWork.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re eval-bench.hz; do
+            [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
+          done
+          export DUNE_CACHE=enabled
+          bench/perf-compare.sh --out _perf/report _perf/base
+
+      # Against the head's bundle, with the tests beside the perf_incr.re it
+      # was built from (the head's own, or the tooling's when the head has
+      # none). PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip.
+      - name: Test the incremental harness
+        run: |
+          PERF_INCR_BUNDLE=_perf/report/bundles/head/perf_incr.bc.js python3 -m unittest discover -s bench -p test_perf_incr.py -v
+
+      # Also when measuring failed, which is when it matters most.
+      - name: Write the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          [ -f _perf/report/report.md ] || exit 0
+          {
+            echo "## Performance report"
+            echo
+            cat _perf/report/report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Also when measuring failed, for the build logs and the comment.
+      - name: Upload the report
+        id: upload
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: |
+            _perf/report/report.json
+            _perf/report/report.md
+            _perf/report/comment.md
+            _perf/report/significant
+            _perf/report/build-*.log
+          retention-days: 14
+
+      # perf_report.py writes `significant` last, so with it the report is
+      # whole, and the comment job has something to say.
+      - name: Note that there is a report
+        id: written
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        run: |
+          if [ -f _perf/report/significant ]; then
+            echo "report=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  comment:
+    name: Comment on the report
+    needs: report
+    # Fork PRs get a read-only token, so this could not comment anyway.
+    # Compared by name rather than `head.repo.fork == false`, which is also
+    # true when the fork has been deleted (head.repo is null).
+    # Also after a failed report job, if it got as far as a report.
+    if: >-
+      !cancelled() && needs.report.outputs.report == 'true'
+      && needs.report.outputs.same-repo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Before the download: checkout empties the workspace.
+      - name: Checkout the comment script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/perf_comment.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download the report
+        uses: actions/download-artifact@v4
+        with:
+          name: perf-report
+          path: perf-report
+
+      - name: Post, update or resolve the comment
+        uses: actions/github-script@v7
+        env:
+          NUMBER: ${{ needs.report.outputs.number }}
+          HEAD_SHA: ${{ needs.report.outputs.head-sha }}
+          RESULT: ${{ needs.report.result }}
+        with:
+          script: |
+            const comment = require(`${process.env.GITHUB_WORKSPACE}/bench/perf_comment.js`);
+            const pr = { number: Number(process.env.NUMBER), head: { sha: process.env.HEAD_SHA } };
+            const failed = process.env.RESULT !== 'success';
+            await comment.run({ github, context, core, reportDir: 'perf-report', pr, failed });
+
+  draft:
+    name: Mark the comment out of date
+    if: >-
+      github.event.action == 'converted_to_draft'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the comment script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/perf_comment.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Mark the comment out of date
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const comment = require(`${process.env.GITHUB_WORKSPACE}/bench/perf_comment.js`);
+            await comment.onDraft({ github, context, core });

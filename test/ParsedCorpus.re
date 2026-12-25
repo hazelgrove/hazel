@@ -16,17 +16,33 @@ let normalize = (s: string): string =>
 
 let cache:
   Hashtbl.t((Haz3lcore.Sort.t, string), option(Haz3lcore.Segment.t)) =
-  Hashtbl.create(64);
+  Hashtbl.Poly.create(~size=64, ());
 
 let to_segment =
     (~root: Haz3lcore.Sort.t, text: string): option(Haz3lcore.Segment.t) => {
   let text = normalize(text);
   let key = (root, text);
-  switch (Hashtbl.find_opt(cache, key)) {
+  switch (Hashtbl.find(cache, key)) {
   | Some(seg) => seg
   | None =>
     let seg = Haz3lcore.Parser.to_segment(text, ~root);
-    Hashtbl.replace(cache, key, seg);
+    Hashtbl.set(cache, ~key, ~data=seg);
     seg;
   };
 };
+
+let rec find_hz = (dir: string): list(string) =>
+  switch (Stdlib.Sys.readdir(dir)) {
+  | entries =>
+    entries
+    |> Array.to_list
+    |> List.concat_map(~f=entry => {
+         let path = Filename.concat(dir, entry);
+         switch (Stdlib.Sys.is_directory(path)) {
+         | true => find_hz(path)
+         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
+         | exception _ => []
+         };
+       })
+  | exception _ => []
+  };

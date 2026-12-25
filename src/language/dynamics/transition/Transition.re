@@ -96,7 +96,7 @@ open PatternMatch;
     turn f2 from 'c => 'b  into 'b.
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -130,7 +130,8 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -146,7 +147,7 @@ type step_kind =
    semantics. Kind granularity: a kind can cover several rules, so
    may_delegate marks kinds ANY of whose rules can produce same-id
    re-evaluation. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});
@@ -182,10 +183,11 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({may_delegate: false})
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionTypAp
-  | AscriptionAp => Administrative({may_delegate: true});
+  | AscriptionAp => Administrative({ may_delegate: true });
 
 type rule =
   | Step({
@@ -237,6 +239,41 @@ module Transition = (EV: EV_MODE) => {
   open EV;
   open DHExp;
   open IdTagged.FreshGrammar.Exp;
+
+  /* req_all_final over the values of a tuple's (or deferred application's)
+     entries, giving the context builder each entry with its label */
+  let req_all_final_entries =
+      (
+        req,
+        wrap_ctx:
+          (
+            TupleEntry.t(EvalCtx.t),
+            (list(TupleEntry.t(DHExp.t)), list(TupleEntry.t(DHExp.t)))
+          ) =>
+          EvalCtx.t,
+        entries: list(TupleEntry.t(DHExp.t)),
+      ) =>
+    req_all_final(
+      req,
+      (ctx, (rev_left, right)) => {
+        /* rev_left holds the entries left of the hole, nearest first */
+        let n_left = List.length(rev_left);
+        let left = List.filteri(~f=(i, _) => i < n_left, entries);
+        let hole_and_right = List.filteri(~f=(i, _) => i >= n_left, entries);
+        switch (hole_and_right) {
+        | [hole, ...right_entries] =>
+          wrap_ctx(
+            TupleEntry.map(_ => ctx, hole),
+            (
+              List.rev(TupleEntry.with_values(left, List.rev(rev_left))),
+              TupleEntry.with_values(right_entries, right),
+            ),
+          )
+        | [] => ctx
+        };
+      },
+      List.map(~f=TupleEntry.value, entries),
+    );
 
   /* Helper function to wrap a closure around an expression. Required for functions, but also for
      things like if-then-else expressions where the scrutinee is indet, and for hole closures.
@@ -301,7 +338,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Exp({term, _}), _) => term
+            | DrvQuote(Exp({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -314,7 +351,7 @@ module Transition = (EV: EV_MODE) => {
         | MatchedArrow(t1, t2) => MatchedArrow(go_typ(t1), go_typ(t2))
         | MatchedProd(t1, t2) => MatchedProd(go_typ(t1), go_typ(t2))
         | MatchedSum(t1, t2) => MatchedSum(go_typ(t1), go_typ(t2))
-        | Ctx(es) => Ctx(List.map(go_exp, es))
+        | Ctx(es) => Ctx(List.map(~f=go_exp, es))
         | Cons(p, ctx) =>
           switch (Drv.Exp.term_of(go_exp(ctx))) {
           | Ctx(es) => Ctx(Drv.Exp.cons_ctx(es, go_exp(p)))
@@ -326,7 +363,7 @@ module Transition = (EV: EV_MODE) => {
             Drv.Exp.term_of(go_exp(e2)),
           ) {
           | (Ctx(es1), Ctx(es2)) =>
-            Ctx(List.fold_left(Drv.Exp.cons_ctx, es2, es1))
+            Ctx(List.fold_left(~f=Drv.Exp.cons_ctx, ~init=es2, es1))
           | _ => Concat(go_exp(e1), go_exp(e2))
           }
         | Type(t) => Type(go_typ(t))
@@ -348,7 +385,7 @@ module Transition = (EV: EV_MODE) => {
         | Fix(x, e) => Fix(go_pat(x), go_exp(e))
         | Fun(x, e) => Fun(go_pat(x), go_exp(e))
         | Ap(e1, e2) => Ap(go_exp(e1), go_exp(e2))
-        | Tuple(es) => Tuple(List.map(go_exp, es))
+        | Tuple(es) => Tuple(List.map(~f=go_exp, es))
         | Pair(e1, e2) => Pair(go_exp(e1), go_exp(e2))
         | Triv => Triv
         | PrjL(e) => PrjL(go_exp(e))
@@ -372,7 +409,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Typ({term, _}), _) => term
+            | DrvQuote(Typ({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -399,7 +436,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Pat({term, _}), _) => term
+            | DrvQuote(Pat({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -422,7 +459,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(TPat({term, _}), _) => term
+            | DrvQuote(TPat({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -481,6 +518,24 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
+    let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
+      switch (f()) {
+      | Indet =>
+        switch (Ascriptions.cast_to_labels(~fn=d1, d2)) {
+        | Some(d2) =>
+          Step({
+            expr: Ap(dir, d1, d2) |> rewrap,
+            side_effects: [],
+            kind: Ascription,
+            is_value: false,
+          })
+        | None => Indet
+        }
+      | (Step(_) | Constructor | Value) as rule => rule
+      };
+
     let subst_env = (env, d) =>
       switch (mode) {
       | `Environment => generated(Closure(env, d))
@@ -494,7 +549,7 @@ module Transition = (EV: EV_MODE) => {
       // | `Environment =>
       let. _ = otherwise(env, Var(x) |> rewrap);
       switch (Environment.lookup(env, x)) {
-      | Some({term: Var(y), _}) when x == y => Indet // Used in proof to refer to a bound variable.
+      | Some({ term: Var(y), _ }) when String.equal(x, y) => Indet // Used in proof to refer to a bound variable.
       | Some(d) =>
         let is_value =
           switch (d |> Exp.term_of) {
@@ -530,13 +585,13 @@ module Transition = (EV: EV_MODE) => {
       and. d1' =
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
-      let {matches, samples} = matches(targets, dp, d1');
+      let { matches, samples } = matches(targets, dp, d1');
       let matches_str = {
         switch (matches) {
         | IndetMatch
         | DoesNotMatch => ""
         | Matches(env) =>
-          env |> List.rev |> List.map(((s, _)) => s) |> String.concat(", ")
+          env |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
         };
       };
 
@@ -559,7 +614,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({term: Var(n), _} as dp, e, d1) =>
+    | Theorem({ term: Var(n), _ } as dp, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
       let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
@@ -603,7 +658,7 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let.wrap_closure _ = (env, d);
       Value;
-    | FixF(dp, d1, None) when mode == `Environment =>
+    | FixF(dp, d1, None) when Poly.equal(mode, `Environment) =>
       let. _ = otherwise(env, FixF(dp, d1, None) |> rewrap);
       Step({
         expr: FixF(dp, d1, Some(env)) |> rewrap,
@@ -621,8 +676,9 @@ module Transition = (EV: EV_MODE) => {
         | None =>
           // If the pattern is not a single variable, we need to unpack the results of inner evaulations
           List.map(
-            (Binding.{name: v, id: _}) =>
-              (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
+            ~f=
+              (Binding.{ name: v, id: _ }) =>
+                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
             Pat.bindings(dp),
           )
         };
@@ -654,7 +710,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: "No hint available.",
+            hint: None,
           }),
         ],
         kind: UpdateTest,
@@ -669,10 +725,11 @@ module Transition = (EV: EV_MODE) => {
         | IndetMatch => Indet
         | Matches(b) => b ? Pass : Fail
         };
-      let h: string =
-        switch (h.term) {
-        | Atom(String(s)) => s
-        | _ => "No hint available."
+      let hint =
+        switch (Unboxing.unbox(Atom(String), Exp.strip_wrappers(h))) {
+        | Matches(s) => Some(s)
+        | DoesNotMatch
+        | IndetMatch => None
         };
       Step({
         expr: generated(Tuple([])),
@@ -680,7 +737,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: h,
+            hint,
           }),
         ],
         kind: UpdateTest,
@@ -699,7 +756,7 @@ module Transition = (EV: EV_MODE) => {
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(
-                x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
+                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
               ),
             ),
@@ -709,23 +766,28 @@ module Transition = (EV: EV_MODE) => {
         })
       };
     | DeferredAp(d1, ds) =>
-      let. _ = otherwise(env, (d1, ds) => DeferredAp(d1, ds) |> rewrap)
+      let. _ =
+        otherwise(env, (d1, vs) =>
+          DeferredAp(d1, TupleEntry.with_values(ds, vs)) |> rewrap
+        )
       and. _ =
         req_final(req(env), d1 => DeferredAp1(d1, ds) |> wrap_ctx, d1)
       and. _ =
-        req_all_final(
+        req_all_final_entries(
           req(env),
           (d2, ds) => DeferredAp2(d1, d2, ds) |> wrap_ctx,
           ds,
         );
-      Value;
+      /* A label not known yet is a hole in the value */
+      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Value;
     | Ap(dir, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Ap(dir, d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
+      let.show_labels _ = (dir, d1', d2');
       switch (d1'.term) {
-      | Asc(d1'', {term: Arrow(t1, t2), _}) =>
+      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
              keeps identity through the cast — probes/step-into still resolve */
@@ -770,7 +832,7 @@ module Transition = (EV: EV_MODE) => {
               is_value: false,
             });
           };
-        | FunNoEnv(dp, d3) when mode == `Substitution =>
+        | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
@@ -796,7 +858,7 @@ module Transition = (EV: EV_MODE) => {
           };
         | FunNoEnv(_) => Indet
         | BuiltinFun(ident) =>
-          if (ident == "print") {
+          if (String.equal(ident, "print")) {
             /* Println for probes study */
             Step({
               expr: tuple([]),
@@ -810,10 +872,10 @@ module Transition = (EV: EV_MODE) => {
           } else {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
-              |> OptUtil.get(() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
+              |> Option.value_or_thunk(~default=() => {
+                   /* Never raised on an elaborated term: Builtins.env_init
+                      only makes a BuiltinFun of a name in forms_init, and
+                      Statics elaborates one of any other name to Invalid. */
                    raise(
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
@@ -831,43 +893,53 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
+        /* Where the arguments go is not known before the label is. */
+        | DeferredAp(_, d4s)
+            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
+          Indet
         | DeferredAp(d3, d4s) =>
-          let n_args =
-            List.length(
-              List.filter(
-                fun
-                | {term: Deferral(_), _} => true
-                | _ => false: Exp.t => bool,
-                d4s,
-              ),
+          let d4s = Exp.number_deferrals(d4s);
+          let n_left =
+            List.count(d4s, ~f=arg =>
+              Exp.is_deferral(TupleEntry.value(arg))
             );
-          let-unboxed args =
-            if (n_args == 1) {
-              Matches([d2']);
-            } else {
-              Unboxing.unbox(Tuple(n_args), d2');
-            };
-          let new_args = {
-            let rec go = (deferred, args) =>
-              switch ((deferred: list(Exp.t))) {
-              | [] => []
-              | [{term: Deferral(_), _}, ...deferred] =>
-                /* I can use List.hd and List.tl here because let-unbox ensure that
-                   there are the correct number of args */
-                [List.hd(args), ...go(deferred, List.tl(args))]
-              | [x, ...deferred] => [x, ...go(deferred, args)]
-              };
-            go(d4s, args);
-          };
+          let is_alone =
+            List.exists(d4s, ~f=arg =>
+              switch (arg) {
+              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
+              | Labeled(_) => false
+              }
+            );
+          /* Statics has cast the rest to its type (partial_application): a
+             tuple, unless it is one argument without a label. */
+          let-unboxed rest =
+            is_alone
+              ? Unboxing.Matches([Grammar.Unlabeled(d2')])
+              : Unboxing.unbox(TupleEntriesN(n_left), d2');
+          let args =
+            List.map(d4s, ~f=arg =>
+              switch (Exp.deferral_number(TupleEntry.value(arg)), arg) {
+              | (None, _) => arg
+              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
+              | (Some(n), Labeled(_)) =>
+                TupleEntry.map(
+                  _ => TupleEntry.value(List.nth_exn(rest, n)),
+                  arg,
+                )
+              }
+            );
           Step({
             expr:
               ap(
                 Forward,
                 d3,
-                switch (new_args) {
-                | [{term: TupLabel(_, _), _}] => tuple(new_args)
-                | [d] => d
-                | _ => tuple(new_args)
+                /* A single argument is a tuple only if something is written
+                   for its label, as in f(_=1). */
+                switch (args) {
+                | [Unlabeled(d)] => d
+                | [Labeled(_)]
+                | []
+                | [_, _, ..._] => tuple_entries(args)
                 },
               ),
             /* record a call frame (carries fn_def_id) so a probe on a
@@ -883,8 +955,7 @@ module Transition = (EV: EV_MODE) => {
       Indet;
     | Atom(_)
     | LivelitName(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_)
     | BuiltinFun(_) =>
       let. _ = otherwise(env, d);
@@ -925,12 +996,13 @@ module Transition = (EV: EV_MODE) => {
         let-unbox n = (Atom(in_ty), d1');
         let expr =
           switch (f(n)) {
-          | Either.L(return_value) =>
+          | Ok(return_value) =>
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
-          | Either.R(error) =>
-            // e.g. divide by zero
-            dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
+          | Error(error) =>
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
+            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
           expr,
@@ -988,14 +1060,20 @@ module Transition = (EV: EV_MODE) => {
           | None => Indet
           | Some(true) =>
             Step({
-              expr: generated(Atom(Bool(poly_op == Equals))),
+              expr:
+                generated(
+                  Atom(Bool(Operators.equal_op_bin_poly(poly_op, Equals))),
+                ),
               side_effects: [],
               kind: BinOp(op),
               is_value: true,
             })
           | Some(false) =>
             Step({
-              expr: generated(Atom(Bool(poly_op != Equals))),
+              expr:
+                generated(
+                  Atom(Bool(!Operators.equal_op_bin_poly(poly_op, Equals))),
+                ),
               side_effects: [],
               kind: BinOp(op),
               is_value: false,
@@ -1007,10 +1085,10 @@ module Transition = (EV: EV_MODE) => {
         let-unbox n2 = (Atom(in_ty2), d2);
         let expr =
           switch (f(n1, n2)) {
-          | Either.L(return_value) =>
+          | Ok(return_value) =>
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
-          | Either.R(error) =>
+          | Error(error) =>
             // e.g. divide by zero
             dynamic_error_hole(BinOp(op, d1, d2) |> rewrap, error)
           };
@@ -1021,107 +1099,125 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
         });
       };
-    | Dot(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Dot(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Dot1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Dot2(d1, d2) |> wrap_ctx, d2);
-      switch (DHExp.term_of(d2')) {
-      | Label(name) as lab =>
+    | Dot(d1, l) =>
+      let. _ = otherwise(env, d1 => Dot(d1, l) |> rewrap)
+      and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
+      switch (l.term) {
+      | Label(name) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
-        | Matches(d1'') =>
-          switch (DHExp.term_of(d1'')) {
-          | Tuple(ds) =>
-            let projected =
-              List.filter_map(
-                d => {
-                  switch (Exp.match_tup_label(d)) {
-                  | Some((s, e)) when name == s => Some(e)
-                  | _ => None
-                  }
-                },
-                ds,
-              );
+        | Matches(Entries(ds)) =>
+          let projected =
+            List.filter_map(ds, ~f=entry =>
+              Option.equal(
+                String.equal,
+                TupleEntry.known_label_name(entry),
+                Some(name),
+              )
+                ? Some(TupleEntry.value(entry)) : None
+            );
 
-            switch (projected) {
-            | [exp] =>
-              Step({
-                expr: exp,
-                side_effects: [],
-                kind: Dot,
-                /* d1 is req_final so all tuple elements are already values.
-                   Must be true to avoid re-entering evaluate on the projected
-                   value, which would trigger duplicate probe samples when the
-                   value carries a probe target ID. */
-                is_value: true,
-              })
-            | _ => Indet
-            };
-          | TupLabel(_, d) =>
-            LabeledTuple.has_same_labels(
-              Exp.match_tup_label(d1'),
-              Some((name, d)),
-            )
-              ? Step({
-                  expr: d,
-                  side_effects: [],
-                  kind: Dot,
-                  is_value: true,
-                })
-              : Indet
-          | ListLit(ds) =>
-            let mapped =
-              List.map(d => generated(Dot(d, generated(lab))), ds);
-            let ls = generated(ListLit(mapped));
+          switch (projected) {
+          | [exp] =>
             Step({
-              expr: ls,
+              expr: exp,
               side_effects: [],
               kind: Dot,
-              is_value: false,
-            });
+              /* d1 is req_final so all tuple elements are already values.
+                 Must be true to avoid re-entering evaluate on the projected
+                 value, which would trigger duplicate probe samples when the
+                 value carries a probe target ID. */
+              is_value: true,
+            })
           | _ => Indet
-          }
-        | _ => Indet
+          };
+        | Matches(Elements(ds)) =>
+          /* Each projection gets its own copy of the label, made as
+             generated makes the projection: no two terms share an id */
+          let copy_label = () =>
+            IdTagged.fast_copy(
+              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+              l,
+            );
+          let mapped =
+            List.map(~f=d => generated(Dot(d, copy_label())), ds);
+          let ls = generated(ListLit(mapped));
+          Step({
+            expr: ls,
+            side_effects: [],
+            kind: Dot,
+            is_value: false,
+          });
+        | IndetMatch
+        | DoesNotMatch => Indet
         }
 
-      | _ => Indet
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel => Indet
       };
-    | TupLabel(label, d1) =>
-      let. _ = otherwise(env, d1 => TupLabel(label, d1) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => TupLabel(label, d1) |> wrap_ctx, d1);
-      Constructor;
     | Tuple(ds) =>
-      let. _ = otherwise(env, ds => Tuple(ds) |> rewrap)
-      and. _ =
-        req_all_final(req(env), (d1, ds) => Tuple(d1, ds) |> wrap_ctx, ds);
-      Constructor;
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
+      let. _ =
+        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
+      and. vs =
+        req_all_final_entries(
+          req(env),
+          (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
+          ds,
+        );
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
         req_final(req(env), e1 => TupleExtension1(e1, e2) |> wrap_ctx, e1)
       and. e2' =
         req_final(req(env), e2 => TupleExtension2(e1, e2) |> wrap_ctx, e2);
-      let-unbox e1_entries = (LabeledTupleEntries, e1');
-      let-unbox e2_entries = (LabeledTupleEntries, e2');
-
-      let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
-        tuple(
-          List.map(
-            ((lab, d)) =>
-              switch (lab) {
-              | Some(l) => tup_label(label(l), d)
-              | None => d
-              },
-            LabeledTuple.extension(e1_entries, e2_entries),
-          ),
-        );
-
-      Step({
-        expr: tuple,
-        side_effects: [],
-        kind: TupleExtension,
-        is_value: true,
-      });
+      let-unbox e1_entries = (TupleEntries, e1');
+      let-unbox e2_entries = (TupleEntries, e2');
+      /* Wait while filling an unknown label could join two entries */
+      if (TupleEntry.extension_may_collide(
+            ~label_unknown=TupleEntry.label_unknown,
+            e1_entries,
+            e2_entries,
+          )) {
+        Indet;
+      } else {
+        Step({
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
+          side_effects: [],
+          kind: TupleExtension,
+          is_value: true,
+        });
+      };
     | Cons(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
@@ -1210,7 +1306,7 @@ module Transition = (EV: EV_MODE) => {
           d1 => Closure(env', d1) |> wrap_ctx,
           d,
         );
-      if (needs_closure^ || mode == `Substitution) {
+      if (needs_closure^ || Poly.equal(mode, `Substitution)) {
         Constructor;
       } else {
         Step({
@@ -1227,13 +1323,13 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
-    | DynamicErrorHole(d, err) =>
-      let. _ = otherwise(env, d => DynamicErrorHole(d, err) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => DynamicErrorHole(d1, err) |> wrap_ctx, d);
-      let.wrap_closure _ = (env, d);
+    /* A dynamic error is final, like the holes above. Its contents are the
+       operation or call that failed, built from already-computed values,
+       so nothing in it runs again (re-running it would only raise the same
+       error inside the hole). */
+    | DynamicErrorHole(_) =>
+      let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
       switch (Ascriptions.transition(d)) {
@@ -1357,11 +1453,12 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 let stepper_justification: step_kind => string =
   fun
-  | LetBind(s) => String.cat("substitution for ", s)
+  | LetBind(s) => "substitution for " ++ s
   | TheoremBind => "theorem substitution"
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
@@ -1407,6 +1504,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

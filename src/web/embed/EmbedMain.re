@@ -17,6 +17,7 @@
 open Js_of_ocaml;
 open Util;
 open Virtual_dom.Vdom;
+module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
 let window: Js.Unsafe.any = Js.Unsafe.inject(Dom_html.window);
@@ -52,7 +53,7 @@ let update = (~link, action: EmbedModel.Update.t): unit =>
   Bonsai.Var.update(model, ~f=m =>
     try(EmbedModel.Update.update(action, m)) {
     | exn =>
-      crash(~link, Printexc.to_string(exn));
+      crash(~link, Exn.to_string(exn));
       m;
     }
   );
@@ -87,7 +88,7 @@ let on_message = (~link, event: Js.Unsafe.any): unit =>
     | None => ()
     }
   ) {
-  | exn => crash(~link, Printexc.to_string(exn))
+  | exn => crash(~link, Exn.to_string(exn))
   };
 
 let listen = (name: string, f: Js.Unsafe.any => unit): unit =>
@@ -112,8 +113,8 @@ let report = (~link, model: EmbedModel.Model.t): unit =>
     let rect: Js.Unsafe.any =
       Js.Unsafe.meth_call(page, "getBoundingClientRect", [||]);
     let height =
-      int_of_float(
-        Float.ceil(Js.float_of_number(Js.Unsafe.get(rect, "height"))),
+      Float.to_int(
+        Float.round_up(Js.float_of_number(Js.Unsafe.get(rect, "height"))),
       );
     EmbedLink.report(link, ~height, model);
   | None => ()
@@ -176,7 +177,8 @@ let app = (~link, ~standalone: bool) => {
     );
   let%sub () =
     Bonsai.Edge.on_change(
-      (module BonsaiUtil.SizeObserver.Size),
+      ~sexp_of_model=BonsaiUtil.SizeObserver.Size.sexp_of_t,
+      ~equal=BonsaiUtil.SizeObserver.Size.equal,
       size,
       ~callback=
         Bonsai.Value.return((rect: BonsaiUtil.SizeObserver.Size.t) =>
@@ -215,7 +217,7 @@ let app = (~link, ~standalone: bool) => {
         Bonsai.Effect.of_sync_fun(
           () =>
             try(report(~link, model)) {
-            | exn => crash(~link, Printexc.to_string(exn))
+            | exn => crash(~link, Exn.to_string(exn))
             },
           (),
         );
@@ -224,7 +226,7 @@ let app = (~link, ~standalone: bool) => {
   let%arr model = Bonsai.Var.value(model);
   try(view(~standalone, model)) {
   | exn =>
-    crash(~link, Printexc.to_string(exn));
+    crash(~link, Exn.to_string(exn));
     page([Node.text("This program could not be shown.")]);
   };
 };

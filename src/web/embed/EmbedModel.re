@@ -5,6 +5,7 @@
    itself can use the same model and update. */
 open Util;
 open Haz3lcore;
+open Poly;
 
 /* The program a page sends: one text, or the parts of a program of named
    modules, as Hazel.analyzeProgram takes them (ModuleProgram) */
@@ -23,7 +24,7 @@ module Program = {
   let text =
     fun
     | Text(text) => text
-    | Parts({preamble, modules, tail}) =>
+    | Parts({ preamble, modules, tail }) =>
       ModuleProgram.text_of_parts(~preamble, ~modules, ~tail);
 
   /* The modules whose holes the status counts: a program's parts name
@@ -31,7 +32,7 @@ module Program = {
   let names =
     fun
     | Text(_) => None
-    | Parts({modules, _}) => Some(List.map(fst, modules));
+    | Parts({ modules, _ }) => Some(List.map(modules, ~f=fst));
 };
 
 /* The program's errors, holes and incomplete tiles, each with its module
@@ -122,7 +123,7 @@ module Update = {
     |> CodeWithStatics.Update.calculate(
          ~settings=settings.core,
          ~is_edited=true,
-         ~stitch=Fun.id,
+         ~stitch=Fn.id,
          ~dynamics=Language.Dynamics.Map.empty,
          ~is_dynamic_term=false,
        );
@@ -152,15 +153,13 @@ module Update = {
       (~bodies: list(body), program: Program.t): (Zipper.t, list(body)) =>
     switch (program) {
     | Text(text) => (zipper_of_text(text), [])
-    | Parts({preamble, modules, tail}) =>
+    | Parts({ preamble, modules, tail }) =>
       let bodies_read = ref([]);
       let read_body = (place, name, text) => {
         let body =
           switch (
-            List.find_opt(
-              (b: body) =>
-                b.place == place && b.name == name && b.text == text,
-              bodies,
+            List.find(bodies, ~f=(b: body) =>
+              b.place == place && b.name == name && b.text == text
             )
           ) {
           | Some(b) => b
@@ -184,9 +183,8 @@ module Update = {
           ~read_body,
           ~preamble=StringUtil.trim_leading(preamble),
           ~modules=
-            List.map(
-              ((name, text)) => (name, StringUtil.trim_leading(text)),
-              modules,
+            List.map(modules, ~f=((name, text)) =>
+              (name, StringUtil.trim_leading(text))
             ),
           ~tail=StringUtil.trim_leading(tail),
           (),

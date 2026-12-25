@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = (Segment.t, Segment.t);
 
 let unzip: (int, Segment.t) => t = ListUtil.split_n;
@@ -15,18 +15,18 @@ let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
 
 let concat = (sibss: list(t)): t =>
   sibss
-  |> List.split
-  |> PairUtil.map_fst(List.rev)
-  |> PairUtil.map_fst(List.concat)
-  |> PairUtil.map_snd(List.concat);
+  |> List.unzip
+  |> Tuple2.map_fst(~f=List.rev)
+  |> Tuple2.map_fst(~f=List.concat)
+  |> Tuple2.map_snd(~f=List.concat);
 
 let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
   Segment.remold(zip(sibs), s) |> unzip(List.length(pre));
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
-  let (_, l, _) = Segment.shape_affix(Left, pre, s);
-  let (_, r, _) = Segment.shape_affix(Right, suf, s);
+  let l = Segment.shape_affix(Left, pre, s);
+  let r = Segment.shape_affix(Right, suf, s);
   (l, r);
 };
 
@@ -40,31 +40,31 @@ let pop = (from: Direction.t, (pre, suf): t): option((Piece.t, t)) =>
   switch (from) {
   | Left =>
     ListUtil.split_last_opt(pre)
-    |> Option.map(((pre, p)) => {
+    |> Option.map(~f=((pre, p)) => {
          let (pre', p) = Piece.pop_r(p);
          (p, (pre @ pre', suf));
        })
   | Right =>
     ListUtil.split_first_opt(suf)
-    |> Option.map(((p, suf)) => {
+    |> Option.map(~f=((p, suf)) => {
          let (p, suf') = Piece.pop_l(p);
          (p, (pre, suf' @ suf));
        })
   };
 
-let incomplete_tiles = TupleUtil.map2(Segment.incomplete_tiles);
+let incomplete_tiles = Tuple2.map(~f=Segment.incomplete_tiles);
 
 let local_missing_shards = (sibs: t): list(Tile.t) => {
   let (l, r) = incomplete_tiles(sibs);
   /* Reversing is important here as want to match the lexically closest */
-  (l |> List.map(Tile.right_missing_shards) |> List.rev |> List.concat)
-  @ (r |> List.map(Tile.left_missing_shards) |> List.concat);
+  (l |> List.map(~f=Tile.right_missing_shards) |> List.rev |> List.concat)
+  @ (r |> List.concat_map(~f=Tile.left_missing_shards));
 };
 
-let split_by_matching = id => TupleUtil.map2(Segment.split_by_matching(id));
+let split_by_matching = id => Tuple2.map(~f=Segment.split_by_matching(id));
 
 /* Reassemble each side independently (standard behavior) */
-let reassemble = TupleUtil.map2(Segment.reassemble);
+let reassemble = Tuple2.map(~f=Segment.reassemble);
 
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
@@ -87,12 +87,14 @@ let regrout = ((pre, suf): t) => {
 
 let neighbor = (d: Direction.t, (l, r): t): option(Piece.t) =>
   switch (d) {
-  | Left => ListUtil.last_opt(l)
-  | Right => ListUtil.hd_opt(r)
+  | Left => List.last(l)
+  | Right => List.hd(r)
   };
 
-let neighbors: t => (option(Piece.t), option(Piece.t)) =
-  n => (neighbor(Left, n), neighbor(Right, n));
+let neighbors: t => (option(Piece.t), option(Piece.t)) = n => (
+  neighbor(Left, n),
+  neighbor(Right, n),
+);
 
 let trim_secondary = ((l_sibs, r_sibs): t) => (
   Segment.trim_secondary(Right, l_sibs),

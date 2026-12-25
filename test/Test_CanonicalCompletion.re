@@ -1,12 +1,15 @@
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 /* Test helpers */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line printer
+   output as-is instead of as one escaped line. */
+let string_testable = testable(Fmt.string, String.equal);
+
 let segment_testable =
   testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
-let string_testable = testable(Fmt.string, String.equal);
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
@@ -86,10 +89,13 @@ let reassemble_tests = [
       | [let_tile, ..._] =>
         print_endline(
           "Let tile shards: "
-          ++ String.concat(",", List.map(string_of_int, let_tile.shards)),
+          ++ String.concat(
+               ~sep=",",
+               List.map(~f=string_of_int, let_tile.shards),
+             ),
         );
         print_endline(
-          "Let tile label: " ++ String.concat(",", Tile.label(let_tile)),
+          "Let tile label: " ++ String.concat(~sep=",", Tile.label(let_tile)),
         );
 
         /* Create the missing shard (index 2 = "in") */
@@ -155,21 +161,22 @@ let regrout_debug_tests = [
 
       /* Show each piece */
       List.iteri(
-        (i, p) => {
-          let desc =
-            switch (p) {
-            | Piece.Tile(t) =>
-              "Tile(" ++ String.concat(",", Tile.label(t)) ++ ")"
-            | Piece.Grout(g) =>
-              "Grout(" ++ (g.shape == Convex ? "Convex" : "Concave") ++ ")"
-            | Piece.Secondary(s) =>
-              "Secondary("
-              ++ (Secondary.is_linebreak(s) ? "linebreak" : "other")
-              ++ ")"
-            | Piece.Projector(_) => "Projector"
-            };
-          print_endline("  [" ++ string_of_int(i) ++ "]: " ++ desc);
-        },
+        ~f=
+          (i, p) => {
+            let desc =
+              switch (p) {
+              | Piece.Tile(t) =>
+                "Tile(" ++ String.concat(~sep=",", Tile.label(t)) ++ ")"
+              | Piece.Grout(g) =>
+                "Grout(" ++ (g.shape == Convex ? "Convex" : "Concave") ++ ")"
+              | Piece.Secondary(s) =>
+                "Secondary("
+                ++ (Secondary.is_linebreak(s) ? "linebreak" : "other")
+                ++ ")"
+              | Piece.Projector(_) => "Projector"
+              };
+            print_endline("  [" ++ string_of_int(i) ++ "]: " ++ desc);
+          },
         seg,
       );
 
@@ -195,44 +202,49 @@ let regrout_debug_tests = [
 
       /* Look at the structure */
       List.iteri(
-        (i, p) => {
-          switch (p) {
-          | Piece.Tile(t) =>
-            print_endline(
-              "  ["
-              ++ string_of_int(i)
-              ++ "]: Tile("
-              ++ String.concat(",", Tile.label(t))
-              ++ ") shards=["
-              ++ String.concat(",", List.map(string_of_int, t.shards))
-              ++ "] children="
-              ++ string_of_int(List.length(t.children))
-              ++ " is_complete="
-              ++ string_of_bool(Tile.is_complete(t)),
-            );
-            /* Print each child */
-            List.iteri(
-              (ci, child) => {
-                print_endline(
-                  "    child["
-                  ++ string_of_int(ci)
-                  ++ "]: "
-                  ++ print_seg(child),
-                )
-              },
-              t.children,
-            );
-          | Piece.Secondary(s) =>
-            print_endline(
-              "  ["
-              ++ string_of_int(i)
-              ++ "]: Secondary("
-              ++ (Secondary.is_linebreak(s) ? "linebreak" : "space/other")
-              ++ ")",
-            )
-          | _ => print_endline("  [" ++ string_of_int(i) ++ "]: other")
-          }
-        },
+        ~f=
+          (i, p) => {
+            switch (p) {
+            | Piece.Tile(t) =>
+              print_endline(
+                "  ["
+                ++ string_of_int(i)
+                ++ "]: Tile("
+                ++ String.concat(~sep=",", Tile.label(t))
+                ++ ") shards=["
+                ++ String.concat(
+                     ~sep=",",
+                     List.map(~f=string_of_int, t.shards),
+                   )
+                ++ "] children="
+                ++ string_of_int(List.length(t.children))
+                ++ " is_complete="
+                ++ string_of_bool(Tile.is_complete(t)),
+              );
+              /* Print each child */
+              List.iteri(
+                ~f=
+                  (ci, child) => {
+                    print_endline(
+                      "    child["
+                      ++ string_of_int(ci)
+                      ++ "]: "
+                      ++ print_seg(child),
+                    )
+                  },
+                t.children,
+              );
+            | Piece.Secondary(s) =>
+              print_endline(
+                "  ["
+                ++ string_of_int(i)
+                ++ "]: Secondary("
+                ++ (Secondary.is_linebreak(s) ? "linebreak" : "space/other")
+                ++ ")",
+              )
+            | _ => print_endline("  [" ++ string_of_int(i) ++ "]: other")
+            }
+          },
         seg,
       );
 
@@ -243,25 +255,30 @@ let regrout_debug_tests = [
         "Partition count: " ++ string_of_int(List.length(partitions)),
       );
       List.iteri(
-        (i, (subseg, incomplete)) => {
-          print_endline("  Partition " ++ string_of_int(i) ++ ":");
-          print_endline("    content: " ++ print_seg(subseg));
-          print_endline(
-            "    incomplete: " ++ string_of_int(List.length(incomplete)),
-          );
-          List.iter(
-            (t: Tile.t) => {
-              print_endline(
-                "      - "
-                ++ String.concat(",", Tile.label(t))
-                ++ " shards=["
-                ++ String.concat(",", List.map(string_of_int, t.shards))
-                ++ "]",
-              )
-            },
-            incomplete,
-          );
-        },
+        ~f=
+          (i, (subseg, incomplete)) => {
+            print_endline("  Partition " ++ string_of_int(i) ++ ":");
+            print_endline("    content: " ++ print_seg(subseg));
+            print_endline(
+              "    incomplete: " ++ string_of_int(List.length(incomplete)),
+            );
+            List.iter(
+              ~f=
+                (t: Tile.t) => {
+                  print_endline(
+                    "      - "
+                    ++ String.concat(~sep=",", Tile.label(t))
+                    ++ " shards=["
+                    ++ String.concat(
+                         ~sep=",",
+                         List.map(~f=string_of_int, t.shards),
+                       )
+                    ++ "]",
+                  )
+                },
+              incomplete,
+            );
+          },
         partitions,
       );
 
@@ -318,7 +335,7 @@ let regrout_tests = [
 
       /* Test 3: What if we manually add grout then reassemble? */
       let incomplete_let = must_parse("let x = 1");
-      let let_tile = List.hd(Segment.incomplete_tiles(incomplete_let));
+      let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
       let grout: Piece.t =
         Grout({
@@ -743,7 +760,7 @@ in x|},
 
 let run_baseline_tests =
   baseline_tests
-  |> List.map(({name, input, expected, _}) =>
+  |> List.map(~f=({ name, input, expected, _ }) =>
        test_case(
          name,
          `Quick,
@@ -757,7 +774,7 @@ let run_baseline_tests =
 
 let run_completion_tests = (tests: list(completion_test)) =>
   tests
-  |> List.map(({name, input, expected, expected_no_sep}) => {
+  |> List.map(~f=({ name, input, expected, expected_no_sep }) => {
        /* Use expected_no_sep if available, otherwise expected */
        let expected_output = Option.value(expected_no_sep, ~default=expected);
        test_case(
@@ -848,14 +865,14 @@ let orphan_rules_seg = (src: string): Segment.t => {
   let seg = must_parse(src);
   switch (
     seg
-    |> List.find_opt((p: Piece.t) =>
+    |> List.find(~f=(p: Piece.t) =>
          switch (p) {
          | Tile(t) => Tile.is_case(t)
          | _ => false
          }
        )
   ) {
-  | Some(Tile(t)) => List.hd(t.children)
+  | Some(Tile(t)) => List.hd_exn(t.children)
   | _ => fail("no case tile in: " ++ src)
   };
 };
@@ -875,7 +892,7 @@ let wrap_seg_tests = [
 
 let run_wrap_seg_tests =
   wrap_seg_tests
-  |> List.map(((name, src, expected)) =>
+  |> List.map(~f=((name, src, expected)) =>
        test_case(
          name,
          `Quick,
@@ -1032,6 +1049,163 @@ let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, edit_complete(acts))
   );
+
+/* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
+   With a childless mold there, completion's remold and MakeTerm indexed
+   past its inner sorts: Invalid_argument("List.nth_exn ...") (formerly
+   Failure("nth")). */
+let nth_crash_acts = () =>
+  Test_Editing.string_to_ltr_actions("case fun in ")
+  @ Test_Editing.string_to_ltr_actions("|");
+let nth_crash_tests = [
+  test_case(
+    "case fun in bar: completion does not crash",
+    `Quick,
+    () => {
+      let z = Test_Editing.perform(Zipper.init(), nth_crash_acts());
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let out = print_seg(result.completed_seg);
+      /* concrete: the orphan `|` materializes a full case (fun body,
+         one rule), instead of crashing in remold. */
+      check(
+        string_testable,
+        "completed segment",
+        "case fun in->? |?=>?end",
+        out,
+      );
+    },
+  ),
+  test_case(
+    "case fun in bar: sem term (statics path) does not crash",
+    `Quick,
+    () => {
+      let z = Test_Editing.perform(Zipper.init(), nth_crash_acts());
+      /* the exact crash site: live statics calls MakeTerm.from_zip_for_sem
+         unguarded; before the fix this raised
+         Invalid_argument("List.nth_exn ...") (formerly Failure("nth")) */
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp).term;
+      let shown = Language.Exp.show(term);
+      /* pin the shape: a Match, not some other bad parse */
+      check(
+        Alcotest.bool,
+        "sem term is a Match",
+        true,
+        String.is_substring(shown, ~substring="Match"),
+      );
+    },
+  ),
+  test_case(
+    "case fun in bar: typing on through the rule does not crash",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.string_to_ltr_actions("case fun in | x => 1 end"),
+        );
+      check(
+        string_testable,
+        "buffer",
+        "case fun in | x => 1 end¦",
+        Test_Editing.printer(z),
+      );
+    },
+  ),
+  test_case(
+    "stray rule at non-Exp sort: completion ignores it",
+    `Quick,
+    () => {
+      /* A misplaced Compound(Rule) tile carries stored sort Any while its
+         fallback mold has out = Rul. At a non-Exp sort (e.g. Mod),
+         completion leaves the stray rule untouched rather than wrapping
+         or crashing on it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Mod, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let seg = [
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Mod, seg);
+      check(
+        Alcotest.int,
+        "no insertions",
+        0,
+        List.length(result.insertions),
+      );
+      check(
+        Alcotest.int,
+        "no shard records",
+        0,
+        List.length(result.shard_records),
+      );
+      check(
+        string_testable,
+        "segment unchanged (no case wrap)",
+        "1|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule walls off an incomplete opener (Tile.is_case_rule)",
+    `Quick,
+    () => {
+      /* A misplaced rule tile (form = Compound(Rule), stored sort = Any)
+         is recognized by Tile.is_case_rule, so completion of a preceding
+         incomplete opener stops before the stray rule instead of
+         swallowing it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Exp, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let open_paren =
+        Piece.Tile({
+          id: Id.mk(),
+          form: Form.Compound(Parens),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let seg = [
+        open_paren,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Rul, seg);
+      check(
+        string_testable,
+        "paren closes before stray rule",
+        "(1)|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule inside if-without-else: else stops before rule",
+    `Quick,
+    () => {
+      let seg = must_parse("case 1 | 1 => if true then 2  3 | _ => 4 end");
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        string_testable,
+        "if completes before stray rule",
+        "case 1 | 1 => if true then 2  ~3else? | _ => 4 end",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+];
 
 let case_repair_tests = [
   test_sep(
@@ -1312,25 +1486,29 @@ let probe_raw = (acts: list(Action.t)): string => {
   let inc = Segment.incomplete_tiles_deep(seg);
   let tiles =
     List.filter_map(
-      (pc: Piece.t) =>
-        switch (pc) {
-        | Tile(t) =>
-          Some(
-            Printf.sprintf(
-              "%s[%s]",
-              String.concat("", Tile.effective_label(t)),
-              String.concat(",", List.map(string_of_int, t.shards)),
-            ),
-          )
-        | Grout(g) => Some(g.shape == Convex ? "?" : "~")
-        | _ => None
-        },
+      ~f=
+        (pc: Piece.t) =>
+          switch (pc) {
+          | Tile(t) =>
+            Some(
+              Printf.sprintf(
+                "%s[%s]",
+                String.concat(Tile.effective_label(t)),
+                String.concat(
+                  ~sep=",",
+                  List.map(~f=string_of_int, t.shards),
+                ),
+              ),
+            )
+          | Grout(g) => Some(g.shape == Convex ? "?" : "~")
+          | _ => None
+          },
       seg,
     );
   Printf.sprintf(
     "%s | top: %s | inc: %d",
     print_seg(seg),
-    String.concat(" ", tiles),
+    String.concat(~sep=" ", tiles),
     List.length(inc),
   );
 };
@@ -1379,12 +1557,12 @@ let probe_ins = (acts: list(Action.t)): string => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let r = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   r.insertions
-  |> List.map((i: CanonicalCompletion.insertion) =>
+  |> List.map(~f=(i: CanonicalCompletion.insertion) =>
        i.delimiters
-       |> List.map((d: CanonicalCompletion.delimiter_info) => d.text)
-       |> String.concat("+")
+       |> List.map(~f=(d: CanonicalCompletion.delimiter_info) => d.text)
+       |> String.concat(~sep="+")
      )
-  |> String.concat(" | ");
+  |> String.concat(~sep=" | ");
 };
 let ins_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
@@ -1424,11 +1602,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
       term,
     );
   let ci = Indicated.ci_for_completion(z, statics.info_map);
-  let tok =
-    switch (TyDi.token_to_left(z)) {
-    | None => "tok:NONE"
-    | Some(t) => "tok:" ++ t
-    };
+  let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {
     | None => "ci:NONE"
@@ -1438,12 +1612,9 @@ let probe_tydi = (acts: list(Action.t)): string => {
     switch (TyDi.set_buffer(~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
-      switch (TyDi.get_unparsed_buffer(z')) {
-      | None => "buf:???"
-      | Some(t) => "buf:" ++ t
-      }
+      "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
     };
-  String.concat(" | ", [tok, ci_s, buf]);
+  String.concat(~sep=" | ", [tok, ci_s, buf]);
 };
 let tydi_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
@@ -1512,20 +1683,20 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
 
 /* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via obligation_at_caret -> ApplyCompletion(One) — no
+   obligation via ApplyCompletion(One) — no
    inline buffer needed (buffers only appear on edits; Tab must work
    after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));
@@ -1535,23 +1706,13 @@ let move_r = Action.Move(Local(Right, ByChar));
    printer (¦), so these pin text, spacing, AND caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
-  |> Option.map(a => Test_Editing.perform(z, [a]));
+  |> Option.map(~f=a => Test_Editing.perform(z, [a]));
 
 let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
   let rec go = (z, k) =>
-    k <= 0
-      ? Some(z)
-      : (
-        switch (tab_once(z)) {
-        | Some(z) => go(z, k - 1)
-        | None => None
-        }
-      );
-  switch (go(z, tabs)) {
-  | None => "NONE"
-  | Some(z) => Test_Editing.printer(z)
-  };
+    k <= 0 ? Some(z) : Option.bind(tab_once(z), ~f=z => go(z, k - 1));
+  go(z, tabs) |> Option.value_map(~default="NONE", ~f=Test_Editing.printer);
 };
 
 let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
@@ -1620,7 +1781,7 @@ let tab_dispatch_tests = [
    program modulo whitespace. Guards the type-it-for-me / make-it-so
    split from semantic drift. */
 let strip_ws = (s: string): string =>
-  String.to_seq(s) |> Seq.filter(c => c != ' ' && c != '\n') |> String.of_seq;
+  String.filter(s, ~f=c => !Char.equal(c, ' ') && !Char.equal(c, '\n'));
 
 let tabs_vs_materialize = (~name, ~acts, ()) =>
   test_case(
@@ -1709,7 +1870,9 @@ let materialize_tests = [
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       let case_id =
         Segment.incomplete_tiles_deep(seg)
-        |> List.find((t: Tile.t) => List.mem("case", Tile.label(t)))
+        |> List.find_exn(~f=(t: Tile.t) =>
+             List.mem(Tile.label(t), "case", ~equal=String.equal)
+           )
         |> ((t: Tile.t) => t.id);
       let z = Test_Editing.perform(z, [ApplyCompletion(One(case_id))]);
       check(
@@ -1850,22 +2013,22 @@ let joint_tests = [
 let clippable_guard_tests = {
   let labels =
     Form.forms
-    |> List.map(((_, d: Form.def)) => d.label)
-    |> List.sort_uniq(compare);
+    |> List.map(~f=((_, d: Form.def)) => d.label)
+    |> List.dedup_and_sort(~compare=List.compare(String.compare));
   let n = List.length(labels);
   let covered = (s: Sort.t): int =>
     labels
-    |> List.filter(l =>
+    |> List.filter(~f=l =>
          Form.base_molds(l)
-         |> List.exists((m: Mold.t) => m.out == s || m.out == Sort.Any)
+         |> List.exists(~f=(m: Mold.t) => m.out == s || m.out == Sort.Any)
        )
     |> List.length;
   let table =
     [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul]
-    |> List.map(s =>
+    |> List.map(~f=s =>
          Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
        )
-    |> String.concat(" | ");
+    |> String.concat(~sep=" | ");
   [
     Alcotest.test_case("form-table sort coverage", `Quick, () =>
       Alcotest.(check(string))(
@@ -1888,7 +2051,7 @@ let clippable_guard_tests = {
         "clippable",
         [false, true, true, true, false],
         List.map(
-          CanonicalCompletion.clippable_sort,
+          ~f=CanonicalCompletion.clippable_sort,
           [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul],
         ),
       )
@@ -1951,12 +2114,14 @@ let depth_tests = [
   ),
 ];
 let depth_count_tests = [
+  /* Slow: completion grows faster than quadratically in this nesting, and
+     parsing the prefixes with the typing parser costs more still */
   test_case(
     "30 nested let prefixes leave nothing incomplete",
-    `Quick,
+    `Slow,
     () => {
       let seg =
-        must_parse(String.concat("", List.init(30, _ => "let x = ")) ++ "1");
+        must_parse(String.concat(List.init(30, ~f=_ => "let x = ")) ++ "1");
       let r = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
         Alcotest.int,
@@ -1992,6 +2157,8 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: tab-dispatch", tab_dispatch_tests),
   ("CanonicalCompletion: tab-materialize-equiv", tab_materialize_equiv_tests),
   ("CanonicalCompletion: joint-satisfiability", joint_tests),
+  /* Regression: List.nth_exn (formerly Failure("nth")) crash on keyword interleaves */
+  ("CanonicalCompletion: nth-crash-repro", nth_crash_tests),
   /* Debug test - run first to isolate crash */
   ("CanonicalCompletion: regrout-debug", regrout_debug_tests),
   /* Building block tests - verify Segment.reassemble and regrout behavior */

@@ -12,14 +12,18 @@
 
 (library
  (name workerServer)
- (modules WorkerServer)
+ (flags
+  (:standard -open Core))
+ (modules WorkerServer CoverageHook)
  (wrapped false)
  (instrumentation
-  (backend bisect_ppx))
- (libraries language)
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
+ (libraries core language)
  (js_of_ocaml)
  (preprocess
   (pps
+   ppx_fuse_fun
    js_of_ocaml-ppx
    ppx_yojson_conv
    ppx_sexp_conv
@@ -28,23 +32,36 @@
 
 (library
  (name web)
+ (flags
+  (:standard -open Core))
+ ; Warning 58 (no-cmx-file): ezjs_idb is built in byte mode only (it is only
+ ; ever used through js_of_ocaml), so it installs no .cmx files and ocamlopt
+ ; warns on every module that uses it (HazelDB). Harmless; scoped here
+ ; rather than to the whole workspace.
+ (ocamlopt_flags
+  (:standard -w -58))
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (modules
   (:standard \ Main)
   \
   Worker
   WorkerServer
+  CoverageHook
   Migrate_exercises
   HazelLib
   HazelLibCore
   BuildStamp)
  (libraries
+  core
   ezjs_min
   ezjs_idb
   workerServer
+  buildInfo
   bonsai
-  bonsai.web
+  bonsai_web
+  bonsai_web.proc
   virtual_dom.input_widgets
   util
   ppx_yojson_conv.expander
@@ -58,6 +75,7 @@
  (js_of_ocaml)
  (preprocess
   (pps
+   ppx_fuse_fun
    js_of_ocaml-ppx
    ppx_let
    ppx_sexp_conv
@@ -68,15 +86,22 @@
    ppx_blob
    bonsai.ppx_bonsai))
  (preprocessor_deps
-  (glob_files_rec *.hz)))
+  (glob_files_rec *.hz)
+  (file www/style/theme-generated.css)))
 
 (executable
  (name main)
+ (flags
+  (:standard -open Core))
  (modules Main)
- (libraries ppx_yojson_conv.expander web)
+ (instrumentation
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
+ (libraries core ppx_yojson_conv.expander web)
  (modes js)
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let
@@ -86,11 +111,16 @@
 
 (executable
  (name worker)
+ (flags
+  (:standard -open Core))
  (modules Worker)
- (libraries workerServer)
+ (instrumentation
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
+ (libraries core workerServer)
  (modes js)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 ; The commit a build is from: GITHUB_SHA on GitHub's runners, so a deploy
 ; carries its commit, and "local" elsewhere. Hazel.build in hazel-lib.js, and
@@ -107,7 +137,9 @@
 (library
  (name buildStamp)
  (modules BuildStamp)
- (js_of_ocaml))
+ (js_of_ocaml)
+ (preprocess
+  (pps ppx_fuse_fun)))
 
 ; Hazel as a JS library (a draft): window.Hazel, to analyze and run programs
 ; from any page. Served as www/hazel-lib.js. See HazelLib.re.
@@ -118,7 +150,7 @@
  (libraries haz3lcore language buildStamp)
  (js_of_ocaml)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 (executable
  (name hazelLib)
@@ -126,7 +158,7 @@
  (libraries hazelLibCore)
  (modes js)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 ; Example-module exporter (dev tool, not shipped): regenerates the example
 ; exercise modules' persistent literals. Run under node; see the header of
@@ -134,11 +166,14 @@
 
 (executable
  (name migrate_exercises)
+ (flags
+  (:standard -open Core))
  (modules Migrate_exercises)
- (libraries ppx_yojson_conv.expander web)
+ (libraries core ppx_yojson_conv.expander web)
  (modes js)
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let

@@ -3,13 +3,13 @@ open Util;
 /* MARK.re — error marks from statics (unified Mark.t).
    Statics passes elab_syn_ty + list(t); principal type is elab_syn_ty, not carried on marks. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type meet_type =
   | Id
   | List
   | PolyEq;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_partial_ap =
   | NoDeferredArgs
   | ArityMismatch({
@@ -17,7 +17,7 @@ type error_partial_ap =
       actual: int,
     });
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_builtin =
   | ToLvsMissingLabelsOnTuple(Typ.t)
   | ProjectLabelsMissingLabels(list(string))
@@ -28,16 +28,23 @@ type error_builtin =
   | AtLeast2Arguments
   | Exactly2Arguments;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
   | TyVar;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
   | NotCapitalized;
+
+/* What a projection looks for its label in: a module's type is a tuple type
+   too, but its fields are called members. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type label_holder =
+  | Tuple
+  | Module;
 
 /* NOTE: Declaration order is load-bearing.
    The priority of a mark (for cursor inspector / error printer selection)
@@ -46,7 +53,7 @@ type tpat_var_err =
    `Variants.to_rank` (derived by ppx_variants_conv), which returns the
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
-[@deriving (show({with_path: false}), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)
@@ -59,7 +66,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
+  | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
@@ -70,35 +77,32 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
+      /* How many entries the marked tuple is written with, if it is one:
+         syn leaves out those that repeat a label. */
+      written_size: option(int),
     })
   | BadToken(string)
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   | TypFreeTypeVariable(string)
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -114,12 +118,60 @@ let highest = (marks: list(t)): option(t) =>
   | [h, ...tl] =>
     Some(
       List.fold_left(
-        (best, cur) => compare(cur, best) < 0 ? cur : best,
-        h,
+        ~f=(best, cur) => compare(cur, best) < 0 ? cur : best,
+        ~init=h,
         tl,
       ),
     )
   };
+
+/* The marks that report malformed syntax rather than a static (type) error.
+   Exhaustive so that a new mark must be classified explicitly. */
+type syntax_mark =
+  | Token
+  | Multi
+  | TypParse;
+
+let syntax_mark: t => option(syntax_mark) =
+  fun
+  | BadToken(_) => Some(Token)
+  | IsMulti => Some(Multi)
+  | TypParseFailure => Some(TypParse)
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypWantTypeFoundAp
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedStringLiteral
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => None;
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
@@ -128,18 +180,30 @@ let highest = (marks: list(t)): option(t) =>
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
-    switch (highest(marks)) {
-    | Some(BadToken(_) | IsMulti) => true
-    | _ => false
+  | Pat
+  | Label =>
+    switch (Option.bind(highest(marks), ~f=syntax_mark)) {
+    | Some(Token | Multi) => true
+    | Some(TypParse)
+    | None => false
     }
   | Typ =>
     List.exists(
-      fun
-      | BadToken(_)
-      | TypParseFailure => true
-      | _ => false,
+      ~f=
+        m =>
+          switch (syntax_mark(m)) {
+          | Some(Token | TypParse) => true
+          | Some(Multi)
+          | None => false
+          },
       marks,
     )
-  | _ => false
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

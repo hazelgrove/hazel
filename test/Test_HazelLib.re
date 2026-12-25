@@ -2,6 +2,7 @@
    back from a program, as JS values, and a Hazel function called from JS. */
 open Alcotest;
 open Js_of_ocaml;
+open Poly;
 
 let json = (v: Js.Unsafe.any): string =>
   Js.to_string(Js.Unsafe.meth_call(Js._JSON, "stringify", [|v|]));
@@ -56,15 +57,12 @@ let hazel = (v: Js.Unsafe.any): string =>
   Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(v, "hazel")));
 
 let contains = (s: string, sub: string): bool =>
-  switch (Str.search_forward(Str.regexp_string(sub), s, 0)) {
-  | _ => true
-  | exception Not_found => false
-  };
+  String.is_substring(s, ~substring=sub);
 
 /* A function holding a list of n it built, called with k */
 let holding = n =>
   Printf.sprintf(
-    "let build = fun (n, acc) -> if n == 0 then acc else build(n - 1, n :: acc) in let held = build(%d, []) in fun k -> let u = held in k + 1",
+    "let build : (Int, [Int]) -> [Int] = fun (n, acc) -> if n == 0 then acc else build(n - 1, n :: acc) in let held = build(%d, []) in fun k -> let u = held in k + 1",
     n,
   );
 
@@ -97,8 +95,9 @@ let spec = (~common=Panel.common, ~trap=Panel.trap, ~tail=Panel.tail, ()) =>
 let script_body = (text: string): string => {
   let right = Str.global_replace(Str.regexp("[ \t\n\r]+$"), "", text);
   let n = String.length(right);
-  String.trim(
-    n > 0 && right.[n - 1] == ';' ? String.sub(right, 0, n - 1) : text,
+  String.strip(
+    n > 0 && Char.equal(right.[n - 1], ';')
+      ? String.sub(right, ~pos=0, ~len=n - 1) : text,
   );
 };
 
@@ -106,9 +105,9 @@ let script_body = (text: string): string => {
    kids-choice-games, dress-up/js/25-scripting.js): each body as
    script_body gives it, and a blank one in its module's place */
 let joined = (~common=Panel.common, ~trap=Panel.trap, ()) => {
-  let or_else = (default, body) => body == "" ? default : body;
+  let or_else = (default, body) => String.equal(body, "") ? default : body;
   String.concat(
-    "\n",
+    ~sep="\n",
     [
       Panel.preamble,
       "module Common = {\n"
@@ -146,7 +145,7 @@ let is_ok = (r: Js.Unsafe.any): bool =>
 /* each error's module, "(program)" for null */
 let error_modules = (r: Js.Unsafe.any): list(string) =>
   Array.to_list(Js.to_array(Js.Unsafe.coerce(field(r, "errors"))))
-  |> List.map(e => {
+  |> List.map(~f=e => {
        let m = field(e, "module");
        Js.Unsafe.equals(m, Js.null)
          ? "(program)" : Js.to_string(Js.Unsafe.coerce(m));
@@ -308,7 +307,7 @@ let tests = (
         );
         let hold =
           value(
-            "let build = fun (n, acc) -> if n == 0 then acc else build(n - 1, n :: acc) in fun n -> let held = build(n, []) in fun k -> let u = held in k + 1",
+            "let build : (Int, [Int]) -> [Int] = fun (n, acc) -> if n == 0 then acc else build(n - 1, n :: acc) in fun n -> let held = build(n, []) in fun k -> let u = held in k + 1",
           );
         check(
           int,
@@ -459,8 +458,10 @@ let tests = (
           bool,
           "read once a type: the same value at every call",
           true,
-          HazelLibCore.handle_at(~recs=[], ty, five)
-          === HazelLibCore.handle_at(~recs=[], ty, five),
+          phys_equal(
+            HazelLibCore.handle_at(~recs=[], ty, five),
+            HazelLibCore.handle_at(~recs=[], ty, five),
+          ),
         );
       },
     ),
@@ -471,15 +472,13 @@ let tests = (
         let floatId = value("fun x : Float -> x");
         let intId = value("fun x : Int -> x");
         let large = HazelLibCore.handle_of(num(4294967296.));
-        List.iter(
-          f =>
-            check(
-              string,
-              "whole number",
-              "4294967296",
-              json(call(f, [large])),
-            ),
-          [floatId, intId, floatId],
+        List.iter([floatId, intId, floatId], ~f=f =>
+          check(
+            string,
+            "whole number",
+            "4294967296",
+            json(call(f, [large])),
+          )
         );
         let zero = num(-0.);
         check(
@@ -500,32 +499,29 @@ let tests = (
       `Quick,
       () => {
         open Language;
+        let t_var = TyVar.of_written("t");
         let loop =
           Typ.temp(
             Rec(
-              TPat.temp(Var("t")),
-              Typ.temp(Parens(Typ.temp(Var("t")))),
+              TPat.temp(Var(t_var)),
+              Typ.temp(Parens(Typ.temp(Var(t_var)))),
             ),
           );
         List.iter(
-          ((ty, text)) => {
+          [(loop, "1"), (Typ.temp(List(loop)), "[1]")],
+          ~f=((ty, text)) => {
             let raw = as_js(text);
-            List.iter(
-              j =>
-                check(
-                  string,
-                  "untyped fallback",
-                  text,
-                  json(
-                    HazelLibCore.to_js(
-                      HazelLibCore.of_js_at(~recs=[], ty, j),
-                    ),
-                  ),
+            List.iter([raw, HazelLibCore.handle_of(raw)], ~f=j =>
+              check(
+                string,
+                "untyped fallback",
+                text,
+                json(
+                  HazelLibCore.to_js(HazelLibCore.of_js_at(~recs=[], ty, j)),
                 ),
-              [raw, HazelLibCore.handle_of(raw)],
+              )
             );
           },
-          [(loop, "1"), (Typ.temp(List(loop)), "[1]")],
         );
       },
     ),
@@ -560,8 +556,19 @@ let tests = (
           };
         let rec shared = (depth, e: Language.Exp.t) =>
           switch (e.term) {
-          | Ap(_, _, {term: Tuple([left, right]), _}) =>
-            check(bool, "identical children", true, left === right);
+          | Ap(
+              _,
+              _,
+              {
+                term:
+                  Tuple([
+                    Language.Grammar.Unlabeled(left),
+                    Language.Grammar.Unlabeled(right),
+                  ]),
+                _,
+              },
+            ) =>
+            check(bool, "identical children", true, phys_equal(left, right));
             shared(depth - 1, left);
           | Constructor("Leaf", _) => check(int, "depth", 0, depth)
           | _ => fail("expected a typed tree")
@@ -588,7 +595,8 @@ let tests = (
         };
         let child = as_js("[1]");
         switch (of_js(handle_of(js_array([child, child]))).term) {
-        | ListLit([a, b]) => check(bool, "shared child", true, a === b)
+        | ListLit([a, b]) =>
+          check(bool, "shared child", true, phys_equal(a, b))
         | _ => fail("missing children")
         };
       },
@@ -608,9 +616,9 @@ let tests = (
             "type S = + A + B in fun x : S -> case x | A => 1 | B => 2 end",
           );
         List.iter(
-          ((f, expected)) =>
-            check(string, "typed reading", expected, json(call(f, [h]))),
           [(record, "3"), (sum, "1"), (record, "3"), (sum, "1")],
+          ~f=((f, expected)) =>
+          check(string, "typed reading", expected, json(call(f, [h])))
         );
         check(int, "tag reads", 1, Js.Unsafe.get(obj, "reads"));
         let tick =
@@ -621,9 +629,8 @@ let tests = (
           value(
             "type E = + Tick + Stop in fun e : E -> case e | Tick => 1 | Stop => 0 end",
           );
-        List.iter(
-          x => check(string, "nested tag", "1", json(call(dispatch, [x]))),
-          [tick, HazelLibCore.handle_of(tick)],
+        List.iter([tick, HazelLibCore.handle_of(tick)], ~f=x =>
+          check(string, "nested tag", "1", json(call(dispatch, [x])))
         );
       },
     ),
@@ -632,25 +639,34 @@ let tests = (
       `Quick,
       () => {
         open Language;
+        let cmd_var = TyVar.of_written("Cmd");
         let payload = Typ.temp(List(Typ.temp(Atom(Float))));
         let cmd =
           Typ.temp(
             Rec(
-              TPat.temp(Var("Cmd")),
-              Typ.temp(Prod([payload, Typ.temp(Var("Cmd"))])),
+              TPat.temp(Var(cmd_var)),
+              Typ.temp(
+                Prod([
+                  Grammar.Unlabeled(payload),
+                  Grammar.Unlabeled(Typ.temp(Var(cmd_var))),
+                ]),
+              ),
             ),
           );
         let h = HazelLibCore.handle_of(as_js("[1]"));
         let expected = HazelLibCore.handle_at(~recs=[], payload, h);
         let pair = HazelLibCore.js_array([h, num(0.)]);
-        List.iter(
-          j =>
-            switch (HazelLibCore.of_js_at(~recs=[], cmd, j).term) {
-            | Tuple([actual, _]) =>
-              check(bool, "same closed payload", true, actual === expected)
-            | _ => fail("missing payload")
-            },
-          [pair, HazelLibCore.handle_of(pair)],
+        List.iter([pair, HazelLibCore.handle_of(pair)], ~f=j =>
+          switch (HazelLibCore.of_js_at(~recs=[], cmd, j).term) {
+          | Tuple([Grammar.Unlabeled(actual), _]) =>
+            check(
+              bool,
+              "same closed payload",
+              true,
+              phys_equal(actual, expected),
+            )
+          | _ => fail("missing payload")
+          }
         );
       },
     ),
@@ -659,21 +675,22 @@ let tests = (
       `Quick,
       () => {
         open Language;
-        let payload = Typ.temp(List(Typ.temp(Var("t"))));
+        let t_var = TyVar.of_written("t");
+        let payload = Typ.temp(List(Typ.temp(Var(t_var))));
         let h = HazelLibCore.handle_of(as_js("[1]"));
         let read = binder =>
-          HazelLibCore.handle_at(~recs=[("t", binder)], payload, h);
+          HazelLibCore.handle_at(~recs=[(t_var, binder)], payload, h);
         let floats =
-          Typ.temp(Rec(TPat.temp(Var("t")), Typ.temp(Atom(Float))));
+          Typ.temp(Rec(TPat.temp(Var(t_var)), Typ.temp(Atom(Float))));
         let ints =
-          Typ.temp(Rec(TPat.temp(Var("t")), Typ.temp(Atom(Int))));
+          Typ.temp(Rec(TPat.temp(Var(t_var)), Typ.temp(Atom(Int))));
         let first = read(floats);
         switch (first.term, read(ints).term) {
         | (
-            ListLit([{term: Atom(Float(_)), _}]),
-            ListLit([{term: Atom(Int(_)), _}]),
+            ListLit([{ term: Atom(Float(_)), _ }]),
+            ListLit([{ term: Atom(Int(_)), _ }]),
           ) =>
-          check(bool, "same context", true, first === read(floats))
+          check(bool, "same context", true, phys_equal(first, read(floats)))
         | _ => fail("mixed type contexts")
         };
       },
@@ -683,20 +700,17 @@ let tests = (
       `Quick,
       () => {
         open Language;
-        let names = List.init(1024, i => "field" ++ string_of_int(i));
+        let names = List.init(1024, ~f=i => "field" ++ string_of_int(i));
         let obj =
           HazelLibCore.js_object(
-            List.map(k => (k, HazelLibCore.js_string(k)), names),
+            List.map(names, ~f=k => (k, HazelLibCore.js_string(k))),
           );
         let reversed = List.rev(names);
         let stringType = Typ.temp(Atom(String));
         let ty =
           Typ.temp(
             Prod(
-              List.map(
-                k => Typ.temp(TupLabel(Typ.temp(Label(k)), stringType)),
-                reversed,
-              ),
+              List.map(reversed, ~f=k => TupleEntry.labeled(k, stringType)),
             ),
           );
         switch (
@@ -704,13 +718,15 @@ let tests = (
             term
         ) {
         | Tuple(xs) =>
-          let field = (x: Exp.t) =>
-            switch (x.term) {
-            | TupLabel({term: Label(k), _}, {term: Atom(String(v)), _})
-                when k == v => k
+          let field = (x: TupleEntry.t(Exp.t)) =>
+            switch (
+              TupleEntry.known_label_name(x),
+              TupleEntry.value(x).term,
+            ) {
+            | (Some(k), Atom(String(v))) when String.equal(k, v) => k
             | _ => fail("wrong field")
             };
-          check(list(string), "labels", reversed, List.map(field, xs));
+          check(list(string), "labels", reversed, List.map(xs, ~f=field));
         | _ => fail("missing record")
         };
       },
@@ -784,16 +800,16 @@ let tests = (
        run: no source whitespace and no ids from the run */
     test_case("a value JS cannot take reads the same on every run", `Quick, () =>
       List.iter(
-        text => {
-          let once = hazel(value(text));
-          check(string, text ++ ", twice", once, hazel(value(text)));
-          check(bool, text ++ ", no ids", false, contains(once, "Id.v"));
-        },
         [
           "let a = 5 in a + ?",
           "1 / 0",
           "let a = 5 in case ? | 1 => a | _ => 3 end",
         ],
+        ~f=text => {
+          let once = hazel(value(text));
+          check(string, text ++ ", twice", once, hazel(value(text)));
+          check(bool, text ++ ", no ids", false, contains(once, "Id.v"));
+        },
       )
     ),
     test_case(
@@ -997,7 +1013,8 @@ let tests = (
           | None => fail("does not parse")
           };
         let steps = n => {
-          let items = List.init(n, string_of_int) |> String.concat(",");
+          let items =
+            List.init(n, ~f=string_of_int) |> String.concat(~sep=",");
           let arg = HazelLibCore.of_js(as_js("[" ++ items ++ "]"));
           snd(HazelLibCore.apply_arg(f, arg)).step_count;
         };
@@ -1101,7 +1118,31 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        ((what, trap, expected)) => {
+        [
+          (
+            "the shipped rule",
+            Panel.trap,
+            Some(
+              "{\"tag\":\"Flip\",\"value\":[\"lever_L\",{\"tag\":\"Done\"}]}",
+            ),
+          ),
+          (
+            "Common.flip2",
+            Panel.flip2_rule,
+            Some(
+              "{\"tag\":\"Flip\",\"value\":[\"lever_L\",{\"tag\":\"Flip\",\"value\":[\"lever_R\",{\"tag\":\"Done\"}]}]}",
+            ),
+          ),
+          (
+            "Say",
+            Panel.say_rule,
+            Some(
+              "{\"tag\":\"Say\",\"value\":[\"hello from Hazel\",{\"tag\":\"Done\"}]}",
+            ),
+          ),
+          ("Flip(1, Done), an error", Panel.error_rule, None),
+        ],
+        ~f=((what, trap, expected)) => {
           let joined = HazelLibCore.run(joined(~trap, ()));
           let program = HazelLibCore.run_program(spec(~trap, ()));
           let n = (r, k) => Js.Unsafe.get(field(r, k), "length");
@@ -1118,12 +1159,40 @@ let tests = (
             Js.to_bool(Js.Unsafe.coerce(field(program, "ok"))),
           );
           let by_join = pull_left(field(joined, "value"));
-          check(
-            string,
-            what ++ ": the joined text's pull",
-            expected,
-            by_join,
-          );
+          switch (expected) {
+          | Some(expected) =>
+            check(
+              string,
+              what ++ ": the joined text's pull",
+              expected,
+              by_join,
+            )
+          | None =>
+            /* 1 : String stays stuck under elaboration's settling cast */
+            let parsed = as_js(by_join);
+            check(
+              string,
+              what ++ ": tag",
+              "Flip",
+              Js.to_string(Js.Unsafe.coerce(field(parsed, "tag"))),
+            );
+            let args =
+              Js.to_array(Js.Unsafe.coerce(field(parsed, "value")));
+            check(int, what ++ ": payload arity", 2, Array.length(args));
+            let stuck = hazel(args[0]);
+            check(
+              bool,
+              what ++ ": stuck cast on 1 : String",
+              true,
+              contains(stuck, "Int 1") && contains(stuck, "String"),
+            );
+            check(
+              string,
+              what ++ ": continuation",
+              "{\"tag\":\"Done\"}",
+              json(args[1]),
+            );
+          };
           check(
             string,
             what ++ ": runProgram's pull",
@@ -1131,28 +1200,6 @@ let tests = (
             pull_left(field(program, "value")),
           );
         },
-        [
-          (
-            "the shipped rule",
-            Panel.trap,
-            "{\"tag\":\"Flip\",\"value\":[\"lever_L\",{\"tag\":\"Done\"}]}",
-          ),
-          (
-            "Common.flip2",
-            Panel.flip2_rule,
-            "{\"tag\":\"Flip\",\"value\":[\"lever_L\",{\"tag\":\"Flip\",\"value\":[\"lever_R\",{\"tag\":\"Done\"}]}]}",
-          ),
-          (
-            "Say",
-            Panel.say_rule,
-            "{\"tag\":\"Say\",\"value\":[\"hello from Hazel\",{\"tag\":\"Done\"}]}",
-          ),
-          (
-            "Flip(1, Done), an error",
-            Panel.error_rule,
-            "{\"tag\":\"Flip\",\"value\":[1,{\"tag\":\"Done\"}]}",
-          ),
-        ],
       )
     ),
     test_case(
@@ -1162,15 +1209,13 @@ let tests = (
         let r = HazelLibCore.run_program(spec(~trap=Panel.error_rule, ()));
         let errors = Js.to_array(Js.Unsafe.coerce(field(r, "errors")));
         check(bool, "there is one", true, Array.length(errors) > 0);
-        Array.iter(
-          e =>
-            check(
-              string,
-              "its module",
-              "TrapRoom",
-              Js.to_string(Js.Unsafe.coerce(field(e, "module"))),
-            ),
-          errors,
+        Array.iter(errors, ~f=e =>
+          check(
+            string,
+            "its module",
+            "TrapRoom",
+            Js.to_string(Js.Unsafe.coerce(field(e, "module"))),
+          )
         );
       },
     ),
@@ -1285,22 +1330,6 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        ((what, common, trap, expected)) => {
-          let r = HazelLibCore.analyze_program(spec(~common, ~trap, ()));
-          check(bool, what ++ ": ok", false, is_ok(r));
-          check(
-            string,
-            what ++ ": incomplete",
-            expected,
-            json(field(r, "incomplete")),
-          );
-          check(
-            string,
-            what ++ ": programIncomplete",
-            "0",
-            json(field(r, "programIncomplete")),
-          );
-        },
         [
           (
             "a stray } in Common",
@@ -1321,6 +1350,22 @@ let tests = (
             "{\"Common\":0,\"TrapRoom\":1}",
           ),
         ],
+        ~f=((what, common, trap, expected)) => {
+          let r = HazelLibCore.analyze_program(spec(~common, ~trap, ()));
+          check(bool, what ++ ": ok", false, is_ok(r));
+          check(
+            string,
+            what ++ ": incomplete",
+            expected,
+            json(field(r, "incomplete")),
+          );
+          check(
+            string,
+            what ++ ": programIncomplete",
+            "0",
+            json(field(r, "programIncomplete")),
+          );
+        },
       )
     ),
     test_case(
@@ -1328,7 +1373,17 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        ((what, spec, ok)) => {
+        [
+          ("no spec", Js.Unsafe.inject(Js.undefined), true),
+          ("null", Js.Unsafe.inject(Js.null), true),
+          ("modules null", as_js({|{"modules": null}|}), true),
+          (
+            "a module null, and one whose name is a number",
+            as_js({|{"modules": [null, {"name": 1}]}|}),
+            false,
+          ),
+        ],
+        ~f=((what, spec, ok)) => {
           let r = HazelLibCore.analyze_program(spec);
           let typeof = k =>
             Js.to_string(Js.typeof(Js.Unsafe.coerce(field(r, k))));
@@ -1346,7 +1401,6 @@ let tests = (
               "number",
             ],
             List.map(
-              typeof,
               [
                 "ok",
                 "errors",
@@ -1356,6 +1410,7 @@ let tests = (
                 "programIncomplete",
                 "ms",
               ],
+              ~f=typeof,
             ),
           );
           check(
@@ -1370,16 +1425,6 @@ let tests = (
             ),
           );
         },
-        [
-          ("no spec", Js.Unsafe.inject(Js.undefined), true),
-          ("null", Js.Unsafe.inject(Js.null), true),
-          ("modules null", as_js({|{"modules": null}|}), true),
-          (
-            "a module null, and one whose name is a number",
-            as_js({|{"modules": [null, {"name": 1}]}|}),
-            false,
-          ),
-        ],
       )
     ),
     test_case(

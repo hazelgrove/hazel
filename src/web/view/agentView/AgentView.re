@@ -15,16 +15,16 @@ let view =
   | AgentGlobals.Model.MainMenu => AgentMainMenuView.view(~globals, ~signal)
   | AgentGlobals.Model.AgentChatInterface =>
     let placeholder =
-      div(
-        ~attrs=[clss(["chat-interface-placeholder"])],
+      div_c(
+        "chat-interface-placeholder",
         [text("Agent is available in Scratch and Documentation modes.")],
       );
     switch (editors) {
     | Scratch(m)
     | Documentation(m) =>
-      let scratchpad = List.nth(m.scratchpads, m.current);
+      let scratchpad = List.nth_exn(m.scratchpads, m.current);
       switch (scratchpad.kind) {
-      | ScratchMode.Scratchpad.Code({editor, agent}) =>
+      | ScratchMode.Scratchpad.Code({ editor, agent }) =>
         let agent_inject = (action: Agent.Update.Action.t) =>
           editors_inject(
             Editors.Update.Scratch(ScratchMode.Update.AgentAction(action)),

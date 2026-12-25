@@ -3,6 +3,9 @@ open Alcotest;
 open FTemp;
 open Typ;
 
+/* The type of an entry that takes no label, also where it is `?` */
+let no_label = parens;
+
 module ToLvsOperation = {
   let tests = [
     fully_consistent_typecheck(
@@ -10,9 +13,9 @@ module ToLvsOperation = {
       "to_lvs((a=1, b=2, c=3, d=4))",
       Some(
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), int()),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", int()),
           ]),
         ),
       ),
@@ -23,9 +26,9 @@ module ToLvsOperation = {
         to_lvs(("bob",   12, 8, 9, 77, 7, 9, 87) : Entry)|},
       Some(
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), unknown(Internal)),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", unknown(Internal)),
           ]),
         ),
       ),
@@ -34,9 +37,9 @@ module ToLvsOperation = {
       annotated_tree_test(
         "to_lvs(1, 2)",
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), unknown(Internal)),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", unknown(Internal)),
           ]),
         ),
         FIError.Exp.(
@@ -48,9 +51,9 @@ module ToLvsOperation = {
                     ToLvsMissingLabelsOnTuple(
                       Typ.(
                         list(
-                          prod([
-                            tup_label(label("label"), string()),
-                            tup_label(label("value"), unknown(Internal)),
+                          prod_entries([
+                            labeled("label", string()),
+                            labeled("value", unknown(Internal)),
                           ]),
                         )
                       ),
@@ -69,9 +72,9 @@ module ToLvsOperation = {
       annotated_tree_test(
         "to_lvs(1)",
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), unknown(Internal)),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", unknown(Internal)),
           ]),
         ),
         FIError.Exp.(
@@ -83,9 +86,9 @@ module ToLvsOperation = {
                     ToLvsMissingLabelsOnTuple(
                       Typ.(
                         list(
-                          prod([
-                            tup_label(label("label"), string()),
-                            tup_label(label("value"), unknown(Internal)),
+                          prod_entries([
+                            labeled("label", string()),
+                            labeled("value", unknown(Internal)),
                           ]),
                         )
                       ),
@@ -105,9 +108,9 @@ module ToLvsOperation = {
       annotated_tree_test(
         "to_lvs(?)",
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), unknown(Internal)),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", unknown(Internal)),
           ]),
         ),
         FIError.Exp.(ap(Forward, var("to_lvs"), empty_hole())),
@@ -118,16 +121,16 @@ module ToLvsOperation = {
       annotated_tree_test(
         "to_lvs((?, b=2))",
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), int()),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", int()),
           ]),
         ),
         FIError.Exp.(
           ap(
             Forward,
             var("to_lvs"),
-            tuple([empty_hole(), tup_label(label("b"), int(2))]),
+            tuple_entries([Unlabeled(empty_hole()), labeled("b", int(2))]),
           )
         ),
       )
@@ -136,19 +139,19 @@ module ToLvsOperation = {
       annotated_tree_test(
         "to_lvs((?=1, b=2, c=3))",
         list(
-          prod([
-            tup_label(label("label"), string()),
-            tup_label(label("value"), int()),
+          prod_entries([
+            labeled("label", string()),
+            labeled("value", int()),
           ]),
         ),
         FIError.Exp.(
           ap(
             Forward,
             var("to_lvs"),
-            tuple([
-              tup_label(empty_hole(), int(1)),
-              tup_label(label("b"), int(2)),
-              tup_label(label("c"), int(3)),
+            tuple_entries([
+              labeled'(FIError.Label.empty_hole(), int(1)),
+              labeled("b", int(2)),
+              labeled("c", int(3)),
             ]),
           )
         ),
@@ -168,14 +171,14 @@ module ProjectLabels = {
             Forward,
             var("project_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), float(3.0)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", float(3.0)),
               ]),
-              label("c"),
-              label("a"),
-              label("c"),
+              label_lit("c"),
+              label_lit("a"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -189,20 +192,20 @@ module ProjectLabels = {
     test_case("project_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
-        prod([int(), unknown(Internal), int()]),
+        prod([int(), no_label(unknown(Internal)), int()]),
         FIError.Exp.(
           ap(
             Forward,
             var("project_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -211,30 +214,24 @@ module ProjectLabels = {
     fully_consistent_typecheck(
       "project_labels with holes for labels",
       {|project_labels((a=1, b="", c=true), `a`, ?, `c`)|},
-      Some(prod([int(), unknown(Internal), bool()])),
+      Some(prod([int(), no_label(unknown(Internal)), bool()])),
     ),
     test_case("project_labels with label not in tuple", `Quick, () =>
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `d`)|},
-        prod([unknown(Internal)]),
+        prod([no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
             var("project_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+              label_lit(
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -245,7 +242,7 @@ module ProjectLabels = {
     test_case("project_labels with a single tuple and no labels", `Quick, () =>
       annotated_tree_test(
         {|project_labels(1, 2, 3)|},
-        prod([unknown(Internal), unknown(Internal)]),
+        prod([no_label(unknown(Internal)), no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
@@ -308,12 +305,12 @@ module ProjectLabels = {
     test_case("project_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|project_labels(?, `a`)|},
-        prod([unknown(Internal)]),
+        prod([no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
             var("project_labels"),
-            tuple([empty_hole(), label("a")]),
+            tuple([empty_hole(), label_lit("a")]),
           )
         ),
       )
@@ -327,13 +324,13 @@ module ProjectLabels = {
             Forward,
             var("project_labels"),
             tuple([
-              tuple([
-                tup_label(empty_hole(), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled'(FIError.Label.empty_hole(), int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("b"),
-              label("c"),
+              label_lit("b"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -348,7 +345,13 @@ module ProjectLabels = {
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
             var("project_labels"),
-            tuple([tup_label(label("b"), int(3))]),
+            tuple_entries([
+              labeled(
+                ~label_ann=Some(Marks([InvalidLabel("b", [])])),
+                "b",
+                int(3),
+              ),
+            ]),
           )
         ),
       )
@@ -360,7 +363,7 @@ module ProjectLabels = {
         FIError.Exp.(
           deferred_ap(
             var("project_labels"),
-            [deferral(InAp), label("a"), label("b")],
+            [deferral(InAp), label_lit("a"), label_lit("b")],
           )
         ),
       )
@@ -368,23 +371,23 @@ module ProjectLabels = {
     test_case("project_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `a`, _, `c`)|},
-        prod([int(), unknown(Internal), int()]),
+        prod([int(), no_label(unknown(Internal)), int()]),
         FIError.Exp.(
           ap(
             Forward,
             var("project_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               deferral(
                 ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
                 InAp,
               ),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -411,48 +414,48 @@ module SelectLabels = {
     test_case("select_labels with appropriate labels", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `a`, `b`)|},
-        prod([
-          tup_label(label("a"), int()),
-          tup_label(label("b"), bool()),
-        ]),
+        prod_entries([labeled("a", int()), labeled("b", bool())]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
-              label("b"),
+              label_lit("a"),
+              label_lit("b"),
             ]),
           )
         ),
       )
     ),
-    test_case("select_labels with more appropriate labels", `Quick, () =>
+    /* As in a written tuple (2782/F83) */
+    test_case(
+      "select_labels marks a label each time it is repeated", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
-        prod([
-          tup_label(label("c"), int()),
-          tup_label(label("a"), int()),
-          tup_label(label("c"), int()),
+        prod_entries([
+          labeled("c", unknown(Internal)),
+          labeled("a", int()),
         ]),
         FIError.Exp.(
+          let repeated =
+            Some(Marks([DuplicateLabel("c", FTemp.Typ.label("c"))]));
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), int(2)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", int(2)),
+                labeled("c", int(3)),
               ]),
-              label("c"),
-              label("a"),
-              label("c"),
+              label_lit("c"),
+              label_lit("a"),
+              label_lit(~ann=repeated, "c"),
             ]),
           )
         ),
@@ -461,24 +464,24 @@ module SelectLabels = {
     test_case("select_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
-        prod([
-          tup_label(label("a"), int()),
-          unknown(Internal),
-          tup_label(label("c"), int()),
+        prod_entries([
+          labeled("a", int()),
+          Unlabeled(unknown(Internal)),
+          labeled("c", int()),
         ]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -487,24 +490,24 @@ module SelectLabels = {
     test_case("select_labels with holes for labels", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b="", c=true), `a`, ?, `c`)|},
-        prod([
-          tup_label(label("a"), int()),
-          unknown(Internal),
-          tup_label(label("c"), bool()),
+        prod_entries([
+          labeled("a", int()),
+          Unlabeled(unknown(Internal)),
+          labeled("c", bool()),
         ]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), string("")),
-                tup_label(label("c"), bool(true)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", string("")),
+                labeled("c", bool(true)),
               ]),
-              label("a"),
+              label_lit("a"),
               empty_hole(),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -513,25 +516,19 @@ module SelectLabels = {
     test_case("select_labels with label not in tuple", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `d`)|},
-        prod([unknown(Internal)]),
+        unknown(Internal),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+              label_lit(
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -590,12 +587,12 @@ module SelectLabels = {
     test_case("select_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|select_labels(?, `a`)|},
-        prod([unknown(Internal)]),
+        prod_entries([labeled("a", unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
-            tuple([empty_hole(), label("a")]),
+            tuple([empty_hole(), label_lit("a")]),
           )
         ),
       )
@@ -603,22 +600,19 @@ module SelectLabels = {
     test_case("select_labels with hole in tuple label position", `Quick, () =>
       annotated_tree_test(
         {|select_labels((?=1, b=true, c=3), `b`, `c`)|},
-        prod([
-          tup_label(label("b"), bool()),
-          tup_label(label("c"), int()),
-        ]),
+        prod_entries([labeled("b", bool()), labeled("c", int())]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(empty_hole(), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled'(FIError.Label.empty_hole(), int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("b"),
-              label("c"),
+              label_lit("b"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -631,7 +625,7 @@ module SelectLabels = {
         FIError.Exp.(
           deferred_ap(
             var("select_labels"),
-            [deferral(InAp), label("a"), label("b")],
+            [deferral(InAp), label_lit("a"), label_lit("b")],
           )
         ),
       )
@@ -639,27 +633,27 @@ module SelectLabels = {
     test_case("select_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `a`, _, `c`)|},
-        prod([
-          tup_label(label("a"), int()),
-          unknown(Internal),
-          tup_label(label("c"), int()),
+        prod_entries([
+          labeled("a", int()),
+          Unlabeled(unknown(Internal)),
+          labeled("c", int()),
         ]),
         FIError.Exp.(
           ap(
             Forward,
             var("select_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               deferral(
                 ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
                 InAp,
               ),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -703,12 +697,12 @@ module GroupByLabel = {
             var("group_by_label"),
             tuple([
               list_lit([
-                tuple([
-                  tup_label(label("a"), string("hello")),
-                  tup_label(label("b"), int(3)),
+                tuple_entries([
+                  labeled("a", string("hello")),
+                  labeled("b", int(3)),
                 ]),
               ]),
-              label(
+              label_lit(
                 ~ann=Some(Marks([InvalidLabel("c", ["a", "b"])])),
                 "c",
               ),
@@ -727,12 +721,12 @@ module GroupByLabel = {
             var("group_by_label"),
             tuple([
               list_lit([
-                tuple([
-                  tup_label(label("a"), int(1)),
-                  tup_label(label("b"), int(3)),
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", int(3)),
                 ]),
               ]),
-              label(
+              label_lit(
                 ~ann=
                   Some(
                     Marks([BuiltinError(PivotLabelIsNotString(Typ.int()))]),
@@ -754,9 +748,9 @@ module GroupByLabel = {
             var("group_by_label"),
             tuple([
               list_lit([
-                tuple([
-                  tup_label(label("a"), string("hello")),
-                  tup_label(label("b"), int(3)),
+                tuple_entries([
+                  labeled("a", string("hello")),
+                  labeled("b", int(3)),
                 ]),
               ]),
               int(~ann=Some(Marks([BadLabel(Exp(Exp.int(5)))])), 5),
@@ -779,7 +773,7 @@ module GroupByLabel = {
                   Some(Marks([BuiltinError(ArgumentMustBeListOfTuples)])),
                 5,
               ),
-              label("a"),
+              label_lit("a"),
             ]),
           )
         ),
@@ -796,13 +790,42 @@ module GroupByLabel = {
             var("group_by_label"),
             tuple([
               list_lit([
-                tuple([
-                  tup_label(label("a"), string("hello")),
-                  tup_label(label("b"), int(3)),
+                tuple_entries([
+                  labeled("a", string("hello")),
+                  labeled("b", int(3)),
                 ]),
               ]),
-              label(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
-              label(~ann=Some(Marks([UnexpectedLabelSort("b")])), "b"),
+              label_lit(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
+              label_lit(~ann=Some(Marks([UnexpectedLabelSort("b")])), "b"),
+            ]),
+          )
+        ),
+      )
+    ),
+    test_case("group_by_label with labeled arguments", `Quick, () =>
+      annotated_tree_test(
+        {|group_by_label(table=[(kind="x", n=1)], key=`kind`)|},
+        unknown(Internal),
+        FIError.Exp.(
+          ap(
+            Forward,
+            var("group_by_label"),
+            tuple_entries([
+              labeled(
+                ~label_ann=Some(Marks([InvalidLabel("table", [])])),
+                "table",
+                list_lit([
+                  tuple_entries([
+                    labeled("kind", string("x")),
+                    labeled("n", int(1)),
+                  ]),
+                ]),
+              ),
+              labeled(
+                ~label_ann=Some(Marks([InvalidLabel("key", [])])),
+                "key",
+                label_lit("kind"),
+              ),
             ]),
           )
         ),
@@ -818,13 +841,13 @@ module GroupByLabel = {
             var("group_by_label"),
             tuple([
               list_lit([
-                tuple([
-                  tup_label(label("a"), string("hello")),
-                  tup_label(empty_hole(), int(3)),
-                  tup_label(label("c"), int(4)),
+                tuple_entries([
+                  labeled("a", string("hello")),
+                  labeled'(FIError.Label.empty_hole(), int(3)),
+                  labeled("c", int(4)),
                 ]),
               ]),
-              label("a"),
+              label_lit("a"),
             ]),
           )
         ),
@@ -838,7 +861,7 @@ module GroupByLabel = {
           ap(
             Forward,
             var("group_by_label"),
-            tuple([empty_hole(), label("a")]),
+            tuple([empty_hole(), label_lit("a")]),
           )
         ),
       )
@@ -855,14 +878,14 @@ module GroupByLabel = {
               tuple([
                 list_lit([
                   asc(
-                    tuple([
-                      tup_label(label("a"), string("hello")),
-                      tup_label(label("b"), int(3)),
+                    tuple_entries([
+                      labeled("a", string("hello")),
+                      labeled("b", int(3)),
                     ]),
                     Typ.unknown(Internal),
                   ),
                 ]),
-                label("b"),
+                label_lit("b"),
               ]),
             )
           )
@@ -883,9 +906,9 @@ module GroupByLabel = {
               var("group_by_label"),
               tuple([
                 list_lit([
-                  tuple([
-                    tup_label(label("a"), string("hello")),
-                    tup_label(label("b"), int(3)),
+                  tuple_entries([
+                    labeled("a", string("hello")),
+                    labeled("b", int(3)),
                   ]),
                 ]),
                 asc(
@@ -895,13 +918,18 @@ module GroupByLabel = {
                         BadLabel(
                           Exp(
                             FTemp.(
-                              Exp.(asc(label("a"), Typ.unknown(Internal)))
+                              Exp.(
+                                asc(label_lit("a"), Typ.unknown(Internal))
+                              )
                             ),
                           ),
                         ),
                       ]),
                     ),
-                  label(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
+                  label_lit(
+                    ~ann=Some(Marks([UnexpectedLabelSort("a")])),
+                    "a",
+                  ),
                   Typ.unknown(Internal),
                 ),
               ]),
@@ -944,19 +972,19 @@ module OmitLabels = {
     test_case("omit_labels with appropriate labels", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((a=1, b=true, c=3), `a`, `b`)|},
-        prod([tup_label(label("c"), int())]),
+        prod_entries([labeled("c", int())]),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
-              label("b"),
+              label_lit("a"),
+              label_lit("b"),
             ]),
           )
         ),
@@ -965,20 +993,20 @@ module OmitLabels = {
     test_case("omit_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
-        prod([tup_label(label("b"), bool())]),
+        prod_entries([labeled("b", bool())]),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -987,20 +1015,20 @@ module OmitLabels = {
     test_case("omit_labels with holes for labels to omit", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((a=1, b="", c=true), `a`, ?, `c`)|},
-        prod([tup_label(label("b"), string())]),
+        unknown(Internal),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), string("")),
-                tup_label(label("c"), bool(true)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", string("")),
+                labeled("c", bool(true)),
               ]),
-              label("a"),
+              label_lit("a"),
               empty_hole(),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -1009,29 +1037,23 @@ module OmitLabels = {
     test_case("omit_labels with label not in tuple", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((a=1, b=true, c=3), `d`)|},
-        prod([
-          tup_label(label("a"), int()),
-          tup_label(label("b"), bool()),
-          tup_label(label("c"), int()),
+        prod_entries([
+          labeled("a", int()),
+          labeled("b", bool()),
+          labeled("c", int()),
         ]),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+              label_lit(
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -1042,19 +1064,19 @@ module OmitLabels = {
     test_case("omit_labels with hole in tuple label position", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((?=1, b=true, c=3), `b`, `c`)|},
-        prod([tup_label(empty_hole(), int())]),
+        prod_entries([labeled'(Label.empty_hole(), int())]),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(empty_hole(), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled'(FIError.Label.empty_hole(), int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("b"),
-              label("c"),
+              label_lit("b"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -1116,7 +1138,7 @@ module OmitLabels = {
           ap(
             Forward,
             var("omit_labels"),
-            tuple([empty_hole(), label("a")]),
+            tuple([empty_hole(), label_lit("a")]),
           )
         ),
       )
@@ -1130,8 +1152,12 @@ module OmitLabels = {
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([int(1), int(2), tup_label(label("a"), int(3))]),
-              label("a"),
+              tuple_entries([
+                Unlabeled(int(1)),
+                Unlabeled(int(2)),
+                labeled("a", int(3)),
+              ]),
+              label_lit("a"),
             ]),
           )
         ),
@@ -1149,7 +1175,7 @@ module OmitLabels = {
         FIError.Exp.(
           deferred_ap(
             var("omit_labels"),
-            [deferral(InAp), label("a"), label("b")],
+            [deferral(InAp), label_lit("a"), label_lit("b")],
           )
         ),
       )
@@ -1157,23 +1183,23 @@ module OmitLabels = {
     test_case("omit_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
         {|omit_labels((a=1, b=true, c=3), `a`, _, `c`)|},
-        prod([tup_label(label("b"), bool())]),
+        prod_entries([labeled("b", bool())]),
         FIError.Exp.(
           ap(
             Forward,
             var("omit_labels"),
             tuple([
-              tuple([
-                tup_label(label("a"), int(1)),
-                tup_label(label("b"), bool(true)),
-                tup_label(label("c"), int(3)),
+              tuple_entries([
+                labeled("a", int(1)),
+                labeled("b", bool(true)),
+                labeled("c", int(3)),
               ]),
-              label("a"),
+              label_lit("a"),
               deferral(
                 ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
                 InAp,
               ),
-              label("c"),
+              label_lit("c"),
             ]),
           )
         ),
@@ -1220,6 +1246,11 @@ module OmitAllLabels = {
       "omit_all_labels to singleton",
       {|omit_all_labels((a=1))|},
       Some(prod([int()])),
+    ),
+    fully_consistent_typecheck(
+      "omit_all_labels drops a labeled singleton argument's label",
+      {|omit_all_labels(x=(a=1))|},
+      Some(prod([prod_entries([labeled("a", int())])])),
     ),
     fully_consistent_typecheck(
       "Omit all labels with type alias and autolabels",
@@ -1271,15 +1302,46 @@ module OmitAllLabels = {
           ap(
             Forward,
             var("omit_all_labels"),
-            tuple([
-              tup_label(empty_hole(), int(1)),
-              tup_label(label("b"), int(2)),
-              tup_label(label("c"), int(3)),
+            tuple_entries([
+              labeled'(FIError.Label.empty_hole(), int(1)),
+              labeled("b", int(2)),
+              labeled("c", int(3)),
             ]),
           )
         ),
       )
     ),
+  ];
+};
+
+/* A parenthesized or folded builtin head must keep its custom statics. */
+module CustomStaticsHead = {
+  let reports_missing_labels = (name, src) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let marks =
+          List.concat_map(~f=snd, errors(statics(parse_exp(src))));
+        let reported =
+          List.exists(
+            ~f=
+              fun
+              | Language.Mark.BuiltinError(ToLvsMissingLabelsOnTuple(_)) =>
+                true
+              | _ => false,
+            marks,
+          );
+        Alcotest.(check(bool))(
+          "ToLvsMissingLabelsOnTuple reported",
+          true,
+          reported,
+        );
+      },
+    );
+  let tests = [
+    reports_missing_labels("parenthesized to_lvs head", {|(to_lvs)(1)|}),
+    reports_missing_labels("folded to_lvs head", {|^^fold(to_lvs)(1)|}),
   ];
 };
 
@@ -1297,7 +1359,345 @@ module FromLvs = {
     ),
   ];
 };
+/* The builtins that take several arguments read them by position: a
+   written label on one is reported on the label, in both an application
+   and a deferred one */
+module PositionalArguments = {
+  let reports = (program, expected) =>
+    check(
+      Alcotest.list(Alcotest.string),
+      program,
+      expected,
+      messages(statics(parse_exp(program))),
+    );
+  let unexpected = l =>
+    "Unexpected label " ++ l ++ "; no labels were expected";
+
+  let tests =
+    List.concat_map(
+      ["select_labels", "project_labels", "omit_labels"], ~f=name =>
+      [
+        test_case(name ++ " reports a named argument's label", `Quick, () =>
+          List.iter(
+            [
+              ("tup=(a=1, b=2), `a`", "tup"),
+              ("(a=1, b=2), lab=`a`", "lab"),
+              ("tup=_, `a`", "tup"),
+              ("_, lab=`a`", "lab"),
+            ],
+            ~f=((args, label)) =>
+            reports(name ++ "(" ++ args ++ ")", [unexpected(label)])
+          )
+        ),
+        test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
+          List.iter(
+            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`", "_, `a`"], ~f=args =>
+            reports(name ++ "(" ++ args ++ ")", [])
+          )
+        ),
+      ]
+    )
+    @ [
+      /* A stuck call keeps the builtin value as its head, and the result
+         pane checks it again (#3289) */
+      test_case(
+        "A builtin value at the head gets the builtin's statics",
+        `Quick,
+        () => {
+          let call = args =>
+            messages(
+              statics(
+                Language.IdTagged.FreshGrammar.Exp.(
+                  ap(Forward, builtin_fun("project_labels"), tuple(args))
+                ),
+              ),
+            );
+          check(
+            Alcotest.list(Alcotest.string),
+            "a backtick label argument is a label",
+            [],
+            Language.IdTagged.FreshGrammar.Exp.(
+              call([
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", int(2)),
+                ]),
+                label_lit("a"),
+                empty_hole(),
+              ])
+            ),
+          );
+          check(
+            Alcotest.list(Alcotest.string),
+            "a named argument's label is reported",
+            [unexpected("tup")],
+            Language.IdTagged.FreshGrammar.Exp.(
+              messages(
+                statics(
+                  ap(
+                    Forward,
+                    builtin_fun("project_labels"),
+                    tuple_entries([
+                      labeled(
+                        "tup",
+                        tuple_entries([labeled("a", int(1))]),
+                      ),
+                      Language.Grammar.Unlabeled(label_lit("a")),
+                    ]),
+                  ),
+                ),
+              )
+            ),
+          );
+        },
+      ),
+      /* The arguments' info, which the builtin rewrites, is also the info
+         at their `=` tiles */
+      test_case(
+        "An explicitly positional argument's = has the arguments' info",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            "project_labels(_=(a=1, b=2), _=`a`)",
+            "group_by_label(_=[(a=\"x\", b=1)], _=`a`)",
+          ],
+          ~f=program => {
+            let map = statics(parse_exp(program));
+            let args =
+              info_where(
+                map,
+                fun
+                | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, _), _]) =>
+                  true
+                | _ => false,
+              );
+            let entries =
+              switch (args.user_term.term) {
+              | Tuple(entries) => entries
+              | _ => fail("the arguments are not a tuple")
+              };
+            let info_at = id =>
+              switch (Language.Statics.Map.lookup(id, map)) {
+              | Some(info) => info
+              | None => fail("no info")
+              };
+            let args_info = info_at(Language.Exp.rep_id(args.user_term));
+            List.iter(Language.TupleEntry.eq_ids(entries), ~f=id =>
+              check(
+                Alcotest.bool,
+                program,
+                true,
+                phys_equal(args_info, info_at(id)),
+              )
+            );
+          },
+        )
+      ),
+      test_case("group_by_label reports a named argument's label", `Quick, () =>
+        reports(
+          "group_by_label([(a=\"x\", b=1)], pivot=`a`)",
+          [unexpected("pivot")],
+        )
+      ),
+      test_case(
+        "A deferred group_by_label reports each named argument's label",
+        `Quick,
+        () =>
+        reports(
+          "group_by_label(table=_, pivot=`a`)",
+          [unexpected("pivot"), unexpected("table")],
+        )
+      ),
+      /* group_by_label's argument type is a product, so the general label
+         check marks its labels already (2782/F40) */
+      test_case("A deferred group_by_label marks each label once", `Quick, () =>
+        check(
+          Alcotest.list(Alcotest.int),
+          "marks on each marked node",
+          [1, 1],
+          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          |> List.map(~f=info => List.length(Language.Info.marks_of(info))),
+        )
+      ),
+      test_case(
+        "A deferred group_by_label marks each label as unexpected", `Quick, () =>
+        check(
+          Alcotest.list(
+            Alcotest.testable(
+              Fmt.using(Language.Mark.show, Fmt.string),
+              equal_mark,
+            ),
+          ),
+          "marks",
+          [InvalidLabel("pivot", []), InvalidLabel("table", [])],
+          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          |> List.concat_map(~f=Language.Info.marks_of)
+          |> List.sort(~compare=(a, b) =>
+               String.compare(Language.Mark.show(a), Language.Mark.show(b))
+             ),
+        )
+      ),
+      test_case("Repeated argument labels are each marked once", `Quick, () =>
+        reports(
+          "project_labels(tup=(a=1), tup=`a`)",
+          [
+            "Unexpected label tup; no labels were expected",
+            "Unexpected label tup; no labels were expected",
+          ],
+        )
+      ),
+      test_case("An unknown argument label is not reported", `Quick, () =>
+        List.iter(
+          ["project_labels(?=(a=1), `a`)", "project_labels(?=_, `a`)"],
+          ~f=program =>
+          reports(program, [])
+        )
+      ),
+      test_case(
+        "A builtin value at the head of a deferred call gets the builtin's statics",
+        `Quick,
+        () =>
+        check(
+          Alcotest.list(Alcotest.string),
+          "reported as for the written call",
+          messages(statics(parse_exp("project_labels(tup=(a=1), _)"))),
+          Language.IdTagged.FreshGrammar.Exp.(
+            messages(
+              statics(
+                Language.IdTagged.fresh(
+                  Language.Grammar.DeferredAp(
+                    builtin_fun("project_labels"),
+                    [
+                      labeled("tup", tuple_entries([labeled("a", int(1))])),
+                      Language.Grammar.Unlabeled(deferral(InAp)),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          ),
+        )
+      ),
+      test_case("to_lvs takes a labeled singleton tuple", `Quick, () =>
+        List.iter(["to_lvs(x=(a=1))", "to_lvs(a=_)"], ~f=program =>
+          reports(program, [])
+        )
+      ),
+      test_case("omit_all_labels takes a labeled singleton tuple", `Quick, () =>
+        List.iter(
+          ["omit_all_labels(x=(a=1))", "omit_all_labels(x=_)"], ~f=program =>
+          reports(program, [])
+        )
+      ),
+    ];
+};
+/* A label hole may be filled with any label the tuple has, so nothing is known
+   of what is left. */
+module OmitHole = {
+  let tests = [
+    test_case("omit_labels with a hole has no known type", `Quick, () =>
+      List.iter(
+        [
+          "omit_labels((a=1, b=2), ?).a",
+          "omit_labels((a=1, b=2), `a`, ?).b",
+          "case omit_labels((a=1, b=2), ?) | (a=x, b=y) => x | _ => 0 end",
+        ],
+        ~f=program =>
+        check(
+          Alcotest.list(Alcotest.string),
+          program,
+          [],
+          messages(statics(parse_exp(program))),
+        )
+      )
+    ),
+  ];
+};
+
+/* The builtins unroll the type of a record that refers to itself. */
+module RecursiveRecords = {
+  open Test_Evaluator_Prelude;
+  let tests =
+    List.map(
+      [
+        ("omit_all_labels(r)", {|("k", [])|}),
+        ("to_lvs(select_labels(r, `a`))", {|[(label="a", value="k")]|}),
+        ("to_lvs(r)", {|[(label="a", value="k"), (label="b", value=[])]|}),
+        ("omit_labels(r, `a`)", "(b=[])"),
+        ("select_labels(r, `a`)", {|(a="k")|}),
+        ("project_labels(r, `a`)", {|(_="k")|}),
+        ("group_by_label([r], `a`)", "(k=[(b=[])])"),
+      ],
+      ~f=((call, expected)) =>
+      test_case(
+        call ++ " on a recursive record",
+        `Quick,
+        () => {
+          let program =
+            {|type T = (a=String, b=[T]) in let r : T = (a="k", b=[]) in |}
+            ++ call;
+          check(
+            Alcotest.list(Alcotest.string),
+            program,
+            [],
+            messages(statics(parse_exp(program))),
+          );
+          parse_and_evaluate_test(expected, program);
+        },
+      )
+    );
+};
+
+/* A label that statics marks as a bad one is not used when the call runs: it
+   stays stuck, whether applied in full or in part. */
+module MalformedLabels = {
+  open Test_Evaluator_Prelude;
+  let is_stuck = program =>
+    switch (parse_and_evaluate(program).term) {
+    | Ap(_) => true
+    /* A stuck call is still a call. Any other term is something the builtin
+       returned. */
+    | _ => false
+    };
+  let tests =
+    List.map(
+      [
+        ("project_labels", {|(a="x", b=2)|}, {|(_="x")|}),
+        ("select_labels", {|(a="x", b=2)|}, {|(a="x")|}),
+        ("omit_labels", {|(a="x", b=2, c=3)|}, "(b=2, c=3)"),
+        ("group_by_label", {|[(a="x", b=2, c=3)]|}, "(x=[(b=2, c=3)])"),
+      ],
+      ~f=((name, data, result)) =>
+      test_case(
+        name ++ " does not use a malformed label",
+        `Quick,
+        () => {
+          let full = label => name ++ "(" ++ data ++ ", " ++ label ++ ")";
+          let partial = label =>
+            name ++ "(_, " ++ label ++ ")(" ++ data ++ ")";
+          List.iter(
+            [full, partial],
+            ~f=call => {
+              parse_and_evaluate_test(result, call("`a`"));
+              List.iter(["(`a`)", "((`a`))", "(`a` : ?)"], ~f=label =>
+                check(
+                  Alcotest.bool,
+                  call(label) ++ " is stuck",
+                  true,
+                  is_stuck(call(label)),
+                )
+              );
+            },
+          );
+          /* A `_` in a label's place is filled by a later argument. */
+          parse_and_evaluate_test(result, full("_") ++ "(`a`)");
+        },
+      )
+    );
+};
 let tests = [
+  ("Statics.Builtins.positional_arguments", PositionalArguments.tests),
   ("Statics.Builtins.to_lvs", ToLvsOperation.tests),
   ("Statics.Builtins.project_labels", ProjectLabels.tests),
   ("Statics.Builtins.select_labels", SelectLabels.tests),
@@ -1305,4 +1705,8 @@ let tests = [
   ("Statics.Builtins.omit_labels", OmitLabels.tests),
   ("Statics.Builtins.omit_all_labels", OmitAllLabels.tests),
   ("Statics.Builtins.from_lvs", FromLvs.tests),
+  ("Statics.Builtins.custom_statics_head", CustomStaticsHead.tests),
+  ("Statics.Builtins.omit_labels_hole", OmitHole.tests),
+  ("Statics.Builtins.recursive_records", RecursiveRecords.tests),
+  ("Statics.Builtins.malformed_labels", MalformedLabels.tests),
 ];

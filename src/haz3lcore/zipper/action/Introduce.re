@@ -1,4 +1,5 @@
 open Language;
+open Poly;
 
 /* Predicates for checking if a type can be introduced.
    Used by ContextMenu to show/hide the Introduce action. */
@@ -57,19 +58,33 @@ module IntroducePat: Introducable with type t = Pat.t = {
         Pat.(
           switch (ty.term) {
           | Prod([]) =>
-            Some(tuple([]) |> (pat => (pat, List.hd(pat.annotation.ids))))
-          | Prod([_, ...ts]) =>
-            let (head_element, head_id) =
-              empty_hole() |> (hole => (hole, List.hd(hole.annotation.ids)));
-
+            Some(
+              tuple([]) |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
+            )
+          /* holes under the product's labels, as for an expression */
+          | Prod([t, ...ts]) =>
+            let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
+              let hole = empty_hole();
+              (
+                switch (TupleEntry.known_label_name(t)) {
+                | Some(l) => labeled(l, hole)
+                | None => Unlabeled(hole)
+                },
+                List.hd_exn(hole.annotation.ids),
+              );
+            };
+            let (head_element, head_id) = tuple_entry(t);
             Some((
-              tuple([head_element, ...List.map(_ => empty_hole(), ts)]),
+              tuple_entries([
+                head_element,
+                ...List.map(~f=t => t |> tuple_entry |> fst, ts),
+              ]),
               head_id,
             ));
           | Sum([Variant(c, _, None)]) =>
             Some(
               constructor(c, None)
-              |> (pat => (pat, List.hd(pat.annotation.ids))),
+              |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
             )
           | Sum([Variant(c, _, Some(_))]) =>
             Some(
@@ -77,7 +92,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
               |> (
                 pat => (
                   ap(constructor(c, None), pat),
-                  List.hd(pat.annotation.ids),
+                  List.hd_exn(pat.annotation.ids),
                 )
               ),
             )
@@ -88,7 +103,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
       ):
         option((Pat.t, Id.t))
     )
-    |> Option.map(((a, b)) => (a, b, false));
+    |> Option.map(~f=((a, b)) => (a, b, false));
   let to_segment = (~settings, pattern, already_parenthesized) =>
     ExpToSegment.any_to_segment(
       ~already_paren=already_parenthesized,
@@ -115,32 +130,32 @@ module IntroduceExp: Introducable with type t = Exp.t = {
           let cursor_pat = Pat.empty_hole();
           Some((
             fn(cursor_pat, empty_hole(), None, None),
-            List.hd(cursor_pat.annotation.ids),
+            List.hd_exn(cursor_pat.annotation.ids),
             false,
           ));
         | Prod([]) =>
           Some(
-            tuple([]) |> (exp => (exp, List.hd(exp.annotation.ids), false)),
+            tuple([])
+            |> (exp => (exp, List.hd_exn(exp.annotation.ids), false)),
           )
         | Prod([t, ...ts]) =>
-          let tuple_entry = (t: TermBase.Typ.t) => {
+          let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
             let hole = empty_hole();
             (
-              switch (t) {
-              | {term: TupLabel({term: Label(l), _}, _), _} =>
-                tup_label(label(l), hole)
-              | _ => hole
+              switch (TupleEntry.known_label_name(t)) {
+              | Some(l) => labeled(l, hole)
+              | None => Unlabeled(hole)
               },
-              List.hd(hole.annotation.ids),
+              List.hd_exn(hole.annotation.ids),
             );
           };
 
           let (head_element, head_id) = tuple_entry(t);
 
           Some((
-            tuple([
+            tuple_entries([
               head_element,
-              ...List.map(t => t |> tuple_entry |> fst, ts),
+              ...List.map(~f=t => t |> tuple_entry |> fst, ts),
             ]),
             head_id,
             false,
@@ -148,7 +163,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | Sum([Variant(c, _, None)]) =>
           Some(
             constructor(c, None)
-            |> (exp => (exp, List.hd(exp.annotation.ids), false)),
+            |> (exp => (exp, List.hd_exn(exp.annotation.ids), false)),
           )
         | Sum([Variant(c, _, Some(_))]) =>
           Some(
@@ -156,7 +171,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             |> (
               exp => (
                 ap(Forward, constructor(c, None), exp),
-                List.hd(exp.annotation.ids),
+                List.hd_exn(exp.annotation.ids),
                 false,
               )
             ),
@@ -167,7 +182,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             |> (
               exp => (
                 typ_fun(exp, empty_hole(), None),
-                List.hd(exp.annotation.ids),
+                List.hd_exn(exp.annotation.ids),
                 false,
               )
             ),
@@ -175,17 +190,18 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | List(_) =>
           Some(
             list_lit([])
-            |> (exp => (exp, List.hd(exp.annotation.ids), true)),
+            |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
         | Atom(String) =>
           Some(
-            string("") |> (exp => (exp, List.hd(exp.annotation.ids), true)),
+            string("")
+            |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
         | _ => None
         }
       )
     )
-    |> Option.map(((a, b, c)) => (a, b, c));
+    |> Option.map(~f=((a, b, c)) => (a, b, c));
   let to_segment = (~settings, expression, already_parenthesized) =>
     ExpToSegment.exp_to_segment(
       ~already_paren=already_parenthesized,
@@ -212,10 +228,8 @@ module Make =
   let already_parenthesized = (z: Zipper.t) => {
     let sibs = Siblings.trim_secondary(ZipperBase.sibs_with_sel(z));
     let parent = Ancestors.parent(z.relatives.ancestors);
-    Option.fold(
-      ~none=false,
-      ~some=(a: Ancestor.t) => Form.has_label_of(a.form, Parens),
-      parent,
+    Option.value_map(parent, ~default=false, ~f=(a: Ancestor.t) =>
+      Form.has_label_of(a.form, Parens)
     )
     && sibs
     |> (((l, r)) => l @ r)
@@ -227,7 +241,7 @@ module Make =
     |> Zipper.replace_selection(Left, seg, _)
     |> Zipper.directional_unselect(Left, _)
     |> move_right_until_id(id, _)
-    |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fun.id);
+    |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
   let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
@@ -238,8 +252,7 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    let+ (term, id, move_left) =
-      I.introduce(Typ.weak_head_normalize(ctx, ty));
+    let+ (term, id, move_left) = I.introduce(MatchedTyp.head(ctx, ty));
 
     let seg =
       I.to_segment(
@@ -272,24 +285,24 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoExp({
         cls: Exp(EmptyHole),
-        message: Exp(Common(Ana(Consistent({ana, _})))),
+        message: Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, Typ.weak_head_normalize(ctx, ana), ctx);
+    IE.introduce(z, ana, ctx);
 
   | Some(
       InfoPat({
         cls: Pat(EmptyHole),
-        message: Pat(Common(Ana(Consistent({ana, _})))),
+        message: Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, Typ.weak_head_normalize(ctx, ana), ctx);
+    IP.introduce(z, ana, ctx);
   | _ => None
   };
 };

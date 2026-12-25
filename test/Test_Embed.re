@@ -6,6 +6,7 @@ open Alcotest;
 open Haz3lcore;
 open Js_of_ocaml;
 open Web;
+open Poly;
 
 module Panel = Test_ModuleProgram;
 
@@ -41,15 +42,13 @@ let as_js = (j: string): Js.Unsafe.any =>
 let decode = (j: string) => EmbedProtocol.decode(as_js(j));
 
 let messages = (ms: list(EmbedModel.Outbox.message)): list(string) =>
-  List.map(
-    (m: EmbedModel.Outbox.message) =>
-      switch (m) {
-      | Ready(_) => "ready"
-      | Size(h) => "size " ++ string_of_int(h)
-      | Status(_) => "status"
-      | Crash(_) => "crash"
-      },
-    ms,
+  List.map(ms, ~f=(m: EmbedModel.Outbox.message) =>
+    switch (m) {
+    | Ready(_) => "ready"
+    | Size(h) => "size " ++ string_of_int(h)
+    | Status(_) => "status"
+    | Crash(_) => "crash"
+    }
   );
 
 let tests = (
@@ -111,7 +110,31 @@ let tests = (
     test_case(
       "the frame and analyzeProgram agree on the panel's rules", `Quick, () =>
       List.iter(
-        ((what, common, trap)) => {
+        [
+          ("shipped", Panel.common, Panel.trap),
+          ("Common.flip2", Panel.common, Panel.flip2_rule),
+          ("Say", Panel.common, Panel.say_rule),
+          ("Flip(1, Done)", Panel.common, Panel.error_rule),
+          ("Common.flip2 with no flip2", "let other = 1", Panel.flip2_rule),
+          ("a blank Common", "", Panel.flip2_rule),
+          ("a Common of comments", "  # nothing yet #\n", Panel.say_rule),
+          ("a `;` after Common's last member", "let a = 1;", Panel.trap),
+          (
+            "a hole in TrapRoom",
+            Panel.common,
+            "let on_event = fun (g, e) : (Globals, Event) -> ?",
+          ),
+          ("a multiline comment", "# todo\nflip #", Panel.trap),
+          (
+            "Common missing its last )",
+            Panel.common_missing_paren,
+            Panel.flip2_rule,
+          ),
+          ("a stray } in Common", Panel.common_stray_brace, Panel.flip2_rule),
+          ("TrapRoom missing its end", Panel.common, Panel.trap_missing_end),
+          ("a blank TrapRoom", Panel.common, ""),
+        ],
+        ~f=((what, common, trap)) => {
           let s = status(set(parts(~common, ~trap, ())));
           let p = Panel.program(~common, ~trap, ());
           check(
@@ -133,30 +156,6 @@ let tests = (
             (s.incomplete, s.program_incomplete),
           );
         },
-        [
-          ("shipped", Panel.common, Panel.trap),
-          ("Common.flip2", Panel.common, Panel.flip2_rule),
-          ("Say", Panel.common, Panel.say_rule),
-          ("Flip(1, Done)", Panel.common, Panel.error_rule),
-          ("Common.flip2 with no flip2", "let other = 1", Panel.flip2_rule),
-          ("a blank Common", "", Panel.flip2_rule),
-          ("a Common of comments", "  # nothing yet #\n", Panel.say_rule),
-          ("a `;` after Common's last member", "let a = 1;", Panel.trap),
-          (
-            "a hole in TrapRoom",
-            Panel.common,
-            "let on_event = fun (g, e) : (Globals, Event) -> ?",
-          ),
-          ("an unclosed comment, then code", "# todo\nflip #", Panel.trap),
-          (
-            "Common missing its last )",
-            Panel.common_missing_paren,
-            Panel.flip2_rule,
-          ),
-          ("a stray } in Common", Panel.common_stray_brace, Panel.flip2_rule),
-          ("TrapRoom missing its end", Panel.common, Panel.trap_missing_end),
-          ("a blank TrapRoom", Panel.common, ""),
-        ],
       )
     ),
     test_case(
@@ -169,17 +168,15 @@ let tests = (
         check(
           list(string),
           "each TrapRoom's",
-          List.map(_ => "TrapRoom", errors),
+          List.map(errors, ~f=_ => "TrapRoom"),
           Panel.modules_of(errors),
         );
         check(
           bool,
           "each marked in the cell",
           true,
-          List.for_all(
-            (e: ModuleProgram.error) =>
-              List.mem(e.id, m.cell.statics.error_ids),
-            errors,
+          List.for_all(errors, ~f=(e: ModuleProgram.error) =>
+            List.mem(m.cell.statics.error_ids, e.id, ~equal=Util.Id.equal)
           ),
         );
       },
@@ -214,16 +211,7 @@ let tests = (
           bool,
           "TrapRoom is still laid out as its own module",
           true,
-          switch (
-            Str.search_forward(
-              Str.regexp_string("module TrapRoom = {"),
-              shown(m),
-              0,
-            )
-          ) {
-          | _ => true
-          | exception Not_found => false
-          },
+          String.is_substring(shown(m), ~substring="module TrapRoom = {"),
         );
         check(
           list(string),
@@ -247,18 +235,19 @@ let tests = (
         let m' =
           EmbedModel.Update.update(Set(parts(~trap=Panel.say_rule, ())), m);
         let read = (m: EmbedModel.Model.t, name) =>
-          List.find((b: EmbedModel.body) => b.name == name, m.bodies).read;
+          List.find_exn(m.bodies, ~f=(b: EmbedModel.body) => b.name == name).
+            read;
         check(
           bool,
           "Common, unchanged, as it was read",
           true,
-          read(m, "Common") === read(m', "Common"),
+          phys_equal(read(m, "Common"), read(m', "Common")),
         );
         check(
           bool,
           "TrapRoom, changed, read again",
           false,
-          read(m, "TrapRoom") === read(m', "TrapRoom"),
+          phys_equal(read(m, "TrapRoom"), read(m', "TrapRoom")),
         );
         check(
           string,
@@ -286,7 +275,7 @@ let tests = (
           bool,
           "the same model",
           true,
-          EmbedModel.Update.update(Set(parts()), m) === m,
+          phys_equal(EmbedModel.Update.update(Set(parts()), m), m),
         );
         let m' =
           EmbedModel.Update.update(
@@ -300,7 +289,7 @@ let tests = (
           bool,
           "font metrics leave the cell be",
           true,
-          m'.cell === m.cell && m'.font_metrics.row_height == 20.,
+          phys_equal(m'.cell, m.cell) && m'.font_metrics.row_height == 20.,
         );
       },
     ),
@@ -399,7 +388,6 @@ let tests = (
         );
         is("ping", Some(EmbedProtocol.Ping), decode({|{"type": "ping"}|}));
         List.iter(
-          j => is(j ++ " is not one", None, decode(j)),
           [
             {|{"type": "size", "height": 3}|},
             {|{"text": "1"}|},
@@ -407,6 +395,8 @@ let tests = (
             "null",
             "[]",
           ],
+          ~f=j =>
+          is(j ++ " is not one", None, decode(j))
         );
       },
     ),
@@ -416,13 +406,6 @@ let tests = (
       () => {
         let own = "https://hazel.org";
         List.iter(
-          ((origin, allowed)) =>
-            check(
-              bool,
-              origin,
-              allowed,
-              EmbedProtocol.origin_allowed(~own, origin),
-            ),
           [
             ("https://matthewhammer.org", true),
             ("https://www.matthewhammer.org", true),
@@ -440,6 +423,13 @@ let tests = (
             ("http://127.0.0.1@example.com", false),
             ("null", false),
           ],
+          ~f=((origin, allowed)) =>
+          check(
+            bool,
+            origin,
+            allowed,
+            EmbedProtocol.origin_allowed(~own, origin),
+          )
         );
         check(
           bool,

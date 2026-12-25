@@ -68,7 +68,7 @@ let nat_exps = (i: Bigint.t): group => singleton(nat_exp(i));
 
 let float_exp = (f: float): form => {
   id: FloatExp,
-  syntactic_form: [f |> string_of_float |> exp],
+  syntactic_form: [Language.Atom.to_literal(Float(f)) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A floating-point literal.",
@@ -112,8 +112,7 @@ let ctr_exp = (c: string): form => {
   syntactic_form: [c |> abbreviate |> exp],
   colorings: [],
   expandable_id: None,
-  explanation:
-    Printf.sprintf("`%s` is a constructor for a sum type variant.", c),
+  explanation: sprintf("`%s` is a constructor for a sum type variant.", c),
   examples: [],
 };
 let ctr = (c: string): group => singleton(ctr_exp(c));

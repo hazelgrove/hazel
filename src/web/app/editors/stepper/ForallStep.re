@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the functor to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   inner_exp: Calc.saved(Exp.t),
   inner_ctx: Calc.saved(SemanticCtx.t),
@@ -15,14 +15,14 @@ type model'('stepper) = {
   result_function: Calc.saved(Exp.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {inner_stepper: 'stepper};
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   | InnerExp('step);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   | InnerExp('step);
 
@@ -48,17 +48,17 @@ module F =
              type action = action'(Stepper.action) and
              type focus = focus'(Stepper.focus)
        ) => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model) => {
-    {inner_stepper: Stepper.persist(model.inner_stepper)};
+    { inner_stepper: Stepper.persist(model.inner_stepper) };
   };
 
   let unpersist = (p: persistent) => {
@@ -95,7 +95,7 @@ module F =
         ~ana: Calc.t(Typ.t),
         model: model,
       ) => {
-    let {inner_exp, inner_ctx, inner_stepper, result_function} = model;
+    let { inner_exp, inner_ctx, inner_stepper, result_function } = model;
     let+ (inner_ctx, inner_exp) =
       (inner_ctx, inner_exp)
       |> Calc.saved_pair
@@ -105,13 +105,16 @@ module F =
         and.calc ctx = ctx;
         switch (exp |> Exp.term_of) {
         | Fun(p, d1, t, _) =>
-          let t = OptUtil.get(() => Typ.fresh(Unknown(Internal)), t);
+          let t =
+            Option.value_or_thunk(t, ~default=() =>
+              Typ.fresh(Unknown(Internal))
+            );
           Some((SemanticCtx.add_from_pattern(ctx, p, t), d1));
         | _ => None
         };
       }
       |> Calc.to_option
-      |> Option.map(Calc.to_pair);
+      |> Option.map(~f=Calc.to_pair);
     let (inner_stepper, last, validity) =
       Stepper.calculate(
         ~settings,

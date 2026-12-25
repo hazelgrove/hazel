@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 let approx_eq = (a, b) => Float.abs(a -. b) < 0.01;
 
@@ -140,7 +141,7 @@ let documentation_drv_slide_full_credit_cases =
     ),
     ("Conjunction Commutativity", Web.Ex_Conjunction_Commutativity.exercise),
   ]
-  |> List.map(((name, spec)) =>
+  |> List.map(~f=((name, spec)) =>
        test_case(
          "doc slide full credit: " ++ name,
          `Quick,
@@ -162,9 +163,160 @@ let thm_blank_grading = () => {
   check(float(0.01), "theorem earned is 0 (manual grading)", 0.0, earned);
 };
 
+/* Stands in for the <input> holding [typed], which the browser reads as
+   [number] and accepts or refuses. */
+let number_box =
+    (~accepted, typed: string, number: float)
+    : Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.inputElement) =>
+  Js_of_ocaml.Js.Unsafe.(
+    coerce(
+      obj([|
+        (
+          "reportValidity",
+          inject(
+            Js_of_ocaml.Js.wrap_callback(() => Js_of_ocaml.Js.bool(accepted)),
+          ),
+        ),
+        ("value", inject(Js_of_ocaml.Js.string(typed))),
+        ("valueAsNumber", inject(Js_of_ocaml.Js.number_of_float(number))),
+      |]),
+    )
+  );
+
+/* "1.0" and "1e2" reach us as the numbers 1 and 100. */
+let grading_box_reads_browser_number = () => {
+  let check_read = (~accepted=true, expected, typed, number) =>
+    check(
+      option(int),
+      typed,
+      expected,
+      Web.CodeGrading.int_of_box(number_box(~accepted, typed, number)),
+    );
+  check_read(Some(1), "1.0", 1.0);
+  check_read(Some(100), "1e2", 1e2);
+  check_read(Some(3), "2.99999999", 2.99999999);
+  check_read(Some(Int.max_value), "2147483647", 2147483647.);
+  check_read(~accepted=false, None, "1.5", 1.5);
+};
+
+/* The browser has to be told the largest number we can hold, or it accepts
+   a larger one without a message. */
+let grading_box_has_largest_number = () => {
+  let box =
+    Web.CodeGrading.int_input(
+      ~id="box",
+      ~value=1,
+      ~on_focus=Virtual_dom.Vdom.Effect.Ignore,
+    )
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+  let max =
+    switch (box) {
+    | Element({ attributes, _ }) =>
+      List.Assoc.find(attributes, ~equal=String.equal, "max")
+    | Text(_)
+    | Widget => None
+    };
+  check(option(string), "max", Some("2147483647"), max);
+};
+
+/* All three point editors can be open at once, and Confirm looks its box up
+   by id, so no two may share one. */
+let grading_boxes_have_distinct_ids = () => {
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        instructor_mode: true,
+      },
+      (),
+    );
+  let ignore = Virtual_dom.Vdom.Effect.Ignore;
+  let syntax_report: Web.CodeGrading.SyntaxReport.t = {
+    hinted_results: [],
+    percentage: 0.0,
+  };
+  let panels = [
+    Web.CodeGrading.TestValidationReport.view(
+      ~globals,
+      ~signal_jump=_ => ignore,
+      ~signal_editing_test_val_rep=ignore,
+      ~signal_update_test_val=(_, _) => ignore,
+      ~signal_textbox_active=ignore,
+      ~editing_test_val_rep=true,
+      {
+        test_results: None,
+        required: 0,
+        provided: 0,
+      },
+      1,
+      1,
+    ),
+    Web.CodeGrading.MutationTestingReport.summary(
+      ~globals,
+      ~editing_mut_test_rep=true,
+      ~inject_editing_mut_test_rep=ignore,
+      ~inject_update_mut_test_rep=(_, _) => ignore,
+      ~select_textbox=ignore,
+      ~eval_pending=false,
+      ~report={ results: [] },
+      ~max_points=1,
+    ),
+    Web.CodeGrading.ImplGradingReport.view(
+      ~globals,
+      ~editing_impl_grd_rep=true,
+      ~signal_jump=_ => ignore,
+      ~inject_set_editing_impl_grd_rep=ignore,
+      ~inject_update_impl_grd_rep=(_, _) => ignore,
+      ~select_textbox=ignore,
+      ~eval_pending=false,
+      ~report={
+        hints: [],
+        test_results: None,
+        hinted_results: [],
+      },
+      ~syntax_report,
+      ~max_points=1,
+    ),
+  ];
+  let ids =
+    Virtual_dom.Vdom.Node.div(panels)
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+    |> Virtual_dom_test_helpers.Node_helpers.select(~selector="input")
+    |> List.filter_map(~f=(input: Virtual_dom_test_helpers.Node_helpers.t) =>
+         switch (input) {
+         | Element({ attributes, _ }) =>
+           List.Assoc.find(attributes, ~equal=String.equal, "id")
+         | Text(_)
+         | Widget => None
+         }
+       );
+  check(int, "boxes", 4, List.length(ids));
+  check(
+    list(string),
+    "ids used twice",
+    [],
+    List.find_all_dups(ids, ~compare=String.compare),
+  );
+};
+
 let tests = (
   "GradingReport",
   [
+    test_case(
+      "a grading box reads the number as the browser does",
+      `Quick,
+      grading_box_reads_browser_number,
+    ),
+    test_case(
+      "a grading box names the largest number",
+      `Quick,
+      grading_box_has_largest_number,
+    ),
+    test_case(
+      "grading boxes have distinct ids",
+      `Quick,
+      grading_boxes_have_distinct_ids,
+    ),
     test_case("max_points_of Code", `Quick, max_points_code),
     test_case("max_points_of Derivation", `Quick, max_points_derivation),
     test_case("max_points_of Theorem", `Quick, max_points_theorem),

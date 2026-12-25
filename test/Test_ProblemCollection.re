@@ -1,75 +1,72 @@
 open Alcotest;
+open Poly;
 
 module ProblemCollection = Haz3lcore.ProblemCollection;
 
-let from_string =
-    (s: string)
-    : option(
-        (ProblemCollection.problem_context, list(ProblemCollection.problem)),
-      ) =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => None
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fun.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    let ctx =
-      ProblemCollection.make_problem_context(
-        ~display_warnings=true,
-        ~statics,
-        ~syntax=editor.syntax,
-      );
-    let problems = ProblemCollection.collect_all_problems(ctx);
-    Some((ctx, problems));
+let editor_of_src = (src: string) =>
+  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
+  | None => fail("Failed to parse: " ++ src)
   };
 
-let from_string_exn = (s: string) =>
-  switch (from_string(s)) {
-  | Some(result) => result
-  | None => fail("Failed to parse: " ++ s)
-  };
+let statics_of_editor = (editor: Haz3lcore.Editor.Model.t) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings=Language.CoreSettings.on,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    editor.state.zipper,
+  );
+
+let from_string_exn =
+    (s: string)
+    : (ProblemCollection.problem_context, list(ProblemCollection.problem)) => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  let ctx =
+    ProblemCollection.make_problem_context(
+      ~display_warnings=true,
+      ~statics,
+      ~syntax=editor.syntax,
+    );
+  (ctx, ProblemCollection.collect_all_problems(ctx));
+};
 
 let count_by_category = (cat: ProblemCollection.problem_category, problems) =>
-  List.length(
-    List.filter(
-      (p: ProblemCollection.problem) => p.category == cat,
-      problems,
-    ),
+  List.count(problems, ~f=(p: ProblemCollection.problem) =>
+    p.category == cat
   );
 
 let has_structural =
     (desc: string, problems: list(ProblemCollection.problem)) =>
   List.exists(
-    (p: ProblemCollection.problem) =>
-      switch (p.source) {
-      | Structural(d) => d == desc
-      | FromInfo(_)
-      | FromProjector(_) => false
-      },
+    ~f=
+      (p: ProblemCollection.problem) =>
+        switch (p.source) {
+        | Structural(d) => String.equal(d, desc)
+        | FromInfo(_)
+        | FromProjector(_) => false
+        },
     problems,
   );
 
 let has_multihole_error = (problems: list(ProblemCollection.problem)) =>
   List.exists(
-    (p: ProblemCollection.problem) =>
-      switch (p.source) {
-      | FromInfo(ci) =>
-        List.exists(
-          m =>
-            switch (m) {
-            | Language.Mark.IsMulti => true
-            | _ => false
-            },
-          Language.Info.marks_of(ci),
-        )
-      | _ => false
-      },
+    ~f=
+      (p: ProblemCollection.problem) =>
+        switch (p.source) {
+        | FromInfo(ci) =>
+          List.exists(
+            ~f=
+              m =>
+                switch (m) {
+                | Language.Mark.IsMulti => true
+                | _ => false
+                },
+            Language.Info.marks_of(ci),
+          )
+        | _ => false
+        },
     problems,
   );
 
@@ -91,6 +88,46 @@ let juxtaposed_literals = () => {
     "syntax category count > 0",
     true,
     count_by_category(Syntax, problems) > 0,
+  );
+};
+
+/* A constructor that needs an argument, used as a pattern without one
+   (issue 1547), is a static error, not a syntax error. */
+let ctr_pat_missing_arg = () => {
+  let (_, problems) =
+    from_string_exn(
+      "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
+    );
+  check(
+    bool,
+    "reports CtrPatMissingArg",
+    true,
+    List.exists(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (p.source) {
+          | FromInfo(ci) =>
+            List.exists(
+              ~f=
+                m =>
+                  Test_Statics_Prelude.equal_mark(
+                    m,
+                    Language.Mark.CtrPatMissingArg("B"),
+                  ),
+              Language.Info.marks_of(ci),
+            )
+          | Structural(_)
+          | FromProjector(_) => false
+          },
+      problems,
+    ),
+  );
+  check(int, "no syntax errors", 0, count_by_category(Syntax, problems));
+  check(
+    bool,
+    "has static errors",
+    true,
+    count_by_category(Static, problems) > 0,
   );
 };
 
@@ -132,34 +169,24 @@ let trailing_unbound_var = () => {
 
 let trailing_var_after_let = () => {
   let (_, problems) = from_string_exn("let x = 1 in x\nf");
-  check(bool, "has errors for trailing f", true, List.length(problems) > 0);
+  check(bool, "has errors for trailing f", true, !List.is_empty(problems));
   check(bool, "has multihole error", true, has_multihole_error(problems));
 };
 
 /* ---------- Helpers for source/collection tests ---------- */
 
-let source_from_string = (s: string): ProblemCollection.editor_source =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => fail("Failed to parse: " ++ s)
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fun.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    {
-      statics,
-      syntax: editor.syntax,
-    };
+let source_from_string = (s: string): ProblemCollection.editor_source => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  {
+    statics,
+    syntax: editor.syntax,
   };
+};
 
 let total_count =
     (counts: list((ProblemCollection.problem_category, int))): int =>
-  List.fold_left((acc, (_, n)) => acc + n, 0, counts);
+  List.sum((module Int), counts, ~f=snd);
 
 /* ---------- nearest_measured_id tests ---------- */
 
@@ -223,20 +250,8 @@ let nearest_measured_id_inside_fold = () => {
 2 +
 3 +
 4) in a|};
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fun.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   let ctx =
     ProblemCollection.make_problem_context(
       ~display_warnings=true,
@@ -275,11 +290,220 @@ let nearest_measured_id_inside_fold = () => {
     "resolved exp is a Fold projector",
     true,
     switch (Language.Exp.term_of(resolved_exp)) {
-    | Projector({kind: Fold, _}, _) => true
+    | Projector({ kind: Fold, _ }, _) => true
     | _ => false
     },
   );
 };
+
+/* A static error in syntax a fold projector hides is listed under its own
+   id, and resolves to a position the editor can go to: the projector. */
+let static_error_inside_fold = () => {
+  let (ctx, problems) = from_string_exn({|let a = ^^fold(1 + "s") in a|});
+  let statics =
+    List.filter(
+      ~f=(p: ProblemCollection.problem) => p.category == Static,
+      problems,
+    );
+  check(int, "one static problem", 1, List.length(statics));
+  check(
+    bool,
+    "resolves to a term with a position",
+    true,
+    List.for_all(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
+      statics,
+    ),
+  );
+};
+
+/* The parentheses directly around a marked tuple are drawn with its mark. */
+let tuple_mark_drawn_over_parens = () => {
+  let src = "let p : (Int, Int) = (1, 2, 3) in p";
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  let exp =
+    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
+  let found = ref(None);
+  let _ =
+    Language.Exp.map_term(
+      ~f_exp=
+        (cont, e) => {
+          switch (Language.Exp.term_of(e)) {
+          | Parens({ term: Tuple(_), _ } as tuple) when found^ == None =>
+            found :=
+              Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
+          | _ => ()
+          };
+          cont(e);
+        },
+      exp,
+    );
+  let (parens_id, tuple_id) =
+    switch (found^) {
+    | Some(ids) => ids
+    | None => fail("no parenthesized tuple")
+    };
+  check(
+    list(string),
+    "marked",
+    [Haz3lcore.Id.to_string(tuple_id)],
+    List.map(~f=Haz3lcore.Id.to_string, statics.error_ids),
+  );
+  let drawn =
+    Haz3lcore.ErrorSites.drawn(
+      ~info_map=statics.info_map,
+      ~measured=editor.syntax.measured,
+      statics.error_ids,
+    );
+  check(
+    bool,
+    "drawn on the tuple and its parentheses",
+    true,
+    List.mem(drawn, tuple_id, ~equal=Haz3lcore.Id.equal)
+    && List.mem(drawn, parens_id, ~equal=Haz3lcore.Id.equal)
+    && List.length(drawn) == 2,
+  );
+};
+
+/* An error inside a fold, directly or inside a fold it folds, is shown at
+   a projector the editor draws: the one ProjectorView marks with it. */
+let error_inside_fold_located_at_projector = (src: string, ()) => {
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  switch (statics.error_ids) {
+  | [error] =>
+    let shown =
+      Haz3lcore.ErrorSites.located(
+        ~info_map=statics.info_map,
+        ~measured=editor.syntax.measured,
+        error,
+      );
+    check(
+      bool,
+      "shown at a drawn projector",
+      true,
+      switch (shown) {
+      | Some(id) =>
+        Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
+        && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
+        != None
+      | None => false
+      },
+    );
+  | errors =>
+    fail(Printf.sprintf("expected one error, got %d", List.length(errors)))
+  };
+};
+
+/* The error ids of [src], split by whether they are measured, with the
+   nodes Arms.Errors draws for an id under the given settings. */
+let error_arms = (src: string) => {
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  let (measured_ids, unmeasured_ids) =
+    List.partition_tf(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
+    );
+  let nodes = (~is_warning, ~simple_indication, id) =>
+    Web.Arms.Errors.nodes_of_id(
+      ~is_warning,
+      ~simple_indication,
+      ~font_metrics=Web.FontMetrics.init,
+      ~syntax=editor.syntax,
+      ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+      id,
+    );
+  (measured_ids, unmeasured_ids, nodes);
+};
+
+/* Check [f] under every error colour and indication style. */
+let each_error_style = f =>
+  List.iter([false, true], ~f=is_warning =>
+    List.iter([false, true], ~f=simple_indication =>
+      f(~is_warning, ~simple_indication)
+    )
+  );
+
+/* a measured error draws an arm (the control for the test below) */
+let error_arms_measured = () => {
+  let (measured_ids, _, nodes) = error_arms("let g = f in 1");
+  check(bool, "a measured error id", true, measured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(measured_ids, ~f=id =>
+      check(
+        bool,
+        "a measured error draws nodes",
+        true,
+        nodes(~is_warning, ~simple_indication, id) != [],
+      )
+    )
+  );
+};
+
+/* an error inside a fold has no measurements */
+let error_arms_inside_fold = () => {
+  let (_, unmeasured_ids, nodes) = error_arms("let g = ^^fold(f) in 1");
+  check(bool, "an error id is not measured", true, unmeasured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(unmeasured_ids, ~f=id =>
+      check(
+        int,
+        "an unmeasured error draws no nodes",
+        0,
+        List.length(nodes(~is_warning, ~simple_indication, id)),
+      )
+    )
+  );
+};
+
+/* The nodes Arms.term draws for each semicolon tile of [src]. */
+let semi_arms = (src: string) => {
+  let editor = editor_of_src(src);
+  let semis =
+    Haz3lcore.Id.Map.data(editor.syntax.term_data)
+    |> List.filter_map(~f=(d: Haz3lcore.TermData.data) =>
+         switch (d.root_piece) {
+         | Tile(t) => Haz3lcore.Tile.is_semi(t) ? Some(t) : None
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => None
+         }
+       );
+  check(bool, "a semicolon term", true, semis != []);
+  List.map(semis, ~f=t =>
+    Web.Arms.term(
+      ~syntax=editor.syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      t,
+    )
+  );
+};
+
+/* a module's semicolon draws its shard (the control for the test below) */
+let semi_arm_measured = () =>
+  List.iter(semi_arms("module M = {let x = 1; let y = 2} in 1"), ~f=nodes =>
+    check(bool, "a measured semicolon draws nodes", true, nodes != [])
+  );
+
+/* a module's semicolon inside a fold has no measurements either */
+let semi_arm_inside_fold = () =>
+  List.iter(
+    semi_arms("let a = ^^fold(module M = {let x = 1; let y = 2} in 1) in a"),
+    ~f=nodes =>
+    check(
+      int,
+      "an unmeasured semicolon draws no nodes",
+      0,
+      List.length(nodes),
+    )
+  );
 
 /* ---------- ProblemCollection.make tests ---------- */
 
@@ -287,6 +511,37 @@ let make_empty_inputs = () => {
   let coll = ProblemCollection.make(~display_warnings=true, []);
   check(int, "no groups", 0, List.length(coll.groups));
   check(int, "all aggregated counts zero", 0, total_count(coll.counts));
+};
+
+/* Every static error is listed once, however many share one fold. */
+let make_counts_each_error_in_a_fold = () => {
+  let src =
+    source_from_string(
+      {|let a = ^^fold((1 + "s", 2 + "t")) in a + ^^fold(true)|},
+    );
+  let coll =
+    ProblemCollection.make(
+      ~display_warnings=false,
+      [
+        {
+          label: None,
+          sources: [src],
+        },
+      ],
+    );
+  check(
+    int,
+    "static problems",
+    List.length(src.statics.error_ids),
+    Option.value(
+      List.Assoc.find(
+        coll.counts,
+        ProblemCollection.Static,
+        ~equal=Poly.equal,
+      ),
+      ~default=0,
+    ),
+  );
 };
 
 let make_single_source_single_group = () => {
@@ -303,7 +558,7 @@ let make_single_source_single_group = () => {
       ],
     );
   check(int, "one group", 1, List.length(coll.groups));
-  let g = List.hd(coll.groups);
+  let g = List.hd_exn(coll.groups);
   check(bool, "single_source = true", true, g.single_source);
   check(bool, "label preserved", true, g.label == Some("only"));
   check(
@@ -311,7 +566,7 @@ let make_single_source_single_group = () => {
     "group has at least one static error",
     true,
     Option.value(
-      List.assoc_opt(ProblemCollection.Static, g.counts),
+      List.Assoc.find(g.counts, ProblemCollection.Static, ~equal=Poly.equal),
       ~default=0,
     )
     > 0,
@@ -339,7 +594,7 @@ let make_multi_source_flag = () => {
       ],
     );
   check(int, "one group", 1, List.length(coll.groups));
-  let g = List.hd(coll.groups);
+  let g = List.hd_exn(coll.groups);
   check(bool, "single_source = false", false, g.single_source);
 };
 
@@ -358,7 +613,7 @@ let make_first_wins_dedup_across_groups = () => {
         },
       ],
     );
-  let solo_total = total_count(List.hd(solo.groups).counts);
+  let solo_total = total_count(List.hd_exn(solo.groups).counts);
   check(bool, "solo group has problems", true, solo_total > 0);
   let coll =
     ProblemCollection.make(
@@ -375,8 +630,8 @@ let make_first_wins_dedup_across_groups = () => {
       ],
     );
   check(int, "two groups", 2, List.length(coll.groups));
-  let g_a = List.nth(coll.groups, 0);
-  let g_b = List.nth(coll.groups, 1);
+  let g_a = List.nth_exn(coll.groups, 0);
+  let g_b = List.nth_exn(coll.groups, 1);
   check(
     int,
     "first group keeps all problems",
@@ -422,8 +677,8 @@ let make_aggregates_counts_across_groups = () => {
         },
       ],
     );
-  let t1 = total_count(List.hd(solo1.groups).counts);
-  let t2 = total_count(List.hd(solo2.groups).counts);
+  let t1 = total_count(List.hd_exn(solo1.groups).counts);
+  let t2 = total_count(List.hd_exn(solo2.groups).counts);
   let coll =
     ProblemCollection.make(
       ~display_warnings=true,
@@ -450,7 +705,7 @@ let projector_error_collection = () => {
   /* Synthesize a projector error in the problem context and verify it
    * surfaces as a Projector-category problem. */
   let (ctx, _) = from_string_exn("1");
-  let err: Haz3lcore.ProjectorBase.error = {message: "synthetic error"};
+  let err: Haz3lcore.ProjectorBase.error = { message: "synthetic error" };
   let fake_id = Haz3lcore.Id.mk();
   let ctx_with_err = {
     ...ctx,
@@ -469,20 +724,161 @@ let projector_error_collection = () => {
     "problem source is FromProjector",
     true,
     List.exists(
-      (p: Haz3lcore.ProblemCollection.problem) =>
-        switch (p.source) {
-        | FromProjector(_, e) => e.message == "synthetic error"
-        | _ => false
-        },
+      ~f=
+        (p: Haz3lcore.ProblemCollection.problem) =>
+          switch (p.source) {
+          | FromProjector(_, e) => String.equal(e.message, "synthetic error")
+          | _ => false
+          },
       problems,
     ),
   );
 };
 
+/* ---------- One error, one problem ----------
+
+   Parentheses and projectors around a term with an error are not marked
+   themselves, so however many wrap it, the error is listed once, and it
+   resolves to a position the editor can go to. */
+
+let static_problems = (src: string) => {
+  let (ctx, problems) = from_string_exn(src);
+  (
+    ctx,
+    List.filter(
+      ~f=(p: ProblemCollection.problem) => p.category == Static,
+      problems,
+    ),
+  );
+};
+
+let wrapped_error_listed_once = (src: string, ()) => {
+  let (ctx, statics) = static_problems(src);
+  check(int, "one static problem", 1, List.length(statics));
+  check(
+    bool,
+    "resolves to a term with a position",
+    true,
+    List.for_all(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
+      statics,
+    ),
+  );
+};
+
+/* The variable is listed, not the parentheses around it. */
+let parens_list_the_marked_term = () =>
+  switch (static_problems("(y)")) {
+  | (
+      _,
+      [
+        {
+          source: FromInfo(InfoExp({ user_term: { term: Var(_), _ }, _ })),
+          _,
+        },
+      ],
+    ) =>
+    ()
+  | (_, statics) =>
+    fail(
+      Printf.sprintf(
+        "expected one problem, on the variable; got %d",
+        List.length(statics),
+      ),
+    )
+  };
+
+/* ---------- Mark.is_syntax_error ----------
+
+   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   multihole, so a higher-ranked static mark or a TypParseFailure hides
+   them. Typ asks whether any mark is a bad token or a type parse failure,
+   and does not count IsMulti. Every other sort never reports one. */
+
+module Mark = Language.Mark;
+
+let check_syntax_error =
+    (sort: Language.Sort.t, marks: list(Mark.t), expected: bool) =>
+  check(
+    bool,
+    Printf.sprintf(
+      "%s [%s]",
+      Language.Sort.show(sort),
+      String.concat(~sep="; ", List.map(~f=Mark.show, marks)),
+    ),
+    expected,
+    Mark.is_syntax_error(sort, marks),
+  );
+
+let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+  check_syntax_error(sort, [], false);
+  check_syntax_error(sort, [BadToken("?")], true);
+  check_syntax_error(sort, [IsMulti], true);
+  check_syntax_error(sort, [IsMulti, BadToken("?")], true);
+  /* Redundant is declared before IsMulti, so it outranks the multihole. */
+  check_syntax_error(sort, [Redundant, IsMulti], false);
+  check_syntax_error(sort, [TypParseFailure], false);
+  /* TypParseFailure outranks IsMulti, so it hides the multihole. */
+  check_syntax_error(sort, [IsMulti, TypParseFailure], false);
+  check_syntax_error(sort, [Redundant], false);
+  check_syntax_error(sort, [CtrPatMissingArg("B")], false);
+  /* A higher-ranked static error hides the bad token. */
+  check_syntax_error(sort, [BadToken("?"), Free("x")], false);
+};
+
+let typ_syntax_error = () => {
+  check_syntax_error(Typ, [], false);
+  check_syntax_error(Typ, [BadToken("?")], true);
+  check_syntax_error(Typ, [TypParseFailure], true);
+  check_syntax_error(Typ, [IsMulti], false);
+  check_syntax_error(Typ, [TypFreeTypeVariable("T")], false);
+  /* Any position counts, not only the highest-ranked mark. */
+  check_syntax_error(
+    Typ,
+    [TypFreeTypeVariable("T"), TypParseFailure],
+    true,
+  );
+  check_syntax_error(Typ, [Free("x"), BadToken("?")], true);
+};
+
+let other_sorts_no_syntax_error = () =>
+  List.iter(
+    ~f=
+      sort =>
+        List.iter(
+          ~f=marks => check_syntax_error(sort, marks, false),
+          [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
+        ),
+    List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
+    @ [Any, TPat, Rul, Mod, Sig, MPat],
+  );
+
+let is_syntax_error_cases = [
+  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
+  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
+  test_case(
+    "Other sorts never report a syntax error",
+    `Quick,
+    other_sorts_no_syntax_error,
+  ),
+];
+
 let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
   test_case("Juxtaposed literals", `Quick, juxtaposed_literals),
   test_case("Type mismatch", `Quick, type_mismatch),
+  test_case(
+    "Missing constructor argument in a pattern is a static error",
+    `Quick,
+    ctr_pat_missing_arg,
+  ),
   test_case("Incomplete tile", `Quick, incomplete_tile),
   test_case("Trailing unbound var", `Quick, trailing_unbound_var),
   test_case("Trailing var after let", `Quick, trailing_var_after_let),
@@ -490,6 +886,41 @@ let collect_cases = [
     "Projector errors surface as problems",
     `Quick,
     projector_error_collection,
+  ),
+  test_case(
+    "Parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(y)"),
+  ),
+  test_case(
+    "Nested parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(((y)))"),
+  ),
+  test_case(
+    "Parentheses list the term they enclose",
+    `Quick,
+    parens_list_the_marked_term,
+  ),
+  test_case(
+    "A fold does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold(y)"),
+  ),
+  test_case(
+    "A fold over parentheses does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold((y))"),
+  ),
+  test_case(
+    "Parentheses over a fold do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(^^fold(y))"),
+  ),
+  test_case(
+    "Parentheses under an annotation do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
   ),
 ];
 
@@ -509,10 +940,53 @@ let nearest_measured_id_cases = [
     `Quick,
     nearest_measured_id_inside_fold,
   ),
+  test_case(
+    "A static error inside a fold is listed at the projector",
+    `Quick,
+    static_error_inside_fold,
+  ),
+  test_case(
+    "A tuple's mark is drawn over its parentheses",
+    `Quick,
+    tuple_mark_drawn_over_parens,
+  ),
+  test_case(
+    "An error inside a fold is shown at the projector",
+    `Quick,
+    error_inside_fold_located_at_projector({|let a = ^^fold(1 + "s") in a|}),
+  ),
+  test_case(
+    "An error inside a nested fold is shown at the outer projector",
+    `Quick,
+    error_inside_fold_located_at_projector(
+      {|let a = ^^fold(1 + ^^fold("s")) in a|},
+    ),
+  ),
+  test_case(
+    "a measured error draws an arm, with or without Simple Indication",
+    `Quick,
+    error_arms_measured,
+  ),
+  test_case(
+    "an error inside a fold draws no arm, with or without Simple Indication",
+    `Quick,
+    error_arms_inside_fold,
+  ),
+  test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
+  test_case(
+    "a module semicolon inside a fold draws no arm",
+    `Quick,
+    semi_arm_inside_fold,
+  ),
 ];
 
 let make_cases = [
   test_case("make: empty inputs", `Quick, make_empty_inputs),
+  test_case(
+    "make: counts each error inside one fold",
+    `Quick,
+    make_counts_each_error_in_a_fold,
+  ),
   test_case(
     "make: single source produces single_source group",
     `Quick,
@@ -535,8 +1009,153 @@ let make_cases = [
   ),
 ];
 
+/* Where the caret stops, marked with |, when going from problem to problem as
+   many times as there are marks in [expected]. The first stop is written
+   first. */
+let stops = (name, program, ~d, expected: list(string)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let start =
+        Test_Editing.perform(
+          editor_of_src(program).state.zipper,
+          [
+            Haz3lcore.Action.Move(
+              switch (d) {
+              | Util.Direction.Left => End
+              | Right => Start
+              },
+            ),
+          ],
+        );
+      let (_, shown) =
+        List.fold_map(
+          expected,
+          ~init=start,
+          ~f=(z, _) => {
+            let z =
+              Test_Editing.perform(
+                z,
+                [Haz3lcore.Action.Move(Goal(NextProblem(d)))],
+              );
+            (z, Haz3lcore.Printer.of_zipper(~caret="|", z));
+          },
+        );
+      check(list(string), program, expected, shown);
+    },
+  );
+
+/* No position indicates a + without spaces, so the caret goes beside it. After
+   the last problem comes the first again. */
+let stops_cases = [
+  stops(
+    "tight operators, to the right",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Right,
+    [
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+    ],
+  ),
+  stops(
+    "tight operators, to the left",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Left,
+    [
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+    ],
+  ),
+  /* The call's error is at its closing parenthesis, after its argument's */
+  stops(
+    "a call and its argument, to the right",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Right,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+  stops(
+    "a call and its argument, to the left",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Left,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+];
+
+/* The sidebar marks the problem that the inspector shows at the caret */
+let test_active_row = () =>
+  List.iter(
+    [
+      ("let p = (a=1, b=2) in p.z|", 1),
+      ("let p = (a=1, b=2) in p|.z", 0),
+      ("1 + true|", 1),
+    ],
+    ~f=((marked, expected)) => {
+      let col = String.index_exn(marked, '|');
+      let z =
+        Test_Editing.perform(
+          editor_of_src(String.filter(marked, ~f=c => !Char.equal(c, '|'))).
+            state.
+            zipper,
+          [Haz3lcore.Action.Move(Start)]
+          @ List.init(col, ~f=_ =>
+              Haz3lcore.Action.Move(Local(Right, ByChar))
+            ),
+        );
+      let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+      let statics = statics_of_editor(editor);
+      let collection =
+        ProblemCollection.make(
+          ~display_warnings=false,
+          [
+            {
+              label: None,
+              sources: [
+                {
+                  statics,
+                  syntax: editor.syntax,
+                },
+              ],
+            },
+          ],
+        );
+      let active =
+        Web.ProblemSidebar.view(
+          ~globals=
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ~cursor={
+            ...Web.Cursor.empty,
+            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
+            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+          },
+          ~collection,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.select(
+             ~selector=".problem-row.active",
+           );
+      check(int, marked, expected, List.length(active));
+    },
+  );
+
 let tests = [
+  (
+    "ProblemCollection.ActiveRow",
+    [test_case("the inspected problem", `Quick, test_active_row)],
+  ),
+  ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),
+  ("ProblemCollection.IsSyntaxError", is_syntax_error_cases),
 ];
