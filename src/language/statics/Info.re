@@ -544,15 +544,10 @@ let get_binding_site = (info: t): option(Id.t) => {
     | Some(`Var(_) | `Ctr(_))
     | None => None
     }
+  /* In a pattern the name is always a constructor's. */
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
-    switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
-      /* Fallback: capitalized names (modules) parse as Constructor
-         but bind as VarEntry via the Constructor-to-Var fallback */
-      let* entry = Ctx.lookup_var(ctx, name);
-      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-    }
+    let* entry = Ctx.lookup_ctr(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   /* A Var where a constructor is expected is that constructor's own
      binding site in a sum, not a reference to a type variable */
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)

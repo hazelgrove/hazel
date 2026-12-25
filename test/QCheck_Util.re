@@ -168,7 +168,9 @@ let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
    read an outer variable of its own name, and a parameter, a `case` rule or a
    module's member may hide one. They have the forms that bind in different
    ways: plain, annotated, tuple, function (with `fun` or without) and recursive
-   `let`s, modules, type aliases, and quoted derivation terms. All end, as a
+   `let`s, modules (annotated, nested, and read by their labels), type aliases,
+   recursive types with constructors named like modules, and quoted derivation
+   terms. All end, as a
    recursive call is on a smaller number, and most are well typed. */
 let gen_shadowing: Gen.t(string) = {
   open Gen;
@@ -186,6 +188,21 @@ let gen_shadowing: Gen.t(string) = {
     List.filter_map(scope, ~f=((use', x)) =>
       Poly.equal(use, use') ? Some(x) : None
     );
+  /* The modules, each with the names and the uses of its value members. */
+  let modules =
+    List.filter_map(_, ~f=((use, m)) =>
+      switch (use) {
+      | `Module(members) => Some((m, members))
+      | `Int
+      | `Fun
+      | `Itself
+      | `Type
+      | `Sum
+      | `Ctr
+      | `Quoted => None
+      }
+    );
+  let is_module = use => !List.is_empty(modules([(use, "")]));
   let typ = scope => oneof_list(["Int", ...named(`Type, scope)]);
   let leaf = scope =>
     oneof_weighted([
@@ -231,9 +248,49 @@ let gen_shadowing: Gen.t(string) = {
       | [] => []
       | fns => [(3, map2(sp("%s(%s)"), oneof_list(fns), leaf(scope)))]
       };
+    /* A member that is a number, by its label; through the type ? statics does
+       not know of it. */
+    let by_label =
+      List.concat_map(modules(scope), ~f=((m, members)) =>
+        named(`Int, members)
+        |> List.map(~f=x => {
+             let entry = ((_, y)) =>
+               y ++ (String.equal(x, y) ? "=z" : "=_");
+             let pattern =
+               String.concat(~sep=", ", List.map(members, ~f=entry));
+             oneof_list([
+               sp("(let (%s) = %s in z)", pattern, m),
+               sp("(case (%s : ?) | (%s) => z | _ => 0 end)", m, pattern),
+             ]);
+           })
+      )
+      |> List.map(~f=read => (2, read));
+    let sums =
+      List.map(named(`Ctr, scope), ~f=c =>
+        (1, return(sp("(case %s | %s => 1 | _ => 2 end)", c, c)))
+      )
+      @ List.map(named(`Sum, scope), ~f=t =>
+          (1, return(sp("(case (? : %s) | _ => 1 end)", t)))
+        );
+    let labeled = () => (
+      1,
+      {
+        let* x = oneof_list(["x", "y"]);
+        map2(
+          (a, b) => sp("(x= %s, y= %s).%s", a, b, x),
+          smaller(),
+          smaller(),
+        );
+      },
+    );
     depth <= 0
       ? leaf(scope)
-      : oneof_weighted([(2, leaf(scope)), ...calls] @ compound());
+      : oneof_weighted(
+          [(2, leaf(scope)), labeled(), ...calls]
+          @ by_label
+          @ sums
+          @ compound(),
+        );
   }
   /* These give a binding without its `in`, and what it adds to the scope. */
   and value = (scope, depth) => {
@@ -278,6 +335,16 @@ let gen_shadowing: Gen.t(string) = {
     let+ def = typ(bind([(`Itself, t)], scope));
     (sp("type %s = %s", t, def), [(`Type, t)]);
   };
+  /* A recursive type, and constructors that a module may hide, or that may
+     hide one */
+  let sum = {
+    let* t = oneof_list(["T", "U"]);
+    let+ (c, d) = oneof_list([("M", "N"), ("N", "M")]);
+    (
+      sp("type %s = +%s +%s(%s)", t, c, d, t),
+      [(`Sum, t), (`Ctr, c), (`Itself, d)],
+    );
+  };
   let quoted = scope => {
     let* x = oneof_list(["$x", "$y"]);
     let+ operand = oneof_list(["1", ...named(`Quoted, scope)]);
@@ -292,16 +359,56 @@ let gen_shadowing: Gen.t(string) = {
         let+ (rest, added') = sequence(n - 1, one, bind(added, scope));
         ([first, ...rest], bind(added', added));
       };
-  let member = scope =>
-    oneof_weighted([(3, value(scope, 1)), (1, alias(scope))]);
-  let modul = scope => {
+  let rec modul = (depth, scope) => {
+    let member = scope =>
+      oneof_weighted(
+        [(3, value(scope, 1)), (1, alias(scope))]
+        @ (depth > 0 ? [(1, modul(depth - 1, scope))] : []),
+      );
     let* m = oneof_list(["M", "N"]);
     let* n = int_range(1, 3);
-    let+ (members, added) = sequence(n, member, scope);
+    let* (members, added) = sequence(n, member, scope);
+    /* A signature has the members that are numbers, functions or types. */
+    let signature =
+      List.filter_map(added, ~f=((use, x)) =>
+        String.mem(x, '.')
+          ? None
+          : (
+            switch (use) {
+            | `Int => Some(sp("let %s : Int", x))
+            | `Fun => Some(sp("let %s : Int -> Int", x))
+            | `Type => Some(sp("type %s = Int", x))
+            | `Module(_)
+            | `Itself
+            | `Sum
+            | `Ctr
+            | `Quoted => None
+            }
+          )
+      );
+    let+ annotation =
+      oneof_weighted([
+        (3, return("")),
+        (
+          List.is_empty(signature) ? 0 : 1,
+          return(sp(" : { %s }", String.concat(~sep="; ", signature))),
+        ),
+      ]);
+    let values =
+      List.filter(added, ~f=((use, x)) =>
+        !String.mem(x, '.')
+        && !Poly.equal(use, `Type)
+        && (String.is_empty(annotation) || !is_module(use))
+      );
     (
-      sp("module %s = { %s }", m, String.concat(~sep="; ", members)),
+      sp(
+        "module %s%s = { %s }",
+        m,
+        annotation,
+        String.concat(~sep="; ", members),
+      ),
       [
-        (`Itself, m),
+        (`Module(values), m),
         ...List.map(added, ~f=((use, x)) => (use, m ++ "." ++ x)),
       ],
     );
@@ -309,8 +416,9 @@ let gen_shadowing: Gen.t(string) = {
   let top = scope =>
     oneof_weighted([
       (4, value(scope, 2)),
-      (2, modul(scope)),
+      (3, modul(1, scope)),
       (1, alias(scope)),
+      (1, sum),
       (1, quoted(scope)),
     ]);
   let* n = int_range(1, 4);

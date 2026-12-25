@@ -1243,7 +1243,10 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
-          let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
+          /* By its id, which the edit of its pattern keeps: the caret is now at
+             the end of the pattern, where a signature has bindings too. */
+          let new_node =
+            HighLevelNodeMap.find(new_node_map, id_of(initial_node));
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
@@ -1334,6 +1337,7 @@ module Local = {
                     | None when Utils.is_module_member(initial_node) =>
                       GeneralTreeUtils.member_refusal(
                         ~before,
+                        ~after,
                         ~others=other_members(),
                         ~exported=exported_by(new_pat),
                         renaming,
