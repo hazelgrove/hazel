@@ -2218,6 +2218,14 @@ and parenthesize_label =
               loosest >= beside ? [enclose(kid)] : kids
             | (
                 None,
+                Exp({ term: Atom(Float(f)), _ }) |
+                Pat({ term: Atom(Float(f)), _ }),
+              )
+                when !Float.is_finite(f) => [
+                enclose(kid),
+              ]
+            | (
+                None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Typ({ term: Parens(_) | Prod([]), _ }),

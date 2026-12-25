@@ -274,6 +274,33 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "A non-finite float in a label hole keeps its parens", `Quick, () => {
+      IdTagged.FreshGrammar.(
+        List.iter(
+          [
+            ("t. (infinity)", Float.infinity),
+            ("t. (nan)", Float.nan),
+            ("t. (neg_infinity)", Float.neg_infinity),
+          ],
+          ~f=((expected, f)) => {
+            let e =
+              Exp.dot(
+                Exp.var("t"),
+                Label.multi_hole([Exp(Exp.float(f))]),
+              );
+            let printed =
+              print_seg(
+                ExpToSegment.exp_to_segment(
+                  ~settings=ExpToSegment.Settings.editable(~inline=true),
+                  e,
+                ),
+              );
+            check(string, expected, expected, printed);
+          },
+        )
+      )
+    }),
     test_case("A sum has a space on both sides of each plus", `Quick, () =>
       List.iter(
         ~f=
