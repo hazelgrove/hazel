@@ -321,58 +321,6 @@ module Persist = {
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
-  /* `may_wait` allows a busy agent's save to be put off, as a later autosave
-     will make it. */
-  let save_agent_if_changed =
-      (prefix: string, name: string, agent: Agent.Model.t, ~may_wait: bool)
-      : unit => {
-    let agent_key_str = slide_key(prefix, name);
-    /* the agent model changes on every streamed chunk, so a physical
-       equality gate saved (and serialized, several MB) many times a
-       second while the model spoke; gate on the fields that persist */
-    let unchanged =
-      switch (Hashtbl.find(last_saved_agent, agent_key_str)) {
-      | Some(prev) =>
-        let prev: Agent.Model.t = prev;
-        phys_equal(prev, agent)
-        || phys_equal(prev.chat_system, agent.chat_system)
-        && phys_equal(prev.prompting, agent.prompting)
-        && Option.equal(
-             Int.equal,
-             prev.active_timeline_node,
-             agent.active_timeline_node,
-           )
-        && Option.equal(
-             Id.equal,
-             prev.awaiting_response,
-             agent.awaiting_response,
-           );
-      | None => false
-      };
-    /* while the agent works (tools landing every few hundred ms) one save
-       per 10 s is enough; the final save comes when it goes idle */
-    let busy =
-      may_wait
-      && (
-        Option.is_some(agent.awaiting_response)
-        || Option.is_some(agent.pending_dispatch_send)
-      );
-    let now = JsUtil.timestamp();
-    let recently =
-      Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
-        Float.(now -. t < 10000.)
-      );
-    if (!unchanged && !(busy && recently)) {
-      save_agent(prefix, name, Agent.Persistent.persist(agent));
-      /* A journaled save is not in the store: the page may only have been
-         hidden, and what it holds then still has to be saved. */
-      if (! HazelDB.journaling^) {
-        Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
-        Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
-      };
-    };
-  };
-
   let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
@@ -391,7 +339,48 @@ module Persist = {
           }),
         )
       };
-      save_agent_if_changed(prefix, sp.name, agent, ~may_wait=autosave);
+      let agent_key_str = slide_key(prefix, sp.name);
+      /* the agent model changes on every streamed chunk, so a physical
+         equality gate saved (and serialized, several MB) many times a
+         second while the model spoke; gate on the fields that persist */
+      let unchanged =
+        switch (Hashtbl.find(last_saved_agent, agent_key_str)) {
+        | Some(prev) =>
+          let prev: Agent.Model.t = prev;
+          phys_equal(prev, agent)
+          || phys_equal(prev.chat_system, agent.chat_system)
+          && phys_equal(prev.prompting, agent.prompting)
+          && Option.equal(
+               Int.equal,
+               prev.active_timeline_node,
+               agent.active_timeline_node,
+             )
+          && Option.equal(
+               Id.equal,
+               prev.awaiting_response,
+               agent.awaiting_response,
+             );
+        | None => false
+        };
+      /* while the agent works (tools landing every few hundred ms) one save
+         per 10 s is enough; the final save comes when it goes idle */
+      let busy =
+        Option.is_some(agent.awaiting_response)
+        || Option.is_some(agent.pending_dispatch_send);
+      let now = JsUtil.timestamp();
+      let recently =
+        Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
+          Float.(now -. t < 10000.)
+        );
+      if (!unchanged && !(autosave && busy && recently)) {
+        save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
+        /* A journaled save is not in the store: the page may only have been
+           hidden, and what it holds then still has to be saved. */
+        if (! HazelDB.journaling^) {
+          Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
+          Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+        };
+      };
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
@@ -541,17 +530,13 @@ module Persist = {
 
   /* `restored`, a state from the undo history, with the assistant of each slide
      as it is now: in `live`, the page's slides of this mode if it shows them,
-     and otherwise in storage. A slide that now has another name is found by its
-     place. */
+     and otherwise in storage. A slide that has another name in `live` is found by
+     its place; the slides of a mode that is not shown keep their names. */
   let with_present_chats =
       (prefix: string, ~live: option(Model.t), restored: Model.t): Model.t => {
     let names = Model.scratchpad_names(restored);
     let present_names =
-      switch (live, load_meta(prefix)) {
-      | (Some(live), _) => Model.scratchpad_names(live)
-      | (None, Some(meta)) => meta.names
-      | (None, None) => names
-      };
+      Option.value_map(live, ~default=names, ~f=Model.scratchpad_names);
     let present_name = (i: int, name: string): string =>
       switch (List.nth(present_names, i)) {
       | Some(other)
@@ -562,53 +547,42 @@ module Persist = {
       | Some(_)
       | None => name
       };
-    let slide = (i: int, s: Scratchpad.t): Scratchpad.t => {
-      let name = present_name(i, s.name);
-      let loaded =
-        Option.bind(live, ~f=(live: Model.t) =>
-          List.find(live.scratchpads, ~f=(l: Scratchpad.t) =>
-            !l.dormant && String.equal(l.name, name)
-          )
-        );
-      if (s.dormant) {
-        switch (loaded) {
-        /* a placeholder stands for the slide as it is now, which is loaded */
-        | Some(l) => {
-            ...l,
-            name: s.name,
-          }
-        | None => s
+    let slide = (i: int, s: Scratchpad.t): Scratchpad.t =>
+      switch (s.dormant, s.kind) {
+      | (true, Code(_) | Drv(_))
+      | (false, Drv(_)) => s
+      | (false, Code({ editor, agent: _ })) =>
+        let name = present_name(i, s.name);
+        let loaded =
+          Option.bind(live, ~f=(live: Model.t) =>
+            List.find(live.scratchpads, ~f=(l: Scratchpad.t) =>
+              !l.dormant && String.equal(l.name, name)
+            )
+          );
+        let with_agent = (agent): Scratchpad.t => {
+          ...s,
+          kind:
+            Code({
+              editor,
+              agent,
+            }),
         };
-      } else {
-        switch (s.kind, loaded) {
-        | (Drv(_), _) => s
-        /* The page's own slide, so that save_left finds it unchanged. */
-        | (Code({ editor, _ }), Some({ kind: Code(l), _ } as slide))
-            when
-              phys_equal(l.editor, editor)
-              && String.equal(slide.name, s.name) => slide
-        | (Code({ editor, _ }), _) =>
-          let agent =
-            switch (loaded) {
-            | Some({ kind: Code({ agent, _ }), _ }) => agent
-            | Some({ kind: Drv(_), _ })
-            | None =>
-              switch (load_agent(prefix, name)) {
-              | Some(p) => Agent.Persistent.unpersist(p)
-              | None => Agent.Utils.init()
-              }
-            };
-          {
-            ...s,
-            kind:
-              Code({
-                editor,
-                agent,
-              }),
-          };
+        switch (loaded) {
+        | Some({ kind: Code(l), _ } as slide) =>
+          /* The page's own slide if it is the same, so that save_left finds it
+             unchanged */
+          phys_equal(l.editor, editor) && String.equal(slide.name, s.name)
+            ? slide : with_agent(l.agent)
+        | Some({ kind: Drv(_), _ })
+        | None =>
+          with_agent(
+            switch (load_agent(prefix, name)) {
+            | Some(p) => Agent.Persistent.unpersist(p)
+            | None => Agent.Utils.init()
+            },
+          )
         };
       };
-    };
     {
       ...restored,
       scratchpads: List.mapi(restored.scratchpads, ~f=slide),

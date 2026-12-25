@@ -171,8 +171,7 @@ module Update = {
     | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* An undo entry holds the page, not what the store has for the other
        modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. The page was saved before
-       the import, and is not to be written over it. */
+       what came before it cannot be brought back. */
     | Globals(FinishImportAll(Some(_))) =>
       let current =
         Page.Update.update(
