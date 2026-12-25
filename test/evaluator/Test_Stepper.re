@@ -646,5 +646,21 @@ twice@<Int>(3)|},
         },
       )
     }),
+    /* AscriptionAp must not auto-step ahead of an unevaluated callee:
+       evaluating the callee first preserves nullary-constructor cast failures
+       and parameter casts pushed into functions. */
+    test_case(
+      "Stepping an ascribed unevaluated callee matches whole evaluation",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = + N in let id = fun y -> y in ((id(N)) : Int -> Int)(1)",
+          "let id = fun y -> y in ((id(fun (a=x : Int) -> x)) : Int -> Int)(1)",
+        ],
+        ~f=src =>
+        check(dhexp_typ, src, parse_and_evaluate(src), step_to_value(src))
+      )
+    ),
   ],
 );
