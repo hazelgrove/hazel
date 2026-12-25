@@ -497,9 +497,11 @@ one of them says it, a constructor beside it takes its type arguments from there
 and its argument is analyzed at them: with `x : Option((a=Int))`, the `1` in
 `x == Some(1)` is `(a=1)`, as it is where the constructor's type has no
 parameter. Nothing else is analyzed differently for what stands beside it.
-`side_by_side` in `Statics.re` has the rule. The type of a constructor's
-argument is not asked, so in `Some(1) == Some((a=1))` both are at `?`. Neighbours
-whose types disagree anywhere say nothing, not even where they agree: in
+`go_side_by_side` in `Statics.re` has the rule. The type of a constructor's
+argument is not asked, so in `Some(1) == Some((a=1))` both are at `?`. Where the
+neighbours disagree, those with no constructor written in them still count, if
+they agree with each other: in `[(x, 1), (Some(1), "a")]`, `Some` hears `x`. If
+these disagree too, they say nothing, not even where they agree: in
 `[(x, 1), (x, "a"), (Some(1), true)]`, `Some` is at `?`. The tail of a `::` has
 the type of its own head, so that is what it says: where the elements after a
 constructor have different types, it hears the first.

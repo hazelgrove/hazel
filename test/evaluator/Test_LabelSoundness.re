@@ -1417,7 +1417,8 @@ let same_in_families = ((src, src'): (string, string)): verdict => {
 
 /* Values of a sum type beside each other, one of which says its type, with a type
    that has parameters and with one that has none. In the text, `$` is the type,
-   and `&` that of a constructor K whose argument is a function on it. */
+   `&` that of a constructor K whose argument is a function on it, and `#` declares
+   another type with a constructor S. */
 let beside_each_other: Gen.t((string, string)) = {
   let* (params, use, body, plain, payloads) = {
     let pair = [
@@ -1512,6 +1513,11 @@ let beside_each_other: Gen.t((string, string)) = {
     let* l = known_list;
     let* l' = any_list;
     let* op = pick(["==", "==", "!="]);
+    /* These say it whatever stands farther out: no constructor is in them. */
+    let* v = pick(vars @ ["f(0)"]);
+    let* s = pick(payloads);
+    let* s' = constructor;
+    let* cond = bool;
     pick([
       sprintf("%s %s %s", e, op, e'),
       sprintf("%s %s %s", e', op, e),
@@ -1523,6 +1529,40 @@ let beside_each_other: Gen.t((string, string)) = {
       l,
       sprintf("case %s | y : $ => y == x end", e'),
       sprintf("((fun (y, z) -> y == z) : ($, $) -> Bool)(%s, %s)", e', e),
+      sprintf("(let v = %s in v %s %s)", e, op, e'),
+      /* Beside others of another type */
+      sprintf("(let l : [?] = [(%s, 1), (%s, \"a\")] in l)", v, e'),
+      sprintf(
+        "(let l : [?] = [(%s, 1), (%s, \"a\"), (S(%s), true)] in l)",
+        v,
+        s',
+        s,
+      ),
+      sprintf("(let l : [?] = %s :: %s :: [1] in l)", v, e'),
+      sprintf("(let l : [?] = [[%s, %s], [1]] in l)", e', v),
+      sprintf("(let S(_) :: (l : [$]) = [S(%s), %s] in l)", s, e'),
+      /* With the label of a tuple left out */
+      sprintf(
+        "(let w : (c=$) = (c=%s) in let l : [(c=?)] = [w, %s] in l)",
+        e,
+        e',
+      ),
+      sprintf(
+        "(let w : (c=$) = (c=%s) in let y : (c=?) = if %s then w else %s in y)",
+        e,
+        cond,
+        e',
+      ),
+      /* In functions beside each other */
+      sprintf("(if %s then f else fun _ -> %s)(1)", cond, e'),
+      sprintf(
+        "(let g : poly a -> a -> $ = typfun a -> fun _ -> %s in (if %s then g else typfun b -> fun _ -> %s)@<Int>(0))",
+        v,
+        cond,
+        e',
+      ),
+      /* S is of another type here. */
+      sprintf("(# in %s %s S(1))", v, op),
     ]);
   };
   /* A function that says no type for its argument z, which is `$` as the head of
@@ -1531,7 +1571,13 @@ let beside_each_other: Gen.t((string, string)) = {
     let* e = Gen.map(sprintf("(fun z -> %s)"), beside(["z", "z", "z"]));
     let* e' = Gen.map(sprintf("(fun z -> %s)"), beside(["z", "z", "z"]));
     let* k = branches("k", sprintf("K(%s)", e));
+    let* s = constructor;
     pick([
+      sprintf(
+        "case (fun (y : $) -> ((y == %s) : ?)) :: [%s] | _ :: g :: _ => g(x) | _ => h(x) end",
+        s,
+        e,
+      ),
       sprintf("case h :: [%s] | _ :: g :: _ => g(x) | _ => h(x) end", e),
       sprintf(
         "case h :: %s :: [%s] | [_, _, g] => g(x) | _ => h(x) end",
@@ -1550,7 +1596,7 @@ let beside_each_other: Gen.t((string, string)) = {
   };
   let* use_ = Gen.oneof_weighted([(2, beside(["x"])), (1, told_function)]);
   let* payload = pick(List.take(payloads, 2));
-  let program = (def, ty, function_ty) => {
+  let program = (def, ty, function_ty, other) => {
     let replace = (pattern, with_, s) =>
       String.substr_replace_all(s, ~pattern, ~with_);
     def
@@ -1562,6 +1608,7 @@ let beside_each_other: Gen.t((string, string)) = {
         use_,
       )
       |> replace("&", function_ty)
+      |> replace("#", other)
       |> replace("$", ty)
     );
   };
@@ -1570,6 +1617,7 @@ let beside_each_other: Gen.t((string, string)) = {
       sprintf("type O = + N + S(%s) in type W = + K(O -> ?) in ", plain),
       "O",
       "W",
+      "type Q = + S(Int)",
     ),
     program(
       sprintf(
@@ -1579,6 +1627,7 @@ let beside_each_other: Gen.t((string, string)) = {
       ),
       "O(" ++ use ++ ")",
       "W($ -> ?)",
+      "type Q(q) = + S(q)",
     ),
   ));
 };
@@ -2813,8 +2862,8 @@ let tests = (
     ),
     law(
       "And with a sum type parameterized, where one beside the others says its type",
-      ~count=1000,
-      ~enough=1000,
+      ~count=2000,
+      ~enough=2000,
       ~print=((src, src')) => src ++ " and " ++ src',
       beside_each_other,
       same_beside,
