@@ -183,6 +183,30 @@ let tests = (
         ],
       )
     ),
+    test_case("A sum has a space on both sides of each plus", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            check(
+              string,
+              text,
+              "1:(" ++ text ++ ")",
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(
+                    Parser.to_term("1 : (" ++ text ++ ")", ~root=Exp),
+                  ),
+                ),
+              ),
+            ),
+        [
+          "+ B + C(Int) + N",
+          "B + C(Int) + N",
+          "C(Int) + B + D(Int) + N",
+          "+ A + B + C",
+        ],
+      )
+    ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
       List.iter(
         ["1 : w { x } + 2", "1 : w { x; y } + 2"],
@@ -812,6 +836,33 @@ let tests = (
         let serialized = print_seg(segment);
 
         check(string, "Pause", serialized, {|pause 1 in 2|});
+      },
+    ),
+    test_case(
+      "Hidden filters do not affect tuple field precedence",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let settings = {
+          ...exp_to_segment_settings,
+          show_filters: false,
+        };
+        let field =
+          filter(
+            Filter({
+              pat: int(1),
+              act: (Step, One),
+            }),
+            int(2),
+          );
+        check(
+          Alcotest.string,
+          "filter body",
+          "(2, 3)",
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings, tuple([field, int(3)])),
+          ),
+        );
       },
     ),
     test_case(
@@ -1780,6 +1831,118 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    test_case(
+      "An invalid face in a type needs no parentheses of its own",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let face = Fresh.Typ.unknown(Hole(Invalid("^w^")));
+        let check_type = (t, expected) => {
+          let e =
+            Fresh.Exp.ty_alias(Fresh.TPat.var("R"), t, Fresh.Exp.int(1));
+          let text = print_seg(exp_to_segment(e));
+          check(string, "alias", "type R = " ++ expected ++ " in 1", text);
+          let actual = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          check(bool, "editor round trip", true, eq.exp(e, actual));
+        };
+        open Fresh.Typ;
+        check_type(arrow(face, int()), "^w^ -> Int");
+        check_type(arrow(parens(face), int()), "(^w^) -> Int");
+        check_type(prod([face, int()]), "(^w^, Int)");
+        check_type(
+          arrow(int(), prod_extension(face, int())),
+          "Int -> (^w^ ... Int)",
+        );
+        check_type(sum([ConstructorMap.BadEntry(face)]), "(+ ^w^)");
+      },
+    ),
+    test_case(
+      "A test in a hint takes parentheses",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
+        let inner = Fresh.Exp.(test(bool(false)));
+        List.iter(
+          [inner, Fresh.Exp.parens(inner)],
+          ~f=hint => {
+            let exp = test_in_hint(hint);
+            let printed = print_seg(exp_to_segment(exp));
+            check(
+              string,
+              "printed",
+              "hint (test false end) test true end",
+              printed,
+            );
+            let read_back =
+              Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
+            let eq =
+              Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                })
+              );
+            check(bool, "reads back", true, eq.exp(exp, read_back));
+          },
+        );
+      },
+    ),
+    /* Menhir reads a labeled type only in parens, after a module binder as
+       after a pattern. */
+    test_case(
+      "Module binder ascribed a labeled type",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let exp =
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(
+                asc(
+                  var("M"),
+                  Fresh.Typ.(prod_entries([labeled("a", int())])),
+                )
+              ),
+              int(1),
+              int(2),
+            )
+          );
+        let printed = print_seg(exp_to_segment(exp));
+        check(string, "printed", {|module M:(a=Int) = 1 in 2|}, printed);
+        let menhir =
+          MenhirParser.Interface.parse_program(printed)
+          |> MenhirParser.Conversion.Exp.of_menhir_ast
+          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+        switch (Parser.to_term(printed, ~root=Exp)) {
+        | Some(make_term) =>
+          check(
+            bool,
+            "Menhir reads it as MakeTerm does",
+            true,
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+                ignore_projectors: true,
+              })
+            ).
+              exp(
+              make_term,
+              menhir,
+            ),
+          )
+        | None => Alcotest.fail("MakeTerm did not parse " ++ printed)
+        };
+      },
+    ),
   ],
 );
 

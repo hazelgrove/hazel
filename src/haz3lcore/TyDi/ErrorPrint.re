@@ -21,12 +21,17 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
-  /* User-written terms: an empty hole is shown as nothing. */
-  let term = (term: Any.t): string =>
-    term
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
-    |> seg(~holes="");
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = (term: Any.t): string => {
+    let settings = {
+      ...settings,
+      show_ascriptions: true,
+      parenthesization: Structural,
+    };
+    term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
+  };
 
   /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
