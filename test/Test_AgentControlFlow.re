@@ -799,118 +799,6 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
-/* Answers arrive on whichever slide is current, or after their chat was
-   deleted. */
-let test_answers_for_a_missing_chat_are_dropped = () => {
-  let agent = Agent.Utils.init();
-  let gone = Id.mk();
-  let reply = mk_reply(~content="late", []);
-  let err = Message.Utils.mk_api_failure_message("late");
-  let late: list(Agent.Update.Action.t) = [
-    HandleChatNamingResponse("T", gone),
-    HandleLLMResponse(reply, gone, 1, 0),
-    HandleCompactionLLMReply(reply, gone, 1),
-    ApiErrorResponse(gone, err, MainRequest(1)),
-    StreamDelta(gone, 1, "late", ""),
-    AppendSlashCommandOutput(gone, Notice("late")),
-    RetryApiError(gone, 0),
-    DoRetryApiSend(gone, 0),
-    RetryEmptyResponse(gone, 0),
-    DispatchSend(gone),
-    FlushPendingSend(gone),
-  ];
-  List.iter(
-    ~f=
-      (action: Agent.Update.Action.t) => {
-        let scheduled = ref([]);
-        let after = run_update(action, agent, scheduled);
-        let name = Agent.Update.Action.show(action);
-        check(
-          bool,
-          name ++ " leaves the chats alone",
-          true,
-          phys_equal(after.chat_system, agent.chat_system),
-        );
-        check(
-          string,
-          name ++ " streams nothing",
-          "",
-          after.pending_assistant_content,
-        );
-        check(int, name ++ " schedules nothing", 0, List.length(scheduled^));
-      },
-    late,
-  );
-};
-
-let test_answer_for_a_deleted_chat_ends_the_wait = () => {
-  let agent = with_busy_main(~seq=1, Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
-  let scheduled = ref([]);
-  let agent =
-    run_update(
-      ChatSystemAction(DeleteChat(chat_id)),
-      run_update(
-        ChatSystemAction(NewChat("system", "notes")),
-        agent,
-        scheduled,
-      ),
-      scheduled,
-    );
-  let agent =
-    run_update(
-      HandleLLMResponse(mk_reply(~content="late", []), chat_id, 1, 0),
-      agent,
-      scheduled,
-    );
-  check(
-    bool,
-    "no longer waiting",
-    true,
-    Option.is_none(agent.awaiting_response),
-  );
-};
-
-let test_releasing_a_chat_drops_its_stream = () => {
-  let streaming = (agent: Agent.Model.t) => {
-    ...with_busy_main(~seq=1, agent),
-    pending_assistant_content: "partial",
-    pending_assistant_reasoning: "thought",
-  };
-  let agent = streaming(Agent.Utils.init());
-  let deleted = agent.chat_system.current;
-  let scheduled = ref([]);
-  let without =
-    run_update(
-      ChatSystemAction(DeleteChat(deleted)),
-      run_update(
-        ChatSystemAction(NewChat("system", "notes")),
-        agent,
-        scheduled,
-      ),
-      scheduled,
-    );
-  let released =
-    run_update(StreamDelta(deleted, 1, "more", ""), without, scheduled);
-  check(string, "content dropped", "", released.pending_assistant_content);
-  check(
-    string,
-    "reasoning dropped",
-    "",
-    released.pending_assistant_reasoning,
-  );
-  /* another chat's answer leaves the stream alone */
-  let other =
-    run_update(StreamDelta(Id.mk(), 1, "late", ""), agent, scheduled);
-  check(string, "content kept", "partial", other.pending_assistant_content);
-  check(
-    string,
-    "reasoning kept",
-    "thought",
-    other.pending_assistant_reasoning,
-  );
-};
-
 let tests = [
   (
     "AgentControlFlow",
@@ -949,11 +837,6 @@ let tests = [
         "StreamDelta: accumulates when pending_ignore is for a different seq",
         `Quick,
         test_stream_delta_accumulates_on_seq_mismatch,
-      ),
-      test_case(
-        "releasing a deleted chat drops its streamed text",
-        `Quick,
-        test_releasing_a_chat_drops_its_stream,
       ),
       test_case(
         "StopAgenticLoop: clears awaiting, sets pending_ignore_main for current flight",
@@ -1014,16 +897,6 @@ let tests = [
         "eval gate: settled evaluation dispatches immediately",
         `Quick,
         test_eval_gate_settled_dispatches,
-      ),
-      test_case(
-        "late answers for a missing chat are dropped",
-        `Quick,
-        test_answers_for_a_missing_chat_are_dropped,
-      ),
-      test_case(
-        "a late answer for a deleted chat ends the wait",
-        `Quick,
-        test_answer_for_a_deleted_chat_ends_the_wait,
       ),
     ],
   ),

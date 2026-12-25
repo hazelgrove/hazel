@@ -33,17 +33,9 @@ module ClientMessage: {
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
-  type reuse_predictions =
-    list((key, Language.IncrEval.t(Language.EvaluatorState.t)));
-  [@deriving (show, sexp, yojson)]
   type stream_update = Language.IncrEval.outbox(Language.EvaluatorState.t);
   [@deriving (show, sexp, yojson)]
   type ack = {request_id: int};
-  [@deriving (show, sexp, yojson)]
-  type reuse_plan = {
-    request_id: int,
-    initial: reuse_predictions,
-  };
   [@deriving (show, sexp, yojson)]
   type stream = {
     request_id: int,
@@ -59,12 +51,11 @@ module ServerMessage: {
   [@deriving (show, sexp, yojson)]
   type t =
     | Ack(ack)
-    | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
     | Coverage(string);
 };
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -88,21 +79,15 @@ let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
-type unposted = {
-  finished: list((key, ServerMessage.stream_update)),
-  due: float,
-};
 type running = {
   request_id: int,
   key,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
-  unposted,
 };
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 type model = {
@@ -112,7 +97,5 @@ type model = {
 };
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
-let predict_reuse_for_request:
-  ((key, Request.value)) =>
-  (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let start_evaluation: Request.value => evaluation_start;
 let install_message_handler: unit => unit;

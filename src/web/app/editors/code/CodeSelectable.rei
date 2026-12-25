@@ -5,11 +5,9 @@ module Update: {
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
     | Unselect(option(Util.Direction.t))
-    | Copy
-    | ContextMenu(ContextMenu.Model.action);
+    | Copy;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);
-  let takes_command: ContextMenu.command => bool;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
@@ -50,7 +48,7 @@ module View: {
       ~lines: bool=?,
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,

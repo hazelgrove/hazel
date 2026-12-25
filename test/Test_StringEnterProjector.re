@@ -420,7 +420,7 @@ let tests = (
           bool,
           "same program model",
           true,
-          Test_Undo.same_parts(undone, initial),
+          phys_equal(undone.current, initial.current),
         );
         check(
           bool,
@@ -491,28 +491,28 @@ let tests = (
           bool,
           "undo restores the multiline projector",
           true,
-          Test_Undo.same_parts(undo_join, edited),
+          phys_equal(undo_join.current, edited.current),
         );
         let redo_join = Test_Undo.apply(undo_join, Test_Undo.redo);
         check(
           bool,
           "redo restores the joined string",
           true,
-          Test_Undo.same_parts(redo_join, joined),
+          phys_equal(redo_join.current, joined.current),
         );
         let undone = Test_Undo.apply(edited, Test_Undo.undo);
         check(
           bool,
           "original model and caret",
           true,
-          Test_Undo.same_parts(undone, m),
+          phys_equal(undone.current, m.current),
         );
         let redone = Test_Undo.apply(undone, Test_Undo.redo);
         check(
           bool,
           "projector restored",
           true,
-          Test_Undo.same_parts(redone, edited),
+          phys_equal(redone.current, edited.current),
         );
       },
     ),

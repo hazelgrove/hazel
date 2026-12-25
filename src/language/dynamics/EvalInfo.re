@@ -13,29 +13,27 @@ let equal_pin_witness = (a: pin_witness, b: pin_witness): bool =>
   List.equal(Id.equal, a.pinned, b.pinned)
   && List.equal(Id.equal, a.present, b.present);
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
+/* What is observed in an expression: its result can be kept only while this is
+ * the same. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll(option(pin_witness))
-  | ProbeTargets(SubexpProbeTargets.t, option(pin_witness));
+type probing = {
+  /* every probeable subexpression is a target (settings.probe_all) */
+  all: bool,
+  own: SubexpProbeTargets.t,
+  /* if the expression is around the pinned call */
+  pin: option(pin_witness),
+};
 
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll(pin_a), ProbeAll(pin_b)) =>
-    Option.equal(equal_pin_witness, pin_a, pin_b)
-  | (ProbeTargets(a, pin_a), ProbeTargets(b, pin_b)) =>
-    SubexpProbeTargets.equal(a, b)
-    && Option.equal(equal_pin_witness, pin_a, pin_b)
-  | (ProbeAll(_), ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll(_)) => false
-  };
+let equal_probing = (a: probing, b: probing): bool =>
+  Bool.equal(a.all, b.all)
+  && SubexpProbeTargets.equal(a.own, b.own)
+  && Option.equal(equal_pin_witness, a.pin, b.pin);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
-  probe_targets,
+  probing,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -107,77 +105,7 @@ let around_pinned =
     );
   };
 
-/* Whether `d` is the term with this id, but for casts around it */
-let rec is_cast_of = (id: Id.t, d: Exp.t): bool =>
-  Id.equal(Exp.rep_id(d), id)
-  || (
-    switch (d.term) {
-    | Asc(d, _) => is_cast_of(id, d)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  );
-
-/* A term's entry is found by the id of its elaboration too, which is what the
-   program runs there. That is an id of its own where statics puts a cast
-   around the term, as it does around a partial application. Else what is bound
-   to it would count as new in each run.
-
-   Only the term that the cast is around has its entry there: the elaboration of
-   `type T = Int in e` is that of `e`, whose entry is another. */
-let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
-  Id.Map.fold(
-    statics,
-    ~init=statics,
-    ~f=(~key, ~data as entry, statics) => {
-      let id = Exp.rep_id(entry.elab_term);
-      Id.Map.mem(statics, id) || !is_cast_of(key, entry.elab_term)
-        ? statics : Id.Map.set(statics, ~key=id, ~data=entry);
-    },
-  );
-
+/* Copies what statics says of the program (Info.program). */
 let of_info_map =
     (
       ~probe_all: bool,
@@ -187,32 +115,48 @@ let of_info_map =
     )
     : t => {
   let (around_pinned, witness) = around_pinned(pinned, info_map);
-  {
-    statics:
-      Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
-        switch (info) {
-        | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-          let pinned_here = Id.Map.mem(around_pinned, id) ? witness : None;
-          Some({
-            elab_term,
-            co_ctx,
-            probe_targets:
-              probe_all
-                ? ProbeAll(pinned_here)
-                : ProbeTargets(probe_targets, pinned_here),
-          });
-        | InfoDrv(_)
-        | InfoPat(_)
-        | InfoTyp(_)
-        | InfoTPat(_)
-        | InfoMod(_)
-        | InfoSig(_)
-        | InfoMPat(_)
-        | InfoLabel(_)
-        | Secondary(_) => None
-        }
+  let entry_of =
+      (id, { co_ctx, probe_targets, _ }: Info.program, program_term) => {
+    program_term,
+    co_ctx,
+    probing: {
+      all: probe_all,
+      own: probe_targets,
+      pin: Id.Map.mem(around_pinned, id) ? witness : None,
+    },
+  };
+  let with_inserted = ref([]);
+  let statics =
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+      switch (info) {
+      | Info.InfoExp({ program, _ }) =>
+        if (!List.is_empty(program.inserted)) {
+          with_inserted := [(id, program), ...with_inserted^];
+        };
+        Some(entry_of(id, program, program.program_term));
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => None
+      }
+    );
+  let statics =
+    List.fold(with_inserted^, ~init=statics, ~f=(statics, (id, program)) =>
+      List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
+        Id.Map.set(
+          statics,
+          ~key=Exp.rep_id(e),
+          ~data=entry_of(id, program, e),
+        )
       )
-      |> with_elab_ids,
+    );
+  {
+    statics,
     targets,
     pinned,
   };

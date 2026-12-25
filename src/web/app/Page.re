@@ -70,28 +70,13 @@ module Store = {
     };
   };
 
-  let save = (~autosave=false, m: Model.t): unit => {
-    Editors.Store.save(~autosave, m.editors);
+  let save = (m: Model.t): unit => {
+    Editors.Store.save(
+      ~instructor_mode=m.globals.settings.instructor_mode,
+      m.editors,
+    );
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
-  };
-
-  /* An export reads the store, so the page is saved first. */
-  let export_submission =
-      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
-      : unit => {
-    save(m);
-    let settings = m.globals.settings;
-    get_log_and(log =>
-      JsUtil.download_json(
-        filename,
-        Export.export_all(
-          ~settings=settings.core,
-          ~instructor_mode=settings.instructor_mode,
-          ~log,
-        ),
-      )
-    );
   };
 };
 
@@ -263,15 +248,11 @@ module Update = {
           },
         },
       }
-      /* Agent settings are not program edits, and a fetched model list can
-         arrive between Undo and Redo. Still an edit, so that the autosave
-         persists them. */
-      |> Updated.return(~scroll=Never, ~historic=false);
+      |> Updated.return(~scroll=Never);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
-          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -346,8 +327,6 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
-      /* A file need not replace everything that is open. */
-      Store.save(model);
       Export.import_all(
         ~import_log,
         data,
@@ -357,14 +336,7 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      let imported = Store.load();
-      /* Not before the file is read: if that fails, what runs goes on. */
-      WorkerClient.cancel();
-      /* In a Probes lesson, the choice to go back to on leaving it. */
-      TutorialSlideInit.set_user_autoprobe(
-        imported.globals.settings.autoprobe_mode,
-      );
-      imported |> return;
+      Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -429,7 +401,6 @@ module Update = {
     | ActiveEditor(action) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
-          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -472,7 +443,8 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_all: Export.export_all,
+      get_log_and,
     };
     switch (action) {
     | Globals(action) =>
@@ -527,27 +499,9 @@ module Update = {
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
       print_endline("Saving...");
-      Store.save(~autosave=true, model);
+      Store.save(model);
       model |> return_quiet;
     };
-  };
-
-  /* History restores whole pages without going through update_model. Both
-     paths must observe lesson changes, including leaving the Probes folder. */
-  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | Scratch(_)
-      | Documentation(_)
-      | Exercises(_)
-      | Config(_) => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
   };
 
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
@@ -566,7 +520,18 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    sync_tutorial_settings(~schedule_action, model);
+    /* Synchronize after every update, including startup and mode changes.
+       Only Probes lessons apply overrides; leaving restores user settings. */
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | _ => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
     model;
   };
 
@@ -615,7 +580,6 @@ module Update = {
       let cursor_info =
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
-            ~settings=model.globals.settings,
             ~inject=_ => Ui_effect.Ignore,
             ~selection=model.selection,
             editors,
@@ -679,7 +643,6 @@ module Selection = {
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     Editors.Selection.get_cursor_info(
-      ~settings=model.globals.settings,
       ~inject=a => inject(Editors(a)),
       ~selection,
       model.editors,
@@ -1029,9 +992,10 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      export_submission: Store.export_submission(~get_log_and, model),
+      get_log_and,
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
+      export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
@@ -1084,7 +1048,7 @@ module View = {
           Language.Shown.of_run(
             current_editor.editor.state.zipper.refractors.sample_focus,
             /* the samples that it was last drawn with */
-            current_editor.editor.syntax.sources.dynamics,
+            current_editor.editor.syntax.shape_dyn_map,
           ),
         ~info_map=current_editor.statics.info_map,
       );

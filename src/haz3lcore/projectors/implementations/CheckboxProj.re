@@ -72,8 +72,8 @@ module M: Projector = {
           Attr.create("type", "checkbox"),
           checked(get(info)),
           /* The box never toggles itself: it shows what the program says, also
-           * if the edit is dropped. The browser sends `click` for the mouse
-           * and for Space. */
+           * in a cell that drops the edit, which the projector is not told.
+           * The browser sends `click` for the mouse and for Space. */
           Attr.on_click(evt => {
             evt##preventDefault;
             parent(SetSyntax(toggle(info)));

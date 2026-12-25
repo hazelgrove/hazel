@@ -263,6 +263,87 @@ let test_parse_dollar_in_conjunction = () => {
   };
 };
 
+/* Parse a derivation quotation expression (`of_alfa_exp ... end`,
+   `of_alfa_pat ... end`, `of_alfa_typ ... end`, `of_alfa_tpat ... end`,
+   `of_prop ... end`, etc.): the expression and the `Drv.Any.t` in it. */
+let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
+  switch (Parser.to_zipper(~root=Exp, code)) {
+  | None => Alcotest.failf("Parser.to_zipper failed for %S", code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    switch (IdTagged.term_of(term)) {
+    | DrvQuote(d, _) => (term, d)
+    | _ =>
+      Alcotest.failf(
+        "expected DrvQuote for %S, got %s",
+        code,
+        Exp.show(term),
+      )
+    };
+  };
+
+let test_quoted_vars = () => {
+  let cases = [
+    ("of_alfa_exp fun x -> (x, 1) end", []),
+    /* expression quotes */
+    ("of_alfa_exp fun x -> $e end", ["$e"]),
+    ("of_alfa_exp case x | L(a) => $e | R(b) => b end", ["$e"]),
+    ("of_alfa_exp ($e, 1) end", ["$e"]),
+    ("of_prop $e : Num end", ["$e"]),
+    /* pattern quotes */
+    ("of_alfa_exp fun $p -> 1 end", ["$p"]),
+    ("of_alfa_exp case x | L($p) => 1 | R(b) => b end", ["$p"]),
+    ("of_alfa_exp fun ($p, y) -> y end", ["$p"]),
+    ("of_alfa_pat $p : Num end", ["$p"]),
+    /* type quotes */
+    ("of_alfa_exp fun (x : $t) -> x end", ["$t"]),
+    ("of_alfa_exp case x | L(a : $t) => a | R(b) => b end", ["$t"]),
+    ("of_alfa_typ $t * Num end", ["$t"]),
+    ("of_prop 1 : $t end", ["$t"]),
+    /* type pattern quotes */
+    ("of_alfa_tpat $a end", ["$a"]),
+    ("of_alfa_exp fun (x : rec $a -> Num) -> x end", ["$a"]),
+    (
+      "of_alfa_exp case x | L(a : rec $a -> Num) => a | R(b) => b end",
+      ["$a"],
+    ),
+    ("of_alfa_typ (rec $a -> Num) * Bool end", ["$a"]),
+    ("of_prop 1 : rec $a -> Num end", ["$a"]),
+    /* multiple quotes */
+    ("of_alfa_exp ($a, $b) end", ["$a", "$b"]),
+    ("of_alfa_pat ($p, $q) end", ["$p", "$q"]),
+    ("of_alfa_typ $t1 -> $t2 end", ["$t1", "$t2"]),
+    ("of_alfa_exp fun ($p : $t) -> $e end", ["$e", "$p", "$t"]),
+  ];
+  List.iter(
+    cases,
+    ~f=((code, expected)) => {
+      let (quote, drv) = parse_drv_quote(code);
+      check(
+        bool,
+        code ++ " parses without holes",
+        false,
+        DrvTerm.Any.contains_hole(drv),
+      );
+      let (info, _, _) =
+        Statics.uexp_to_info_map(
+          ~only_type=false,
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          quote,
+          Statics.Map.empty,
+        );
+      let sort = List.sort(~compare=String.compare);
+      check(
+        list(string),
+        code,
+        sort(expected),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
+      );
+    },
+  );
+};
+
 /* ----------------------- rule verification helpers ----------------------- */
 
 let verify_rule =
@@ -886,6 +967,52 @@ let test_edit_preserves_cell_statics = () => {
   );
 };
 
+/* Evaluation results reach a cell the user can't edit; other result actions
+   (e.g. toggling the stepper) don't. */
+let test_read_only_result_action = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let pos = Web.DerivationExercise.Prelude;
+  let send = action =>
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=false,
+      Editor(pos, ResultAction(action)),
+      model,
+    );
+  check(
+    bool,
+    "prelude is read-only for a student",
+    false,
+    M.Model.is_editable(~instructor_mode=false, pos, model),
+  );
+  let result_of =
+      (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
+    Calc.get_value(
+      (
+        Web.DerivationExercise.get_stitched_opt(pos, cells) |> Option.value_exn
+      ).
+        result.
+        result,
+    );
+  check(
+    bool,
+    "UpdateResult lands in a read-only cell",
+    true,
+    phys_equal(
+      result_of(send(UpdateResult(ProgramResult.evaluating)).model.cells),
+      ProgramResult.evaluating,
+    ),
+  );
+  check_raises(
+    "ToggleStepper is invalid in a read-only cell",
+    Web.Updated.InvalidAction,
+    () =>
+    ignore(send(ToggleStepper))
+  );
+};
+
 /* An edit aimed at a position that no longer names a cell is dropped
    quietly, the same rule as a late worker result (#3121 + #3129). */
 let test_edit_missing_cell_dropped = () => {
@@ -1004,8 +1131,8 @@ let test_scratch_drv_refresh_statics = () => {
             expr: elab,
             eval_info_map:
               EvalInfo.of_info_map(
-                ~probe_all=false,
                 ~targets=goal_cell.editor.statics.targets,
+                ~probe_all=false,
                 ~pinned=None,
                 goal_cell.editor.statics.info_map,
               ),
@@ -1070,7 +1197,6 @@ let test_refresh_statics_forces = () => {
         M.Update.update(
           ~settings,
           ~schedule_action=_ => (),
-          ~scratch_mode=false,
           RefreshStatics,
           model,
         );
@@ -1135,6 +1261,11 @@ let tests = (
       `Quick,
       test_parse_dollar_in_conjunction,
     ),
+    test_case(
+      "The co_ctx of a quotation has what it quotes, in all sorts",
+      `Quick,
+      test_quoted_vars,
+    ),
     /* rule verification */
     test_case("Truth_I correct", `Quick, test_truth_i_correct),
     test_case("Truth_I wrong conclusion", `Quick, test_truth_i_wrong_concl),
@@ -1198,6 +1329,11 @@ let tests = (
       "edit preserves the cell's statics (#3025)",
       `Quick,
       test_edit_preserves_cell_statics,
+    ),
+    test_case(
+      "read-only cells take only evaluation results (#3025)",
+      `Quick,
+      test_read_only_result_action,
     ),
     test_case(
       "RefreshStatics forces a statics run (#3025)",

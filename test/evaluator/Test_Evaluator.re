@@ -6,7 +6,6 @@ let tests =
     Test_Evaluator_ProbeCallStack.tests,
     Test_Evaluator_ProbeSelection.tests,
     Test_Evaluator_ProbeFocus.tests,
-    Test_Evaluator_ProbeDrawerFocus.tests,
     Test_Evaluator_ProbeFocusRandom.tests,
   ]
   @ Test_Evaluator_Probes.tests
@@ -38,4 +37,6 @@ let tests =
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
+    Test_Evaluator_IncrTypes.tests,
+    Test_Evaluator_ProgramEntries.tests,
   ];

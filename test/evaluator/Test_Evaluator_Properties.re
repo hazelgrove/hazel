@@ -681,27 +681,31 @@ let eval_limited =
     elab,
   );
 
-/* Check that incremental eval and fresh eval agree on `exp` with one of its int
-   literals bumped by one — `literal_index`, taken modulo how many there are.
-   Skips and `require_comparison` as above. */
-let check_incremental_against_fresh_after_edit =
+let no_comparison = (~require_comparison: bool, reason: string): unit =>
+  if (require_comparison) {
+    failf(
+      "%s, so nothing was compared; re-minimize the counterexample",
+      reason,
+    );
+  };
+
+/* Runs the programs in turn, each with the cache of the run before it, and
+   checks that each after the first gives what it gives from scratch, its probes'
+   samples included. Skips and `require_comparison` as above. */
+let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
-      ~literal_index: int,
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      exp: Exp.t,
+      /* An edit may make a program that does not end: then neither way may
+         come to a result, and the programs after it are not run. */
+      ~may_diverge=false,
+      runs: list((probes, Exp.t)),
     )
     : unit => {
-  let no_comparison = reason =>
-    if (require_comparison) {
-      failf(
-        "%s, so nothing was compared; re-minimize the counterexample",
-        reason,
-      );
-    };
+  let no_comparison = no_comparison(~require_comparison);
   /* Only swallow known-benign static/dynamic failures so real
    * incremental-eval disagreements surface as clean failures. */
   let try_eval = (~prev=?, eval_info, elab) =>
@@ -714,65 +718,116 @@ let check_incremental_against_fresh_after_edit =
           ) =>
       None
     };
-  let try_statics = exp =>
-    try(Some(statics_and_elab(exp))) {
-    | _ => None
+  /* Not around the check of the entries, whose failure is one. */
+  let try_statics = (probes, exp) =>
+    switch (statics_with_probes(~check_entries=false, probes, exp)) {
+    | exception _ => None
+    | (info_map, elab) =>
+      ProgramEntries.check_in_full_run(exp);
+      Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
+  /* `prev` is the cache of the run before, if there was one. */
+  let rec go = (~prev, runs) =>
+    switch (runs) {
+    | [] => ()
+    | [(probes, exp), ...rest] =>
+      switch (try_statics(probes, exp), prev) {
+      | (None, _) => no_comparison("the program did not pass statics")
+      | (Some((eval_info, elab)), None) =>
+        switch (try_eval(eval_info, elab)) {
+        | None
+        | Some(StepLimitExceeded) =>
+          no_comparison("the unedited program did not evaluate to a result")
+        | Some(LimitedCompleted((_, state))) =>
+          go(~prev=Some(state.incr_eval), rest)
+        }
+      | (Some((eval_info, elab)), Some(prev)) =>
+        switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
+        | (
+            Some(LimitedCompleted((e_fresh, state_fresh))),
+            Some(LimitedCompleted((e_incr, state_incr))),
+          ) =>
+          Option.iter(compared, ~f=incr);
+          check(testable, msg, e_fresh, e_incr);
+          check_same_samples(
+            msg,
+            exp,
+            EvaluatorState.get_probes(state_fresh),
+            EvaluatorState.get_probes(state_incr),
+          );
+          go(~prev=Some(state_incr.incr_eval), rest);
+        | (Some(StepLimitExceeded), Some(StepLimitExceeded))
+            when may_diverge =>
+          ()
+        | (None | Some(StepLimitExceeded), _)
+        | (_, None | Some(StepLimitExceeded)) =>
+          no_comparison(
+            "the edited program did not evaluate to a result both ways",
+          )
+        }
+      }
+    };
+  go(~prev=None, runs);
+};
+
+/* The same for one edit of `exp` */
+let check_incremental_against_fresh =
+    (
+      ~step_limit=?,
+      ~compared=?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
+      exp: Exp.t,
+      edited: Exp.t,
+    )
+    : unit =>
+  check_incremental_runs(
+    ~step_limit?,
+    ~compared?,
+    ~testable,
+    ~msg,
+    ~require_comparison,
+    [(probes_before, exp), (probes_after, edited)],
+  );
+
+/* The same for an edit of one of the int literals of `exp`, bumped by one:
+   `literal_index`, taken modulo how many there are. */
+let check_incremental_against_fresh_after_edit =
+    (
+      ~step_limit: option(int)=?,
+      ~compared: option(ref(int))=?,
+      ~literal_index: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      exp: Exp.t,
+    )
+    : unit =>
   switch (collect_int_lits(exp)) {
-  | [] => no_comparison("the program has no int literal to edit")
+  | [] =>
+    no_comparison(
+      ~require_comparison,
+      "the program has no int literal to edit",
+    )
   | lits =>
     let (target_id, old_value) =
       List.nth_exn(lits, literal_index mod List.length(lits));
     /* +1 keeps the type fixed, so the edit typechecks the same as the
      * original while still changing the value at `target_id`. */
     let new_value = Bigint.(old_value + of_int(1));
-    let edited =
-      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp);
-    switch (try_statics(exp), try_statics(edited)) {
-    | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
-      let info_slice_orig =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          ~pinned=None,
-          info_map_orig,
-        );
-      let info_slice_edit =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          ~pinned=None,
-          info_map_edit,
-        );
-      /* Baseline run (no prev) of the original — its incr_eval becomes
-       * the cache handed to the incremental run of the edited exp. */
-      switch (try_eval(info_slice_orig, elab_orig)) {
-      | None
-      | Some(StepLimitExceeded) =>
-        no_comparison("the unedited program did not evaluate to a result")
-      | Some(LimitedCompleted((_, state_before))) =>
-        /* Edited evaluated two ways: incrementally (reusing the baseline's
-         * cache) and from scratch (empty prev). These must agree. */
-        let fresh = try_eval(info_slice_edit, elab_edit);
-        let incr_eval_result =
-          try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
-        switch (fresh, incr_eval_result) {
-        | (
-            Some(LimitedCompleted((e_fresh, _))),
-            Some(LimitedCompleted((e_incr, _))),
-          ) =>
-          Option.iter(compared, ~f=incr);
-          check(testable, msg, e_fresh, e_incr);
-        | _ =>
-          no_comparison(
-            "the edited program did not evaluate to a result both ways",
-          )
-        };
-      };
-    | _ => no_comparison("the program did not pass statics")
-    };
+    check_incremental_against_fresh(
+      ~step_limit?,
+      ~compared?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      exp,
+      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp),
+    );
   };
-};
 
 /* Stuck results are compared too (formerly disabled, then restricted to
    values, for #2457): a stuck result keeps its residual environment, which
@@ -876,192 +931,6 @@ let incremental_recursive_lets_tests =
       )
     )
   );
-
-/* Runs in a row, each with the cache of the run before it, against runs from
-   scratch: the samples are the same, the run's word for the pinned call
-   included (Sample.mk_pinned). Before each run one thing changes. The pin stays
-   over an edit, also over one that takes its call away. */
-type pin_step =
-  | Pin(int)
-  | Unpin
-  | Bump_literal(int)
-  /* One of the pinned calls typed anew, which is another one. Not where all is
-     probed: a result kept from before has its samples in the call as it was. */
-  | Retype_call(int);
-
-/* with calls inside definitions, which a cached definition can hide */
-let pin_templates =
-  recursive_templates
-  @ [
-    (
-      "a call beneath another",
-      "let h = fun z -> z * {a} in let f = fun x -> h(x) + {b} in let r = f({c}) in let s = h({b}) in r + s",
-    ),
-    (
-      "a call in a library function's",
-      "let k = {b} in let d = fun x -> x * {a} in let r = map([1, {c}], fun n -> 1 + d(n)) in (k, r)",
-    ),
-    (
-      "a call that is made or not",
-      "let k = {a} in let f = fun x -> x + {b} in let r = if k == 2 then f({c}) else 0 in let s = f(1) in r + s",
-    ),
-  ];
-
-let retype = (id: Id.t, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    continue(Id.equal(Exp.rep_id(e), id) ? Exp.fresh(e.term) : e);
-  TermBase.Exp.map_term(~f_exp, exp);
-};
-
-/* Every expression that the user wrote; elaboration makes others, with ids that
-   are new each time, as for the tuple that closes a module. */
-let targets_of = (exp: Exp.t): Sample.targets => {
-  let targets = ref(Sample.no_targets);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    targets :=
-      Id.Map.set(
-        targets^,
-        ~key=Exp.rep_id(e),
-        ~data=Sample.empty_capture_spec,
-      );
-    continue(e);
-  };
-  ignore(TermBase.Exp.map_term(~f_exp, exp));
-  targets^;
-};
-
-let check_runs_with_pins =
-    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): unit => {
-  let run = (~prev=?, ~probe_all, ~pinned, exp, (info_map, elab)) => {
-    let targets = probe_all ? targets_of(exp) : Sample.no_targets;
-    let eval_info =
-      EvalInfo.of_info_map(~probe_all, ~targets, ~pinned, info_map);
-    switch (eval_limited(~prev?, ~eval_info, ~step_limit=10000, elab)) {
-    | LimitedCompleted((_, state)) => Some(state)
-    | StepLimitExceeded => None
-    };
-  };
-  let calls_of = (exp, program) =>
-    run(~probe_all=true, ~pinned=None, exp, program)
-    |> Option.value_map(~default=[], ~f=state =>
-         Id.Map.data(EvaluatorState.get_probes(state))
-         |> List.concat
-         |> List.filter_map(~f=Sample.call_of)
-         |> List.map(~f=CallStack.ids_of_stack)
-       );
-  let samples = state =>
-    EvaluatorState.get_probes(state)
-    |> Id.Map.to_alist
-    |> List.map(~f=((id, samples)) =>
-         (
-           Id.show(id),
-           List.map(samples, ~f=(s: Sample.t) =>
-             Printf.sprintf(
-               "%s %s in %s",
-               Sample.show_origin(s.origin),
-               QCheck_Util.show_core_exp(s.value),
-               List.map(CallStack.ids_of_stack(s.call_stack), ~f=Id.show)
-               |> String.concat(~sep=" "),
-             )
-           ),
-         )
-       );
-  let nth = (l, n) => List.nth(l, n mod max(1, List.length(l)));
-  let rec go = (~prev=?, ~pinned, exp, steps) =>
-    switch (steps) {
-    | [] => ()
-    | [step, ...steps] =>
-      let (exp, pinned) =
-        switch (step) {
-        | Pin(n) => (exp, nth(calls_of(exp, statics_and_elab(exp)), n))
-        | Unpin => (exp, None)
-        | Bump_literal(n) =>
-          let (target, value) =
-            Option.value_exn(nth(collect_int_lits(exp), n));
-          let to_ = Bigint.(value + of_int(1));
-          (replace_int_lit_by_id(~target, ~to_, exp), pinned);
-        | Retype_call(n) =>
-          let call = nth(Option.value(pinned, ~default=[]), n);
-          (
-            Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp)),
-            pinned,
-          );
-        };
-      let program = statics_and_elab(exp);
-      switch (
-        run(~probe_all, ~pinned, exp, program),
-        run(~prev?, ~probe_all, ~pinned, exp, program),
-      ) {
-      | (Some(fresh), Some(incremental)) =>
-        check(
-          list(pair(string, list(string))),
-          "the samples of a run from scratch",
-          samples(fresh),
-          samples(incremental),
-        );
-        go(~prev=incremental.incr_eval, ~pinned, exp, steps);
-      /* an edit can make a recursion endless */
-      | (None, _)
-      | (_, None) => ()
-      };
-    };
-  go(~pinned=None, exp, steps);
-};
-
-let incremental_matches_fresh_under_a_pin = {
-  open QCheck.Gen;
-  let index = int_range(0, 999);
-  let pin = map(n => Pin(n), index);
-  let step = (~probe_all) =>
-    oneof([
-      pin,
-      return(Unpin),
-      map(n => Bump_literal(n), index),
-      map(n => probe_all ? Bump_literal(n) : Retype_call(n), index),
-    ]);
-  let literal = int_range(1, 3);
-  let program =
-    map(
-      (((_, template), (a, b, c))) => fill(template, a, b, c),
-      pair(oneof_list(pin_templates), triple(literal, literal, literal)),
-    );
-  let show_step =
-    fun
-    | Pin(n) => Printf.sprintf("pin call %d", n)
-    | Unpin => "unpin"
-    | Bump_literal(n) => Printf.sprintf("bump literal %d", n)
-    | Retype_call(n) => Printf.sprintf("type pinned call %d anew", n);
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=500,
-    "Incremental eval has the samples of fresh eval, whatever is pinned",
-    QCheck.make(
-      ~print=
-        ((src, probe_all, steps)) =>
-          Printf.sprintf(
-            "%s\n%s: %s",
-            src,
-            probe_all ? "all probed" : "no probes",
-            String.concat(~sep="; ", List.map(steps, ~f=show_step)),
-          ),
-      ~shrink=QCheck.Shrink.(triple(nil, nil, list)),
-      bind(bool, probe_all =>
-        triple(
-          program,
-          return(probe_all),
-          map(
-            ((first, rest)) => [Unpin, first, ...rest],
-            pair(pin, list_size(int_range(1, 4), step(~probe_all))),
-          ),
-        )
-      ),
-    ),
-    ((src, probe_all, steps)) => {
-      check_runs_with_pins(~probe_all, parse_exp(src), steps);
-      true;
-    },
-  );
-};
 
 /* #2457: the edit is to `4`, and the program gets stuck on `let true = A`.
    The residual keeps `x`'s binding, which reuse must not lose. */
@@ -1172,8 +1041,8 @@ let yielding_streaming_outbox_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           ~pinned=None,
           info_map,
         );
@@ -1236,8 +1105,8 @@ let yielding_streaming_current_state_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           ~pinned=None,
           info_map,
         );
@@ -1352,8 +1221,8 @@ let yielding_streaming_current_id_invalid_race_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           ~pinned=None,
           info_map,
         );
@@ -1409,6 +1278,5 @@ let tests = (
       }
     }),
   ]
-  @ incremental_recursive_lets_tests
-  @ incremental_matches_fresh_under_a_pin,
+  @ incremental_recursive_lets_tests,
 );

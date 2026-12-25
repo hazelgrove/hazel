@@ -2,7 +2,6 @@
 type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
-  | ResetModel(string) /* Set this projector's serialized model, and reset the sample focus */
   | Probe(Action.probe)
   | Remove
   | Escape(Util.Direction.t)
@@ -14,9 +13,6 @@ type external_action =
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
-  /* The expression whose forms exp_to_seg prints one for one: see
-     ExpToSegment.printed_term */
-  printed_term: Language.Exp.t => Language.Exp.t,
   label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   typ_to_seg: (~inline: bool, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
@@ -60,9 +56,6 @@ module View: {
     overlay: option(Virtual_dom.Vdom.Node.t),
     offside: option(Virtual_dom.Vdom.Node.t),
     below: option(Virtual_dom.Vdom.Node.t),
-    /* The rows the below view may use (its Tab(n) placeholder's n); taller
-       content scrolls instead of overlapping the code underneath. */
-    below_rows: option(int),
     error: bool,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -72,8 +65,6 @@ module View: {
     /* Is the parent editor the selected one? Exercises may draw a program,
        and so a projector, in two cells. */
     editor_active: bool,
-    /* Does the parent editor take no action from its projectors? */
-    read_only: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,
@@ -107,7 +98,6 @@ module View: {
       ~overlay: option(Virtual_dom.Vdom.Node.t)=?,
       ~offside: option(Virtual_dom.Vdom.Node.t)=?,
       ~below: option(Virtual_dom.Vdom.Node.t)=?,
-      ~below_rows: option(int)=?,
       ~error: bool=?,
       Virtual_dom.Vdom.Node.t
     ) =>

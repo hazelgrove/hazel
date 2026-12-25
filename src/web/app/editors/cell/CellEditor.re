@@ -22,18 +22,6 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
-  /* The cell with [editor] as its main editor, keeping the cell's calculated
-     statics, dynamics and context menu. Modes that keep a cell's text
-     separately from the cell use this to run an action on their own text
-     against the cell's statics. */
-  let with_editor = (editor: Editor.t, model: t): t => {
-    ...model,
-    editor: {
-      ...model.editor,
-      editor,
-    },
-  };
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -73,75 +61,15 @@ module Update = {
       editor.editor.state.zipper.refractors.pending_probe_cursor,
     );
 
-  /* What a cell takes from the user. */
-  type mode =
-    | Editable
-    | ReadOnly
-    | ProveOnly; /* ReadOnly, except that its theorems can be proved */
-
-  let rec takes_result_action = (mode, action: EvalResult.Update.t): bool =>
-    switch (mode) {
-    | Editable => true
-    | ReadOnly => EvalResult.Update.applies_to_read_only(action)
-    | ProveOnly =>
-      switch (action) {
-      | TheoremsAction(_) => true
-      | ToggleStepper
-      | StepperAction(_)
-      | EvalEditorAction(_)
-      | UpdateResult(_)
-      | UpdateStreamingEval(_)
-      | MergeStreamingEval(_) =>
-        EvalResult.Update.applies_to_read_only(action)
-      | Answer(_, action) => takes_result_action(mode, action)
-      }
-    };
-
-  /* What a cell takes on its main editor: its menu, keys, probes and
-     projectors, the palette and the inspector offer nothing else. */
-  let takes = (mode, command: ContextMenu.command): bool =>
-    switch (mode) {
-    | Editable => true
-    | ReadOnly
-    | ProveOnly => CodeSelectable.Update.takes_command(command)
-    };
-
-  /* A cell that is not [Editable] takes only selection actions (see
-     CodeSelectable) on its main editor. What a cell does not take is quietly
-     ignored. An action on the main editor runs against the cell's calculated
-     statics, so statics-driven moves (go to definition, next problem) work. */
-  let update = (~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
+  let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        switch (mode) {
-        | Editable =>
-          CodeEditable.Update.update(~settings, action, model.editor)
-        | ReadOnly
-        | ProveOnly =>
-          /* Tab has nothing to accept or put down here, which leaves its move
-             to the next problem. Mapped here and not in CodeSelectable, whose
-             other users (results, steppers) are not cells. */
-          let selection_action =
-            switch (action) {
-            | TAB =>
-              Some(CodeSelectable.Update.Move(Goal(NextProblem(Right))))
-            | Perform(_)
-            | ContextMenu(_)
-            | DebugConsole(_) => CodeSelectable.Update.convert_action(action)
-            };
-          switch (selection_action) {
-          | Some(action) =>
-            CodeSelectable.Update.update(~settings, action, model.editor)
-          | None => Updated.return_quiet(model.editor)
-          };
-        };
+        CodeEditable.Update.update(~settings, action, model.editor);
       {
         ...model,
         editor,
       };
-    | ResultAction(action) when !takes_result_action(mode, action) =>
-      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(
@@ -283,13 +211,7 @@ module Selection = {
     | Result(EvalResult.Selection.t);
 
   let get_cursor_info =
-      (
-        ~inject: Update.t => Ui_effect.t(unit),
-        ~selection,
-        /* the one [Update.update] is given for this cell */
-        ~mode: Update.mode,
-        model: Model.t,
-      )
+      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | MainEditor =>
@@ -297,7 +219,6 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(MainEditor(a)),
           ~selection=(),
-          ~takes=Update.takes(mode),
           model.editor,
         );
       Update.MainEditor(ci);
@@ -329,8 +250,6 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
-        /* the one [Update.update] is given for this cell */
-        ~mode: Update.mode,
         ~result_kind=?,
         ~locked=false,
         ~lines=false,
@@ -389,12 +308,11 @@ module View = {
                 take_focus: _ => Ui_effect.Ignore,
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
-        ~takes=Update.takes(mode),
         ~overlays=overlays(model.editor.editor),
         ~lines,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
-        ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
+        ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,

@@ -13,7 +13,7 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 type callbacks = {
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
-  on_ack: ServerMessage.reuse_predictions => unit,
+  on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
 };
 
@@ -31,16 +31,7 @@ let retired_coverage: ref(list(string)) = ref([]);
 let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
-/* The last number given to a request. */
-let last_request_id = ref(0);
-/* The last there was when the page last cancelled. */
-let last_abandoned = ref(0);
-
-let new_request_id = (): int => {
-  last_request_id := last_request_id^ + 1;
-  last_request_id^;
-};
-let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
+let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -144,13 +135,14 @@ let fail_latest = latest => {
   latest.callbacks.on_timeout(latest.request.batch);
 };
 
-/* Drop the in-flight request without invoking timeout/result callbacks. The
- * worker may still finish it; client-side with_latest ignores its messages. A
+/* Drop the in-flight request without invoking timeout/result callbacks.
+ * Used when navigating away (slide/exercise switch) so stale stream chunks
+ * cannot land on the newly selected editor. The worker may still finish the
+ * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;
-  last_abandoned := last_request_id^;
 };
 
 let setup_worker_message_handler = worker => {
@@ -160,10 +152,13 @@ let setup_worker_message_handler = worker => {
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            latest.callbacks.on_ack(latest.request.batch);
+          },
+        )
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -265,10 +260,7 @@ let rec start_ack_timeout = (~cold_start, latest) => {
    the rest of the old batch rides along, its replies still going to the
    old callbacks. Otherwise a cell whose inputs have not changed since
    never hears back (Next onto a task slide: the slide's Auto Probe
-   default re-requests YourImpl alone, and HiddenTests stayed empty).
-
-   The old callbacks answer with the old request's number (EvalRequest), as
-   they must: it is the one that a carried cell has kept. */
+   default re-requests YourImpl alone, and HiddenTests stayed empty). */
 let supersede =
     (prev: option(latest), batch: Request.batch, callbacks: callbacks)
     : (Request.batch, callbacks) =>
@@ -315,44 +307,47 @@ let supersede =
 
 let request =
     (
-      ~request_id: int,
       batch: Request.batch,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
-      ~on_ack: ServerMessage.reuse_predictions => unit,
+      ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
-    : unit => {
-  clear_timeouts();
-  let (batch, callbacks) =
-    supersede(
-      latest_request^,
+    : unit =>
+  switch (batch) {
+  | [] => ()
+  | _ =>
+    clear_timeouts();
+    let (batch, callbacks) =
+      supersede(
+        latest_request^,
+        batch,
+        {
+          on_result,
+          on_timeout,
+          on_ack,
+          on_stream,
+        },
+      );
+    next_request_id := next_request_id^ + 1;
+    let request: Request.t = {
+      request_id: next_request_id^,
       batch,
-      {
-        on_result,
-        on_timeout,
-        on_ack,
-        on_stream,
-      },
+    };
+    /* The request id doubles as the metrics row id, so the two panels correlate.
+     * Benchmarking the request-side encodings happens before the post, keeping
+     * that (heavy) work outside the latency clock. */
+    WorkerMetrics.record_request(
+      request.request_id,
+      ClientMessage.Evaluate(request),
     );
-  let request: Request.t = {
-    request_id,
-    batch,
+    let latest = {
+      request,
+      callbacks,
+      ack_retries: 0,
+    };
+    latest_request := Some(latest);
+    post_evaluate(get_worker(), latest.request);
+    start_eval_timeout(latest);
+    start_ack_timeout(~cold_start=false, latest);
   };
-  /* The request id doubles as the metrics row id, so the two panels correlate.
-   * Benchmarking the request-side encodings happens before the post, keeping
-   * that (heavy) work outside the latency clock. */
-  WorkerMetrics.record_request(
-    request.request_id,
-    ClientMessage.Evaluate(request),
-  );
-  let latest = {
-    request,
-    callbacks,
-    ack_retries: 0,
-  };
-  latest_request := Some(latest);
-  post_evaluate(get_worker(), latest.request);
-  start_eval_timeout(latest);
-  start_ack_timeout(~cold_start=false, latest);
-};

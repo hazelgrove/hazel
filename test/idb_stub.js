@@ -15,15 +15,12 @@ if (typeof document === "undefined") {
     querySelector: () => null,
     querySelectorAll: () => [],
     activeElement: null,
-    documentElement: {style: {setProperty: () => {}}},
   };
 }
-// The page's evaluation worker, which js_of_ocaml also looks up when the bundle
-// loads. It says nothing unless a test answers for it (Test_UndoDuringRun).
+// A worker that never answers. js_of_ocaml looks the class up when the test
+// bundle loads; a test that needs an answer takes the request from WorkerClient.
 globalThis.Worker ??= class Worker {
-  postMessage(message) {
-    globalThis.on_worker_request?.(this, message);
-  }
+  postMessage() {}
   terminate() {}
 };
 if (typeof IDBKeyRange === "undefined") {

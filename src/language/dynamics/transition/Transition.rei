@@ -43,6 +43,8 @@ type provenance =
   | Proper
   | Administrative(again);
 let provenance_of_kind: step_kind => provenance;
+let stays_in_place: step_kind => bool;
+let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);
 type rule =
   | Step({
       expr: DHExp.t,

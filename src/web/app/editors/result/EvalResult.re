@@ -24,16 +24,11 @@ module Model = {
     cached_pinned: option(list(Id.t)), /* The call that the last run was to look for */
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
+    /* The cache that the last finished evaluation left. */
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
-    /* ReusePass prediction for the current/last eval. Feeds the frozen debug
-     * tint; kept after completion so fast evals remain inspectable. */
-    predicted_reuse: EvaluatorState.incr_eval,
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
-    /* the number of the last request for this result (EvalRequest), if it was
-       to be evaluated */
-    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -52,11 +47,9 @@ module Model = {
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
-    predicted_reuse: IncrEval.empty,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
-    asked: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -81,11 +74,9 @@ module Model = {
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
-        predicted_reuse: IncrEval.empty,
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
-        asked: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -112,15 +103,23 @@ module Model = {
     | None => Dynamics.Map.mk(Sample.Map.empty)
     };
 
-  let predicted_reuse = (model: t): EvaluatorState.incr_eval =>
-    model.predicted_reuse;
-
   let eval_is_pending = (model: t): bool =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(_) => true
     | ProgramResult.ResultOk(_)
     | ProgramResult.ResultFail(_) => false
     };
+
+  /* The entries of the current evaluation so far, or of the last one if it
+     has finished, with what it reused, for the frozen debug tint. */
+  let latest_incr_eval = (model: t): EvaluatorState.incr_eval =>
+    eval_is_pending(model)
+      ? model.streaming_outbox
+        |> Calc.get_saved(None)
+        |> Option.value_map(~default=IncrEval.empty, ~f=outbox =>
+             outbox.IncrEval.completed
+           )
+      : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
   /* The run that `dynamics` come from. A result that has just arrived is not
      in them until `calculate` makes it old. */
@@ -135,17 +134,6 @@ module Model = {
 
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
-
-  /* An answer can come to a state that did not ask for it: the page has gone
-     back to an earlier state meanwhile (undo), or on to a later one. */
-  let takes_answer = (request_id: int, model: t): bool =>
-    Option.equal(Int.equal, Some(request_id), model.asked);
-
-  /* It waits for a request that will not be answered, as a state that undo
-     restores can. */
-  let must_ask_again = (model: t): bool =>
-    eval_is_pending(model)
-    && Option.exists(model.asked, ~f=WorkerClient.is_abandoned);
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -172,20 +160,19 @@ module Update = {
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    /* The worker has taken the request. */
+    | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
-    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
      purpose, so a new action has to be classified here. */
-  let rec applies_to_read_only = (action: t): bool =>
+  let applies_to_read_only = (action: t): bool =>
     switch (action) {
     | UpdateResult(_)
-    | UpdateStreamingEval(_)
+    | StartStreamingEval
     | MergeStreamingEval(_) => true
-    | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -193,7 +180,7 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
@@ -231,9 +218,6 @@ module Update = {
         ...model,
         theorems,
       };
-    | (Answer(request_id, action), _) =>
-      Model.takes_answer(request_id, model)
-        ? update(~settings, action, model) : Updated.return_quiet(model)
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -246,17 +230,12 @@ module Update = {
           },
       }
       |> Updated.return_quiet
-    | (UpdateStreamingEval(stream), _) =>
-      /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
-       * frozen debug tint; also seed the streaming outbox / pending worklist. */
+    | (StartStreamingEval, _) =>
       {
         ...model,
         result: Calc.NewValue(ProgramResult.evaluating),
-        predicted_reuse: stream.completed,
-        streaming_outbox: Calc.Calculated(Some(stream)),
+        streaming_outbox: Calc.Calculated(Some(IncrEval.empty_outbox)),
         streaming_state: Calc.Pending,
-        pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
       }
       |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
@@ -279,7 +258,7 @@ module Update = {
   let calculate =
       (
         ~settings: CoreSettings.t,
-        ~queue_worker: option(WorkerServer.Request.value => int),
+        ~queue_worker: option(WorkerServer.Request.value => unit),
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
@@ -291,22 +270,19 @@ module Update = {
           result,
           dynamics,
           incr_eval,
-          predicted_reuse,
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
-          asked,
           display,
           theorems,
-        } as model: Model.t,
+        }: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -343,21 +319,23 @@ module Update = {
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
-     * (during which `result` itself is ResultPending). */
+     * (during which `result` itself is ResultPending). What an evaluation
+     * that an edit cut short has sent is not added: entries hold for each
+     * other only when one evaluation made or reused them all. */
     let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. */
+     * entries contain OCaml closures. Lazy so unchanged updates skip
+     * going through the info map. */
     let eval_info_map =
       lazy(
         EvalInfo.of_info_map(
-          ~probe_all=Calc.get_value(settings).probe_all,
           ~targets=Calc.get_value(targets),
+          ~probe_all=Calc.get_value(settings).probe_all,
           ~pinned=Calc.get_value(pinned),
           statics.info_map,
         )
       );
-    let asked = ref(asked);
     let result =
       result
       |> {
@@ -368,19 +346,14 @@ module Update = {
         and.calc _ = pinned;
         switch (queue_worker) {
         // Dynamics is off:
-        | _ when !settings.dynamics =>
-          asked := None;
-          ProgramResult.awaiting_worker_ack;
+        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
         // Using the webworker:
         | Some(queue_worker) =>
-          asked :=
-            Some(
-              queue_worker({
-                expr: elab,
-                eval_info_map: Lazy.force(eval_info_map),
-                prev: prev_incr,
-              }),
-            );
+          queue_worker({
+            expr: elab,
+            eval_info_map: Lazy.force(eval_info_map),
+            prev: prev_incr,
+          });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
@@ -435,22 +408,6 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
-    /* Clear on a fresh eval request; ReusePlan / sync path re-fills it.
-     * Otherwise keep the last prediction so the frozen tint stays useful
-     * after a fast eval completes. */
-    let predicted_reuse =
-      switch (result, queue_worker) {
-      | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
-      | (NewValue(ProgramResult.ResultOk(_)), None) =>
-        ReusePass.reuse_pass(
-          ~prev=prev_incr,
-          ~eval_info=Lazy.force(eval_info_map),
-          ~env=Builtins.env_init,
-          Calc.get_value(elab),
-        )
-      | _ => predicted_reuse
-      };
-
     let streaming_state =
       streaming_state
       |> {
@@ -477,15 +434,9 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None) =>
-          dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
-          /* Keep dynamics only when this run already received a ReusePlan or
-             stream update; if it failed before ReusePlan arrived (e.g. ACK
-             timeout or sync error), saved dynamics still belong to the
-             previous version of the program. */
-          Option.is_some(Calc.get_saved(None, model.streaming_outbox))
-            ? dynamics |> Calc.get_saved(None) : None
+          dynamics |> Calc.get_saved(None)
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
@@ -494,17 +445,12 @@ module Update = {
     let incr_eval =
       incr_eval
       |> {
-        let.calc result = result
-        and.calc streaming_outbox = streaming_outbox;
-        switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
-            ...streaming_outbox.completed,
-            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
-          }
-        | (ProgramResult.ResultPending(_), None) =>
+        let.calc result = result;
+        switch (result) {
+        | ProgramResult.ResultPending(_) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
-        | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({ state, _ }), _) => state.incr_eval
+        | ProgramResult.ResultFail(_) => IncrEval.empty
+        | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };
       };
 
@@ -591,11 +537,9 @@ module Update = {
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,
-        predicted_reuse,
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
-        asked: asked^,
         display,
         theorems,
       }: Model.t

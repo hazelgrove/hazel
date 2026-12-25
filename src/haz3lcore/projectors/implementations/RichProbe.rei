@@ -27,7 +27,6 @@ module type RichProbe = {
       ~max_rows: option(int),
       /* As in ProjectorBase.View.status: a menu shows only if so. */
       ~editor_active: bool,
-      ~read_only: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~value: value,
@@ -59,7 +58,6 @@ type packed_renderer = {
       ~scope: string,
       ~max_rows: option(int),
       ~editor_active: bool,
-      ~read_only: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,

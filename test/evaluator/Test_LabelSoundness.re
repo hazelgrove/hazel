@@ -560,7 +560,8 @@ let shows_label = (text: string): bool =>
 /* A program without labels: its result, each step to it and each probe on the
    way show none. */
 let plainness = (src: string): verdict => {
-  let (map, elab) = statics(parse_exp(src));
+  let exp = parse_exp(src);
+  let (map, elab) = statics(exp);
   let check_shown = (where, ds) =>
     List.map(ds, ~f=show)
     |> List.find(~f=shows_label)
@@ -580,10 +581,12 @@ let plainness = (src: string): verdict => {
     Evaluator.evaluate_and_limit(
       ~step_limit=10000,
       ~eval_info=
-        EvalInfo.of_info_map(
-          ~probe_all=true,
-          ~targets=Id.Map.empty,
-          ~pinned=None,
+        Test_Evaluator_Prelude.eval_info_with_probes(
+          {
+            ...Test_Evaluator_Prelude.no_probes,
+            all: true,
+          },
+          exp,
           map,
         ),
       ~env=Builtins.env_init,

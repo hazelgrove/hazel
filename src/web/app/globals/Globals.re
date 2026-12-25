@@ -99,8 +99,15 @@ module Model = {
     /* inject_global is not really part of the model, but added here for
        convenience to avoid having to pass it around everywhere. Can only
        be used in view functions. */
+    get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
-    export_submission: (~filename: string) => unit,
+    export_all:
+      (
+        ~settings: Language.CoreSettings.t,
+        ~instructor_mode: bool,
+        ~log: string
+      ) =>
+      Yojson.Safe.t,
     export_persistent: unit => unit,
   };
 
@@ -114,13 +121,17 @@ module Model = {
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
+    get_log_and: _ =>
+      failwith(
+        "Cannot use get_log_and outside of the main view or update functions!",
+      ),
     get_log_count: _ =>
       failwith(
         "Cannot use get_log_count outside of the main view or update functions!",
       ),
-    export_submission: (~filename as _) =>
+    export_all: (~settings as _, ~instructor_mode as _, ~log as _) =>
       failwith(
-        "Cannot use export_submission outside of the main view or update functions!",
+        "Cannot use export_all outside of the main view or update functions!",
       ),
     export_persistent: () =>
       failwith(

@@ -80,7 +80,6 @@ let shift_editor = (page: Page.Model.t) => {
   let (key, editor) =
     switch (
       Editors.Selection.get_cursor_info(
-        ~settings=page.globals.settings,
         ~inject=_ => Ui_effect.Ignore,
         ~selection=page.selection,
         page.editors,

@@ -1,6 +1,3 @@
-/* What the shapes and rows were found from. */
-type sources =
-  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t));
 type t = {
   old: bool,
   segment: Segment.t,
@@ -12,9 +9,13 @@ type t = {
   projectors: Id.Map.t(Base.projector),
   shape_map: ProjectorCore.Shape.Map.t,
   refractor_rows: Id.Map.t(int),
-  sources,
+  cached_manuals: Refractors.RefractorList.t,
+  cached_ephemerals: Refractors.Map.t,
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
+  shape_info_map: Language.Statics.Map.t,
+  shape_dyn_map: Language.Dynamics.Map.t,
+  shape_elaborated: option(Language.Exp.t),
 };
 let sexp_of_t: t => Sexplib.Sexp.t;
 let t_of_sexp: Sexplib.Sexp.t => t;

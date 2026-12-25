@@ -57,8 +57,15 @@ module Model: {
     settings_filter: string,
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),
+    get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
-    export_submission: (~filename: string) => unit,
+    export_all:
+      (
+        ~settings: Language.CoreSettings.t,
+        ~instructor_mode: bool,
+        ~log: string
+      ) =>
+      Yojson.Safe.t,
     export_persistent: unit => unit,
   };
   let init:

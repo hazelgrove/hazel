@@ -102,10 +102,6 @@ focused view does. It must be as wide as the whole view, or the drawer would
 jump when the focus moves; `TableCore.table_preview` gets the widths from
 `column_widths`. Elsewhere `~max_rows` is `None`: draw it all.
 
-A sample drawn as text follows the same rule, also in a drawer without tables:
-`ProbeProj.shown_samples` says which one is whole, and `ValueOutline.preview` cuts
-the others.
-
 ## Existential packs and `Type.Id.t`
 
 `packed_model` / `packed_action` are existential records carrying a

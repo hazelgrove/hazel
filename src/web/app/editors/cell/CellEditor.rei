@@ -5,7 +5,6 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
-  let with_editor: (Haz3lcore.Editor.t, t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -22,13 +21,7 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
-  type mode =
-    | Editable
-    | ReadOnly
-    | ProveOnly;
-  let takes: (mode, ContextMenu.command) => bool;
-  let update:
-    (~settings: Settings.t, ~mode: mode, t, Model.t) => Updated.t(Model.t);
+  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   /* The run that the result's dynamics come from; Unsettled also while an
      edit's deferred statics are waiting. */
   let run: Model.t => Language.Dynamics.run;
@@ -38,7 +31,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~queue_worker: option(WorkerServer.Request.value => int),
+      ~queue_worker: option(WorkerServer.Request.value => unit),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,
       Model.t
@@ -51,12 +44,7 @@ module Selection: {
     | MainEditor
     | Result(EvalResult.Selection.t);
   let get_cursor_info:
-    (
-      ~inject: Update.t => Ui_effect.t(unit),
-      ~selection: t,
-      ~mode: Update.mode,
-      Model.t
-    ) =>
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option((Update.t, t));
 };
@@ -70,7 +58,6 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
-      ~mode: Update.mode,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

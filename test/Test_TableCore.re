@@ -300,7 +300,6 @@ let tests = (
               selected: false,
               error: false,
               warning: false,
-              read_only: false,
             },
             core_settings: Language.CoreSettings.on,
           }).
@@ -361,7 +360,6 @@ let tests = (
               kind: Table,
               sort: Exp,
               editor_active: true,
-              read_only: false,
               indication: None,
               selected: false,
               error: false,
@@ -442,59 +440,6 @@ let tests = (
               widths(List.rev),
             );
           },
-        );
-      },
-    ),
-    test_case(
-      "parse_table short-circuits on non-row elements and header mismatches",
-      `Quick,
-      () => {
-        module G = Language.IdTagged.FreshGrammar.Exp;
-        module T = Language.IdTagged.FreshGrammar.Typ;
-        let ascribed_row = (label, n) =>
-          G.asc(
-            G.tuple_entries([G.labeled(label, G.int(n))]),
-            T.prod_entries([T.labeled(label, T.int())]),
-          );
-        let non_row_first =
-          G.list_lit([
-            G.int(1),
-            ...List.init(200, ~f=n => ascribed_row("x", n)),
-          ]);
-        let before = Language.IdTagged.built^;
-        check(
-          bool,
-          "non-row list returns None",
-          true,
-          Option.is_none(TableCore.parse_table(non_row_first)),
-        );
-        check(
-          int,
-          "stops at first non-row without normalizing trailing rows",
-          0,
-          Language.IdTagged.built^ - before,
-        );
-        let mismatched = tail_len =>
-          G.list_lit([
-            ascribed_row("x", 0),
-            ascribed_row("y", 1),
-            ...List.init(tail_len, ~f=n => ascribed_row("x", n + 2)),
-          ]);
-        let built_for = exp => {
-          let before = Language.IdTagged.built^;
-          check(
-            bool,
-            "mismatched headers return None",
-            true,
-            Option.is_none(TableCore.parse_table(exp)),
-          );
-          Language.IdTagged.built^ - before;
-        };
-        check(
-          int,
-          "stops at first header mismatch regardless of tail length",
-          built_for(mismatched(5)),
-          built_for(mismatched(200)),
         );
       },
     ),

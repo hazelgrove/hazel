@@ -40,23 +40,20 @@ module Model = {
   type persistent = Tutorial.persistent_tutorial_mode;
 
   /* Instructor mode decides what is shown and can be edited, not what is
-     saved. */
-  let persist = (exercise: t): persistent =>
+     saved. Hidden tests still as the lesson has them are left to the lesson,
+     so that its later changes to them are seen. */
+  let persist = (exercise: t) => {
+    let text = PersistentZipper.to_string;
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
-         let zipper = editor.state.zipper;
-         (
-           switch (pos) {
-           | Tutorial.HiddenTests =>
-             PersistentZipper.persist_changed(
-               ~original=exercise.spec.hidden_tests.tests,
-               zipper,
-             )
-           | YourImpl => Some(PersistentZipper.persist(zipper))
-           }
-         )
-         |> Option.map(~f=persisted => (pos, persisted));
-       });
+    |> List.filter(~f=((pos, editor: Editor.t)) =>
+         pos != Tutorial.HiddenTests
+         || text(editor.state.zipper)
+         != text(exercise.spec.hidden_tests.tests)
+       )
+    |> List.map(~f=((pos, editor: Editor.t)) =>
+         (pos, editor.state.zipper |> PersistentZipper.persist)
+       );
+  };
 
   let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
     let saved = Tutorial.unpersist(positioned_zippers, spec);
@@ -103,9 +100,6 @@ module Update = {
     | MoveToPrevExercise
     | Change_report_view;
 
-  let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
-    Tutorial.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
-
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
@@ -129,40 +123,73 @@ module Update = {
           show_report: model.editors.show_report,
         },
       })
-    | Editor(pos, MainEditor(action)) =>
+    | Editor(pos, MainEditor(action))
+        when Tutorial.is_editable(pos, ~instructor_mode) =>
+      // Redirect to editors
       let editor =
         Tutorial.main_editor_of_state(~selection=pos, model.editors);
-      let cell = Tutorial.get_stitched(pos, model.cells);
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=cell_mode(~instructor_mode, pos),
-          MainEditor(action),
-          CellEditor.Model.with_editor(editor, cell),
-        );
+      let cell =
+        switch (Tutorial.get_stitched(pos, model.cells)) {
+        | cell_editor => cell_editor
+        | exception (Failure(_)) => CellEditor.Model.mk(editor)
+        };
+      let* new_code_editor =
+        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
+        {
+          ...cell.editor,
+          editor,
+        }
+        |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_cell.editor.editor,
+            new_code_editor.editor,
           ),
-        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
+        cells:
+          Tutorial.put_stitched(
+            pos,
+            model.cells,
+            {
+              ...cell,
+              editor: new_code_editor,
+            },
+          ),
       };
-    | Editor(pos, ResultAction(_) as action) =>
+    | Editor(pos, MainEditor(action)) =>
+      switch (CodeSelectable.Update.convert_action(action)) {
+      | Some(action) =>
+        let editor =
+          Tutorial.main_editor_of_state(~selection=pos, model.editors);
+        let* new_editor =
+          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
+          editor
+          |> CodeSelectable.Model.mk
+          |> CodeSelectable.Update.update(~settings, action);
+        {
+          ...model,
+          editors:
+            Tutorial.put_main_editor(
+              ~selection=pos,
+              model.editors,
+              new_editor.editor,
+            ),
+        };
+      | None => Updated.return_quiet(model)
+      }
+    | Editor(pos, ResultAction(result_action) as action)
+        when
+          Tutorial.is_editable(pos, ~instructor_mode)
+          || EvalResult.Update.applies_to_read_only(result_action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=cell_mode(~instructor_mode, pos),
-          action,
-          cell,
-        );
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
       {
         ...model,
         cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
+    | Editor(_, ResultAction(_)) => Updated.raise_invalid_action(model) // TODO: I think this case should never happen
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -213,7 +240,11 @@ module Update = {
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);
-    let requests = EvalRequest.mk();
+    let worker_request = ref([]);
+    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
+      worker_request :=
+        worker_request^ @ [(pos |> Tutorial.key_for_statics, req_value)];
+    };
     let cells =
       Tutorial.map2_stitched(
         (
@@ -235,22 +266,33 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=
-                 Some(
-                   EvalRequest.queue(
-                     requests,
-                     Tutorial.key_for_statics(pos),
-                   ),
-                 ),
+               ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
              ),
         stitched_elabs,
         model.cells,
       );
-    EvalRequest.send(
-      requests, ~pos_of_key=Tutorial.pos_of_key, ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+    EvalRequest.request(
+      worker_request^,
+      ~pos_of_key=Tutorial.pos_of_key,
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
+      ~on_timeout=
+        _ =>
+          ignore(
+            Tutorial.map_stitched(
+              (pos, _) =>
+                schedule_action(
+                  Editor(
+                    pos,
+                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                  ),
+                ),
+              model.cells,
+            ),
+          ),
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =
@@ -276,12 +318,7 @@ module Selection = {
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info =
-      (
-        ~settings: Settings.t,
-        ~inject: Update.t => Ui_effect.t(unit),
-        ~selection,
-        model: Model.t,
-      )
+      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | Cell(pos, s) =>
@@ -291,11 +328,6 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(Editor(pos, a)),
             ~selection=s,
-            ~mode=
-              Update.cell_mode(
-                ~instructor_mode=settings.instructor_mode,
-                pos,
-              ),
             cell_editor,
           );
         Update.Editor(pos, a);
@@ -485,11 +517,6 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Editor(this_pos, a)),
-        ~mode=
-          Update.cell_mode(
-            ~instructor_mode=globals.settings.instructor_mode,
-            this_pos,
-          ),
         ~result_kind,
         ~caption=?
           Option.map(

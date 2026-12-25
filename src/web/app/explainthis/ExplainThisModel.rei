@@ -26,12 +26,12 @@ type t = {
   groups: list(group_model),
 };
 module Settings: {
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight =
     | NoHighlight
     | One(Util.Id.t)
     | All;
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show: bool,
     show_feedback: bool,

@@ -171,19 +171,16 @@ module Update = {
         ...model,
         title,
       })
-      |> Updated.step_if_changed(String.equal, model.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return({
         ...model,
         module_name,
       })
-      |> Updated.step_if_changed(String.equal, model.module_name, module_name)
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
         prompt,
       })
-      |> Updated.step_if_changed(String.equal, model.prompt, prompt)
     };
   };
 
@@ -196,20 +193,25 @@ module Update = {
       Updated.return_quiet(model);
     };
 
-  let prelude_mode = (~instructor_mode): CellEditor.Update.mode =>
-    instructor_mode ? Editable : ReadOnly;
-  let theorem_mode = (~instructor_mode): CellEditor.Update.mode =>
-    instructor_mode ? Editable : ProveOnly;
-
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) =>
+    | Prelude(action) when settings.instructor_mode =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
+    | Prelude(MainEditor(action))
+        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=prelude_mode(~instructor_mode=settings.instructor_mode),
-          action,
+          MainEditor(action),
           model.cells.prelude,
         );
       {
@@ -219,14 +221,12 @@ module Update = {
           prelude: new_cell,
         },
       };
+    | Prelude(_) =>
+      print_endline("Instructor-only action");
+      Updated.return_quiet(model);
     | Lemmas(action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=Editable,
-          action,
-          model.cells.lemmas,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.lemmas);
       {
         ...model,
         cells: {
@@ -234,12 +234,22 @@ module Update = {
           lemmas: new_cell,
         },
       };
-    | Theorem(action) =>
+    | Theorem(action) when settings.instructor_mode =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          theorem: new_cell,
+        },
+      };
+    | Theorem(MainEditor(action))
+        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=theorem_mode(~instructor_mode=settings.instructor_mode),
-          action,
+          MainEditor(action),
           model.cells.theorem,
         );
       {
@@ -249,6 +259,23 @@ module Update = {
           theorem: new_cell,
         },
       };
+    | Theorem(ResultAction(action)) =>
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ResultAction(action),
+          model.cells.theorem,
+        );
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          theorem: new_cell,
+        },
+      };
+    | Theorem(MainEditor(_)) =>
+      print_endline("Instructor-only action");
+      Updated.return_quiet(model);
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -302,7 +329,11 @@ module Update = {
       |> EditorUtil.append_exp(_, just_theorem_term);
 
     // Worker Setup
-    let requests = EvalRequest.mk();
+    let worker_request: ref(list((string, WorkerServer.Request.value))) =
+      ref([]);
+    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
+      worker_request := worker_request^ @ [(pos, req_value)];
+    };
 
     // Calculate each cell
     let cells: Model.cells =
@@ -314,7 +345,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(EvalRequest.queue(requests, "prelude")),
+               ~queue_worker=Some(queue_worker("prelude")),
                ~stitch=_ =>
                just_prelude_term
              ),
@@ -325,7 +356,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(EvalRequest.queue(requests, "lemmas")),
+               ~queue_worker=Some(queue_worker("lemmas")),
                ~stitch=_ =>
                stitched_scratch
              ),
@@ -336,7 +367,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
+               ~queue_worker=Some(queue_worker("theorem")),
                ~stitch=_ =>
                stitched_theorem
              ),
@@ -351,7 +382,15 @@ module Update = {
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
       | _ => failwith("invalid key")
       };
-    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
+    EvalRequest.request(
+      worker_request^,
+      ~pos_of_key=Fn.id,
+      ~dispatch,
+      ~on_timeout=
+        List.iter(~f=((key, _)) =>
+          dispatch(key, UpdateResult(ResultFail(Timeout)))
+        ),
+    );
 
     {
       ...model,
@@ -370,12 +409,7 @@ module Selection = {
     | Theorem(CellEditor.Selection.t);
 
   let get_cursor_info =
-      (
-        ~settings: Settings.t,
-        ~inject: Update.t => Ui_effect.t(unit),
-        ~selection: t,
-        model: Model.t,
-      )
+      (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => Cursor.empty
@@ -384,8 +418,6 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Prelude(a)),
           ~selection=s,
-          ~mode=
-            Update.prelude_mode(~instructor_mode=settings.instructor_mode),
           model.cells.prelude,
         );
       Update.Prelude(a);
@@ -394,7 +426,6 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Lemmas(a)),
           ~selection=s,
-          ~mode=Editable,
           model.cells.lemmas,
         );
       Update.Lemmas(a);
@@ -403,8 +434,6 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Theorem(a)),
           ~selection=s,
-          ~mode=
-            Update.theorem_mode(~instructor_mode=settings.instructor_mode),
           model.cells.theorem,
         );
       Update.Theorem(a);
@@ -512,10 +541,6 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Prelude(a)),
-        ~mode=
-          Update.prelude_mode(
-            ~instructor_mode=globals.settings.instructor_mode,
-          ),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
         model.cells.prelude,
@@ -533,7 +558,6 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Lemmas(a)),
-        ~mode=Editable,
         ~result_kind=`NoTheorems,
         ~caption=CellCommon.caption("Lemmas / Scratch Space"),
         model.cells.lemmas,
@@ -551,10 +575,6 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Theorem(a)),
-        ~mode=
-          Update.theorem_mode(
-            ~instructor_mode=globals.settings.instructor_mode,
-          ),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
         model.cells.theorem,

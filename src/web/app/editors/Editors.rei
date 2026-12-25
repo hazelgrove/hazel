@@ -10,18 +10,6 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
-  /* `model` as an undo entry holds it, with none of the assistant's state. */
-  let without_chats: t => t;
-  /* `model`, from the undo history, with the assistant of each slide as it is
-     now; `from` is what the page shows. */
-  let with_present_chats: (~from: t, t) => t;
-  /* `model`, from the undo history, with the header editors of its exercises
-     open or closed as they are now; `from` is what the page shows. */
-  let with_present_editing: (~from: t, t) => t;
-  /* The slides of `from` that `model`, in the same mode, no longer has, with
-     their chats; and `model` with such chats put back. */
-  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
-  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
@@ -46,9 +34,7 @@ module Store: {
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
-  let save: (~autosave: bool=?, Model.t) => unit;
-  /* Saves what left the screen when `from` became the given model. */
-  let save_left: (~from: Model.t, Model.t) => unit;
+  let save: (~instructor_mode: bool, Model.t) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };
@@ -91,12 +77,7 @@ module Selection: {
   /** `selection`, moved to an existing cell if an edit removed its own. */
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
-    (
-      ~settings: Settings.t,
-      ~inject: Update.t => Ui_effect.t(unit),
-      ~selection: t,
-      Model.t
-    ) =>
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

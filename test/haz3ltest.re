@@ -14,8 +14,6 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
-      Test_UndoDuringRun.tests,
-      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
@@ -41,7 +39,6 @@ let suites =
       Test_Grammar.tests,
       Test_FormId.tests,
       Test_Abbreviate.tests,
-      Test_ValueOutline.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
@@ -169,8 +166,7 @@ let suites =
       Test_CodeColors.tests,
       Test_ExplainThis.tests,
       Test_RefractorShift.tests,
-    ]
-    @ [Test_ReadOnlyCells.tests],
+    ],
   );
 
 SuiteRunner.run(suites);

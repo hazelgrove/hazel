@@ -28,15 +28,11 @@ let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
   | m => m
   };
 
-let parsed: Util.PhysMemo.t(Exp.t, option(value)) = Util.PhysMemo.create();
-
 let parse = (_sort: Sort.t, exp: Exp.t): option(value) =>
-  Util.PhysMemo.find_or_add(parsed, exp, ~compute=() =>
-    switch (CardSyntax.any_to_state(Exp(exp))) {
-    | Some((Exp, c)) => Some(c)
-    | _ => None
-    }
-  );
+  switch (CardSyntax.any_to_state(Exp(exp))) {
+  | Some((Exp, c)) => Some(c)
+  | _ => None
+  };
 
 let init = (_: value) => { mode: Show };
 let empty = { mode: Show };
@@ -106,7 +102,6 @@ let projector_attrs = (mode: mode, sort: Sort.t) =>
 module Singleton = {
   let view =
       (
-        ~read_only: bool,
         info: info,
         mode: mode,
         parent: external_action => Ui_effect.t(unit),
@@ -119,17 +114,10 @@ module Singleton = {
       ~attrs=[projector_attrs(mode, sort)],
       [
         Node.div(
-          ~attrs=
-            [Attr.classes(["card-wrapper", mode_class(mode)])]
-            @ (
-              read_only
-                ? []
-                : [
-                  Attr.on_mousedown_js_of_ocaml(
-                    mode_click(mode, true, local),
-                  ),
-                ]
-            ),
+          ~attrs=[
+            Attr.classes(["card-wrapper", mode_class(mode)]),
+            Attr.on_mousedown_js_of_ocaml(mode_click(mode, true, local)),
+          ],
           [
             switch (mode) {
             | Show
@@ -167,13 +155,7 @@ module Hand = {
     );
 
   let view =
-      (
-        ~read_only: bool,
-        mode: mode,
-        local: a => Ui_effect.t(unit),
-        sort: Sort.t,
-        hand: hand,
-      )
+      (mode: mode, local: a => Ui_effect.t(unit), sort: Sort.t, hand: hand)
       : Node.t => {
     let n = List.length(hand);
     let width =
@@ -182,15 +164,10 @@ module Hand = {
         : Float.to_int(Float.round_up(Float.of_int(n - 1) *. 8.5))
           + CardView.Card.width;
     Node.div(
-      ~attrs=
-        [projector_attrs(mode, sort)]
-        @ (
-          read_only
-            ? []
-            : [
-              Attr.on_mousedown_js_of_ocaml(mode_click(mode, false, local)),
-            ]
-        ),
+      ~attrs=[
+        projector_attrs(mode, sort),
+        Attr.on_mousedown_js_of_ocaml(mode_click(mode, false, local)),
+      ],
       [
         Node.div(
           ~attrs=[
@@ -219,7 +196,6 @@ let render =
       /* A hand of cards is a few rows tall */
       ~max_rows as _: option(int),
       ~editor_active as _: bool,
-      ~read_only: bool,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
@@ -233,16 +209,8 @@ let render =
     : Node.t =>
   switch (value) {
   | Card(card) =>
-    Singleton.view(
-      ~read_only,
-      info,
-      model.mode,
-      parent,
-      local,
-      Sort.Exp,
-      card,
-    )
-  | Hand(hand) => Hand.view(~read_only, model.mode, local, Sort.Exp, hand)
+    Singleton.view(info, model.mode, parent, local, Sort.Exp, card)
+  | Hand(hand) => Hand.view(model.mode, local, Sort.Exp, hand)
   };
 
 let badge =

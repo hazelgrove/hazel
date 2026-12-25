@@ -22,13 +22,6 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* For a cell only an instructor edits: nothing if its text is still that of
-   `original`, the exercise's own. The cell is then left to the exercise, so
-   that later changes to the exercise are seen. */
-let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) =>
-  String.equal(to_string(zipper), to_string(original))
-    ? None : Some(persist(zipper));
-
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as
    intentional, so unpersist takes it without the stale-serialization

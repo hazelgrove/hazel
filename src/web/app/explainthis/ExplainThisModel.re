@@ -36,13 +36,13 @@ type t = {
 };
 
 module Settings = {
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight =
     | NoHighlight
     | One(Id.t)
     | All;
 
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show: bool,
     show_feedback: bool,

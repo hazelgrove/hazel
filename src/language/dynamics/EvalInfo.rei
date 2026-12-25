@@ -4,15 +4,17 @@ type pin_witness = {
   present: list(Util.Id.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll(option(pin_witness))
-  | ProbeTargets(SubexpProbeTargets.t, option(pin_witness));
-let equal_probe_targets: (probe_targets, probe_targets) => bool;
+type probing = {
+  all: bool,
+  own: SubexpProbeTargets.t,
+  pin: option(pin_witness),
+};
+let equal_probing: (probing, probing) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
-  probe_targets,
+  probing,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {

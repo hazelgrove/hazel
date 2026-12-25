@@ -199,8 +199,10 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term =>
+let statics = term => {
+  ProgramEntries.check_in_full_run(term);
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+};
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */

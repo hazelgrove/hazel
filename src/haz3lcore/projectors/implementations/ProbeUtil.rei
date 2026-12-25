@@ -13,10 +13,6 @@ let abbreviate: (int, Language.Exp.t) => (Language.Exp.t, int);
 let abbreviated_seg_of:
   (ProjectorBase.utility, int, Language.Exp.t) => (Segment.t, int);
 
-/** The largest number from `lo` to `hi` that passes, or `lo` if none above it
-    does. `pass` must fail at every number above one where it fails. */
-let last_passing: (int => bool, int, int) => int;
-
 /** The greatest budget found at which the value takes at most `~width`
     columns. */
 let budget_for_width:

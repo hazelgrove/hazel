@@ -26,8 +26,14 @@ module Model: {
     t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
-  let persist: t => CodeExercise.persistent_state;
-  let unpersist: (CodeExercise.spec, CodeExercise.persistent_state) => t;
+  let persist: (t, ~instructor_mode: bool) => CodeExercise.persistent_state;
+  let unpersist:
+    (
+      ~instructor_mode: bool,
+      CodeExercise.spec,
+      CodeExercise.persistent_state
+    ) =>
+    t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
     list((option(string), list(CodeEditable.Model.t)));
@@ -57,9 +63,6 @@ module Update: {
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
     | Instructor(instructor);
-  /* What a student's or instructor's cell at this position takes. */
-  let cell_mode:
-    (~instructor_mode: bool, CodeExercise.pos) => CellEditor.Update.mode;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
   let update:
@@ -81,12 +84,7 @@ module Selection: {
     | Cell(CodeExercise.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info:
-    (
-      ~settings: Settings.t,
-      ~inject: Update.t => Ui_effect.t(unit),
-      ~selection: t,
-      Model.t
-    ) =>
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

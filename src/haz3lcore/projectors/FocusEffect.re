@@ -8,9 +8,7 @@ open Js_of_ocaml;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
-  | TextAreaFocus(string, int, int, string)
-  /* the DOM id of a probe, or of the probe around the focused fold */
-  | ProbeFocus(string);
+  | TextAreaFocus(string, int, int, string);
 
 let input_start: ref(option(snapshot)) = ref(None);
 let input_focus: ref(option(snapshot)) = ref(None);
@@ -31,23 +29,6 @@ let after_textarea_input = (): unit => {
   input_start := None;
 };
 
-let has_class = (el: Js.t(Dom_html.element), c: string): bool =>
-  Js.to_bool(el##.classList##contains(Js.string(c)));
-
-/* The probe whose keys [el] has: itself, or the one around a drawer fold. */
-let probe_of = (el: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
-  if (has_class(el, "live-offside")) {
-    Some(el);
-  } else if (has_class(el, "fold-head")) {
-    JsUtil.closest(el, ".live-offside");
-  } else {
-    None;
-  };
-
-let focused_probe = (): option(Js.t(Dom_html.element)) =>
-  Js.Opt.to_option(Dom_html.document##.activeElement)
-  |> Option.bind(~f=probe_of);
-
 let capture_dom = (): option(snapshot) =>
   /* Core/history tests run without a browser document. */
   try(
@@ -62,9 +43,7 @@ let capture_dom = (): option(snapshot) =>
     | Some(el)
         when Js.to_bool(el##.classList##contains(Js.string("code-editor"))) =>
       Some(EditorFocus)
-    | _ =>
-      focused_probe()
-      |> Option.map(~f=probe => ProbeFocus(Js.to_string(probe##.id)))
+    | _ => None
     }
   ) {
   | _ => None
@@ -85,7 +64,6 @@ type target =
   | Probe(Id.t)
   | TextArea(string, int, int, string)
   | EditorIfMissing(Id.t)
-  | Found(unit => option(Js.t(Dom_html.element)))
   | Stay(Js.t(Dom_html.element));
 
 let scheduled: ref(option(target)) = ref(None);
@@ -105,16 +83,6 @@ let schedule_cell = (): unit => {
 
 let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
-};
-
-/* Undo can remove a focused projector; return keyboard control to its editor. */
-let schedule_editor_if_missing = (id: Id.t): unit => {
-  scheduled := Some(EditorIfMissing(id));
-};
-
-/* For an element without an id of its own: [find] runs on the new DOM. */
-let schedule_found = (find: unit => option(Js.t(Dom_html.element))): unit => {
-  scheduled := Some(Found(find));
 };
 
 let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
@@ -143,17 +111,13 @@ let restore = (snapshot: option(snapshot)): unit =>
   | Some(EditorFocus) => schedule_editor()
   | Some(TextAreaFocus(id, start, finish, direction)) =>
     scheduled := Some(TextArea(id, start, finish, direction))
-  | Some(ProbeFocus(id)) =>
-    /* a fold of the same probe keeps the focus */
-    schedule_found(() =>
-      switch (focused_probe()) {
-      | Some(probe) when String.equal(Js.to_string(probe##.id), id) => None
-      | Some(_)
-      | None => JsUtil.get_elem_in_selected_cell(id)
-      }
-    )
   | None => ()
   };
+
+/* Undo can remove a focused projector; return keyboard control to its editor. */
+let schedule_editor_if_missing = (id: Id.t): unit => {
+  scheduled := Some(EditorIfMissing(id));
+};
 
 let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
   Js.Unsafe.meth_call(
@@ -194,14 +158,6 @@ let execute = (): bool =>
     } else {
       false;
     };
-  | Some(Found(find)) =>
-    scheduled := None;
-    switch (find()) {
-    | Some(elem) =>
-      elem##focus;
-      true;
-    | None => false
-    };
   | Some(TextArea(id, start, finish, direction)) =>
     scheduled := None;
     switch (JsUtil.get_elem_in_selected_cell(id)) {
@@ -234,8 +190,7 @@ let execute = (): bool =>
  * under culling churn, so a focused probe goes dark on scroll. Each frame,
  * if focus has fallen to nothing but the remembered .live-offside still
  * exists, re-focus it. Deliberate blurs call `expect_blur` so this doesn't
- * fight them. A drawer fold holding focus counts as its probe: when it goes
- * (its sample was stepped past, say), the probe takes the keys back. */
+ * fight them. */
 
 let kept: ref(option(string)) = ref(None);
 let blur_expected: ref(bool) = ref(false);
@@ -291,7 +246,7 @@ let install_press_tracking = (): unit => {
           switch (kept_textarea^) {
           | Some(TextAreaFocus(id, _, _, _)) =>
             textarea_pressed_elsewhere := pressed_outside(id, target)
-          | Some(EditorFocus | ProbeFocus(_))
+          | Some(EditorFocus)
           | None => ()
           };
         | None => ()
@@ -358,7 +313,8 @@ let keep_textarea_focus = (): unit => {
         Js.Unsafe.set(area, "selectionDirection", Js.string(direction));
       | None => kept_textarea := None
       }
-    | Some(TextAreaFocus(_) | EditorFocus | ProbeFocus(_))
+    | Some(TextAreaFocus(_))
+    | Some(EditorFocus)
     | None => kept_textarea := None
     };
   };
@@ -367,12 +323,14 @@ let keep_textarea_focus = (): unit => {
 let keep_focus = (): unit => {
   keep_textarea_focus();
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-  switch (focused_probe()) {
-  | Some(el) =>
+  let is_live_offside = (el: Js.t(Dom_html.element)): bool =>
+    Js.to_bool(el##.classList##contains(Js.string("live-offside")));
+  switch (active) {
+  | Some(el) when is_live_offside(el) =>
     let id = Js.to_string(el##.id);
     kept := String.equal(id, "") ? None : Some(id);
     blur_expected := false;
-  | None =>
+  | _ =>
     if (blur_expected^) {
       kept := None;
       blur_expected := false;

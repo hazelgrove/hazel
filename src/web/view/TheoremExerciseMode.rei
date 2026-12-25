@@ -53,9 +53,6 @@ module Update: {
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
-  /* What the prelude and theorem cells take. */
-  let prelude_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
-  let theorem_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
@@ -75,12 +72,7 @@ module Selection: {
     | Lemmas(CellEditor.Selection.t)
     | Theorem(CellEditor.Selection.t);
   let get_cursor_info:
-    (
-      ~settings: Settings.t,
-      ~inject: Update.t => Ui_effect.t(unit),
-      ~selection: t,
-      Model.t
-    ) =>
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option((Update.t, t));
 };

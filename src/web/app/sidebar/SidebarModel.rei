@@ -9,7 +9,7 @@ module Settings: {
     | TaskReference
     | DebugInfo
     | Settings;
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -21,7 +21,7 @@ module Settings: {
   let category_badge_label: problem_category => string;
   let category_row_cls: problem_category => string;
   let category_section_cls: problem_category => string;
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_settings = {
     collapsed: list((string, problem_category)),
     collapsed_editors: list(string),
@@ -49,7 +49,6 @@ module Settings: {
     panel,
     show: bool,
   };
-  [@deriving eq]
   type by_mode = {
     tutorial: panel_state,
     scratch: panel_state,
@@ -58,7 +57,7 @@ module Settings: {
     config: panel_state,
   };
   let init_by_mode: by_mode;
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     by_mode,
     problems: problems_settings,

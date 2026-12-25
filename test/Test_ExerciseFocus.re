@@ -275,88 +275,6 @@ let keeps_what_is_chosen = (page): unit => {
   stays("the pin", page);
 };
 
-/* A cell that cannot be edited: its probe has the samples of its own run, and
-   has them still after the caret has moved with the cell's statics; a click, a
-   pin or a fold it does not take, and so its drawer stays as it is. */
-let shows_and_takes_nothing = (page): unit => {
-  let zipper = () => page.cell().editor.editor.state.zipper;
-  let probe = () =>
-    switch (zipper().refractors.manuals) {
-    | [(id, entry)] => (id, entry.model)
-    | manuals => failf("%d probes", List.length(manuals))
-    };
-  let samples = () =>
-    Language.Dynamics.Map.lookup(fst(probe()), page.cell().editor.dynamics)
-    |> Option.value(~default=[]);
-  let values = msg => check(int, msg, 2, List.length(samples()));
-  values("the samples of its run");
-
-  /* onto the f of f(1), and to its definition */
-  let point = (col): Point.t => {
-    row: 0,
-    col,
-  };
-  page.act(Move(Point(point(27), None)));
-  page.act(Move(Goal(BindingSiteOfIndicatedVar)));
-  let caret =
-    Haz3lcore.Zipper.Caret.point(
-      page.cell().editor.editor.syntax.measured,
-      zipper(),
-    );
-  check(bool, "at the definition", true, caret.col == 4 || caret.col == 5);
-  values("after the caret has moved");
-  check(
-    bool,
-    "nothing runs for it",
-    true,
-    switch (CellEditor.Update.run(page.cell())) {
-    | Finished(_) => true
-    | Stopped
-    | Unsettled => false
-    },
-  );
-
-  let (chosen, model) = (focus(page), snd(probe()));
-  let sample = List.nth_exn(samples(), 1);
-  let drawer = {
-    ...Haz3lcore.ProbeProj.init_probe_model,
-    drawer_mode: true,
-  };
-  List.iter(
-    [
-      Haz3lcore.Action.Project(
-        SampleFocus(Capture(Language.Sample.capture_of_sample(sample))),
-      ),
-      Project(
-        SampleFocus(
-          TogglePin(Language.CallStack.ids_of_stack(sample.call_stack)),
-        ),
-      ),
-      Project(
-        SetModel(
-          0,
-          Probe,
-          Sexplib.Sexp.to_string(
-            Haz3lcore.ProbeProj.sexp_of_probe_model(drawer),
-          ),
-          None,
-        ),
-      ),
-    ],
-    ~f=action => {
-      page.act(action);
-      check(
-        Test_Evaluator_ProbeFocus.focus_testable,
-        "the focus as it was",
-        chosen,
-        focus(page),
-      );
-      check(string, "the probe as it was", model, snd(probe()));
-      values("its samples");
-    },
-  );
-};
-
 let tests = (
   "ExerciseFocus",
   List.concat([
@@ -389,17 +307,6 @@ let tests = (
       ],
     ),
     [
-      test_case("Code exercise for students, the read-only Prelude", `Quick, () =>
-        shows_and_takes_nothing(
-          code_exercise(~instructor_mode=false, Prelude),
-        )
-      ),
-      test_case(
-        "Tutorial for students, the read-only Hidden Tests", `Quick, () =>
-        shows_and_takes_nothing(
-          tutorial(~instructor_mode=false, HiddenTests),
-        )
-      ),
       /* The answers that are under way are for the mutants as they were. */
       test_case("Code exercise, a mutant is deleted during a run", `Quick, () =>
         keeps_what_is_chosen(

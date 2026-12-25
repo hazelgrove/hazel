@@ -225,7 +225,7 @@ let refractor_list = (z: ZipperBase.t): list(Id.t) =>
   List.map(~f=fst, z.refractors.manuals)
   @ List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals));
 
-/* The model that SetModel(idx, kind, _, _) would replace, resolved as `go`
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
  * resolves it. */
 let model_at =
     (
@@ -286,42 +286,6 @@ let go =
         | _ => None
         }
       : Some((z.selection.focus, z));
-
-  let set_model =
-      (idx: int, kind: ProjectorCore.Kind.t, new_model: string)
-      : result(Zipper.t, Action.Failure.t) =>
-    switch (idx_to_id(kind, idx)) {
-    | None => Error(Cant_project)
-    | Some(id) =>
-      Ok(
-        if (ProjectorCore.Kind.is_refractor(kind)) {
-          /* Refractor model lives in either `manuals` (user-placed) or
-           * `multis.ephemerals` (auto-rebuilt from `multis.ids`).
-           * Zipper.update_refractor handles both stores. */
-          Zipper.update_refractor(
-            id,
-            fun
-            | Some(entry: Refractors.entry) =>
-              Some({
-                ...entry,
-                model: new_model,
-              })
-            | None => None,
-            z,
-          );
-        } else {
-          update(
-            pr =>
-              {
-                ...pr,
-                model: new_model,
-              },
-            id,
-            z,
-          );
-        },
-      )
-    };
 
   let set_indicated =
       (z: Zipper.t, kind: ProjectorCore.Kind.t): option(Zipper.t) => {
@@ -489,7 +453,39 @@ let go =
         );
       };
     }
-  | SetModel(idx, kind, new_model, _) => set_model(idx, kind, new_model)
+  | SetModel(idx, kind, new_model) =>
+    switch (idx_to_id(kind, idx)) {
+    | None => Error(Cant_project)
+    | Some(id) =>
+      Ok(
+        if (ProjectorCore.Kind.is_refractor(kind)) {
+          /* Refractor model lives in either `manuals` (user-placed) or
+           * `multis.ephemerals` (auto-rebuilt from `multis.ids`).
+           * Zipper.update_refractor handles both stores. */
+          Zipper.update_refractor(
+            id,
+            fun
+            | Some(entry: Refractors.entry) =>
+              Some({
+                ...entry,
+                model: new_model,
+              })
+            | None => None,
+            z,
+          );
+        } else {
+          update(
+            pr =>
+              {
+                ...pr,
+                model: new_model,
+              },
+            id,
+            z,
+          );
+        },
+      )
+    }
   | Focus(idx, kind, d) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)
@@ -545,9 +541,6 @@ let go =
     | None => Error(Cant_project)
     }
   | SampleFocus(a) => Ok(SampleFocusPerform.go(z, a))
-  | ResetModel(idx, kind, new_model) =>
-    set_model(idx, kind, new_model)
-    |> Result.map(~f=SampleFocusPerform.go(_, Action.Reset))
   };
 };
 

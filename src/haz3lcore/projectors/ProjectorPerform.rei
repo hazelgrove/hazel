@@ -15,7 +15,7 @@ let join_text_lines:
   (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
 /* The order refractor actions index into. */
 let refractor_list: ZipperBase.t => list(Uuidm.t);
-/* The model that SetModel(idx, kind, _, _) would replace, resolved as `go`
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
  * resolves it. */
 let model_at:
   (

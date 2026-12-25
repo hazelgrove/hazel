@@ -343,3 +343,35 @@ let update =
     side_effects,
   );
 };
+
+/* What the names stand for after a step with these effects. The definition or
+   scrutinee that a pattern is matched with has been evaluated by then, so
+   rhs_reused can say whether its entry was reused. */
+let update_reuse_map_after_effects =
+    (
+      ~rhs_reused: Id.t => bool,
+      ~reuse_map: IncrEval.reuse_map,
+      effects: list(effect),
+    )
+    : IncrEval.reuse_map =>
+  List.fold_left(
+    ~f=
+      (reuse_map, effect) =>
+        switch (effect) {
+        | RecordPatMatch({ pat, rhs, _ }) =>
+          let source_id = DHExp.rep_id(rhs);
+          IncrEval.update_maps_after_binding(
+            ~rhs_reused=rhs_reused(source_id),
+            ~source_id,
+            pat,
+            ~reuse_map,
+          );
+        | RecordTest(_)
+        | RecordStackFrame(_)
+        | RecordPartialArg(_)
+        | RecordTheorem(_)
+        | RecordPrint(_) => reuse_map
+        },
+    ~init=reuse_map,
+    effects,
+  );
