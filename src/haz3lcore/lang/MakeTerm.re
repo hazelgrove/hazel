@@ -146,16 +146,26 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
-   Non-Sig children are wrapped to isolate breakage, matching flatten_mod. */
+   Non-Sig children are wrapped to isolate breakage, matching flatten_mod. A
+   hole without items in it is one broken item, which keeps its ids. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
+  | MultiHole(kids)
+      when !List.exists(~f=kid => Option.is_some(Any.is_sig(kid)), kids) => [
+      s,
+    ]
   | MultiHole(kids) =>
     kids
     |> List.map(
          ~f=
            fun
            | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-           | other => [Sig.fresh(MultiHole([other]))],
+           | other => [
+               IdTagged.mk_internal(
+                 Any.ids(other),
+                 MultiHole([other]): Sig.term,
+               ),
+             ],
        )
     |> List.concat
   | SigLet(_)
@@ -1873,9 +1883,7 @@ and mod_term: unsorted => TermBase.Mod.term = {
         /* Try parsing as expression and wrap as ModExp */
         let e = exp(Op(tiles));
         switch (e.term) {
-        | EmptyHole
-        | MultiHole(_)
-        | Invalid(_) => ret(hole(tm))
+        | EmptyHole => ret(hole(tm))
         | _ => ret(ModExp(e))
         };
       }
@@ -1918,6 +1926,8 @@ and sig_ = unsorted => {
 and sig_term: unsorted => TermBase.Sig.term = {
   let ret = (term: TermBase.Sig.term) => term;
   let hole = unsorted => Sig.hole(kids_of_unsorted(unsorted));
+  /* An expression is no item: it is kept whole in a broken one. */
+  let hosted = tm => ret(MultiHole([hosted_exp(exp(tm))]));
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1927,6 +1937,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
         set_lexeme(t);
         ret(hole(tm));
       | (F(Tok(t)), []) => ret(Invalid(t))
+      | (F(Compound(_)), _) => hosted(tm)
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1952,6 +1963,8 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))
+  | (Bin(Exp(_), _, Exp(_) | Label(_)) | Pre(_, Exp(_)) | Post(Exp(_), _)) as tm =>
+    hosted(tm)
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and mpat = unsorted => {

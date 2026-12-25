@@ -676,6 +676,9 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | DuplicateVar(_) => "(static error)"
   };
 
+/* A token or a term where an item of a signature belongs. */
+let sig_not_an_item = "A signature item begins with let, type or module";
+
 let sig_mark_string: Mark.t => string =
   fun
   | SigDuplicateMember(member) => {
@@ -687,6 +690,8 @@ let sig_mark_string: Mark.t => string =
       prn("%s %s is declared more than once in this signature", kind, name);
     }
   | SigLetNotAName => sig_let_not_a_name
+  | BadToken(_)
+  | IsMulti => sig_not_an_item
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -705,7 +710,6 @@ let sig_mark_string: Mark.t => string =
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | ModuleTypeMemberMismatch(_)
-  | BadToken(_)
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
@@ -735,7 +739,6 @@ let sig_mark_string: Mark.t => string =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
-  | IsMulti
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 

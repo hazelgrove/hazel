@@ -855,10 +855,74 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod, MPat],
+  );
+
+/* A broken item of a module or of a signature is listed once, as what it is,
+   and leaves the items around it alone. */
+let broken_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(
+    list(pair(string, string)),
+    src,
+    wrong,
+    List.map(problems, ~f=(p: ProblemCollection.problem) =>
+      (
+        ProblemCollection.show_problem_category(p.category),
+        switch (p.source) {
+        | FromInfo(ci) => Language.Info.cls_label(ci)
+        | Structural(s) => s
+        | FromProjector(_) => "projector"
+        },
+      )
+    ),
+  );
+};
+
+let broken_items_of_a_module =
+  List.map(
+    ~f=((item, wrong)) => ("{ let x = 1; " ++ item ++ " }", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y = 3", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid expression")]),
+      ("$; let y = 3", [("Syntax", "Invalid expression")]),
+      ("?", []),
+    ],
+  );
+
+let broken_items_of_a_signature =
+  List.map(
+    ~f=
+      ((item, wrong)) =>
+        ("let s : { let x : Int; " ++ item ++ " } = ? in s", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y : Int", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid signature item")]),
+      ("$; let y : Int", [("Syntax", "Invalid signature item")]),
+      ("1 + 2", [("Syntax", "Broken signature item")]),
+      ("[1]", [("Syntax", "Broken signature item")]),
+      ("(1, 2)", [("Syntax", "Broken signature item")]),
+      ("if true then 1 else 2", [("Syntax", "Broken signature item")]),
+      (
+        "1; 2",
+        [
+          ("Syntax", "Invalid signature item"),
+          ("Syntax", "Invalid signature item"),
+        ],
+      ),
+      ("?", []),
+    ],
   );
 
 let is_syntax_error_cases = [
+  test_case("Broken items of a module", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_module)
+  ),
+  test_case("Broken items of a signature", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_signature)
+  ),
   test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
   test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),

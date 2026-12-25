@@ -7296,28 +7296,40 @@ and sig_to_info_map =
      before it are in scope. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
-  let add_sig_info = m =>
-    add_info(
-      ids,
-      InfoSig({
-        id: IdTagged.rep_id(s_term),
-        user_term: s_term,
-        cls,
-        sort: Sig,
-        ctx,
-        ancestors,
-        marks,
-        member,
-      }),
-      m,
-    );
+  let own_marks: list(Mark.t) =
+    switch (s_term.term) {
+    | Invalid(token) => [BadToken(token)]
+    | MultiHole(_) => [IsMulti]
+    | EmptyHole
+    | SigLet(_)
+    | SigType(_, _)
+    | SigModule(_) => []
+    };
+  let info =
+    Info.InfoSig({
+      id: IdTagged.rep_id(s_term),
+      user_term: s_term,
+      cls,
+      sort: Sig,
+      ctx,
+      ancestors,
+      marks: own_marks @ marks,
+      member,
+    });
+  let add_sig_info = add_info(ids, info);
   switch (s_term.term) {
   | Invalid(_)
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
-    (CoCtx.union(co_ctxs), Sig(s_term), add_sig_info(m));
+    /* A broken item shares the ids of the term it holds. If that is a syntax
+       error itself, it says best what is wrong. */
+    let is_said =
+      Map.lookup(IdTagged.rep_id(s_term), m)
+      |> Option.exists(~f=Info.is_syntax_error);
+    let m = is_said ? add_missing_info(ids, info, m) : add_sig_info(m);
+    (CoCtx.union(co_ctxs), Sig(s_term), m);
   | SigLet(p) =>
     let hole_co_ctx =
       CoCtx.singleton(

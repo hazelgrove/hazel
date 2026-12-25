@@ -29,6 +29,7 @@ let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
 let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
 let sig_let_not_a_name: string;
+let sig_not_an_item: string;
 let want_module_parts: (string, Language.Typ.t) => list(part);
 let want_product_parts: Language.Typ.t => list(part);
 let module_member_is_type_parts: string => list(part);

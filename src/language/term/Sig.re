@@ -34,8 +34,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
 
 let show_cls: cls => string =
   fun
-  | Invalid => "Invalid signature"
-  | MultiHole => "Broken signature"
+  | Invalid => "Invalid signature item"
+  | MultiHole => "Broken signature item"
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
   | SigType => "Type declaration"

@@ -82,7 +82,14 @@ let read = (program: string): Exp.t =>
 let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
   let errors =
     Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
-    |> List.map(~f=split_error);
+    |> List.map(~f=split_error)
+    /* The hole itself is said to be no item. */
+    |> List.filter(~f=((_, said)) =>
+         !(
+           around_a_hole
+           && String.equal(said, Haz3lcore.ErrorPrint.sig_not_an_item)
+         )
+       );
   switch (errors) {
   | [] when around_a_hole => Runs_around_a_hole(value_of(exp))
   | [] => Runs(value_of(exp))

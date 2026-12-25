@@ -1915,8 +1915,6 @@ let sig_view =
     | None =>
       switch (cls) {
       | Sig(EmptyHole) => div_ok([text("Fillable by any signature item")])
-      | Sig(Invalid) =>
-        div_ok([text("A signature item begins with let, type or module")])
       | _ => div_ok([text(cls |> Cls.show)])
       }
     }
@@ -1933,6 +1931,8 @@ let sig_view =
     ]);
   | Some(SigLetNotAName) =>
     div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
+  | Some(BadToken(_) | IsMulti) =>
+    div_err([text(Haz3lcore.ErrorPrint.sig_not_an_item)])
   | Some(
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -1949,7 +1949,6 @@ let sig_view =
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
-      BadToken(_) |
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
@@ -1979,7 +1978,6 @@ let sig_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
-      IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>

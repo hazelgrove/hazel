@@ -233,7 +233,6 @@ let syntax_error_tests = [
         Sort.TPat,
         Sort.Rul,
         Sort.Mod,
-        Sort.Sig,
         Sort.MPat,
       ],
       ~f=sort =>
