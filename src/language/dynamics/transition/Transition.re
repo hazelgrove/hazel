@@ -191,11 +191,6 @@ let provenance_of_kind: step_kind => provenance =
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
-/* The names of a step's bindings, which pattern matching returns in source
-   order. */
-let bound_vars = (bindings: list((string, 'a))): list(string) =>
-  List.map(~f=fst, bindings);
-
 type rule =
   | Step({
       expr: DHExp.t,
@@ -607,7 +602,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: LetBind(bound_vars(bindings)),
+          kind: LetBind(Pat.bound_vars(dp)),
           is_value: false,
         });
       };
@@ -690,7 +685,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap(bound_vars(env')),
+        kind: FixUnwrap(Pat.bound_vars(dp)),
         is_value: false,
       });
     | Test(d'') =>
@@ -831,7 +826,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp(bound_vars(added_env)),
+              kind: FunAp(Pat.bound_vars(dp)),
               is_value: false,
             });
           };
@@ -855,7 +850,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp(bound_vars(added_env)),
+              kind: FunAp(Pat.bound_vars(dp)),
               is_value: false,
             })
           };
@@ -1289,7 +1284,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: CaseApply(bound_vars(env')),
+          kind: CaseApply(Pat.bound_vars(dp)),
           is_value: false,
         })
       | None =>
