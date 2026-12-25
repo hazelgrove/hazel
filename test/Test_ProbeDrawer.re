@@ -501,6 +501,98 @@ let a_drag_keeps_what_it_drags = {
   );
 };
 
+/* A drag of a drawer's edge as the browser sends it: a press, the pointer at
+   each of these heights, the release and a move after it. `edge` gives the edge
+   as it is drawn at that time. */
+let drag_edge = (edge: unit => H.t, ys: list(float)): unit => {
+  let number = n => js(Js_of_ocaml.Js.float(n));
+  let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+  /* a drawer of 15 rows, each 10px high without the page's specimen */
+  let box =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("top", number(0.)),
+        ("bottom", number(150.)),
+      |]),
+    );
+  let wrapper =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        (
+          "getBoundingClientRect",
+          js(Js_of_ocaml.Js.wrap_callback(() => box)),
+        ),
+      |]),
+    );
+  let element =
+    js(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("closest", js(Js_of_ocaml.Js.wrap_callback(_ => wrapper))),
+        ("setPointerCapture", nothing),
+      |]),
+    );
+  let fire = (event, ~buttons, y) =>
+    H.trigger(
+      edge(),
+      ~event_name=event,
+      ~extra_fields=[
+        ("currentTarget", element),
+        ("clientY", number(y)),
+        ("buttons", js(buttons)),
+        ("pointerId", js(1)),
+        ("preventDefault", nothing),
+        ("stopPropagation", nothing),
+      ],
+    );
+  fire("onpointerdown", ~buttons=1, 150.);
+  List.iter(ys, ~f=fire("onpointermove", ~buttons=1));
+  fire("onpointerup", ~buttons=0, 0.);
+  fire("onpointermove", ~buttons=0, 20.);
+};
+
+/* A projector as the page draws it. */
+let projector_node =
+    (
+      ~editor_active=true,
+      ~inject: Action.t => Ui_effect.t(unit),
+      p: Piece.projector,
+      info: ProjectorBase.info,
+    )
+    : H.t => {
+  let (node, _) =
+    Web.ProjectorView.split_views(
+      inject,
+      Ui_effect.Ignore,
+      Web.FontMetrics.init,
+      ~core_settings=CoreSettings.on,
+      ~skip_inline=false,
+      {
+        p,
+        info,
+        measurement: {
+          origin: Util.Point.zero,
+          last: Util.Point.zero,
+        },
+        offside_base: 0,
+        status: {
+          kind: Probe,
+          sort: Exp,
+          editor_active,
+          indication: None,
+          selected: false,
+          error: false,
+          warning: false,
+        },
+        statics_map: Statics.Map.empty,
+        dynamics_map: Dynamics.Map.empty,
+        sample_focus: Sample.Focus.init,
+        elaborated: None,
+      },
+      [info.id],
+    );
+  H.unsafe_convert_exn(node);
+};
+
 let tests = (
   "ProbeDrawer",
   [
@@ -1503,51 +1595,9 @@ let tests = (
           |> Option.value_exn
           |> H.unsafe_convert_exn
           |> H.select_first_exn(~selector=".drawer-edge");
-        let number = n => js(Js_of_ocaml.Js.float(n));
-        let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
-        /* a drawer of 15 rows, each 10px high without the page's specimen */
-        let box =
-          js(
-            Js_of_ocaml.Js.Unsafe.obj([|
-              ("top", number(0.)),
-              ("bottom", number(150.)),
-            |]),
-          );
-        let wrapper =
-          js(
-            Js_of_ocaml.Js.Unsafe.obj([|
-              (
-                "getBoundingClientRect",
-                js(Js_of_ocaml.Js.wrap_callback(() => box)),
-              ),
-            |]),
-          );
-        let element =
-          js(
-            Js_of_ocaml.Js.Unsafe.obj([|
-              ("closest", js(Js_of_ocaml.Js.wrap_callback(_ => wrapper))),
-              ("setPointerCapture", nothing),
-            |]),
-          );
-        let fire = (event, ~buttons, y) =>
-          H.trigger(
-            edge,
-            ~event_name=event,
-            ~extra_fields=[
-              ("currentTarget", element),
-              ("clientY", number(y)),
-              ("buttons", js(buttons)),
-              ("pointerId", js(1)),
-              ("preventDefault", nothing),
-              ("stopPropagation", nothing),
-            ],
-          );
         let drag = ys => {
           changes := [];
-          fire("onpointerdown", ~buttons=1, 150.);
-          List.iter(ys, ~f=fire("onpointermove", ~buttons=1));
-          fire("onpointerup", ~buttons=0, 0.);
-          fire("onpointermove", ~buttons=0, 20.);
+          drag_edge(() => edge, ys);
           let (rows, drags) = List.unzip(List.rev(changes^));
           (rows, List.dedup_and_sort(drags, ~compare=Poly.compare));
         };
@@ -2235,49 +2285,22 @@ let tests = (
       `Quick,
       () => {
         let info = probe([table(1)]);
-        let marked = (~editor_active) => {
-          let (node, _) =
-            Web.ProjectorView.split_views(
-              _ => Ui_effect.Ignore,
-              Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings=CoreSettings.on,
-              ~skip_inline=false,
-              {
-                p:
-                  ProjectorCore.mk(
-                    ~id=info.id,
-                    Probe,
-                    Piece.Secondary({
-                      id: Id.mk(),
-                      content: Whitespace(" "),
-                    }),
-                    Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
-                  ),
-                info,
-                measurement: {
-                  origin: Util.Point.zero,
-                  last: Util.Point.zero,
-                },
-                offside_base: 0,
-                status: {
-                  kind: Probe,
-                  sort: Exp,
-                  editor_active,
-                  indication: None,
-                  selected: false,
-                  error: false,
-                  warning: false,
-                },
-                statics_map: Statics.Map.empty,
-                dynamics_map: Dynamics.Map.empty,
-                sample_focus: Sample.Focus.init,
-                elaborated: None,
-              },
-              [info.id],
-            );
-          H.unsafe_convert_exn(node) |> H.has_class(~cls="has-open-menu");
-        };
+        let marked = (~editor_active) =>
+          projector_node(
+            ~editor_active,
+            ~inject=_ => Ui_effect.Ignore,
+            ProjectorCore.mk(
+              ~id=info.id,
+              Probe,
+              Piece.Secondary({
+                id: Id.mk(),
+                content: Whitespace(" "),
+              }),
+              Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+            ),
+            info,
+          )
+          |> H.has_class(~cls="has-open-menu");
         check(bool, "no menu", false, marked(~editor_active=true));
         with_menu(
           column_menu(info),

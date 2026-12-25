@@ -540,9 +540,10 @@ let qcheck_renaming_keeps_errors =
 /* The two sides of a closed program differ only in the names of its
    binders, so they are one program up to renaming. */
 let qcheck_renaming_keeps_equality =
-  QCheck.Test.make(
-    ~name="Programs that differ in their binders' names are equal",
+  QuickAndSlow.law(
+    ~quick=1000,
     ~count=4000,
+    "Programs that differ in their binders' names are equal",
     arb_program(~closed=true),
     e => {
       let (left, right) = (term(Left, e), term(Right, e));
@@ -555,9 +556,6 @@ let tests = (
   "Statics.AlphaRenaming",
   [
     QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_renaming_keeps_equality,
-    ),
+    ...qcheck_renaming_keeps_equality,
   ],
 );
