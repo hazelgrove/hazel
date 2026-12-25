@@ -36,3 +36,7 @@ let exp_typ:
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
+/* What constructor [name], written without type arguments, is analyzed against
+   where [ana] is expected of it and what stands beside it is of type [beside]:
+   both, if that type has parameters and [beside] fits the constructor. */
+let ana_beside: (Ctx.t, Constructor.t, Typ.t, ~beside: Typ.t) => Typ.t;
