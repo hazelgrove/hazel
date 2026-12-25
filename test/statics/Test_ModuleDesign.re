@@ -1040,6 +1040,55 @@ let wide_modules = {
       "let a : { let x : Int } = { let ? = 2 } in a.x",
       Runs("?:Int"),
     ),
+    (
+      "a module inside with a wider signature, in an argument",
+      "let f = fun (a : { module I : { let x : Int }; let y : Int }) -> a in f({ module I : { let h : Int; let x : Int } = { let g = 1; let h = g; let x = 2 }; let y = I.h })",
+      Runs("{ module I = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "a module inside with a wider signature, in an element of a list",
+      "let l : [{ module I : { let x : Int } }] = [{ module I : { let h : Int; let x : Int } = { let h = 1; let x = 2 } }] in l",
+      Runs("[{ module I = { let x = 2 } }]"),
+    ),
+    (
+      "a variable inside at a wider signature, in an argument",
+      w
+      ++ "let f = fun (m : { module I : { let x : Int } }) -> m.I in f({ module I : { let h : Int; let x : Int } = w })",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a recursive signature inside, with a wider one written",
+      "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
+      Errors(["W: Expecting type S but got inconsistent type W"]),
+    ),
+    /* A type member that stays keeps its name. */
+    (
+      "the name of a type member, beside a member left out",
+      "module Outer : { module M : { type T = Bool; let x : ? } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "the name of a type member that is defined by one left out",
+      "module Outer : { module M : { type U = ?; let x : U } } = { module M = { type T = Bool; type U = T; let x : U = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.U"]),
+    ),
+    (
+      "the name of a type member of a variable",
+      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : ? } } = { module M = m; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "a type that mentions one left out is written out as a whole",
+      "module Outer : { module M : { type Box(a) = (a, a); let x : ? } } = { module M = { type H = Int; type Box(a) = (a, a); let x : Box(H) = (1, 2) }; let y : Bool = M.x } in Outer",
+      Errors([
+        "M.x: Expecting type Bool but got inconsistent type (Int, Int)",
+      ]),
+    ),
+    (
+      "a type of a module inside that leaves it out",
+      "let m = { module P = { type H = Bool; let a : H = true }; let y : P.H = P.a } in module Outer : { module M : { module P : { let a : Bool }; let y : ? } } = { module M = m; let z : Int = M.y } in Outer",
+      Errors(["M.y: Expecting type Int but got inconsistent type Bool"]),
+    ),
     /* Not written */
     (
       "an argument",
@@ -1094,6 +1143,39 @@ let wide_modules = {
        line("a signature at a wider module, " ++ name, program, expected)
      );
 };
+
+/* A module with a hole in it, beside a member `$` that is left out, gives what it
+   gives without that: the cast that leaves it out does not say that the module has
+   no other members than those known, so what waits for the hole still waits. */
+let beside_left_out =
+  Alcotest.test_case("a hole beside a member that is left out", `Quick, () =>
+    List.iter(
+      [
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : ? } = m in (a.P : { let x : Int }).x",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : ? }).P : { let x : Int }).x",
+        "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
+        "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
+        "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
+        "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
+        "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
+        "let a : { module Q : { let z : Int }; module P : { let x : Int; ? } } = { module Q = { let z = 1$ }; module P = { let h = 1; let x = 2; ? } } in a.P.h",
+      ],
+      ~f=program => {
+        let value = beside =>
+          value_of(
+            Test_Statics_Prelude.parse_exp(
+              String.substr_replace_all(program, ~pattern="$", ~with_=beside),
+            ),
+          );
+        let without = value("");
+        Alcotest.(
+          check(bool, "waits: " ++ without, true, String.mem(without, '?'))
+        );
+        Alcotest.(check(string, program, without, value("; let k = 3")));
+      },
+    )
+  );
 
 /* Livelits of Matthew Hammer (#3443), as plain modules at the signature that a
    livelit has: each has helpers that this does not list. A command is only its
@@ -2885,7 +2967,7 @@ let tests = (
   @ wide_literals
   @ wide_modules
   @ livelits
-  @ [hidden_member]
+  @ [hidden_member, beside_left_out]
   @ checked_at
   @ one_value
   @ module_for_a_value

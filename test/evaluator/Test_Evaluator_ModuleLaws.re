@@ -722,6 +722,9 @@ let through_unknown_ways_before = [
   "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
   "let m = (if true then ($ : ?) else (0 : ?)) in ",
   "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => (0 : ?) end in ",
+  /* beside a member that is left out */
+  "let q = { module I = $; let k = 3 } in let r : { module I : ? } = q in let m = r.I in ",
+  "let r : { module I : ? } = { let k = 3; module I = $ } in let m = r.I in ",
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [

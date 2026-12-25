@@ -61,8 +61,18 @@ let without_extra_members:
   (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
    `module M : S = m`. This is the type [ty] of the module without them, and
-   without those of the modules in it, if it then fits the signature [ana]. */
-let at_written_signature: (Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+   without those of the modules in it, if it then fits the signature [ana].
+   [~is_inside]: as a module in another is asked about, whose recursive type is
+   not unfolded. */
+let at_written_signature:
+  (~is_inside: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+
+/* An expression of type [ty] cast to [kept], which is [ty] without some members.
+   The cast says nothing new of a member that stays as it is. One with a module in
+   it has the type Unknown(SynSwitch) there, at which `seal` leaves it alone: at its
+   own type a hole item would be gone, which that type does not tell of, and with it
+   what the hole may still become. */
+let leave_out: (Ctx.t, ~kept: Typ.t, Exp.t, Typ.t) => Exp.t;
 
 /* Use the expected type for disagreements already reported on an item. */
 let sealed:
