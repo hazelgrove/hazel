@@ -61,13 +61,10 @@ and deduction('code) = {
   rule: option(Language.RuleImage.t),
 };
 
-let map_jdmt = f =>
-  Abbr.map_just(d =>
-    {
-      ...d,
-      jdmt: f(d.jdmt),
-    }
-  );
+let map_jdmt = (f, d) => {
+  ...d,
+  jdmt: f(d.jdmt),
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
@@ -288,9 +285,14 @@ let map = (p: p('a), f: 'a => 'b): p('b) => {
     prelude: p.prelude |> f,
     setup: p.setup |> f,
     rule_set: p.rule_set,
-    trees: p.trees |> List.map(~f=Tree.map(map_jdmt(f))),
+    trees: p.trees |> List.map(~f=Tree.map(Abbr.map_just(map_jdmt(f)))),
   };
 };
+
+let map_deductions = (trees: abbr_trees('a), f: (pos, 'a) => 'b) =>
+  List.mapi(trees, ~f=i =>
+    Tree.mapi(pos => Abbr.map_just(f(Trees(i, pos))))
+  );
 
 let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
   {
@@ -302,9 +304,7 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
     prelude: p.prelude |> f(Prelude),
     setup: p.setup |> f(Setup),
     rule_set: p.rule_set,
-    trees:
-      p.trees
-      |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(f(Trees(i, pos))))),
+    trees: map_deductions(p.trees, pos => map_jdmt(f(pos))),
   };
 };
 
@@ -339,7 +339,10 @@ let put_main_editor = (~selection: pos, eds: p('a), editor: 'a): p('a) =>
   | Trees(i, pos) =>
     let trees =
       eds.trees
-      |> ListUtil.map_nth(i, Tree.map_nth(map_jdmt(_ => editor), _, pos));
+      |> ListUtil.map_nth(
+           i,
+           Tree.map_nth(Abbr.map_just(map_jdmt(_ => editor)), _, pos),
+         );
     {
       ...eds,
       trees,
@@ -370,18 +373,8 @@ let editors = (eds: p('a)) =>
     |> List.map(~f=d => d.jdmt)
   );
 
-let editor_positions = eds =>
-  [Prelude, Setup]
-  @ (
-    eds.trees
-    |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(_ => Trees(i, pos))))
-    |> List.concat_map(~f=Tree.flatten)
-    |> List.filter_map(~f=Abbr.get_just_opt)
-    |> List.map(~f=d => d.jdmt)
-  );
-
 let positioned_editors = state =>
-  List.zip_exn(editor_positions(state), editors(state));
+  mapi(state, (pos, editor) => (pos, editor)) |> editors;
 
 let transition: transitionary_spec => spec =
   mapi(_, pos => zipper_of_code(_, ~root=root_of_pos(pos)));
@@ -648,11 +641,6 @@ let own_cell = (spec: spec, pos: pos): Zipper.t =>
       | Setup => pos
       },
     spec,
-  );
-
-let map_deductions = (trees: abbr_trees('a), f: (pos, 'a) => 'b) =>
-  List.mapi(trees, ~f=i =>
-    Tree.mapi(pos => Abbr.map_just(f(Trees(i, pos))))
   );
 
 let persist = (eds: eds, ~spec: spec): Saved.t => {
